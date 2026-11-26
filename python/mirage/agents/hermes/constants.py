@@ -40,3 +40,9 @@ LOCAL_SCHEMES = frozenset({"", "file", "db"})
 LANCE_S3_KEYS = ("aws_access_key_id", "aws_secret_access_key")
 MONGO_VFS = frozenset({"mongodb", "gridfs"})
 AWS_MECHANISM = "MONGODB-AWS"
+# Where the profile's ``ask`` rules send the line: an endpoint the host
+# runs, the bearer token it wants and how long to wait before denying.
+ASK_URL = "ask_url"
+ASK_TOKEN = "ask_token"
+ASK_TIMEOUT = "ask_timeout"
+DEFAULT_ASK_TIMEOUT = 120.0
