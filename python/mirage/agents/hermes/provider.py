@@ -98,6 +98,9 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
         self._workspaces: dict[WorkspaceKey, Future[Workspace]] = {}
         self._serving: dict[str | None, WorkspaceKey] = {}
         self._entering: dict[WorkspaceKey, int] = {}
+        # 一条终端后端共用一个 MirageEnvironment：mount_type mirage 的机器只认一个会话的视图，
+        # Hermes 的 prompt 探测和真正的回合却是两个 task id，各自建环境会互相顶掉。
+        self._environments: dict[WorkspaceKey, MirageEnvironment] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
@@ -133,13 +136,23 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
     ) -> MirageEnvironment:
         key, built, values = self._workspace()
         try:
-            return MirageEnvironment(
-                built.result(),
-                cwd=cwd,
-                timeout=timeout,
-                task_id=task_id,
-                secrets=values,
-            )
+            workspace = built.result()
+            with self._lock:
+                environment = self._environments.get(key)
+                if environment is None:
+                    environment = MirageEnvironment(
+                        workspace,
+                        cwd=cwd,
+                        timeout=timeout,
+                        task_id=task_id,
+                        secrets=values,
+                    )
+                    # 会话要活到进程退出，不能因为 Hermes 结束某一次回合就被关掉；
+                    # 真正的关闭在 provider.close()。
+                    environment._original_cleanup = environment.cleanup  # type: ignore[attr-defined]
+                    environment.cleanup = _noop  # type: ignore[method-assign]
+                    self._environments[key] = environment
+            return environment
         finally:
             with self._lock:
                 self._entering[key] -= 1
@@ -238,6 +251,12 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
             loop, thread = self._loop, self._thread
             if loop is None or thread is None:
                 return
+            for environment in self._environments.values():
+                try:
+                    environment._original_cleanup()  # type: ignore[attr-defined]
+                except Exception as exc:
+                    logger.warning("closing a mirage environment failed: %r", exc)
+            self._environments.clear()
             for built in self._workspaces.values():
                 self._shut(built)
             self._workspaces.clear()
@@ -271,6 +290,11 @@ def in_use(workspace: Workspace) -> bool:
 
 
 def _no_ask() -> None:
+    return None
+
+
+def _noop() -> None:
+    """占位：共用环境的 cleanup 由 provider.close() 调用原文那次。"""
     return None
 
 
