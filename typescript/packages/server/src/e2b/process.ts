@@ -11,7 +11,7 @@ import { decodeStart, endStream, type StartCommand } from './connect.ts'
 import * as constants from './constants.ts'
 import { InvalidConnectRequest, UnsupportedProcessOption } from './errors.ts'
 import { processResponse, remainingSeconds } from './stream.ts'
-import type { Sandbox } from './sandbox.ts'
+import type { DataHooks, Sandbox } from './sandbox.ts'
 
 const PROCESS_PATHS = new Set([
   constants.START,
@@ -132,7 +132,11 @@ async function control(
 export type SandboxOf = (request: RouteRequest) => Sandbox
 
 /** The command stream: run one command and stream its output. */
-export function registerStart(app: RouteApp, sandboxOf: SandboxOf): void {
+export function registerStart(
+  app: RouteApp,
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+): void {
   let nextPid = 0
   app.post(constants.START, { rawBody: true }, async (req, reply) => {
     const uploadDeadline = new AbortController()
@@ -162,7 +166,7 @@ export function registerStart(app: RouteApp, sandboxOf: SandboxOf): void {
       do {
         nextPid = (nextPid % 0xffffffff) + 1
       } while (sandbox.processes.has(nextPid))
-      return processResponse(sandbox, command, deadline, nextPid, req.closed, reply)
+      return processResponse(sandbox, command, deadline, nextPid, req.closed, reply, hooksOf(req))
     } catch (error) {
       if (uploadDeadline.signal.aborted && error === uploadDeadline.signal.reason) {
         return reply

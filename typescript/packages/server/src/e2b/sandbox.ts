@@ -63,6 +63,49 @@ export function isLive(record: SandboxRecord): boolean {
   return record.expiresAtMs > nowMs()
 }
 
+/** How a command a host admitted ended. */
+export type CommandEnd =
+  | { readonly kind: 'exited'; readonly exitCode: number }
+  | { readonly kind: 'killed' }
+  | { readonly kind: 'canceled' }
+  | { readonly kind: 'deadline' }
+  | { readonly kind: 'failed' }
+
+/** The file operation a data request does, with the paths as the client sent them. */
+export type FileOperation =
+  | {
+      readonly kind: 'read' | 'write' | 'stat' | 'list' | 'mkdir' | 'remove'
+      readonly path: string
+    }
+  | { readonly kind: 'move'; readonly path: string; readonly destination: string }
+
+/** Ends a command's admission; it may throw an `HttpError` to answer the command with. */
+export type EndCommand = (end: CommandEnd) => Promise<void>
+
+/**
+ * What a host runs around the work a data request does, to admit, meter or
+ * refuse it, and the limits it holds that work to. A refusal throws an
+ * `HttpError` (`@struktoai/mirage-server/errors`), which the route answers.
+ * Each `signal` aborts when the client leaves, the sandbox stops or, for a
+ * command, its deadline passes. A host passes none to run the work as it is.
+ */
+export interface DataHooks {
+  /**
+   * Admit `command` before it starts, and answer what ends its admission.
+   * The route calls that once, however the command ended or failed to
+   * start, and waits for it before the command's last frame: an
+   * `HttpError` it throws becomes the stream's error instead.
+   */
+  command?(command: StartCommand, signal: AbortSignal): Promise<EndCommand>
+  /**
+   * Run one file operation to its end: call `work` and answer its result.
+   * An upload's body is read inside `work`, so a refusal reads none of it.
+   */
+  file?<T>(operation: FileOperation, signal: AbortSignal, work: () => Promise<T>): Promise<T>
+  /** The largest upload body taken, in bytes, at most `MAX_UPLOAD_BYTES`. */
+  maxUploadBytes?: number
+}
+
 /** A command still running in a sandbox, which the process routes reach by its PID. */
 export interface LiveProcess {
   readonly command: StartCommand

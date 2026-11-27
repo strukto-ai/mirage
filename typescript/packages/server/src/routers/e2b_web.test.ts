@@ -2,8 +2,13 @@ import { MountMode } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { afterEach, expect, it } from 'vitest'
+import { HttpError } from '../errors.ts'
 import {
   checkSandboxAccess,
+  type CommandEnd,
+  type DataHooks,
+  type EndCommand,
+  type FileOperation,
   dataRoutes,
   type LifecycleBackend,
   lifecycleRoutes,
@@ -87,13 +92,13 @@ afterEach(async () => {
 })
 
 /** Serve one data request as a host would: look the record up, check it, then run it. */
-async function serve(store: FakeBackend, request: Request): Promise<Response> {
+async function serve(store: FakeBackend, request: Request, hooks?: DataHooks): Promise<Response> {
   const record = await store.get(request.headers.get('e2b-sandbox-id') ?? '')
   const refused = checkSandboxAccess(request, record)
   if (refused !== null) return refused
   const sandbox = record === null ? undefined : store.sandboxOf(record)
   if (sandbox === undefined) throw new Error('access check let a gone sandbox through')
-  return dataRoutes(request, sandbox)
+  return dataRoutes(request, sandbox, hooks)
 }
 
 function sandboxHeaders(lease: { sandboxID: string; envdAccessToken: string }) {
@@ -270,6 +275,219 @@ it('cancels a running command and refuses file work once the host stops the sand
   )
   expect(stat.status).toBe(401)
   expect(await stat.json()).toMatchObject({ code: 'unauthenticated' })
+})
+
+async function hostedSandbox(store: FakeBackend) {
+  const created = await lifecycleRoutes(store)(
+    new Request(`${ORIGIN}/v2/sandboxes`, { method: 'POST' }),
+    'alice',
+  )
+  return sandboxHeaders((await created.json()) as { sandboxID: string; envdAccessToken: string })
+}
+
+function startRequest(headers: Record<string, string>, line: string): Request {
+  return new Request(`${ORIGIN}/process.Process/Start`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': CONNECT_JSON },
+    body: startFrame(line),
+  })
+}
+
+const QUOTA = new HttpError('rate_limited', 'sandbox quota exhausted')
+
+it('ends a command its hook refuses with that error, before a start frame', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const hooks: DataHooks = { command: () => Promise.reject(QUOTA) }
+  const command = await serve(store, startRequest(headers, 'echo hi'), hooks)
+  expect(command.status).toBe(200)
+  expect(framesOf(new Uint8Array(await command.arrayBuffer()))).toEqual([
+    { flags: 2, payload: { error: { code: 'resource_exhausted', message: QUOTA.message } } },
+  ])
+})
+
+it('answers a file call its hook refuses with that error', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const hooks: DataHooks = { file: () => Promise.reject(QUOTA) }
+  const download = await serve(store, new Request(`${ORIGIN}/files?path=a`, { headers }), hooks)
+  expect(download.status).toBe(429)
+  expect(await download.json()).toEqual({ code: 429, message: QUOTA.message })
+  const stat = await serve(
+    store,
+    new Request(`${ORIGIN}/filesystem.Filesystem/Stat`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ path: '.' }),
+    }),
+    hooks,
+  )
+  expect(stat.status).toBe(429)
+  expect(await stat.json()).toEqual({ code: 'resource_exhausted', message: QUOTA.message })
+})
+
+/** Hooks that admit every command and record how each ended. */
+function endRecorder(): {
+  ends: CommandEnd[]
+  ended: Promise<void>
+  end: EndCommand
+  hooks: DataHooks
+} {
+  const ends: CommandEnd[] = []
+  let done = (): void => undefined
+  const ended = new Promise<void>((resolve) => {
+    done = resolve
+  })
+  const end: EndCommand = (how) => {
+    ends.push(how)
+    done()
+    return Promise.resolve()
+  }
+  return { ends, ended, end, hooks: { command: () => Promise.resolve(end) } }
+}
+
+async function uploadRequest(
+  headers: Record<string, string>,
+  path: string,
+  text: string,
+): Promise<Request> {
+  const form = new FormData()
+  form.append('file', new Blob([text]), path)
+  const encoded = new Response(form)
+  return new Request(`${ORIGIN}/files?path=${path}`, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': encoded.headers.get('content-type') ?? '' },
+    body: await encoded.arrayBuffer(),
+  })
+}
+
+it('runs each command and file operation through its hook until it ends', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const seen: string[] = []
+  const hooks: DataHooks = {
+    command(command) {
+      seen.push(`command ${command.line}`)
+      return Promise.resolve((end) => {
+        seen.push(`ended ${JSON.stringify(end)}`)
+        return Promise.resolve()
+      })
+    },
+    async file(operation, _signal, work) {
+      seen.push(`file ${JSON.stringify(operation)}`)
+      try {
+        return await work()
+      } finally {
+        seen.push('file ended')
+      }
+    },
+  }
+  const command = await serve(store, startRequest(headers, 'printf hi > hi.txt'), hooks)
+  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-2)?.payload.event?.end).toEqual({
+    exitCode: 0,
+    exited: true,
+    status: 'exited',
+  })
+  expect(seen).toEqual(['command printf hi > hi.txt', 'ended {"kind":"exited","exitCode":0}'])
+  const download = await serve(
+    store,
+    new Request(`${ORIGIN}/files?path=hi.txt`, { headers }),
+    hooks,
+  )
+  expect(seen.at(-1)).toBe('file {"kind":"read","path":"hi.txt"}')
+  expect(await download.text()).toBe('hi')
+  await tick()
+  expect(seen.at(-1)).toBe('file ended')
+})
+
+it('answers a command whose end the host refuses with that error, not its exit', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const lost = new HttpError('unavailable', 'changes were lost')
+  const hooks: DataHooks = { command: () => Promise.resolve(() => Promise.reject(lost)) }
+  const command = await serve(store, startRequest(headers, 'printf hi'), hooks)
+  const frames = framesOf(new Uint8Array(await command.arrayBuffer()))
+  expect(frames.some((frame) => frame.payload.event?.end !== undefined)).toBe(false)
+  expect(frames.at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'unavailable', message: lost.message } },
+  })
+})
+
+it('ends the admission of a command once its client leaves', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, ended, hooks } = endRecorder()
+  const command = await serve(
+    store,
+    new Request(`${ORIGIN}/process.Process/Start`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': CONNECT_JSON },
+      body: startFrame('cat', true),
+    }),
+    hooks,
+  )
+  const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = command.body?.getReader()
+  if (reader === undefined) throw new Error('command answered without a stream')
+  const first = await reader.read()
+  expect(framesOf(first.value ?? new Uint8Array()).at(0)?.payload.event?.start).toBeDefined()
+  await reader.cancel()
+  await ended
+  await tick()
+  expect(ends).toEqual([{ kind: 'canceled' }])
+})
+
+it('ends the admission of a command the sandbox stopped before it started', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, end } = endRecorder()
+  const stopping: DataHooks = {
+    async command() {
+      await Promise.all([...store.sandboxes.values()].map((sandbox) => sandbox.stop()))
+      return end
+    },
+  }
+  const command = await serve(store, startRequest(headers, 'printf hi'), stopping)
+  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'canceled', message: 'command canceled' } },
+  })
+  expect(ends).toEqual([{ kind: 'canceled' }])
+})
+
+it('reads none of an upload its file hook refuses', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const operations: FileOperation[] = []
+  const hooks: DataHooks = {
+    file(operation) {
+      operations.push(operation)
+      return Promise.reject(QUOTA)
+    },
+  }
+  const request = await uploadRequest(headers, 'a.txt', 'hello')
+  const upload = await serve(store, request, hooks)
+  expect(upload.status).toBe(429)
+  expect(operations).toEqual([{ kind: 'write', path: 'a.txt' }])
+  expect(request.bodyUsed).toBe(false)
+})
+
+it('refuses an upload past the host limit as it streams in', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const hooks: DataHooks = { maxUploadBytes: 400 }
+  const small = await serve(store, await uploadRequest(headers, 'a.txt', 'hi'), hooks)
+  expect(small.status).toBe(200)
+  const large = await serve(store, await uploadRequest(headers, 'b.txt', 'x'.repeat(500)), hooks)
+  expect(large.status).toBe(413)
 })
 
 function gate(): [Promise<undefined>, () => void] {

@@ -1775,6 +1775,10 @@
     "sandboxIdOf": "Both TypeScript hosts check a data request's sandbox token alike, the Node server's MemoryLifecycleBackend and a host through ./e2b; Python's routing module checks it at its FastAPI boundary.",
     "verifyAccess": "Both TypeScript hosts check a data request's sandbox token alike, the Node server's MemoryLifecycleBackend and a host through ./e2b; Python's routing module checks it at its FastAPI boundary.",
     "SandboxRecord": "The sandbox shapes a host implements to keep its sandboxes and serve E2B through the server's ./e2b export; the Node server's MemoryLifecycleBackend is one such backend. Python has one host and one sandbox table.",
+    "DataHooks": "What a host runs around each command and file operation the data routes do, to admit, meter or refuse it, through the server's ./e2b export; the Node server passes none and Python's single host meters nothing.",
+    "CommandEnd": "How a command a host admitted through DataHooks ended, for its metering; the Node server passes no hooks and Python's single host meters nothing.",
+    "EndCommand": "What ends a command's admission in a host's DataHooks; the Node server passes no hooks and Python's single host meters nothing.",
+    "FileOperation": "The file operation a host's DataHooks admits; the Node server passes no hooks and Python's single host meters nothing.",
     "LifecycleBackend": "The backend a host implements to keep its sandboxes and start their workspaces and serve E2B through the server's ./e2b export; the Node server's MemoryLifecycleBackend is one such backend. Python has one host and one sandbox table.",
     "isLive": "The lifecycle routes and the access check share one expiry rule for records any host stores; Python's sandbox checks its own deadline.",
     "nowMs": "Sandbox expiry is epoch milliseconds a host can store, read from performance so tests fake it with timers; Python reads its event loop's clock."

@@ -19,6 +19,8 @@ import {
   type SandboxOf,
 } from '../e2b/process.ts'
 import {
+  type DataHooks,
+  type FileOperation,
   isLive,
   type LifecycleBackend,
   nowMs,
@@ -38,7 +40,15 @@ import type {
   RouteRequest,
 } from '../routes.ts'
 
-export type { LifecycleBackend, SandboxRecord } from '../e2b/sandbox.ts'
+export type { StartCommand } from '../e2b/connect.ts'
+export type {
+  CommandEnd,
+  DataHooks,
+  EndCommand,
+  FileOperation,
+  LifecycleBackend,
+  SandboxRecord,
+} from '../e2b/sandbox.ts'
 export { Sandbox }
 
 export function isLifecycleRequest(method: string, path: string): boolean {
@@ -565,24 +575,28 @@ function queryPath(request: RouteRequest): string {
   return parsed.data.path
 }
 
-async function* uploadBody(request: RouteRequest, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+async function* uploadBody(
+  request: RouteRequest,
+  signal: AbortSignal,
+  maxBytes: number,
+): AsyncGenerator<Uint8Array> {
   let size = 0
   for await (const chunk of bodyChunks(request, signal)) {
     size += chunk.byteLength
-    if (size > constants.MAX_UPLOAD_BYTES)
-      throw new HttpError('too_large', 'file upload is too large')
+    if (size > maxBytes) throw new HttpError('too_large', 'file upload is too large')
     yield chunk
   }
 }
 
-async function multipartFile(request: RouteRequest, signal: AbortSignal): Promise<Uint8Array> {
-  const contentType = request.headers['content-type'] ?? ''
-  if (contentType.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data') {
-    throw new FileError('invalid_argument', 'expected a multipart file upload')
-  }
+async function multipartFile(
+  request: RouteRequest,
+  contentType: string,
+  signal: AbortSignal,
+  maxBytes: number,
+): Promise<Uint8Array> {
   let found = false
   const chunks: Uint8Array[] = []
-  for await (const part of partEvents(uploadBody(request, signal), contentType)) {
+  for await (const part of partEvents(uploadBody(request, signal, maxBytes), contentType)) {
     if (part.kind === 'begin') {
       if (found || part.name !== 'file') {
         throw new FileError('invalid_argument', 'expected one file part')
@@ -598,27 +612,34 @@ async function multipartFile(request: RouteRequest, signal: AbortSignal): Promis
 
 function withFiles<T>(
   sandbox: Sandbox,
+  hooks: DataHooks,
+  operation: FileOperation,
   closed: AbortSignal,
-  operation: (files: SandboxFiles, signal: AbortSignal) => Promise<T>,
+  run: (files: SandboxFiles, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return sandbox.runFile(closed, async (signal) => {
-    await sandbox.workspace.ensureSessionsLoaded()
-    const session = new Session(sandbox.workspace, null)
-    signal.throwIfAborted()
-    sandbox.stopped.throwIfAborted()
-    return operation(new SandboxFiles(withCaller(session.vfs, { fileSignal: signal })), signal)
+  return sandbox.runFile(closed, (signal) => {
+    const work = async (): Promise<T> => {
+      await sandbox.workspace.ensureSessionsLoaded()
+      const session = new Session(sandbox.workspace, null)
+      signal.throwIfAborted()
+      sandbox.stopped.throwIfAborted()
+      return run(new SandboxFiles(withCaller(session.vfs, { fileSignal: signal })), signal)
+    }
+    return hooks.file === undefined ? work() : hooks.file(operation, signal, work)
   })
 }
 
 function downloadOf(
   sandbox: Sandbox,
+  hooks: DataHooks,
   path: string,
   closed: AbortSignal,
 ): Promise<ReadableStream<Uint8Array>> {
   const canceled = new AbortController()
   const connection = AbortSignal.any([closed, canceled.signal])
   return new Promise((resolve, reject) => {
-    const running = withFiles(sandbox, connection, async (files, signal) => {
+    const read = { kind: 'read', path } as const
+    const running = withFiles(sandbox, hooks, read, connection, async (files, signal) => {
       const source = await files.read(path)
       const cursor = source[Symbol.asyncIterator]()
       let finish = (): void => undefined
@@ -679,14 +700,18 @@ function downloadOf(
  * stream, upload, download and the filesystem calls. Each runs against the
  * sandbox `sandboxOf` gives, once `checkSandboxAccess` let the request through.
  */
-function registerData(app: RouteApp, sandboxOf: SandboxOf): void {
-  registerStart(app, sandboxOf)
+function registerData(
+  app: RouteApp,
+  sandboxOf: SandboxOf,
+  hooksOf: (request: RouteRequest) => DataHooks,
+): void {
+  registerStart(app, sandboxOf, hooksOf)
   registerControl(app, sandboxOf)
   app.get(constants.HEALTH, (_req, reply) => reply.status(204).send())
   app.get(constants.FILES, async (request, reply) => {
     try {
       const sandbox = sandboxOf(request)
-      const body = await downloadOf(sandbox, queryPath(request), request.closed)
+      const body = await downloadOf(sandbox, hooksOf(request), queryPath(request), request.closed)
       return reply.type('application/octet-stream').header('Cache-Control', 'no-store').send(body)
     } catch (error) {
       return failure(reply, error)
@@ -700,9 +725,15 @@ function registerData(app: RouteApp, sandboxOf: SandboxOf): void {
         throw new FileError('unimplemented', 'file metadata is unsupported')
       }
       const path = queryPath(request)
-      const data = await multipartFile(request, AbortSignal.any([sandbox.stopped, request.closed]))
-      return await withFiles(sandbox, request.closed, async (files) => [
-        await files.write(path, data),
+      const contentType = request.headers['content-type'] ?? ''
+      if (contentType.split(';', 1)[0]?.trim().toLowerCase() !== 'multipart/form-data') {
+        throw new FileError('invalid_argument', 'expected a multipart file upload')
+      }
+      const hooks = hooksOf(request)
+      const maxBytes = Math.min(hooks.maxUploadBytes ?? Infinity, constants.MAX_UPLOAD_BYTES)
+      const write = { kind: 'write', path } as const
+      return await withFiles(sandbox, hooks, write, request.closed, async (files, signal) => [
+        await files.write(path, await multipartFile(request, contentType, signal, maxBytes)),
       ])
     } catch (error) {
       return failure(reply, error)
@@ -726,28 +757,49 @@ function registerData(app: RouteApp, sandboxOf: SandboxOf): void {
             throw new FileError('invalid_argument', 'expected source and destination paths')
           }
           const { source, destination } = parsed.data
-          return await withFiles(sandbox, request.closed, async (files) => ({
-            entry: await files.move(source, destination),
-          }))
+          const move = { kind: 'move', path: source, destination } as const
+          return await withFiles(
+            sandbox,
+            hooksOf(request),
+            move,
+            request.closed,
+            async (files) => ({
+              entry: await files.move(source, destination),
+            }),
+          )
         }
         if (method === 'ListDir') {
           const parsed = List.safeParse(body)
           if (!parsed.success) {
             throw new FileError('invalid_argument', 'expected a file path and list depth')
           }
-          return await withFiles(sandbox, request.closed, async (files) => ({
-            entries: await files.listDir(parsed.data.path, parsed.data.depth),
-          }))
+          const list = { kind: 'list', path: parsed.data.path } as const
+          return await withFiles(
+            sandbox,
+            hooksOf(request),
+            list,
+            request.closed,
+            async (files) => ({
+              entries: await files.listDir(parsed.data.path, parsed.data.depth),
+            }),
+          )
         }
         const parsed = Path.safeParse(body)
         if (!parsed.success) throw new FileError('invalid_argument', 'expected a file path')
-        return await withFiles(sandbox, request.closed, async (files) => {
-          const { path } = parsed.data
-          if (method === 'Stat') return { entry: await files.stat(path) }
-          if (method === 'MakeDir') await files.mkdir(path)
-          else await files.remove(path)
-          return {}
-        })
+        const { path } = parsed.data
+        const kind = method === 'Stat' ? 'stat' : method === 'MakeDir' ? 'mkdir' : 'remove'
+        return await withFiles(
+          sandbox,
+          hooksOf(request),
+          { kind, path },
+          request.closed,
+          async (files) => {
+            if (method === 'Stat') return { entry: await files.stat(path) }
+            if (method === 'MakeDir') await files.mkdir(path)
+            else await files.remove(path)
+            return {}
+          },
+        )
       } catch (error) {
         return failure(reply, error, true)
       }
@@ -765,12 +817,23 @@ function registerData(app: RouteApp, sandboxOf: SandboxOf): void {
   }
 }
 
-const WEB = new E2BRoutes<Sandbox>()
-registerData(WEB, (request) => WEB.contextOf(request))
+const WEB = new E2BRoutes<{ readonly sandbox: Sandbox; readonly hooks: DataHooks }>()
+registerData(
+  WEB,
+  (request) => WEB.contextOf(request).sandbox,
+  (request) => WEB.contextOf(request).hooks,
+)
 
-/** Answer one data request against `sandbox`, after `checkSandboxAccess` let it through. */
-export const dataRoutes = (request: Request, sandbox: Sandbox): Promise<Response> =>
-  WEB.fetch(request, null, sandbox)
+/**
+ * Answer one data request against `sandbox`, after `checkSandboxAccess` let
+ * it through, running its commands and file operations through `hooks` and
+ * holding its uploads to their limit.
+ */
+export const dataRoutes = (
+  request: Request,
+  sandbox: Sandbox,
+  hooks: DataHooks = {},
+): Promise<Response> => WEB.fetch(request, null, { sandbox, hooks })
 
 /**
  * The answer that refuses a data request, or null when it may proceed: the
