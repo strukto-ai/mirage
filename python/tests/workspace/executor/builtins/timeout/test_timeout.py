@@ -508,41 +508,50 @@ async def test_the_deadline_stops_the_jobs_its_command_started():
 # A job's shell ignores INT, but what it forks right now takes it, so the
 # job goes on past it with 130: a program, a subshell whole, and each
 # stage of a pipeline still running, one that ended keeping its status. A
-# function or a builtin the job's shell runs (`f &`) ends with it.
+# function or a builtin the job's shell runs (`f &`) ends with it. The
+# deadline gives the jobs two seconds to reach their programs, and the
+# line then waits for the files they write, not a fixed time, so a loaded
+# runner changes neither side of the INT.
 @pytest.mark.asyncio
 async def test_an_int_ends_the_program_a_job_runs_and_the_job_goes_on():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         io = await ws.shell(
-            "timeout -s INT 1 sh -c '{ sleep 30; echo $? > /a; } & "
+            "timeout -s INT 2 sh -c '{ sleep 30; echo $? > /a; } & "
             "{ sleep 30 | cat; echo ${PIPESTATUS[@]} > /b; } & "
             "sleep 30 && : || echo $? > /c & "
             "{ true | sleep 30 | true; echo ${PIPESTATUS[@]} > /e; } & "
             "{ (sleep 30; echo in > /f); echo $? > /g; } & "
             "f() { sleep 30; echo > /d; }; f & sleep 30'; "
-            "sleep 1.5; cat /a /b /c /e /g; test -e /d || test -e /f; echo $?"
+            "for i in $(seq 200); do test -s /a && test -s /b && "
+            "test -s /c && test -s /e && test -s /g && break; sleep 0.05; "
+            "done; cat /a /b /c /e /g; test -e /d || test -e /f; echo $?"
         )
         out = (await io.stdout_str()).splitlines()
+        err = await io.stderr_str()
     finally:
         await ws.close()
-    assert out == ["130", "130 130", "130", "0 130 0", "130", "1"]
+    assert (out, err) == (["130", "130 130", "130", "0 130 0", "130", "1"], "")
 
 
 # Every bash shell ignores QUIT, a job's and a function job's alike, so
-# timeout's QUIT ends only the program each job runs right now.
+# timeout's QUIT ends only the program each job runs right now. The line
+# waits for the jobs' files as the INT case does.
 @pytest.mark.asyncio
 async def test_a_quit_ends_the_program_a_job_runs_and_every_job_goes_on():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         io = await ws.shell(
-            "timeout -s QUIT 1 sh -c '{ sleep 30; echo $? > /a; } & "
+            "timeout -s QUIT 2 sh -c '{ sleep 30; echo $? > /a; } & "
             "f() { sleep 30; echo $? > /d; }; f & sleep 30'; "
-            "sleep 1.5; cat /a /d"
+            "for i in $(seq 200); do test -s /a && test -s /d && break; "
+            "sleep 0.05; done; cat /a /d"
         )
         out = (await io.stdout_str()).splitlines()
+        err = await io.stderr_str()
     finally:
         await ws.close()
-    assert out == ["131", "131"]
+    assert (out, err) == (["131", "131"], "")
 
 
 @pytest.mark.asyncio
