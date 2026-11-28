@@ -12,81 +12,75 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import type { NotionAccessor } from '../../accessor/notion.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { byteLength, NAME_MAX_BYTES } from '../../utils/sanitize.ts'
 import { NotionVFS } from '../../vfs/notion/notion.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
+import {
+  CHILD,
+  CHILDREN,
+  DATA_SOURCE,
+  DATABASE,
+  DB,
+  DB_DIR,
+  DEMO,
+  LONG,
+  LONG_TITLE,
+  NotionWorkspace,
+  OTHER_DB,
+  QUERY,
+  ROW_DIR,
+  SEARCH,
+  SOURCE,
+  SOURCE_DIR,
+  TOP,
+} from '../../../tests/core/notion/workspace.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { rowsOf } from '../hierarchy/probe.ts'
 import { jsonBytes } from '../render/json.ts'
-import type { NotionTransport } from './client.ts'
 import { normalizeDatabase } from './normalize.ts'
 import { formatSegment } from './pathing.ts'
 import { readdir as rawOperation } from './readdir.ts'
 
-class FakeTransport implements NotionTransport {
-  public readonly invocations: { name: string; args: Record<string, unknown> }[] = []
-  private readonly responses = new Map<string, Record<string, unknown>[]>()
+const ROADMAP = 'dddd0002-0000-4000-8000-000000000002'
+let origin = ''
+let notion: NotionWorkspace
 
-  enqueue(toolName: string, response: Record<string, unknown>): void {
-    const list = this.responses.get(toolName)
-    if (list === undefined) {
-      this.responses.set(toolName, [response])
-    } else {
-      list.push(response)
-    }
-  }
+beforeAll(async () => {
+  origin = await serve('notion')
+})
 
-  callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    this.invocations.push({ name, args })
-    const list = this.responses.get(name) ?? []
-    if (list.length === 0) return Promise.reject(new Error(`no canned response for ${name}`))
-    const response = list.shift()
-    if (response === undefined) return Promise.reject(new Error(`no canned response for ${name}`))
-    return Promise.resolve(response)
-  }
-}
+beforeEach(async () => {
+  notion = new NotionWorkspace(origin)
+  await notion.reset()
+})
 
-function makeAccessor(transport: NotionTransport): NotionAccessor {
-  return { transport }
-}
+afterEach(async () => {
+  await notion.close()
+})
 
 function spec(virtual: string, prefix = ''): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: mountKey(virtual, prefix) })
 }
 
-const TOP1_ID = 'aaaa1111-2222-3333-4444-555566667777'
-const TOP2_ID = 'bbbb2222-3333-4444-5555-666677778888'
-const CHILD1_ID = 'cccc1111-2222-3333-4444-555566667777'
-const CHILD2_ID = 'dddd2222-3333-4444-5555-666677778888'
-const DB_ID = 'ffff1111-2222-3333-4444-555566667777'
-
-function topPage(id: string, title: string): Record<string, unknown> {
-  return {
-    id,
-    object: 'page',
-    parent: { type: 'workspace', workspace: true },
-    last_edited_time: '2024-01-02T00:00:00Z',
-    properties: {
-      title: { type: 'title', title: [{ plain_text: title }] },
-    },
-  }
+async function requests(): Promise<string[]> {
+  return notion.run.requests()
 }
 
 describe('notion readdir root', () => {
   it('lists the pages and databases virtual roots without any API call', async () => {
-    const transport = new FakeTransport()
-    const out = await readdir(makeAccessor(transport), spec('/'))
+    const out = await readdir(notion.accessor(), spec('/'))
     expect(out).toEqual(['/pages', '/databases'])
-    expect(transport.invocations).toHaveLength(0)
+    expect(await requests()).toEqual([])
   })
 
   it('honors prefix for the virtual root', async () => {
-    const transport = new FakeTransport()
     const out = await readdir(
-      makeAccessor(transport),
+      notion.accessor(),
       new PathSpec({
         virtual: '/notion',
         directory: '/notion',
@@ -99,256 +93,127 @@ describe('notion readdir root', () => {
   it('throws ENOENT for an unknown top-level dir', async () => {
     // Returning [] made `ls` and `tree` report a bogus path as
     // real-but-empty, and left `rg` without a message.
-    const transport = new FakeTransport()
-    await expect(readdir(makeAccessor(transport), spec('/no-id-here/'))).rejects.toMatchObject({
+    await expect(readdir(notion.accessor(), spec('/no-id-here/'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
-    expect(transport.invocations).toHaveLength(0)
+    expect(await requests()).toEqual([])
   })
 })
 
+const TOP_PAGES = [`/pages/Top1__${TOP}`, `/pages/Demo_page__${DEMO}`, `/pages/Roadmap__${ROADMAP}`]
+
 describe('notion readdir pages', () => {
   it('lists top-level pages with workspace parents under /pages', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-post-search', {
-      results: [
-        topPage(TOP1_ID, 'Top1'),
-        topPage(TOP2_ID, 'Top2'),
-        {
-          id: 'eeee3333-4444-5555-6666-777788889999',
-          object: 'page',
-          parent: { type: 'page_id', page_id: 'other' },
-          properties: { title: { type: 'title', title: [{ plain_text: 'NestedNotShown' }] } },
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    const out = await readdir(makeAccessor(transport), spec('/pages'))
-    expect(out).toEqual([`/pages/Top1__${TOP1_ID}`, `/pages/Top2__${TOP2_ID}`])
+    // Top1's child page and the rows are pages too, under other parents.
+    expect(await readdir(notion.accessor(), spec('/pages'))).toEqual(TOP_PAGES)
   })
 
   it('honors prefix when listing pages', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-post-search', {
-      results: [topPage(TOP1_ID, 'Top1'), topPage(TOP2_ID, 'Top2')],
-      has_more: false,
-      next_cursor: null,
-    })
     const out = await readdir(
-      makeAccessor(transport),
+      notion.accessor(),
       new PathSpec({
         virtual: '/notion/pages',
         directory: '/notion/pages',
         vfsPath: mountKey('/notion/pages', '/notion'),
       }),
     )
-    expect(out).toEqual([`/notion/pages/Top1__${TOP1_ID}`, `/notion/pages/Top2__${TOP2_ID}`])
+    expect(out).toEqual(TOP_PAGES.map((page) => `/notion${page}`))
   })
 })
-
-const DS_ID = 'cccc1111222233334444555566667777'
-
-function database(): Record<string, unknown> {
-  return {
-    id: DB_ID,
-    object: 'database',
-    title: [{ plain_text: 'Tasks' }],
-    url: 'https://notion.test/db',
-    created_time: '2024-01-01T00:00:00Z',
-    last_edited_time: '2024-02-03T00:00:00Z',
-    parent: { type: 'workspace' },
-    data_sources: [{ id: DS_ID, name: 'Tasks' }],
-  }
-}
-
-function dataSource(): Record<string, unknown> {
-  return {
-    id: DS_ID,
-    object: 'data_source',
-    title: [{ plain_text: 'Tasks' }],
-    parent: { type: 'database_id', database_id: DB_ID },
-    properties: { Name: { type: 'title' } },
-  }
-}
 
 describe('notion readdir databases', () => {
   // Search answers with data sources since 2025-09-03, so the set of databases
   // is their distinct parents and each one costs a retrieve for its title.
   it('lists databases as the distinct parents of the searched data sources', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-post-search', {
-      results: [
-        {
-          id: DS_ID,
-          object: 'data_source',
-          title: [{ plain_text: 'Tasks' }],
-          parent: { type: 'database_id', database_id: DB_ID },
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    transport.enqueue('API-retrieve-a-database', database())
-    const out = await readdir(makeAccessor(transport), spec('/databases'))
-    expect(out).toEqual([`/databases/Tasks__${DB_ID}`])
-    expect(transport.invocations[0]?.args).toEqual({
-      filter: { value: 'data_source', property: 'object' },
-      page_size: 100,
-    })
-    expect(transport.invocations[1]).toEqual({
-      name: 'API-retrieve-a-database',
-      args: { database_id: DB_ID },
-    })
+    const out = await readdir(notion.accessor(), spec('/databases'))
+    expect(out).toEqual([DB_DIR, `/databases/Other__${OTHER_DB}`])
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([
+      { filter: { value: 'data_source', property: 'object' }, page_size: 100 },
+    ])
+    expect(await notion.paths(DATABASE)).toEqual([
+      `/v1/databases/${DB}`,
+      `/v1/databases/${OTHER_DB}`,
+    ])
   })
 
   it('lists a database directory as its data sources beside database.json', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-database', database())
-    const dirPath = `/databases/Tasks__${DB_ID}`
-    const out = await readdir(makeAccessor(transport), spec(dirPath))
-    expect(out).toEqual([`${dirPath}/database.json`, `${dirPath}/Tasks__${DS_ID}`])
+    const out = await readdir(notion.accessor(), spec(DB_DIR))
+    expect(out).toEqual([`${DB_DIR}/database.json`, SOURCE_DIR])
   })
 
   it('lists the schema and rows.jsonl under a data source, never the rows', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-data-source', dataSource())
-    const dirPath = `/databases/Tasks__${DB_ID}/Tasks__${DS_ID}`
-    const out = await readdir(makeAccessor(transport), spec(dirPath))
-    expect(out).toEqual([`${dirPath}/data_source.json`, `${dirPath}/rows.jsonl`])
-    expect(transport.invocations.map((call) => call.name)).toEqual(['API-retrieve-a-data-source'])
+    const out = await readdir(notion.accessor(), spec(SOURCE_DIR))
+    expect(out).toEqual([`${SOURCE_DIR}/data_source.json`, `${SOURCE_DIR}/rows.jsonl`])
+    expect(await notion.paths(DATA_SOURCE)).toEqual([`/v1/data_sources/${SOURCE}`])
+    expect(await notion.paths(QUERY, 'POST')).toEqual([])
   })
 
   it('lists a row by its path, as any page', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-page', {
-      ...topPage(TOP1_ID, 'Row A'),
-      parent: { data_source_id: DS_ID },
-    })
-    transport.enqueue('API-retrieve-block-children', {
-      results: [
-        {
-          id: CHILD1_ID,
-          type: 'child_page',
-          child_page: { title: 'Notes' },
-          last_edited_time: '2024-01-05T00:00:00Z',
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    const dirPath = `/databases/Tasks__${DB_ID}/Tasks__${DS_ID}/Row_A__${TOP1_ID}`
-    const out = await readdir(makeAccessor(transport), spec(dirPath))
-    expect(out).toEqual([`${dirPath}/page.json`, `${dirPath}/Notes__${CHILD1_ID}`])
-    expect(transport.invocations[1]?.args).toEqual({ block_id: TOP1_ID, page_size: 100 })
+    const out = await readdir(notion.accessor(), spec(ROW_DIR))
+    expect(out).toEqual([`${ROW_DIR}/page.json`, `${ROW_DIR}/Child__${CHILD}`])
+    expect((await notion.run.params('GET', CHILDREN)).map((p) => p.page_size)).toEqual(['100'])
   })
 
   it('sizes database.json from the retrieved database', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-post-search', {
-      results: [
-        {
-          id: DS_ID,
-          object: 'data_source',
-          parent: { type: 'database_id', database_id: DB_ID },
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    transport.enqueue('API-retrieve-a-database', database())
-    transport.enqueue('API-retrieve-a-database', database())
-    const vfs = new NotionVFS({ accessor: makeAccessor(transport) })
+    const vfs = new NotionVFS({ accessor: notion.accessor() })
     const ws = new Workspace({ '/': vfs })
-    const dirPath = `/databases/Tasks__${DB_ID}`
-    await ws.dispatch('readdir', dirPath)
-    const row = (await ws.dispatch('stat', `${dirPath}/database.json`)) as FileStat
-    expect(row.size).toBe(jsonBytes(normalizeDatabase(database())).byteLength)
+    await ws.dispatch('readdir', DB_DIR)
+    const row = (await ws.dispatch('stat', `${DB_DIR}/database.json`)) as FileStat
+    const database = await notion.get('databases', DB)
+    expect(row.size).toBe(jsonBytes(normalizeDatabase(database)).byteLength)
   })
 })
 
 describe('notion readdir subtree', () => {
   it('lists page.json first followed by child pages, ignoring non-page blocks', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-block-children', {
-      results: [
-        {
-          id: CHILD1_ID,
-          type: 'child_page',
-          child_page: { title: 'ChildA' },
-        },
-        { id: 'block-x', type: 'paragraph' },
-        {
-          id: CHILD2_ID,
-          type: 'child_page',
-          child_page: { title: 'ChildB' },
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    const dirPath = `/pages/Top1__${TOP1_ID}`
-    const out = await readdir(makeAccessor(transport), spec(dirPath))
+    // Top1 holds a paragraph and one child page.
+    const dirPath = `/pages/Top1__${TOP}`
+    const out = await readdir(notion.accessor(), spec(dirPath))
     expect(out).toEqual([
       `${dirPath}/page.json`,
-      `${dirPath}/ChildA__${CHILD1_ID}`,
-      `${dirPath}/ChildB__${CHILD2_ID}`,
+      `${dirPath}/${formatSegment({ id: LONG, title: LONG_TITLE })}`,
     ])
-    expect(transport.invocations).toHaveLength(1)
-    expect(transport.invocations[0]?.args).toEqual({
-      block_id: TOP1_ID,
-      page_size: 100,
-    })
+    expect(await notion.paths(CHILDREN)).toEqual([`/v1/blocks/${TOP}/children`])
+    expect((await notion.run.params('GET', CHILDREN)).map((p) => p.page_size)).toEqual(['100'])
   })
 
   it('throws ENOENT when the last segment is not a valid notion segment', async () => {
-    const transport = new FakeTransport()
     let captured: unknown = null
     try {
-      await readdir(makeAccessor(transport), spec('/pages/no-id-here/'))
+      await readdir(notion.accessor(), spec('/pages/no-id-here/'))
     } catch (err) {
       captured = err
     }
     expect(captured).not.toBeNull()
     expect(captured).toBeInstanceOf(Error)
     expect((captured as { code?: string }).code).toBe('ENOENT')
-    expect(transport.invocations).toHaveLength(0)
+    expect(await requests()).toEqual([])
   })
 
   it('honors prefix when listing a subtree', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-block-children', {
-      results: [{ id: CHILD1_ID, type: 'child_page', child_page: { title: 'ChildA' } }],
-      has_more: false,
-      next_cursor: null,
-    })
-    const dirPath = `/notion/pages/Top1__${TOP1_ID}`
+    const dirPath = `/notion/pages/Top1__${TOP}`
     const out = await readdir(
-      makeAccessor(transport),
+      notion.accessor(),
       new PathSpec({
         virtual: dirPath,
         directory: dirPath,
         vfsPath: mountKey(dirPath, '/notion'),
       }),
     )
-    expect(out).toEqual([`${dirPath}/page.json`, `${dirPath}/ChildA__${CHILD1_ID}`])
+    expect(out).toEqual([
+      `${dirPath}/page.json`,
+      `${dirPath}/${formatSegment({ id: LONG, title: LONG_TITLE })}`,
+    ])
   })
 })
 
 describe('notion readdir long child titles', () => {
   it('budgets a CJK child page title instead of composing it inline', async () => {
-    const title = '会議'.repeat(100)
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-block-children', {
-      results: [{ id: CHILD1_ID, type: 'child_page', child_page: { title } }],
-      has_more: false,
-      next_cursor: null,
-    })
-    const dirPath = `/pages/Top1__${TOP1_ID}`
-    const out = await readdir(makeAccessor(transport), spec(dirPath))
+    const dirPath = `/pages/Top1__${TOP}`
+    const out = await readdir(notion.accessor(), spec(dirPath))
     const child = out.find((p) => !p.endsWith('page.json'))?.slice(dirPath.length + 1)
 
-    expect(child).toBe(formatSegment({ id: CHILD1_ID, title }))
+    expect(child).toBe(formatSegment({ id: LONG, title: LONG_TITLE }))
     expect(byteLength(child ?? '')).toBeLessThanOrEqual(NAME_MAX_BYTES)
   })
 })

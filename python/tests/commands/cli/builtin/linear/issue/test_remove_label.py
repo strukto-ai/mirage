@@ -16,35 +16,16 @@ import json
 
 import pytest
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.issue.remove_label import remove_label
 from mirage.commands.config import Context
-from mirage.core.linear.config import LinearConfig
 from mirage.io.types import materialize
-
-ACCESSOR = LinearAccessor(LinearConfig(api_key="lin_api_test"))
 
 
 @pytest.mark.asyncio
-async def test_keeps_every_other_label(monkeypatch):
-    async def fake_labels(accessor, texts, fl):
-        return "i1", ["keep", "drop"], "drop"
-
-    seen = {}
-
-    async def fake_update(accessor, **fields):
-        seen.update(fields)
-        return {"id": "i1"}
-
-    globals_ = remove_label.__globals__
-    monkeypatch.setitem(globals_, "issue_labels", fake_labels)
-    monkeypatch.setitem(globals_, "issue_update", fake_update)
-    monkeypatch.setitem(globals_, "normalize_issue", lambda issue: issue)
-    out, _ = await remove_label(ACCESSOR, [], ["ENG-1"], Context(flags={}))
-    assert seen == {
-        "issue_id": "i1",
-        "title": None,
-        "description": None,
-        "label_ids": ["keep"],
-    }
-    assert json.loads(await materialize(out)) == {"id": "i1"}
+async def test_keeps_every_other_label(accessor):
+    out, _ = await remove_label(
+        accessor, [], ["ENG-2"], Context(flags={"label_name": "bug"})
+    )
+    issue = json.loads(await materialize(out))
+    assert issue["issue_id"] == "ISSUE2"
+    assert issue["label_ids"] == ["L2"]

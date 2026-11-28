@@ -12,28 +12,37 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { TrelloConfig } from '../../core/trello/config.ts'
 import { ops } from '../../test-utils.ts'
 import { PathSpec, VFSName } from '../../types.ts'
+import { TrelloAccount, WORKSPACES } from '../../../tests/core/trello/account.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { redactedConfigDump } from '../secrets.ts'
 import { TrelloVFS, VFS_MD } from './trello.ts'
 
-function jsonResponse(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    headers: { 'content-type': 'application/json' },
-  })
-}
+const WORKSPACES_DIR = new PathSpec({
+  virtual: '/workspaces',
+  directory: '/workspaces',
+  vfsPath: 'workspaces',
+})
 
 describe('TrelloVFS', () => {
-  const originalFetch = globalThis.fetch
+  let origin = ''
+  let trello: TrelloAccount
 
-  beforeEach(() => {
-    globalThis.fetch = vi.fn(() => Promise.resolve(jsonResponse([]))) as unknown as typeof fetch
+  beforeAll(async () => {
+    origin = await serve('trello')
   })
 
-  afterEach(() => {
-    globalThis.fetch = originalFetch
+  beforeEach(async () => {
+    trello = new TrelloAccount(origin)
+    await trello.reset()
+  })
+
+  afterEach(async () => {
+    await trello.close()
   })
 
   it('constructs with apiKey/apiToken and exposes expected fields', () => {
@@ -58,26 +67,25 @@ describe('TrelloVFS', () => {
     })
   })
 
-  it('readdir(/workspaces) calls api.trello.com directly with key+token in URL', async () => {
-    const fetchMock = vi.fn((url: string | URL | Request) => {
-      const u = url instanceof URL ? url.href : url instanceof Request ? url.url : url
-      if (u.includes('/members/me/organizations')) {
-        return Promise.resolve(
-          jsonResponse([
-            { id: 'w1', displayName: 'Acme' },
-            { id: 'w2', displayName: 'Beta' },
-          ]),
-        )
-      }
-      return Promise.resolve(jsonResponse([]))
-    })
-    globalThis.fetch = fetchMock as unknown as typeof fetch
-    const r = new TrelloVFS({ apiKey: 'KEY', apiToken: 'TOK' })
-    const out = await ops(r).readdir(
-      new PathSpec({ virtual: '/workspaces', directory: '/workspaces', vfsPath: 'workspaces' }),
-    )
+  it('readdir(/workspaces) lists the workspaces with key+token in the URL', async () => {
+    const out = await ops(new TrelloVFS(trello.config())).readdir(WORKSPACES_DIR)
     expect(out).toEqual(['/workspaces/Acme__w1', '/workspaces/Beta__w2'])
-    expect(fetchMock).toHaveBeenCalled()
+    const [asked] = await trello.run.params('GET', WORKSPACES)
+    expect(asked).toMatchObject({ key: 'unit-key', token: 'unit-token' })
+  })
+
+  // Nothing local answers at api.trello.com, so the default root is checked
+  // on the URL the first request is sent to, and that request goes nowhere.
+  it('calls api.trello.com by default', async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response('[]', { headers: { 'content-type': 'application/json' } })),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      await ops(new TrelloVFS({ apiKey: 'KEY', apiToken: 'TOK' })).readdir(WORKSPACES_DIR)
+    } finally {
+      vi.unstubAllGlobals()
+    }
     const firstArg = (fetchMock.mock.calls[0] as unknown[])[0]
     const firstUrl =
       firstArg instanceof URL
@@ -91,39 +99,13 @@ describe('TrelloVFS', () => {
   })
 
   it('honors custom baseUrl override', async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse([])))
-    globalThis.fetch = fetchMock as unknown as typeof fetch
-    const r = new TrelloVFS({
-      apiKey: 'k',
-      apiToken: 't',
-      baseUrl: 'https://my.proxy.example/trello',
-    })
-    await ops(r).readdir(
-      new PathSpec({ virtual: '/workspaces', directory: '/workspaces', vfsPath: 'workspaces' }),
-    )
-    const firstArg = (fetchMock.mock.calls[0] as unknown[])[0]
-    const firstUrl =
-      firstArg instanceof URL
-        ? firstArg.href
-        : firstArg instanceof Request
-          ? firstArg.url
-          : String(firstArg)
-    expect(firstUrl).toContain('https://my.proxy.example/trello/members/me/organizations')
-    expect(firstUrl).not.toContain('api.trello.com')
+    await ops(new TrelloVFS(trello.config())).readdir(WORKSPACES_DIR)
+    expect(await trello.count(WORKSPACES)).toBe(1)
   })
 
   it('applies workspaceId filter', async () => {
-    globalThis.fetch = vi.fn(() =>
-      Promise.resolve(
-        jsonResponse([
-          { id: 'w1', displayName: 'Acme' },
-          { id: 'w2', displayName: 'Beta' },
-        ]),
-      ),
-    ) as unknown as typeof fetch
-    const r = new TrelloVFS({ apiKey: 'k', apiToken: 't', workspaceId: 'w2' })
-    const out = await ops(r).readdir(
-      new PathSpec({ virtual: '/workspaces', directory: '/workspaces', vfsPath: 'workspaces' }),
+    const out = await ops(new TrelloVFS(trello.config({ workspaceId: 'w2' }))).readdir(
+      WORKSPACES_DIR,
     )
     expect(out).toEqual(['/workspaces/Beta__w2'])
   })

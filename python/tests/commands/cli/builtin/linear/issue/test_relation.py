@@ -11,10 +11,10 @@ from mirage.commands.cli.builtin.linear.issue import relation
 from mirage.commands.config import Context
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.linear import client
-from mirage.core.linear.config import LinearConfig
 from mirage.errors.types import CommandTimeoutError
 from mirage.io.types import materialize
 from mirage.policy import Deny, Policy
+from tests.fixtures.linear_account import LinearAccount
 
 A = {"id": "iss_a", "identifier": "ENG-1", "title": "First"}
 B = {"id": "iss_b", "identifier": "ENG-2", "title": "Second"}
@@ -36,37 +36,32 @@ async def rendered(result):
     return json.loads(await materialize(result[0]))
 
 
+async def _relate(linear: LinearAccount, source: str, kind: str, target: str):
+    """A relation another client made, from ``source`` to ``target``."""
+    made = await linear.ask(
+        "CreateIssueRelation",
+        input={"issueId": source, "relatedIssueId": target, "type": kind},
+    )
+    return made["issueRelationCreate"]["issueRelation"]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "kind,source,target,direction",
     [
-        ("BLOCKS", "iss_a", "iss_b", "outgoing"),
-        ("blocked-by", "iss_b", "iss_a", "incoming"),
-        ("related", "iss_a", "iss_b", "outgoing"),
-        ("duplicate", "iss_a", "iss_b", "outgoing"),
+        ("BLOCKS", "ISSUE1", "ISSUE2", "outgoing"),
+        ("blocked-by", "ISSUE2", "ISSUE1", "incoming"),
+        ("related", "ISSUE1", "ISSUE2", "outgoing"),
+        ("duplicate", "ISSUE1", "ISSUE2", "outgoing"),
     ],
 )
 async def test_add_resolves_both_operands_and_preserves_direction(
-    monkeypatch, kind, source, target, direction
+    linear_account, accessor, kind, source, target, direction
 ):
     stored = "blocks" if kind.lower() == "blocked-by" else kind.lower()
-    row = {
-        "id": "r1",
-        "type": stored,
-        "issue": A if source == "iss_a" else B,
-        "relatedIssue": B if target == "iss_b" else A,
-    }
-    request = AsyncMock(
-        side_effect=[
-            {"issue": A},
-            {"issue": B},
-            {"issueRelationCreate": {"success": True, "issueRelation": row}},
-        ]
-    )
-    monkeypatch.setattr(client, "graphql_request", request)
     result = await rendered(
         await relation.add(
-            None,
+            accessor,
             [],
             ["eng-1", kind, "https://linear.app/acme/issue/ENG-2/title"],
             Context(),
@@ -75,12 +70,20 @@ async def test_add_resolves_both_operands_and_preserves_direction(
     assert result["issue_key"] == "ENG-1"
     assert result["related_issue_key"] == "ENG-2"
     assert result["direction"] == direction
-    assert request.await_args.args[2] == {
-        "input": {"issueId": source, "relatedIssueId": target, "type": stored}
-    }
-    assert request.await_args_list[0].args[2] == {"issueId": "ENG-1"}
-    assert request.await_args_list[1].args[2] == {"issueId": "ENG-2"}
-    assert request.await_count == 3
+    assert await linear_account.asked() == [
+        ("GetIssueId", {"issueId": "ENG-1"}),
+        ("GetIssueId", {"issueId": "ENG-2"}),
+        (
+            "CreateIssueRelation",
+            {
+                "input": {
+                    "issueId": source,
+                    "relatedIssueId": target,
+                    "type": stored,
+                }
+            },
+        ),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -120,16 +123,33 @@ def test_reference_forms(reference, expected):
         ["ENG-1", "blocks", "ENG-2", "extra"],
     ],
 )
-async def test_invalid_operands_send_no_requests(monkeypatch, texts):
-    request = AsyncMock()
-    monkeypatch.setattr(client, "graphql_request", request)
+async def test_invalid_operands_send_no_requests(
+    linear_account, accessor, texts
+):
     with pytest.raises(ValueError):
-        await relation.add(None, [], texts, Context())
-    request.assert_not_called()
+        await relation.add(accessor, [], texts, Context())
+    assert await linear_account.asked() == []
 
 
 @pytest.mark.asyncio
 async def test_list_reads_both_connections_and_marks_incoming_duplicates(
+    linear_account, accessor
+):
+    await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
+    await _relate(linear_account, "ISSUE2", "duplicate", "ISSUE1")
+    result = await rendered(
+        await relation.list_relations(accessor, [], ["ENG-1"], Context())
+    )
+    assert [
+        (row["type"], row["direction"], row["related_issue_key"])
+        for row in result
+    ] == [("blocks", "outgoing", "ENG-2"), ("duplicate", "incoming", "ENG-2")]
+
+
+# Paging past a first page takes more relations than a small world holds,
+# so these two answer each page as Linear would, cursor by cursor.
+@pytest.mark.asyncio
+async def test_list_follows_each_connections_cursor(
     monkeypatch,
 ):
     duplicate = {
@@ -162,7 +182,7 @@ async def test_list_reads_both_connections_and_marks_incoming_duplicates(
 
 
 @pytest.mark.asyncio
-async def test_delete_finds_exact_direction_after_later_pages(monkeypatch):
+async def test_delete_finds_its_relation_on_a_later_page(monkeypatch):
     request = AsyncMock(
         side_effect=[
             {"issue": B},
@@ -188,24 +208,44 @@ async def test_delete_finds_exact_direction_after_later_pages(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_delete_finds_the_exact_direction(linear_account, accessor):
+    made = await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
+    await linear_account.run.record_requests()
+    result = await rendered(
+        await relation.delete_relation(
+            accessor,
+            [],
+            ["ENG-2", "blocked-by", "ENG-1"],
+            Context(flags={"yes": True}),
+        )
+    )
+    assert result["type"] == "blocked-by"
+    assert result["direction"] == "incoming"
+    asked = await linear_account.asked()
+    assert asked[-1] == ("DeleteIssueRelation", {"id": made["id"]})
+    assert asked[2][1]["issueId"] == "ISSUE1"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("exists", [True, False])
 async def test_delete_lookup_precedes_noninteractive_confirmation(
-    monkeypatch, exists
+    linear_account, accessor, exists
 ):
-    request = AsyncMock(
-        side_effect=[{"issue": A}, {"issue": B}, page([ROW] if exists else [])]
-    )
-    monkeypatch.setattr(client, "graphql_request", request)
+    if exists:
+        await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
+        await linear_account.run.record_requests()
     with pytest.raises(
         ValueError if exists else FileNotFoundError,
         match="--yes" if exists else "relation",
     ):
         await relation.delete_relation(
-            None, [], ["ENG-1", "blocks", "ENG-2"], Context()
+            accessor, [], ["ENG-1", "blocks", "ENG-2"], Context()
         )
-    assert request.await_count == 3
+    assert len(await linear_account.asked()) == 3
 
 
+# How the client reads a reply a faithful Linear never sends, or a reply
+# lost on the way: each is answered in place of the service.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cursor", [None, "", "same"])
 async def test_relation_pagination_refuses_nonadvancing_cursors(
@@ -243,7 +283,18 @@ async def test_failed_mutations_are_not_retried(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("issue", [None, {"id": ""}, {"id": "x"}])
+async def test_an_unknown_issue_never_mutates(linear_account, accessor):
+    with pytest.raises((FileNotFoundError, client.LinearAPIError)):
+        await relation.add(
+            accessor, [], ["ENG-404", "blocks", "ENG-2"], Context()
+        )
+    assert [name for name, _ in await linear_account.asked()] == ["GetIssueId"]
+
+
+# Linear always answers a found issue with its id; these hand the client
+# an id that is empty or names something else.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("issue", [{"id": ""}, {"id": "x"}])
 async def test_bad_issue_resolution_never_mutates(monkeypatch, issue):
     request = AsyncMock(return_value={"issue": issue})
     monkeypatch.setattr(client, "graphql_request", request)
@@ -281,19 +332,15 @@ async def test_unconfirmed_created_relation_reports_unknown_outcome_once(
 
 @pytest.mark.asyncio
 async def test_actual_shell_policy_refuses_relation_write_before_requests(
-    monkeypatch,
+    linear_account,
 ):
     class NoWrites(Policy):
         async def pre_command(self, ctx):
             return Deny("read only") if ctx.write else None
 
-    request = AsyncMock()
-    monkeypatch.setattr(client, "graphql_request", request)
     workspace = Workspace({}, policies=[NoWrites()])
     try:
-        workspace.register_cli(
-            "linear", LINEAR, LinearConfig(api_key="lin_api_local_test")
-        )
+        workspace.register_cli("linear", LINEAR, linear_account.config())
         result = await workspace.shell(
             "linear issue relation add ENG-1 duplicate ENG-2"
         )
@@ -301,7 +348,7 @@ async def test_actual_shell_policy_refuses_relation_write_before_requests(
         assert result.decision.reason == "read only"
     finally:
         await workspace.close()
-    request.assert_not_called()
+    assert await linear_account.asked() == []
 
 
 @pytest.mark.asyncio
@@ -376,21 +423,16 @@ async def test_caller_cancellation_and_budget_timeout_propagate(
 
 
 @pytest.mark.asyncio
-async def test_delete_binds_confirmation_to_resolved_spec(monkeypatch):
-    request = AsyncMock(
-        side_effect=[
-            {"issue": A},
-            {"issue": B},
-            page([ROW]),
-            {"issueRelationDelete": {"success": True}},
-        ]
-    )
-    monkeypatch.setattr(client, "graphql_request", request)
+async def test_delete_binds_confirmation_to_resolved_spec(
+    linear_account, accessor
+):
+    await _relate(linear_account, "ISSUE1", "blocks", "ISSUE2")
+    await linear_account.run.record_requests()
     with pytest.raises(KeyError, match="not declared"):
         await relation.delete_relation(
-            None,
+            accessor,
             [],
             ["ENG-1", "blocks", "ENG-2"],
             Context(flags={"yes": True}, spec=CommandSpec(name="delete")),
         )
-    assert request.await_count == 3
+    assert len(await linear_account.asked()) == 3

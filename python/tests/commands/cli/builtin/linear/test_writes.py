@@ -16,7 +16,6 @@ import json
 
 import pytest
 
-from mirage.accessor.linear import LinearAccessor
 from mirage.commands.cli.builtin.linear.comment.add import add as comment_add
 from mirage.commands.cli.builtin.linear.issue.add_label import add_label
 from mirage.commands.cli.builtin.linear.issue.create import create
@@ -24,10 +23,7 @@ from mirage.commands.cli.builtin.linear.issue.set_priority import set_priority
 from mirage.commands.cli.builtin.linear.issue.set_project import set_project
 from mirage.commands.cli.builtin.linear.issue.transition import transition
 from mirage.commands.config import Context
-from mirage.core.linear.config import LinearConfig
 from mirage.io.types import materialize
-
-ACCESSOR = LinearAccessor(LinearConfig(api_key="lin_api_test"))
 
 
 async def _json(out):
@@ -35,26 +31,9 @@ async def _json(out):
 
 
 @pytest.mark.asyncio
-async def test_create_resolves_team_and_reads_stdin(monkeypatch):
-    async def fake_resolve_team(accessor, token):
-        return {"id": "team-1", "key": token}
-
-    async def fake_issue_create(accessor, *, team_id, title, description):
-        return {
-            "id": "i1",
-            "team_id": team_id,
-            "title": title,
-            "description": description,
-        }
-
-    def fake_normalize(issue):
-        return issue
-
-    monkeypatch.setitem(create.__globals__, "resolve_team", fake_resolve_team)
-    monkeypatch.setitem(create.__globals__, "issue_create", fake_issue_create)
-    monkeypatch.setitem(create.__globals__, "normalize_issue", fake_normalize)
+async def test_create_resolves_team_and_reads_stdin(accessor):
     out, _io = await create(
-        ACCESSOR,
+        accessor,
         [],
         [],
         Context(
@@ -62,163 +41,44 @@ async def test_create_resolves_team_and_reads_stdin(monkeypatch):
         ),
     )
     data = await _json(out)
-    assert data["team_id"] == "team-1"
+    assert data["team_id"] == "TEAM1"
     assert data["description"] == "body from stdin"
 
 
 @pytest.mark.asyncio
-async def test_transition_resolves_state_name(monkeypatch):
-    async def fake_resolve_issue(accessor, token):
-        return "issue-uuid"
-
-    async def fake_list_teams(accessor):
-        return [
-            {"states": {"nodes": [{"id": "state-2", "name": "In Review"}]}}
-        ]
-
-    async def fake_issue_update(
-        accessor, *, issue_id, title, description, state_id
-    ):
-        return {"id": issue_id, "state_id": state_id}
-
-    def fake_normalize(issue):
-        return issue
-
-    monkeypatch.setitem(
-        transition.__globals__, "resolve_issue", fake_resolve_issue
-    )
-    monkeypatch.setitem(
-        transition.__globals__, "issue_update", fake_issue_update
-    )
-    monkeypatch.setitem(
-        transition.__globals__, "normalize_issue", fake_normalize
-    )
-    resolve_state = transition.__globals__["resolve_state_id"]
-    monkeypatch.setitem(
-        resolve_state.__globals__, "list_teams", fake_list_teams
-    )
+async def test_transition_resolves_state_name(accessor):
     out, _io = await transition(
-        ACCESSOR, [], ["ENG-42"], Context(flags={"state_name": "In Review"})
+        accessor, [], ["ENG-1"], Context(flags={"state_name": "In Review"})
     )
-    assert (await _json(out))["state_id"] == "state-2"
+    assert (await _json(out))["state_id"] == "ST2"
 
 
 @pytest.mark.asyncio
-async def test_set_priority_forwards_int(monkeypatch):
-    async def fake_resolve_issue(accessor, token):
-        return "issue-uuid"
-
-    async def fake_issue_update(
-        accessor, *, issue_id, title, description, priority
-    ):
-        return {"id": issue_id, "priority": priority}
-
-    def fake_normalize(issue):
-        return issue
-
-    monkeypatch.setitem(
-        set_priority.__globals__, "resolve_issue", fake_resolve_issue
-    )
-    monkeypatch.setitem(
-        set_priority.__globals__, "issue_update", fake_issue_update
-    )
-    monkeypatch.setitem(
-        set_priority.__globals__, "normalize_issue", fake_normalize
-    )
+async def test_set_priority_forwards_int(accessor):
     out, _io = await set_priority(
-        ACCESSOR, [], ["ENG-42"], Context(flags={"priority": "2"})
+        accessor, [], ["ENG-1"], Context(flags={"priority": "3"})
     )
-    assert (await _json(out))["priority"] == 2
+    assert (await _json(out))["priority"] == 3
 
 
 @pytest.mark.asyncio
-async def test_add_label_resolves_label_name(monkeypatch):
-    async def fake_resolve_issue(accessor, token):
-        return "issue-uuid"
-
-    async def fake_get_issue(accessor, issue_id):
-        return {
-            "team": {"id": "team-1"},
-            "labels": {"nodes": [{"id": "lbl-old"}]},
-        }
-
-    async def fake_list_team_labels(accessor, team_id):
-        assert team_id == "team-1"
-        return [{"id": "lbl-bug", "name": "bug"}]
-
-    async def fake_issue_update(
-        accessor, *, issue_id, title, description, label_ids
-    ):
-        return {"id": issue_id, "label_ids": label_ids}
-
-    def fake_normalize(issue):
-        return issue
-
-    helpers = add_label.__globals__["issue_labels"].__globals__
-    monkeypatch.setitem(helpers, "resolve_issue", fake_resolve_issue)
-    monkeypatch.setitem(helpers, "get_issue", fake_get_issue)
-    monkeypatch.setitem(helpers, "list_team_labels", fake_list_team_labels)
-    monkeypatch.setitem(
-        add_label.__globals__, "issue_update", fake_issue_update
-    )
-    monkeypatch.setitem(
-        add_label.__globals__, "normalize_issue", fake_normalize
-    )
+async def test_add_label_resolves_label_name(accessor):
     out, _io = await add_label(
-        ACCESSOR, [], ["ENG-42"], Context(flags={"label_name": "bug"})
+        accessor, [], ["ENG-1"], Context(flags={"label_name": "chore"})
     )
-    assert (await _json(out))["label_ids"] == ["lbl-old", "lbl-bug"]
+    assert (await _json(out))["label_ids"] == ["L1", "L2"]
 
 
 @pytest.mark.asyncio
-async def test_set_project_resolves_project_name(monkeypatch):
-    async def fake_resolve_issue(accessor, token):
-        return "issue-uuid"
-
-    async def fake_get_issue(accessor, issue_id):
-        return {"team": {"id": "team-1"}}
-
-    async def fake_list_team_projects(accessor, team_id):
-        assert team_id == "team-1"
-        return [{"id": "prj-search", "name": "Search"}]
-
-    async def fake_issue_update(
-        accessor, *, issue_id, title, description, project_id
-    ):
-        return {"id": issue_id, "project_id": project_id}
-
-    def fake_normalize(issue):
-        return issue
-
-    monkeypatch.setitem(
-        set_project.__globals__, "resolve_issue", fake_resolve_issue
-    )
-    monkeypatch.setitem(set_project.__globals__, "get_issue", fake_get_issue)
-    monkeypatch.setitem(
-        set_project.__globals__, "issue_update", fake_issue_update
-    )
-    monkeypatch.setitem(
-        set_project.__globals__, "normalize_issue", fake_normalize
-    )
-    resolve_project = set_project.__globals__["resolve_project_id"]
-    monkeypatch.setitem(
-        resolve_project.__globals__,
-        "list_team_projects",
-        fake_list_team_projects,
-    )
+async def test_set_project_resolves_project_name(accessor):
     out, _io = await set_project(
-        ACCESSOR, [], ["ENG-42"], Context(flags={"project_name": "Search"})
+        accessor, [], ["ENG-2"], Context(flags={"project_name": "Mount"})
     )
-    assert (await _json(out))["project_id"] == "prj-search"
+    assert (await _json(out))["project_id"] == "PROJ1"
 
 
 @pytest.mark.asyncio
-async def test_comment_add_requires_body(monkeypatch):
-    async def fake_resolve_issue(accessor, token):
-        return "issue-uuid"
-
-    monkeypatch.setitem(
-        comment_add.__globals__, "resolve_issue", fake_resolve_issue
-    )
+async def test_comment_add_requires_body(linear_account, accessor):
     with pytest.raises(ValueError, match="comment body is required"):
-        await comment_add(ACCESSOR, [], ["ENG-42"], Context())
+        await comment_add(accessor, [], ["ENG-1"], Context())
+    assert await linear_account.count("CommentCreate") == 0

@@ -16,11 +16,12 @@ import pytest
 
 from mirage import Workspace
 from mirage.commands.cli.builtin.ntn import NTN
-from mirage.commands.cli.builtin.ntn.pages import create as pages_create
 from mirage.commands.spec.compile import compile_spec
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
+from tests.fixtures.notion_workspace import PAGE, TOP
 
+# The install of the lines refused before any call reaches Notion.
 CONFIG = {"api_key": "secret"}
 
 # Verbs the official CLI ships that a virtualized CLI deliberately does
@@ -41,20 +42,6 @@ def leaf(*path: str):
     for name in path:
         node = next(c for c in node.subcommands if c.name == name)
     return node
-
-
-def verb(*path: str):
-    """The handler a leaf wraps, for patching the module it lives in.
-
-    Every ntn leaf is registered as ``partial(guarded, verb)`` so an API
-    failure answers in upstream's voice, which puts the partial where the
-    function used to be. Reach through it the same way a ``@command``
-    wrapper is reached through ``__wrapped__``.
-
-    Args:
-        path (str): the subcommand words under the root.
-    """
-    return NTN.handlers[" ".join((*path,))].fn.args[0]
 
 
 def test_tree_shape_matches_the_official_grammar():
@@ -151,37 +138,30 @@ def test_write_classification():
 
 
 @pytest.mark.asyncio
-async def test_installed_tree_dispatches_pages_create(monkeypatch):
-    async def fake_create(accessor, body):
-        return {"id": "P1", "object": "page", "parent": body["parent"]}
-
-    monkeypatch.setitem(
-        pages_create.create.__globals__, "create_page", fake_create
-    )
+async def test_installed_tree_dispatches_pages_create(notion_workspace):
     ws = Workspace({})
-    ws.register_cli("ntn", NTN, CONFIG)
-    io = await ws.shell("ntn pages create --content '# Hi' --parent page:root")
+    ws.register_cli("ntn", NTN, notion_workspace.config())
+    io = await ws.shell(
+        f"ntn pages create --content '# Hi' --parent page:{TOP}"
+    )
     assert io.exit_code == 0
-    assert (await materialize(io.stdout)) == b"P1\n"
+    printed = (await materialize(io.stdout)).decode()
+    page = await notion_workspace.get("pages", printed.rstrip("\n"))
+    assert printed == f"{page['id']}\n"
+    assert page["parent"]["page_id"] == TOP
     await ws.close()
 
 
 @pytest.mark.asyncio
-async def test_page_id_is_taken_from_the_operand(monkeypatch):
-    seen = []
-
-    async def fake_update(accessor, page_id, body):
-        seen.append((page_id, body))
-        return {"id": page_id}
-
-    monkeypatch.setitem(
-        verb("pages", "trash").__globals__, "update_page", fake_update
-    )
+async def test_page_id_is_taken_from_the_operand(notion_workspace):
     ws = Workspace({})
-    ws.register_cli("ntn", NTN, CONFIG)
-    io = await ws.shell("ntn pages trash P9 --yes")
+    ws.register_cli("ntn", NTN, notion_workspace.config())
+    io = await ws.shell(f"ntn pages trash {TOP} --yes")
     assert io.exit_code == 0
-    assert seen == [("P9", {"in_trash": True})]
+    assert await notion_workspace.paths(PAGE, "PATCH") == [f"/v1/pages/{TOP}"]
+    assert await notion_workspace.run.bodies("PATCH", PAGE) == [
+        {"in_trash": True}
+    ]
     await ws.close()
 
 

@@ -31,8 +31,27 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
+from tests.fixtures.notion_workspace import (
+    CHILDREN,
+    DATA_SOURCE,
+    DATABASE,
+    DB,
+    PAGE,
+    QUERY,
+    ROW,
+    SEARCH,
+    SOURCE,
+    TOP,
+)
 
+# The accessor of the lines refused before any call reaches Notion.
 NOTION = NotionAccessor(NotionConfig(api_key="secret"))
+PAGES = "/v1/pages"
+MARKDOWN = "/v1/pages/:id/markdown"
+USERS_ME = "/v1/users/me"
+# The unit world's integration bot and its workspace.
+BOT = "e0000000-0000-4000-8000-000000000001"
+WORKSPACE = "e0000000-0000-4000-8000-000000000002"
 
 USER_OWNED = {
     "id": "ID",
@@ -53,17 +72,6 @@ USER_OWNED = {
     },
 }
 
-WORKSPACE_OWNED = {
-    "id": "ID",
-    "name": "NAME",
-    "type": "bot",
-    "bot": {
-        "owner": {"type": "workspace", "workspace": True},
-        "workspace_id": "WSID",
-        "workspace_name": "WSNAME",
-    },
-}
-
 
 async def _json(out):
     return json.loads(await materialize(out))
@@ -74,30 +82,17 @@ async def _text(out):
 
 
 @pytest.mark.asyncio
-async def test_pages_get_renders_markdown_with_frontmatter(monkeypatch):
-    async def fake_markdown(accessor, page_id):
-        return {"object": "page_markdown", "markdown": "# Body\n"}
+async def test_pages_get_renders_markdown_with_frontmatter(notion_accessor):
+    # Top1's body is one paragraph.
+    out, _io = await get(notion_accessor, [], [TOP], Context())
+    assert await _text(out) == "---\ntitle: Top1\n---\n\ntop body\n"
 
-    async def fake_page(accessor, page_id):
-        return {
-            "id": page_id,
-            "properties": {
-                "title": {
-                    "type": "title",
-                    "title": [{"plain_text": "Doc"}],
-                }
-            },
-        }
-
-    monkeypatch.setitem(get.__globals__, "get_page_markdown", fake_markdown)
-    monkeypatch.setitem(get.__globals__, "get_page", fake_page)
-    out, _io = await get(NOTION, [], ["P1"], Context())
-    assert await _text(out) == "---\ntitle: Doc\n---\n\n# Body\n"
-
-    out, _io = await get(NOTION, [], ["P1"], Context(flags={"json": True}))
+    out, _io = await get(
+        notion_accessor, [], [TOP], Context(flags={"json": True})
+    )
     payload = await _json(out)
     assert payload["markdown"]["object"] == "page_markdown"
-    assert payload["page"]["id"] == "P1"
+    assert payload["page"]["id"] == TOP
 
 
 @pytest.mark.asyncio
@@ -107,41 +102,40 @@ async def test_pages_get_needs_a_positional_id():
 
 
 @pytest.mark.asyncio
-async def test_pages_create_posts_markdown_and_prints_the_id(monkeypatch):
-    calls = []
-
-    async def fake_create(accessor, body):
-        calls.append(body)
-        return {"id": "NEW"}
-
-    monkeypatch.setitem(create.__globals__, "create_page", fake_create)
+async def test_pages_create_posts_markdown_and_prints_the_id(
+    notion_workspace, notion_accessor
+):
     out, _io = await create(
-        NOTION,
+        notion_accessor,
         [],
         [],
-        Context(flags={"content": "# Hi", "parent": "page:root"}),
+        Context(flags={"content": "# Hi", "parent": f"page:{TOP}"}),
     )
-    assert calls == [{"markdown": "# Hi", "parent": {"page_id": "root"}}]
-    assert await _text(out) == "NEW\n"
+    assert await notion_workspace.run.bodies("POST", PAGES) == [
+        {"markdown": "# Hi", "parent": {"page_id": TOP}}
+    ]
+    printed = await _text(out)
+    page = await notion_workspace.get("pages", printed.rstrip("\n"))
+    assert printed == f"{page['id']}\n"
+    assert page["parent"]["page_id"] == TOP
 
 
 @pytest.mark.asyncio
-async def test_pages_create_maps_every_parent_kind(monkeypatch):
-    calls = []
-
-    async def fake_create(accessor, body):
-        calls.append(body["parent"])
-        return {"id": "NEW"}
-
-    monkeypatch.setitem(create.__globals__, "create_page", fake_create)
-    for spec, expected in (
-        ("database:D1", {"database_id": "D1"}),
-        ("data-source:S1", {"data_source_id": "S1"}),
-    ):
+async def test_pages_create_maps_every_parent_kind(
+    notion_workspace, notion_accessor
+):
+    for spec in (f"database:{DB}", f"data-source:{SOURCE}"):
         await create(
-            NOTION, [], [], Context(flags={"content": "#", "parent": spec})
+            notion_accessor,
+            [],
+            [],
+            Context(flags={"content": "#", "parent": spec}),
         )
-    assert calls == [{"database_id": "D1"}, {"data_source_id": "S1"}]
+    bodies = await notion_workspace.run.bodies("POST", PAGES)
+    assert [body["parent"] for body in bodies] == [
+        {"database_id": DB},
+        {"data_source_id": SOURCE},
+    ]
 
 
 @pytest.mark.asyncio
@@ -153,192 +147,137 @@ async def test_pages_create_refuses_a_malformed_parent():
 
 
 @pytest.mark.asyncio
-async def test_pages_edit_replaces_the_body(monkeypatch):
-    calls = []
-
-    async def fake_replace(accessor, page_id, markdown):
-        calls.append((page_id, markdown))
-        return {"object": "page_markdown"}
-
-    monkeypatch.setitem(
-        edit.__globals__, "replace_page_markdown", fake_replace
-    )
+async def test_pages_edit_replaces_the_body(notion_workspace, notion_accessor):
     out, _io = await edit(
-        NOTION, [], ["P1"], Context(flags={"content": "# New"})
+        notion_accessor, [], [TOP], Context(flags={"content": "# New"})
     )
-    assert calls == [("P1", "# New")]
-    assert await _text(out) == "P1\n"
+    assert await notion_workspace.run.bodies("PATCH", MARKDOWN) == [
+        {"type": "replace_content", "replace_content": {"new_str": "# New"}}
+    ]
+    assert await _text(out) == f"{TOP}\n"
+    body = await notion_workspace.run.call("GET", f"/v1/pages/{TOP}/markdown")
+    assert body["markdown"] == "# New\n"
 
 
 @pytest.mark.asyncio
-async def test_pages_trash_refuses_without_yes(monkeypatch):
-    calls = []
-
-    async def fake_update(accessor, page_id, body):
-        calls.append((page_id, body))
-        return {"id": page_id}
-
-    monkeypatch.setitem(trash.__globals__, "update_page", fake_update)
-    out, io = await trash(NOTION, [], ["P2"], Context())
+async def test_pages_trash_refuses_without_yes(
+    notion_workspace, notion_accessor
+):
+    out, io = await trash(notion_accessor, [], [TOP], Context())
     assert out is None
     assert io.exit_code == 1
     assert "non-interactive" in (await materialize(io.stderr)).decode()
-    assert calls == []
+    assert await notion_workspace.run.requests() == []
 
-    _out, io = await trash(NOTION, [], ["P2"], Context(flags={"yes": True}))
-    assert calls == [("P2", {"in_trash": True})]
+    _out, io = await trash(
+        notion_accessor, [], [TOP], Context(flags={"yes": True})
+    )
+    assert await notion_workspace.run.bodies("PATCH", PAGE) == [
+        {"in_trash": True}
+    ]
     assert (await materialize(io.stderr)).decode() == "✔ Page trashed\n"
+    assert (await notion_workspace.get("pages", TOP))["in_trash"] is True
 
 
 @pytest.mark.asyncio
-async def test_datasources_resolve_lists_stubs(monkeypatch):
-    async def fake_database(accessor, database_id):
-        return {"data_sources": [{"id": "S1", "name": "Tasks"}]}
+async def test_datasources_resolve_lists_stubs(notion_accessor):
+    out, _io = await resolve(notion_accessor, [], [DB], Context())
+    assert await _text(out) == f"{SOURCE}\tTasks\n"
 
-    monkeypatch.setitem(resolve.__globals__, "get_database", fake_database)
-    out, _io = await resolve(NOTION, [], ["D1"], Context())
-    assert await _text(out) == "S1\tTasks\n"
-
-    out, _io = await resolve(NOTION, [], ["D1"], Context(flags={"json": True}))
+    out, _io = await resolve(
+        notion_accessor, [], [DB], Context(flags={"json": True})
+    )
     assert (await _json(out))["data_sources"][0]["name"] == "Tasks"
 
 
 @pytest.mark.asyncio
-async def test_datasources_query_sorts_columns_by_name(monkeypatch):
-    calls = []
-
-    async def fake_source(accessor, source_id):
-        return {
-            "id": source_id,
-            "properties": {
-                "Priority": {"type": "number"},
-                "Name": {"type": "title"},
-            },
-        }
-
-    async def fake_query(accessor, source_id, body):
-        calls.append((source_id, body))
-        return {
-            "results": [
-                {
-                    "id": "R1",
-                    "properties": {
-                        "Name": {
-                            "type": "title",
-                            "title": [{"plain_text": "Write spec"}],
-                        },
-                        "Priority": {"type": "number", "number": 2},
-                    },
-                }
-            ],
-            "has_more": False,
-        }
-
-    monkeypatch.setitem(query.__globals__, "get_data_source", fake_source)
-    monkeypatch.setitem(
-        query.__globals__, "query_data_source_page", fake_query
+async def test_datasources_query_sorts_columns_by_name(
+    notion_workspace, notion_accessor
+):
+    # Notion answers a row's cells in schema order, so a column added last
+    # that sorts first shows the sort: Area, empty on Row-A, leads.
+    await notion_workspace.run.call(
+        "PATCH",
+        f"/v1/data_sources/{SOURCE}",
+        json={"properties": {"Area": {"rich_text": {}}}},
     )
     out, _io = await query(
-        NOTION,
+        notion_accessor,
         [],
-        ["S1"],
+        [SOURCE],
         Context(flags={"limit": 5, "sort": ["Priority desc"]}),
     )
-    assert calls == [
-        (
-            "S1",
-            {
-                "page_size": 5,
-                "sorts": [{"property": "Priority", "direction": "descending"}],
-            },
-        )
+    assert await notion_workspace.run.bodies("POST", QUERY) == [
+        {
+            "page_size": 5,
+            "sorts": [{"property": "Priority", "direction": "descending"}],
+        }
     ]
-    assert await _text(out) == "R1\tWrite spec\t2\n"
+    assert await _text(out) == f"{ROW}\t\tRow-A\t2\n"
 
 
 @pytest.mark.asyncio
-async def test_datasources_query_takes_columns_from_the_rows(monkeypatch):
+async def test_datasources_query_takes_columns_from_the_rows(
+    notion_workspace, notion_accessor
+):
     # Upstream derives the columns from the page objects it got back, not
     # from the data source's schema, so a result set that does not cover
     # the schema prints narrower. A row created from Markdown alone holds
     # only its title column, and on its own it prints as `<id>\t<title>`
-    # rather than as one title among blanks.
-    async def fake_source(accessor, source_id):
-        return {
-            "id": source_id,
-            "properties": {
-                "Priority": {"type": "number"},
-                "Name": {"type": "title"},
-            },
-        }
-
-    async def fake_query(accessor, source_id, body):
-        return {
-            "results": [
-                {
-                    "id": "R2",
-                    "properties": {
-                        "Name": {
-                            "type": "title",
-                            "title": [{"plain_text": "Row page"}],
-                        },
-                    },
-                }
-            ],
+    # rather than as one title among blanks; the query is answered so.
+    row = await notion_workspace.get("pages", ROW)
+    row["properties"] = {"Name": row["properties"]["Name"]}
+    await notion_workspace.run.answer_next(
+        "POST",
+        QUERY,
+        200,
+        {
+            "object": "list",
+            "results": [row],
             "has_more": False,
-        }
-
-    monkeypatch.setitem(query.__globals__, "get_data_source", fake_source)
-    monkeypatch.setitem(
-        query.__globals__, "query_data_source_page", fake_query
+            "next_cursor": None,
+        },
     )
-    out, _io = await query(NOTION, [], ["S1"], Context(flags={}))
-    assert await _text(out) == "R2\tRow page\n"
+    out, _io = await query(notion_accessor, [], [SOURCE], Context(flags={}))
+    assert await _text(out) == f"{ROW}\tRow-A\n"
 
 
 @pytest.mark.asyncio
-async def test_datasources_query_reports_the_next_cursor(monkeypatch):
-    async def fake_source(accessor, source_id):
-        return {"id": source_id, "properties": {}}
-
-    async def fake_query(accessor, source_id, body):
-        return {"results": [], "has_more": True, "next_cursor": "7"}
-
-    monkeypatch.setitem(query.__globals__, "get_data_source", fake_source)
-    monkeypatch.setitem(
-        query.__globals__, "query_data_source_page", fake_query
+async def test_datasources_query_reports_the_next_cursor(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.call(
+        "POST",
+        PAGES,
+        json={
+            "parent": {"data_source_id": SOURCE},
+            "properties": {
+                "Name": {"title": [{"text": {"content": "Row-B"}}]}
+            },
+        },
     )
-    _out, io = await query(NOTION, [], ["S1"], Context())
+    first = await notion_workspace.run.call(
+        "POST", f"/v1/data_sources/{SOURCE}/query", json={"page_size": 1}
+    )
+    _out, io = await query(
+        notion_accessor, [], [SOURCE], Context(flags={"limit": 1})
+    )
     assert (await materialize(io.stderr)).decode() == (
-        "\nMore results available. Use --start-cursor 7 to continue.\n"
+        "\nMore results available. Use --start-cursor "
+        f"{first['next_cursor']} to continue.\n"
     )
 
 
 @pytest.mark.asyncio
-async def test_datasources_query_follows_a_database_id(monkeypatch):
-    from mirage.core.notion.client import NotionAPIError
-
-    seen = []
-
-    async def fake_source(accessor, source_id):
-        seen.append(source_id)
-        if source_id == "D1":
-            raise NotionAPIError("missing", status=404)
-        return {"id": source_id, "properties": {}}
-
-    async def fake_database(accessor, database_id):
-        return {"data_sources": [{"id": "S1"}]}
-
-    async def fake_query(accessor, source_id, body):
-        return {"results": [], "has_more": False}
-
-    monkeypatch.setitem(query.__globals__, "get_data_source", fake_source)
-    monkeypatch.setitem(query.__globals__, "get_database", fake_database)
-    monkeypatch.setitem(
-        query.__globals__, "query_data_source_page", fake_query
-    )
-    await query(NOTION, [], ["D1"], Context())
-    assert seen == ["D1", "S1"]
+async def test_datasources_query_follows_a_database_id(
+    notion_workspace, notion_accessor
+):
+    await query(notion_accessor, [], [DB], Context())
+    assert await notion_workspace.paths(DATA_SOURCE) == [
+        f"/v1/data_sources/{DB}",
+        f"/v1/data_sources/{SOURCE}",
+    ]
+    assert await notion_workspace.paths(DATABASE) == [f"/v1/databases/{DB}"]
 
 
 def test_notion_transport_applies_the_line_version():
@@ -362,14 +301,13 @@ async def test_auth_token_refuses_and_never_prints_the_key():
 
 
 @pytest.mark.asyncio
-async def test_whoami_renders_the_row(monkeypatch):
-    async def fake_self(accessor):
-        return WORKSPACE_OWNED
-
-    monkeypatch.setitem(whoami.__globals__, "get_self", fake_self)
-    out, _io = await whoami(NOTION, [], [], Context())
+async def test_whoami_renders_the_row(notion_accessor):
+    # The unit world's bot is owned by its workspace, which the owner
+    # columns repeat.
+    out, _io = await whoami(notion_accessor, [], [], Context())
     assert await _text(out) == (
-        "ID\tNAME\tbot\t\tWSID\tWSNAME\tWSID\tWSNAME\tworkspace\n"
+        f"{BOT}\tmirage-unit\tbot\t\t{WORKSPACE}\tunit\t{WORKSPACE}\tunit"
+        "\tworkspace\n"
     )
 
 
@@ -382,51 +320,50 @@ def test_whoami_row_names_the_owning_user():
 
 
 @pytest.mark.asyncio
-async def test_api_infers_method_and_strips_the_version_prefix(monkeypatch):
-    calls = []
-
-    async def fake_request(
-        accessor, method, path, body=None, extra_headers=None, params=None
-    ):
-        calls.append((method, path, body, params))
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_request)
-    await api(NOTION, [], ["v1/users/me"], Context())
-    await api(NOTION, [], ["v1/search", "query=Roadmap"], Context())
-    await api(NOTION, [], ["v1/blocks/B1/children", "page_size==1"], Context())
-    assert calls == [
-        ("GET", "/users/me", None, None),
-        ("POST", "/search", {"query": "Roadmap"}, None),
-        ("GET", "/blocks/B1/children", None, {"page_size": "1"}),
+async def test_api_infers_method_and_strips_the_version_prefix(
+    notion_workspace, notion_accessor
+):
+    await api(notion_accessor, [], ["v1/users/me"], Context())
+    await api(notion_accessor, [], ["v1/search", "query=Roadmap"], Context())
+    await api(
+        notion_accessor,
+        [],
+        [f"v1/blocks/{TOP}/children", "page_size==1"],
+        Context(),
+    )
+    assert await notion_workspace.run.requests() == [
+        "GET /v1/users/me",
+        "POST /v1/search",
+        f"GET /v1/blocks/{TOP}/children",
+    ]
+    assert await notion_workspace.run.bodies("GET", USERS_ME) == [None]
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [
+        {"query": "Roadmap"}
+    ]
+    assert await notion_workspace.run.params("GET", CHILDREN) == [
+        {"page_size": "1"}
     ]
 
 
 @pytest.mark.asyncio
-async def test_api_builds_nested_bodies(monkeypatch):
-    posts = []
-
-    async def fake_request(
-        accessor, method, path, body=None, extra_headers=None, params=None
-    ):
-        posts.append(body)
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_request)
+async def test_api_builds_nested_bodies(notion_workspace, notion_accessor):
     await api(
-        NOTION,
+        notion_accessor,
         [],
-        ["v1/pages", "parent[page_id]=root", "archived:=true"],
+        ["v1/pages", f"parent[page_id]={TOP}", "archived:=true"],
         Context(),
     )
-    assert posts[0] == {"parent": {"page_id": "root"}, "archived": True}
+    assert await notion_workspace.run.bodies("POST", PAGES) == [
+        {"parent": {"page_id": TOP}, "archived": True}
+    ]
 
 
 @pytest.mark.asyncio
-async def test_api_prints_compact_sorted_json(monkeypatch):
-    async def fake_request(accessor, method, path, body=None, **kwargs):
-        return {"b": 1, "a": {"d": 2, "c": 3}}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_request)
-    out, _io = await api(NOTION, [], ["v1/users/me"], Context())
+async def test_api_prints_compact_sorted_json(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "GET", USERS_ME, 200, {"b": 1, "a": {"d": 2, "c": 3}}
+    )
+    out, _io = await api(notion_accessor, [], ["v1/users/me"], Context())
     assert await _text(out) == '{"a":{"c":3,"d":2},"b":1}\n'

@@ -170,6 +170,34 @@ def slack_origin() -> Iterator[str]:
         yield origin
 
 
+@pytest.fixture(scope="session")
+def dify_origin() -> Iterator[str]:
+    """The integ Dify fake's origin, one fake for every test that asks."""
+    with serve("dify") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
+def trello_origin() -> Iterator[str]:
+    """The integ Trello fake's origin, one fake for every test that asks."""
+    with serve("trello") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
+def linear_origin() -> Iterator[str]:
+    """The integ Linear fake's origin, one fake for every test that asks."""
+    with serve("linear") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
+def notion_origin() -> Iterator[str]:
+    """The integ Notion fake's origin, one fake for every test that asks."""
+    with serve("notion") as origin:
+        yield origin
+
+
 @pytest.fixture
 def redis_prefix() -> str:
     """A Redis key prefix that belongs to this one test.

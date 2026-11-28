@@ -1,25 +1,8 @@
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.core.dify import tree
 from mirage.vfs.dify import DifyConfig, DifyVFS
-
-
-async def list_documents(config):
-    return [
-        {
-            "id": "doc-1",
-            "name": "Quickstart",
-            "doc_metadata": [{"name": "slug", "value": "guides/quickstart"}],
-            "enabled": True,
-            "indexing_status": "completed",
-            "archived": False,
-            "tokens": 5,
-            "data_source_type": "upload_file",
-            "data_source_detail_dict": {"upload_file": {"size": 321}},
-            "created_at": 1716282000,
-        }
-    ]
+from tests.fixtures.dify_dataset import DifyDataset
 
 
 def vfs() -> DifyVFS:
@@ -52,11 +35,17 @@ def test_workspace_mount_registers_dify_commands_and_ops():
 
 
 @pytest.mark.asyncio
-async def test_workspace_executes_dify_ls(monkeypatch):
-    monkeypatch.setattr(tree, "list_all_documents", list_documents)
-    workspace = Workspace({"/knowledge": vfs()}, mode=MountMode.READ)
+async def test_workspace_executes_dify_ls(dify_origin):
+    dataset = DifyDataset(dify_origin)
+    await dataset.reset()
+    workspace = Workspace(
+        {"/knowledge": DifyVFS(dataset.config())}, mode=MountMode.READ
+    )
+    try:
+        result = await workspace.shell("ls /knowledge")
 
-    result = await workspace.shell("ls /knowledge")
-
-    assert result.exit_code == 0
-    assert await result.stdout_str() == "guides\n"
+        assert result.exit_code == 0
+        assert await result.stdout_str() == "README.md\nguides\n"
+    finally:
+        await workspace.close()
+        await dataset.close()

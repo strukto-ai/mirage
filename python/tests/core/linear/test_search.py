@@ -13,45 +13,42 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from unittest.mock import AsyncMock, patch
+from collections.abc import AsyncIterator
+from unittest.mock import patch
 
 import pytest
+import pytest_asyncio
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.config import LinearConfig
+from mirage.core.linear import client
 from mirage.core.linear.normalize import SEARCHED_FIELDS, normalize_issue
 from mirage.core.linear.search import SEARCH_LIMIT, files_containing
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.record_search import unsearched_text
+from tests.fixtures.linear_account import LinearAccount
 
-TEAM = {"id": "T1", "key": "ENG", "name": "Engineering"}
 ISSUES_DIR = "teams/ENG__Engineering__T1/issues"
 DOCS_DIR = "teams/ENG__Engineering__T1/documents"
-
-
-def _issue(
-    issue_id: str, title: str, state: str, description: str = ""
-) -> dict:
-    return {
-        "id": issue_id,
-        "identifier": f"ENG-{issue_id[-1]}",
-        "title": title,
-        "description": description,
-        "team": TEAM,
-        "state": {"id": "S", "name": state},
-    }
-
-
-ISSUES = [
-    _issue("I1", "Fix the login page", "Todo"),
-    _issue("I2", "Write release notes", "Blocked"),
-    _issue("I3", "Docs", "Todo", "Visit wombat.example.com first"),
-]
-DOCUMENTS = [
-    {"id": "D1", "title": "Search plan", "content": "Wombat rollout steps"},
-    {"id": "D2", "title": "Runbook", "content": "Restart the workers"},
-]
 ALL_ISSUES = ["ENG-1__I1", "ENG-2__I2", "ENG-3__I3"]
+LOGIN = {
+    "id": "I1",
+    "identifier": "ENG-1",
+    "title": "Fix the login page",
+    "description": "",
+    "team": {"id": "T1", "key": "ENG", "name": "Engineering"},
+    "state": {"id": "S1", "name": "Todo"},
+}
+
+
+@pytest_asyncio.fixture
+async def linear(linear_origin: str) -> AsyncIterator[LinearAccount]:
+    """A Linear workspace seeded with the search world: Engineering's
+    ENG-1 "Fix the login page" (Todo), ENG-2 "Write release notes"
+    (Blocked), ENG-3 "Docs" with a link in its description, and documents
+    Search plan and Runbook."""
+    account = LinearAccount(linear_origin)
+    await account.reset("search")
+    yield account
+    await account.close()
 
 
 def _scope(vfs_path: str = "") -> PathSpec:
@@ -60,49 +57,43 @@ def _scope(vfs_path: str = "") -> PathSpec:
 
 
 async def _ask(
+    linear: LinearAccount,
     text: str,
-    named: list[str] | dict[str, list[str]],
+    named: list[str] | dict[str, list[str]] | None = None,
     under: list[PathSpec] | None = None,
     reply: "JsonValue | Exception" = None,
     ask_linear: bool = True,
-    issues: list[dict] = ISSUES,
-    documents: list[dict] = DOCUMENTS,
 ):
-    accessor = LinearAccessor(LinearConfig(api_key="k"))
+    """The search's hits over a fresh mount, and each word it asked
+    Linear for. Every listing reaches the fake; what Linear's search names
+    is the case under test, so ``named`` (for each word, or for any) or
+    ``reply`` answers it in place of the fake when given."""
+    accessor = linear.accessor()
+    real = client.graphql_request
+    asked: list[str] = []
 
-    def nodes(handle, query, variables):
-        ids = (
-            named.get(variables["term"], [])
-            if isinstance(named, dict)
-            else named
-        )
+    async def answering(handle, query, variables=None):
+        if "query IssueSearch" not in query:
+            return await real(handle, query, variables)
+        term = variables["term"]
+        asked.append(term)
+        if isinstance(reply, Exception):
+            raise reply
+        if reply is not None:
+            return reply
+        if named is None:
+            return await real(handle, query, variables)
+        ids = named.get(term, []) if isinstance(named, dict) else named
         return {"searchIssues": {"nodes": [{"id": i} for i in ids]}}
 
-    found = (
-        AsyncMock(side_effect=nodes)
-        if reply is None
-        else AsyncMock(side_effect=[reply])
-    )
-    readdir = "mirage.core.linear.readdir"
-    with (
-        patch(f"{readdir}.list_teams", AsyncMock(return_value=[TEAM])),
-        patch(f"{readdir}.list_team_issues", AsyncMock(return_value=issues)),
-        patch(f"{readdir}.list_team_members", AsyncMock(return_value=[])),
-        patch(f"{readdir}.list_team_projects", AsyncMock(return_value=[])),
-        patch(f"{readdir}.list_team_cycles", AsyncMock(return_value=[])),
-        patch(
-            f"{readdir}.list_team_documents",
-            AsyncMock(return_value=documents),
-        ),
-        patch("mirage.core.linear.client.graphql_request", found),
-    ):
-        out = await files_containing(
-            accessor,
-            text,
-            under or [_scope()],
-            ask_linear=ask_linear,
-        )
-    return out, [call.args[2]["term"] for call in found.await_args_list]
+    try:
+        with patch("mirage.core.linear.client.graphql_request", answering):
+            out = await files_containing(
+                accessor, text, under or [_scope()], ask_linear=ask_linear
+            )
+    finally:
+        await accessor.close()
+    return out, asked
 
 
 def _issues(out) -> list[str]:
@@ -122,7 +113,7 @@ def _documents(out) -> list[str]:
 
 
 def test_unsearched_text_leaves_out_title_and_description():
-    kept = unsearched_text(normalize_issue(ISSUES[0]).items(), SEARCHED_FIELDS)
+    kept = unsearched_text(normalize_issue(LOGIN).items(), SEARCHED_FIELDS)
     assert "todo" in kept and "engineering" in kept
     assert "login" not in kept
 
@@ -130,18 +121,18 @@ def test_unsearched_text_leaves_out_title_and_description():
 # Linear names the issue whose title holds the word; the other is named by
 # its state, which Linear's search does not read.
 @pytest.mark.asyncio
-async def test_hits_are_what_linear_names_and_what_the_listing_kept():
-    out, asked = await _ask("Blocked", ["I1"])
+async def test_hits_are_what_linear_names_and_what_the_listing_kept(linear):
+    out, asked = await _ask(linear, "Blocked", ["I1"])
     assert out is not None
     assert _issues(out) == ["ENG-1__I1", "ENG-2__I2"]
     assert asked == ["blocked", "locked"]
 
 
-# Linear's search may miss a word inside a link, so the listing keeps it, and
+# Linear's search misses a word inside a link, so the listing keeps it, and
 # each word of a phrase is found in either place.
 @pytest.mark.asyncio
-async def test_a_word_in_a_link_is_kept_by_the_listing():
-    out, asked = await _ask("visit wombat", {"visit": ["I3"]})
+async def test_a_word_in_a_link_is_kept_by_the_listing(linear):
+    out, asked = await _ask(linear, "visit wombat")
     assert out is not None
     assert _issues(out) == ["ENG-3__I3"]
     assert asked == ["visit", "wombat"]
@@ -151,11 +142,11 @@ async def test_a_word_in_a_link_is_kept_by_the_listing():
 # that text holds the word in any case, whether Linear is asked or not.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ask_linear", [True, False])
-async def test_a_document_is_read_when_its_text_holds_it(ask_linear):
-    out, _ = await _ask("WOMBAT", ["I3"], ask_linear=ask_linear)
+async def test_a_document_is_read_when_its_text_holds_it(linear, ask_linear):
+    out, _ = await _ask(linear, "WOMBAT", ["I3"], ask_linear=ask_linear)
     assert out is not None
     assert len(_documents(out)) == 1
-    out, _ = await _ask("nowhere", [], [_scope(DOCS_DIR)])
+    out, _ = await _ask(linear, "nowhere", [], [_scope(DOCS_DIR)])
     assert out == []
 
 
@@ -163,19 +154,20 @@ async def test_a_document_is_read_when_its_text_holds_it(ask_linear):
 # against listings made for the search, not the ones the command walked;
 # an issue gone since is not read.
 @pytest.mark.asyncio
-async def test_a_text_changed_since_the_listing_is_found():
-    await _ask("numbat", {"numbat": ["I1"]})
-    changed = _issue("I2", "Write release notes", "Blocked", "See numbat.io")
-    out, _ = await _ask(
-        "numbat",
-        {"numbat": ["I1"]},
-        issues=[ISSUES[0], changed, ISSUES[2]],
-        documents=[DOCUMENTS[0], {**DOCUMENTS[1], "content": "Numbat"}],
+async def test_a_text_changed_since_the_listing_is_found(linear):
+    await _ask(linear, "numbat", {"numbat": ["I1"]})
+    await linear.run.execute(
+        "UPDATE Issue SET description = 'See numbat.io' WHERE id = 'I2'"
     )
+    await linear.run.execute(
+        "UPDATE Document SET content = 'Numbat' WHERE id = 'D2'"
+    )
+    out, _ = await _ask(linear, "numbat", {"numbat": ["I1"]})
     assert out is not None
     assert _issues(out) == ["ENG-1__I1", "ENG-2__I2"]
     assert [name for name in _documents(out) if "D2" in name]
-    out, _ = await _ask("numbat", {"numbat": ["I1"]}, issues=ISSUES[:1])
+    await linear.run.execute("DELETE FROM Issue WHERE id IN ('I2', 'I3')")
+    out, _ = await _ask(linear, "numbat", {"numbat": ["I1"]})
     assert out is not None
     assert _issues(out) == ["ENG-1__I1"]
 
@@ -194,9 +186,11 @@ async def test_a_text_changed_since_the_listing_is_found():
         ("login", ["I1"], False),
     ],
 )
-async def test_an_unsure_answer_reads_every_issue(text, named, ask_linear):
+async def test_an_unsure_answer_reads_every_issue(
+    linear, text, named, ask_linear
+):
     out, _ = await _ask(
-        text, named, [_scope(ISSUES_DIR)], ask_linear=ask_linear
+        linear, text, named, [_scope(ISSUES_DIR)], ask_linear=ask_linear
     )
     assert out is not None
     assert _issues(out) == ALL_ISSUES
@@ -210,8 +204,10 @@ async def test_an_unsure_answer_reads_every_issue(text, named, ask_linear):
         ("caf\u00e9", ""),
     ],
 )
-async def test_every_file_is_read_when_the_walk_cannot_answer(text, under):
-    out, _ = await _ask(text, ["I1"], [_scope(under)])
+async def test_every_file_is_read_when_the_walk_cannot_answer(
+    linear, text, under
+):
+    out, _ = await _ask(linear, text, ["I1"], [_scope(under)])
     assert out is None
 
 
@@ -227,7 +223,9 @@ async def test_every_file_is_read_when_the_walk_cannot_answer(text, under):
         json.JSONDecodeError("Expecting value", "<html>", 0),
     ],
 )
-async def test_a_garbled_reply_reads_every_issue(reply):
-    out, _ = await _ask("Blocked", [], [_scope(ISSUES_DIR)], reply=reply)
+async def test_a_garbled_reply_reads_every_issue(linear, reply):
+    out, _ = await _ask(
+        linear, "Blocked", [], [_scope(ISSUES_DIR)], reply=reply
+    )
     assert out is not None
     assert _issues(out) == ALL_ISSUES

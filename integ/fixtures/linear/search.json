@@ -1,0 +1,66 @@
+{
+  "teams": [
+    {
+      "id": "T1",
+      "key": "ENG",
+      "name": "Engineering",
+      "updatedAt": "2026-04-05T00:00:00Z",
+      "states": [
+        { "id": "S1", "name": "Todo", "type": "unstarted" },
+        { "id": "S2", "name": "Blocked", "type": "started" }
+      ],
+      "labels": [],
+      "members": [],
+      "projects": [],
+      "cycles": [],
+      "issues": [
+        {
+          "id": "I1",
+          "identifier": "ENG-1",
+          "title": "Fix the login page",
+          "description": "",
+          "stateId": "S1",
+          "createdAt": "2026-04-02T00:00:00Z",
+          "updatedAt": "2026-04-02T00:00:00Z",
+          "comments": []
+        },
+        {
+          "id": "I2",
+          "identifier": "ENG-2",
+          "title": "Write release notes",
+          "description": "",
+          "stateId": "S2",
+          "createdAt": "2026-04-02T00:00:00Z",
+          "updatedAt": "2026-04-02T00:00:00Z",
+          "comments": []
+        },
+        {
+          "id": "I3",
+          "identifier": "ENG-3",
+          "title": "Docs",
+          "description": "Visit wombat.example.com first",
+          "stateId": "S1",
+          "createdAt": "2026-04-02T00:00:00Z",
+          "updatedAt": "2026-04-02T00:00:00Z",
+          "comments": []
+        }
+      ],
+      "documents": [
+        {
+          "id": "D1",
+          "title": "Search plan",
+          "content": "Wombat rollout steps",
+          "createdAt": "2026-04-01T00:00:00Z",
+          "updatedAt": "2026-04-01T00:00:00Z"
+        },
+        {
+          "id": "D2",
+          "title": "Runbook",
+          "content": "Restart the workers",
+          "createdAt": "2026-04-01T00:00:00Z",
+          "updatedAt": "2026-04-01T00:00:00Z"
+        }
+      ]
+    }
+  ]
+}

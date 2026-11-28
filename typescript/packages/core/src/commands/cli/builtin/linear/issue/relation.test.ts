@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { LinearAccessor } from '../../../../../accessor/linear.ts'
 import {
   LinearApiError,
@@ -9,6 +10,8 @@ import {
 } from '../../../../../core/linear/client.ts'
 import { CommandTimeoutError } from '../../../../../errors/types.ts'
 import { materialize } from '../../../../../io/types.ts'
+import { LinearAccount } from '../../../../../../tests/core/linear/account.ts'
+import { serve } from '../../../../../../tests/fixtures/kit_fake.ts'
 import { context } from '../../../../../../tests/workspace/fixtures/context.ts'
 import { CommandSpec } from '../../../../spec/types.ts'
 import { LINEAR } from '../index.ts'
@@ -53,55 +56,66 @@ async function rendered(result: Awaited<ReturnType<typeof add>>) {
   return parsed
 }
 
-describe('issue relations', () => {
+describe('issue relations on the Linear fake', () => {
+  let origin = ''
+  let linear: LinearAccount
+
+  beforeAll(async () => {
+    origin = await serve('linear')
+  })
+
+  beforeEach(async () => {
+    linear = new LinearAccount(origin)
+    await linear.reset()
+  })
+
+  afterEach(async () => {
+    await linear.close()
+  })
+
+  // A relation another client made, from `source` to `target`; the recording
+  // restarts after it.
+  async function relate(source: string, kind: string, target: string): Promise<string> {
+    const made = await linear.ask('CreateIssueRelation', {
+      input: { issueId: source, relatedIssueId: target, type: kind },
+    })
+    await linear.run.recordRequests()
+    const created = made.issueRelationCreate as { issueRelation: { id: string } }
+    return created.issueRelation.id
+  }
+
   it('binds confirmation to the resolved command spec before deletion', async () => {
-    const { accessor, calls } = recorder([
-      { issue: A },
-      { issue: B },
-      page([ROW]),
-      { issueRelationDelete: { success: true } },
-    ])
+    await relate('ISSUE1', 'blocks', 'ISSUE2')
     await expect(
       deleteRelation(
-        accessor,
+        linear.accessor(),
         [],
         ['ENG-1', 'blocks', 'ENG-2'],
         context({ flags: { yes: true }, spec: new CommandSpec({ name: 'delete' }) }),
       ),
     ).rejects.toThrow('not declared')
-    expect(calls).toHaveLength(3)
+    expect(await linear.asked()).toHaveLength(3)
   })
 
   it.each([
-    ['BLOCKS', 'iss_a', 'iss_b', 'outgoing'],
-    ['blocked-by', 'iss_b', 'iss_a', 'incoming'],
-    ['related', 'iss_a', 'iss_b', 'outgoing'],
-    ['duplicate', 'iss_a', 'iss_b', 'outgoing'],
+    ['BLOCKS', 'ISSUE1', 'ISSUE2', 'outgoing'],
+    ['blocked-by', 'ISSUE2', 'ISSUE1', 'incoming'],
+    ['related', 'ISSUE1', 'ISSUE2', 'outgoing'],
+    ['duplicate', 'ISSUE1', 'ISSUE2', 'outgoing'],
   ])(
     'resolves operands and stores %s in the right direction',
     async (kind, source, target, direction) => {
       const type = kind === 'blocked-by' ? 'blocks' : kind.toLowerCase()
-      const row = {
-        id: 'r1',
-        type,
-        issue: source === A.id ? A : B,
-        relatedIssue: target === B.id ? B : A,
-      }
-      const { accessor, calls } = recorder([
-        { issue: A },
-        { issue: B },
-        { issueRelationCreate: { success: true, issueRelation: row } },
-      ])
       const result = await rendered(
         await add(
-          accessor,
+          linear.accessor(),
           [],
           ['eng-1', kind, 'https://linear.app/acme/issue/ENG-2/title'],
           context(),
         ),
       )
       expect(result).toMatchObject({ issue_key: 'ENG-1', related_issue_key: 'ENG-2', direction })
-      expect(calls.map((call) => call.variables)).toEqual([
+      expect((await linear.asked()).map(([, variables]) => variables)).toEqual([
         { issueId: 'ENG-1' },
         { issueId: 'ENG-2' },
         { input: { issueId: source, relatedIssueId: target, type } },
@@ -117,22 +131,70 @@ describe('issue relations', () => {
     'https://linear.app:123/acme/issue/ENG-2',
     'https://linear.app/acme/issue/ENG-2#bad',
   ])('rejects invalid second operand %s before requests', async (bad) => {
-    const { accessor, calls } = recorder([])
-    await expect(add(accessor, [], ['ENG-1', 'blocks', bad], context())).rejects.toThrow()
-    expect(calls).toEqual([])
+    await expect(add(linear.accessor(), [], ['ENG-1', 'blocks', bad], context())).rejects.toThrow()
+    expect(await linear.asked()).toEqual([])
   })
 
   it('rejects unknown kinds and extra operands before requests', async () => {
-    const { accessor, calls } = recorder([])
+    const accessor = linear.accessor()
     await expect(add(accessor, [], ['ENG-1', 'similar', 'ENG-2'], context())).rejects.toThrow(
       'invalid relation type',
     )
     await expect(
       add(accessor, [], ['ENG-1', 'blocks', 'ENG-2', 'extra'], context()),
     ).rejects.toThrow('expected ISSUE RELATION RELATED')
-    expect(calls).toEqual([])
+    expect(await linear.asked()).toEqual([])
   })
 
+  it('reads both connections and distinguishes incoming duplicate orientation', async () => {
+    await relate('ISSUE1', 'blocks', 'ISSUE2')
+    await relate('ISSUE2', 'duplicate', 'ISSUE1')
+    const result = await rendered(await listRelations(linear.accessor(), [], ['ENG-1'], context()))
+    expect(result).toMatchObject([
+      { type: 'blocks', direction: 'outgoing', related_issue_key: 'ENG-2' },
+      { type: 'duplicate', direction: 'incoming', related_issue_key: 'ENG-2' },
+    ])
+  })
+
+  it('deletes the mapped exact direction', async () => {
+    const made = await relate('ISSUE1', 'blocks', 'ISSUE2')
+    const result = await rendered(
+      await deleteRelation(
+        linear.accessor(),
+        [],
+        ['ENG-2', 'blocked-by', 'ENG-1'],
+        context({ flags: { yes: true } }),
+      ),
+    )
+    expect(result).toMatchObject({ type: 'blocked-by', direction: 'incoming' })
+    const asked = await linear.asked()
+    expect(asked[2]?.[1].issueId).toBe('ISSUE1')
+    expect(asked.at(-1)).toEqual(['DeleteIssueRelation', { id: made }])
+  })
+
+  it.each([true, false])(
+    'checks relation existence before confirmation, exists=%s',
+    async (exists) => {
+      if (exists) await relate('ISSUE1', 'blocks', 'ISSUE2')
+      await expect(
+        deleteRelation(linear.accessor(), [], ['ENG-1', 'blocks', 'ENG-2'], context()),
+      ).rejects.toThrow(exists ? '--yes' : 'relation')
+      expect(await linear.asked()).toHaveLength(3)
+    },
+  )
+
+  it('does not mutate for an issue Linear does not find', async () => {
+    await expect(
+      add(linear.accessor(), [], ['ENG-404', 'blocks', 'ENG-2'], context()),
+    ).rejects.toThrow()
+    expect((await linear.asked()).map(([name]) => name)).toEqual(['GetIssueId'])
+  })
+})
+
+// Paging past a first page takes more relations than a small world holds, and
+// the rest are replies a faithful Linear never sends or that were lost on the
+// way: each is answered in place of the service.
+describe('issue relations over answered replies', () => {
   it.each([
     ['123A-42', '123A-42'],
     ['eng-1', 'ENG-1'],
@@ -148,7 +210,7 @@ describe('issue relations', () => {
     expect(prepareReference(reference)).toBe(expected)
   })
 
-  it('exhausts both connections and distinguishes incoming duplicate orientation', async () => {
+  it('follows each connection cursor by cursor', async () => {
     const duplicate = { ...ROW, id: 'r2', type: 'duplicate', issue: B, relatedIssue: A }
     const { accessor, calls } = recorder([
       { issue: A },
@@ -165,7 +227,7 @@ describe('issue relations', () => {
     expect(calls.slice(1).map((call) => call.variables.after)).toEqual([null, 'out', null, 'in'])
   })
 
-  it('deletes the mapped exact direction found on a later page', async () => {
+  it('finds the relation to delete on a later page', async () => {
     const { accessor, calls } = recorder([
       { issue: B },
       { issue: A },
@@ -186,17 +248,6 @@ describe('issue relations', () => {
     expect(calls.at(-1)?.variables).toEqual({ id: 'r1' })
   })
 
-  it.each([true, false])(
-    'checks relation existence before confirmation, exists=%s',
-    async (exists) => {
-      const { accessor, calls } = recorder([{ issue: A }, { issue: B }, page(exists ? [ROW] : [])])
-      await expect(
-        deleteRelation(accessor, [], ['ENG-1', 'blocks', 'ENG-2'], context()),
-      ).rejects.toThrow(exists ? '--yes' : 'relation')
-      expect(calls).toHaveLength(3)
-    },
-  )
-
   it.each([null, '', 'same'])('refuses nonadvancing pagination cursor %s', async (cursor) => {
     const { transport, calls } = recorder([page([], true, cursor), page([], true, cursor)])
     await expect(listIssueRelations(transport, 'iss_a')).rejects.toThrow('pagination')
@@ -215,14 +266,13 @@ describe('issue relations', () => {
     },
   )
 
-  it.each([null, { id: '' }, { id: 'x' }])(
-    'does not mutate after bad resolution %j',
-    async (issue) => {
-      const { accessor, calls } = recorder([{ issue }])
-      await expect(add(accessor, [], ['ENG-1', 'blocks', 'ENG-2'], context())).rejects.toThrow()
-      expect(calls).toHaveLength(1)
-    },
-  )
+  // Linear always answers a found issue with its id; these hand the client an
+  // id that is empty or names something else.
+  it.each([{ id: '' }, { id: 'x' }])('does not mutate after bad resolution %j', async (issue) => {
+    const { accessor, calls } = recorder([{ issue }])
+    await expect(add(accessor, [], ['ENG-1', 'blocks', 'ENG-2'], context())).rejects.toThrow()
+    expect(calls).toHaveLength(1)
+  })
 
   it.each([null, { ...ROW, type: 'related' }, { ...ROW, issue: B }])(
     'reports unknown creation outcome once for an unconfirmed relation %j',

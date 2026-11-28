@@ -1,0 +1,114 @@
+{
+  "workspaces": [
+    {
+      "id": "w1",
+      "displayName": "Acme",
+      "name": "acme",
+      "boards": [
+        {
+          "id": "b1",
+          "name": "Roadmap",
+          "closed": false,
+          "url": "https://trello.com/b/b1/roadmap",
+          "dateLastActivity": "2026-04-05T00:00:00.000Z",
+          "members": [
+            { "id": "m1", "username": "alice", "fullName": "Alice Cooper" },
+            { "id": "m2", "username": "bob", "fullName": "Bob" }
+          ],
+          "labels": [{ "id": "lb1", "name": "bug", "color": "red" }],
+          "lists": [
+            {
+              "id": "l1",
+              "name": "Doing",
+              "closed": false,
+              "pos": 1,
+              "cards": [
+                {
+                  "id": "c1",
+                  "name": "fix bug",
+                  "desc": "Login is broken, ship it soon",
+                  "idMembers": ["m1"],
+                  "labelIds": ["lb1"],
+                  "due": "2026-04-10T00:00:00.000Z",
+                  "dueComplete": false,
+                  "closed": false,
+                  "dateLastActivity": "2026-04-06T00:00:00.000Z",
+                  "comments": [
+                    {
+                      "id": "a2",
+                      "memberId": "m1",
+                      "text": "This needs fixing",
+                      "date": "2026-04-06T09:00:00.000Z"
+                    },
+                    {
+                      "id": "a1",
+                      "memberId": "m1",
+                      "text": "First look",
+                      "date": "2026-04-05T10:00:00.000Z"
+                    }
+                  ]
+                },
+                {
+                  "id": "c2",
+                  "name": "Write notes",
+                  "desc": "Draft at https://ship.example.com/notes",
+                  "dateLastActivity": "2026-04-04T00:00:00.000Z",
+                  "comments": []
+                },
+                {
+                  "id": "c3",
+                  "name": "Docs",
+                  "desc": "Visit wombat.example.com first",
+                  "dateLastActivity": "2026-04-03T00:00:00.000Z",
+                  "comments": []
+                }
+              ]
+            },
+            { "id": "l2", "name": "Done", "closed": false, "pos": 2, "cards": [] }
+          ]
+        },
+        {
+          "id": "b2",
+          "name": "Secret",
+          "closed": false,
+          "dateLastActivity": "2026-04-01T00:00:00.000Z",
+          "members": [],
+          "labels": [],
+          "lists": [
+            {
+              "id": "l9",
+              "name": "Todo",
+              "closed": false,
+              "pos": 1,
+              "cards": [{ "id": "c9", "name": "Payroll", "desc": "", "comments": [] }]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "w2",
+      "displayName": "Beta",
+      "name": "beta",
+      "boards": [
+        {
+          "id": "b3",
+          "name": "Ideas",
+          "closed": false,
+          "dateLastActivity": "2026-04-02T00:00:00.000Z",
+          "members": [],
+          "labels": [],
+          "lists": [
+            {
+              "id": "l3",
+              "name": "Next",
+              "closed": false,
+              "pos": 1,
+              "cards": [{ "id": "c5", "name": "Plan", "desc": "", "comments": [] }]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -12,13 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import asyncio
+from collections.abc import AsyncIterator
 
-from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion.client import NotionAPIError
-from mirage.core.notion.config import NotionConfig
+import pytest
+import pytest_asyncio
+
 from mirage.core.notion.events import NotionEventHook
 from mirage.types import FileChangeKind, PathSpec
+from tests.fixtures.notion_workspace import (
+    DATA_SOURCE,
+    DATABASE,
+    PAGE,
+    NotionWorkspace,
+)
 
 C, U, D, X = (
     FileChangeKind.CREATE,
@@ -26,59 +32,60 @@ C, U, D, X = (
     FileChangeKind.DELETE,
     FileChangeKind.UNKNOWN,
 )
-PLANS = "/n/pages/Plans__p1"
-Q4 = f"{PLANS}/Q4__p2"
-TASKS = "/n/databases/Tasks__db1/Open__ds1"
-ROW = f"{TASKS}/Fix_bug__r1"
+# The events world's ids (integ/fixtures/notion/events.json).
+P1 = "e1000000-0000-4000-8000-000000000001"
+P2 = "e2000000-0000-4000-8000-000000000002"
+P3 = "e3000000-0000-4000-8000-000000000003"
+R1 = "e5000000-0000-4000-8000-000000000005"
+DB1 = "db100000-0000-4000-8000-000000000001"
+DS1 = "d5000000-0000-4000-8000-000000000001"
+GONE = "e9000000-0000-4000-8000-000000000009"
+PLANS = f"/n/pages/Plans__{P1}"
+Q4 = f"{PLANS}/Q4__{P2}"
+DB_DIR = f"/n/databases/Tasks__{DB1}"
+TASKS = f"{DB_DIR}/Tasks__{DS1}"
+ROW = f"{TASKS}/Fix_bug__{R1}"
+
+pytestmark = pytest.mark.asyncio
 
 
-def _page(page_id: str, title: str, parent: dict) -> dict:
-    return {
-        "id": page_id,
-        "parent": parent,
-        "properties": {
-            "Name": {"type": "title", "title": [{"plain_text": title}]}
-        },
-    }
-
-
-def _objects() -> dict[str, dict]:
-    return {
-        "p1": _page("p1", "Plans", {"type": "workspace", "workspace": True}),
-        "p2": _page("p2", "Q4", {"type": "page_id", "page_id": "p1"}),
-        "p3": _page("p3", "Aside", {"type": "block_id", "block_id": "k1"}),
-        "r1": _page(
-            "r1",
-            "Fix bug",
-            {"type": "data_source_id", "data_source_id": "ds1"},
-        ),
-        "db1": {"id": "db1", "title": [{"plain_text": "Tasks"}]},
-        "ds1": {
-            "id": "ds1",
-            "title": [{"plain_text": "Open"}],
-            "parent": {"type": "database_id", "database_id": "db1"},
-        },
-    }
+@pytest_asyncio.fixture
+async def notion(notion_origin: str) -> AsyncIterator[NotionWorkspace]:
+    """A Notion workspace seeded with the events world: page Plans with
+    child page Q4 and, inside a toggle, Aside; database Tasks with row
+    Fix bug."""
+    workspace = NotionWorkspace(notion_origin)
+    await workspace.reset("events")
+    yield workspace
+    await workspace.close()
 
 
 def _root() -> PathSpec:
     return PathSpec(virtual="/n", directory="/n", vfs_path="")
 
 
-def _hook(monkeypatch) -> tuple[NotionEventHook, dict, list[str]]:
-    objects = _objects()
-    calls: list[str] = []
+def _hook(notion: NotionWorkspace) -> NotionEventHook:
+    return NotionEventHook(notion.accessor())
 
-    async def fake_get(accessor, object_id):
-        calls.append(object_id)
-        if object_id not in objects:
-            raise NotionAPIError("object_not_found", status=404)
-        return dict(objects[object_id])
 
-    for name in ("get_page", "get_database", "get_data_source"):
-        monkeypatch.setattr(f"mirage.core.notion.events.{name}", fake_get)
-    accessor = NotionAccessor(NotionConfig(api_key="k"))
-    return NotionEventHook(accessor), objects, calls
+async def _lookups(notion: NotionWorkspace) -> list[str]:
+    """The id of each page, database and data source the hook looked up."""
+    listed = await notion.run.call("GET", "/_kit/requests")
+    return [
+        r["path"].rsplit("/", 1)[-1]
+        for r in listed["requests"]
+        if r["method"] == "GET" and r["route"] in (PAGE, DATABASE, DATA_SOURCE)
+    ]
+
+
+async def _retitle(notion: NotionWorkspace, page_id: str, title: str) -> None:
+    await notion.run.call(
+        "PATCH",
+        f"/v1/pages/{page_id}",
+        json={
+            "properties": {"title": {"title": [{"text": {"content": title}}]}}
+        },
+    )
 
 
 def _event(event_type: str, entity_id: str, **data) -> dict:
@@ -90,106 +97,108 @@ def _event(event_type: str, entity_id: str, **data) -> dict:
     }
 
 
-def _map(hook, body) -> list[tuple[FileChangeKind, str]]:
-    events = asyncio.run(hook.to_events(_root(), body["type"], body))
+async def _map(hook, body) -> list[tuple[FileChangeKind, str]]:
+    events = await hook.to_events(_root(), body["type"], body)
     return [(e.kind, e.path.virtual) for e in events]
 
 
-def test_a_page_edit_updates_page_json_through_its_parents(monkeypatch):
-    hook, _, calls = _hook(monkeypatch)
-    found = _map(hook, _event("page.content_updated", "p2"))
+async def test_a_page_edit_updates_page_json_through_its_parents(notion):
+    hook = _hook(notion)
+    found = await _map(hook, _event("page.content_updated", P2))
     assert found == [(U, f"{Q4}/page.json")]
-    _map(hook, _event("page.content_updated", "p2"))
-    assert calls == ["p2", "p1"]
+    await _map(hook, _event("page.content_updated", P2))
+    assert await _lookups(notion) == [P2, P1]
 
 
-def test_a_row_also_updates_its_data_sources_rows(monkeypatch):
-    hook, _, _ = _hook(monkeypatch)
-    found = _map(
+async def test_a_row_also_updates_its_data_sources_rows(notion):
+    hook = _hook(notion)
+    found = await _map(
         hook,
-        _event("page.properties_updated", "r1", updated_properties=["a"]),
+        _event("page.properties_updated", R1, updated_properties=["a"]),
     )
     assert found == [
         (U, f"{ROW}/page.json"),
         (U, f"{TASKS}/rows.jsonl"),
     ]
-    assert _map(hook, _event("page.created", "r1")) == [
+    assert await _map(hook, _event("page.created", R1)) == [
         (C, f"{ROW}/page.json"),
         (U, f"{TASKS}/rows.jsonl"),
     ]
 
 
-def test_a_retitle_moves_the_directory(monkeypatch):
-    hook, objects, _ = _hook(monkeypatch)
-    _map(hook, _event("page.content_updated", "p2"))
-    objects["p1"] = _page(
-        "p1", "Ideas", {"type": "workspace", "workspace": True}
-    )
-    found = _map(
+async def test_a_retitle_moves_the_directory(notion):
+    hook = _hook(notion)
+    await _map(hook, _event("page.content_updated", P2))
+    await _retitle(notion, P1, "Ideas")
+    found = await _map(
         hook,
-        _event("page.properties_updated", "p1", updated_properties=["title"]),
+        _event("page.properties_updated", P1, updated_properties=["title"]),
     )
-    assert found == [(X, PLANS), (X, "/n/pages/Ideas__p1")]
-    assert _map(hook, _event("page.content_updated", "p2")) == [
-        (U, "/n/pages/Ideas__p1/Q4__p2/page.json")
+    assert found == [(X, PLANS), (X, f"/n/pages/Ideas__{P1}")]
+    assert await _map(hook, _event("page.content_updated", P2)) == [
+        (U, f"/n/pages/Ideas__{P1}/Q4__{P2}/page.json")
     ]
 
 
-def test_a_retitle_of_an_unseen_page_is_unknown_on_its_parent(monkeypatch):
-    hook, _, _ = _hook(monkeypatch)
-    found = _map(
+async def test_a_retitle_of_an_unseen_page_is_unknown_on_its_parent(notion):
+    hook = _hook(notion)
+    found = await _map(
         hook,
-        _event("page.properties_updated", "p2", updated_properties=["title"]),
+        _event("page.properties_updated", P2, updated_properties=["title"]),
     )
     assert found == [(X, PLANS)]
 
 
-def test_a_move_is_unknown_where_it_was_and_where_it_is(monkeypatch):
-    hook, objects, _ = _hook(monkeypatch)
-    _map(hook, _event("page.content_updated", "p2"))
-    objects["p2"] = _page("p2", "Q4", {"type": "workspace", "workspace": True})
-    assert _map(hook, _event("page.moved", "p2")) == [
+async def test_a_move_is_unknown_where_it_was_and_where_it_is(notion):
+    hook = _hook(notion)
+    await _map(hook, _event("page.content_updated", P2))
+    # A user moved it to the top of the workspace, which an integration
+    # cannot ask Notion to do.
+    await notion.run.execute(
+        "UPDATE NotionPage SET parentType = 'workspace', parentId = NULL "
+        "WHERE id = ?",
+        P2,
+    )
+    assert await _map(hook, _event("page.moved", P2)) == [
         (X, Q4),
-        (X, "/n/pages/Q4__p2"),
+        (X, f"/n/pages/Q4__{P2}"),
     ]
 
 
-def test_a_deleted_page_leaves_and_an_unlisted_one_maps_to_nothing(
-    monkeypatch,
+async def test_a_deleted_page_leaves_and_an_unlisted_one_maps_to_nothing(
+    notion,
 ):
-    hook, _, _ = _hook(monkeypatch)
-    assert _map(hook, _event("page.deleted", "p2")) == [(D, Q4)]
-    assert _map(hook, _event("page.content_updated", "p3")) == []
-    assert _map(hook, _event("page.content_updated", "gone")) == []
-    assert _map(hook, _event("comment.created", "p1")) == []
+    hook = _hook(notion)
+    assert await _map(hook, _event("page.deleted", P2)) == [(D, Q4)]
+    assert await _map(hook, _event("page.content_updated", P3)) == []
+    assert await _map(hook, _event("page.content_updated", GONE)) == []
+    assert await _map(hook, _event("comment.created", P1)) == []
 
 
-def test_data_sources_and_databases(monkeypatch):
-    hook, _, _ = _hook(monkeypatch)
-    assert _map(hook, _event("data_source.content_updated", "ds1")) == [
+async def test_data_sources_and_databases(notion):
+    hook = _hook(notion)
+    assert await _map(hook, _event("data_source.content_updated", DS1)) == [
         (U, f"{TASKS}/rows.jsonl")
     ]
-    assert _map(hook, _event("data_source.created", "ds1")) == [
+    assert await _map(hook, _event("data_source.created", DS1)) == [
         (C, f"{TASKS}/data_source.json"),
         (C, f"{TASKS}/rows.jsonl"),
-        (U, "/n/databases/Tasks__db1/database.json"),
+        (U, f"{DB_DIR}/database.json"),
     ]
-    assert _map(hook, _event("data_source.schema_updated", "ds1")) == [
+    assert await _map(hook, _event("data_source.schema_updated", DS1)) == [
         (X, TASKS),
-        (U, "/n/databases/Tasks__db1/database.json"),
+        (U, f"{DB_DIR}/database.json"),
     ]
-    assert _map(hook, _event("database.moved", "db1")) == [
-        (U, "/n/databases/Tasks__db1/database.json")
+    assert await _map(hook, _event("database.moved", DB1)) == [
+        (U, f"{DB_DIR}/database.json")
     ]
-    assert _map(hook, _event("database.deleted", "db1")) == [
-        (D, "/n/databases/Tasks__db1")
-    ]
+    assert await _map(hook, _event("database.deleted", DB1)) == [(D, DB_DIR)]
 
 
-def test_a_move_of_an_unseen_page_is_unknown_on_the_mount(monkeypatch):
-    hook, _, _ = _hook(monkeypatch)
-    assert _map(hook, _event("page.moved", "p2")) == [(X, "/n"), (X, Q4)]
-    assert _map(hook, _event("page.moved", "r1")) == [
+async def test_a_move_of_an_unseen_page_is_unknown_on_the_mount(notion):
+    hook = _hook(notion)
+    assert await _map(hook, _event("page.moved", P2)) == [(X, "/n"), (X, Q4)]
+    assert await _map(hook, _event("page.moved", R1)) == [
         (X, "/n"),
         (X, ROW),
         (U, f"{TASKS}/rows.jsonl"),

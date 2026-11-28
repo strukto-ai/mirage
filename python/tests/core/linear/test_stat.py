@@ -12,15 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import AsyncMock
-
 import pytest
 
 from mirage.accessor.linear import LinearAccessor
 from mirage.core.hierarchy.scope import Slot
-from mirage.core.linear import read as linear_read
-from mirage.core.linear import readdir as linear_readdir
-from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.normalize import normalize_issue, normalize_team
 from mirage.core.linear.scope import detect_scope
 from mirage.core.linear.stat import stat
@@ -28,163 +23,8 @@ from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.linear import LinearVFS
 from mirage.workspace import Workspace
+from tests.fixtures.linear_account import ENG, ISSUE_DIR, LinearAccount
 from tests.fixtures.vfs_io import vfs_over
-
-_ISSUE_DIR = "/teams/ENG__Engineering__TEAM1/issues/ENG-1__ISSUE1"
-
-
-@pytest.fixture
-def accessor():
-    return LinearAccessor(LinearConfig(api_key="lin_api_test"))
-
-
-_TEAM = {
-    "id": "TEAM1",
-    "key": "ENG",
-    "name": "Engineering",
-    "description": "Builds the thing",
-    "timezone": "UTC",
-    "updatedAt": "2026-04-05T00:00:00Z",
-    "states": {"nodes": [{"id": "ST1", "name": "Todo", "type": "unstarted"}]},
-}
-
-_USERS = [
-    {
-        "id": "USER1",
-        "name": "Alice",
-        "displayName": "Alice",
-        "email": "alice@example.com",
-        "active": True,
-        "admin": False,
-        "url": "https://linear.app/u/alice",
-        "updatedAt": "2026-04-01T00:00:00Z",
-    }
-]
-
-_ISSUES = [
-    {
-        "id": "ISSUE1",
-        "identifier": "ENG-1",
-        "title": "Fix the naïve cache ✨",
-        "description": "size-unknown files read as empty",
-        "priority": 2,
-        "url": "https://linear.app/i/ENG-1",
-        "createdAt": "2026-04-02T00:00:00Z",
-        "updatedAt": "2026-04-03T00:00:00Z",
-        "team": {"id": "TEAM1", "key": "ENG", "name": "Engineering"},
-        "state": {"id": "ST1", "name": "Todo"},
-        "project": {"id": "PROJ1", "name": "Mount"},
-        "cycle": {"id": "CYC1", "name": "Cycle 1", "number": 1},
-        "assignee": {
-            "id": "USER1",
-            "name": "Alice",
-            "email": "alice@example.com",
-        },
-        "creator": None,
-        "labels": {"nodes": [{"id": "L1", "name": "bug"}]},
-    },
-    {
-        "id": "ISSUE2",
-        "identifier": "ENG-2",
-        "title": "Second issue",
-        "description": "",
-        "priority": 0,
-        "url": "https://linear.app/i/ENG-2",
-        "createdAt": "2026-04-02T00:00:00Z",
-        "updatedAt": "2026-04-04T00:00:00Z",
-        "team": {"id": "TEAM1", "key": "ENG", "name": "Engineering"},
-        "state": {"id": "ST1", "name": "Todo"},
-        "project": None,
-        "cycle": None,
-        "assignee": None,
-        "creator": None,
-        "labels": {"nodes": []},
-    },
-]
-
-_COMMENTS = {
-    "ISSUE1": [
-        {
-            "id": "CMT1",
-            "body": "résumé attached",
-            "url": "https://linear.app/c/1",
-            "createdAt": "2026-04-03T00:00:00Z",
-            "updatedAt": "2026-04-03T12:00:00Z",
-            "user": {
-                "id": "USER1",
-                "name": "Alice",
-                "displayName": "Alice",
-                "email": "alice@example.com",
-            },
-        }
-    ],
-}
-
-_PROJECTS = [
-    {
-        "id": "PROJ1",
-        "name": "Mount",
-        "description": "Mount everything",
-        "status": {"type": "started"},
-        "url": "https://linear.app/p/mount",
-        "updatedAt": "2026-04-04T00:00:00Z",
-        "lead": {"id": "USER1"},
-    }
-]
-
-_CYCLES = [
-    {
-        "id": "CYC1",
-        "name": "Cycle 1",
-        "number": 1,
-        "startsAt": "2026-04-01T00:00:00Z",
-        "endsAt": "2026-04-14T00:00:00Z",
-        "updatedAt": "2026-04-04T00:00:00Z",
-    }
-]
-
-_DOCUMENTS = [
-    {
-        "id": "DOC1",
-        "title": "Spec",
-        "content": "unicode body ✓",
-        "url": "https://linear.app/d/spec",
-        "createdAt": "2026-04-01T00:00:00Z",
-        "updatedAt": "2026-04-02T00:00:00Z",
-        "project": {"id": "PROJ1", "name": "Mount"},
-        "creator": {
-            "id": "USER1",
-            "name": "Alice",
-            "email": "alice@example.com",
-        },
-    }
-]
-
-
-async def _issue_by_id(accessor, issue_id):
-    return next(issue for issue in _ISSUES if issue["id"] == issue_id)
-
-
-async def _comments_for(accessor, issue_id):
-    return list(_COMMENTS.get(issue_id, []))
-
-
-def _fake_tree(monkeypatch) -> dict[str, AsyncMock]:
-    fakes = {
-        "list_teams": AsyncMock(return_value=[_TEAM]),
-        "list_team_members": AsyncMock(return_value=_USERS),
-        "list_team_issues": AsyncMock(return_value=_ISSUES),
-        "list_team_projects": AsyncMock(return_value=_PROJECTS),
-        "list_team_cycles": AsyncMock(return_value=_CYCLES),
-        "list_team_documents": AsyncMock(return_value=_DOCUMENTS),
-        "list_issue_comments": AsyncMock(side_effect=_comments_for),
-        "get_issue": AsyncMock(side_effect=_issue_by_id),
-    }
-    for module in (linear_readdir, linear_read):
-        for name, fake in fakes.items():
-            if hasattr(module, name):
-                monkeypatch.setattr(module, name, fake)
-    return fakes
 
 
 def _mounted(accessor: LinearAccessor) -> Workspace:
@@ -193,9 +33,14 @@ def _mounted(accessor: LinearAccessor) -> Workspace:
 
 async def _stat_at(accessor: LinearAccessor, path: str) -> FileStat:
     row, _ = await _mounted(accessor).dispatch(
-        "stat", PathSpec.from_str_path("/linear" + path)
+        "stat", PathSpec.from_str_path("/linear/" + path)
     )
     return row
+
+
+async def _listed_issue(account: LinearAccount) -> dict:
+    listed = await account.ask("TeamIssues", teamId="TEAM1")
+    return listed["team"]["issues"]["nodes"][0]
 
 
 @pytest.mark.asyncio
@@ -211,51 +56,46 @@ async def test_stat_teams(accessor):
 
 
 @pytest.mark.asyncio
-async def test_stat_team_entry(accessor, monkeypatch):
-    _fake_tree(monkeypatch)
-    result = await _stat_at(accessor, "/teams/ENG__Engineering__TEAM1")
+async def test_stat_team_entry(accessor):
+    result = await _stat_at(accessor, ENG)
     assert result.type == FileType.DIRECTORY
     assert result.extra["team_id"] == "TEAM1"
     assert result.modified == "2026-04-05T00:00:00Z"
 
 
 @pytest.mark.asyncio
-async def test_stat_issue_directory(accessor, monkeypatch):
-    _fake_tree(monkeypatch)
-    result = await _stat_at(accessor, _ISSUE_DIR)
+async def test_stat_issue_directory(accessor):
+    result = await _stat_at(accessor, ISSUE_DIR)
     assert result.type == FileType.DIRECTORY
     assert result.extra["issue_id"] == "ISSUE1"
     assert result.modified == "2026-04-03T00:00:00Z"
 
 
 @pytest.mark.asyncio
-async def test_stat_issue_json(accessor, monkeypatch):
-    _fake_tree(monkeypatch)
-    result = await _stat_at(accessor, _ISSUE_DIR + "/issue.json")
+async def test_stat_issue_json(linear_account, accessor):
+    result = await _stat_at(accessor, ISSUE_DIR + "/issue.json")
     assert result.content == ContentType.JSON
-    assert result.size == len(json_bytes(normalize_issue(_ISSUES[0])))
+    issue = await _listed_issue(linear_account)
+    assert result.size == len(json_bytes(normalize_issue(issue)))
     assert result.modified == "2026-04-03T00:00:00Z"
     assert result.extra["issue_id"] == "ISSUE1"
 
 
 @pytest.mark.asyncio
-async def test_stat_comments_jsonl(accessor, monkeypatch):
-    _fake_tree(monkeypatch)
-    result = await _stat_at(accessor, _ISSUE_DIR + "/comments.jsonl")
+async def test_stat_comments_jsonl(accessor):
+    result = await _stat_at(accessor, ISSUE_DIR + "/comments.jsonl")
     assert result.content == ContentType.TEXT
     assert result.modified == "2026-04-03T12:00:00Z"
 
 
 @pytest.mark.asyncio
-async def test_stat_team_json_reports_rendered_size(accessor, monkeypatch):
+async def test_stat_team_json_reports_rendered_size(linear_account, accessor):
     # The team-dir listing computes team.json's size from the team object
     # the find already fetched, so stat answers the rendered byte length.
-    _fake_tree(monkeypatch)
-    result = await _stat_at(
-        accessor, "/teams/ENG__Engineering__TEAM1/team.json"
-    )
+    result = await _stat_at(accessor, ENG + "/team.json")
     assert result.content == ContentType.JSON
-    assert result.size == len(json_bytes(normalize_team(_TEAM)))
+    team = (await linear_account.ask("Teams"))["teams"]["nodes"][0]
+    assert result.size == len(json_bytes(normalize_team(team)))
     assert result.modified == "2026-04-05T00:00:00Z"
     assert result.extra["team_id"] == "TEAM1"
 
@@ -284,20 +124,21 @@ async def _walk_nodes(ws: Workspace) -> list[tuple[str, FileStat]]:
 
 
 @pytest.mark.asyncio
-async def test_stat_size_matches_read_for_every_file(accessor, monkeypatch):
+async def test_stat_size_matches_read_for_every_file(linear_account, accessor):
     # The fskit invariant: whatever size stat reports at lookup must equal
     # the byte length a read delivers, for every file in the tree.
-    fakes = _fake_tree(monkeypatch)
     ws = _mounted(accessor)
     files = [
         (path, row)
         for path, row in await _walk_nodes(ws)
         if row.type != FileType.DIRECTORY
     ]
-    assert len(files) == 9
+    # Engineering's team.json, member, two issues' two files each, project,
+    # cycle and document; Finance's team.json, member and one issue's two.
+    assert len(files) == 13
     # Sizing never refetches an issue: the issues listing already carries the
     # payloads, so walking the whole tree costs no per-file issue fetch.
-    fakes["get_issue"].assert_not_awaited()
+    assert await linear_account.count("Issue") == 0
     for path, row in files:
         body, _ = await ws.dispatch(
             "read", PathSpec.from_str_path("/linear" + path)
@@ -317,12 +158,11 @@ def _deepest_id_key(path: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_stat_extra_names_the_id_the_path_carries(accessor, monkeypatch):
+async def test_stat_extra_names_the_id_the_path_carries(accessor):
     """Every id-addressed node's stat carries its id under the key its
     path slot names (team_id, member_id, issue_id, ...), the value the
     path encodes. The member kind wrote ``user_id`` while its slot and
     trello's member say ``member_id``."""
-    _fake_tree(monkeypatch)
     nodes = await _walk_nodes(_mounted(accessor))
     assert any("/members/" in path for path, _ in nodes)
     for path, entry_stat in nodes:

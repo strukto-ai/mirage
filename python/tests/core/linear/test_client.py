@@ -18,43 +18,69 @@ def test_linear_api_error_preserves_explicit_empty_error_list():
     assert exc.errors is errors
 
 
-def _issues_page(n: int) -> dict:
-    return {
-        "team": {
-            "issues": {
-                "nodes": [{"id": f"i{n}"}],
-                "pageInfo": {"hasNextPage": True, "endCursor": f"c{n}"},
-            }
-        }
-    }
+async def _add_issues(linear_account, count: int) -> None:
+    """Store ``count`` more Engineering issues, as other clients made them.
+    The run reloads, which restarts the recording."""
+    values = ", ".join(
+        "('default', ?, 'TEAM1', ?, ?, 'More', '', ?, ?, ?)"
+        for _ in range(count)
+    )
+    params = [
+        value
+        for n in range(count)
+        for value in (
+            f"MORE{n}",
+            f"ENG-{100 + n}",
+            100 + n,
+            "2026-04-02T00:00:00Z",
+            "2026-04-02T00:00:00Z",
+            100 + n,
+        )
+    ]
+    await linear_account.run.execute(
+        "INSERT INTO Issue (tenant, id, teamId, identifier, number, title, "
+        f"description, createdAt, updatedAt, seq) VALUES {values}",
+        *params,
+    )
+    await linear_account.run.record_requests()
 
 
-# A walk's limit stops the paging at the page that brings that many.
+# A walk's limit stops the paging at the page that brings that many: Linear
+# answers 50 issues a page, so a team of 62 is one page under a limit of
+# one and two without.
 @pytest.mark.asyncio
-async def test_a_team_listing_pages_no_further_than_a_walks_limit():
-    asked = AsyncMock(side_effect=[_issues_page(0), _issues_page(1)])
-    with patch("mirage.core.linear.client.graphql_request", asked):
-        issues = await list_team_issues(None, "T1", 1)
-    assert [issue["id"] for issue in issues] == ["i0"]
-    assert asked.await_count == 1
+async def test_a_team_listing_pages_no_further_than_a_walks_limit(
+    linear_account, accessor
+):
+    await _add_issues(linear_account, 60)
+    issues = await list_team_issues(accessor, "TEAM1", 1)
+    assert len(issues) == 50
+    assert await linear_account.count("TeamIssues") == 1
+    assert len(await list_team_issues(accessor, "TEAM1")) == 62
+    assert await linear_account.count("TeamIssues") == 3
 
 
 # Linear filters a team's issues to the projects named, so a project
 # listing reads no issue outside them; no project asks nothing.
 @pytest.mark.asyncio
-async def test_a_project_scoped_listing_asks_only_for_those_projects():
-    page = _issues_page(0)
-    page["team"]["issues"]["pageInfo"]["hasNextPage"] = False
-    asked = AsyncMock(return_value=page)
-    with patch("mirage.core.linear.client.graphql_request", asked):
-        await list_team_issues(None, "T1", projects=["P1", "P2"])
-        assert await list_team_issues(None, "T1", projects=[]) == []
-    assert asked.await_count == 1
-    assert asked.await_args.args[2]["filter"] == {
-        "project": {"id": {"in": ["P1", "P2"]}}
-    }
+async def test_a_project_scoped_listing_asks_only_for_those_projects(
+    linear_account, accessor
+):
+    scoped = await list_team_issues(
+        accessor, "TEAM1", projects=["PROJ1", "P2"]
+    )
+    assert [issue["id"] for issue in scoped] == ["ISSUE1"]
+    assert await list_team_issues(accessor, "TEAM1", projects=[]) == []
+    asked = [
+        v for name, v in await linear_account.asked() if name == "TeamIssues"
+    ]
+    assert [v["filter"] for v in asked] == [
+        {"project": {"id": {"in": ["PROJ1", "P2"]}}}
+    ]
 
 
+# A faithful Linear never answers without a data object, so these hand the
+# client each malformed body directly.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [None, {}, {"data": []}, {"data": None}])
 async def test_invalid_graphql_response_is_a_service_error(body):

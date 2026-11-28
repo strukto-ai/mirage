@@ -13,44 +13,32 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.core.notion import read as notion_read
-from mirage.core.notion import readdir as notion_readdir
-from mirage.core.notion import resolve as notion_resolve
-from mirage.core.notion.client import NotionAPIError
-from mirage.core.notion.config import NotionConfig
 from mirage.core.notion.normalize import normalize_database
 from mirage.core.render.json import json_bytes
 from mirage.types import ContentType, FileStat, FileType, PathSpec
 from mirage.vfs.notion import NotionVFS
 from tests.fixtures.mounted import Mounted
-
-DATABASE_ID = "db123"
-SOURCE_ID = "ds789"
-ROW_ID = "row456"
-DB_DIR = f"/databases/Tasks__{DATABASE_ID}"
-SOURCE_DIR = f"{DB_DIR}/Tasks__{SOURCE_ID}"
-
-DATABASE = {
-    "id": DATABASE_ID,
-    "title": [{"plain_text": "Tasks"}],
-    "url": "https://notion.test/db123",
-    "created_time": "2026-01-01T00:00:00Z",
-    "last_edited_time": "2026-01-02T00:00:00Z",
-    "parent": {"type": "workspace"},
-    "data_sources": [{"id": SOURCE_ID, "name": "Tasks"}],
-}
-
-DATA_SOURCE = {
-    "id": SOURCE_ID,
-    "title": [{"plain_text": "Tasks"}],
-    "parent": {"type": "database_id", "database_id": DATABASE_ID},
-    "properties": {"Name": {"type": "title"}},
-}
+from tests.fixtures.notion_workspace import (
+    CHILD,
+    CHILDREN,
+    DATA_SOURCE,
+    DB,
+    DB_DIR,
+    OTHER_DB,
+    OTHER_ROW,
+    PAGE,
+    QUERY,
+    ROW,
+    ROW_DIR,
+    SOURCE,
+    SOURCE_DIR,
+)
 
 
 async def readdir(accessor: NotionAccessor, path: PathSpec, *_) -> list[str]:
@@ -65,126 +53,66 @@ async def read(accessor: NotionAccessor, path: PathSpec, *_) -> bytes:
     return await Mounted(NotionVFS, accessor).read(path)
 
 
-@pytest.fixture
-def accessor(monkeypatch):
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_data_sources",
-        AsyncMock(return_value=[DATA_SOURCE]),
-    )
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    monkeypatch.setattr(
-        notion_readdir, "get_data_source", AsyncMock(return_value=DATA_SOURCE)
-    )
-    return NotionAccessor(NotionConfig(api_key="ntn_test"))
-
-
 @pytest.mark.asyncio
-async def test_readdir_root_includes_pages_and_databases(accessor):
-    entries = await readdir(accessor, PathSpec.from_str_path("/"))
+async def test_readdir_root_includes_pages_and_databases(notion_accessor):
+    entries = await readdir(notion_accessor, PathSpec.from_str_path("/"))
     assert entries == ["/pages", "/databases"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_databases_lists_database_directories(
-    accessor, monkeypatch
-):
+async def test_readdir_databases_lists_database_directories(notion_accessor):
     # Search answers with data sources since 2025-09-03, so the set of
     # databases is their distinct parents, each retrieved for its title.
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_data_sources",
-        AsyncMock(
-            return_value=[
-                {
-                    "id": SOURCE_ID,
-                    "object": "data_source",
-                    "parent": {
-                        "type": "database_id",
-                        "database_id": DATABASE_ID,
-                    },
-                }
-            ]
-        ),
+    entries = await readdir(
+        notion_accessor, PathSpec.from_str_path("/databases")
     )
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    entries = await readdir(accessor, PathSpec.from_str_path("/databases"))
-    assert entries == [DB_DIR]
+    assert entries == [DB_DIR, f"/databases/Other__{OTHER_DB}"]
 
 
 @pytest.mark.asyncio
-async def test_readdir_database_dir_lists_its_data_sources(
-    accessor, monkeypatch
-):
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    entries = await readdir(accessor, PathSpec.from_str_path(DB_DIR))
+async def test_readdir_database_dir_lists_its_data_sources(notion_accessor):
+    entries = await readdir(notion_accessor, PathSpec.from_str_path(DB_DIR))
     assert entries == [f"{DB_DIR}/database.json", SOURCE_DIR]
 
 
 @pytest.mark.asyncio
 async def test_readdir_database_dir_sizes_database_json_from_the_database(
-    accessor, monkeypatch
+    notion_workspace, notion_accessor
 ):
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_data_sources",
-        AsyncMock(
-            return_value=[
-                {
-                    "id": SOURCE_ID,
-                    "parent": {
-                        "type": "database_id",
-                        "database_id": DATABASE_ID,
-                    },
-                }
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    mounted = Mounted(NotionVFS, accessor)
+    mounted = Mounted(NotionVFS, notion_accessor)
     await mounted.readdir("/databases")
     await mounted.readdir(DB_DIR)
-    expected = json_bytes(normalize_database(DATABASE))
+    database = await notion_workspace.get("databases", DB)
+    expected = json_bytes(normalize_database(database))
     result = await mounted.stat(f"{DB_DIR}/database.json")
     assert result.size == len(expected)
 
 
 @pytest.mark.asyncio
 async def test_readdir_data_source_lists_the_schema_and_rows_jsonl(
-    accessor, monkeypatch
+    notion_workspace, notion_accessor
 ):
-    get_data_source = AsyncMock(return_value=DATA_SOURCE)
-    monkeypatch.setattr(notion_readdir, "get_data_source", get_data_source)
-    entries = await readdir(accessor, PathSpec.from_str_path(SOURCE_DIR))
+    entries = await readdir(
+        notion_accessor, PathSpec.from_str_path(SOURCE_DIR)
+    )
     assert entries == [
         f"{SOURCE_DIR}/data_source.json",
         f"{SOURCE_DIR}/rows.jsonl",
     ]
-    get_data_source.assert_awaited_once()
+    assert await notion_workspace.count(DATA_SOURCE) == 1
 
 
 @pytest.mark.asyncio
 async def test_read_database_json_is_a_container_without_a_schema(
-    accessor, monkeypatch
+    notion_accessor,
 ):
-    monkeypatch.setattr(
-        notion_read, "get_database", AsyncMock(return_value=DATABASE)
-    )
     data = await read(
-        accessor, PathSpec.from_str_path(f"{DB_DIR}/database.json")
+        notion_accessor, PathSpec.from_str_path(f"{DB_DIR}/database.json")
     )
     decoded = json.loads(data)
-    assert decoded["database_id"] == DATABASE_ID
+    assert decoded["database_id"] == DB
     assert decoded["title"] == "Tasks"
-    assert decoded["data_sources"] == [{"id": SOURCE_ID, "name": "Tasks"}]
+    assert decoded["data_sources"] == [{"id": SOURCE, "name": "Tasks"}]
     # The schema moved to the data source at 2025-09-03 and must not be
     # synthesized back onto the container.
     assert "properties" not in decoded
@@ -193,125 +121,53 @@ async def test_read_database_json_is_a_container_without_a_schema(
 
 
 @pytest.mark.asyncio
-async def test_read_data_source_json_carries_the_schema(accessor, monkeypatch):
-    monkeypatch.setattr(
-        notion_read, "get_data_source", AsyncMock(return_value=DATA_SOURCE)
-    )
+async def test_read_data_source_json_carries_the_schema(
+    notion_workspace, notion_accessor
+):
     data = await read(
-        accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/data_source.json")
+        notion_accessor,
+        PathSpec.from_str_path(f"{SOURCE_DIR}/data_source.json"),
     )
     decoded = json.loads(data)
-    assert decoded["data_source_id"] == SOURCE_ID
-    assert decoded["database_id"] == DATABASE_ID
-    assert decoded["properties"] == {"Name": {"type": "title"}}
+    assert decoded["data_source_id"] == SOURCE
+    assert decoded["database_id"] == DB
+    source = await notion_workspace.get("data_sources", SOURCE)
+    assert decoded["properties"] == source["properties"]
 
 
 @pytest.mark.asyncio
 async def test_readdir_database_row_lists_page_json_and_child_pages(
-    accessor,
-    monkeypatch,
+    notion_accessor,
 ):
-    monkeypatch.setattr(
-        notion_readdir,
-        "list_block_children",
-        AsyncMock(
-            return_value=[
-                {
-                    "id": "child789",
-                    "type": "child_page",
-                    "child_page": {"title": "Child"},
-                }
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        notion_resolve, "get_page", AsyncMock(return_value=_row())
-    )
-    entries = await readdir(
-        accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{ROW_ID}")
-    )
-    assert entries == [
-        f"{SOURCE_DIR}/Row-A__{ROW_ID}/page.json",
-        f"{SOURCE_DIR}/Row-A__{ROW_ID}/Child__child789",
-    ]
+    entries = await readdir(notion_accessor, PathSpec.from_str_path(ROW_DIR))
+    assert entries == [f"{ROW_DIR}/page.json", f"{ROW_DIR}/Child__{CHILD}"]
 
 
 @pytest.mark.asyncio
 async def test_stat_database_dir_resolves_through_the_listing(
-    accessor, monkeypatch
+    notion_accessor,
 ):
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_data_sources",
-        AsyncMock(
-            return_value=[
-                {
-                    "id": SOURCE_ID,
-                    "parent": {
-                        "type": "database_id",
-                        "database_id": DATABASE_ID,
-                    },
-                }
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    result = await stat(accessor, PathSpec.from_str_path(DB_DIR))
-    assert result.name == f"Tasks__{DATABASE_ID}"
+    result = await stat(notion_accessor, PathSpec.from_str_path(DB_DIR))
+    assert result.name == f"Tasks__{DB}"
     assert result.type == FileType.DIRECTORY
-    assert result.modified == "2026-01-02T00:00:00Z"
-    assert result.extra == {"database_id": DATABASE_ID}
+    assert result.modified == "2026-01-02T00:00:00.000Z"
+    assert result.extra == {"database_id": DB}
 
 
 @pytest.mark.asyncio
-async def test_stat_data_source_dir(accessor, monkeypatch):
-    monkeypatch.setattr(
-        notion_readdir, "get_database", AsyncMock(return_value=DATABASE)
-    )
-    result = await stat(accessor, PathSpec.from_str_path(SOURCE_DIR))
-    assert result.name == f"Tasks__{SOURCE_ID}"
+async def test_stat_data_source_dir(notion_accessor):
+    result = await stat(notion_accessor, PathSpec.from_str_path(SOURCE_DIR))
+    assert result.name == f"Tasks__{SOURCE}"
     assert result.type == FileType.DIRECTORY
-    assert result.extra == {"data_source_id": SOURCE_ID}
-
-
-def _row(**overrides):
-    return {
-        "object": "page",
-        "id": ROW_ID,
-        "url": "https://notion.test/row456",
-        "created_time": "2026-01-01T00:00:00Z",
-        "last_edited_time": "2026-01-02T00:00:00Z",
-        "in_trash": False,
-        "parent": {
-            "type": "data_source_id",
-            "data_source_id": SOURCE_ID,
-            "database_id": DATABASE_ID,
-        },
-        "properties": {
-            "Name": {
-                "type": "title",
-                "title": [{"plain_text": "Row-A"}],
-            },
-            "Priority": {"type": "number", "number": 2},
-        },
-        **overrides,
-    }
-
-
-async def row_page(rows):
-    yield rows
+    assert result.extra == {"data_source_id": SOURCE}
 
 
 @pytest.mark.asyncio
-async def test_read_rows_jsonl_is_one_line_per_row(accessor, monkeypatch):
-    query = Mock(
-        return_value=row_page([_row(), {"object": "database", "id": "x"}])
-    )
-    monkeypatch.setattr(notion_read, "query_data_source_pages", query)
+async def test_read_rows_jsonl_is_one_line_per_row(
+    notion_workspace, notion_accessor
+):
     data = await read(
-        accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     lines = data.decode().split("\n")
     assert len(lines) == 2
@@ -331,118 +187,132 @@ async def test_read_rows_jsonl_is_one_line_per_row(accessor, monkeypatch):
         "last_edited_by",
         "properties",
     ]
-    assert decoded["path"] == f"Row-A__{ROW_ID}/page.json"
-    assert decoded["parent_id"] == SOURCE_ID
-    assert decoded["properties"] == _row()["properties"]
-    assert query.call_args.args[1] == SOURCE_ID
+    assert decoded["path"] == f"Row-A__{ROW}/page.json"
+    assert decoded["parent_id"] == SOURCE
+    row = await notion_workspace.get("pages", ROW)
+    assert decoded["properties"] == row["properties"]
+    assert await notion_workspace.paths(QUERY, "POST") == [
+        f"/v1/data_sources/{SOURCE}/query"
+    ]
+
+
+async def _results(rows):
+    yield rows
+
+
+# A data source's query answers its rows, which are pages; this answers it
+# with a page and an object of another kind, the second left out.
+@pytest.mark.asyncio
+async def test_read_rows_jsonl_leaves_out_what_is_not_a_page(
+    notion_workspace, notion_accessor
+):
+    row = await notion_workspace.get("pages", ROW)
+    await notion_workspace.run.answer_next(
+        "POST",
+        QUERY,
+        200,
+        {
+            "object": "list",
+            "results": [row, {"object": "database", "id": "x"}],
+            "has_more": False,
+            "next_cursor": None,
+        },
+    )
+    data = await read(
+        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+    )
+    assert [json.loads(line)["page_id"] for line in data.splitlines()] == [ROW]
+    assert await notion_workspace.paths(QUERY, "POST") == [
+        f"/v1/data_sources/{SOURCE}/query"
+    ]
 
 
 @pytest.mark.asyncio
-async def test_read_rows_jsonl_of_no_rows_is_empty(accessor, monkeypatch):
-    monkeypatch.setattr(
-        notion_read, "query_data_source_pages", Mock(return_value=row_page([]))
-    )
+async def test_read_rows_jsonl_of_no_rows_is_empty(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.trash(ROW)
     data = await read(
-        accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     assert data == b""
 
 
 @pytest.mark.asyncio
-async def test_stat_database_row_dir(accessor, monkeypatch):
-    get_page = AsyncMock(return_value=_row())
-    monkeypatch.setattr(notion_resolve, "get_page", get_page)
-    result = await stat(
-        accessor,
-        PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{ROW_ID}"),
-    )
-    assert result.name == f"Row-A__{ROW_ID}"
+async def test_stat_database_row_dir(notion_workspace, notion_accessor):
+    result = await stat(notion_accessor, PathSpec.from_str_path(ROW_DIR))
+    assert result.name == f"Row-A__{ROW}"
     assert result.type == FileType.DIRECTORY
-    assert result.modified == "2026-01-02T00:00:00Z"
-    assert result.extra == {"page_id": ROW_ID}
-    get_page.assert_awaited_once()
+    assert result.modified == "2026-01-02T00:00:00.000Z"
+    assert result.extra == {"page_id": ROW}
+    assert await notion_workspace.count(PAGE) == 1
 
 
+# A row of another data source under this one's name, the row under another
+# title, and the row in the trash.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "page,segment",
+    "segment,trashed",
     [
-        (
-            _row(parent={"type": "data_source_id", "data_source_id": "other"}),
-            f"Row-A__{ROW_ID}",
-        ),
-        (_row(), f"Row-B__{ROW_ID}"),
-        (_row(in_trash=True), f"Row-A__{ROW_ID}"),
+        (f"Row-A__{OTHER_ROW}", False),
+        (f"Row-B__{ROW}", False),
+        (f"Row-A__{ROW}", True),
     ],
 )
 async def test_stat_database_row_dir_that_is_not_this_row(
-    accessor, monkeypatch, page, segment
+    notion_workspace, notion_accessor, segment, trashed
 ):
-    monkeypatch.setattr(
-        notion_resolve, "get_page", AsyncMock(return_value=page)
-    )
+    if trashed:
+        await notion_workspace.trash(ROW)
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
+            notion_accessor,
             PathSpec.from_str_path(f"{SOURCE_DIR}/{segment}"),
         )
 
 
 @pytest.mark.asyncio
-async def test_stat_database_row_dir_notion_does_not_know(
-    accessor, monkeypatch
-):
-    monkeypatch.setattr(
-        notion_resolve,
-        "get_page",
-        AsyncMock(
-            side_effect=NotionAPIError(
-                "Could not find page", status=404, code="object_not_found"
-            )
-        ),
-    )
+async def test_stat_database_row_dir_notion_does_not_know(notion_accessor):
+    unknown = "a0000000-0000-4000-8000-00000000dead"
     with pytest.raises(FileNotFoundError):
         await stat(
-            accessor,
-            PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{ROW_ID}"),
+            notion_accessor,
+            PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{unknown}"),
         )
 
 
 @pytest.mark.asyncio
 async def test_stat_rows_jsonl_through_the_data_source_listing(
-    accessor, monkeypatch
+    notion_accessor,
 ):
-    monkeypatch.setattr(
-        notion_readdir, "get_data_source", AsyncMock(return_value=DATA_SOURCE)
-    )
     result = await stat(
-        accessor,
+        notion_accessor,
         PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl"),
     )
     assert result.type == FileType.FILE
     assert result.content == ContentType.TEXT
     assert result.size is None
-    assert result.extra == {"data_source_id": SOURCE_ID}
+    assert result.extra == {"data_source_id": SOURCE}
 
 
 @pytest.mark.asyncio
 async def test_stat_row_page_json_without_fetching_blocks(
-    accessor, monkeypatch
+    notion_workspace, notion_accessor
 ):
-    monkeypatch.setattr(
-        notion_resolve, "get_page", AsyncMock(return_value=_row())
-    )
-    monkeypatch.setattr(
-        notion_readdir, "list_block_children", AsyncMock(return_value=[])
-    )
     result = await stat(
-        accessor,
-        PathSpec.from_str_path(f"{SOURCE_DIR}/Row-A__{ROW_ID}/page.json"),
+        notion_accessor, PathSpec.from_str_path(f"{ROW_DIR}/page.json")
     )
     assert result.type == FileType.FILE
     assert result.content == ContentType.JSON
+    # The row's own listing, which names page.json; none of its blocks.
+    assert await notion_workspace.paths(CHILDREN) == [
+        f"/v1/blocks/{ROW}/children"
+    ]
 
 
+# How rows.jsonl spells a number as Notion sent it: the fake renders its
+# numbers in JavaScript, which spells 1.0 as 1, so these hand the reader
+# the parsed values directly.
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "number,spelling",
@@ -455,17 +325,17 @@ async def test_stat_row_page_json_without_fetching_blocks(
     ],
 )
 async def test_rows_jsonl_spells_numeric_cells(
-    accessor, monkeypatch, number, spelling
+    notion_workspace, notion_accessor, monkeypatch, number, spelling
 ):
-    row = _row()
+    row = await notion_workspace.get("pages", ROW)
     row["properties"]["Priority"]["number"] = number
     monkeypatch.setattr(
         notion_read,
         "query_data_source_pages",
-        Mock(return_value=row_page([row])),
+        Mock(return_value=_results([row])),
     )
     data = await read(
-        accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
+        notion_accessor, PathSpec.from_str_path(f"{SOURCE_DIR}/rows.jsonl")
     )
     assert json.loads(data)["properties"]["Priority"]["number"] == number
     assert f'"number":{spelling}}}'.encode() in data
@@ -475,16 +345,16 @@ async def test_rows_jsonl_spells_numeric_cells(
 @pytest.mark.parametrize(
     "directory",
     [
-        "/databases/Wrong__db123",
-        "/databases/Tasks__db123/Wrong__ds789",
-        "/databases/Tasks__db123/Other__foreign",
+        f"/databases/Wrong__{DB}",
+        f"{DB_DIR}/Wrong__{SOURCE}",
+        f"{DB_DIR}/Other__foreign",
     ],
 )
 @pytest.mark.parametrize("operation", [read, readdir, stat])
 async def test_paths_must_be_listed_by_their_parent(
-    accessor, directory, operation
+    notion_accessor, directory, operation
 ):
     suffix = "/database.json" if directory.count("/") == 2 else "/rows.jsonl"
     path = directory + suffix if operation is read else directory
     with pytest.raises(FileNotFoundError):
-        await operation(accessor, PathSpec.from_str_path(path))
+        await operation(notion_accessor, PathSpec.from_str_path(path))

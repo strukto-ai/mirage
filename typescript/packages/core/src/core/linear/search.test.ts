@@ -12,79 +12,69 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { unsearchedText } from '../../utils/record_search.ts'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
 import { LinearAccessor } from '../../accessor/linear.ts'
 import { PathSpec } from '../../types.ts'
+import { unsearchedText } from '../../utils/record_search.ts'
+import { LinearAccount } from '../../../tests/core/linear/account.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import type { LinearTransport } from './client.ts'
 import { normalizeIssue, SEARCHED_FIELDS } from './normalize.ts'
 import { SEARCH_LIMIT, filesContaining } from './search.ts'
 
-const TEAM = { id: 'T1', key: 'ENG', name: 'Engineering' }
 const ISSUES_DIR = 'teams/ENG__Engineering__T1/issues'
 const DOCS_DIR = 'teams/ENG__Engineering__T1/documents'
-
-function issue(
-  id: string,
-  title: string,
-  state: string,
-  description = '',
-): Record<string, unknown> {
-  return {
-    id,
-    identifier: `ENG-${id.slice(-1)}`,
-    title,
-    description,
-    team: TEAM,
-    state: { id: 'S', name: state },
-  }
-}
-
-const ISSUES = [
-  issue('I1', 'Fix the login page', 'Todo'),
-  issue('I2', 'Write release notes', 'Blocked'),
-  issue('I3', 'Docs', 'Todo', 'Visit wombat.example.com first'),
-]
-const DOCUMENTS = [
-  { id: 'D1', title: 'Search plan', content: 'Wombat rollout steps' },
-  { id: 'D2', title: 'Runbook', content: 'Restart the workers' },
-]
 const ALL_ISSUES = ['ENG-1__I1', 'ENG-2__I2', 'ENG-3__I3']
-
-function connection(nodes: unknown[]): Record<string, unknown> {
-  return { nodes, pageInfo: { hasNextPage: false, endCursor: null } }
+const LOGIN = {
+  id: 'I1',
+  identifier: 'ENG-1',
+  title: 'Fix the login page',
+  description: '',
+  team: { id: 'T1', key: 'ENG', name: 'Engineering' },
+  state: { id: 'S1', name: 'Todo' },
 }
 
-// Answers the listings the walk reaches and the issue search by operation,
-// recording each searched term.
-class FakeTransport implements LinearTransport {
+let origin = ''
+let linear: LinearAccount
+
+beforeAll(async () => {
+  origin = await serve('linear')
+})
+
+// The search world: Engineering's ENG-1 "Fix the login page" (Todo), ENG-2
+// "Write release notes" (Blocked), ENG-3 "Docs" with a link in its
+// description, and documents Search plan and Runbook.
+beforeEach(async () => {
+  linear = new LinearAccount(origin)
+  await linear.reset('search')
+})
+
+afterEach(async () => {
+  await linear.close()
+})
+
+// Every listing reaches the fake; what Linear's search names is the case
+// under test, so `named` (for each word, or for any) or `reply` answers it in
+// place of the fake when given. Records each searched term.
+class Answering implements LinearTransport {
   readonly searched: string[] = []
-  issues: Record<string, unknown>[] = ISSUES
-  documents: Record<string, unknown>[] = DOCUMENTS
+  private readonly real = linear.transport()
   constructor(
-    private readonly named: string[] | Record<string, string[]>,
+    private readonly named?: string[] | Record<string, string[]>,
     private readonly reply?: Record<string, unknown> | Error,
   ) {}
   graphql(
     query: string,
     variables: Record<string, unknown> = {},
   ): Promise<Record<string, unknown>> {
-    const op = /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? ''
-    if (op === 'IssueSearch') {
-      this.searched.push(String(variables.term))
-      if (this.reply instanceof Error) return Promise.reject(this.reply)
-      if (this.reply !== undefined) return Promise.resolve(this.reply)
-      const ids = Array.isArray(this.named)
-        ? this.named
-        : (this.named[String(variables.term)] ?? [])
-      return Promise.resolve({ searchIssues: { nodes: ids.map((id) => ({ id })) } })
-    }
-    if (op === 'TeamIssues') return Promise.resolve({ team: { issues: connection(this.issues) } })
-    if (op === 'TeamDocuments') return Promise.resolve({ documents: connection(this.documents) })
-    if (op === 'TeamMembers') return Promise.resolve({ team: { members: connection([]) } })
-    if (op === 'TeamProjects') return Promise.resolve({ team: { projects: connection([]) } })
-    if (op === 'TeamCycles') return Promise.resolve({ team: { cycles: connection([]) } })
-    return Promise.resolve({ teams: connection([TEAM]) })
+    if (!query.includes('query IssueSearch')) return this.real.graphql(query, variables)
+    this.searched.push(String(variables.term))
+    if (this.reply instanceof Error) return Promise.reject(this.reply)
+    if (this.reply !== undefined) return Promise.resolve(this.reply)
+    if (this.named === undefined) return this.real.graphql(query, variables)
+    const ids = Array.isArray(this.named) ? this.named : (this.named[String(variables.term)] ?? [])
+    return Promise.resolve({ searchIssues: { nodes: ids.map((id) => ({ id })) } })
   }
 }
 
@@ -95,12 +85,12 @@ function scope(vfsPath = ''): PathSpec {
 
 async function ask(
   text: string,
-  named: string[] | Record<string, string[]>,
+  named?: string[] | Record<string, string[]>,
   under = scope(),
   reply?: Record<string, unknown> | Error,
   askLinear = true,
 ): Promise<[PathSpec[] | null, string[]]> {
-  const transport = new FakeTransport(named, reply)
+  const transport = new Answering(named, reply)
   const out = await filesContaining(new LinearAccessor(transport), text, [under], askLinear)
   return [out, transport.searched]
 }
@@ -119,7 +109,7 @@ function documents(out: PathSpec[] | null): string[] {
 // Twin of python/tests/core/linear/test_search.py.
 describe('linear filesContaining', () => {
   it('leaves the title and description out of the unsearched text', () => {
-    const kept = unsearchedText(Object.entries(normalizeIssue(ISSUES[0] ?? {})), SEARCHED_FIELDS)
+    const kept = unsearchedText(Object.entries(normalizeIssue(LOGIN)), SEARCHED_FIELDS)
     expect(kept).toContain('todo')
     expect(kept).toContain('engineering')
     expect(kept).not.toContain('login')
@@ -133,10 +123,10 @@ describe('linear filesContaining', () => {
     expect(searched).toEqual(['blocked', 'locked'])
   })
 
-  // Linear's search may miss a word inside a link, so the listing keeps it,
-  // and each word of a phrase is found in either place.
+  // Linear's search misses a word inside a link, so the listing keeps it, and
+  // each word of a phrase is found in either place.
   it('keeps a word inside a link in the listing', async () => {
-    const [out, searched] = await ask('visit wombat', { visit: ['I3'] })
+    const [out, searched] = await ask('visit wombat')
     expect(issues(out)).toEqual(['ENG-3__I3'])
     expect(searched).toEqual(['visit', 'wombat'])
   })
@@ -157,20 +147,16 @@ describe('linear filesContaining', () => {
   // listings made for the search, not the ones the command walked; an issue
   // gone since is not read.
   it('finds a text changed since the listing', async () => {
-    const transport = new FakeTransport({ numbat: ['I1'] })
-    const accessor = new LinearAccessor(transport)
+    const accessor = new LinearAccessor(new Answering({ numbat: ['I1'] }))
     const search = () => filesContaining(accessor, 'numbat', [scope()], true)
     await search()
-    const changed = issue('I2', 'Write release notes', 'Blocked', 'See numbat.io')
-    transport.issues = ISSUES.map((item) => (item.id === 'I2' ? changed : item))
-    transport.documents = DOCUMENTS.map((doc) =>
-      doc.id === 'D2' ? { ...doc, content: 'Numbat' } : doc,
-    )
+    await linear.run.execute("UPDATE Issue SET description = 'See numbat.io' WHERE id = 'I2'")
+    await linear.run.execute("UPDATE Document SET content = 'Numbat' WHERE id = 'D2'")
     let out = await search()
     expect(issues(out)).toEqual(['ENG-1__I1', 'ENG-2__I2'])
     expect(documents(out).filter((path) => path.includes('D2'))).toHaveLength(1)
-    transport.issues = ISSUES.slice(0, 1)
-    transport.documents = DOCUMENTS
+    await linear.run.execute("DELETE FROM Issue WHERE id IN ('I2', 'I3')")
+    await linear.run.execute("UPDATE Document SET content = 'Restart the workers' WHERE id = 'D2'")
     out = await search()
     expect(issues(out)).toEqual(['ENG-1__I1'])
   })
@@ -191,7 +177,7 @@ describe('linear filesContaining', () => {
   // A scope inside an issue and a text that is not ASCII read every file.
   it.each([
     ['login', `${ISSUES_DIR}/ENG-1__I1`],
-    ['caf\u00e9', ''],
+    ['café', ''],
   ])('reads every file for %j under %j', async (text, under) => {
     const [out] = await ask(text, ['I1'], scope(under))
     expect(out).toBeNull()

@@ -1,21 +1,10 @@
 import pytest
 
-from mirage.core.dify import tree
 from mirage.types import ContentType, FileType, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.vfs.dify import DifyVFS
+from tests.fixtures.dify_dataset import CREATED
 from tests.fixtures.mounted import Mounted
-
-from .conftest import document
-
-
-async def list_documents(config):
-    return [document("doc-1", "Quickstart", slug="guides/quickstart")]
-
-
-@pytest.fixture(autouse=True)
-def documents(monkeypatch):
-    monkeypatch.setattr(tree, "list_all_documents", list_documents)
 
 
 @pytest.mark.asyncio
@@ -26,9 +15,9 @@ async def test_stat_answers_from_the_listing(dify_accessor, guide_path):
     assert item.content == ContentType.TEXT
     assert item.size is None
     assert item.extra["document_id"] == "doc-1"
-    assert item.extra["source_size"] == 123
-    assert item.modified == "2024-05-21T09:00:00Z"
-    assert item.birthtime == "2024-05-21T09:00:00Z"
+    assert item.extra["source_size"] == 333
+    assert item.modified == CREATED
+    assert item.birthtime == CREATED
     assert item.extra["slug"] == "guides/quickstart"
 
 

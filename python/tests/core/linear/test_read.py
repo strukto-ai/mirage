@@ -13,27 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.read import read
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.vfs.linear import LinearVFS
 from mirage.workspace import Workspace
+from tests.fixtures.linear_account import ENG, ISSUE_DIR, LinearAccount
 from tests.fixtures.vfs_io import vfs_over
-
-_ISSUE_PATH = (
-    "/teams/ENG__Engineering__TEAM1/issues/ENG-123__ISSUE1/issue.json"
-)
-
-
-@pytest.fixture
-def accessor():
-    return LinearAccessor(LinearConfig(api_key="lin_api_test"))
-
 
 # The directory a read is under, as the mount hands its row: a read
 # proves the file's directory exists through it before fetching by the
@@ -43,99 +31,22 @@ DIR = FileStat(name="dir", type=FileType.DIRECTORY)
 
 @pytest.mark.asyncio
 async def test_read_team_json(accessor):
-    teams = [
-        {
-            "id": "TEAM1",
-            "key": "ENG",
-            "name": "Engineering",
-            "description": "Core team",
-            "timezone": "UTC",
-            "updatedAt": "2026-04-05T00:00:00Z",
-            "states": {
-                "nodes": [
-                    {
-                        "id": "STATE1",
-                        "name": "Todo",
-                        "type": "unstarted",
-                    }
-                ]
-            },
-        }
-    ]
-    with patch(
-        "mirage.core.linear.readdir.list_teams",
-        new_callable=AsyncMock,
-        return_value=teams,
-    ):
-        result = await read(
-            accessor,
-            PathSpec.from_str_path("/teams/ENG__Engineering__TEAM1/team.json"),
-            parent=DIR,
-        )
+    result = await read(
+        accessor, PathSpec.from_str_path(f"/{ENG}/team.json"), parent=DIR
+    )
     payload = json.loads(result)
     assert payload["team_id"] == "TEAM1"
     assert payload["team_name"] == "Engineering"
-    assert payload["states"][0]["state_id"] == "STATE1"
+    assert payload["states"][0]["state_id"] == "ST1"
 
 
 @pytest.mark.asyncio
 async def test_read_issue_json(accessor):
-    issue = {
-        "id": "ISSUE1",
-        "identifier": "ENG-123",
-        "title": "Fix login",
-        "description": "Body",
-        "priority": 2,
-        "url": "https://linear.app/issue",
-        "createdAt": "2026-04-05T00:00:00Z",
-        "updatedAt": "2026-04-05T00:00:00Z",
-        "team": {
-            "id": "TEAM1",
-            "key": "ENG",
-            "name": "Engineering",
-        },
-        "state": {
-            "id": "STATE1",
-            "name": "Todo",
-        },
-        "project": {
-            "id": "PROJ1",
-            "name": "Project",
-        },
-        "cycle": {
-            "id": "CYCLE1",
-            "name": "Cycle",
-            "number": 1,
-        },
-        "assignee": {
-            "id": "USER1",
-            "name": "Alice",
-            "email": "alice@example.com",
-        },
-        "creator": {
-            "id": "USER2",
-            "name": "Bob",
-            "email": "bob@example.com",
-        },
-        "labels": {
-            "nodes": [
-                {
-                    "id": "L1",
-                    "name": "bug",
-                }
-            ]
-        },
-    }
-    with patch(
-        "mirage.core.linear.read.get_issue",
-        new_callable=AsyncMock,
-        return_value=issue,
-    ):
-        result = await read(
-            accessor,
-            PathSpec.from_str_path(_ISSUE_PATH),
-            parent=DIR,
-        )
+    result = await read(
+        accessor,
+        PathSpec.from_str_path(f"/{ISSUE_DIR}/issue.json"),
+        parent=DIR,
+    )
     payload = json.loads(result)
     assert payload["issue_id"] == "ISSUE1"
     assert payload["assignee_id"] == "USER1"
@@ -143,162 +54,41 @@ async def test_read_issue_json(accessor):
 
 @pytest.mark.asyncio
 async def test_read_comments_jsonl(accessor):
-    issue = {
-        "id": "ISSUE1",
-        "identifier": "ENG-123",
-        "title": "Fix login",
-        "description": "Body",
-        "priority": 2,
-        "url": "https://linear.app/issue",
-        "createdAt": "2026-04-05T00:00:00Z",
-        "updatedAt": "2026-04-05T00:00:00Z",
-        "team": {
-            "id": "TEAM1",
-            "key": "ENG",
-            "name": "Engineering",
-        },
-        "state": {},
-        "project": {},
-        "cycle": {},
-        "assignee": {},
-        "creator": {},
-        "labels": {"nodes": []},
-    }
-    comments = [
-        {
-            "id": "COMMENT1",
-            "body": "first",
-            "createdAt": "2026-04-05T00:00:00Z",
-            "updatedAt": "2026-04-05T00:00:00Z",
-            "url": "https://linear.app/comment",
-            "user": {
-                "id": "USER1",
-                "name": "Alice",
-                "displayName": "Alice",
-                "email": "alice@example.com",
-            },
-        }
-    ]
-    with (
-        patch(
-            "mirage.core.linear.read.get_issue",
-            new_callable=AsyncMock,
-            return_value=issue,
-        ),
-        patch(
-            "mirage.core.linear.read.list_issue_comments",
-            new_callable=AsyncMock,
-            return_value=comments,
-        ),
-    ):
-        result = await read(
-            accessor,
-            PathSpec.from_str_path(
-                "/teams/ENG__Engineering__TEAM1"
-                "/issues/ENG-123__ISSUE1/comments.jsonl"
-            ),
-            parent=DIR,
-        )
+    result = await read(
+        accessor,
+        PathSpec.from_str_path(f"/{ISSUE_DIR}/comments.jsonl"),
+        parent=DIR,
+    )
     line = json.loads(result.decode().strip())
-    assert line["comment_id"] == "COMMENT1"
+    assert line["comment_id"] == "CMT1"
     assert line["issue_id"] == "ISSUE1"
 
 
 @pytest.mark.asyncio
 async def test_read_project_json_includes_issue_refs(accessor):
-    teams = [
-        {
-            "id": "TEAM1",
-            "key": "ENG",
-            "name": "Engineering",
-            "updatedAt": "2026-04-05T00:00:00Z",
-            "states": {"nodes": []},
-        }
-    ]
-    projects = [
-        {
-            "id": "PROJ1",
-            "name": "Agent Data Plane",
-            "description": "Project body",
-            "state": "planned",
-            "updatedAt": "2026-04-05T00:00:00Z",
-            "url": "https://linear.app/project",
-            "lead": {
-                "id": "USER1",
-            },
-        }
-    ]
-    issues = [
-        {
-            "id": "ISSUE1",
-            "identifier": "ENG-123",
-            "title": "Wire VFS",
-            "url": "https://linear.app/issue",
-            "project": {
-                "id": "PROJ1",
-            },
-            "state": {
-                "id": "STATE1",
-                "name": "Todo",
-            },
-        }
-    ]
-    with (
-        patch(
-            "mirage.core.linear.read.list_teams",
-            new_callable=AsyncMock,
-            return_value=teams,
-        ),
-        patch(
-            "mirage.core.linear.read.list_team_projects",
-            new_callable=AsyncMock,
-            return_value=projects,
-        ),
-        patch(
-            "mirage.core.linear.read.list_team_issues",
-            new_callable=AsyncMock,
-            return_value=issues,
-        ),
-    ):
-        result = await read(
-            accessor,
-            PathSpec.from_str_path(
-                "/teams/ENG__Engineering__TEAM1"
-                "/projects/Agent-Data-Plane__PROJ1.json"
-            ),
-            parent=DIR,
-        )
+    result = await read(
+        accessor,
+        PathSpec.from_str_path(f"/{ENG}/projects/Mount__PROJ1.json"),
+        parent=DIR,
+    )
     payload = json.loads(result)
     assert payload["team_key"] == "ENG"
     assert payload["team_name"] == "Engineering"
     assert payload["issue_count"] == 1
-    assert payload["issues"][0]["issue_key"] == "ENG-123"
-
-
-T1 = {"id": "TEAM1", "key": "ENG", "name": "Engineering"}
-T2 = {"id": "TEAM2", "key": "FIN", "name": "Finance"}
+    assert payload["issues"][0]["issue_key"] == "ENG-1"
 
 
 @pytest.mark.asyncio
-async def test_a_team_outside_team_ids_is_absent_on_every_surface():
+async def test_a_team_outside_team_ids_is_absent_on_every_surface(
+    linear_account: LinearAccount,
+):
     """The teams listing drops a team ``team_ids`` leaves out, and the
     issue read used to fetch straight by the id in the path: ``cat``
     served an issue of a team ``ls`` and ``stat`` reported absent."""
-    accessor = LinearAccessor(
-        LinearConfig(api_key="lin_api_test", team_ids=["TEAM1"])
-    )
+    accessor = linear_account.accessor(team_ids=["TEAM1"])
     ws = Workspace({"/linear/": vfs_over(LinearVFS, accessor)})
-    get_issue = AsyncMock(return_value={"id": "ISSUE9"})
-    list_members = AsyncMock(return_value=[{"id": "U9", "name": "Eve"}])
     secret = "/linear/teams/FIN__Finance__TEAM2"
-    with (
-        patch(
-            "mirage.core.linear.readdir.list_teams",
-            AsyncMock(return_value=[T1, T2]),
-        ),
-        patch("mirage.core.linear.read.get_issue", get_issue),
-        patch("mirage.core.linear.read.list_team_members", list_members),
-    ):
+    try:
         issue_json = PathSpec.from_str_path(
             secret + "/issues/FIN-9__ISSUE9/issue.json"
         )
@@ -312,5 +102,7 @@ async def test_a_team_outside_team_ids_is_absent_on_every_surface():
                 "read",
                 PathSpec.from_str_path(secret + "/members/Eve__U9.json"),
             )
-    get_issue.assert_not_awaited()
-    list_members.assert_not_awaited()
+    finally:
+        await ws.close()
+    assert await linear_account.count("Issue") == 0
+    assert await linear_account.count("TeamMembers") == 0

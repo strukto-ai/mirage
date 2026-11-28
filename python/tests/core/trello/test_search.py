@@ -12,45 +12,22 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-from unittest.mock import AsyncMock, patch
-
 import pytest
 
-from mirage.accessor.trello import TrelloAccessor
-from mirage.core.trello.config import TrelloConfig
 from mirage.core.trello.normalize import SEARCHED_FIELDS, normalize_card
 from mirage.core.trello.search import SEARCH_LIMIT, files_containing
 from mirage.types import JsonValue, PathSpec
 from mirage.utils.record_search import unsearched_text
+from tests.fixtures.trello_account import DOING, TrelloAccount
 
-CARDS = [
-    {
-        "id": "c1",
-        "name": "Fix login",
-        "desc": "broken",
-        "idBoard": "b1",
-        "idList": "l1",
-        "shortUrl": "https://trello.test/c1",
-    },
-    {
-        "id": "c2",
-        "name": "Write notes",
-        "desc": "",
-        "idBoard": "b1",
-        "idList": "l1",
-        "url": "https://trello.test/c/c2/2-ship-it",
-    },
-    {
-        "id": "c3",
-        "name": "Docs",
-        "desc": "Visit wombat.example.com first",
-        "idBoard": "b1",
-        "idList": "l1",
-    },
-]
-
-LIST = "workspaces/Engineering__ws1/boards/Roadmap__b1/lists/Doing__l1"
+WRITE_NOTES = {
+    "id": "c2",
+    "name": "Write notes",
+    "desc": "",
+    "idBoard": "b1",
+    "idList": "l1",
+    "url": "https://trello.test/c/c2/2-ship-it",
+}
 
 
 def _scope(vfs_path: str = "") -> PathSpec:
@@ -59,93 +36,61 @@ def _scope(vfs_path: str = "") -> PathSpec:
 
 
 async def _ask(
+    trello: TrelloAccount,
     text: str,
-    named: list[str] | dict[str, list[str]],
     under: list[PathSpec] | None = None,
-    reply: "JsonValue | Exception" = None,
-    listed: list[dict] = CARDS,
+    answers: "list[JsonValue | bytes] | None" = None,
 ):
-    accessor = TrelloAccessor(TrelloConfig(api_key="k", api_token="t"))
-
-    def cards(*args, params, **kwargs):
-        ids = (
-            named.get(params["query"], [])
-            if isinstance(named, dict)
-            else named
-        )
-        return {"cards": [{"id": i} for i in ids]}
-
-    found = (
-        AsyncMock(side_effect=cards)
-        if reply is None
-        else AsyncMock(side_effect=[reply])
-    )
-    readdir = "mirage.core.trello.readdir"
-    with (
-        patch(
-            f"{readdir}.list_workspaces",
-            AsyncMock(
-                return_value=[{"id": "ws1", "displayName": "Engineering"}]
-            ),
-        ),
-        patch(
-            f"{readdir}.list_workspace_boards",
-            AsyncMock(return_value=[{"id": "b1", "name": "Roadmap"}]),
-        ),
-        patch(
-            f"{readdir}.get_board",
-            AsyncMock(return_value={"id": "b1", "name": "Roadmap"}),
-        ),
-        patch(
-            f"{readdir}.list_board_lists",
-            AsyncMock(return_value=[{"id": "l1", "name": "Doing"}]),
-        ),
-        patch(f"{readdir}.list_list_cards", AsyncMock(return_value=listed)),
-        patch("mirage.core.trello.client._request", found),
-    ):
-        out = await files_containing(accessor, text, under or [_scope()])
-    return out, [
-        call.kwargs["params"]["query"] for call in found.await_args_list
-    ]
+    """The search's hits over a fresh mount, and each word it asked
+    Trello for; ``answers`` are Trello's replies, in order, in place of
+    the fake's own."""
+    await trello.run.record_requests()
+    await trello.answer_searches(*(answers or []))
+    out = await files_containing(trello.accessor(), text, under or [_scope()])
+    return out, await trello.searches()
 
 
 def test_unsearched_text_leaves_out_name_and_description():
-    kept = unsearched_text(normalize_card(CARDS[1]).items(), SEARCHED_FIELDS)
+    kept = unsearched_text(
+        normalize_card(WRITE_NOTES).items(), SEARCHED_FIELDS
+    )
     assert "ship" in kept and "c2" in kept
     assert "notes" not in kept and "write" not in kept
 
 
-# Trello names the card whose name holds the word; the other is named by
-# its link, which Trello's search does not read.
+# Trello names the card whose description holds the word; the other holds
+# it inside a link, which Trello's search does not read.
 @pytest.mark.asyncio
-async def test_hits_are_what_trello_names_and_what_the_listing_kept():
-    out, asked = await _ask("ship", ["c1"])
+async def test_hits_are_what_trello_names_and_what_the_listing_kept(
+    trello_account,
+):
+    out, asked = await _ask(trello_account, "ship")
     assert out is not None
     assert [p.vfs_path for p in out] == [
-        f"{LIST}/cards/Fix_login__c1/card.json",
-        f"{LIST}/cards/Write_notes__c2/card.json",
+        f"{DOING}/cards/fix_bug__c1/card.json",
+        f"{DOING}/cards/Write_notes__c2/card.json",
     ]
     assert asked == ["ship"]
 
 
-# Trello's search may miss a word inside a link, so the listing keeps it, and
+# Trello's search misses a word inside a link, so the listing keeps it, and
 # each word of a phrase is found in either place.
 @pytest.mark.asyncio
-async def test_a_word_in_a_link_is_kept_by_the_listing():
-    out, asked = await _ask("visit wombat", {"visit": ["c3"]})
+async def test_a_word_in_a_link_is_kept_by_the_listing(trello_account):
+    out, asked = await _ask(trello_account, "visit wombat")
     assert out is not None
-    assert [p.vfs_path for p in out] == [f"{LIST}/cards/Docs__c3/card.json"]
+    assert [p.vfs_path for p in out] == [f"{DOING}/cards/Docs__c3/card.json"]
     assert asked == ["visit", "wombat"]
 
 
 @pytest.mark.asyncio
-async def test_a_card_scope_names_its_own_card_json():
+async def test_a_card_scope_names_its_own_card_json(trello_account):
     out, _ = await _ask(
-        "login", ["c1"], [_scope(f"{LIST}/cards/Fix_login__c1")]
+        trello_account, "login", [_scope(f"{DOING}/cards/fix_bug__c1")]
     )
     assert out is not None
     assert [p.vfs_path for p in out] == [
-        f"{LIST}/cards/Fix_login__c1/card.json"
+        f"{DOING}/cards/fix_bug__c1/card.json"
     ]
 
 
@@ -160,8 +105,9 @@ async def test_a_card_scope_names_its_own_card_json():
         ("login", [f"x{i}" for i in range(SEARCH_LIMIT)]),
     ],
 )
-async def test_an_unsure_answer_reads_every_file(text, named):
-    out, _ = await _ask(text, named)
+async def test_an_unsure_answer_reads_every_file(trello_account, text, named):
+    reply = {"cards": [{"id": i} for i in named]}
+    out, _ = await _ask(trello_account, text, answers=[reply])
     assert out is None
 
 
@@ -173,12 +119,12 @@ async def test_an_unsure_answer_reads_every_file(text, named):
     [
         {"cards": {}},
         {},
-        {"cards": [{"name": "Fix login"}]},
-        json.JSONDecodeError("Expecting value", "<html>", 0),
+        {"cards": [{"name": "fix bug"}]},
+        b"<html>",
     ],
 )
-async def test_a_garbled_reply_reads_every_file(reply):
-    out, _ = await _ask("ship", [], reply=reply)
+async def test_a_garbled_reply_reads_every_file(trello_account, reply):
+    out, _ = await _ask(trello_account, "ship", answers=[reply])
     assert out is None
 
 
@@ -186,17 +132,21 @@ async def test_a_garbled_reply_reads_every_file(reply):
 # listings made for the search, not the ones the command walked; a card
 # gone since is not read.
 @pytest.mark.asyncio
-async def test_a_text_changed_since_the_listing_is_found():
-    await _ask("numbat", {"numbat": ["c1"]})
-    changed = [CARDS[0], {**CARDS[1], "desc": "See numbat.io"}, CARDS[2]]
-    out, _ = await _ask("numbat", {"numbat": ["c1"]}, listed=changed)
+async def test_a_text_changed_since_the_listing_is_found(trello_account):
+    named = [{"cards": [{"id": "c1"}]}]
+    await _ask(trello_account, "numbat", answers=named)
+    await trello_account.update_card("c2", desc="See numbat.io")
+    out, _ = await _ask(trello_account, "numbat", answers=named)
     assert out is not None
     assert [p.vfs_path for p in out] == [
-        f"{LIST}/cards/Fix_login__c1/card.json",
-        f"{LIST}/cards/Write_notes__c2/card.json",
+        f"{DOING}/cards/fix_bug__c1/card.json",
+        f"{DOING}/cards/Write_notes__c2/card.json",
     ]
-    out, _ = await _ask("numbat", {"numbat": ["c1"]}, listed=CARDS[:1])
+    await trello_account.run.execute(
+        "DELETE FROM TrelloCard WHERE id IN ('c2', 'c3')"
+    )
+    out, _ = await _ask(trello_account, "numbat", answers=named)
     assert out is not None
     assert [p.vfs_path for p in out] == [
-        f"{LIST}/cards/Fix_login__c1/card.json"
+        f"{DOING}/cards/fix_bug__c1/card.json"
     ]

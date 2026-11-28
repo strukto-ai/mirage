@@ -12,57 +12,71 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
-import { NotionAccessor } from '../../accessor/notion.ts'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
-import { NotionAPIError, type NotionTransport } from './client.ts'
+import {
+  DATA_SOURCE,
+  DATABASE,
+  NotionWorkspace,
+  PAGE,
+} from '../../../tests/core/notion/workspace.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { NotionEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, UNKNOWN: X } = FileChangeKind
-const PLANS = '/n/pages/Plans__p1'
-const Q4 = `${PLANS}/Q4__p2`
-const TASKS = '/n/databases/Tasks__db1/Open__ds1'
-const ROW = `${TASKS}/Fix_bug__r1`
+// The events world's ids (integ/fixtures/notion/events.json).
+const P1 = 'e1000000-0000-4000-8000-000000000001'
+const P2 = 'e2000000-0000-4000-8000-000000000002'
+const P3 = 'e3000000-0000-4000-8000-000000000003'
+const R1 = 'e5000000-0000-4000-8000-000000000005'
+const DB1 = 'db100000-0000-4000-8000-000000000001'
+const DS1 = 'd5000000-0000-4000-8000-000000000001'
+const GONE = 'e9000000-0000-4000-8000-000000000009'
+const PLANS = `/n/pages/Plans__${P1}`
+const Q4 = `${PLANS}/Q4__${P2}`
+const DB_DIR = `/n/databases/Tasks__${DB1}`
+const TASKS = `${DB_DIR}/Tasks__${DS1}`
+const ROW = `${TASKS}/Fix_bug__${R1}`
 const ROOT = new PathSpec({ virtual: '/n', directory: '/n', vfsPath: '' })
 
-function page(id: string, title: string, parent: Record<string, unknown>): Record<string, unknown> {
-  return {
-    id,
-    parent,
-    properties: { Name: { type: 'title', title: [{ plain_text: title }] } },
-  }
+let origin = ''
+// The events world: page Plans with child page Q4 and, inside a toggle,
+// Aside; database Tasks with row Fix bug.
+let notion: NotionWorkspace
+
+beforeAll(async () => {
+  origin = await serve('notion')
+})
+
+beforeEach(async () => {
+  notion = new NotionWorkspace(origin)
+  await notion.reset('events')
+})
+
+afterEach(async () => {
+  await notion.close()
+})
+
+function hookOf(): NotionEventHook {
+  return new NotionEventHook(notion.accessor())
 }
 
-interface Fake {
-  hook: NotionEventHook
-  objects: Record<string, Record<string, unknown>>
-  calls: string[]
+// The id of each page, database and data source the hook looked up.
+async function lookups(): Promise<string[]> {
+  const routes = [PAGE, DATABASE, DATA_SOURCE]
+  const listed = await notion.run.call<{
+    requests: { method: string; path: string; route: string }[]
+  }>('GET', '/_kit/requests')
+  return listed.requests
+    .filter((r) => r.method === 'GET' && routes.includes(r.route))
+    .map((r) => r.path.split('/').at(-1) ?? '')
 }
 
-function fake(): Fake {
-  const calls: string[] = []
-  const objects: Record<string, Record<string, unknown>> = {
-    p1: page('p1', 'Plans', { type: 'workspace', workspace: true }),
-    p2: page('p2', 'Q4', { type: 'page_id', page_id: 'p1' }),
-    p3: page('p3', 'Aside', { type: 'block_id', block_id: 'k1' }),
-    r1: page('r1', 'Fix bug', { type: 'data_source_id', data_source_id: 'ds1' }),
-    db1: { id: 'db1', title: [{ plain_text: 'Tasks' }] },
-    ds1: {
-      id: 'ds1',
-      title: [{ plain_text: 'Open' }],
-      parent: { type: 'database_id', database_id: 'db1' },
-    },
-  }
-  const transport: NotionTransport = {
-    callTool(_name, args) {
-      const id = String(args.page_id ?? args.database_id ?? args.data_source_id)
-      calls.push(id)
-      const found = objects[id]
-      if (found === undefined) return Promise.reject(new NotionAPIError('object_not_found', 404))
-      return Promise.resolve({ ...found })
-    },
-  }
-  return { hook: new NotionEventHook(new NotionAccessor(transport)), objects, calls }
+async function retitle(pageId: string, title: string): Promise<void> {
+  await notion.run.call('PATCH', `/v1/pages/${pageId}`, {
+    json: { properties: { title: { title: [{ text: { content: title } }] } } },
+  })
 }
 
 function event(
@@ -87,95 +101,96 @@ async function map(
 
 describe('NotionEventHook', () => {
   it('updates page.json through the parents of a page edit', async () => {
-    const { hook, calls } = fake()
-    expect(await map(hook, event('page.content_updated', 'p2'))).toEqual([[U, `${Q4}/page.json`]])
-    await map(hook, event('page.content_updated', 'p2'))
-    expect(calls).toEqual(['p2', 'p1'])
+    const hook = hookOf()
+    expect(await map(hook, event('page.content_updated', P2))).toEqual([[U, `${Q4}/page.json`]])
+    await map(hook, event('page.content_updated', P2))
+    expect(await lookups()).toEqual([P2, P1])
   })
 
   it("also updates a row's data source rows", async () => {
-    const { hook } = fake()
+    const hook = hookOf()
     expect(
-      await map(hook, event('page.properties_updated', 'r1', { updated_properties: ['a'] })),
+      await map(hook, event('page.properties_updated', R1, { updated_properties: ['a'] })),
     ).toEqual([
       [U, `${ROW}/page.json`],
       [U, `${TASKS}/rows.jsonl`],
     ])
-    expect(await map(hook, event('page.created', 'r1'))).toEqual([
+    expect(await map(hook, event('page.created', R1))).toEqual([
       [C, `${ROW}/page.json`],
       [U, `${TASKS}/rows.jsonl`],
     ])
   })
 
   it('moves the directory on a retitle', async () => {
-    const { hook, objects } = fake()
-    await map(hook, event('page.content_updated', 'p2'))
-    objects.p1 = page('p1', 'Ideas', { type: 'workspace', workspace: true })
+    const hook = hookOf()
+    await map(hook, event('page.content_updated', P2))
+    await retitle(P1, 'Ideas')
     expect(
-      await map(hook, event('page.properties_updated', 'p1', { updated_properties: ['title'] })),
+      await map(hook, event('page.properties_updated', P1, { updated_properties: ['title'] })),
     ).toEqual([
       [X, PLANS],
-      [X, '/n/pages/Ideas__p1'],
+      [X, `/n/pages/Ideas__${P1}`],
     ])
-    expect(await map(hook, event('page.content_updated', 'p2'))).toEqual([
-      [U, '/n/pages/Ideas__p1/Q4__p2/page.json'],
+    expect(await map(hook, event('page.content_updated', P2))).toEqual([
+      [U, `/n/pages/Ideas__${P1}/Q4__${P2}/page.json`],
     ])
   })
 
   it('is UNKNOWN on the parent of an unseen retitled page', async () => {
-    const { hook } = fake()
+    const hook = hookOf()
     expect(
-      await map(hook, event('page.properties_updated', 'p2', { updated_properties: ['title'] })),
+      await map(hook, event('page.properties_updated', P2, { updated_properties: ['title'] })),
     ).toEqual([[X, PLANS]])
   })
 
   it('is UNKNOWN where a moved page was and where it is', async () => {
-    const { hook, objects } = fake()
-    await map(hook, event('page.content_updated', 'p2'))
-    objects.p2 = page('p2', 'Q4', { type: 'workspace', workspace: true })
-    expect(await map(hook, event('page.moved', 'p2'))).toEqual([
+    const hook = hookOf()
+    await map(hook, event('page.content_updated', P2))
+    // A user moved it to the top of the workspace, which an integration
+    // cannot ask Notion to do.
+    await notion.run.execute(
+      "UPDATE NotionPage SET parentType = 'workspace', parentId = NULL WHERE id = ?",
+      P2,
+    )
+    expect(await map(hook, event('page.moved', P2))).toEqual([
       [X, Q4],
-      [X, '/n/pages/Q4__p2'],
+      [X, `/n/pages/Q4__${P2}`],
     ])
   })
 
   it('removes a deleted page and maps an unlisted one to nothing', async () => {
-    const { hook } = fake()
-    expect(await map(hook, event('page.deleted', 'p2'))).toEqual([[D, Q4]])
-    expect(await map(hook, event('page.content_updated', 'p3'))).toEqual([])
-    expect(await map(hook, event('page.content_updated', 'gone'))).toEqual([])
-    expect(await map(hook, event('comment.created', 'p1'))).toEqual([])
+    const hook = hookOf()
+    expect(await map(hook, event('page.deleted', P2))).toEqual([[D, Q4]])
+    expect(await map(hook, event('page.content_updated', P3))).toEqual([])
+    expect(await map(hook, event('page.content_updated', GONE))).toEqual([])
+    expect(await map(hook, event('comment.created', P1))).toEqual([])
   })
 
   it('maps data sources and databases', async () => {
-    const { hook } = fake()
-    expect(await map(hook, event('data_source.content_updated', 'ds1'))).toEqual([
+    const hook = hookOf()
+    expect(await map(hook, event('data_source.content_updated', DS1))).toEqual([
       [U, `${TASKS}/rows.jsonl`],
     ])
-    expect(await map(hook, event('data_source.created', 'ds1'))).toEqual([
+    expect(await map(hook, event('data_source.created', DS1))).toEqual([
       [C, `${TASKS}/data_source.json`],
       [C, `${TASKS}/rows.jsonl`],
-      [U, '/n/databases/Tasks__db1/database.json'],
+      [U, `${DB_DIR}/database.json`],
     ])
-    expect(await map(hook, event('data_source.schema_updated', 'ds1'))).toEqual([
+    expect(await map(hook, event('data_source.schema_updated', DS1))).toEqual([
       [X, TASKS],
-      [U, '/n/databases/Tasks__db1/database.json'],
+      [U, `${DB_DIR}/database.json`],
     ])
-    expect(await map(hook, event('database.moved', 'db1'))).toEqual([
-      [U, '/n/databases/Tasks__db1/database.json'],
-    ])
-    expect(await map(hook, event('database.deleted', 'db1'))).toEqual([
-      [D, '/n/databases/Tasks__db1'],
-    ])
+    expect(await map(hook, event('database.moved', DB1))).toEqual([[U, `${DB_DIR}/database.json`]])
+    expect(await map(hook, event('database.deleted', DB1))).toEqual([[D, DB_DIR]])
   })
 
   it('is UNKNOWN on the mount for a move of an unseen page', async () => {
-    const { hook } = fake()
-    expect(await map(hook, event('page.moved', 'p2'))).toEqual([
+    const hook = hookOf()
+    expect(await map(hook, event('page.moved', P2))).toEqual([
       [X, '/n'],
       [X, Q4],
     ])
-    expect(await map(hook, event('page.moved', 'r1'))).toEqual([
+    expect(await map(hook, event('page.moved', R1))).toEqual([
       [X, '/n'],
       [X, ROW],
       [U, `${TASKS}/rows.jsonl`],

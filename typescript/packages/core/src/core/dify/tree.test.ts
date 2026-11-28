@@ -12,9 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { FileType, type FileStat } from '../../types.ts'
+import { FileType, MountMode, type FileStat } from '../../types.ts'
+import { DifyVFS } from '../../vfs/dify/dify.ts'
+import { Workspace } from '../../workspace/workspace/workspace.ts'
+import { DOCUMENTS, DifyDataset } from '../../../tests/core/dify/dataset.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import type { DirRows } from '../slug_tree/types.ts'
 import { buildDirEntries, epochText, extractDocumentSize, extractSlug } from './tree.ts'
 
@@ -109,6 +113,94 @@ describe('buildDirEntries', () => {
     // directory is created (mirrors python skip_path_collisions).
     expect(entryFor(entries, '/', 'guides')?.type).toBe(FileType.FILE)
     expect(entries.has('/guides')).toBe(false)
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+})
+
+// Mirrors test_tree.py's listings, on the Dify fake.
+describe('the tree a dataset lists', () => {
+  let origin = ''
+  let dataset: DifyDataset
+
+  beforeAll(async () => {
+    origin = await serve('dify')
+  })
+
+  beforeEach(async () => {
+    dataset = new DifyDataset(origin)
+    await dataset.reset()
+  })
+
+  afterEach(async () => {
+    await dataset.close()
+  })
+
+  async function ls(...lines: string[]): Promise<string[]> {
+    const ws = new Workspace(
+      { '/knowledge/': new DifyVFS(dataset.config()) },
+      { mode: MountMode.READ },
+    )
+    try {
+      const out: string[] = []
+      for (const line of lines) out.push((await ws.shell(line)).stdoutText)
+      return out
+    } finally {
+      await ws.close()
+    }
+  }
+
+  it('keeps only the live documents, from one listing', async () => {
+    // The listing names the archived, disabled and still indexing documents
+    // too; the tree keeps only the live ones.
+    expect(await ls('ls /knowledge', 'ls /knowledge/guides')).toEqual([
+      'README.md\nguides\n',
+      'auth\nquickstart\n',
+    ])
+    expect(await dataset.count(DOCUMENTS)).toBe(1)
+  })
+
+  it('pages through a large dataset', async () => {
+    // Dify answers at most 100 documents a page and says when more follow.
+    await dataset.documents(
+      ...Array.from({ length: 150 }, (_, n) => ({
+        id: `doc-${String(n)}`,
+        name: `note-${String(n).padStart(3, '0')}`,
+      })),
+    )
+    const [listed = ''] = await ls('ls /knowledge')
+    expect(listed.split('\n').filter(Boolean)).toHaveLength(150)
+    expect((await dataset.run.params('GET', DOCUMENTS)).map((p) => p.page)).toEqual(['1', '2'])
+  })
+
+  it('skips a duplicate slug', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await dataset.documents(
+      { id: 'doc-1', name: 'one', slug: 'same' },
+      { id: 'doc-2', name: 'two', slug: 'same' },
+    )
+    expect(await ls('ls /knowledge')).toEqual(['same\n'])
+    const ws = new Workspace(
+      { '/knowledge/': new DifyVFS(dataset.config()) },
+      { mode: MountMode.READ },
+    )
+    try {
+      const kept = (await ws.dispatch('stat', '/knowledge/same')) as FileStat
+      expect(kept.extra.document_id).toBe('doc-1')
+    } finally {
+      await ws.close()
+    }
+    expect(warn).toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('skips a document under another document', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    await dataset.documents(
+      { id: 'doc-1', name: 'foo', slug: 'foo' },
+      { id: 'doc-2', name: 'bar', slug: 'foo/bar' },
+    )
+    expect(await ls('ls /knowledge')).toEqual(['foo\n'])
     expect(warn).toHaveBeenCalled()
     warn.mockRestore()
   })
