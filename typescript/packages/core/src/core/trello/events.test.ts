@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
-import { TrelloAccessor } from '../../accessor/trello.ts'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import { FileChangeKind, PathSpec, type JsonValue } from '../../types.ts'
-import { TrelloApiError, type TrelloTransport } from './client.ts'
+import { TrelloAccount, type ScopeOptions } from '../../../tests/core/trello/account.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { TrelloEventHook } from './events.ts'
 
 const { CREATE: C, UPDATE: U, DELETE: D, MOVE: M, UNKNOWN: X } = FileChangeKind
@@ -28,32 +29,26 @@ const TODO_CARD = `${BOARD_DIR}/lists/To_Do__l1/cards/Ship_it__c1`
 const DONE_CARD = `${BOARD_DIR}/lists/Done__l2/cards/Ship_it__c1`
 const ROOT = new PathSpec({ virtual: '/t', directory: '/t', vfsPath: '' })
 
-function fake(options: { workspaceId?: string; boardIds?: string[] } = {}): {
-  hook: TrelloEventHook
-  calls: string[]
-} {
-  const calls: string[] = []
-  const transport: TrelloTransport = {
-    call(_method, path) {
-      if (path === '/members/me/organizations') {
-        calls.push('workspaces')
-        return Promise.resolve([{ id: 'w1', displayName: 'Acme' }])
-      }
-      const [, kind, id] = path.split('/')
-      if (kind === 'cards') {
-        calls.push(`card ${id ?? ''}`)
-        if (id !== 'c1') return Promise.reject(new TrelloApiError(path, 404, 'not found'))
-        return Promise.resolve({ ...CARD, idList: 'l1' })
-      }
-      if (kind === 'lists') {
-        calls.push(`list ${id ?? ''}`)
-        return Promise.resolve({ ...TODO })
-      }
-      calls.push(`board ${id ?? ''}`)
-      return Promise.resolve({ id, idOrganization: 'w1' })
-    },
-  }
-  return { hook: new TrelloEventHook(new TrelloAccessor(transport, options)), calls }
+let origin = ''
+let trello: TrelloAccount
+
+beforeAll(async () => {
+  origin = await serve('trello')
+})
+
+// The events world: Acme's Roadmap, its To Do holding Ship it and an empty
+// Done.
+beforeEach(async () => {
+  trello = new TrelloAccount(origin)
+  await trello.reset('events')
+})
+
+afterEach(async () => {
+  await trello.close()
+})
+
+function fake(options: ScopeOptions = {}): TrelloEventHook {
+  return new TrelloEventHook(trello.accessor(options))
 }
 
 function body(
@@ -88,16 +83,16 @@ async function moves(
 
 describe('TrelloEventHook', () => {
   it('creates both files of a new card from the board model', async () => {
-    const { hook, calls } = fake()
+    const hook = fake()
     expect(await map(hook, body('createCard', { card: CARD, list: TODO }))).toEqual([
       [C, `${TODO_CARD}/card.json`],
       [C, `${TODO_CARD}/comments.jsonl`],
     ])
-    expect(calls).toEqual(['workspaces'])
+    expect(await trello.lookups()).toEqual(['workspaces'])
   })
 
   it('moves both files of a card moved between lists', async () => {
-    const { hook } = fake()
+    const hook = fake()
     const delivery = body('updateCard', {
       card: { ...CARD, idList: 'l2' },
       old: { idList: 'l1' },
@@ -111,7 +106,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('moves a renamed card and updates an edited one', async () => {
-    const { hook } = fake()
+    const hook = fake()
     const draft = `${BOARD_DIR}/lists/To_Do__l1/cards/Draft__c1`
     const renamed = body('updateCard', { card: CARD, old: { name: 'Draft' }, list: TODO })
     expect((await moves(hook, renamed))[0]).toEqual([
@@ -125,7 +120,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('removes an archived card and updates comments for a comment', async () => {
-    const { hook } = fake()
+    const hook = fake()
     const archived = body('updateCard', {
       card: { ...CARD, closed: true },
       old: { closed: false },
@@ -143,7 +138,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('finds a deleted card where it was seen', async () => {
-    const { hook } = fake()
+    const hook = fake()
     await map(hook, body('createCard', { card: CARD, list: TODO }))
     const gone = body('deleteCard', { card: { id: 'c1', idShort: 4 }, list: TODO })
     expect(await map(hook, gone)).toEqual([[D, TODO_CARD]])
@@ -152,7 +147,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('is UNKNOWN on both places of a renamed list or board', async () => {
-    const { hook } = fake()
+    const hook = fake()
     expect(await map(hook, body('updateList', { list: DONE, old: { name: 'Doing' } }))).toEqual([
       [X, `${BOARD_DIR}/lists/Doing__l2`],
       [X, `${BOARD_DIR}/lists/Done__l2`],
@@ -172,7 +167,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('is UNKNOWN on the listing for labels and members', async () => {
-    const { hook } = fake()
+    const hook = fake()
     expect(await map(hook, body('createLabel', { label: { id: 'x' } }))).toEqual([
       [X, `${BOARD_DIR}/labels`],
     ])
@@ -181,23 +176,23 @@ describe('TrelloEventHook', () => {
 
   it('maps a board outside the mount to nothing', async () => {
     const outside = fake({ boardIds: ['b9'] })
-    expect(await map(outside.hook, body('createCard', { card: CARD, list: TODO }))).toEqual([])
-    const { hook, calls } = fake({ workspaceId: 'w2' })
+    expect(await map(outside, body('createCard', { card: CARD, list: TODO }))).toEqual([])
+    const hook = fake({ workspaceId: 'w2' })
     const delivery = body('createCard', { card: CARD, list: TODO }, { id: 'c1', name: 'Ship it' })
     expect(await map(hook, delivery)).toEqual([])
-    expect(calls).toEqual(['board b1'])
+    expect(await trello.lookups()).toEqual(['board b1'])
   })
 
   it('reads the card once for an action without its list', async () => {
-    const { hook, calls } = fake()
+    const hook = fake()
     const labelled = body('addLabelToCard', { card: CARD, label: { id: 'x' } })
     expect(await map(hook, labelled)).toEqual([[U, `${TODO_CARD}/card.json`]])
     expect(await map(hook, labelled)).toEqual([[U, `${TODO_CARD}/card.json`]])
-    expect(calls).toEqual(['workspaces', 'card c1', 'list l1'])
+    expect(await trello.lookups()).toEqual(['workspaces', 'card c1', 'list l1'])
   })
 
   it('moves remembered cards with a renamed list or board', async () => {
-    const { hook } = fake()
+    const hook = fake()
     await map(hook, body('createCard', { card: CARD, list: TODO }))
     const nextList = { id: 'l1', name: 'Next' }
     await map(hook, body('updateList', { list: nextList, old: { name: 'To Do' } }))
@@ -214,7 +209,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('deletes a board that left the workspace where it was', async () => {
-    const { hook } = fake({ workspaceId: 'w1' })
+    const hook = fake({ workspaceId: 'w1' })
     const left = body(
       'updateBoard',
       { old: { idOrganization: 'w1' } },
@@ -224,7 +219,7 @@ describe('TrelloEventHook', () => {
   })
 
   it('is UNKNOWN on the board for a late delivery about a deleted card', async () => {
-    const { hook } = fake()
+    const hook = fake()
     const late = body('commentCard', { card: { id: 'c9', name: 'Gone' } })
     expect(await map(hook, late)).toEqual([[X, BOARD_DIR]])
   })

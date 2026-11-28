@@ -1,0 +1,46 @@
+{
+  "teams": [
+    {
+      "id": "t1",
+      "key": "ENG",
+      "name": "Engineering",
+      "states": [],
+      "labels": [],
+      "members": [],
+      "projects": [],
+      "cycles": [],
+      "issues": [
+        {
+          "id": "i9",
+          "identifier": "ENG-9",
+          "title": "Ninth",
+          "createdAt": "2026-04-02T00:00:00Z",
+          "updatedAt": "2026-04-02T00:00:00Z",
+          "comments": []
+        }
+      ],
+      "documents": []
+    },
+    {
+      "id": "t2",
+      "key": "OPS",
+      "name": "Operations",
+      "states": [],
+      "labels": [],
+      "members": [],
+      "projects": [],
+      "cycles": [],
+      "issues": [
+        {
+          "id": "i1",
+          "identifier": "OPS-3",
+          "title": "Moved here",
+          "createdAt": "2026-04-02T00:00:00Z",
+          "updatedAt": "2026-04-02T00:00:00Z",
+          "comments": []
+        }
+      ],
+      "documents": []
+    }
+  ]
+}

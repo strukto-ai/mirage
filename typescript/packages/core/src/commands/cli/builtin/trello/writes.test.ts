@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
-import { TrelloAccessor } from '../../../../accessor/trello.ts'
-import type { TrelloTransport } from '../../../../core/trello/client.ts'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import { materialize } from '../../../../io/types.ts'
 import { PathSpec } from '../../../../types.ts'
+import { TrelloAccount } from '../../../../../tests/core/trello/account.ts'
+import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import type { FlagValue } from '../../../spec/types.ts'
@@ -37,6 +38,22 @@ const CASES: readonly [string, Record<string, FlagValue>][] = [
   ['card move', { card_id: 'c1', list_id: 'l2' }],
   ['card update', { card_id: 'c1', name: 'renamed' }],
 ]
+
+let origin = ''
+let trello: TrelloAccount
+
+beforeAll(async () => {
+  origin = await serve('trello')
+})
+
+beforeEach(async () => {
+  trello = new TrelloAccount(origin)
+  await trello.reset()
+})
+
+afterEach(async () => {
+  await trello.close()
+})
 
 function spec(path: string): CommandSpec {
   let node = TRELLO.spec
@@ -64,44 +81,22 @@ describe('trello card writes are classified as writes', () => {
 
 // Mirrors python's test_a_card_write_refuses_an_id_outside_the_scope: the
 // write is addressed by id, so without the check an install narrowed to one
-// board writes to any board the token can reach. The transport answers
-// only the guard's lookups; a write that got past it throws a different
-// error.
+// board writes to any board the token can reach. Here c1 and l1 sit on
+// Roadmap, outside an install narrowed to Ideas, and the fake sees no write.
 describe('trello card writes hold the configured scope', () => {
-  const scoped = new TrelloAccessor(
-    {
-      call(method: string, path: string) {
-        if (method === 'GET' && /^\/(cards|lists)\/[^/]+$/.test(path)) {
-          return Promise.resolve({ idBoard: 'b_out' })
-        }
-        throw new Error(`the transport was reached: ${method} ${path}`)
-      },
-    },
-    { boardIds: ['b_in'] },
-  )
   for (const [path, flags] of CASES) {
     it(`${path} refuses an id outside the scope`, async () => {
       const ctx = context({ flags, spec: spec(path) })
+      const scoped = trello.accessor({ boardIds: ['b3'] })
       await expect(Promise.resolve(leaf(path)(scoped, [], [], ctx))).rejects.toThrow(
         / is outside the configured scope$/,
       )
+      expect(await trello.writes()).toEqual([])
     })
   }
 })
 
 describe('trello card text operands', () => {
-  let desc = ''
-  const accessor = new TrelloAccessor({
-    call(method: string, path: string, params?: Record<string, string>) {
-      if (method === 'PUT' && path === '/cards/c1') {
-        desc = params?.desc ?? ''
-        return Promise.resolve({})
-      }
-      if (method === 'GET' && path === '/cards/c1') return Promise.resolve({ id: 'c1', desc })
-      throw new Error(`unexpected ${method} ${path}`)
-    },
-  } satisfies TrelloTransport)
-
   it('reads a --desc_file operand through the session files', async () => {
     const read: PathSpec[] = []
     const vfs = {
@@ -116,18 +111,19 @@ describe('trello card text operands', () => {
       spec: spec('card update'),
       vfs,
     })
-    const result = await leaf('card update')(accessor, [], [], ctx)
+    const result = await leaf('card update')(trello.accessor(), [], [], ctx)
     if (result === null) throw new Error('card update returned nothing')
     const card = JSON.parse(DEC.decode(await materialize(result[0]))) as { desc: string }
     expect(card.desc).toBe('from a file')
+    expect((await trello.card('c1')).desc).toBe('from a file')
     expect(read.map((p) => p.virtual)).toEqual(['/scratch/desc.txt'])
   })
 
   it('refuses a --desc_file operand outside a workspace', async () => {
     const operand = PathSpec.fromStrPath('/scratch/desc.txt')
     const ctx = context({ flags: { card_id: 'c1', desc_file: operand }, spec: spec('card update') })
-    await expect(Promise.resolve(leaf('card update')(accessor, [], [], ctx))).rejects.toThrow(
-      /^--desc_file needs a workspace to read files from$/,
-    )
+    await expect(
+      Promise.resolve(leaf('card update')(trello.accessor(), [], [], ctx)),
+    ).rejects.toThrow(/^--desc_file needs a workspace to read files from$/)
   })
 })

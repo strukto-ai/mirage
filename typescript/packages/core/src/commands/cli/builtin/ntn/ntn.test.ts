@@ -12,51 +12,57 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compileSpec } from '../../../spec/compile.ts'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { NotionAccessor } from '../../../../accessor/notion.ts'
-import { HttpNotionTransport, type RestCall } from '../../../../core/notion/client.ts'
-import { cliSpecFor } from '../../specs.ts'
-import type { CommandFnResult } from '../../../config.ts'
+import { HttpNotionTransport } from '../../../../core/notion/client.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
-import { NTN } from './index.ts'
-import '../../../../clis/ntn.ts'
+import { yieldBytes } from '../../../../io/stream.ts'
+import type { JsonValue } from '../../../../types.ts'
+import { compileSpec } from '../../../spec/compile.ts'
+import type { CommandFnResult } from '../../../config.ts'
+import { cliSpecFor } from '../../specs.ts'
+import {
+  CHILDREN,
+  DATA_SOURCE,
+  DATABASE,
+  DB,
+  NotionWorkspace,
+  PAGE,
+  QUERY as QUERY_ROUTE,
+  ROW,
+  SEARCH,
+  SOURCE,
+  TOP,
+} from '../../../../../tests/core/notion/workspace.ts'
+import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { api } from './api.ts'
-import { create } from './pages/create.ts'
-import { edit } from './pages/edit.ts'
-import { trash } from './pages/trash.ts'
 import { token } from './auth/token.ts'
 import { query } from './datasources/query.ts'
-import { whoamiRow } from './whoami.ts'
+import { resolve } from './datasources/resolve.ts'
+import { NTN } from './index.ts'
+import '../../../../clis/ntn.ts'
+import { create } from './pages/create.ts'
+import { edit } from './pages/edit.ts'
+import { get } from './pages/get.ts'
+import { trash } from './pages/trash.ts'
 import { notionTransport, propertyCell } from './util.ts'
-import { yieldBytes } from '../../../../io/stream.ts'
-import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import { whoami, whoamiRow } from './whoami.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
 
-interface Recorded {
-  name: string
-  args: Record<string, unknown>
-}
-
-const CALLS: Recorded[] = []
-const REQUESTS: RestCall[] = []
-let RESPONSE: Record<string, unknown> = { id: 'P1' }
-
-class FakeTransport extends HttpNotionTransport {
-  override callTool(name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-    CALLS.push({ name, args })
-    return Promise.resolve(RESPONSE)
-  }
-
-  override request(call: RestCall): Promise<Record<string, unknown>> {
-    REQUESTS.push(call)
-    return Promise.resolve(RESPONSE)
-  }
-}
-
-const ACCESSOR = new NotionAccessor(new FakeTransport({ apiKey: 'k' }), { apiKey: 'k' })
+// The accessor of the lines refused before any call reaches Notion.
+const ACCESSOR = new NotionAccessor(new HttpNotionTransport({ apiKey: 'k' }), { apiKey: 'k' })
+const PAGES = '/v1/pages'
+const MARKDOWN = '/v1/pages/:id/markdown'
+const USERS_ME = '/v1/users/me'
+const BLOCK = '/v1/blocks/:id'
+// Top1's paragraph in the unit world.
+const PARAGRAPH = 'b-top1'
+// The unit world's integration bot and its workspace.
+const BOT = 'e0000000-0000-4000-8000-000000000001'
+const WORKSPACE = 'e0000000-0000-4000-8000-000000000002'
 
 function unwrap(result: CommandFnResult): [ByteSource | null, IOResult] {
   if (result === null) throw new Error('expected a result tuple')
@@ -141,27 +147,75 @@ describe('ntn tree', () => {
 })
 
 describe('ntn verbs', () => {
+  let origin = ''
+  let notion: NotionWorkspace
+
+  beforeAll(async () => {
+    origin = await serve('notion')
+  })
+
+  beforeEach(async () => {
+    notion = new NotionWorkspace(origin)
+    await notion.reset()
+  })
+
+  afterEach(async () => {
+    await notion.close()
+  })
+
   it('rides the install transport unless the line overrides the version', () => {
     expect(notionTransport(ACCESSOR, {})).toBe(ACCESSOR.transport)
     expect(notionTransport(ACCESSOR, { notion_version: '2099-01-01' })).not.toBe(ACCESSOR.transport)
   })
 
-  it('pages create posts markdown and prints the new id', async () => {
-    CALLS.length = 0
-    const [out] = unwrap(
-      await create(ACCESSOR, [], [], context({ flags: { content: '# Hi', parent: 'page:root' } })),
+  it('pages get renders markdown under its frontmatter', async () => {
+    // Top1's body is one paragraph.
+    const [out] = unwrap(await get(notion.accessor(), [], [TOP], context()))
+    expect(DEC.decode(out as Uint8Array)).toBe('---\ntitle: Top1\n---\n\ntop body\n')
+    const [json] = unwrap(
+      await get(notion.accessor(), [], [TOP], context({ flags: { json: true } })),
     )
-    expect(CALLS[0]?.name).toBe('API-post-page')
-    expect(CALLS[0]?.args).toEqual({ markdown: '# Hi', parent: { page_id: 'root' } })
-    expect(DEC.decode(out as Uint8Array)).toBe('P1\n')
+    const payload = JSON.parse(DEC.decode(json as Uint8Array)) as {
+      markdown: { object: string }
+      page: { id: string }
+    }
+    expect(payload.markdown.object).toBe('page_markdown')
+    expect(payload.page.id).toBe(TOP)
+  })
+
+  it('pages get needs a positional id', async () => {
+    const [, io] = unwrap(await get(ACCESSOR, [], [], context()))
+    expect(io.exitCode).toBe(2)
+    expect(DEC.decode(io.stderr as Uint8Array)).toContain('page id is required')
+  })
+
+  it('pages create posts markdown and prints the new id', async () => {
+    const [out] = unwrap(
+      await create(
+        notion.accessor(),
+        [],
+        [],
+        context({ flags: { content: '# Hi', parent: `page:${TOP}` } }),
+      ),
+    )
+    expect(await notion.run.bodies('POST', PAGES)).toEqual([
+      { markdown: '# Hi', parent: { page_id: TOP } },
+    ])
+    const printed = DEC.decode(out as Uint8Array)
+    const page = await notion.get('pages', printed.trimEnd())
+    expect(printed).toBe(`${page.id as string}\n`)
+    expect(page.parent).toMatchObject({ page_id: TOP })
   })
 
   it('pages create maps every --parent kind', async () => {
-    CALLS.length = 0
-    await create(ACCESSOR, [], [], context({ flags: { content: '#', parent: 'database:D1' } }))
-    await create(ACCESSOR, [], [], context({ flags: { content: '#', parent: 'data-source:S1' } }))
-    expect(CALLS[0]?.args).toMatchObject({ parent: { database_id: 'D1' } })
-    expect(CALLS[1]?.args).toMatchObject({ parent: { data_source_id: 'S1' } })
+    for (const parent of [`database:${DB}`, `data-source:${SOURCE}`]) {
+      await create(notion.accessor(), [], [], context({ flags: { content: '#', parent } }))
+    }
+    const bodies = (await notion.run.bodies('POST', PAGES)) as { parent: JsonValue }[]
+    expect(bodies.map((body) => body.parent)).toEqual([
+      { database_id: DB },
+      { data_source_id: SOURCE },
+    ])
   })
 
   it('pages create refuses a malformed --parent', async () => {
@@ -175,30 +229,31 @@ describe('ntn verbs', () => {
   })
 
   it('pages edit replaces the body through the markdown endpoint', async () => {
-    CALLS.length = 0
-    await edit(ACCESSOR, [], ['P1'], context({ flags: { content: '# New' } }))
-    expect(CALLS[0]).toEqual({
-      name: 'API-patch-page-markdown',
-      args: {
-        page_id: 'P1',
-        type: 'replace_content',
-        replace_content: { new_str: '# New' },
-      },
-    })
+    const [out] = unwrap(
+      await edit(notion.accessor(), [], [TOP], context({ flags: { content: '# New' } })),
+    )
+    expect(await notion.run.bodies('PATCH', MARKDOWN)).toEqual([
+      { type: 'replace_content', replace_content: { new_str: '# New' } },
+    ])
+    expect(DEC.decode(out as Uint8Array)).toBe(`${TOP}\n`)
+    const body = await notion.run.call<{ markdown: string }>('GET', `/v1/pages/${TOP}/markdown`)
+    expect(body.markdown).toBe('# New\n')
   })
 
   it('pages trash refuses without --yes, the way a non-interactive shell sees it', async () => {
-    CALLS.length = 0
-    const [, refused] = unwrap(await trash(ACCESSOR, [], ['P2'], context()))
+    const [, refused] = unwrap(await trash(notion.accessor(), [], [TOP], context()))
     expect(refused.exitCode).toBe(1)
     expect(DEC.decode(refused.stderr as Uint8Array)).toBe(
       'error: Cannot confirm in a non-interactive environment.\n' +
         '  hint: Use --yes to skip the confirmation prompt.\n',
     )
-    expect(CALLS.length).toBe(0)
-    const [, done] = unwrap(await trash(ACCESSOR, [], ['P2'], context({ flags: { yes: true } })))
-    expect(CALLS[0]).toEqual({ name: 'API-patch-page', args: { in_trash: true, page_id: 'P2' } })
+    expect(await notion.run.requests()).toEqual([])
+    const [, done] = unwrap(
+      await trash(notion.accessor(), [], [TOP], context({ flags: { yes: true } })),
+    )
+    expect(await notion.run.bodies('PATCH', PAGE)).toEqual([{ in_trash: true }])
     expect(DEC.decode(done.stderr as Uint8Array)).toBe('✔ Page trashed\n')
+    expect((await notion.get('pages', TOP)).in_trash).toBe(true)
   })
 
   it('auth token refuses and never prints the key', () => {
@@ -211,109 +266,150 @@ describe('ntn verbs', () => {
     )
   })
 
-  it('datasources query sends one page and sorts its columns by name', async () => {
-    CALLS.length = 0
-    RESPONSE = {
-      id: 'S1',
-      properties: { Priority: { type: 'number' }, Name: { type: 'title' } },
-      results: [
-        {
-          id: 'R1',
-          properties: {
-            Name: { type: 'title', title: [{ plain_text: 'Write spec' }] },
-            Priority: { type: 'number', number: 2 },
-          },
-        },
-      ],
-      has_more: false,
-    }
-    const [out] = unwrap(
-      await query(ACCESSOR, [], ['S1'], context({ flags: { limit: 5, sort: ['Priority desc'] } })),
+  it('datasources resolve lists the data source stubs', async () => {
+    const [out] = unwrap(await resolve(notion.accessor(), [], [DB], context()))
+    expect(DEC.decode(out as Uint8Array)).toBe(`${SOURCE}\tTasks\n`)
+    const [json] = unwrap(
+      await resolve(notion.accessor(), [], [DB], context({ flags: { json: true } })),
     )
-    expect(CALLS[0]?.name).toBe('API-retrieve-a-data-source')
-    expect(CALLS[1]?.args).toMatchObject({
-      data_source_id: 'S1',
-      page_size: 5,
-      sorts: [{ property: 'Priority', direction: 'descending' }],
+    const payload = JSON.parse(DEC.decode(json as Uint8Array)) as {
+      data_sources: { name: string }[]
+    }
+    expect(payload.data_sources[0]?.name).toBe('Tasks')
+  })
+
+  it('datasources query reports the next cursor', async () => {
+    await notion.run.call('POST', PAGES, {
+      json: {
+        parent: { data_source_id: SOURCE },
+        properties: { Name: { title: [{ text: { content: 'Row-B' } }] } },
+      },
     })
-    expect(DEC.decode(out as Uint8Array)).toBe('R1\tWrite spec\t2\n')
-    RESPONSE = { id: 'P1' }
+    const first = await notion.run.call<{ next_cursor: string }>(
+      'POST',
+      `/v1/data_sources/${SOURCE}/query`,
+      { json: { page_size: 1 } },
+    )
+    const [, io] = unwrap(
+      await query(notion.accessor(), [], [SOURCE], context({ flags: { limit: 1 } })),
+    )
+    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+      `\nMore results available. Use --start-cursor ${first.next_cursor} to continue.\n`,
+    )
+  })
+
+  it('datasources query follows a database id', async () => {
+    await query(notion.accessor(), [], [DB], context())
+    expect(await notion.paths(DATA_SOURCE)).toEqual([
+      `/v1/data_sources/${DB}`,
+      `/v1/data_sources/${SOURCE}`,
+    ])
+    expect(await notion.paths(DATABASE)).toEqual([`/v1/databases/${DB}`])
+  })
+
+  it('whoami renders the bot the key belongs to', async () => {
+    // The unit world's bot is owned by its workspace, which the owner columns
+    // repeat.
+    const [out] = unwrap(await whoami(notion.accessor(), [], [], context()))
+    expect(DEC.decode(out as Uint8Array)).toBe(
+      `${BOT}\tmirage-unit\tbot\t\t${WORKSPACE}\tunit\t${WORKSPACE}\tunit\tworkspace\n`,
+    )
+  })
+
+  it('datasources query sends one page and sorts its columns by name', async () => {
+    // Notion answers a row's cells in schema order, so a column added last
+    // that sorts first shows the sort: Area, empty on Row-A, leads.
+    await notion.run.call('PATCH', `/v1/data_sources/${SOURCE}`, {
+      json: { properties: { Area: { rich_text: {} } } },
+    })
+    const [out] = unwrap(
+      await query(
+        notion.accessor(),
+        [],
+        [SOURCE],
+        context({ flags: { limit: 5, sort: ['Priority desc'] } }),
+      ),
+    )
+    expect(await notion.run.bodies('POST', QUERY_ROUTE)).toEqual([
+      { page_size: 5, sorts: [{ property: 'Priority', direction: 'descending' }] },
+    ])
+    expect(DEC.decode(out as Uint8Array)).toBe(`${ROW}\t\tRow-A\t2\n`)
   })
 
   // Upstream derives the columns from the page objects it got back, not from
   // the data source's schema, so a result set that does not cover the schema
   // prints narrower. A row created from Markdown alone holds only its title
   // column, and on its own it prints as `<id>\t<title>` rather than as one
-  // title among blanks.
+  // title among blanks; the query is answered so.
   it('datasources query takes its columns from the returned rows', async () => {
-    CALLS.length = 0
-    RESPONSE = {
-      id: 'S1',
-      properties: { Priority: { type: 'number' }, Name: { type: 'title' } },
-      results: [
-        { id: 'R2', properties: { Name: { type: 'title', title: [{ plain_text: 'Row page' }] } } },
-      ],
+    const row = await notion.get('pages', ROW)
+    const properties = row.properties as Record<string, JsonValue>
+    row.properties = { Name: properties.Name ?? null }
+    await notion.run.answerNext('POST', QUERY_ROUTE, 200, {
+      object: 'list',
+      results: [row],
       has_more: false,
-    }
-    const [out] = unwrap(await query(ACCESSOR, [], ['S1'], context()))
-    expect(DEC.decode(out as Uint8Array)).toBe('R2\tRow page\n')
-    RESPONSE = { id: 'P1' }
+      next_cursor: null,
+    })
+    const [out] = unwrap(await query(notion.accessor(), [], [SOURCE], context()))
+    expect(DEC.decode(out as Uint8Array)).toBe(`${ROW}\tRow-A\n`)
   })
 
   // `DELETE /v1/blocks/{id}` is the only delete verb the public API has, and
   // it is the one the MCP tool surface exposes as API-delete-a-block, so a
   // method table without it leaves an agent no way to remove anything.
   it('api can issue the one delete verb the API has', async () => {
-    REQUESTS.length = 0
     const [out] = unwrap(
-      await api(ACCESSOR, [], ['v1/blocks/B1'], context({ flags: { method: 'delete' } })),
+      await api(
+        notion.accessor(),
+        [],
+        [`v1/blocks/${PARAGRAPH}`],
+        context({ flags: { method: 'delete' } }),
+      ),
     )
+    expect(await notion.run.requests()).toEqual([`DELETE /v1/blocks/${PARAGRAPH}`])
     // No body source on the line, so nothing is invented for one.
-    expect(REQUESTS[0]).toEqual({ method: 'DELETE', path: '/blocks/B1' })
-    expect(DEC.decode(out as Uint8Array)).toBe('{"id":"P1"}\n')
+    expect(await notion.run.bodies('DELETE', BLOCK)).toEqual([null])
+    const block = JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, JsonValue>
+    expect(block.in_trash).toBe(true)
+    expect(Object.keys(block)).toEqual(Object.keys(block).sort())
   })
 
   it('api infers the method and strips the version prefix from the path', async () => {
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/users/me'], context())
-    await api(ACCESSOR, [], ['v1/search', 'query=Roadmap'], context())
-    await api(ACCESSOR, [], ['v1/blocks/B1/children', 'page_size==1'], context())
-    // No `query` key at all when nothing was asked for, which is what
-    // python sends (`params or None`).
-    expect(REQUESTS[0]).toEqual({ method: 'GET', path: '/users/me' })
-    expect(REQUESTS[1]).toEqual({ method: 'POST', path: '/search', body: { query: 'Roadmap' } })
-    expect(REQUESTS[2]).toEqual({
-      method: 'GET',
-      path: '/blocks/B1/children',
-      query: { page_size: '1' },
-    })
+    await api(notion.accessor(), [], ['v1/users/me'], context())
+    await api(notion.accessor(), [], ['v1/search', 'query=Roadmap'], context())
+    await api(notion.accessor(), [], [`v1/blocks/${TOP}/children`, 'page_size==1'], context())
+    expect(await notion.run.requests()).toEqual([
+      'GET /v1/users/me',
+      'POST /v1/search',
+      `GET /v1/blocks/${TOP}/children`,
+    ])
+    // No query and no body when nothing was asked for, which is what python
+    // sends (`params or None`).
+    expect(await notion.run.params('GET', USERS_ME)).toEqual([{}])
+    expect(await notion.run.bodies('GET', USERS_ME)).toEqual([null])
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([{ query: 'Roadmap' }])
+    expect(await notion.run.params('GET', CHILDREN)).toEqual([{ page_size: '1' }])
   })
 
   it('api keeps a query parameter on a call that is not a GET', async () => {
     // `name==value` is a query parameter whatever the method is. The
     // non-GET path used to drop params entirely.
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/search', 'a=1', 'q==2'], context())
-    expect(REQUESTS[0]).toEqual({
-      method: 'POST',
-      path: '/search',
-      query: { q: '2' },
-      body: { a: '1' },
-    })
+    await api(notion.accessor(), [], ['v1/search', 'a=1', 'q==2'], context())
+    expect(await notion.run.params('POST', SEARCH)).toEqual([{ q: '2' }])
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([{ a: '1' }])
   })
 
   it('api sends a non-object --data rather than refusing it', async () => {
     // There is no client-side object check upstream: probed on the wire,
     // `-d '[]'` POSTs the array. mirage used to refuse it as a usage error,
     // so a line the real CLI accepts exited 2 here.
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/search'], context({ flags: { data: '[]' } }))
+    await api(notion.accessor(), [], ['v1/search'], context({ flags: { data: '[]' } }))
     // `{}` is falsy, and inferring the method from truthiness sent it as a
     // GET. The presence of a body source decides the method, not whether the
     // body has anything in it.
-    await api(ACCESSOR, [], ['v1/search'], context({ flags: { data: '{}' } }))
-    expect(REQUESTS[0]).toEqual({ method: 'POST', path: '/search', body: [] })
-    expect(REQUESTS[1]).toEqual({ method: 'POST', path: '/search', body: {} })
+    await api(notion.accessor(), [], ['v1/search'], context({ flags: { data: '{}' } }))
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([[], {}])
   })
 
   it('api refuses conflicting body sources the way upstream does', async () => {
@@ -347,9 +443,13 @@ describe('ntn verbs', () => {
   })
 
   it('api reads the pipe as a body source', async () => {
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/search'], context({ stdin: yieldBytes(ENC.encode('{"q":1}')) }))
-    expect(REQUESTS[0]).toEqual({ method: 'POST', path: '/search', body: { q: 1 } })
+    await api(
+      notion.accessor(),
+      [],
+      ['v1/search'],
+      context({ stdin: yieldBytes(ENC.encode('{"q":1}')) }),
+    )
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([{ q: 1 }])
   })
 
   it('api refuses a malformed pipe with its own exit 1', async () => {
@@ -363,16 +463,15 @@ describe('ntn verbs', () => {
   it('api treats a blank pipe as no body source at all', async () => {
     // The conformance harness closes stdin and every other line would
     // otherwise report a conflict it never asked for.
-    REQUESTS.length = 0
     const result = await api(
-      ACCESSOR,
+      notion.accessor(),
       [],
       ['v1/search'],
       context({ flags: { data: '{}' }, stdin: yieldBytes(ENC.encode('  \n')) }),
     )
     const [, io] = unwrap(result)
     expect(io.exitCode).toBe(0)
-    expect(REQUESTS[0]).toEqual({ method: 'POST', path: '/search', body: {} })
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([{}])
   })
 
   it('api names an empty --data in its own words', async () => {
@@ -390,18 +489,20 @@ describe('ntn verbs', () => {
     // Probed on the wire against the real ntn 0.21.9, which sends
     // `X-Foo:bar` as a request header. Recognizing the syntax and then
     // dropping the value is the failure this pins.
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/search', 'X-Foo:bar', 'X-Two:baz'], context())
-    expect(REQUESTS[0]?.headers).toEqual({ 'X-Foo': 'bar', 'X-Two': 'baz' })
+    await notion.run.recordRequests('X-Foo', 'X-Two', 'X-Trace')
+    await api(notion.accessor(), [], ['v1/users/me', 'X-Foo:bar', 'X-Two:baz'], context())
     // A header value may itself contain colons.
-    await api(ACCESSOR, [], ['v1/search', 'X-Trace:a:b:c'], context())
-    expect(REQUESTS[1]?.headers).toEqual({ 'X-Trace': 'a:b:c' })
+    await api(notion.accessor(), [], ['v1/users/me', 'X-Trace:a:b:c'], context())
+    expect(await notion.run.headers('GET', USERS_ME)).toEqual([
+      { 'x-foo': 'bar', 'x-two': 'baz' },
+      { 'x-trace': 'a:b:c' },
+    ])
   })
 
-  it('api omits the header map when no inline header was given', async () => {
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/users/me'], context())
-    expect(REQUESTS[0]?.headers).toBeUndefined()
+  it('api sends no inline header when none was given', async () => {
+    await notion.run.recordRequests('X-Foo')
+    await api(notion.accessor(), [], ['v1/users/me'], context())
+    expect(await notion.run.headers('GET', USERS_ME)).toEqual([{}])
   })
 
   it.each(['{', '"\\udc00"', '"\\ud800\\u0041"'])(
@@ -416,16 +517,24 @@ describe('ntn verbs', () => {
   )
 
   it('api builds nested bodies from bracket paths and typed assignments', async () => {
-    REQUESTS.length = 0
-    await api(ACCESSOR, [], ['v1/pages', 'parent[page_id]=root', 'archived:=true'], context())
-    expect(REQUESTS[0]?.body).toEqual({ parent: { page_id: 'root' }, archived: true })
+    await api(
+      notion.accessor(),
+      [],
+      ['v1/pages', `parent[page_id]=${TOP}`, 'archived:=true'],
+      context(),
+    )
+    expect(await notion.run.bodies('POST', PAGES)).toEqual([
+      { parent: { page_id: TOP }, archived: true },
+    ])
   })
 
   it('api prints compact JSON with sorted keys', async () => {
-    RESPONSE = { b: 1, a: { '2': 2, '10': 10, ['__proto__']: 4, c: 3 } }
-    const [out] = unwrap(await api(ACCESSOR, [], ['v1/users/me'], context()))
+    await notion.run.answerNext('GET', USERS_ME, 200, {
+      b: 1,
+      a: { '2': 2, '10': 10, ['__proto__']: 4, c: 3 },
+    })
+    const [out] = unwrap(await api(notion.accessor(), [], ['v1/users/me'], context()))
     expect(DEC.decode(out as Uint8Array)).toBe('{"a":{"10":10,"2":2,"__proto__":4,"c":3},"b":1}\n')
-    RESPONSE = { id: 'P1' }
   })
 })
 

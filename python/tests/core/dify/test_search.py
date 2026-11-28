@@ -1,8 +1,6 @@
-from types import SimpleNamespace
-
 import pytest
 
-from mirage.core.dify import search, tree
+from mirage.core.dify import search
 from mirage.core.dify.search import (
     render_records,
     response_records,
@@ -10,127 +8,42 @@ from mirage.core.dify.search import (
 )
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
+from tests.fixtures.dify_dataset import document
 
 
-def document(document_id: str, name: str, slug: str | None = None) -> dict:
-    metadata = []
-    if slug is not None:
-        metadata = [{"name": "slug", "value": slug}]
-    return {
-        "id": document_id,
-        "name": name,
-        "doc_metadata": metadata,
-        "enabled": True,
-        "indexing_status": "completed",
-        "archived": False,
-        "tokens": 4,
-        "data_source_type": "upload_file",
-        "data_source_detail_dict": {"upload_file": {"size": 12}},
-        "created_at": 1716282000,
-    }
-
-
-def accessor() -> SimpleNamespace:
-    return SimpleNamespace(
-        config=SimpleNamespace(
-            dataset_id="dataset-1", slug_metadata_name="slug"
-        )
+def spec(virtual: str) -> PathSpec:
+    return PathSpec(
+        vfs_path=mount_key(virtual, "/knowledge"),
+        virtual=virtual,
+        directory=virtual,
     )
-
-
-def custom_slug_accessor() -> SimpleNamespace:
-    return SimpleNamespace(
-        config=SimpleNamespace(
-            dataset_id="dataset-1", slug_metadata_name="path"
-        )
-    )
-
-
-custom_slug_search_bodies: list[dict] = []
-
-
-async def list_path_metadata_documents(config):
-    return [
-        {
-            **document("doc-1", "API"),
-            "doc_metadata": [{"name": "path", "value": "guides/api"}],
-        }
-    ]
-
-
-async def record_empty_custom_slug_search(config, endpoint, body):
-    custom_slug_search_bodies.append(body)
-    return {"records": []}
 
 
 @pytest.mark.asyncio
-async def test_search_segments_scopes_folder_to_all_documents(monkeypatch):
-    bodies: list[dict] = []
-
-    async def list_documents(config):
-        return [
-            document("doc-1", "API", "guides/api"),
-            document("doc-2", "Auth", "guides/auth"),
-            document("doc-3", "README.md"),
-        ]
-
-    async def dify_post(config, endpoint, body):
-        bodies.append(body)
-        return {
-            "records": [
-                {
-                    "segment": {
-                        "content": "api segment",
-                        "document": {
-                            "name": "API",
-                            "doc_metadata": [
-                                {"name": "slug", "value": "guides/api"}
-                            ],
-                        },
-                    },
-                    "score": 0.92,
-                },
-                {
-                    "segment": {
-                        "content": "auth segment",
-                        "document": {
-                            "name": "Auth",
-                            "doc_metadata": [
-                                {"name": "slug", "value": "guides/auth"}
-                            ],
-                        },
-                    },
-                    "score": 0.81,
-                },
-            ]
-        }
-
-    monkeypatch.setattr(tree, "list_all_documents", list_documents)
-    monkeypatch.setattr(search, "dify_post", dify_post)
-
+async def test_search_segments_scopes_folder_to_all_documents(
+    dify_dataset, dify_accessor
+):
     result = await search.search_segments(
-        accessor(),
+        dify_accessor,
         "login docs",
-        [
-            PathSpec(
-                vfs_path=mount_key("/knowledge/guides", "/knowledge"),
-                virtual="/knowledge/guides",
-                directory="/knowledge/guides",
-            )
-        ],
+        [spec("/knowledge/guides")],
         method="hybrid",
         top_k=2,
         threshold=0.4,
     )
 
     assert result == [
-        ("/knowledge/guides/api", "/knowledge/guides/api:0.92\napi segment"),
+        (
+            "/knowledge/guides/quickstart",
+            "/knowledge/guides/quickstart:0.92\nfirst",
+        ),
         (
             "/knowledge/guides/auth",
             "/knowledge/guides/auth:0.81\nauth segment",
         ),
     ]
-    retrieval = bodies[0]["retrieval_model"]
+    [body] = await dify_dataset.retrievals()
+    retrieval = body["retrieval_model"]
     assert retrieval["search_method"] == "hybrid_search"
     assert retrieval["top_k"] == 2
     assert retrieval["score_threshold_enabled"] is True
@@ -141,54 +54,31 @@ async def test_search_segments_scopes_folder_to_all_documents(monkeypatch):
             {
                 "name": "slug",
                 "comparison_operator": "in",
-                "value": ["guides/api", "guides/auth"],
+                "value": ["guides/auth", "guides/quickstart"],
             }
         ],
     }
 
 
 @pytest.mark.asyncio
-async def test_search_segments_unions_slug_and_name_based_paths(monkeypatch):
-    bodies: list[dict] = []
-
-    async def list_documents(config):
-        return [
-            document("doc-1", "API", "guides/api"),
-            document("doc-2", "README.md"),
-        ]
-
-    async def dify_post(config, endpoint, body):
-        bodies.append(body)
-        return {"records": []}
-
-    monkeypatch.setattr(tree, "list_all_documents", list_documents)
-    monkeypatch.setattr(search, "dify_post", dify_post)
-
+async def test_search_segments_unions_slug_and_name_based_paths(
+    dify_dataset, dify_accessor
+):
     result = await search.search_segments(
-        accessor(),
+        dify_accessor,
         "setup",
-        [
-            PathSpec(
-                vfs_path=mount_key("/knowledge/guides/api", "/knowledge"),
-                virtual="/knowledge/guides/api",
-                directory="/knowledge/guides/api",
-            ),
-            PathSpec(
-                vfs_path=mount_key("/knowledge/README.md", "/knowledge"),
-                virtual="/knowledge/README.md",
-                directory="/knowledge/README.md",
-            ),
-        ],
+        [spec("/knowledge/guides/quickstart"), spec("/knowledge/README.md")],
     )
 
     assert result == []
-    assert bodies[0]["retrieval_model"]["metadata_filtering_conditions"] == {
+    [body] = await dify_dataset.retrievals()
+    assert body["retrieval_model"]["metadata_filtering_conditions"] == {
         "logical_operator": "or",
         "conditions": [
             {
                 "name": "slug",
                 "comparison_operator": "in",
-                "value": ["guides/api"],
+                "value": ["guides/quickstart"],
             },
             {
                 "name": "document_name",
@@ -200,28 +90,22 @@ async def test_search_segments_unions_slug_and_name_based_paths(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_search_segments_uses_configured_slug_metadata_name(monkeypatch):
-    custom_slug_search_bodies.clear()
-    monkeypatch.setattr(
-        tree, "list_all_documents", list_path_metadata_documents
+async def test_search_segments_uses_configured_slug_metadata_name(
+    dify_dataset,
+):
+    await dify_dataset.documents(
+        document("doc-1", "API", "guides/api", metadata_name="path")
     )
-    monkeypatch.setattr(search, "dify_post", record_empty_custom_slug_search)
+    accessor = dify_dataset.accessor(slug_metadata_name="path")
+    try:
+        await search.search_segments(
+            accessor, "setup", [spec("/knowledge/guides/api")]
+        )
+    finally:
+        await accessor.close()
 
-    await search.search_segments(
-        custom_slug_accessor(),
-        "setup",
-        [
-            PathSpec(
-                vfs_path=mount_key("/knowledge/guides/api", "/knowledge"),
-                virtual="/knowledge/guides/api",
-                directory="/knowledge/guides/api",
-            )
-        ],
-    )
-
-    assert custom_slug_search_bodies[0]["retrieval_model"][
-        "metadata_filtering_conditions"
-    ] == {
+    [body] = await dify_dataset.retrievals()
+    assert body["retrieval_model"]["metadata_filtering_conditions"] == {
         "logical_operator": "or",
         "conditions": [
             {
@@ -234,39 +118,21 @@ async def test_search_segments_uses_configured_slug_metadata_name(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_search_segments_empty_paths_searches_whole_dataset(monkeypatch):
-    bodies: list[dict] = []
-
-    async def dify_post(config, endpoint, body):
-        bodies.append(body)
-        return {
-            "records": [
-                {
-                    "segment": {
-                        "content": "dataset match",
-                        "document": {
-                            "name": "README.md",
-                            "doc_metadata": None,
-                        },
-                    },
-                    "score": 0.77,
-                }
-            ]
-        }
-
-    monkeypatch.setattr(search, "dify_post", dify_post)
-
+async def test_search_segments_empty_paths_searches_whole_dataset(
+    dify_dataset, dify_accessor
+):
     result = await search.search_segments(
-        accessor(),
+        dify_accessor,
         "anything",
         [],
         mount_prefix="/knowledge/",
     )
 
     assert result == [
-        ("/knowledge/README.md", "/knowledge/README.md:0.77\ndataset match")
+        ("/knowledge/README.md", "/knowledge/README.md:0.77\nreadme")
     ]
-    assert "metadata_filtering_conditions" not in bodies[0]["retrieval_model"]
+    [body] = await dify_dataset.retrievals()
+    assert "metadata_filtering_conditions" not in body["retrieval_model"]
 
 
 def test_render_records_formats_absolute_paths_and_scores():
@@ -418,27 +284,22 @@ def test_render_records_omits_score_for_non_numeric_values():
 
 
 @pytest.mark.asyncio
-async def test_search_segments_caps_top_k_at_dify_limit(monkeypatch):
-    bodies: list[dict] = []
+async def test_search_segments_caps_top_k_at_dify_limit(
+    dify_dataset, dify_accessor
+):
+    await search.search_segments(dify_accessor, "anything", [], top_k=150)
 
-    async def dify_post(config, endpoint, body):
-        bodies.append(body)
-        return {"records": []}
-
-    monkeypatch.setattr(search, "dify_post", dify_post)
-
-    await search.search_segments(accessor(), "anything", [], top_k=150)
-
-    assert bodies[0]["retrieval_model"]["top_k"] == 100
+    [body] = await dify_dataset.retrievals()
+    assert body["retrieval_model"]["top_k"] == 100
 
 
 @pytest.mark.asyncio
-async def test_search_segments_validates_arguments():
+async def test_search_segments_validates_arguments(dify_accessor):
     with pytest.raises(ValueError, match="query is required"):
-        await search_segments(accessor(), "", [])
+        await search_segments(dify_accessor, "", [])
     with pytest.raises(ValueError, match="top-k must be positive"):
-        await search_segments(accessor(), "x", [], top_k=0)
+        await search_segments(dify_accessor, "x", [], top_k=0)
     with pytest.raises(ValueError, match="threshold must be in"):
-        await search_segments(accessor(), "x", [], threshold=1.2)
+        await search_segments(dify_accessor, "x", [], threshold=1.2)
     with pytest.raises(ValueError, match="method must be one of"):
-        await search_segments(accessor(), "x", [], method="bad")
+        await search_segments(dify_accessor, "x", [], method="bad")

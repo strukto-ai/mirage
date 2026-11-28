@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { NotionAccessor } from '../../accessor/notion.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { materialize } from '../../io/types.ts'
@@ -23,6 +23,22 @@ import { concat } from '../../utils/bytes.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { NotionVFS } from '../../vfs/notion/notion.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
+import {
+  CHILD,
+  CHILDREN,
+  DATABASE,
+  DB,
+  DB_DIR,
+  DEMO,
+  NotionWorkspace,
+  QUERY as QUERY_ROUTE,
+  ROW,
+  ROW_DIR,
+  SOURCE,
+  SOURCE_DIR,
+  TOP,
+} from '../../../tests/core/notion/workspace.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { jsonlBytes } from '../render/json.ts'
 import { NotionAPIError, type NotionTransport } from './client.ts'
 import { normalizeRow } from './normalize.ts'
@@ -60,96 +76,54 @@ function spec(virtual: string, prefix = ''): PathSpec {
   return new PathSpec({ virtual, directory: virtual, vfsPath: mountKey(virtual, prefix) })
 }
 
-const PAGE_ID_DASHED = 'aaaa1111-2222-3333-4444-555566667777'
-const CHILD_ID_DASHED = 'cccc1111-2222-3333-4444-555566667777'
-
-function pageBody(id: string, title: string): Record<string, unknown> {
-  return {
-    id,
-    object: 'page',
-    url: 'https://notion.so/Some-Page',
-    created_time: '2024-01-01T00:00:00Z',
-    last_edited_time: '2024-01-02T00:00:00Z',
-    archived: false,
-    parent: { type: 'workspace', workspace: true },
-    properties: {
-      title: { type: 'title', title: [{ plain_text: title }] },
-    },
-  }
-}
-
 function decodeJson(bytes: Uint8Array): unknown {
   return JSON.parse(new TextDecoder().decode(bytes))
 }
 
+let origin = ''
+let notion: NotionWorkspace
+
+beforeAll(async () => {
+  origin = await serve('notion')
+})
+
 describe('notion read', () => {
+  beforeEach(async () => {
+    notion = new NotionWorkspace(origin)
+    await notion.reset()
+  })
+
+  afterEach(async () => {
+    await notion.close()
+  })
+
   // Since 2025-09-03 the database object is a container: it lists its data
   // sources and carries no schema, so `properties` must be absent here and
   // present on data_source.json instead.
   it('returns JSON bytes containing the database container, not a schema or rows', async () => {
-    const transport = new FakeTransport()
-    const dbIdDashed = 'bbbb1111-2222-3333-4444-555566667777'
-    const dbId = 'bbbb1111222233334444555566667777'
-    transport.enqueue('API-retrieve-a-database', {
-      id: dbIdDashed,
-      object: 'database',
-      title: [{ plain_text: 'Tasks' }],
-      data_sources: [{ id: 'ds-1', name: 'Tasks' }],
-      last_edited_time: '2024-02-03T00:00:00Z',
-    })
-    const path = `/databases/Tasks__${dbId}/database.json`
-    const bytes = await read(makeAccessor(transport), spec(path))
+    const bytes = await read(notion.accessor(), spec(`${DB_DIR}/database.json`))
     const decoded = decodeJson(bytes) as Record<string, unknown>
-    expect(decoded.database_id).toBe(dbIdDashed)
+    expect(decoded.database_id).toBe(DB)
     expect(decoded.title).toBe('Tasks')
-    expect(decoded.data_sources).toEqual([{ id: 'ds-1', name: 'Tasks' }])
+    expect(decoded.data_sources).toEqual([{ id: SOURCE, name: 'Tasks' }])
     expect(decoded.properties).toBeUndefined()
     expect(decoded.is_inline).toBe(false)
     expect(decoded.rows).toBeUndefined()
     expect(decoded.row_count).toBeUndefined()
-    expect(transport.invocations).toEqual([
-      { name: 'API-retrieve-a-database', args: { database_id: dbId } },
-    ])
+    expect(await notion.paths(DATABASE)).toEqual([`/v1/databases/${DB}`])
   })
 
   it('returns the schema from data_source.json', async () => {
-    const transport = new FakeTransport()
-    const dbId = 'bbbb1111222233334444555566667777'
-    const dsId = 'cccc1111222233334444555566667777'
-    transport.enqueue('API-retrieve-a-data-source', {
-      id: 'cccc1111-2222-3333-4444-555566667777',
-      object: 'data_source',
-      title: [{ plain_text: 'Tasks' }],
-      parent: { type: 'database_id', database_id: 'bbbb1111-2222-3333-4444-555566667777' },
-      properties: { Name: { type: 'title' } },
-    })
-    const path = `/databases/Tasks__${dbId}/Tasks__${dsId}/data_source.json`
-    const bytes = await read(makeAccessor(transport), spec(path))
+    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/data_source.json`))
     const decoded = decodeJson(bytes) as Record<string, unknown>
-    expect(decoded.data_source_id).toBe('cccc1111-2222-3333-4444-555566667777')
-    expect(decoded.database_id).toBe('bbbb1111-2222-3333-4444-555566667777')
-    expect(decoded.properties).toEqual({ Name: { type: 'title' } })
+    expect(decoded.data_source_id).toBe(SOURCE)
+    expect(decoded.database_id).toBe(DB)
+    const source = await notion.get('data_sources', SOURCE)
+    expect(decoded.properties).toEqual(source.properties)
   })
 
   it('renders rows.jsonl as one line per row: the page.json fields but the body, and its path', async () => {
-    const transport = new FakeTransport()
-    const dbId = 'bbbb1111222233334444555566667777'
-    const dsId = 'cccc1111222233334444555566667777'
-    const row = {
-      ...pageBody(PAGE_ID_DASHED, 'Row A'),
-      parent: { type: 'data_source_id', data_source_id: 'cccc1111-2222-3333-4444-555566667777' },
-      properties: {
-        Name: { type: 'title', title: [{ plain_text: 'Row A' }] },
-        Priority: { type: 'number', number: 2 },
-      },
-    }
-    transport.enqueue('API-post-data-source-query', {
-      results: [row, { id: 'x', object: 'database' }],
-      has_more: false,
-      next_cursor: null,
-    })
-    const path = `/databases/Tasks__${dbId}/Tasks__${dsId}/rows.jsonl`
-    const bytes = await read(makeAccessor(transport), spec(path))
+    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
     const lines = new TextDecoder().decode(bytes).split('\n')
     expect(lines).toHaveLength(2)
     expect(lines[1]).toBe('')
@@ -168,185 +142,161 @@ describe('notion read', () => {
       'last_edited_by',
       'properties',
     ])
-    expect(decoded.path).toBe(`Row_A__${PAGE_ID_DASHED}/page.json`)
-    expect(decoded.parent_id).toBe('cccc1111-2222-3333-4444-555566667777')
+    expect(decoded.path).toBe(`Row-A__${ROW}/page.json`)
+    expect(decoded.parent_id).toBe(SOURCE)
+    const row = await notion.get('pages', ROW)
     expect(decoded.properties).toEqual(row.properties)
-    expect(transport.invocations).toEqual([
-      { name: 'API-post-data-source-query', args: { data_source_id: dsId, page_size: 100 } },
-    ])
+    expect(await notion.paths(QUERY_ROUTE, 'POST')).toEqual([`/v1/data_sources/${SOURCE}/query`])
+    expect(await notion.run.bodies('POST', QUERY_ROUTE)).toEqual([{ page_size: 100 }])
   })
 
-  it('renders a data source with no rows as an empty rows.jsonl', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-post-data-source-query', {
-      results: [],
+  // A data source's query answers its rows, which are pages; this answers it
+  // with a page and an object of another kind, the second left out.
+  it('leaves out of rows.jsonl what is not a page', async () => {
+    const row = await notion.get('pages', ROW)
+    await notion.run.answerNext('POST', QUERY_ROUTE, 200, {
+      object: 'list',
+      results: [row, { object: 'database', id: 'x' }],
       has_more: false,
       next_cursor: null,
     })
-    const path = `/databases/Tasks__bbbb1111222233334444555566667777/Tasks__cccc1111222233334444555566667777/rows.jsonl`
-    const bytes = await read(makeAccessor(transport), spec(path))
+    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const ids = new TextDecoder()
+      .decode(bytes)
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => (JSON.parse(line) as { page_id: string }).page_id)
+    expect(ids).toEqual([ROW])
+  })
+
+  it('renders a data source with no rows as an empty rows.jsonl', async () => {
+    await notion.trash(ROW)
+    const bytes = await read(notion.accessor(), spec(`${SOURCE_DIR}/rows.jsonl`))
     expect(bytes.byteLength).toBe(0)
   })
 
   it('reads a row page.json as any page', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-page', {
-      ...pageBody(PAGE_ID_DASHED, 'Row A'),
-      parent: { data_source_id: 'cccc1111222233334444555566667777' },
-    })
-    transport.enqueue('API-retrieve-a-page', {
-      ...pageBody(PAGE_ID_DASHED, 'Row A'),
-      parent: { data_source_id: 'cccc1111222233334444555566667777' },
-    })
-    transport.enqueue('API-retrieve-block-children', {
-      results: [],
-      has_more: false,
-      next_cursor: null,
-    })
-    const path = `/databases/Tasks__bbbb1111222233334444555566667777/Tasks__cccc1111222233334444555566667777/Row_A__${PAGE_ID_DASHED}/page.json`
-    const decoded = decodeJson(await read(makeAccessor(transport), spec(path))) as Record<
-      string,
-      unknown
-    >
-    expect(decoded.page_id).toBe(PAGE_ID_DASHED)
-    expect(decoded.markdown).toBe('')
+    const decoded = decodeJson(
+      await read(notion.accessor(), spec(`${ROW_DIR}/page.json`)),
+    ) as Record<string, unknown>
+    expect(decoded.page_id).toBe(ROW)
+    expect(decoded.title).toBe('Row-A')
+    // The row holds one child page, which its directory lists, not a block.
+    expect(decoded.blocks).toEqual([])
+    expect(await notion.paths(CHILDREN)).toEqual([`/v1/blocks/${ROW}/children`])
   })
 
   it('returns JSON bytes containing the normalized page and its blocks', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-page', pageBody(PAGE_ID_DASHED, 'My Page'))
-    transport.enqueue('API-retrieve-block-children', {
-      results: [
-        { id: 'block-1', type: 'paragraph' },
-        {
-          id: CHILD_ID_DASHED,
-          type: 'child_page',
-          child_page: { title: 'Child' },
-        },
-      ],
-      has_more: false,
-      next_cursor: null,
-    })
-    const path = `/pages/My_Page__${PAGE_ID_DASHED}/page.json`
-    const bytes = await read(makeAccessor(transport), spec(path))
+    // Top1 holds a paragraph and one child page.
+    const bytes = await read(notion.accessor(), spec(`/pages/Top1__${TOP}/page.json`))
     expect(bytes).toBeInstanceOf(Uint8Array)
     const decoded = decodeJson(bytes) as Record<string, unknown>
-    expect(decoded.page_id).toBe(PAGE_ID_DASHED)
-    expect(decoded.title).toBe('My Page')
-    expect(decoded.last_edited_time).toBe('2024-01-02T00:00:00Z')
-    expect(decoded.created_time).toBe('2024-01-01T00:00:00Z')
+    expect(decoded.page_id).toBe(TOP)
+    expect(decoded.title).toBe('Top1')
+    expect(decoded.last_edited_time).toBe('2026-01-02T00:00:00.000Z')
+    expect(decoded.created_time).toBe('2026-01-01T00:00:00.000Z')
     expect(decoded.archived).toBe(false)
     expect(decoded.parent_type).toBe('workspace')
     expect(decoded.parent_id).toBe('')
     expect(typeof decoded.markdown).toBe('string')
     expect(Array.isArray(decoded.blocks)).toBe(true)
     const blocks = decoded.blocks as { id: string }[]
-    expect(blocks).toHaveLength(1)
-    expect(blocks[0]?.id).toBe('block-1')
-    const calls = transport.invocations
-    expect(calls).toHaveLength(2)
-    const pageCall = calls.find((c) => c.name === 'API-retrieve-a-page')
-    expect(pageCall?.args).toEqual({ page_id: PAGE_ID_DASHED })
-    const blockCall = calls.find((c) => c.name === 'API-retrieve-block-children')
-    expect(blockCall?.args).toEqual({ block_id: PAGE_ID_DASHED, page_size: 100 })
+    expect(blocks.map((block) => block.id)).toEqual(['b-top1'])
+    expect(await notion.run.requests()).toEqual([
+      `GET /v1/pages/${TOP}`,
+      `GET /v1/blocks/${TOP}/children`,
+    ])
+    expect((await notion.run.params('GET', CHILDREN)).map((p) => p.page_size)).toEqual(['100'])
   })
 
   it('honors a path prefix', async () => {
-    const transport = new FakeTransport()
-    transport.enqueue('API-retrieve-a-page', pageBody(PAGE_ID_DASHED, 'Prefixed'))
-    transport.enqueue('API-retrieve-block-children', {
-      results: [],
-      has_more: false,
-      next_cursor: null,
-    })
-    const virtual = `/notion/pages/Prefixed__${PAGE_ID_DASHED}/page.json`
+    const virtual = `/notion/pages/Demo_page__${DEMO}/page.json`
     const bytes = await read(
-      makeAccessor(transport),
+      notion.accessor(),
       new PathSpec({ virtual, directory: virtual, vfsPath: mountKey(virtual, '/notion') }),
     )
     const decoded = decodeJson(bytes) as Record<string, unknown>
-    expect(decoded.page_id).toBe(PAGE_ID_DASHED)
-    expect(decoded.title).toBe('Prefixed')
+    expect(decoded.page_id).toBe(DEMO)
+    expect(decoded.title).toBe('Demo page')
     expect(decoded.blocks).toEqual([])
   })
 
   it('throws ENOENT when the path does not end in page.json', async () => {
-    const transport = new FakeTransport()
     // A probed directory shape is no proof the node exists, so a page
     // dir read reports absence; only the roots, which exist by
     // construction, answer EISDIR.
-    await expect(read(makeAccessor(transport), spec('/pages'))).rejects.toMatchObject({
+    await expect(read(notion.accessor(), spec('/pages'))).rejects.toMatchObject({
       code: 'EISDIR',
     })
     const cases = [
-      `/pages/My_Page__${PAGE_ID_DASHED}/`,
-      `/pages/My_Page__${PAGE_ID_DASHED}/SubPage__${CHILD_ID_DASHED}/`,
-      `/pages/My_Page__${PAGE_ID_DASHED}/foo.txt`,
+      `/pages/Top1__${TOP}/`,
+      `/pages/Top1__${TOP}/Child__${CHILD}/`,
+      `/pages/Top1__${TOP}/foo.txt`,
     ]
     for (const original of cases) {
       let captured: unknown = null
       try {
-        await read(makeAccessor(transport), spec(original))
+        await read(notion.accessor(), spec(original))
       } catch (err) {
         captured = err
       }
       expect(captured).toBeInstanceOf(Error)
       expect((captured as { code?: string }).code).toBe('ENOENT')
     }
-    expect(transport.invocations).toHaveLength(0)
+    expect(await notion.run.requests()).toEqual([])
   })
 
   it('throws ENOENT when reading /page.json with no parent segment', async () => {
-    const transport = new FakeTransport()
     let captured: unknown = null
     try {
-      await read(makeAccessor(transport), spec('/page.json'))
+      await read(notion.accessor(), spec('/page.json'))
     } catch (err) {
       captured = err
     }
     expect(captured).toBeInstanceOf(Error)
     expect((captured as { code?: string }).code).toBe('ENOENT')
-    expect(transport.invocations).toHaveLength(0)
+    expect(await notion.run.requests()).toEqual([])
   })
 
   it('throws ENOENT when the parent segment is not a valid notion segment', async () => {
-    const transport = new FakeTransport()
     let captured: unknown = null
     try {
-      await read(makeAccessor(transport), spec('/pages/no-id/page.json'))
+      await read(notion.accessor(), spec('/pages/no-id/page.json'))
     } catch (err) {
       captured = err
     }
     expect(captured).toBeInstanceOf(Error)
     expect((captured as { code?: string }).code).toBe('ENOENT')
-    expect(transport.invocations).toHaveLength(0)
+    expect(await notion.run.requests()).toEqual([])
   })
-})
 
-it.each([
-  [100000000000000000000, '100000000000000000000'],
-  [1e-5, '0.00001'],
-  [1e-7, '1e-7'],
-  [1.0, '1'],
-  [-0.0, '0'],
-] as const)('spells numeric cells as %s -> %s', async (number, spelling) => {
-  const transport = new FakeTransport()
-  transport.enqueue('API-post-data-source-query', {
-    results: [
-      {
-        ...pageBody(PAGE_ID_DASHED, 'Row A'),
-        properties: { Amount: { type: 'number', number } },
-      },
-    ],
-    has_more: false,
-    next_cursor: null,
+  // How rows.jsonl spells a number as Notion sent it: JSON spells -0 as 0, so
+  // the fake cannot send it, and the query answers these parsed rows in its
+  // place. Every other call reaches the fake.
+  it.each([
+    [100000000000000000000, '100000000000000000000'],
+    [1e-5, '0.00001'],
+    [1e-7, '1e-7'],
+    [1.0, '1'],
+    [-0.0, '0'],
+  ] as const)('spells numeric cells as %s -> %s', async (number, spelling) => {
+    const row = await notion.get('pages', ROW)
+    const properties = row.properties as Record<string, Record<string, unknown>>
+    properties.Priority = { ...properties.Priority, number }
+    const real = notion.transport()
+    const answering: NotionTransport = {
+      callTool: (name, args) =>
+        name === 'API-post-data-source-query'
+          ? Promise.resolve({ object: 'list', results: [row], has_more: false, next_cursor: null })
+          : real.callTool(name, args),
+    }
+    const data = await read(makeAccessor(answering), spec(`${SOURCE_DIR}/rows.jsonl`))
+    const decoded = JSON.parse(new TextDecoder().decode(data)) as {
+      properties: { Priority: { number: number } }
+    }
+    expect(decoded.properties.Priority.number === number).toBe(true)
+    expect(new TextDecoder().decode(data)).toContain(`"number":${spelling}}`)
   })
-  const data = await read(makeAccessor(transport), spec('/databases/DB__db/DS__ds/rows.jsonl'))
-  const row = JSON.parse(new TextDecoder().decode(data)) as {
-    properties: { Amount: { number: number } }
-  }
-  expect(row.properties.Amount.number === number).toBe(true)
-  expect(new TextDecoder().decode(data)).toContain(`"number":${spelling}}`)
 })
 
 function parentFor(path: PathSpec): FileStat | null {

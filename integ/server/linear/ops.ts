@@ -139,7 +139,7 @@ function teamIdOf(vars: JsonValue | undefined): string {
   return idOf(pyDictOr(vars).teamId) ?? ''
 }
 
-export const teams: Op = async (ctx) => {
+export const teams: Op = async (ctx, vars) => {
   const rows = await loadTeams(ctx.sql, ctx.tenant)
   const states = all<WorkflowState>(
     ctx.sql,
@@ -152,7 +152,12 @@ export const teams: Op = async (ctx) => {
     if (live === undefined) byTeam.set(state.teamId, [state])
     else live.push(state)
   }
-  return dataReply({ teams: connection(rows.map((t) => teamNode(t, byTeam.get(t.id) ?? []))) })
+  return dataReply({
+    teams: connection(
+      rows.map((t) => teamNode(t, byTeam.get(t.id) ?? [])),
+      vars,
+    ),
+  })
 }
 
 export const teamMembers: Op = async (ctx, vars) => {
@@ -162,7 +167,7 @@ export const teamMembers: Op = async (ctx, vars) => {
     ctx.tenant,
     teamIdOf(vars),
   )
-  return dataReply({ team: { members: connection(rows.map(userNode)) } })
+  return dataReply({ team: { members: connection(rows.map(userNode), vars) } })
 }
 
 // Linear's `filter: {project: {id: {in: [...]}}}`, the one filter a team's
@@ -186,7 +191,12 @@ export const teamIssues: Op = async (ctx, vars) => {
   const refs = await loadRefs(ctx.sql, ctx.tenant)
   const links = await loadLabelLinks(ctx.sql, ctx.tenant)
   return dataReply({
-    team: { issues: connection(rows.map((i) => issueNode(refs, i, labelsOf(links, i.id)))) },
+    team: {
+      issues: connection(
+        rows.map((i) => issueNode(refs, i, labelsOf(links, i.id))),
+        vars,
+      ),
+    },
   })
 }
 
@@ -197,7 +207,7 @@ export const teamProjects: Op = async (ctx, vars) => {
     ctx.tenant,
     teamIdOf(vars),
   )
-  return dataReply({ team: { projects: connection(rows.map(projectNode)) } })
+  return dataReply({ team: { projects: connection(rows.map(projectNode), vars) } })
 }
 
 export const teamCycles: Op = async (ctx, vars) => {
@@ -207,7 +217,7 @@ export const teamCycles: Op = async (ctx, vars) => {
     ctx.tenant,
     teamIdOf(vars),
   )
-  return dataReply({ team: { cycles: connection(rows.map(cycleNode)) } })
+  return dataReply({ team: { cycles: connection(rows.map(cycleNode), vars) } })
 }
 
 export const teamLabels: Op = async (ctx, vars) => {
@@ -217,7 +227,7 @@ export const teamLabels: Op = async (ctx, vars) => {
     ctx.tenant,
     teamIdOf(vars),
   )
-  return dataReply({ team: { labels: connection(rows.map(labelNode)) } })
+  return dataReply({ team: { labels: connection(rows.map(labelNode), vars) } })
 }
 
 export const teamDocuments: Op = async (ctx, vars) => {
@@ -228,7 +238,12 @@ export const teamDocuments: Op = async (ctx, vars) => {
     teamIdOf(vars),
   )
   const refs = await loadRefs(ctx.sql, ctx.tenant)
-  return dataReply({ documents: connection(rows.map((d) => documentNode(refs, d))) })
+  return dataReply({
+    documents: connection(
+      rows.map((d) => documentNode(refs, d)),
+      vars,
+    ),
+  })
 }
 
 async function issueById(ctx: Ctx<C>, id: string | null): Promise<Issue | null> {
@@ -252,7 +267,14 @@ export const issueComments: Op = async (ctx, vars) => {
     idOf(pyDictOr(vars).issueId) ?? '',
   )
   const refs = await loadRefs(ctx.sql, ctx.tenant)
-  return dataReply({ issue: { comments: connection(rows.map((c) => commentNode(refs, c))) } })
+  return dataReply({
+    issue: {
+      comments: connection(
+        rows.map((c) => commentNode(refs, c)),
+        vars,
+      ),
+    },
+  })
 }
 
 // The identifier lookup answers a bare {nodes} with no pageInfo, and at most

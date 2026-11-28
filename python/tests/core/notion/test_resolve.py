@@ -1,15 +1,18 @@
-from unittest.mock import AsyncMock
-
 import pytest
 
 from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion import read as notion_read
-from mirage.core.notion import readdir as notion_readdir
-from mirage.core.notion import resolve as notion_resolve
-from mirage.core.notion.config import NotionConfig
 from mirage.types import FileStat, PathSpec
 from mirage.vfs.notion import NotionVFS
 from tests.fixtures.mounted import Mounted
+from tests.fixtures.notion_workspace import (
+    CHILD,
+    CHILDREN,
+    OTHER_ROW,
+    PAGE,
+    ROW,
+    ROW_DIR,
+    SOURCE_DIR,
+)
 
 
 async def readdir(accessor: NotionAccessor, path: PathSpec, *_) -> list[str]:
@@ -24,130 +27,81 @@ async def read(accessor: NotionAccessor, path: PathSpec, *_) -> bytes:
     return await Mounted(NotionVFS, accessor).read(path)
 
 
-@pytest.fixture(autouse=True)
-def parent_hierarchy(monkeypatch):
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_data_sources",
-        AsyncMock(return_value=[{"parent": {"database_id": "db"}}]),
-    )
-    monkeypatch.setattr(
-        notion_readdir,
-        "get_database",
-        AsyncMock(
-            return_value={
-                "id": "db",
-                "title": [{"plain_text": "DB"}],
-                "data_sources": [{"id": "ds", "name": "DS"}],
-            }
-        ),
-    )
-    monkeypatch.setattr(
-        notion_readdir, "get_data_source", AsyncMock(return_value={"id": "ds"})
-    )
-    monkeypatch.setattr(
-        notion_readdir,
-        "list_block_children",
-        AsyncMock(
-            return_value=[
-                {
-                    "id": "child",
-                    "type": "child_page",
-                    "child_page": {"title": "Child"},
-                }
-            ]
-        ),
-    )
+ENTRY_POINTS = [
+    (stat, ""),
+    (stat, "/page.json"),
+    (readdir, ""),
+    (read, "/page.json"),
+    (stat, f"/Child__{CHILD}"),
+    (read, f"/Child__{CHILD}/page.json"),
+    (readdir, f"/Child__{CHILD}"),
+]
 
 
+# The row named under another title, a row of another data source under
+# this one's name, and the row in the trash (Notion answers ``archived``
+# and ``in_trash`` from that one state).
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "operation,suffix",
-    [
-        (stat, ""),
-        (stat, "/page.json"),
-        (readdir, ""),
-        (read, "/page.json"),
-        (stat, "/Child__child"),
-        (read, "/Child__child/page.json"),
-        (readdir, "/Child__child"),
-    ],
-)
-@pytest.mark.parametrize("change", ["title", "parent", "trash", "archived"])
+@pytest.mark.parametrize("operation,suffix", ENTRY_POINTS)
+@pytest.mark.parametrize("change", ["title", "parent", "trash"])
 async def test_row_validation_applies_to_every_entry_point(
-    monkeypatch, operation, suffix, change
+    notion_workspace, notion_accessor, operation, suffix, change
 ):
-    page = {
-        "id": "row",
-        "properties": {
-            "Name": {"type": "title", "title": [{"plain_text": "Row"}]}
-        },
-        "parent": {"data_source_id": "ds"},
-    }
-    if change == "parent":
-        page["parent"]["data_source_id"] = "other"
-    elif change == "trash":
-        page["in_trash"] = True
-    elif change == "archived":
-        page["archived"] = True
-    label = "Wrong" if change == "title" else "Row"
-    fetch = AsyncMock(return_value=page)
-    monkeypatch.setattr(notion_resolve, "get_page", fetch)
-    accessor = NotionAccessor(NotionConfig(api_key="test"))
-    path = PathSpec.from_str_path(
-        f"/databases/DB__db/DS__ds/{label}__row{suffix}"
+    segment = f"Row-A__{ROW}"
+    if change == "title":
+        segment = f"Wrong__{ROW}"
+    elif change == "parent":
+        segment = f"Row-A__{OTHER_ROW}"
+    else:
+        await notion_workspace.trash(ROW)
+    path = PathSpec.from_str_path(f"{SOURCE_DIR}/{segment}{suffix}")
+    with pytest.raises(FileNotFoundError):
+        await operation(notion_accessor, path)
+    assert await notion_workspace.count(PAGE) >= 1
+
+
+# Older API versions flagged a trashed page ``archived`` alone; the row's
+# retrieve is answered so.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation,suffix", ENTRY_POINTS)
+async def test_a_row_flagged_archived_alone_is_absent(
+    notion_workspace, notion_accessor, operation, suffix
+):
+    row = await notion_workspace.get("pages", ROW)
+    row.pop("in_trash", None)
+    row["archived"] = True
+    await notion_workspace.run.answer_next(
+        "GET", PAGE, 200, row, times=100, path=f"/v1/pages/{ROW}"
     )
     with pytest.raises(FileNotFoundError):
-        await operation(accessor, path)
-    assert fetch.await_count >= 1
+        await operation(
+            notion_accessor, PathSpec.from_str_path(ROW_DIR + suffix)
+        )
+    assert await notion_workspace.count(PAGE) >= 1
 
 
 @pytest.mark.asyncio
-async def test_read_child_keeps_the_containing_row_identity(monkeypatch):
-    row = {
-        "id": "row",
-        "parent": {"data_source_id": "ds"},
-        "properties": {
-            "Name": {"type": "title", "title": [{"plain_text": "Row"}]}
-        },
-    }
-    fetch_row = AsyncMock(return_value=row)
-    fetch_child = AsyncMock(return_value={"id": "child"})
-    monkeypatch.setattr(notion_resolve, "get_page", fetch_row)
-    monkeypatch.setattr(notion_read, "get_page", fetch_child)
-    monkeypatch.setattr(
-        notion_read, "list_block_tree", AsyncMock(return_value=[])
+async def test_read_child_keeps_the_containing_row_identity(
+    notion_workspace, notion_accessor
+):
+    await read(
+        notion_accessor,
+        PathSpec.from_str_path(f"{ROW_DIR}/Child__{CHILD}/page.json"),
     )
-    accessor = NotionAccessor(NotionConfig(api_key="test"))
-    path = PathSpec.from_str_path(
-        "/databases/DB__db/DS__ds/Row__row/Child__child/page.json"
-    )
-    await read(accessor, path)
-    assert fetch_row.await_args.args[1] == "row"
-    assert fetch_child.await_args.args[1] == "child"
+    pages = await notion_workspace.paths(PAGE)
+    assert pages.index(f"/v1/pages/{ROW}") < pages.index(f"/v1/pages/{CHILD}")
 
 
 @pytest.mark.asyncio
-async def test_stat_rejects_a_missing_child_beneath_a_valid_row(monkeypatch):
-    row = {
-        "id": "row",
-        "parent": {"data_source_id": "ds"},
-        "properties": {
-            "Name": {"type": "title", "title": [{"plain_text": "Row"}]}
-        },
-    }
-    monkeypatch.setattr(
-        notion_resolve, "get_page", AsyncMock(return_value=row)
-    )
-    listing = AsyncMock(return_value=[])
-    monkeypatch.setattr(
-        "mirage.core.notion.readdir.list_block_children", listing
-    )
-    accessor = NotionAccessor(NotionConfig(api_key="test"))
-    path = PathSpec.from_str_path(
-        "/databases/DB__db/DS__ds/Row__row/Fabricated__missing"
-    )
+async def test_stat_rejects_a_missing_child_beneath_a_valid_row(
+    notion_workspace, notion_accessor
+):
+    missing = "c0000000-0000-4000-8000-00000000dead"
     with pytest.raises(FileNotFoundError):
-        await stat(accessor, path)
-    listing.assert_awaited_once()
-    assert listing.await_args.args[1] == "row"
+        await stat(
+            notion_accessor,
+            PathSpec.from_str_path(f"{ROW_DIR}/Fabricated__{missing}"),
+        )
+    assert await notion_workspace.paths(CHILDREN) == [
+        f"/v1/blocks/{ROW}/children"
+    ]

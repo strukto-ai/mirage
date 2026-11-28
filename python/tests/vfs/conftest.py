@@ -16,12 +16,14 @@ from tests.fixtures.google_account import google_account
 from tests.fixtures.graph_drive import onedrive, sharepoint
 from tests.fixtures.hf_bucket import bucket
 from tests.fixtures.hub_repo import hub
+from tests.fixtures.notion_workspace import notion_workspace
 from tests.fixtures.slack_workspace import slack_workspace
 
 __all__ = [
     "bucket",
     "google_account",
     "hub",
+    "notion_workspace",
     "onedrive",
     "sharepoint",
     "slack_workspace",

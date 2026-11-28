@@ -12,12 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import AsyncMock, patch
-
 import pytest
 
-from mirage.accessor.linear import LinearAccessor
-from mirage.core.linear.config import LinearConfig
 from mirage.core.linear.normalize import (
     normalize_comment,
     normalize_issue,
@@ -27,13 +23,13 @@ from mirage.core.linear.normalize import (
 from mirage.core.linear.readdir import readdir
 from mirage.core.render.json import json_bytes, jsonl_bytes_by_created_at
 from mirage.types import FileStat, FileType, PathSpec
+from tests.fixtures.linear_account import ENG, ISSUE_DIR
 
-_ISSUE_DIR = "/teams/ENG__Engineering__TEAM1/issues/ENG-123__ISSUE1"
 
-
-@pytest.fixture
-def accessor():
-    return LinearAccessor(LinearConfig(api_key="lin_api_test"))
+def _at(vfs_path: str) -> PathSpec:
+    return PathSpec(
+        vfs_path=vfs_path, virtual=f"/{vfs_path}", directory=f"/{vfs_path}"
+    )
 
 
 @pytest.mark.asyncio
@@ -45,189 +41,83 @@ async def test_readdir_root(accessor):
 
 
 @pytest.mark.asyncio
-async def test_readdir_teams(accessor):
-    teams = [
-        {
-            "id": "TEAM1",
-            "key": "ENG",
-            "name": "Engineering",
-            "updatedAt": "2026-04-05T00:00:00Z",
-            "states": {"nodes": []},
-        }
+async def test_readdir_teams(linear_account, accessor):
+    result = await readdir(accessor, _at("teams"))
+    assert [row.name for row in result] == [
+        "ENG__Engineering__TEAM1",
+        "FIN__Finance__TEAM2",
     ]
-    with patch(
-        "mirage.core.linear.readdir.list_teams",
-        new_callable=AsyncMock,
-        return_value=teams,
-    ):
-        result = await readdir(
-            accessor,
-            PathSpec(vfs_path="teams", virtual="/teams", directory="/teams"),
-        )
-    assert [row.name for row in result] == ["ENG__Engineering__TEAM1"]
     team = result[0]
     assert team.extra["team_id"] == "TEAM1"
     assert team.extra["team_key"] == "ENG"
     assert team.extra["team_name"] == "Engineering"
-    assert team.extra["json_size"] == len(json_bytes(normalize_team(teams[0])))
-
-
-_TEAM_STUB = {
-    "id": "TEAM1",
-    "key": "ENG",
-    "name": "Engineering",
-    "updatedAt": "2026-04-05T00:00:00Z",
-    "states": {"nodes": []},
-}
+    listed = (await linear_account.ask("Teams"))["teams"]["nodes"][0]
+    assert team.extra["json_size"] == len(json_bytes(normalize_team(listed)))
 
 
 @pytest.mark.asyncio
-async def test_readdir_team_members(accessor):
-    users = [
-        {
-            "id": "USER1",
-            "name": "Alice",
-            "displayName": "Alice",
-            "email": "alice@example.com",
-            "updatedAt": "2026-04-05T00:00:00Z",
-        }
-    ]
-    with (
-        patch(
-            "mirage.core.linear.readdir.list_teams",
-            new_callable=AsyncMock,
-            return_value=[_TEAM_STUB],
-        ),
-        patch(
-            "mirage.core.linear.readdir.list_team_members",
-            new_callable=AsyncMock,
-            return_value=users,
-        ),
-    ):
-        result = await readdir(
-            accessor,
-            PathSpec(
-                vfs_path="teams/ENG__Engineering__TEAM1/members",
-                virtual="/teams/ENG__Engineering__TEAM1/members",
-                directory="/teams/ENG__Engineering__TEAM1/members",
-            ),
-            FileStat(name="members", type=FileType.DIRECTORY),
-        )
+async def test_readdir_team_members(linear_account, accessor):
+    result = await readdir(
+        accessor,
+        _at(f"{ENG}/members"),
+        FileStat(name="members", type=FileType.DIRECTORY),
+    )
     assert [row.name for row in result] == ["Alice__USER1.json"]
     assert result[0].extra["member_id"] == "USER1"
-    assert result[0].size == len(json_bytes(normalize_user(users[0])))
+    members = await linear_account.ask("TeamMembers", teamId="TEAM1")
+    alice = members["team"]["members"]["nodes"][0]
+    assert result[0].size == len(json_bytes(normalize_user(alice)))
 
 
 # A project's file names its issues, so the listing asks Linear for the
 # issues of the projects it lists and no others.
 @pytest.mark.asyncio
-async def test_readdir_projects_asks_only_for_their_issues(accessor):
-    projects = [
-        {"id": "P1", "name": "Alpha", "updatedAt": "2026-04-05T00:00:00Z"},
-        {"id": "P2", "name": "Beta", "updatedAt": "2026-04-05T00:00:00Z"},
+async def test_readdir_projects_asks_only_for_their_issues(
+    linear_account, accessor
+):
+    result = await readdir(
+        accessor,
+        _at(f"{ENG}/projects"),
+        FileStat(name="projects", type=FileType.DIRECTORY),
+    )
+    assert len(result) == 1
+    issues = [
+        v for name, v in await linear_account.asked() if name == "TeamIssues"
     ]
-    issues = AsyncMock(return_value=[])
-    with (
-        patch(
-            "mirage.core.linear.readdir.list_teams",
-            new_callable=AsyncMock,
-            return_value=[_TEAM_STUB],
-        ),
-        patch(
-            "mirage.core.linear.readdir.list_team_projects",
-            new_callable=AsyncMock,
-            return_value=projects,
-        ),
-        patch("mirage.core.linear.readdir.list_team_issues", issues),
-    ):
-        result = await readdir(
-            accessor,
-            PathSpec(
-                vfs_path="teams/ENG__Engineering__TEAM1/projects",
-                virtual="/teams/ENG__Engineering__TEAM1/projects",
-                directory="/teams/ENG__Engineering__TEAM1/projects",
-            ),
-            FileStat(name="projects", type=FileType.DIRECTORY),
-        )
-    assert len(result) == 2
-    issues.assert_awaited_once_with(accessor, "TEAM1", projects=["P1", "P2"])
+    assert [v["filter"] for v in issues] == [
+        {"project": {"id": {"in": ["PROJ1"]}}}
+    ]
 
 
 @pytest.mark.asyncio
-async def test_readdir_issue_folder(accessor):
-    issue = {
-        "id": "ISSUE1",
-        "identifier": "ENG-123",
-        "title": "Fix reads",
-        "description": "reads return empty",
-        "updatedAt": "2026-04-05T00:00:00Z",
-    }
-    comments = [
-        {
-            "id": "CMT1",
-            "body": "first",
-            "url": "https://linear.app/c/1",
-            "createdAt": "2026-04-05T00:00:00Z",
-            "updatedAt": "2026-04-06T00:00:00Z",
-            "user": {
-                "id": "USER1",
-                "name": "Alice",
-                "displayName": "Alice",
-                "email": "alice@example.com",
-            },
-        }
-    ]
-    with (
-        patch(
-            "mirage.core.linear.readdir.list_teams",
-            new_callable=AsyncMock,
-            return_value=[_TEAM_STUB],
-        ),
-        patch(
-            "mirage.core.linear.readdir.list_team_issues",
-            new_callable=AsyncMock,
-            return_value=[issue],
-        ),
-        patch(
-            "mirage.core.linear.readdir.list_issue_comments",
-            new_callable=AsyncMock,
-            return_value=comments,
-        ),
-    ):
-        issues_dir = _ISSUE_DIR.rsplit("/", 1)[0]
-        (issue_row,) = await readdir(
-            accessor,
-            PathSpec(
-                vfs_path=issues_dir.strip("/"),
-                virtual=issues_dir,
-                directory=issues_dir,
-            ),
-            FileStat(name="issues", type=FileType.DIRECTORY),
-        )
-        issue_file, comments_file = await readdir(
-            accessor,
-            PathSpec(
-                vfs_path=_ISSUE_DIR.strip("/"),
-                virtual=_ISSUE_DIR,
-                directory=_ISSUE_DIR,
-            ),
-            issue_row,
-        )
-    assert issue_row.name == "ENG-123__ISSUE1"
+async def test_readdir_issue_folder(linear_account, accessor):
+    issues_dir = ISSUE_DIR.rsplit("/", 1)[0]
+    rows = await readdir(
+        accessor,
+        _at(issues_dir),
+        FileStat(name="issues", type=FileType.DIRECTORY),
+    )
+    issue_row = next(row for row in rows if row.name == "ENG-1__ISSUE1")
+    issue_file, comments_file = await readdir(
+        accessor, _at(ISSUE_DIR), issue_row
+    )
     assert issue_file.name == "issue.json"
     assert comments_file.name == "comments.jsonl"
     # issue.json is sized from the issue the team listing already fetched,
     # never from a per-issue refetch.
+    listed = await linear_account.ask("TeamIssues", teamId="TEAM1")
+    issue = listed["team"]["issues"]["nodes"][0]
     assert issue_file.size == len(json_bytes(normalize_issue(issue)))
+    assert await linear_account.count("Issue") == 0
+    comments = await linear_account.ask("IssueComments", issueId="ISSUE1")
     expected = jsonl_bytes_by_created_at(
         [
-            normalize_comment(
-                comments[0], issue_id="ISSUE1", issue_key="ENG-123"
-            )
+            normalize_comment(comment, issue_id="ISSUE1", issue_key="ENG-1")
+            for comment in comments["issue"]["comments"]["nodes"]
         ]
     )
     assert comments_file.size == len(expected)
-    assert comments_file.modified == "2026-04-06T00:00:00Z"
+    assert comments_file.modified == "2026-04-03T12:00:00Z"
 
 
 @pytest.mark.asyncio
@@ -235,24 +125,10 @@ async def test_readdir_unrecognized_path_raises(accessor):
     # Returning [] for an unknown path made `ls` and `tree` report a bogus path
     # as real-but-empty, and left `rg` without a message.
     with pytest.raises(FileNotFoundError):
-        await readdir(
-            accessor,
-            PathSpec(
-                vfs_path="__nf_missing__",
-                virtual="/__nf_missing__",
-                directory="/__nf_missing__",
-            ),
-        )
+        await readdir(accessor, _at("__nf_missing__"))
 
 
 @pytest.mark.asyncio
 async def test_readdir_unrecognized_nested_path_raises(accessor):
     with pytest.raises(FileNotFoundError):
-        await readdir(
-            accessor,
-            PathSpec(
-                vfs_path="teams/x/nope/deeper",
-                virtual="/teams/x/nope/deeper",
-                directory="/teams/x/nope/deeper",
-            ),
-        )
+        await readdir(accessor, _at("teams/x/nope/deeper"))

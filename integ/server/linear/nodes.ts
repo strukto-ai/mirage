@@ -40,10 +40,26 @@ export interface Refs {
   labels: Map<string, Label>
 }
 
-export const EMPTY_PAGE: JsonValue = { hasNextPage: false, endCursor: null }
+function nodeId(node: JsonValue | undefined): string | null {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return null
+  return typeof node.id === 'string' ? node.id : null
+}
 
-export function connection(nodes: JsonValue[]): JsonValue {
-  return { nodes, pageInfo: { ...(EMPTY_PAGE as Record<string, JsonValue>) } }
+// One page of a connection as Linear answers one: `first` nodes, 50 unless
+// asked, after the node `after` names, and the last node's id to ask on from.
+export function connection(nodes: JsonValue[], vars?: JsonValue): JsonValue {
+  const v: Record<string, JsonValue> =
+    vars !== null && vars !== undefined && typeof vars === 'object' && !Array.isArray(vars)
+      ? vars
+      : {}
+  const after = typeof v.after === 'string' ? v.after : null
+  const offset = after === null ? 0 : nodes.findIndex((node) => nodeId(node) === after) + 1
+  const first = typeof v.first === 'number' ? v.first : 50
+  const page = nodes.slice(offset, offset + first)
+  return {
+    nodes: page,
+    pageInfo: { hasNextPage: offset + first < nodes.length, endCursor: nodeId(page.at(-1)) },
+  }
 }
 
 export function identifierNumber(identifier: string | null): number {

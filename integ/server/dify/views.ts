@@ -18,8 +18,13 @@ export interface DocumentRow {
   id: string
   name: string
   slug: string | null
-  size: number
+  metadataName: string
+  size: number | null
   createdAt: number
+  // SQLite's booleans, 0 or 1.
+  enabled: number
+  archived: number
+  indexingStatus: string
   seq: number
 }
 
@@ -33,7 +38,7 @@ export interface HitRow {
 // The vendor states a document's metadata as a list of name/value pairs, so a
 // document with no slug carries an empty list rather than a null entry.
 function metadataOf(doc: DocumentRow): JsonValue {
-  return doc.slug === null ? [] : [{ name: 'slug', value: doc.slug }]
+  return doc.slug === null ? [] : [{ name: doc.metadataName, value: doc.slug }]
 }
 
 export function documentSummary(doc: DocumentRow): JsonValue {
@@ -41,12 +46,12 @@ export function documentSummary(doc: DocumentRow): JsonValue {
     id: doc.id,
     name: doc.name,
     doc_metadata: metadataOf(doc),
-    enabled: true,
-    indexing_status: 'completed',
-    archived: false,
+    enabled: doc.enabled === 1,
+    indexing_status: doc.indexingStatus,
+    archived: doc.archived === 1,
     tokens: 8,
     data_source_type: 'upload_file',
-    data_source_detail_dict: { upload_file: { size: doc.size } },
+    data_source_detail_dict: doc.size === null ? {} : { upload_file: { size: doc.size } },
     created_at: doc.createdAt,
   }
 }

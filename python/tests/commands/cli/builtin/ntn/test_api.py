@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from typing import Any
+import json
 
 import pytest
 
@@ -27,8 +27,14 @@ from mirage.core.notion.config import NotionConfig
 from mirage.io.stream import yield_bytes
 from mirage.io.types import materialize
 from mirage.types import JsonValue
+from tests.fixtures.notion_workspace import SEARCH
 
+# The accessor of the lines refused before any call reaches Notion.
 NOTION = NotionAccessor(NotionConfig(api_key="secret"))
+USERS_ME = "/v1/users/me"
+BLOCK = "/v1/blocks/:id"
+# Top1's paragraph in the unit world.
+PARAGRAPH = "b-top1"
 
 # The three accumulators classify() sorts one input token into.
 Sorted = tuple[dict[str, JsonValue], dict[str, str], dict[str, str]]
@@ -83,46 +89,29 @@ def test_an_input_with_no_separator_is_named_unexpected():
 
 
 @pytest.mark.asyncio
-async def test_inline_headers_reach_the_request(monkeypatch):
+async def test_inline_headers_reach_the_request(
+    notion_workspace, notion_accessor
+):
     # Probed on the wire against the real ntn 0.21.9, which sends
     # `X-Foo:bar` as a request header. Recognizing the syntax and then
     # dropping the value is the failure this pins.
-    seen: dict[str, Any] = {}
-
-    async def fake_get(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["headers"] = extra_headers
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_get)
-    await api(NOTION, [], ["v1/search", "X-Foo:bar", "X-Two:baz"], Context())
-    assert seen["headers"] == {"X-Foo": "bar", "X-Two": "baz"}
+    await notion_workspace.run.record_requests("X-Foo", "X-Two")
+    await api(
+        notion_accessor,
+        [],
+        ["v1/users/me", "X-Foo:bar", "X-Two:baz"],
+        Context(),
+    )
+    assert await notion_workspace.run.headers("GET", USERS_ME) == [
+        {"x-foo": "bar", "x-two": "baz"}
+    ]
 
 
 @pytest.mark.asyncio
-async def test_no_inline_header_sends_none(monkeypatch):
-    seen: dict[str, Any] = {}
-
-    async def fake_get(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["headers"] = extra_headers
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_get)
-    await api(NOTION, [], ["v1/search"], Context())
-    assert seen["headers"] is None
+async def test_no_inline_header_sends_none(notion_workspace, notion_accessor):
+    await notion_workspace.run.record_requests("X-Foo")
+    await api(notion_accessor, [], ["v1/users/me"], Context())
+    assert await notion_workspace.run.headers("GET", USERS_ME) == [{}]
 
 
 @pytest.mark.asyncio
@@ -139,52 +128,30 @@ async def test_malformed_data_matches_upstream_exactly(data):
 
 
 @pytest.mark.asyncio
-async def test_a_non_object_data_is_sent_rather_than_refused(monkeypatch):
+async def test_a_non_object_data_is_sent_rather_than_refused(
+    notion_workspace, notion_accessor
+):
     # There is no client-side object check upstream: probed on the wire,
     # `-d '[]'` POSTs the array. mirage used to refuse it as a usage
     # error, which meant a line the real CLI accepts exited 2 here.
-    seen: dict[str, Any] = {}
-
-    async def fake_post(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["body"] = body
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_post)
     _out, io = await api(
-        NOTION, [], ["v1/search"], Context(flags={"data": "[]"})
+        notion_accessor, [], ["v1/search"], Context(flags={"data": "[]"})
     )
     assert io.exit_code == 0
-    assert seen["body"] == []
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [[]]
 
 
 @pytest.mark.asyncio
-async def test_an_empty_data_object_still_posts(monkeypatch):
+async def test_an_empty_data_object_still_posts(
+    notion_workspace, notion_accessor
+):
     # `{}` is falsy, and inferring the method from truthiness sent this
     # as a GET. Upstream posts it: the presence of a body source decides
     # the method, not whether the body has anything in it.
-    seen: dict[str, Any] = {}
-
-    async def fake_post(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["body"] = body
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_post)
-    await api(NOTION, [], ["v1/search"], Context(flags={"data": "{}"}))
-    assert seen["body"] == {}
+    await api(
+        notion_accessor, [], ["v1/search"], Context(flags={"data": "{}"})
+    )
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [{}]
 
 
 @pytest.mark.asyncio
@@ -228,31 +195,19 @@ async def test_malformed_stdin_is_its_own_exit_one():
 
 
 @pytest.mark.asyncio
-async def test_blank_stdin_is_not_a_body_source(monkeypatch):
+async def test_blank_stdin_is_not_a_body_source(
+    notion_workspace, notion_accessor
+):
     # The conformance harness closes stdin and every other line would
     # otherwise report a conflict it never asked for.
-    seen: dict[str, Any] = {}
-
-    async def fake_post(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["body"] = body
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_post)
     _out, io = await api(
-        NOTION,
+        notion_accessor,
         [],
         ["v1/search"],
         Context(flags={"data": "{}"}, stdin=yield_bytes(b"  \n")),
     )
     assert io.exit_code == 0
-    assert seen["body"] == {}
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [{}]
 
 
 @pytest.mark.asyncio
@@ -281,79 +236,58 @@ async def test_an_inline_refusal_carries_the_hint_and_exits_five():
 
 
 @pytest.mark.asyncio
-async def test_a_query_parameter_survives_a_non_get(monkeypatch):
+async def test_a_query_parameter_survives_a_non_get(
+    notion_workspace, notion_accessor
+):
     # `name==value` is a query parameter whatever the method is. The
     # non-GET path used to drop params entirely.
-    seen: dict[str, Any] = {}
-
-    async def fake_post(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["params"] = params
-        return {"ok": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_post)
-    await api(NOTION, [], ["v1/search", "a=1", "q==2"], Context())
-    assert seen["params"] == {"q": "2"}
+    await api(notion_accessor, [], ["v1/search", "a=1", "q==2"], Context())
+    assert await notion_workspace.run.params("POST", SEARCH) == [{"q": "2"}]
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [{"a": "1"}]
 
 
 @pytest.mark.asyncio
-async def test_body_infers_post_and_output_is_compact(monkeypatch):
-    seen: dict[str, Any] = {}
-
-    async def fake_post(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["path"] = path
-        seen["body"] = body
-        return {"b": 1, "a": 2}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_post)
-    out, _io = await api(NOTION, [], ["v1/search", "query=x"], Context())
-    assert seen["path"] == "/search"
-    assert seen["body"] == {"query": "x"}
+async def test_body_infers_post_and_output_is_compact(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "POST", SEARCH, 200, {"b": 1, "a": 2}
+    )
+    out, _io = await api(
+        notion_accessor, [], ["v1/search", "query=x"], Context()
+    )
+    assert await notion_workspace.run.requests() == ["POST /v1/search"]
+    assert await notion_workspace.run.bodies("POST", SEARCH) == [
+        {"query": "x"}
+    ]
     # Compact and key-sorted, the upstream serializer for `ntn api`,
     # with the trailing newline the real binary emits.
     assert (await materialize(out)) == b'{"a":2,"b":1}\n'
 
 
 @pytest.mark.asyncio
-async def test_delete_is_a_reachable_method(monkeypatch):
+async def test_delete_is_a_reachable_method(notion_workspace, notion_accessor):
     # `DELETE /v1/blocks/{id}` is the only delete verb the public API has,
     # and it is the one the MCP tool surface exposes as
     # API-delete-a-block, so a table without it leaves an agent no way to
     # remove anything. It reached the user as `unsupported method: DELETE`
     # (exit 2) where the real binary trashes the block.
-    seen: dict[str, Any] = {}
-
-    async def fake_delete(
-        accessor: NotionAccessor,
-        method: str,
-        path: str,
-        body: JsonValue = None,
-        extra_headers: dict[str, str] | None = None,
-        params: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        seen["path"] = path
-        seen["body"] = body
-        return {"object": "block", "in_trash": True}
-
-    monkeypatch.setitem(api.__globals__, "notion_request", fake_delete)
     out, io = await api(
-        NOTION, [], ["v1/blocks/abc-123"], Context(flags={"method": "delete"})
+        notion_accessor,
+        [],
+        [f"v1/blocks/{PARAGRAPH}"],
+        Context(flags={"method": "delete"}),
     )
     assert io.exit_code == 0
-    assert seen["path"] == "/blocks/abc-123"
+    assert await notion_workspace.run.requests() == [
+        f"DELETE /v1/blocks/{PARAGRAPH}"
+    ]
     # No body source on the line, so nothing is invented for one.
-    assert seen["body"] is None
-    assert (await materialize(out)) == b'{"in_trash":true,"object":"block"}\n'
+    assert await notion_workspace.run.bodies("DELETE", BLOCK) == [None]
+    printed = await materialize(out)
+    block = json.loads(printed)
+    assert block["in_trash"] is True
+    assert printed == (
+        json.dumps(block, sort_keys=True, separators=(",", ":")).encode()
+        + b"\n"
+    )

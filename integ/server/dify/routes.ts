@@ -23,10 +23,34 @@ const DOC = '/datasets/:datasetId/documents/:docId'
 const SEGMENTS = '/datasets/:datasetId/documents/:docId/segments'
 const RETRIEVE = '/datasets/:datasetId/retrieve'
 
-const DOCUMENT = 'SELECT tenant, id, name, slug, size, createdAt, seq FROM DifyDocument'
+const DOCUMENT =
+  'SELECT tenant, id, name, slug, metadataName, size, createdAt, enabled, archived, ' +
+  'indexingStatus, seq FROM DifyDocument'
 
 function notFound(): Reply {
   return { status: 404, body: { message: 'document not found' } }
+}
+
+// One page of a list as Dify answers it: `page` from 1 and `limit` rows, 20
+// unless asked, at most 100.
+function paged<T extends JsonValue>(ctx: Ctx<C>, rows: T[]): Reply {
+  const asked = (name: string, fallback: number): number => {
+    const n = Number.parseInt(ctx.query.get(name) ?? '', 10)
+    return Number.isNaN(n) || n < 1 ? fallback : n
+  }
+  const page = asked('page', 1)
+  const limit = Math.min(asked('limit', 20), 100)
+  const start = (page - 1) * limit
+  return {
+    status: 200,
+    body: {
+      data: rows.slice(start, start + limit),
+      has_more: start + limit < rows.length,
+      limit,
+      total: rows.length,
+      page,
+    },
+  }
 }
 
 async function docsOf(ctx: Ctx<C>): Promise<DocumentRow[]> {
@@ -38,8 +62,7 @@ async function docById(ctx: Ctx<C>, id: string): Promise<DocumentRow | null> {
 }
 
 async function listDocuments(ctx: Ctx<C>): Promise<Reply> {
-  const docs = await docsOf(ctx)
-  return { status: 200, body: { data: docs.map(documentSummary), has_more: false } }
+  return paged(ctx, (await docsOf(ctx)).map(documentSummary))
 }
 
 async function getDocument(ctx: Ctx<C>): Promise<Reply> {
@@ -56,10 +79,10 @@ async function listSegments(ctx: Ctx<C>): Promise<Reply> {
     ctx.tenant,
     doc.id,
   )
-  return {
-    status: 200,
-    body: { data: rows.map((r) => ({ content: r.content })), has_more: false },
-  }
+  return paged(
+    ctx,
+    rows.map((r) => ({ content: r.content })),
+  )
 }
 
 // The lowest-seq rule whose keywords the query contains, which is what an

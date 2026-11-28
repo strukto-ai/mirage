@@ -12,39 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from types import SimpleNamespace
-
 import pytest
 
 from mirage.core.notion import readdir as readdir_mod
 from mirage.core.notion.stat import stat
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
-
-_ACCESSOR = SimpleNamespace(config=None, pool=None)
-
-TOP_ID = "aaaa1111-2222-3333-4444-555566667777"
-
-_TOP_PAGE = {
-    "id": TOP_ID,
-    "parent": {"type": "workspace"},
-    "last_edited_time": "2026-01-02T00:00:00.000Z",
-    "properties": {
-        "title": {
-            "type": "title",
-            "title": [{"type": "text", "plain_text": "Top1"}],
-        }
-    },
-}
-
-
-async def _fake_search_pages(accessor):
-    return [_TOP_PAGE]
-
-
-@pytest.fixture(autouse=True)
-def _patch(monkeypatch):
-    monkeypatch.setattr(readdir_mod, "search_pages", _fake_search_pages)
+from tests.fixtures.notion_workspace import TOP
 
 
 def _spec(original: str, prefix: str = "") -> PathSpec:
@@ -56,18 +30,19 @@ def _spec(original: str, prefix: str = "") -> PathSpec:
 
 
 @pytest.mark.asyncio
-async def test_stat_page_answers_the_listed_row():
-    (page,) = await readdir_mod.readdir(
-        _ACCESSOR, _spec("/notion/pages", "/notion")
+async def test_stat_page_answers_the_listed_row(notion_accessor):
+    rows = await readdir_mod.readdir(
+        notion_accessor, _spec("/notion/pages", "/notion")
     )
-    spec = _spec(f"/notion/pages/Top1__{TOP_ID}", "/notion")
-    s = await stat(_ACCESSOR, spec, page)
+    page = next(row for row in rows if row.name == f"Top1__{TOP}")
+    spec = _spec(f"/notion/pages/Top1__{TOP}", "/notion")
+    s = await stat(notion_accessor, spec, page)
     assert s.modified == "2026-01-02T00:00:00.000Z"
-    assert s.extra["page_id"] == TOP_ID
+    assert s.extra["page_id"] == TOP
 
 
 @pytest.mark.asyncio
-async def test_stat_of_a_page_no_listing_names_is_enoent():
-    spec = _spec(f"/notion/pages/Top1__{TOP_ID}", "/notion")
+async def test_stat_of_a_page_no_listing_names_is_enoent(notion_accessor):
+    spec = _spec(f"/notion/pages/Top1__{TOP}", "/notion")
     with pytest.raises(FileNotFoundError):
-        await stat(_ACCESSOR, spec)
+        await stat(notion_accessor, spec)

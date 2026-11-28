@@ -12,56 +12,36 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import AsyncMock
+from collections.abc import AsyncIterator
 
 import pytest
+import pytest_asyncio
 
-from mirage.accessor.notion import NotionAccessor
-from mirage.core.notion import readdir as notion_readdir
-from mirage.core.notion.config import NotionConfig
 from mirage.vfs.notion import NotionVFS
 from mirage.workspace import Workspace
+from tests.fixtures.notion_workspace import NotionWorkspace
 from tests.fixtures.vfs_io import vfs_over
 
-
-def _page(title: str, page_id: str) -> dict[str, object]:
-    return {
-        "id": page_id,
-        "parent": {"type": "workspace"},
-        "properties": {
-            "title": {"type": "title", "title": [{"plain_text": title}]}
-        },
-    }
+DEMO = "dddd0001-0000-4000-8000-000000000001"
 
 
-@pytest.fixture
-def ws(monkeypatch) -> Workspace:
-    monkeypatch.setattr(
-        notion_readdir,
-        "search_pages",
-        AsyncMock(
-            return_value=[
-                _page("Demo page", "uuid1"),
-                _page("Roadmap", "uuid2"),
-            ]
-        ),
-    )
-    monkeypatch.setattr(
-        notion_readdir, "list_block_children", AsyncMock(return_value=[])
-    )
-    accessor = NotionAccessor(NotionConfig(api_key="ntn_test"))
-    return Workspace({"/notion/": vfs_over(NotionVFS, accessor)})
+@pytest_asyncio.fixture
+async def ws(notion_workspace: NotionWorkspace) -> AsyncIterator[Workspace]:
+    accessor = notion_workspace.accessor()
+    workspace = Workspace({"/notion/": vfs_over(NotionVFS, accessor)})
+    yield workspace
+    await workspace.close()
 
 
 @pytest.mark.asyncio
 async def test_mid_path_glob_expands_through_the_listings(ws):
     result = await ws.shell("echo /notion/pages/Demo_page__*/page.json")
     assert await result.stdout_str() == (
-        "/notion/pages/Demo_page__uuid1/page.json\n"
+        f"/notion/pages/Demo_page__{DEMO}/page.json\n"
     )
 
 
 @pytest.mark.asyncio
 async def test_last_component_glob(ws):
     result = await ws.shell("echo /notion/pages/Demo*")
-    assert await result.stdout_str() == "/notion/pages/Demo_page__uuid1\n"
+    assert await result.stdout_str() == f"/notion/pages/Demo_page__{DEMO}\n"

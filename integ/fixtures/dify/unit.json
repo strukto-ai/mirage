@@ -1,0 +1,78 @@
+{
+  "documents": [
+    {
+      "id": "doc-1",
+      "name": "Quickstart",
+      "slug": "guides/quickstart",
+      "size": 333,
+      "createdAt": 1716282000,
+      "segments": [{ "content": "first" }, { "content": "second" }]
+    },
+    {
+      "id": "doc-2",
+      "name": "API",
+      "slug": "api",
+      "size": 444,
+      "createdAt": 1716282000,
+      "archived": true,
+      "segments": [{ "content": "archived api" }]
+    },
+    {
+      "id": "doc-3",
+      "name": "Draft",
+      "slug": "draft",
+      "size": 123,
+      "createdAt": 1716282000,
+      "indexingStatus": "indexing",
+      "segments": []
+    },
+    {
+      "id": "doc-4",
+      "name": "Disabled",
+      "slug": "disabled",
+      "size": 123,
+      "createdAt": 1716282000,
+      "enabled": false,
+      "segments": [{ "content": "disabled" }]
+    },
+    {
+      "id": "doc-5",
+      "name": "Archived",
+      "slug": "archived",
+      "size": 123,
+      "createdAt": 1716282000,
+      "archived": true,
+      "segments": [{ "content": "archived" }]
+    },
+    {
+      "id": "doc-6",
+      "name": "README.md",
+      "size": null,
+      "createdAt": 1716282000,
+      "segments": [{ "content": "readme" }]
+    },
+    {
+      "id": "doc-7",
+      "name": "Auth",
+      "slug": "guides/auth",
+      "size": 12,
+      "createdAt": 1716282000,
+      "segments": [{ "content": "auth segment" }]
+    }
+  ],
+  "retrievalRules": [
+    {
+      "id": "login",
+      "keywords": "login",
+      "hits": [
+        { "documentId": "doc-1", "content": "first", "score": 0.92 },
+        { "documentId": "doc-7", "content": "auth segment", "score": 0.81 }
+      ]
+    },
+    {
+      "id": "anything",
+      "keywords": "anything",
+      "hits": [{ "documentId": "doc-6", "content": "readme", "score": 0.77 }]
+    }
+  ]
+}

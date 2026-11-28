@@ -12,40 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compileSpec } from '../../../spec/compile.ts'
-import { describe, expect, it } from 'vitest'
-import { LinearAccessor } from '../../../../accessor/linear.ts'
-import type { LinearTransport } from '../../../../core/linear/client.ts'
-import { cliSpecFor } from '../../specs.ts'
-import type { CommandFnResult } from '../../../config.ts'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
+import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
+import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
+import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import type { CommandFnResult } from '../../../config.ts'
+import { compileSpec } from '../../../spec/compile.ts'
+import { cliSpecFor } from '../../specs.ts'
 import { LINEAR } from './index.ts'
 import '../../../../clis/linear.ts'
 import { addLabel } from './issue/add_label.ts'
 import { create } from './issue/create.ts'
 import { setProject } from './issue/set_project.ts'
 import * as reads from './reads.ts'
-import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 
 const DEC = new TextDecoder()
-
-const GRAPHQL: { query: string; variables: Record<string, unknown> }[] = []
-let RESPONDER: (
-  query: string,
-  variables: Record<string, unknown>,
-) => Record<string, unknown> = () => ({})
-
-class FakeTransport implements LinearTransport {
-  graphql(
-    query: string,
-    variables: Record<string, unknown> = {},
-  ): Promise<Record<string, unknown>> {
-    GRAPHQL.push({ query, variables })
-    return Promise.resolve(RESPONDER(query, variables))
-  }
-}
-
-const ACCESSOR = new LinearAccessor(new FakeTransport())
 
 function unwrap(result: CommandFnResult): [ByteSource | null, IOResult] {
   if (result === null) throw new Error('expected a result tuple')
@@ -61,9 +44,6 @@ function leaf(...path: string[]) {
   }
   return node
 }
-
-const TEAM = { id: 'team-1', key: 'ENG', name: 'Engineering', states: { nodes: [] } }
-const NO_MORE = { hasNextPage: false, endCursor: null }
 
 describe('linear tree', () => {
   it('keeps the mount grammar and registers itself', () => {
@@ -114,27 +94,39 @@ describe('linear tree', () => {
 })
 
 describe('linear verbs', () => {
+  let origin = ''
+  let linear: LinearAccount
+
+  beforeAll(async () => {
+    origin = await serve('linear')
+  })
+
+  beforeEach(async () => {
+    linear = new LinearAccount(origin)
+    await linear.reset()
+  })
+
+  afterEach(async () => {
+    await linear.close()
+  })
+
+  async function variablesOf(operation: string): Promise<Record<string, unknown>[]> {
+    return (await linear.asked())
+      .filter(([name]) => name === operation)
+      .map(([, variables]) => variables)
+  }
+
   it('team list filters by the accessor teamIds', async () => {
-    GRAPHQL.length = 0
-    RESPONDER = () => ({
-      teams: { nodes: [TEAM, { id: 'team-2', key: 'OPS' }], pageInfo: NO_MORE },
-    })
-    const scoped = new LinearAccessor(new FakeTransport(), { teamIds: ['team-2'] })
+    const scoped = linear.accessor({ teamIds: ['TEAM2'] })
     const [out] = unwrap(await reads.teamList(scoped, [], [], context()))
     const rows = JSON.parse(DEC.decode(out as Uint8Array)) as { team_id: string }[]
-    expect(rows.map((r) => r.team_id)).toEqual(['team-2'])
+    expect(rows.map((r) => r.team_id)).toEqual(['TEAM2'])
   })
 
   it('issue create resolves the team and reads stdin for the description', async () => {
-    GRAPHQL.length = 0
-    RESPONDER = (query) => {
-      if (query.includes('issueCreate')) return { issueCreate: { issue: { id: 'i-1' } } }
-      if (query.includes('teams')) return { teams: { nodes: [TEAM], pageInfo: NO_MORE } }
-      return { issue: { id: 'i-1', identifier: 'ENG-9', title: 'Title' } }
-    }
     const [out] = unwrap(
       await create(
-        ACCESSOR,
+        linear.accessor(),
         [],
         [],
         context({
@@ -143,72 +135,44 @@ describe('linear verbs', () => {
         }),
       ),
     )
-    const created = GRAPHQL.find((c) => c.query.includes('issueCreate'))
-    expect(created?.variables).toEqual({
-      input: { title: 'Title', teamId: 'team-1', description: 'body from stdin' },
+    expect(await variablesOf('IssueCreate')).toEqual([
+      { input: { title: 'Title', teamId: 'TEAM1', description: 'body from stdin' } },
+    ])
+    expect(JSON.parse(DEC.decode(out as Uint8Array))).toMatchObject({
+      description: 'body from stdin',
+      team_id: 'TEAM1',
     })
-    expect(JSON.parse(DEC.decode(out as Uint8Array))).toMatchObject({ issue_key: 'ENG-9' })
   })
 
   it('add-label resolves a label name on the issue team', async () => {
-    GRAPHQL.length = 0
-    RESPONDER = (query) => {
-      if (query.includes('issueUpdate')) return { issueUpdate: { success: true } }
-      if (query.includes('IssueLookup')) return { issues: { nodes: [{ id: 'i-1' }] } }
-      if (query.includes('TeamLabels')) {
-        return {
-          team: { labels: { nodes: [{ id: 'lbl-bug', name: 'bug' }], pageInfo: NO_MORE } },
-        }
-      }
-      return {
-        issue: {
-          id: 'i-1',
-          identifier: 'ENG-42',
-          team: { id: 'team-1' },
-          labels: { nodes: [{ id: 'lbl-old' }] },
-        },
-      }
-    }
-    await addLabel(ACCESSOR, [], ['ENG-42'], context({ flags: { label_name: 'bug' } }))
-    const update = GRAPHQL.find((c) => c.query.includes('issueUpdate'))
-    expect(update?.variables).toEqual({
-      id: 'i-1',
-      input: { labelIds: ['lbl-old', 'lbl-bug'] },
-    })
-    const labelsCall = GRAPHQL.find((c) => c.query.includes('TeamLabels'))
-    expect(labelsCall?.variables).toMatchObject({ teamId: 'team-1' })
+    await addLabel(linear.accessor(), [], ['ENG-1'], context({ flags: { label_name: 'chore' } }))
+    expect(await variablesOf('IssueUpdate')).toEqual([
+      { id: 'ISSUE1', input: { labelIds: ['L1', 'L2'] } },
+    ])
+    expect(await variablesOf('TeamLabels')).toMatchObject([{ teamId: 'TEAM1' }])
   })
 
   it('set-project resolves a project name on the issue team', async () => {
-    GRAPHQL.length = 0
-    RESPONDER = (query) => {
-      if (query.includes('issueUpdate')) return { issueUpdate: { success: true } }
-      if (query.includes('IssueLookup')) return { issues: { nodes: [{ id: 'i-1' }] } }
-      if (query.includes('TeamProjects')) {
-        return {
-          team: {
-            projects: { nodes: [{ id: 'prj-search', name: 'Search' }], pageInfo: NO_MORE },
-          },
-        }
-      }
-      return { issue: { id: 'i-1', identifier: 'ENG-42', team: { id: 'team-1' } } }
-    }
-    await setProject(ACCESSOR, [], ['ENG-42'], context({ flags: { project_name: 'Search' } }))
-    const update = GRAPHQL.find((c) => c.query.includes('issueUpdate'))
-    expect(update?.variables).toEqual({
-      id: 'i-1',
-      input: { projectId: 'prj-search' },
-    })
+    await setProject(
+      linear.accessor(),
+      [],
+      ['ENG-2'],
+      context({ flags: { project_name: 'Mount' } }),
+    )
+    expect(await variablesOf('IssueUpdate')).toEqual([
+      { id: 'ISSUE2', input: { projectId: 'PROJ1' } },
+    ])
   })
 
   it('search takes the flag or the operand', async () => {
-    GRAPHQL.length = 0
-    RESPONDER = () => ({ searchIssues: { nodes: [{ id: 'i-1', identifier: 'ENG-1' }] } })
-    await reads.search(ACCESSOR, [], ['login bug'], context())
-    await reads.search(ACCESSOR, [], [], context({ flags: { query: 'crash' } }))
-    expect(GRAPHQL[0]?.variables).toMatchObject({ term: 'login bug' })
-    expect(GRAPHQL[1]?.variables).toMatchObject({ term: 'crash' })
-    await expect(reads.search(ACCESSOR, [], [], context())).rejects.toThrow(
+    const accessor = linear.accessor()
+    await reads.search(accessor, [], ['login bug'], context())
+    await reads.search(accessor, [], [], context({ flags: { query: 'crash' } }))
+    expect(await variablesOf('IssueSearch')).toMatchObject([
+      { term: 'login bug' },
+      { term: 'crash' },
+    ])
+    await expect(reads.search(accessor, [], [], context())).rejects.toThrow(
       'a search query is required',
     )
   })

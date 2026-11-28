@@ -12,70 +12,43 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from unittest.mock import AsyncMock, patch
-
 import pytest
 
-from mirage.accessor.trello import TrelloAccessor
 from mirage.commands.cli.builtin.trello.scope import (
     require_board,
     require_card,
     require_list,
 )
-from mirage.core.trello.config import TrelloConfig
-
-
-def _accessor(**knobs) -> TrelloAccessor:
-    return TrelloAccessor(TrelloConfig(api_key="k", api_token="t", **knobs))
+from tests.fixtures.trello_account import CARD, LIST
 
 
 @pytest.mark.asyncio
-async def test_an_unnarrowed_install_admits_every_id_without_a_call():
-    accessor = _accessor()
-    with (
-        patch(
-            "mirage.commands.cli.builtin.trello.scope.get_card",
-            new_callable=AsyncMock,
-        ) as get_card,
-        patch(
-            "mirage.commands.cli.builtin.trello.scope.get_list",
-            new_callable=AsyncMock,
-        ) as get_list,
-    ):
-        await require_board(accessor, "b_any")
-        await require_list(accessor, "l_any")
-        await require_card(accessor, "c_any")
-    get_card.assert_not_awaited()
-    get_list.assert_not_awaited()
+async def test_an_unnarrowed_install_admits_every_id_without_a_call(
+    trello_account,
+):
+    accessor = trello_account.accessor()
+    await require_board(accessor, "b_any")
+    await require_list(accessor, "l_any")
+    await require_card(accessor, "c_any")
+    assert await trello_account.run.requests() == []
 
 
 @pytest.mark.asyncio
-async def test_an_id_on_a_board_in_scope_is_admitted():
-    accessor = _accessor(board_ids=["b_in"])
-    on_board = AsyncMock(return_value={"idBoard": "b_in"})
-    with (
-        patch(
-            "mirage.commands.cli.builtin.trello.scope.get_card", new=on_board
-        ),
-        patch(
-            "mirage.commands.cli.builtin.trello.scope.get_list", new=on_board
-        ),
-    ):
-        await require_board(accessor, "b_in")
-        await require_list(accessor, "l1")
-        await require_card(accessor, "c1")
-    assert on_board.await_count == 2
+async def test_an_id_on_a_board_in_scope_is_admitted(trello_account):
+    accessor = trello_account.accessor(board_ids=["b1"])
+    await require_board(accessor, "b1")
+    await require_list(accessor, "l1")
+    await require_card(accessor, "c1")
+    assert await trello_account.count(LIST) == 1
+    assert await trello_account.count(CARD) == 1
 
 
+# Trello names every card's board; an answer without one is refused
+# rather than taken for a card in scope.
 @pytest.mark.asyncio
-async def test_a_record_without_a_board_is_refused():
-    accessor = _accessor(board_ids=["b_in"])
-    with patch(
-        "mirage.commands.cli.builtin.trello.scope.get_card",
-        new_callable=AsyncMock,
-        return_value={"id": "c1"},
+async def test_a_record_without_a_board_is_refused(trello_account):
+    await trello_account.run.answer_next("GET", CARD, 200, {"id": "c1"})
+    with pytest.raises(
+        ValueError, match="^card c1 is outside the configured scope$"
     ):
-        with pytest.raises(
-            ValueError, match="^card c1 is outside the configured scope$"
-        ):
-            await require_card(accessor, "c1")
+        await require_card(trello_account.accessor(board_ids=["b1"]), "c1")

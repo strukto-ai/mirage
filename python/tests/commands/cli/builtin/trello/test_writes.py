@@ -73,63 +73,39 @@ def test_every_card_write_is_classified_as_a_write(
     assert TRELLO.handlers[path].write is True
 
 
-_SCOPED = TrelloAccessor(
-    TrelloConfig(
-        api_key="k",
-        api_token="t",
-        board_ids=["b_in"],
-        base_url="http://127.0.0.1:9",
-    )
-)
-
-
-async def _on_board_out(accessor, ident):
-    return {"id": ident, "idBoard": "b_out"}
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path,flags", CASES)
 async def test_a_card_write_refuses_an_id_outside_the_scope(
-    path: str, flags: dict[str, str], monkeypatch: pytest.MonkeyPatch
+    trello_account, path: str, flags: dict[str, str]
 ) -> None:
     """Every card write refuses a card or list on a board the config's
     ``board_ids`` / ``workspace_id`` leave out, before the write.
 
     The write is addressed by id, so without the check an install
-    narrowed to one board writes to any board the token can reach. The
-    base_url is unroutable: a write that got past the check would fail
-    with a connection error, not the refusal.
+    narrowed to one board writes to any board the token can reach: here
+    c1 and l1 sit on Roadmap, outside an install narrowed to Ideas, and
+    the fake sees no write.
     """
-    monkeypatch.setattr(
-        "mirage.commands.cli.builtin.trello.scope.get_card", _on_board_out
-    )
-    monkeypatch.setattr(
-        "mirage.commands.cli.builtin.trello.scope.get_list", _on_board_out
-    )
     fn = TRELLO.handlers[path].fn
     assert fn is not None
+    accessor = trello_account.accessor(board_ids=["b3"])
     with pytest.raises(ValueError, match=" is outside the configured scope$"):
-        await fn(_SCOPED, [], [], Context(flags=flags, spec=_spec(path)))
+        await fn(accessor, [], [], Context(flags=flags, spec=_spec(path)))
+    assert await trello_account.writes() == []
 
 
 @pytest.mark.asyncio
-async def test_a_desc_file_is_read_through_the_session_files(monkeypatch):
+async def test_a_desc_file_is_read_through_the_session_files(trello_account):
     read: list[PathSpec] = []
-    sent: dict[str, str | None] = {}
 
     async def dispatch(op, path, *args, **kwargs):
         assert op == "read"
         read.append(path)
         return b"from a file", None
 
-    async def fake_card_update(accessor, *, card_id, name, desc, closed, due):
-        sent["desc"] = desc
-        return {"id": card_id, "desc": desc}
-
-    monkeypatch.setitem(update.__globals__, "card_update", fake_card_update)
     operand = PathSpec.from_str_path("/scratch/desc.txt")
     out, _io = await update(
-        TrelloAccessor(TrelloConfig(api_key="k", api_token="t")),
+        trello_account.accessor(),
         [],
         [],
         Context(
@@ -139,7 +115,7 @@ async def test_a_desc_file_is_read_through_the_session_files(monkeypatch):
         ),
     )
     assert json.loads(await materialize(out))["desc"] == "from a file"
-    assert sent["desc"] == "from a file"
+    assert (await trello_account.card("c1"))["desc"] == "from a file"
     assert [p.virtual for p in read] == ["/scratch/desc.txt"]
 
 

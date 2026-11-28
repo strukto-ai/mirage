@@ -24,8 +24,9 @@ from mirage.commands.errors import UsageError
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
 
+# The accessor of the lines refused before any call reaches Notion.
 NOTION = NotionAccessor(NotionConfig(api_key="secret"))
-UPLOAD = {"object": "file_upload", "id": "U1", "status": "pending"}
+UPLOAD = "/v1/file_uploads/:id"
 
 
 def _ctx(**flags) -> Context:
@@ -35,17 +36,17 @@ def _ctx(**flags) -> Context:
 
 
 @pytest.mark.asyncio
-async def test_prints_the_object_under_json(monkeypatch):
-    seen = []
-
-    async def fake_get(accessor, upload_id):
-        seen.append(upload_id)
-        return UPLOAD
-
-    monkeypatch.setitem(files_get.__globals__, "get_file_upload", fake_get)
-    out, _ = await files_get(NOTION, [], ["U1"], _ctx(json=True))
-    assert seen == ["U1"]
-    assert json.loads(await materialize(out)) == UPLOAD
+async def test_prints_the_object_under_json(notion_workspace, notion_accessor):
+    upload = await notion_workspace.run.call(
+        "POST", "/v1/file_uploads", json={}
+    )
+    out, _ = await files_get(
+        notion_accessor, [], [upload["id"]], _ctx(json=True)
+    )
+    assert await notion_workspace.paths(UPLOAD) == [
+        f"/v1/file_uploads/{upload['id']}"
+    ]
+    assert json.loads(await materialize(out)) == upload
 
 
 @pytest.mark.asyncio

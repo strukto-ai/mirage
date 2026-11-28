@@ -1,27 +1,13 @@
 import pytest
 
 from mirage.core.dify import read, tree
-
-from .conftest import list_basic_documents
-
-
-async def get_segments(config, document_id):
-    return [{"content": "first"}, {"content": "second"}]
-
-
-async def iter_pages(config, document_id):
-    yield [{"content": "first"}]
-    yield [{"content": "second"}]
+from tests.fixtures.dify_dataset import SEGMENTS
 
 
 @pytest.mark.asyncio
-async def test_read_bytes_uses_document_segments(
-    monkeypatch, dify_accessor, guide_path
-):
-    monkeypatch.setattr(tree, "list_all_documents", list_basic_documents)
-    monkeypatch.setattr(read, "get_document_segments", get_segments)
+async def test_read_bytes_uses_document_segments(dify_accessor, guide_path):
     rows = await tree.load_tree(dify_accessor)
-    (row,) = rows["/guides"]
+    row = next(r for r in rows["/guides"] if r.name == "quickstart")
 
     data = await read.read(dify_accessor, guide_path, entry=row)
 
@@ -30,16 +16,25 @@ async def test_read_bytes_uses_document_segments(
 
 @pytest.mark.asyncio
 async def test_read_stream_separates_pages_with_single_newline(
-    monkeypatch, dify_accessor, guide_path
+    dify_dataset, dify_accessor, guide_path
 ):
-    monkeypatch.setattr(tree, "list_all_documents", list_basic_documents)
-    monkeypatch.setattr(read, "iter_segment_pages", iter_pages)
+    # Dify answers at most 100 segments a page: the stream walks on to the
+    # next and joins across the boundary with one newline, as within a page.
+    texts = [f"line {n}" for n in range(101)]
+    await dify_dataset.segments("doc-1", texts)
     rows = await tree.load_tree(dify_accessor)
-    (row,) = rows["/guides"]
+    row = next(r for r in rows["/guides"] if r.name == "quickstart")
 
     chunks = [
         chunk
         async for chunk in read.read_stream(dify_accessor, guide_path, row)
     ]
 
-    assert chunks == [b"first", b"\n", b"second"]
+    assert b"".join(chunks) == "\n".join(texts).encode()
+    assert chunks[-2:] == [b"\n", b"line 100"]
+    assert [
+        p["page"] for p in await dify_dataset.run.params("GET", SEGMENTS)
+    ] == [
+        "1",
+        "2",
+    ]

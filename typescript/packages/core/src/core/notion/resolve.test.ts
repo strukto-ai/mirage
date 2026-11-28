@@ -1,104 +1,86 @@
-import { expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
 import { NotionVFS } from '../../vfs/notion/notion.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
-import type { NotionTransport } from './client.ts'
+import {
+  CHILD,
+  CHILDREN,
+  NotionWorkspace,
+  OTHER_ROW,
+  PAGE,
+  ROW,
+  ROW_DIR,
+  SOURCE_DIR,
+} from '../../../tests/core/notion/workspace.ts'
+import { serve } from '../../../tests/fixtures/kit_fake.ts'
 
-const ROW = {
-  id: 'row',
-  parent: { data_source_id: 'ds' },
-  properties: { Name: { type: 'title', title: [{ plain_text: 'Row' }] } },
+let origin = ''
+let notion: NotionWorkspace
+
+beforeAll(async () => {
+  origin = await serve('notion')
+})
+
+beforeEach(async () => {
+  notion = new NotionWorkspace(origin)
+  await notion.reset()
+})
+
+afterEach(async () => {
+  await notion.close()
+})
+
+function mounted(): Workspace {
+  return new Workspace({ '/': new NotionVFS({ accessor: notion.accessor() }) })
 }
 
-// Answers the listings above a row (the database, its data source, the row's
-// child pages) and hands each page fetch to `page`; records every call.
-function transport(
-  page: (args: Record<string, unknown>) => Record<string, unknown>,
-  calls: [string, Record<string, unknown>][],
-  children: Record<string, unknown>[] = [
-    { id: 'child', type: 'child_page', child_page: { title: 'Child' } },
-  ],
-): NotionTransport {
-  return {
-    callTool: (name, args) => {
-      calls.push([name, args])
-      if (name === 'API-post-search') {
-        return Promise.resolve({
-          results: [{ id: 'ds', object: 'data_source', parent: { database_id: 'db' } }],
-          has_more: false,
-          next_cursor: null,
-        })
-      }
-      if (name === 'API-retrieve-a-database') {
-        return Promise.resolve({
-          id: 'db',
-          title: [{ plain_text: 'DB' }],
-          data_sources: [{ id: 'ds', name: 'DS' }],
-        })
-      }
-      if (name === 'API-retrieve-a-data-source') return Promise.resolve({ id: 'ds' })
-      if (name === 'API-retrieve-block-children') {
-        return Promise.resolve({ results: children, has_more: false, next_cursor: null })
-      }
-      return Promise.resolve(page(args))
-    },
-  }
-}
-
-function mounted(through: NotionTransport): Workspace {
-  return new Workspace({ '/': new NotionVFS({ accessor: { transport: through } }) })
-}
-
-const routes = [
+const ENTRY_POINTS = [
   ['stat', ''],
   ['stat', '/page.json'],
   ['readdir', ''],
   ['read', '/page.json'],
-  ['stat', '/Child__child'],
-  ['read', '/Child__child/page.json'],
-  ['readdir', '/Child__child'],
+  ['stat', `/Child__${CHILD}`],
+  ['read', `/Child__${CHILD}/page.json`],
+  ['readdir', `/Child__${CHILD}`],
 ] as const
 
-it.each(['title', 'parent', 'trash', 'archived'])(
-  'validates a row at every entry point: %s',
-  async (change) => {
-    for (const [op, suffix] of routes) {
-      const calls: [string, Record<string, unknown>][] = []
-      const page = () => ({
-        ...ROW,
-        parent: { data_source_id: change === 'parent' ? 'other' : 'ds' },
-        in_trash: change === 'trash',
-        archived: change === 'archived',
-      })
-      const label = change === 'title' ? 'Wrong' : 'Row'
-      const path = `/databases/DB__db/DS__ds/${label}__row${suffix}`
-      await expect(mounted(transport(page, calls)).dispatch(op, path)).rejects.toMatchObject({
-        code: 'ENOENT',
-      })
-      expect(calls.some(([name]) => name === 'API-retrieve-a-page')).toBe(true)
+// The row named under another title, a row of another data source under this
+// one's name, the row in the trash (Notion answers `archived` and `in_trash`
+// from that one state), and the row as older API versions flagged a trashed
+// page: `archived` alone, which the row's retrieve is answered with.
+describe.each(['title', 'parent', 'trash', 'archived'])('a row changed by %s', (change) => {
+  it.each(ENTRY_POINTS)('is absent to %s at the row%s', async (op, suffix) => {
+    let segment = `Row-A__${ROW}`
+    if (change === 'title') {
+      segment = `Wrong__${ROW}`
+    } else if (change === 'parent') {
+      segment = `Row-A__${OTHER_ROW}`
+    } else if (change === 'trash') {
+      await notion.trash(ROW)
+    } else {
+      const row = await notion.get('pages', ROW)
+      delete row.in_trash
+      row.archived = true
+      await notion.run.answerNext('GET', PAGE, 200, row, 100, `/v1/pages/${ROW}`)
     }
-  },
-)
+    await expect(mounted().dispatch(op, `${SOURCE_DIR}/${segment}${suffix}`)).rejects.toMatchObject(
+      { code: 'ENOENT' },
+    )
+    expect(await notion.count(PAGE)).toBeGreaterThanOrEqual(1)
+  })
+})
 
 it('keeps the containing row identity when reading a child', async () => {
-  const calls: [string, Record<string, unknown>][] = []
-  const page = (args: Record<string, unknown>) => (args.page_id === 'row' ? ROW : { id: 'child' })
-  await mounted(transport(page, calls)).dispatch(
-    'read',
-    '/databases/DB__db/DS__ds/Row__row/Child__child/page.json',
-  )
-  const pages = calls.filter(([name]) => name === 'API-retrieve-a-page').map(([, a]) => a.page_id)
-  expect(pages).toContain('row')
-  expect(pages.at(-1)).toBe('child')
+  await mounted().dispatch('read', `${ROW_DIR}/Child__${CHILD}/page.json`)
+  const pages = await notion.paths(PAGE)
+  expect(pages).toContain(`/v1/pages/${ROW}`)
+  expect(pages.at(-1)).toBe(`/v1/pages/${CHILD}`)
 })
 
 it('rejects a missing child beneath a valid row', async () => {
-  const calls: [string, Record<string, unknown>][] = []
+  const missing = 'c0000000-0000-4000-8000-00000000dead'
   await expect(
-    mounted(transport(() => ROW, calls, [])).dispatch(
-      'stat',
-      '/databases/DB__db/DS__ds/Row__row/Fabricated__missing',
-    ),
+    mounted().dispatch('stat', `${ROW_DIR}/Fabricated__${missing}`),
   ).rejects.toMatchObject({ code: 'ENOENT' })
-  const listed = calls.filter(([name]) => name === 'API-retrieve-block-children')
-  expect(listed.map(([, a]) => a.block_id)).toEqual(['row'])
+  expect(await notion.paths(CHILDREN)).toEqual([`/v1/blocks/${ROW}/children`])
 })
