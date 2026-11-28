@@ -82,6 +82,16 @@ function client() {
     send(head: Record<string, unknown>, body?: Uint8Array) {
       feed?.enqueue(encodeFrame(head, body))
     },
+    /** Send a frame whose header is `head` as written, so it can carry a number `JSON.stringify` never writes. */
+    sendText(head: string) {
+      const json = ENC.encode(head)
+      const out = new Uint8Array(8 + json.byteLength)
+      const view = new DataView(out.buffer)
+      view.setUint32(0, 4 + json.byteLength)
+      view.setUint32(4, json.byteLength)
+      out.set(json, 8)
+      feed?.enqueue(out)
+    },
     async call(head: Record<string, unknown>, body?: Uint8Array): Promise<Frame> {
       next += 1
       const id = next
@@ -456,6 +466,17 @@ describe('FsprotoServer', () => {
   it('names a failure by its errno', async () => {
     const { end, serving } = await served()
     expect((await end.call({ op: 'getattr', path: '/notes/missing' })).head.errno).toBe('ENOENT')
+    end.close()
+    await serving
+  })
+
+  it('refuses a handle too large to be a number and answers the next', async () => {
+    const { end, serving } = await served()
+    end.sendText('{"op":"read","fh":1e400,"offset":0,"size":4,"id":901}')
+    end.sendText('{"hid":1e400}')
+    await end.until(() => end.replies.has(901))
+    expect(end.replies.get(901)?.head.errno).toBeDefined()
+    expect((await end.call({ op: 'getattr', path: '/notes/plan.txt' })).head.errno).toBeUndefined()
     end.close()
     await serving
   })
