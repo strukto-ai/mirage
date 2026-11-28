@@ -418,6 +418,19 @@ async def test_an_op_that_is_not_a_name_is_refused_and_the_next_is_answered():
 
 
 @pytest.mark.asyncio
+async def test_a_handle_that_is_not_a_number_is_refused_and_the_next_answered():
+    ws, server, end, serving = await served()
+    for bad in (float("nan"), float("inf")):
+        refused = await asyncio.wait_for(
+            end.call({"op": "read", "fh": bad, "offset": 0, "size": 4}), 5
+        )
+        assert "errno" in refused.head
+    plan = await end.call({"op": "getattr", "path": "/notes/plan.txt"})
+    assert "errno" not in plan.head
+    await end.end(serving)
+
+
+@pytest.mark.asyncio
 async def test_a_link_that_leads_back_to_itself_lists_and_is_asked_of():
     ws, server, end, serving = await served()
     made = await end.call(

@@ -16,6 +16,7 @@ import asyncio
 import errno
 import json
 import logging
+import math
 import posixpath
 import stat
 import struct
@@ -408,7 +409,11 @@ class FsprotoServer:
                 if self._barrier is not None:
                     after.add(self._barrier)
                 handle = num(frame.head.get("fh"))
-                fh = None if handle is None else int(handle)
+                fh = (
+                    int(handle)
+                    if handle is not None and math.isfinite(handle)
+                    else None
+                )
                 if self._reads(frame):
                     await self._slots.acquire()
                     self._reading[self._start(frame, after, True)] = fh

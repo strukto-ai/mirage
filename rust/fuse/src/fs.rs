@@ -302,12 +302,14 @@ impl Reader {
 }
 
 /// When an open was asked of the host: whether its reply said a policy
-/// judges every call, and how many `watch` pushes had come before it, so
-/// one that came meanwhile marks the open watched too.
+/// judges every call, how many `watch` pushes had come before it, so one
+/// that came meanwhile marks the open watched too, and the epoch then, so a
+/// change that came before it was registered keeps it apart.
 #[derive(Clone, Copy)]
 struct Asked {
     watched: bool,
     watches: u64,
+    epoch: u64,
 }
 
 /// Whose readers a read through open `fh` takes its bytes from: None for
@@ -333,12 +335,13 @@ fn reads_for(reader: &Reader, owner: Option<u64>, path: &str) -> bool {
     }
 }
 
-/// An open asked when `watches` pushes had come, whose reply said no
-/// policy judges every call.
-fn unwatched(watches: u64) -> Asked {
+/// An open asked when `watches` pushes had come, at `epoch`, whose reply
+/// said no policy judges every call.
+fn unwatched(watches: u64, epoch: u64) -> Asked {
     Asked {
         watched: false,
         watches,
+        epoch,
     }
 }
 
@@ -1098,6 +1101,16 @@ impl MirageFs {
         st.read_room.unwrap_or(self.served.total)
     }
 
+    /// The room a reader on a kept mount, or not, may fill: a kept one's
+    /// stretches never come too late, so it keeps the whole total.
+    fn room_for(&self, st: &State, kept: bool) -> usize {
+        if kept {
+            self.served.total
+        } else {
+            self.room(st)
+        }
+    }
+
     /// Halve what reads may hold, at most once per SHORT, after a stretch
     /// came too late to use: more was asked for than the link moves in
     /// SHORT. Never below one request, and never unless reads adapt.
@@ -1105,7 +1118,7 @@ impl MirageFs {
         if !self.served.adapts || st.room_cut.is_some_and(|at| at.elapsed() < SHORT) {
             return;
         }
-        let floor = self.served.window().max(1) as usize;
+        let floor = (self.served.window().max(1) as usize).min(self.served.total);
         st.read_room = Some((self.room(st) / 2).max(floor));
         st.room_cut = Some(Instant::now());
     }
@@ -1163,6 +1176,7 @@ impl MirageFs {
         st.next_fh += 1;
         let (data, attrs) = data.unzip();
         let crossed = st.watches != asked.watches;
+        let apart = st.epoch != asked.epoch;
         st.opens.insert(
             fh,
             Open {
@@ -1172,7 +1186,7 @@ impl MirageFs {
                 attrs,
                 writes,
                 detached: false,
-                apart: false,
+                apart,
                 cached,
                 revoked: cached && crossed,
                 watched: asked.watched || crossed,
@@ -1259,7 +1273,7 @@ impl MirageFs {
         else {
             return;
         };
-        if st.read_drops != drops || st.read_bytes + data.len() > self.room(&st) {
+        if st.read_drops != drops || st.read_bytes + data.len() > self.room_for(&st, kept) {
             return;
         }
         if owner.is_none() && st.reader_at(fh, 0).is_some() {
@@ -1444,7 +1458,10 @@ impl MirageFs {
         let wanted = {
             let mut guard = self.st();
             let st = &mut *guard;
-            let room = self.room(st);
+            let Some(kept) = st.reads.get(&id).map(|r| r.kept) else {
+                return;
+            };
+            let room = self.room_for(st, kept);
             let Some(reader) = st.reads.get_mut(&id) else {
                 return;
             };
@@ -1963,7 +1980,10 @@ impl Filesystem for MirageFs {
             return reply.error(Errno::ENOENT);
         };
         let writes = flags.0 & libc::O_ACCMODE != libc::O_RDONLY || flags.0 & libc::O_TRUNC != 0;
-        let watches = self.st().watches;
+        let (watches, epoch) = {
+            let st = self.st();
+            (st.watches, st.epoch)
+        };
         if !writes
             && let Ok(attrs) = self.stat(&path)
             && self.whole_first(&attrs)
@@ -1975,7 +1995,7 @@ impl Filesystem for MirageFs {
                     Some((data, attrs)),
                     false,
                     true,
-                    unwatched(watches),
+                    unwatched(watches, epoch),
                 );
                 return reply.opened(FileHandle(fh), FopenFlags::FOPEN_KEEP_CACHE);
             }
@@ -1986,7 +2006,14 @@ impl Filesystem for MirageFs {
                 Err(err) => return reply.error(err),
             };
             if let Some(held) = held {
-                let fh = self.opened(&path, None, Some(held), false, true, unwatched(watches));
+                let fh = self.opened(
+                    &path,
+                    None,
+                    Some(held),
+                    false,
+                    true,
+                    unwatched(watches, epoch),
+                );
                 return reply.opened(FileHandle(fh), FopenFlags::empty());
             }
         }
@@ -2017,7 +2044,11 @@ impl Filesystem for MirageFs {
                     None,
                     writes,
                     kept && !writes,
-                    Asked { watched, watches },
+                    Asked {
+                        watched,
+                        watches,
+                        epoch,
+                    },
                 );
                 if frame.head.get("first").and_then(Value::as_bool) == Some(true) {
                     self.first_read(fh, drops, frame.body);
@@ -2364,7 +2395,10 @@ impl Filesystem for MirageFs {
         };
         let path = child(&dir, name);
         self.changed(&path);
-        let watches = self.st().watches;
+        let (watches, epoch) = {
+            let st = self.st();
+            (st.watches, st.epoch)
+        };
         let args = json!({
             "path": path,
             "mode": mode & !umask & 0o7777,
@@ -2385,6 +2419,7 @@ impl Filesystem for MirageFs {
                     Asked {
                         watched: attrs.watched,
                         watches,
+                        epoch,
                     },
                 );
                 reply.created(
@@ -2497,7 +2532,7 @@ mod tests {
     #[test]
     fn a_write_goes_ahead_of_its_answer_and_the_close_waits_for_it() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0, 0));
         assert_eq!(fs.write_at(fh, 0, b"hi"), Ok(()));
         let sent = host.next();
         assert_eq!(
@@ -2516,7 +2551,7 @@ mod tests {
     #[test]
     fn a_write_while_a_policy_judges_every_call_waits_for_its_answer() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0, 0));
         fs.shared.push(Frame::new(json!({"push": "watch"}), vec![]));
         let writing = {
             let fs = fs.clone();
@@ -2561,7 +2596,7 @@ mod tests {
     #[test]
     fn a_file_read_in_order_asks_for_what_follows_before_it_is_read() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
         assert_eq!(asked(&sent), (Some("read"), 0, 4));
@@ -2585,7 +2620,7 @@ mod tests {
     #[test]
     fn reads_the_kernel_sends_together_share_what_was_asked_for() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
         answer_read(&mut host, &sent, CONTENT);
@@ -2607,7 +2642,7 @@ mod tests {
     #[test]
     fn a_change_to_the_file_drops_what_its_reads_asked_for_ahead() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
         answer_read(&mut host, &sent, CONTENT);
@@ -2630,7 +2665,7 @@ mod tests {
     #[test]
     fn a_reply_that_comes_short_ends_the_file_until_the_kernel_would_ask_again() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let short = b"abcdefghij";
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
@@ -2654,7 +2689,7 @@ mod tests {
     #[test]
     fn a_read_while_a_policy_judges_every_call_asks_for_nothing_ahead() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         fs.shared.push(Frame::new(json!({"push": "watch"}), vec![]));
         for offset in [0, 4] {
             let read = reading(&fs, fh, offset, 4);
@@ -2669,7 +2704,7 @@ mod tests {
     #[test]
     fn a_refused_request_ahead_reads_as_asked_and_hands_over_that_answer() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
         answer_read(&mut host, &sent, CONTENT);
@@ -2687,7 +2722,7 @@ mod tests {
     #[test]
     fn the_first_bytes_an_open_read_serve_its_reads_and_the_end_of_the_file() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let drops = locked(&fs.shared.state).read_drops;
         fs.first_read(fh, drops, b"abcdefghij".to_vec());
         assert_eq!(reading(&fs, fh, 0, 4).join().unwrap().unwrap(), b"abcd");
@@ -2704,7 +2739,7 @@ mod tests {
     #[test]
     fn the_first_bytes_an_open_read_before_a_change_are_not_kept() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let drops = locked(&fs.shared.state).read_drops;
         fs.changed("/w/b");
         fs.first_read(fh, drops, b"abcdefghij".to_vec());
@@ -2733,7 +2768,7 @@ mod tests {
     #[test]
     fn what_a_reader_asked_for_while_a_write_was_on_its_way_goes_once_it_is_sent() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         fs.changed("/w/a");
         read_ahead_of(&fs, &mut host, fh, CONTENT);
         fs.rewritten("/w/a", |_| None);
@@ -2750,10 +2785,11 @@ mod tests {
     #[test]
     fn a_reader_a_rename_moved_while_a_write_was_on_its_way_goes_once_it_is_sent() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/d/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/d/a", Some(7), None, false, false, unwatched(0, 0));
         let watched = Asked {
             watched: true,
             watches: 0,
+            epoch: 0,
         };
         let writer = fs.opened("/w/d/a", Some(8), None, true, false, watched);
         let writing = {
@@ -2774,7 +2810,7 @@ mod tests {
     #[test]
     fn a_read_with_no_room_left_for_its_bytes_reads_as_asked_and_holds_nothing() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let first = reading(&fs, fh, 0, 4);
         let sent = host.next();
         answer_read(&mut host, &sent, CONTENT);
@@ -2816,7 +2852,7 @@ mod tests {
     #[test]
     fn a_reply_ahead_left_unread_past_a_second_is_asked_again_on_a_mount_that_is_not_kept() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, fh, CONTENT);
         age(&fs, fh);
         let read = reading(&fs, fh, 12, 4);
@@ -2829,7 +2865,7 @@ mod tests {
     #[test]
     fn a_stretch_held_past_a_second_is_asked_again_on_a_mount_that_is_not_kept() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, fh, CONTENT);
         age(&fs, fh);
         let read = reading(&fs, fh, 8, 4);
@@ -2860,6 +2896,7 @@ mod tests {
             fs.cut_room(&mut st);
         }
         assert_eq!(fs.room(&st), fs.served.window() as usize);
+        assert_eq!(fs.room_for(&st, true), READ_AHEAD_TOTAL);
         drop(st);
         let (fixed, _host) = hosted_as(Served {
             adapts: false,
@@ -2868,13 +2905,21 @@ mod tests {
         let mut st = locked(&fixed.shared.state);
         fixed.cut_room(&mut st);
         assert_eq!(fixed.room(&st), READ_AHEAD_TOTAL);
+        drop(st);
+        let (small, _host) = hosted_as(Served {
+            total: 128 << 10,
+            ..Served::default()
+        });
+        let mut st = locked(&small.shared.state);
+        small.cut_room(&mut st);
+        assert_eq!(small.room(&st), 128 << 10);
     }
 
     #[test]
     fn opens_of_one_file_on_a_kept_mount_share_what_was_asked_for() {
         let (fs, mut host) = hosted();
-        let first = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
-        let second = fs.opened("/w/a", Some(8), None, false, true, unwatched(0));
+        let first = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
+        let second = fs.opened("/w/a", Some(8), None, false, true, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, first, CONTENT);
         let read = reading(&fs, second, 8, 4);
         assert_eq!(asked(&host.next()), (Some("read"), 20, 16));
@@ -2884,8 +2929,8 @@ mod tests {
     #[test]
     fn opens_of_one_file_on_a_mount_that_is_not_kept_read_ahead_apart() {
         let (fs, mut host) = hosted();
-        let first = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
-        let second = fs.opened("/w/a", Some(8), None, false, false, unwatched(0));
+        let first = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
+        let second = fs.opened("/w/a", Some(8), None, false, false, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, first, CONTENT);
         let read = reading(&fs, second, 8, 4);
         let sent = host.next();
@@ -2897,8 +2942,8 @@ mod tests {
     #[test]
     fn a_kept_file_read_in_two_places_keeps_a_reader_for_each() {
         let (fs, mut host) = hosted();
-        let first = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
-        let second = fs.opened("/w/a", Some(8), None, false, true, unwatched(0));
+        let first = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
+        let second = fs.opened("/w/a", Some(8), None, false, true, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, first, CONTENT);
         let far = reading(&fs, second, 30, 4);
         let sent = host.next();
@@ -2913,11 +2958,11 @@ mod tests {
     #[test]
     fn opens_of_a_file_its_name_no_longer_names_share_nothing_with_the_next() {
         let (fs, mut host) = hosted();
-        let old = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
+        let old = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, old, CONTENT);
         MirageFs::detach(&mut fs.st(), "/w/a");
         assert!(locked(&fs.shared.state).reads.is_empty());
-        let new = fs.opened("/w/a", Some(8), None, false, true, unwatched(0));
+        let new = fs.opened("/w/a", Some(8), None, false, true, unwatched(0, 0));
         let read = reading(&fs, new, 8, 4);
         let sent = host.next();
         assert_eq!(asked(&sent), (Some("read"), 8, 4));
@@ -2931,10 +2976,11 @@ mod tests {
     #[test]
     fn an_open_a_pushed_change_named_reads_apart_from_the_opens_after_it() {
         let (fs, mut host) = hosted();
-        let old = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
+        let old = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
         fs.shared.forget("/w/a");
         read_ahead_of(&fs, &mut host, old, CONTENT);
-        let new = fs.opened("/w/a", Some(8), None, false, true, unwatched(0));
+        let epoch = locked(&fs.shared.state).epoch;
+        let new = fs.opened("/w/a", Some(8), None, false, true, unwatched(0, epoch));
         let read = reading(&fs, new, 8, 4);
         let sent = host.next();
         assert_eq!(asked(&sent), (Some("read"), 8, 4));
@@ -2943,6 +2989,19 @@ mod tests {
         let mut st = locked(&fs.shared.state);
         assert_eq!(reader_of(&mut st, new).owner, None);
         assert!(owner_of(old, &st.opens[&old]).is_some());
+    }
+
+    #[test]
+    fn an_open_a_change_crossed_before_it_was_kept_reads_apart() {
+        let (fs, _host) = hosted();
+        let asked = unwatched(0, locked(&fs.shared.state).epoch);
+        fs.shared.forget("/w/a");
+        let crossed = fs.opened("/w/a", Some(7), None, false, true, asked);
+        let after = unwatched(0, locked(&fs.shared.state).epoch);
+        let clean = fs.opened("/w/a", Some(8), None, false, true, after);
+        let st = locked(&fs.shared.state);
+        assert!(owner_of(crossed, &st.opens[&crossed]).is_some());
+        assert!(owner_of(clean, &st.opens[&clean]).is_none());
     }
 
     #[test]
@@ -2967,7 +3026,7 @@ mod tests {
             ahead: 0,
             ..Served::default()
         });
-        let fh = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
         for at in [0, 4] {
             let read = reading(&fs, fh, at, 4);
             let sent = host.next();
@@ -3063,7 +3122,7 @@ mod tests {
     #[test]
     fn a_stretch_held_past_a_second_still_serves_on_a_kept_mount() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, true, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, true, unwatched(0, 0));
         read_ahead_of(&fs, &mut host, fh, CONTENT);
         age(&fs, fh);
         let read = reading(&fs, fh, 8, 4);
@@ -3074,7 +3133,7 @@ mod tests {
     #[test]
     fn the_first_bytes_of_an_open_past_what_reads_may_hold_are_not_kept() {
         let (fs, _host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let drops = {
             let mut st = locked(&fs.shared.state);
             st.read_bytes = READ_AHEAD_TOTAL - 4;
@@ -3089,7 +3148,7 @@ mod tests {
     #[test]
     fn a_short_reply_a_change_raced_starts_no_reader() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
         let read = reading(&fs, fh, 0, 4);
         let sent = host.next();
         fs.changed("/w/b");
@@ -3106,7 +3165,7 @@ mod tests {
     #[test]
     fn a_write_open_reads_as_asked() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0, 0));
         for offset in [0, 4] {
             let read = reading(&fs, fh, offset, 4);
             let sent = host.next();
@@ -3119,7 +3178,7 @@ mod tests {
     #[test]
     fn a_watched_write_after_a_refused_one_fails_unsent_and_the_close_still_hears_it() {
         let (fs, mut host) = hosted();
-        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0));
+        let fh = fs.opened("/w/a", Some(7), None, true, false, unwatched(0, 0));
         fs.write_at(fh, 0, b"a").unwrap();
         let sent = host.next();
         host.send(json!({"id": sent.u64("id"), "errno": "EACCES"}), b"");
@@ -3137,10 +3196,10 @@ mod tests {
         let asked = fs.st().watches;
         fs.shared.push(Frame::new(json!({"push": "watch"}), vec![]));
         let held = Some((Arc::new(b"old".to_vec()), attrs(true)));
-        let cached = fs.opened("/w/a", None, held, false, true, unwatched(asked));
-        let direct = fs.opened("/w/b", Some(7), None, true, false, unwatched(asked));
+        let cached = fs.opened("/w/a", None, held, false, true, unwatched(asked, 0));
+        let direct = fs.opened("/w/b", Some(7), None, true, false, unwatched(asked, 0));
         let now = fs.st().watches;
-        let after = fs.opened("/w/c", Some(8), None, true, false, unwatched(now));
+        let after = fs.opened("/w/c", Some(8), None, true, false, unwatched(now, 0));
         let st = fs.st();
         assert!(st.opens[&cached].revoked && st.opens[&cached].watched);
         assert!(st.opens[&direct].watched && !st.opens[&direct].revoked);
@@ -3151,9 +3210,9 @@ mod tests {
     fn a_reader_of_a_removed_name_keeps_its_bytes_when_the_name_is_rewritten() {
         let (fs, _host) = hosted();
         let held = |bytes: &[u8]| Some((Arc::new(bytes.to_vec()), attrs(true)));
-        let old = fs.opened("/w/a", None, held(b"old"), false, true, unwatched(0));
+        let old = fs.opened("/w/a", None, held(b"old"), false, true, unwatched(0, 0));
         MirageFs::detach(&mut fs.st(), "/w/a");
-        let new = fs.opened("/w/a", None, held(b"new"), false, true, unwatched(0));
+        let new = fs.opened("/w/a", None, held(b"new"), false, true, unwatched(0, 0));
         fs.rewritten("/w/a", |_| None);
         let st = fs.st();
         assert_eq!(
@@ -3384,8 +3443,8 @@ mod tests {
     fn a_policy_that_comes_refuses_reads_the_kernel_may_cache_and_old_streams() {
         let (fs, _host) = hosted();
         let held = Some((Arc::new(b"plan".to_vec()), attrs(true)));
-        let cached = fs.opened("/w/a", None, held, false, true, unwatched(0));
-        let direct = fs.opened("/w/b", Some(7), None, false, false, unwatched(0));
+        let cached = fs.opened("/w/a", None, held, false, true, unwatched(0, 0));
+        let direct = fs.opened("/w/b", Some(7), None, false, false, unwatched(0, 0));
         fs.st().dirs.insert(9, ("/w".into(), 0, vec![]));
         fs.shared.push(Frame::new(json!({"push": "watch"}), vec![]));
         let st = fs.st();
