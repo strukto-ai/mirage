@@ -1,6 +1,6 @@
 import json
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 from pydantic import TypeAdapter
@@ -36,6 +36,7 @@ class Compiled:
 COMPILED = TypeAdapter(Compiled)
 TALLY = TypeAdapter(Tally)
 BLOCK_BYTES = 64 * 1024
+OUTPUT_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,12 +151,51 @@ def settle(stream: OpenStream, tally: Tally) -> None:
     tally.error = progress.error
 
 
+@dataclass(slots=True)
+class HeldOutput:
+    """A search's output, held until ``OUTPUT_BYTES`` of it gather or the
+    chunk it came from is searched, so the pipe takes it in a few writes
+    rather than one a feed or drain. Each piece handed on settles the
+    tally first, which a reader of the piece may look at.
+
+    Args:
+        stream (OpenStream): the search.
+        tally (Tally): what it selected so far.
+    """
+
+    stream: OpenStream
+    tally: Tally
+    parts: list[bytes] = field(default_factory=list)
+    size: int = 0
+
+    def add(self, output: bytes) -> bytes | None:
+        """Hold ``output``, and hand on what is held once it reaches
+        ``OUTPUT_BYTES``.
+
+        Args:
+            output (bytes): what a feed or drain gave back.
+        """
+        if output:
+            self.parts.append(output)
+            self.size += len(output)
+        return self.take() if self.size >= OUTPUT_BYTES else None
+
+    def take(self) -> bytes | None:
+        """What is held, in one piece, or None when nothing is."""
+        if not self.parts:
+            return None
+        settle(self.stream, self.tally)
+        piece = self.parts[0] if len(self.parts) == 1 else b"".join(self.parts)
+        self.parts.clear()
+        self.size = 0
+        return piece
+
+
 async def drained(
-    stream: OpenStream, output: bytes, tally: Tally, budget: YieldBudget
+    stream: OpenStream, output: bytes, budget: YieldBudget
 ) -> AsyncIterator[bytes]:
     while True:
         if output:
-            settle(stream, tally)
             yield output
         if not stream.busy():
             return
@@ -197,6 +237,7 @@ async def stream_haystack(
         }
     )
     budget = YieldBudget()
+    held = HeldOutput(stream, tally)
     try:
         if not stream.done():
             async for chunk in source:
@@ -207,14 +248,19 @@ async def stream_haystack(
                     async for output in drained(
                         stream,
                         stream.feed(chunk[offset : offset + BLOCK_BYTES]),
-                        tally,
                         budget,
                     ):
-                        yield output
+                        if (piece := held.add(output)) is not None:
+                            yield piece
+                if (piece := held.take()) is not None:
+                    yield piece
                 if stream.done():
                     break
-        async for output in drained(stream, stream.finish(), tally, budget):
-            yield output
+        async for output in drained(stream, stream.finish(), budget):
+            if (piece := held.add(output)) is not None:
+                yield piece
+        if (piece := held.take()) is not None:
+            yield piece
     except BaseException as exc:
         if not isinstance(exc, GeneratorExit):
             await discard_streams(source)

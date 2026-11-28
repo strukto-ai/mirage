@@ -54,4 +54,4 @@ async def rg(
     )
 
 
-BUILDER = GenericCommand("rg", rg, read=True, facts=facts)
+BUILDER = GenericCommand("rg", rg, read=True, cuts_input=True, facts=facts)

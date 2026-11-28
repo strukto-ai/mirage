@@ -44,6 +44,9 @@ class GenericCommand:
         read (bool): whether it reads its operands' content.
         pass_through (bool): it hands on what it reads (cat, head), so
             its input is not split.
+        cuts_input (bool): it cuts what it reads into pieces itself, with
+            a yield between them (rg feeds its stream 64 KiB at a time),
+            so its input keeps the producer's chunks.
         streams (bool): it only reads its operands while its output
             drains (comm, fold), so a cross-mount run hands that output
             on live.
@@ -61,6 +64,7 @@ class GenericCommand:
     aggregate: AggregateFn | None = None
     read: bool = False
     pass_through: bool = False
+    cuts_input: bool = False
     streams: bool = False
     gives_back: bool = False
     facts: LineFacts | FactsFn = LineFacts()

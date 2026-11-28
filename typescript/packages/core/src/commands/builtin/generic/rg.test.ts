@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { materialize, type ByteSource, type IOResult } from '../../../io/types.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { eacces, enoent } from '../../../errors/fs.ts'
+import { OpenStream } from '../../../rs/stream.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { rgGeneric } from './rg.ts'
@@ -533,4 +534,40 @@ describe('rg on a closed pipe', () => {
       ['1\n1\n', '', 0],
     ])
   })
+})
+
+describe('rg feeds its stream', () => {
+  it.each(['rg needle /data/f', 'cat /data/f | rg needle'])(
+    'in its own blocks: %s',
+    async (line) => {
+      // rg cuts what it reads into its stream's 64 KiB blocks itself, a
+      // yield between them, so a RAM file or a pipe reaches it in the
+      // producer's chunks rather than the 16 KiB pieces a scan reads.
+      // Mirrors test_rg.py.
+      const fed: number[] = []
+      // eslint-disable-next-line @typescript-eslint/unbound-method -- called with the tested stream
+      const feed = OpenStream.prototype.feed
+      const spy = vi.spyOn(OpenStream.prototype, 'feed').mockImplementation(function (
+        this: OpenStream,
+        chunk: Uint8Array,
+      ) {
+        fed.push(chunk.byteLength)
+        return feed.call(this, chunk)
+      })
+      const ram = new RAMVFS()
+      ram.store.files.set(
+        '/f',
+        new TextEncoder().encode(('x'.repeat(99) + '\n').repeat(3000) + 'needle\n'),
+      )
+      const ws = new Workspace({ '/data/': ram }, { mode: MountMode.WRITE })
+      try {
+        const result = await ws.shell(line)
+        expect(new TextDecoder().decode(result.stdout)).toBe('needle\n')
+        expect(Math.max(...fed)).toBe(64 * 1024)
+      } finally {
+        spy.mockRestore()
+        await ws.close()
+      }
+    },
+  )
 })

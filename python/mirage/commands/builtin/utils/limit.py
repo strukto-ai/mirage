@@ -110,15 +110,11 @@ async def _bounded_stream(
                 remaining = limit.max_lines - lines
                 if remaining <= 0:
                     end = 0
-                else:
+                elif chunk.count(b"\n", 0, end) >= remaining:
                     at = 0
                     for _ in range(remaining):
-                        newline = chunk.find(b"\n", at, end)
-                        if newline < 0:
-                            break
-                        at = newline + 1
-                    else:
-                        end = at
+                        at = chunk.find(b"\n", at, end) + 1
+                    end = at
             kept = chunk[:end]
             total += end
             lines += kept.count(b"\n")

@@ -102,6 +102,8 @@ async def test_run_with_timeout_no_timeout_when_seconds_falsy():
         (b"abc", Limit(max_bytes=0), b"", True),
         (b"abc", Limit(max_bytes=3), b"abc", False),
         (b"a\nb", Limit(max_lines=1), b"a\n", True),
+        (b"a\nb\nc\nd\n", Limit(max_lines=3, max_bytes=5), b"a\nb\nc", True),
+        (b"x\n" * 1000, Limit(max_lines=999), b"x\n" * 999, True),
     ],
 )
 async def test_bounds_are_independent_of_chunks(

@@ -54,5 +54,6 @@ export const BUILDER: GenericCommand = {
   name: 'rg',
   facts: facts,
   read: true,
+  cutsInput: true,
   fn: rg,
 }

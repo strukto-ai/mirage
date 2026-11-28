@@ -29,6 +29,7 @@ const TALLY = z.object({
   error: z.string().nullable(),
 })
 const BLOCK_BYTES = 64 * 1024
+const OUTPUT_BYTES = 64 * 1024
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
 
@@ -137,17 +138,50 @@ export function settle(stream: OpenStream, tally: Tally): void {
   if (progress.error !== null) tally.error = progress.error
 }
 
+/**
+ * A search's output, held until `OUTPUT_BYTES` of it gather or the chunk it
+ * came from is searched, and handed on as the feeds and drains gave it back,
+ * the tally settled once for what is handed on together, which a reader of a
+ * piece may look at. Python joins what is held into one write, as each write
+ * there costs a turn of several generators; here a write is cheap, and a
+ * joined copy leaves the output twice over for the collector.
+ */
+export class HeldOutput {
+  private parts: Uint8Array[] = []
+  private size = 0
+
+  constructor(
+    private readonly stream: OpenStream,
+    private readonly tally: Tally,
+  ) {}
+
+  /** Hold `output`, and hand on what is held once it reaches `OUTPUT_BYTES`. */
+  add(output: Uint8Array): readonly Uint8Array[] {
+    if (output.byteLength > 0) {
+      this.parts.push(output)
+      this.size += output.byteLength
+    }
+    return this.size >= OUTPUT_BYTES ? this.take() : []
+  }
+
+  /** What is held, none when nothing is. */
+  take(): readonly Uint8Array[] {
+    if (this.parts.length === 0) return []
+    settle(this.stream, this.tally)
+    const parts = this.parts
+    this.parts = []
+    this.size = 0
+    return parts
+  }
+}
+
 async function* drained(
   stream: OpenStream,
   output: Uint8Array,
-  tally: Tally,
   budget: YieldBudget,
 ): AsyncGenerator<Uint8Array> {
   for (;;) {
-    if (output.byteLength > 0) {
-      settle(stream, tally)
-      yield output
-    }
+    if (output.byteLength > 0) yield output
     if (!stream.busy()) return
     await budget.run()
     output = stream.drain()
@@ -191,23 +225,22 @@ export async function* streamHaystack(
     pipe,
   })
   const budget = new YieldBudget(signal)
+  const held = new HeldOutput(stream, tally)
   try {
     if (!stream.done()) {
       for await (const chunk of source) {
         for (let offset = 0; offset < chunk.byteLength; offset += BLOCK_BYTES) {
           if (stream.done()) break
           await budget.run()
-          yield* drained(
-            stream,
-            stream.feed(chunk.subarray(offset, offset + BLOCK_BYTES)),
-            tally,
-            budget,
-          )
+          const fed = stream.feed(chunk.subarray(offset, offset + BLOCK_BYTES))
+          for await (const output of drained(stream, fed, budget)) yield* held.add(output)
         }
+        yield* held.take()
         if (stream.done()) break
       }
     }
-    yield* drained(stream, stream.finish(), tally, budget)
+    for await (const output of drained(stream, stream.finish(), budget)) yield* held.add(output)
+    yield* held.take()
   } catch (error) {
     await discardStreams(source)
     throw error

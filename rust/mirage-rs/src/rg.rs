@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::rg_matcher::{CaptureRequirement, Matches, Options, Program, Search};
+use crate::rg_matcher::{
+    CaptureRequirement, LineFinder, Matches, NextLine, Options, Program, Search, line_start,
+};
 use crate::utf8::Validator as Utf8;
 use crate::{Stream, StreamError, constants::WORK, parse_config};
 
@@ -84,6 +86,9 @@ struct Config {
     dfa_size_limit: Option<usize>,
     #[serde(skip)]
     max_capture_name: usize,
+    /// `replace` read once, for a replaced line written whole.
+    #[serde(skip)]
+    template: Option<Template>,
     #[serde(skip)]
     record_context: bool,
     /// PCRE2 searches: -P, or --engine auto past a refusal.
@@ -139,6 +144,7 @@ impl Default for Config {
             regex_size_limit: None,
             dfa_size_limit: None,
             max_capture_name: 0,
+            template: None,
             record_context: false,
             pcre: false,
         }
@@ -651,6 +657,110 @@ impl Replacement {
             *budget -= 1;
         }
         false
+    }
+}
+
+/// A replacement template read once, as `Replacement` reads it a match at
+/// a time: the bytes it copies and the groups it names, each name taken to
+/// its group's number, so a replaced line that fits a step is written whole.
+struct Template {
+    bytes: Arc<Vec<u8>>,
+    parts: Vec<TemplatePart>,
+}
+
+#[derive(Clone, Copy)]
+enum TemplatePart {
+    /// The template's own bytes, `start..end`.
+    Bytes(usize, usize),
+    /// What the group matched, or nothing for a group the pattern lacks or
+    /// the match leaves unset.
+    Group(Option<usize>),
+}
+
+impl Template {
+    fn new(bytes: Arc<Vec<u8>>, program: &Program, max_capture_name: usize) -> Self {
+        let template = bytes.as_slice();
+        let mut parts = Vec::new();
+        let (mut at, mut from) = (0, 0);
+        while at < template.len() {
+            if template[at] != b'$' {
+                at += 1;
+                continue;
+            }
+            if template.get(at + 1) == Some(&b'$') {
+                parts.push(TemplatePart::Bytes(from, at + 1));
+                at += 2;
+                from = at;
+                continue;
+            }
+            let brace = template.get(at + 1) == Some(&b'{');
+            let start = at + if brace { 2 } else { 1 };
+            let mut end = start;
+            let mut number = Some(0u32);
+            while end < template.len()
+                && (template[end].is_ascii_alphanumeric() || template[end] == b'_')
+            {
+                let byte = template[end];
+                number = number.and_then(|n| {
+                    if !byte.is_ascii_digit() {
+                        return None;
+                    }
+                    n.checked_mul(10)?.checked_add(u32::from(byte - b'0'))
+                });
+                end += 1;
+            }
+            if end == start || brace && template.get(end) != Some(&b'}') {
+                at += 1;
+                continue;
+            }
+            if at > from {
+                parts.push(TemplatePart::Bytes(from, at));
+            }
+            let group = number.map(|n| n as usize).or_else(|| {
+                if end - start > max_capture_name {
+                    return None;
+                }
+                std::str::from_utf8(&template[start..end])
+                    .ok()
+                    .and_then(|name| program.capture_index(name))
+            });
+            parts.push(TemplatePart::Group(group));
+            at = end + usize::from(brace);
+            from = at;
+        }
+        if template.len() > from {
+            parts.push(TemplatePart::Bytes(from, template.len()));
+        }
+        Self { bytes, parts }
+    }
+
+    /// The bytes the match at `index` is replaced with.
+    fn len(&self, matches: &Matches, index: usize) -> usize {
+        self.parts
+            .iter()
+            .map(|part| match *part {
+                TemplatePart::Bytes(start, end) => end - start,
+                TemplatePart::Group(group) => group
+                    .and_then(|group| matches.capture(index, group))
+                    .map_or(0, |(start, end)| end - start),
+            })
+            .sum()
+    }
+
+    /// Write what the match at `index` of `data` is replaced with.
+    fn write(&self, data: &[u8], matches: &Matches, index: usize, out: &mut Vec<u8>) {
+        for part in &self.parts {
+            match *part {
+                TemplatePart::Bytes(start, end) => out.extend_from_slice(&self.bytes[start..end]),
+                TemplatePart::Group(group) => {
+                    if let Some((start, end)) =
+                        group.and_then(|group| matches.capture(index, group))
+                    {
+                        out.extend_from_slice(&data[start..end]);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1917,6 +2027,32 @@ struct Input {
     finalized: bool,
     done: bool,
     multi: Option<Multi>,
+    /// The bytes at the front of `pending` whose lines are searched one by
+    /// one before the next search of many lines: the one `next_line`
+    /// stopped on, and those kept for before-context.
+    line_by_line: usize,
+    /// The last line of `line_by_line` holds a match `next_line` found,
+    /// and the output needs no more than that it does, so the line is
+    /// taken as selected with no search of its own.
+    known_match: bool,
+    /// A multiline search's reads, kept as they came until the input ends
+    /// and `gather` makes one haystack of them, so the input is never held
+    /// in a buffer that grows by copying itself.
+    reads: VecDeque<Vec<u8>>,
+    /// The haystack `gather` is making, and how far into the first read it
+    /// has copied.
+    gathered: Vec<u8>,
+    gathered_at: usize,
+}
+
+/// What a pass over the lines ahead did.
+enum Passed {
+    /// It passed lines that hold no match, or found the next that may.
+    Lines,
+    /// The budget ran out before it could tell.
+    Paused,
+    /// No whole line is in reach; the next line is searched alone.
+    Short,
 }
 
 impl Input {
@@ -1961,7 +2097,167 @@ impl Input {
             finalized: false,
             done: config.max_count == Some(0),
             multi: None,
+            line_by_line: 0,
+            known_match: false,
+            reads: VecDeque::new(),
+            gathered: Vec::new(),
+            gathered_at: 0,
         }
+    }
+
+    /// Make one haystack of a multiline search's reads, a budget's worth a
+    /// call, each read freed once it is copied; a lone read is the haystack
+    /// as it stands. True once the haystack holds them all.
+    fn gather(&mut self, budget: &mut usize) -> bool {
+        if self.gathered.capacity() == 0 && self.reads.len() == 1 {
+            self.gathered = self.reads.pop_front().expect("one read is held");
+            return true;
+        }
+        if self.gathered.capacity() == 0 {
+            let total = self.reads.iter().map(Vec::len).sum::<usize>() - self.gathered_at;
+            self.gathered = Vec::with_capacity(total);
+        }
+        while let Some(read) = self.reads.front() {
+            if *budget == 0 {
+                return false;
+            }
+            let end = read.len().min(self.gathered_at.saturating_add(*budget));
+            self.gathered
+                .extend_from_slice(&read[self.gathered_at..end]);
+            *budget -= end - self.gathered_at;
+            self.gathered_at = end;
+            if end == read.len() {
+                self.reads.pop_front();
+                self.gathered_at = 0;
+            }
+        }
+        true
+    }
+
+    /// Pass the lines ahead that hold no match, as grep-searcher's fast
+    /// line search passes them: `next_line` reads as many whole lines as
+    /// half the budget reaches at once, every line before the one it stops
+    /// on counts as searched and unselected, and that one, with the
+    /// `context_before` lines ahead of it, is left to be searched alone.
+    /// A line it found a match on is taken as it stands when the output
+    /// needs no more than that, as grep-searcher sinks a confirmed line.
+    /// Where it stops on the first line it reached and that line needs a
+    /// search of its own, every whole line held is searched alone, as each
+    /// line was before, so lines that match one after another are not each
+    /// read twice.
+    #[inline(never)]
+    fn pass_lines(
+        &mut self,
+        config: &Config,
+        program: &Program,
+        finder: &mut LineFinder,
+        budget: &mut usize,
+    ) -> Passed {
+        let terminator = config.terminator();
+        let pending: &[u8] = &self.pending;
+        let reach = pending.len().min(*budget / 2);
+        let window = if self.finishing && reach == pending.len() {
+            reach
+        } else {
+            match memchr::memrchr(terminator, &pending[..reach]) {
+                Some(at) => at + 1,
+                None => return Passed::Short,
+            }
+        };
+        if window == 0 {
+            return Passed::Short;
+        }
+        let found = program.next_line(finder, &pending[..window], terminator, budget);
+        let (clear, alone, known) = match found {
+            NextLine::Paused => return Passed::Paused,
+            NextLine::None => (window, window, false),
+            NextLine::Match(at) | NextLine::Candidate(at) => {
+                let start = line_start(pending, at, terminator);
+                let end = memchr::memchr(terminator, &pending[at..])
+                    .map_or(pending.len(), |i| at + i + 1);
+                let known = matches!(found, NextLine::Match(_)) && !config.needs_every_match();
+                if start == 0 && !known {
+                    let held = if self.finishing {
+                        pending.len()
+                    } else {
+                        memchr::memrchr(terminator, pending).map_or(window, |at| at + 1)
+                    };
+                    (0, held.max(end), false)
+                } else {
+                    (start, end, known)
+                }
+            }
+        };
+        let mut skip = clear;
+        if config.context() {
+            for _ in 0..config.context_before {
+                if skip == 0 {
+                    break;
+                }
+                skip = line_start(pending, skip - 1, terminator);
+            }
+        }
+        if skip > 0 {
+            self.number += memchr::memchr_iter(terminator, &pending[..skip]).count() as u64;
+            self.offset += skip as u64;
+            self.tally.searched = self.offset;
+            self.pending.consume(skip);
+        }
+        self.line_by_line = alone - skip;
+        self.known_match = known;
+        Passed::Lines
+    }
+
+    /// Take the line just searched, as `accept` takes it, and keep its
+    /// bytes for the next line. With the matches `accept` leaves unused.
+    #[inline(always)]
+    fn take_line(
+        &mut self,
+        mut data: Vec<u8>,
+        mut matches: Matches,
+        matched: bool,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) -> Option<Matches> {
+        let content = data.len();
+        if self.searching_cr {
+            data.push(b'\r');
+        }
+        if self.searching_terminated {
+            data.push(config.terminator());
+        }
+        if !self.searching_terminated
+            && !self.searching_cr
+            && matches
+                .last()
+                .is_some_and(|m| m.start == content && m.end == content)
+        {
+            matches.pop();
+        }
+        let count = matches.len();
+        let full_end = data.len();
+        let record = OwnedRecord {
+            data,
+            content: 0..content,
+            full_end,
+            number: self.searching_number,
+            offset: self.searching_offset,
+            cr: self.searching_cr,
+            terminated: self.searching_terminated,
+            matches,
+            found: 0..count,
+            matched,
+        };
+        let Record {
+            mut data, matches, ..
+        } = self.accept(record, config, out, budget)?;
+        debug_assert!(self.record.is_empty());
+        data.clear();
+        if data.capacity() <= INPUT_LIMIT && data.capacity() > self.record.capacity() {
+            self.record = data;
+        }
+        Some(matches)
     }
     /// A search of `data` on the last finished search's automata and
     /// tables, when one is held, so a tree of small files builds them once.
@@ -2010,7 +2306,11 @@ impl Input {
             return;
         }
         if self.pending.previous.is_none() && self.queued.is_empty() {
-            let capacity = self.pending.len().saturating_add(INPUT_LIMIT);
+            // A feed can precede drain. The copy below retires the old
+            // allocation at twice what each feed brings, so what arrives
+            // while it runs is under half the bytes held, and the queue
+            // holds it without a per-chunk allocation.
+            let capacity = (self.pending.len() / 2).saturating_add(INPUT_LIMIT);
             if self.queued.capacity() < capacity {
                 self.queued = VecDeque::with_capacity(capacity);
             }
@@ -2018,8 +2318,6 @@ impl Input {
         }
         debug_assert!(self.queued.capacity() - self.queued.len() >= input.len());
         self.queued.extend(input);
-        // A feed can precede drain. This rate retires the old allocation before
-        // incoming bytes fill its replacement, without a per-chunk allocation.
         self.collect(&mut (input.len() * 2 + WORK));
     }
 
@@ -2032,7 +2330,11 @@ impl Input {
             let copied = self.pending.append(bytes, budget);
             self.queued.drain(..copied);
         }
-        self.pending.previous.is_none() && self.queued.is_empty()
+        let collected = self.pending.previous.is_none() && self.queued.is_empty();
+        if collected && self.queued.capacity() > INPUT_LIMIT {
+            self.queued = VecDeque::new();
+        }
+        collected
     }
 
     fn notice(&self) -> Vec<u8> {
@@ -2091,6 +2393,159 @@ impl Input {
             }
         }
     }
+    /// Whether every -o piece of `record`, each with the most its head and
+    /// ending can take, fits in `budget`, so the pieces are written whole.
+    fn pieces_fit(&self, record: &OwnedRecord, config: &Config, budget: usize) -> bool {
+        let head = self
+            .label
+            .as_ref()
+            .map_or(0, Vec::len)
+            .saturating_add(config.field_match_separator.len().saturating_mul(4))
+            .saturating_add(64);
+        record.matches[record.found.clone()]
+            .iter()
+            .try_fold(0usize, |total, mat| {
+                let piece = mat.end.min(record.content.end) - mat.start.min(record.content.end);
+                total
+                    .checked_add(piece)?
+                    .checked_add(head)
+                    .filter(|&total| total <= budget)
+            })
+            .is_some()
+    }
+
+    /// Write each -o piece of `record` with its head and ending, as
+    /// `LineJob` prints them through `Printed`, for pieces `pieces_fit`
+    /// found fit.
+    #[inline(never)]
+    fn write_pieces(
+        &mut self,
+        record: &OwnedRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) {
+        let before = out.len();
+        for mat in &record.matches[record.found.clone()] {
+            let start = mat.start.min(record.content.end);
+            let end = mat.end.min(record.content.end);
+            let relative = (start - record.content.start) as u64;
+            self.head(config, record, Some(relative + 1), relative, out);
+            out.extend_from_slice(&record.data[start..end]);
+            out.extend_from_slice(config.end());
+        }
+        *budget -= out.len() - before;
+        self.last_printed = Some(record.number);
+    }
+
+    /// Write `record` replaced as `template` replaces it, the line or each
+    /// -o piece with its head and ending, as `LineJob` prints them through
+    /// `Replacement` and `Printed`, for a record `replaced_fits` found fit.
+    #[inline(never)]
+    fn write_replaced(
+        &mut self,
+        template: &Template,
+        record: &OwnedRecord,
+        config: &Config,
+        out: &mut Vec<u8>,
+        budget: &mut usize,
+    ) {
+        let before = out.len();
+        let content = record.content.clone();
+        let mut position = content.start;
+        if config.only_matching {
+            let mut replaced = 0;
+            for index in record.found.clone() {
+                let mat = record.matches[index];
+                replaced += mat.start - position;
+                position = mat.end;
+                let relative = replaced as u64;
+                self.head(config, record, Some(relative + 1), relative, out);
+                let start = out.len();
+                template.write(&record.data, &record.matches, index, out);
+                replaced += out.len() - start;
+                out.extend_from_slice(config.end());
+            }
+        } else {
+            let first = record.matches[record.found.start].start - content.start;
+            self.head(config, record, Some(first as u64 + 1), 0, out);
+            for index in record.found.clone() {
+                let mat = record.matches[index];
+                out.extend_from_slice(&record.data[position..mat.start]);
+                template.write(&record.data, &record.matches, index, out);
+                position = mat.end;
+            }
+            out.extend_from_slice(&record.data[position..content.end]);
+            out.extend_from_slice(config.end());
+        }
+        *budget -= out.len() - before;
+        self.last_printed = Some(record.number);
+    }
+
+    /// Whether `record` replaced as `template` replaces it, with the most
+    /// its heads and endings can take, fits in `budget`, so it is written
+    /// whole: the line, or each -o piece.
+    fn replaced_fits(
+        &self,
+        template: &Template,
+        record: &OwnedRecord,
+        config: &Config,
+        budget: usize,
+    ) -> bool {
+        let head = self
+            .label
+            .as_ref()
+            .map_or(0, Vec::len)
+            .saturating_add(config.field_match_separator.len().saturating_mul(4))
+            .saturating_add(64);
+        let heads = if config.only_matching {
+            record.found.len()
+        } else {
+            1
+        };
+        record
+            .found
+            .clone()
+            .try_fold(record.content.len(), |total, index| {
+                let mat = record.matches[index];
+                total
+                    .checked_sub(mat.end - mat.start)?
+                    .checked_add(template.len(&record.matches, index))
+            })
+            .and_then(|total| total.checked_add(heads.checked_mul(head)?))
+            .is_some_and(|total| total <= budget)
+    }
+
+    /// What a printed piece of `record` starts with, as `Printed` writes it
+    /// for a selected one: its label, line number, column and byte offset,
+    /// as the configuration asks, the offset `relative` past the record's.
+    fn head(
+        &self,
+        config: &Config,
+        record: &OwnedRecord,
+        column: Option<u64>,
+        relative: u64,
+        out: &mut Vec<u8>,
+    ) {
+        let sep = &config.field_match_separator;
+        if let Some(label) = &self.label {
+            out.extend_from_slice(label);
+            out.extend_from_slice(if config.null { b"\0" } else { sep });
+        }
+        if config.line_numbers {
+            crate::integer::decimal(record.number, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if let Some(column) = column.filter(|_| config.column) {
+            crate::integer::decimal(column, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+        if config.byte_offsets {
+            crate::integer::decimal(record.offset + relative, false, 0, out);
+            out.extend_from_slice(sep);
+        }
+    }
+
     fn hold(&mut self, record: OwnedRecord, config: &Config) -> Option<OwnedRecord> {
         if config.context() && config.context_before > 0 {
             if self.before.len() == config.context_before {
@@ -2226,6 +2681,33 @@ impl Input {
                 *budget -= out.len() - before;
                 self.last_printed = Some(record.number);
                 Some(record)
+            } else if config.only_matching
+                && !config.context()
+                && !config.json
+                && !config.trim
+                && config.max_columns.is_none()
+                && !config.crlf
+                && !config.vimgrep
+                && !config.invert
+                && config.replace.is_none()
+                && !record.found.is_empty()
+                && self.pieces_fit(&record, config, *budget)
+            {
+                self.write_pieces(&record, config, out, budget);
+                Some(record)
+            } else if let Some(template) = config.template.as_ref().filter(|template| {
+                !config.context()
+                    && !config.json
+                    && !config.trim
+                    && config.max_columns.is_none()
+                    && !config.crlf
+                    && !config.vimgrep
+                    && !config.invert
+                    && !record.found.is_empty()
+                    && self.replaced_fits(template, &record, config, *budget)
+            }) {
+                self.write_replaced(template, &record, config, out, budget);
+                Some(record)
             } else if config.context() {
                 let first = self.before.front().map_or(record.number, |r| r.number);
                 if self.last_printed.is_some_and(|last| first > last + 1) {
@@ -2270,69 +2752,91 @@ struct Rg {
     config: Config,
     program: Program,
     input: Option<Input>,
+    /// What passes the lines that hold no match many at a time, kept from
+    /// one input to the next; None where every line is searched alone, as
+    /// grep-searcher searches them for an inverted, passthru or
+    /// stop-on-nonmatch search, or a pattern that `searches_many_lines`
+    /// does not hold for.
+    finder: Option<LineFinder>,
 }
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
-    let mut config: Config = parse_config(config)?;
-    let patterns = if config.never_match {
-        Vec::new()
-    } else {
-        config.pattern.split('\n').map(str::to_owned).collect()
-    };
-    let options = Options {
-        capture_requirement: if !config.summary()
-            && !config.json
-            && config
-                .replace
-                .as_ref()
-                .is_some_and(|template| template.contains(&b'$'))
-        {
-            CaptureRequirement::All
+    Ok(Box::new(Rg::new(config)?))
+}
+
+impl Rg {
+    fn new(config: &[u8]) -> Result<Self, StreamError> {
+        let mut config: Config = parse_config(config)?;
+        let patterns = if config.never_match {
+            Vec::new()
         } else {
-            CaptureRequirement::WholeMatch
-        },
-        ignore_case: config.ignore_case,
-        smart_case: config.smart_case,
-        unicode: config.unicode,
-        multiline: config.multiline,
-        dotall: config.multiline && config.multiline_dotall,
-        crlf: config.crlf,
-        whole_word: config.whole_word,
-        line_regexp: config.line_regexp,
-        fixed: config.fixed_string,
-        null_data: config.null_data,
-        ban_nul: config.ban_nul,
-        regex_size_limit: config.regex_size_limit,
-        dfa_size_limit: config.dfa_size_limit,
-    };
-    let program = match config.engine {
-        _ if patterns.is_empty() => Program::with_options(&patterns, options)?,
-        Engine::Default => Program::with_options(&patterns, options)?,
-        Engine::Pcre2 => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)?,
-        Engine::Auto => match Program::with_options(&patterns, options) {
-            Ok(program) => program,
-            Err(refused) => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)
-                .map_err(|_| refused)?,
-        },
-    };
-    config.multiline = program.is_multiline();
-    config.record_context = program.uses_record_context();
-    config.pcre = program.runs_pcre();
-    if config.json {
-        config.context_separator = None;
+            config.pattern.split('\n').map(str::to_owned).collect()
+        };
+        let options = Options {
+            capture_requirement: if !config.summary()
+                && !config.json
+                && config
+                    .replace
+                    .as_ref()
+                    .is_some_and(|template| template.contains(&b'$'))
+            {
+                CaptureRequirement::All
+            } else {
+                CaptureRequirement::WholeMatch
+            },
+            ignore_case: config.ignore_case,
+            smart_case: config.smart_case,
+            unicode: config.unicode,
+            multiline: config.multiline,
+            dotall: config.multiline && config.multiline_dotall,
+            crlf: config.crlf,
+            whole_word: config.whole_word,
+            line_regexp: config.line_regexp,
+            fixed: config.fixed_string,
+            null_data: config.null_data,
+            ban_nul: config.ban_nul,
+            regex_size_limit: config.regex_size_limit,
+            dfa_size_limit: config.dfa_size_limit,
+        };
+        let program = match config.engine {
+            _ if patterns.is_empty() => Program::with_options(&patterns, options)?,
+            Engine::Default => Program::with_options(&patterns, options)?,
+            Engine::Pcre2 => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)?,
+            Engine::Auto => match Program::with_options(&patterns, options) {
+                Ok(program) => program,
+                Err(refused) => Program::pcre(&pcre_patterns(&patterns, options.fixed), options)
+                    .map_err(|_| refused)?,
+            },
+        };
+        config.multiline = program.is_multiline();
+        config.record_context = program.uses_record_context();
+        config.pcre = program.runs_pcre();
+        if config.json {
+            config.context_separator = None;
+        }
+        config.max_capture_name = program
+            .capture_names()
+            .map(|(name, _)| name.len())
+            .max()
+            .unwrap_or(0);
+        config.template = config
+            .replace
+            .clone()
+            .map(|bytes| Template::new(bytes, &program, config.max_capture_name));
+        let finder = (program.searches_many_lines()
+            && !config.invert
+            && !config.passthru
+            && !config.stop_on_nonmatch)
+            .then(|| program.line_finder());
+        Ok(Rg {
+            haystack: None,
+            ending: false,
+            config,
+            program,
+            input: None,
+            finder,
+        })
     }
-    config.max_capture_name = program
-        .capture_names()
-        .map(|(name, _)| name.len())
-        .max()
-        .unwrap_or(0);
-    Ok(Box::new(Rg {
-        haystack: None,
-        ending: false,
-        config,
-        program,
-        input: None,
-    }))
 }
 
 /// The patterns PCRE2 is handed: under -F each literal escaped, every
@@ -2388,7 +2892,17 @@ impl Rg {
                     state.tally.skipped = read.skipped;
                     state.binary_converted = read.converted;
                     state.done = read.skipped;
-                    if read.position == 0 && state.adopt(&mut read.data) {
+                    if self.config.multiline {
+                        let data = if read.position == 0 {
+                            std::mem::take(&mut read.data)
+                        } else {
+                            read.data[read.position..].to_vec()
+                        };
+                        source.ready.pop_front();
+                        if !data.is_empty() {
+                            state.reads.push_back(data);
+                        }
+                    } else if read.position == 0 && state.adopt(&mut read.data) {
                         source.ready.pop_front();
                     } else {
                         let end = read.data.len().min(read.position + 64 * 1024);
@@ -2416,6 +2930,7 @@ impl Rg {
     fn step(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         let config = &self.config;
         let program = &self.program;
+        let finder = &mut self.finder;
         let input = self
             .input
             .as_mut()
@@ -2426,12 +2941,10 @@ impl Rg {
                 break;
             }
             if let Some(piece) = input.pieces.front_mut() {
-                if piece.poll(out, &mut budget) {
-                    input.pieces.pop_front();
-                }
-                if budget < 8 {
+                if !piece.poll(out, &mut budget) {
                     break;
                 }
+                input.pieces.pop_front();
                 continue;
             }
             if let Some(job) = input.jobs.front_mut() {
@@ -2507,47 +3020,10 @@ impl Rg {
                 if config.multiline {
                     input.multi = Some(Multi::new(data, matches));
                 } else {
-                    let content = data.len();
-                    if input.searching_cr {
-                        data.push(b'\r');
-                    }
-                    if input.searching_terminated {
-                        data.push(config.terminator());
-                    }
                     let matched = cr_selected || !matches.is_empty();
-                    if !input.searching_terminated
-                        && !input.searching_cr
-                        && matches
-                            .last()
-                            .is_some_and(|m| m.start == content && m.end == content)
+                    if let Some(matches) =
+                        input.take_line(data, matches, matched, config, out, &mut budget)
                     {
-                        matches.pop();
-                    }
-                    let count = matches.len();
-                    let full_end = data.len();
-                    let record = OwnedRecord {
-                        data,
-                        content: 0..content,
-                        full_end,
-                        number: input.searching_number,
-                        offset: input.searching_offset,
-                        cr: input.searching_cr,
-                        terminated: input.searching_terminated,
-                        matches,
-                        found: 0..count,
-                        matched,
-                    };
-                    if let Some(Record {
-                        mut data, matches, ..
-                    }) = input.accept(record, config, out, &mut budget)
-                    {
-                        debug_assert!(input.record.is_empty());
-                        data.clear();
-                        if data.capacity() <= INPUT_LIMIT
-                            && data.capacity() > input.record.capacity()
-                        {
-                            input.record = data;
-                        }
                         search.recycle_matches(matches, INPUT_LIMIT);
                     }
                 }
@@ -2719,12 +3195,27 @@ impl Rg {
             }
             if config.multiline {
                 if input.finishing {
-                    let data = input.pending.take();
+                    if !input.gather(&mut budget) {
+                        break;
+                    }
+                    let data = std::mem::take(&mut input.gathered);
                     input.tally.searched = data.len() as u64;
                     input.search = Some(input.search_of(program, data, true));
                     continue;
                 }
                 break;
+            }
+            if let Some(finder) = finder.as_mut().filter(|_| {
+                input.record_end.is_none()
+                    && input.scan == 0
+                    && input.line_by_line == 0
+                    && input.after == 0
+            }) {
+                match input.pass_lines(config, program, finder, &mut budget) {
+                    Passed::Lines => continue,
+                    Passed::Paused => break,
+                    Passed::Short => {}
+                }
             }
             if input.record_end.is_none() {
                 let end = input.pending.len().min(input.scan.saturating_add(budget));
@@ -2775,6 +3266,9 @@ impl Rg {
                 std::mem::take(&mut input.record)
             };
             let raw_len = data.len();
+            let known = input.known_match && next == input.line_by_line;
+            input.line_by_line = input.line_by_line.saturating_sub(next);
+            input.known_match &= input.line_by_line > 0;
             let cr = config.crlf && !config.null_data && data.last() == Some(&b'\r') && terminated;
             if cr {
                 data.pop();
@@ -2788,6 +3282,10 @@ impl Rg {
             input.tally.searched = input.offset;
             input.scan = 0;
             input.record_end = None;
+            if known {
+                input.take_line(data, program.no_matches(), true, config, out, &mut budget);
+                continue;
+            }
             let all = config.needs_every_match();
             input.search = Some(input.search_of(program, data, all));
         }
@@ -2905,7 +3403,187 @@ impl Stream for Rg {
 #[cfg(test)]
 mod tests {
     use super::{WORK, open};
+    use crate::Stream;
     use serde_json::{Value, json};
+
+    /// What `data` prints and tallies fed `width` bytes at a time, as
+    /// `run` searches it but labelled `f`, with the lines that hold no match
+    /// passed many at a time or each searched alone.
+    fn run_lines(data: &[u8], config: &Value, width: usize, many: bool) -> (Vec<u8>, Value) {
+        let mut stream = super::Rg::new(&serde_json::to_vec(config).unwrap()).unwrap();
+        if !many {
+            stream.finder = None;
+        }
+        stream
+            .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
+            .unwrap();
+        let mut out = Vec::new();
+        for chunk in data.chunks(width) {
+            stream.feed(chunk, &mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            if stream.done() {
+                break;
+            }
+        }
+        stream.finish(&mut out).unwrap();
+        while stream.busy() {
+            stream.drain(&mut out).unwrap();
+        }
+        let mut metadata = Vec::new();
+        stream.metadata(&mut metadata);
+        (out, serde_json::from_slice(&metadata).unwrap())
+    }
+
+    #[test]
+    fn lines_passed_many_at_a_time_print_what_each_line_searched_alone_prints() {
+        let words = [
+            "alpha",
+            "ERROR",
+            "WARN",
+            "user=alice",
+            "user=bob",
+            "worker-3",
+            "omega",
+            "café",
+            "Ünïcode",
+            "x",
+            "\t",
+        ];
+        let mut data = Vec::new();
+        let mut seed = 7u64;
+        for n in 0..400u64 {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let mut line = format!("2026-11-{:02} ", n % 28 + 1);
+            for k in 0..(seed >> 33) % 9 {
+                line.push_str(words[((seed >> (k * 3 + 5)) % words.len() as u64) as usize]);
+                line.push(' ');
+            }
+            if n % 97 == 0 {
+                line.clear();
+            }
+            if n % 199 == 0 {
+                line.push_str(&"y".repeat(WORK / 2 + 64));
+            }
+            data.extend_from_slice(line.as_bytes());
+            data.push(b'\n');
+        }
+        let unterminated = [data.clone(), b"last ERROR omega".to_vec()].concat();
+        let patterns = [
+            "ERROR",
+            "ERROR|WARN",
+            r"worker-\d+",
+            r"\w+ user=alice",
+            "^2026-11-0[1-3]",
+            "omega $",
+            "^$",
+            "x*",
+            r"\bcafé\b",
+            "(?i)error",
+            r"user=(\w+)",
+            r"user=(?P<who>\w+)( worker)?",
+            "yyy",
+        ];
+        let configs = [
+            json!({}),
+            json!({"line_numbers": true, "byte_offsets": true}),
+            json!({"count_only": true, "include_zero": true}),
+            json!({"count_matches": true}),
+            json!({"files_only": true}),
+            json!({"quiet": true, "stats": true}),
+            json!({"only_matching": true, "line_numbers": true, "column": true}),
+            json!({"replace": "<$1>", "line_numbers": true}),
+            json!({"replace": "[$who|${who}|$2|$$|$9|$1a|${1|${}|$", "column": true}),
+            json!({"replace": "<$0>", "only_matching": true, "column": true, "byte_offsets": true}),
+            json!({"json": true, "line_numbers": true}),
+            json!({"context_before": 2, "line_numbers": true}),
+            json!({"context_after": 1, "context_before": 3, "line_numbers": true}),
+            json!({"max_count": 5, "context_after": 2}),
+            json!({"vimgrep": true, "line_numbers": true, "column": true}),
+            json!({"stats": true, "max_columns": 30, "whole_word": true}),
+            json!({"line_regexp": true, "line_numbers": true}),
+        ];
+        for pattern in patterns {
+            for config in &configs {
+                let mut config = config.clone();
+                config["pattern"] = json!(pattern);
+                for (haystack, width) in [(&data, 16 * 1024), (&unterminated, 333)] {
+                    let alone = run_lines(haystack, &config, width, false);
+                    let many = run_lines(haystack, &config, width, true);
+                    assert!(
+                        many == alone,
+                        "{config} fed {width} at a time: {:?} against {:?}",
+                        String::from_utf8_lossy(&many.0[..many.0.len().min(400)]),
+                        String::from_utf8_lossy(&alone.0[..alone.0.len().min(400)]),
+                    );
+                    if config.get("max_columns").is_none() {
+                        let mut jobs = config.clone();
+                        jobs["max_columns"] = json!(1u64 << 40);
+                        let printed = run_lines(haystack, &jobs, width, true);
+                        assert!(
+                            printed == many,
+                            "{config} printed by its jobs fed {width} at a time: {:?} against {:?}",
+                            String::from_utf8_lossy(&printed.0[..printed.0.len().min(400)]),
+                            String::from_utf8_lossy(&many.0[..many.0.len().min(400)]),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_json_piece_whose_opening_outgrows_a_steps_last_units_waits_for_the_next_step() {
+        let mut stream = super::Rg::new(br#"{"pattern":"x","json":true}"#).unwrap();
+        stream
+            .begin(br#"{"name":"f","label":null,"binary_mode":"text"}"#)
+            .unwrap();
+        for left in 0..12 {
+            let input = stream.input.as_mut().unwrap();
+            input
+                .pieces
+                .push_back(super::Piece::bytes(vec![b'.'; WORK - left]));
+            input
+                .pieces
+                .push_back(super::Piece::json(std::sync::Arc::new(b"x".to_vec()), 0..0));
+            let mut out = Vec::new();
+            let mut steps = 0;
+            while !stream.input.as_ref().unwrap().pieces.is_empty() {
+                stream.step(&mut out).unwrap();
+                steps += 1;
+                assert!(steps < 4, "{left} units left");
+            }
+            let mut expected = vec![b'.'; WORK - left];
+            expected.extend_from_slice(br#"{"text":""}"#);
+            assert_eq!(out, expected, "{left} units left");
+        }
+    }
+
+    #[test]
+    fn a_search_of_many_lines_holds_only_for_line_bound_patterns() {
+        for (pattern, config, many) in [
+            ("ERROR", json!({}), true),
+            ("^a|b$", json!({}), true),
+            (r"\Aa", json!({}), false),
+            (r"a\z", json!({}), false),
+            ("(?-m:^)a", json!({}), false),
+            ("a", json!({"invert": true}), false),
+            ("a", json!({"passthru": true}), false),
+            ("a", json!({"stop_on_nonmatch": true}), false),
+            ("a", json!({"crlf": true}), false),
+            ("a", json!({"null_data": true}), false),
+            ("a", json!({"multiline": true}), false),
+            ("a", json!({"engine": "pcre2"}), false),
+        ] {
+            let mut config = config;
+            config["pattern"] = json!(pattern);
+            let stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            assert_eq!(stream.finder.is_some(), many, "{config}");
+        }
+    }
 
     fn run(data: &[u8], config: Value) -> (Vec<u8>, Value, usize) {
         let mut stream = open(&serde_json::to_vec(&config).unwrap()).unwrap();
@@ -3180,6 +3858,50 @@ mod tests {
     }
 
     #[test]
+    fn a_multiline_haystack_is_gathered_from_its_reads_a_budget_at_a_time() {
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let mut expected = Vec::new();
+        for at in 0..40u8 {
+            let read = vec![at; [1, 5000, 3, 64 * 1024][usize::from(at % 4)]];
+            expected.extend_from_slice(&read);
+            input.reads.push_back(read);
+        }
+        let mut calls = 0;
+        while !input.gather(&mut 7) {
+            calls += 1;
+            assert!(input.reads.len() <= 40);
+        }
+        assert!(calls > expected.len() / 7 - 1);
+        assert!(input.reads.is_empty());
+        assert_eq!(input.gathered, expected);
+        let read = vec![b'a'; 1000];
+        let held = read.as_ptr();
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        input.reads.push_back(read);
+        assert!(input.gather(&mut 1));
+        assert_eq!(input.gathered.as_ptr(), held);
+    }
+
+    #[test]
+    fn the_input_queue_holds_under_half_the_bytes_held_and_goes_once_drained() {
+        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let mut held = 0;
+        for at in 0..400 {
+            let bytes = vec![b'a'; [super::INPUT_LIMIT, 64 * 1024, 7][at % 3]];
+            input.append(&bytes);
+            held += bytes.len();
+            assert!(
+                input.queued.capacity() <= held / 2 + super::INPUT_LIMIT,
+                "feed {at}: a queue of {} for {held} bytes",
+                input.queued.capacity()
+            );
+        }
+        while !input.collect(&mut { WORK }) {}
+        assert_eq!(input.pending.len(), held);
+        assert_eq!(input.queued.capacity(), 0);
+    }
+
+    #[test]
     fn ordinary_records_preserve_offsets_across_feeds_while_busy() {
         let data = [
             b"x\r\n".to_vec(),
@@ -3404,6 +4126,7 @@ mod tests {
             )
             .unwrap(),
             input: None,
+            finder: None,
         };
         stream.begin(b"{}").unwrap();
         let data = [b"needle\n".to_vec(), vec![b'x'; 64 * 1024], b"\n".to_vec()].concat();

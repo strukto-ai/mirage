@@ -13,6 +13,7 @@ from mirage.commands.builtin.rg_search import RgFlags
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.rs.stream import OpenStream
 from mirage.types import (
     MountMode,
     PathSpec,
@@ -432,6 +433,30 @@ async def test_rg_walk_names_a_file_it_could_not_read_as_typed():
     assert out == b"sub/ok.txt:hit\n"
     assert err == b"rg: sub/locked.txt: Permission denied (os error 13)\n"
     assert io.exit_code == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line", ["rg needle /data/f", "cat /data/f | rg needle"]
+)
+async def test_rg_feeds_its_stream_in_its_own_blocks(monkeypatch, line):
+    # rg cuts what it reads into its stream's 64 KiB blocks itself, a yield
+    # between them, so a RAM file or a pipe reaches it in the producer's
+    # chunks rather than the 16 KiB pieces a scan reads.
+    fed: list[int] = []
+    feed = OpenStream.feed
+
+    def counted(self: OpenStream, chunk: bytes) -> bytes:
+        fed.append(len(chunk))
+        return feed(self, chunk)
+
+    monkeypatch.setattr(OpenStream, "feed", counted)
+    ram = RAMVFS()
+    ram._store.files["/f"] = (b"x" * 99 + b"\n") * 3000 + b"needle\n"
+    ws = Workspace({"/data": (ram, MountMode.WRITE)}, mode=MountMode.WRITE)
+    r = await ws.shell(line)
+    assert await r.materialize_stdout() == b"needle\n"
+    assert max(fed) == 64 * 1024
 
 
 async def _walked(line: str) -> tuple[str, str, int]:
