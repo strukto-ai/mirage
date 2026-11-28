@@ -101,6 +101,7 @@ def serve(service: str) -> Iterator[str]:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+        process.stdout.close()
 
 
 class LoopThread:
