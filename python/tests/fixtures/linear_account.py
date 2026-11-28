@@ -53,6 +53,7 @@ class LinearAccount:
 
     def __init__(self, origin: str) -> None:
         self.run = KitRun(origin, {"Authorization": KEY})
+        self._accessors: list[LinearAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -83,12 +84,14 @@ class LinearAccount:
         return LinearConfig(**self.fields(**overrides))
 
     def accessor(self, **overrides: Any) -> LinearAccessor:
-        """A Mirage accessor on the workspace.
+        """A Mirage accessor on the workspace, closed with the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return LinearAccessor(self.config(**overrides))
+        accessor = LinearAccessor(self.config(**overrides))
+        self._accessors.append(accessor)
+        return accessor
 
     async def ask(self, operation: str, **variables: Any) -> dict[str, Any]:
         """The data Linear answers one operation with, asked as another
@@ -125,7 +128,9 @@ class LinearAccount:
         return sum(1 for name, _ in await self.asked() if name == operation)
 
     async def close(self) -> None:
-        """Drop the run."""
+        """Close every accessor it handed out and drop the run."""
+        for accessor in self._accessors:
+            await accessor.close()
         await self.run.close()
 
 

@@ -68,6 +68,7 @@ class TrelloAccount:
 
     def __init__(self, origin: str) -> None:
         self.run = KitRun(origin, {})
+        self._accessors: list[TrelloAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -100,12 +101,14 @@ class TrelloAccount:
         return TrelloConfig(**self.fields(**overrides))
 
     def accessor(self, **overrides: Any) -> TrelloAccessor:
-        """A Mirage accessor on the account.
+        """A Mirage accessor on the account, closed with the account.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return TrelloAccessor(self.config(**overrides))
+        accessor = TrelloAccessor(self.config(**overrides))
+        self._accessors.append(accessor)
+        return accessor
 
     async def card(self, card_id: str) -> dict[str, Any]:
         """A card, as Trello answers it.
@@ -191,7 +194,9 @@ class TrelloAccount:
         return len(await self.run.params(method, route))
 
     async def close(self) -> None:
-        """Drop the run."""
+        """Close every accessor it handed out and drop the run."""
+        for accessor in self._accessors:
+            await accessor.close()
         await self.run.close()
 
 

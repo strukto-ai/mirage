@@ -74,6 +74,7 @@ class DifyDataset:
 
     def __init__(self, origin: str) -> None:
         self.run = KitRun(origin, {"Authorization": f"Bearer {KEY}"})
+        self._accessors: list[DifyAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world and record its
@@ -106,12 +107,14 @@ class DifyDataset:
         return DifyConfig(**self.fields(**overrides))
 
     def accessor(self, **overrides: Any) -> DifyAccessor:
-        """A Mirage accessor on the dataset.
+        """A Mirage accessor on the dataset, closed with the dataset.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return DifyAccessor(self.config(**overrides))
+        accessor = DifyAccessor(self.config(**overrides))
+        self._accessors.append(accessor)
+        return accessor
 
     async def documents(self, *rows: tuple[Any, ...]) -> None:
         """Make the dataset hold only ``rows``, each from :func:`document`,
@@ -171,7 +174,9 @@ class DifyDataset:
         return len(await self.run.params(method, route))
 
     async def close(self) -> None:
-        """Drop the run."""
+        """Close every accessor it handed out and drop the run."""
+        for accessor in self._accessors:
+            await accessor.close()
         await self.run.close()
 
 

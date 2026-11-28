@@ -61,6 +61,7 @@ class NotionWorkspace:
 
     def __init__(self, origin: str) -> None:
         self.run = KitRun(origin, {"Authorization": f"Bearer {TOKEN}"})
+        self._accessors: list[NotionAccessor] = []
 
     async def reset(self, fixture: str = FIXTURE) -> None:
         """Seed the run afresh with a fixture's world, under the token, and
@@ -87,12 +88,14 @@ class NotionWorkspace:
         return NotionConfig(**(fields | overrides))
 
     def accessor(self, **overrides: Any) -> NotionAccessor:
-        """A Mirage accessor on the workspace.
+        """A Mirage accessor on the workspace, closed with the workspace.
 
         Args:
             **overrides (Any): config fields to set or replace.
         """
-        return NotionAccessor(self.config(**overrides))
+        accessor = NotionAccessor(self.config(**overrides))
+        self._accessors.append(accessor)
+        return accessor
 
     async def get(self, kind: str, object_id: str) -> dict[str, Any]:
         """An object as Notion answers it.
@@ -139,7 +142,9 @@ class NotionWorkspace:
         return len(await self.paths(route, method))
 
     async def close(self) -> None:
-        """Drop the run."""
+        """Close every accessor it handed out and drop the run."""
+        for accessor in self._accessors:
+            await accessor.close()
         await self.run.close()
 
 
