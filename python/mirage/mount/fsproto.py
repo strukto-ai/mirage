@@ -191,6 +191,8 @@ def wire(a: MountAttrs) -> Head:
 def num(value: JsonValue) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
     return value
 
 
@@ -409,11 +411,7 @@ class FsprotoServer:
                 if self._barrier is not None:
                     after.add(self._barrier)
                 handle = num(frame.head.get("fh"))
-                fh = (
-                    int(handle)
-                    if handle is not None and math.isfinite(handle)
-                    else None
-                )
+                fh = None if handle is None else int(handle)
                 if self._reads(frame):
                     await self._slots.acquire()
                     self._reading[self._start(frame, after, True)] = fh

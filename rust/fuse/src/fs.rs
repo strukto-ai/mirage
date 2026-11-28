@@ -439,6 +439,18 @@ impl State {
         }
     }
 
+    /// Whether a reply still out may give back room: one to a stretch a
+    /// reader on a mount that is not kept asked for within SHORT / 2.
+    fn may_give_back(&self) -> bool {
+        self.reads.values().filter(|r| !r.kept).any(|r| {
+            r.windows.iter().any(|w| match &w.part {
+                Part::Unsent => true,
+                Part::Sent(_, asked) => asked.elapsed() < SHORT / 2,
+                Part::Held(..) | Part::Failed => false,
+            })
+        })
+    }
+
     /// Drop reader `id` and what it asked for.
     fn forget_reader(&mut self, id: u64) {
         if let Some(reader) = self.reads.remove(&id) {
@@ -1124,7 +1136,10 @@ impl MirageFs {
     }
 
     /// Give back `size` bytes of what reads may hold, up to the total,
-    /// after a stretch came within SHORT / 2 of being asked for.
+    /// after a stretch came within SHORT / 2 of being asked for, or a read
+    /// none was asked ahead for did while no reply out may: a room too
+    /// small for any window still grows back once the link is quick again,
+    /// and one reads keep full grows only as its stretches come in time.
     fn grow_room(&self, st: &mut State, size: u64) {
         if let Some(room) = st.read_room {
             let grown = room + size as usize;
@@ -1319,7 +1334,9 @@ impl MirageFs {
     /// its readers keeps READ_STREAMS of them, the oldest going first.
     fn read_fresh(&self, fh: u64, host: u64, offset: u64, size: u64) -> Result<Vec<u8>, Errno> {
         let drops = self.st().read_drops;
+        let asked = Instant::now();
         let data = self.read_host(host, offset, size)?;
+        let fresh = asked.elapsed() < SHORT / 2;
         let at = offset + data.len() as u64;
         let mut st = self.st();
         let Some((owner, path, kept)) = st
@@ -1330,6 +1347,9 @@ impl MirageFs {
         else {
             return Ok(data);
         };
+        if fresh && !kept && !st.may_give_back() {
+            self.grow_room(&mut st, data.len() as u64);
+        }
         let ahead = st.reads.values().any(|r| {
             reads_for(r, owner, &path) && r.end.is_none() && r.start <= at && at <= r.next
         });
@@ -2874,7 +2894,7 @@ mod tests {
         answer_read(&mut host, &sent, b"abcdefghWXYZ");
         assert_eq!(read.join().unwrap().unwrap(), b"WXYZ");
         let st = locked(&fs.shared.state);
-        assert_eq!(fs.room(&st), READ_AHEAD_TOTAL / 2);
+        assert_eq!(fs.room(&st), READ_AHEAD_TOTAL / 2 + 4);
     }
 
     #[test]
@@ -2913,6 +2933,48 @@ mod tests {
         let mut st = locked(&small.shared.state);
         small.cut_room(&mut st);
         assert_eq!(small.room(&st), 128 << 10);
+    }
+
+    #[test]
+    fn reads_in_time_give_back_a_room_too_small_for_any_window() {
+        let (fs, mut host) = hosted();
+        locked(&fs.shared.state).read_room = Some(2);
+        let fh = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
+        for at in [0, 4] {
+            let read = reading(&fs, fh, at, 4);
+            let sent = host.next();
+            assert_eq!(asked(&sent), (Some("read"), at, 4));
+            answer_read(&mut host, &sent, CONTENT);
+            read.join().unwrap().unwrap();
+        }
+        assert_eq!(fs.room(&locked(&fs.shared.state)), 10);
+        let read = reading(&fs, fh, 8, 4);
+        let sent = host.next();
+        assert_eq!(asked(&sent), (Some("read"), 8, 8));
+        answer_read(&mut host, &sent, CONTENT);
+        assert_eq!(read.join().unwrap().unwrap(), &CONTENT[8..12]);
+    }
+
+    /// `read_ahead_of` leaves `a`'s stretch [12, 20) out, just asked for.
+    #[test]
+    fn a_read_in_time_gives_back_no_room_while_a_reply_out_still_may() {
+        let (fs, mut host) = hosted();
+        let a = fs.opened("/w/a", Some(7), None, false, false, unwatched(0, 0));
+        let b = fs.opened("/w/b", Some(8), None, false, false, unwatched(0, 0));
+        read_ahead_of(&fs, &mut host, a, CONTENT);
+        locked(&fs.shared.state).read_room = Some(2);
+        let read = reading(&fs, b, 0, 4);
+        let sent = host.next();
+        answer_read(&mut host, &sent, CONTENT);
+        read.join().unwrap().unwrap();
+        assert_eq!(fs.room(&locked(&fs.shared.state)), 2);
+        age(&fs, a);
+        let read = reading(&fs, b, 4, 4);
+        let sent = host.next();
+        assert_eq!(asked(&sent), (Some("read"), 4, 4));
+        answer_read(&mut host, &sent, CONTENT);
+        read.join().unwrap().unwrap();
+        assert_eq!(fs.room(&locked(&fs.shared.state)), 6);
     }
 
     #[test]

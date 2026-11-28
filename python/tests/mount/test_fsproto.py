@@ -420,11 +420,12 @@ async def test_an_op_that_is_not_a_name_is_refused_and_the_next_is_answered():
 @pytest.mark.asyncio
 async def test_a_handle_that_is_not_a_number_is_refused_and_the_next_answered():
     ws, server, end, serving = await served()
-    for bad in (float("nan"), float("inf")):
+    for bad in (float("nan"), float("inf"), 10**400):
         refused = await asyncio.wait_for(
             end.call({"op": "read", "fh": bad, "offset": 0, "size": 4}), 5
         )
         assert "errno" in refused.head
+    end.send({"hid": float("nan")})
     plan = await end.call({"op": "getattr", "path": "/notes/plan.txt"})
     assert "errno" not in plan.head
     await end.end(serving)
