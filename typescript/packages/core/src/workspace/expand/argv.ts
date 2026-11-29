@@ -21,6 +21,7 @@ import { PathSpec, wordText } from '../../types.ts'
 import { hasGlob, literalWord, markGlobs, unmarkGlobs } from '../../utils/glob_walk.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
+import { assignmentWords } from '../executor/builtins/alias/operands.ts'
 import { TEST_NAMES, fileOperands } from '../executor/builtins/condition/operands.ts'
 import { commandTree } from '../executor/command/routing.ts'
 import { envSnapshot } from '../session/state.ts'
@@ -115,7 +116,7 @@ export async function expandArgv(
   links: NamespaceLinks | null = null,
 ): Promise<Argv> {
   const session = context.session
-  let expanded = await expandWords(parts, context, executeFn, callStack)
+  let expanded = await expandWords(parts, context, executeFn, callStack, assignmentWords(parts))
   if (expanded.length === 0) return new Argv('', [], [])
   // `set -f` turns pathname expansion off, which is the same word for
   // word as every glob character having been quoted.

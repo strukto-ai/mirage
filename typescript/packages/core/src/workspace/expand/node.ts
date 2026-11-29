@@ -160,9 +160,10 @@ function literal(node: TSNodeLike): string {
 
 /**
  * Expand one word on the session's shell, as `mode` reads it: `fields`
- * (argument words, each glob-ready with quoting as marks), `text` (nothing
- * splits), `assignment`, `pattern` (runs, each quoted or live), `regex` or
- * `arith` (the expression text).
+ * (argument words, each glob-ready with quoting as marks), `assigned` (an
+ * argument bash reads as an assignment: one word, every glob character
+ * under its mark), `text` (nothing splits), `assignment`, `pattern` (runs,
+ * each quoted or live), `regex` or `arith` (the expression text).
  */
 export async function expand(
   word: TSNodeLike,
@@ -174,7 +175,7 @@ export async function expand(
   const node = shellNode(word)
   if (node === null) {
     const text = literal(word)
-    if (mode === 'fields') return [markGlobs(text)]
+    if (mode === 'fields' || mode === 'assigned') return [markGlobs(text)]
     return mode === 'pattern' ? [[text, true]] : text
   }
   const session = context.session

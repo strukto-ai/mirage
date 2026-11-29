@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
 from mirage.types import MountMode, PathSpec
+from mirage.utils.glob_walk import mark_globs
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.expand.classify.heuristic import classify_word
 from mirage.workspace.mount import MountRegistry
@@ -101,7 +104,50 @@ def test_a_glob_with_no_name_character_still_globs():
     assert result.pattern == "*-*"
 
 
-def test_a_glob_beside_shell_syntax_stays_text():
+# Quoting alone decides whether a word globs. bash 5.2 expands each of
+# these against the names spelled that way (`for f in *' '*.json` lists
+# the files with a space, `echo x=*` a file named `x=1`, `echo .*` the
+# dotfiles), so nothing beside a live glob character keeps a word text.
+@pytest.mark.parametrize(
+    "word",
+    [
+        "* *.json",
+        "x=*",
+        "*;*",
+        "*(*",
+        "{*}*",
+        "*&*",
+        "*<*",
+        "*|*",
+        ".*",
+        ".*.json",
+        ".[a-z]*",
+    ],
+)
+def test_a_glob_beside_any_character_is_a_pattern(word):
     registry = MountRegistry()
     registry.mount("/ram/", RAMVFS(), MountMode.WRITE)
-    assert classify_word("x=*", registry, "/ram") == "x=*"
+    result = classify_word(word, registry, "/ram")
+    assert isinstance(result, PathSpec)
+    assert result.pattern == word
+    assert result.directory == "/ram/"
+
+
+def test_a_glob_under_a_directory_with_a_space_is_a_pattern():
+    registry = MountRegistry()
+    registry.mount("/ram/", RAMVFS(), MountMode.WRITE)
+    result = classify_word("sub dir/*.txt", registry, "/ram")
+    assert isinstance(result, PathSpec)
+    assert result.pattern == "*.txt"
+    assert result.directory == "/ram/sub dir/"
+
+
+# The quoted twin of the words above: `'* *.json'` reaches the classifier
+# with both stars under their marks, so it holds no glob character and
+# stays the text it was typed as.
+@pytest.mark.parametrize("word", ["* *.json", "x=*", ".*"])
+def test_a_quoted_glob_stays_text_whatever_stands_beside_it(word):
+    registry = MountRegistry()
+    registry.mount("/ram/", RAMVFS(), MountMode.WRITE)
+    marked = mark_globs(word)
+    assert classify_word(marked, registry, "/ram") == marked

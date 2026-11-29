@@ -1049,6 +1049,36 @@ async def test_a_file_operator_on_the_left_compares_as_a_string(name):
     assert await _tested(DENY_SECRET, line) == (0, "1\n", "")
 
 
+DENY_ASSIGNED = {
+    "commands": {
+        "*": {
+            "decision": "deny",
+            "reason": "secret",
+            "paths": ["/data/k=*"],
+        }
+    }
+}
+
+
+@pytest.mark.asyncio
+async def test_an_alias_definition_names_no_path():
+    # bash globs no assignment, so `alias k=*` names no file for a rule
+    # to cover, on the run and on the dry run alike; the same word handed
+    # to echo is a pattern under the working directory, which it covers.
+    defined = "cd /data && alias k=*"
+    echoed = "cd /data && echo k=*"
+    assert await _tested(DENY_ASSIGNED, defined) == (0, "0\n", "")
+    assert await _tested(DENY_ASSIGNED, echoed) == (
+        1,
+        "",
+        "echo: k=*: Permission denied\n",
+    )
+    ws = _ws()
+    ws.create_session("s", profile=DENY_ASSIGNED)
+    assert (await ws.explain(defined, "s")).outcome is Outcome.ALLOW
+    assert (await ws.explain(echoed, "s")).outcome is Outcome.DENY
+
+
 @pytest.mark.asyncio
 async def test_double_brackets_admit_each_leaf():
     # The line's reader sees every literal leaf, so a ruled one holds

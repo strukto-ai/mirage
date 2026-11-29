@@ -105,3 +105,132 @@ async def test_a_staged_array_literal_leaves_the_old_value_intact():
     assert code == 1
     out, _, _ = await _run(ws, "declare -p a")
     assert out == 'declare -ar a=([0]="x")\n'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "out", "err"),
+    [
+        ('export $(echo a=1 b=2); echo "[$a$b]"', "[12]\n", ""),
+        ('declare $(echo a=1 b=2); echo "[$a$b]"', "[12]\n", ""),
+        ('typeset $(echo a=1 b=2); echo "[$a$b]"', "[12]\n", ""),
+        ('readonly $(echo a=1 b=2); echo "[$a$b]"', "[12]\n", ""),
+        (
+            'f() { local $(echo a=1 b=2); echo "[$a$b]"; }; f; echo "${a-u}"',
+            "[12]\nu\n",
+            "",
+        ),
+        ('declare -x $(echo a=1) b=2; echo "[$a$b]"', "[12]\n", ""),
+        ('export "$(echo a=1 b=2)"; echo "[$a][$b]"', "[1 b=2][]\n", ""),
+        ('export a$((1+1))=x; echo "[$a2]"', "[x]\n", ""),
+        (
+            'export $((1+1)); echo "rc=$?"',
+            "rc=1\n",
+            "bash: line 1: export: `2': not a valid identifier\n",
+        ),
+        (
+            "names='p q'; declare $names; declare -p p q",
+            "declare -- p\ndeclare -- q\n",
+            "",
+        ),
+        (
+            "A=1 B=2; names='A B'; export $names; export -p | grep -c -E ' (A|B)='",
+            "2\n",
+            "",
+        ),
+        ("f='-x -r'; declare $f v=1; declare -p v", 'declare -rx v="1"\n', ""),
+        ('set -- p=1 q=2; export "$@"; echo "$p$q"', "12\n", ""),
+        ('set -- p=1 q=2; export $*; echo "$p$q"', "12\n", ""),
+        ('a=(p=1 q=2); declare "${a[@]}"; echo "[$p$q]"', "[12]\n", ""),
+        ('export {p,q}=1; echo "$p$q"', "11\n", ""),
+        ('v=; export $v x=1; echo "rc=$? [$x]"', "rc=0 [1]\n", ""),
+        ("v=' '; export $v x=1; echo \"rc=$? [$x]\"", "rc=0 [1]\n", ""),
+        ('v=\'a b\'; export x=$v y="$v"; echo "[$x][$y]"', "[a b][a b]\n", ""),
+        (
+            'n="p=1 q=2"; export $n > /dev/null r=3 <<< x; echo "$p$q$r"',
+            "123\n",
+            "",
+        ),
+    ],
+)
+async def test_an_operand_that_is_no_assignment_expands_as_any_word(
+    line, out, err
+):
+    # Pinned against GNU bash 5.2: a substitution, an expansion or a
+    # splat among a declaration's operands splits into words like any
+    # command's, each one a name or an assignment of its own, while the
+    # assignment typed as one keeps its value whole.
+    ws = _ws()
+    assert await _run(ws, line) == (out, err, 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "out"),
+    [
+        ("export v=*; printf '<%s>\\n' \"$v\"", "<*>\n"),
+        ("export 'v'=*; printf '<%s>\\n' \"$v\"", "<1>\n"),
+        ("export v'='*; printf '<%s>\\n' \"$v\"", "<1>\n"),
+        ("n=v; export $n=*; printf '<%s>\\n' \"$v\"", "<1>\n"),
+        ("declare w=*; printf '<%s>\\n' \"$w\"", "<*>\n"),
+        ("declare 'w'=*; printf '<%s>\\n' \"$w\"", "<1>\n"),
+        ("f() { n=w; local $n=*; printf '<%s>\\n' \"$w\"; }; f", "<1>\n"),
+        ("set -f; export 'v'=*; printf '<%s>\\n' \"$v\"", "<*>\n"),
+    ],
+)
+async def test_only_the_operand_that_is_no_assignment_globs(line, out):
+    # Pinned against GNU bash 5.2 beside files named `v=1` and `w=1`: the
+    # assignment keeps its star, and the same word globs once a quote or
+    # an expansion stands in its name.
+    ws = _ws()
+    await _run(ws, "cd /data; printf x > 'v=1'; printf x > 'w=1'")
+    assert await _run(ws, line) == (out, "", 0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "out", "err"),
+    [
+        (
+            'export x=1 -p; echo "rc=$?"',
+            "rc=1\n",
+            "bash: line 1: export: `-p': not a valid identifier\n",
+        ),
+        (
+            'export x -n; echo "rc=$?"',
+            "rc=1\n",
+            "bash: line 1: export: `-n': not a valid identifier\n",
+        ),
+        (
+            'declare x=1 -r; echo "rc=$?"; declare -p x',
+            'rc=1\ndeclare -- x="1"\n',
+            "bash: line 1: declare: `-r': not a valid identifier\n",
+        ),
+        (
+            'declare -r x=1 -x y=2; echo "rc=$?"; declare -p x y',
+            'rc=1\ndeclare -r x="1"\ndeclare -r y="2"\n',
+            "bash: line 1: declare: `-x': not a valid identifier\n",
+        ),
+        (
+            'declare x +r; echo "rc=$?"',
+            "rc=1\n",
+            "bash: line 1: declare: `+r': not a valid identifier\n",
+        ),
+        (
+            "v='-r'; declare x=1 $v; echo \"rc=$?\"; declare -p x",
+            'rc=1\ndeclare -- x="1"\n',
+            "bash: line 1: declare: `-r': not a valid identifier\n",
+        ),
+        (
+            "v='-x -r'; declare $v x=1; echo \"rc=$?\"; declare -p x",
+            'rc=0\ndeclare -rx x="1"\n',
+            "",
+        ),
+    ],
+)
+async def test_options_end_at_the_first_operand(line, out, err):
+    # Pinned against GNU bash 5.2: a declaration reads options up to its
+    # first operand, so a dash word after one is a name it refuses,
+    # while the operands around it are still declared.
+    ws = _ws()
+    assert await _run(ws, line) == (out, err, 0)

@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { BaseVFS } from '../../../vfs/base.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
+import { markGlobs } from '../../../utils/glob_walk.ts'
 import { MountRegistry } from '../../mount/registry.ts'
 import { classifyWord } from './heuristic.ts'
 
@@ -117,8 +118,44 @@ describe('classifyWord — relative paths', () => {
     expect(r.pattern).toBe('*-*')
   })
 
-  it('a glob beside shell syntax stays text', () => {
-    const reg = setup()
-    expect(classifyWord('x=*', reg, '/ram')).toBe('x=*')
+  // Quoting alone decides whether a word globs. bash 5.2 expands each of
+  // these against the names spelled that way (`for f in *' '*.json` lists
+  // the files with a space, `echo x=*` a file named `x=1`, `echo .*` the
+  // dotfiles), so nothing beside a live glob character keeps a word text.
+  it.each([
+    '* *.json',
+    'x=*',
+    '*;*',
+    '*(*',
+    '{*}*',
+    '*&*',
+    '*<*',
+    '*|*',
+    '.*',
+    '.*.json',
+    '.[a-z]*',
+  ])('a glob beside any character is a pattern: %s', (word) => {
+    const r = classifyWord(word, setup(), '/ram')
+    if (!(r instanceof PathSpec)) throw new Error('expected PathSpec')
+    expect(r.pattern).toBe(word)
+    expect(r.directory).toBe('/ram/')
   })
+
+  it('a glob under a directory with a space is a pattern', () => {
+    const r = classifyWord('sub dir/*.txt', setup(), '/ram')
+    if (!(r instanceof PathSpec)) throw new Error('expected PathSpec')
+    expect(r.pattern).toBe('*.txt')
+    expect(r.directory).toBe('/ram/sub dir/')
+  })
+
+  // The quoted twin of the words above: `'* *.json'` reaches the classifier
+  // with both stars under their marks, so it holds no glob character and
+  // stays the text it was typed as.
+  it.each(['* *.json', 'x=*', '.*'])(
+    'a quoted glob stays text whatever stands beside it: %s',
+    (word) => {
+      const marked = markGlobs(word)
+      expect(classifyWord(marked, setup(), '/ram')).toBe(marked)
+    },
+  )
 })

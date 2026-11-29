@@ -2032,6 +2032,34 @@ def test_seq_options_end_at_its_first_operand(argv, texts):
     assert parsed.option_error_kinds == []
 
 
+# tr's first operand ends its options too, so a set that starts with a
+# dash is a set: `tr '+/' '-_'` is the base64url idiom, and `tr a b -s`
+# hands -s over as a third operand for tr to refuse (coreutils 9.7).
+# Ahead of the first operand a dash word is still an option. Mirrored
+# in parser.test.ts.
+@pytest.mark.parametrize(
+    "argv,texts,flags",
+    [
+        (["+/", "-_"], ["+/", "-_"], []),
+        (["a", "-d"], ["a", "-d"], []),
+        (["a", "b", "-s"], ["a", "b", "-s"], []),
+        (["-d", "a", "-c"], ["a", "-c"], ["--delete"]),
+        (["-s", "--", "-a", "b"], ["-a", "b"], ["--squeeze-repeats"]),
+        (["a", "--delete"], ["a", "--delete"], []),
+    ],
+)
+def test_tr_options_end_at_its_first_operand(argv, texts, flags):
+    parsed = parse_command(SPECS["tr"], argv, "/", "tr")
+    assert parsed.texts() == texts
+    assert [name for name, on in parsed.flags.items() if on] == flags
+    assert parsed.option_error_kinds == []
+
+
+def test_tr_refuses_a_dash_word_ahead_of_its_first_operand():
+    parsed = parse_command(SPECS["tr"], ["-_", "x"], "/", "tr")
+    assert parsed.invalid_options == ["_"]
+
+
 @pytest.mark.parametrize(
     "nargs, words, expected",
     [

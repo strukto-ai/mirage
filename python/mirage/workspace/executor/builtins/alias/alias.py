@@ -45,8 +45,11 @@ async def handle_alias(
     `alias` alone (or `-p`) prints every definition as a re-readable
     `alias NAME='VALUE'` line, sorted by name; `NAME=VALUE` defines,
     `NAME` prints that one or says `not found` (exit 1, the others
-    still answered); a name holding a metacharacter is `invalid alias
-    name`, exit 1. Any option but `-p` is exit 2 with the usage line.
+    still answered); a definition whose name holds a metacharacter is
+    `invalid alias name`, exit 1, while the same name looked up is
+    only `not found`. `-p` with no alias defined is done before it
+    reads an operand (bash 5.2). Any option but `-p` is exit 2 with
+    the usage line.
 
     Args:
         args (list[str]): the words after `alias`.
@@ -66,6 +69,8 @@ async def handle_alias(
     operands = scan.operands
     pieces: list[tuple[bool, str]] = []
     failed = False
+    if "p" in scan.letters and not session.aliases:
+        return written("alias", pieces, 0)
     if not operands or "p" in scan.letters:
         pieces.extend(
             (False, f"alias {name}={single_quote(session.aliases[name])}\n")
@@ -99,12 +104,6 @@ async def handle_alias(
             )
             _changing(session, name, mark)
             session.aliases[name] = value
-            continue
-        if BAD_NAME_RE.search(name):
-            failed = True
-            pieces.append(
-                (True, f"{shell_voice()}alias: `{name}': invalid alias name\n")
-            )
             continue
         if name in session.aliases:
             pieces.append(

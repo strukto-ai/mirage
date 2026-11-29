@@ -75,6 +75,79 @@ async def test_bad_names():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "line, out, err, code",
+    [
+        (
+            "alias 'a b=1'",
+            "",
+            "bash: line 1: alias: `a b': invalid alias name\n",
+            1,
+        ),
+        (
+            "alias 'a b' 'a/b'",
+            "",
+            "bash: line 1: alias: a b: not found\n"
+            "bash: line 1: alias: a/b: not found\n",
+            1,
+        ),
+        (
+            "alias x=1; alias 'a b' x",
+            "alias x='1'\n",
+            "bash: line 1: alias: a b: not found\n",
+            1,
+        ),
+    ],
+)
+async def test_a_bad_name_is_invalid_defined_and_only_missing_looked_up(
+    line, out, err, code
+):
+    # Pinned against bash 5.2.37: only a definition checks the name.
+    ws = _ws()
+    io = await ws.shell(line)
+    assert (await io.stdout_str(), await io.stderr_str(), io.exit_code) == (
+        out,
+        err,
+        code,
+    )
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, out, err, code",
+    [
+        ("alias -p k=1; alias", "", "", 0),
+        ("alias -p nope", "", "", 0),
+        (
+            "alias x=1; alias -p k=2; alias",
+            "alias x='1'\nalias k='2'\nalias x='1'\n",
+            "",
+            0,
+        ),
+        (
+            "alias x=1; alias -p nope",
+            "alias x='1'\n",
+            "bash: line 1: alias: nope: not found\n",
+            1,
+        ),
+    ],
+)
+async def test_p_with_no_alias_defined_reads_no_operand(line, out, err, code):
+    # Pinned against bash 5.2.37: `-p` over an empty table is done before
+    # its operands, so it neither defines `k` nor misses `nope`; with one
+    # alias defined it lists, then reads them.
+    ws = _ws()
+    io = await ws.shell(line)
+    assert (await io.stdout_str(), await io.stderr_str(), io.exit_code) == (
+        out,
+        err,
+        code,
+    )
+    await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     "aliases, line, result",
     [
         ("fi='echo F'", "fi", ("F\n", 0)),

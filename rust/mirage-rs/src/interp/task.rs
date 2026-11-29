@@ -276,6 +276,9 @@ impl<T: 'static> Task<T> {
 pub enum Mode {
     /// A command's argument: fields, each glob-ready.
     Fields,
+    /// An argument bash reads as an assignment: one field a word, which
+    /// neither splits nor globs.
+    Assigned,
     /// A word where nothing splits.
     Text,
     /// An assignment's value.
@@ -295,11 +298,12 @@ pub enum Mode {
 impl std::str::FromStr for Mode {
     type Err = String;
 
-    /// A mode as a host names it: `fields`, `text`, `assignment`,
-    /// `pattern`, `regex`, `arith` or `subscript`.
+    /// A mode as a host names it: `fields`, `assigned`, `text`,
+    /// `assignment`, `pattern`, `regex`, `arith` or `subscript`.
     fn from_str(name: &str) -> Result<Self, String> {
         Ok(match name {
             "fields" => Mode::Fields,
+            "assigned" => Mode::Assigned,
             "text" => Mode::Text,
             "assignment" => Mode::Assignment,
             "pattern" => Mode::Pattern,
@@ -357,6 +361,7 @@ pub fn expand(shell: Shell, tree: Arc<Tree>, node: usize, mode: Mode) -> Task<En
             };
             match mode {
                 Mode::Fields => expander.fields(node).await.map(Expanded::Fields),
+                Mode::Assigned => expander.assigned(node).await.map(Expanded::Fields),
                 Mode::Text => expander.word_text(node).await.map(Expanded::Text),
                 Mode::Assignment => expander.assignment(node).await.map(Expanded::Text),
                 Mode::Pattern => expander.pattern_runs(node).await.map(Expanded::Runs),

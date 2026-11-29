@@ -214,8 +214,10 @@ async def expand(
 ) -> Any:
     """Expand one word on the session's shell, as ``mode`` reads it:
     ``fields`` (argument words, each glob-ready with quoting as marks),
-    ``text`` (nothing splits), ``assignment``, ``pattern`` (runs, each
-    quoted or live), ``regex`` or ``arith`` (the expression text).
+    ``assigned`` (an argument bash reads as an assignment: one word,
+    every glob character under its mark), ``text`` (nothing splits),
+    ``assignment``, ``pattern`` (runs, each quoted or live), ``regex``
+    or ``arith`` (the expression text).
 
     Args:
         word (TSNodeLike): the word's node.
@@ -227,7 +229,7 @@ async def expand(
     node = shell_node(word)
     if node is None:
         text = _literal(word)  # type: ignore[arg-type]
-        if mode == "fields":
+        if mode in ("fields", "assigned"):
             return [mark_globs(text)]
         return [(text, True)] if mode == "pattern" else text
     session = context.session

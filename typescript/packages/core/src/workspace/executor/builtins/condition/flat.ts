@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type PathSpec, wordText } from '../../../../types.ts'
-import { scopePath } from '../scope.ts'
 import { CondError } from './errors.ts'
 import { applyBinary, applyUnary } from './operators.ts'
 import { flatShape } from './shape.ts'
@@ -43,7 +42,7 @@ async function value(
   if (node === null) return false
   switch (node.kind) {
     case 'string':
-      return scopePath(at(argv, node.at)) !== ''
+      return wordText(at(argv, node.at)) !== ''
     case 'unary':
       return applyUnary(ctx, node.op, at(argv, node.at))
     case 'binary':

@@ -267,6 +267,96 @@
         "stdout": "",
         "stderr": "f: Permission denied\n"
       }
+    },
+    {
+      "id": "explain_an_alias_definition_names_no_path",
+      "seq": 960062,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "assigned",
+      "session_profiles": {
+        "assigned": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/k=*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && alias k=* && alias k)",
+      "expect": {
+        "exit": 0,
+        "stdout": "alias k='*'\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "explain_an_alias_word_that_is_no_assignment_is_a_pattern",
+      "seq": 960063,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "assigned",
+      "session_profiles": {
+        "assigned": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/k=*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && \\alias k=*)",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "alias: k=*: Permission denied\n"
+      }
+    },
+    {
+      "id": "explain_a_pattern_beside_an_equals_sign_meets_its_path_rule",
+      "seq": 960064,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "assigned",
+      "session_profiles": {
+        "assigned": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/k=*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && echo k=*)",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "echo: k=*: Permission denied\n"
+      }
     }
   ]
 }

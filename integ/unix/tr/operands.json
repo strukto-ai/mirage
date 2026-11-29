@@ -254,11 +254,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "echo x | tr a b c",
+      "command": "echo x | tr a b c; printf 'a+b/c=\\n' | tr '+/' '-_'; printf 'abc\\n' | tr a -d; echo aab | tr a b -s",
       "expect": {
         "exit": 1,
-        "stdout": "",
-        "stderr": "tr: extra operand 'c'\nTry 'tr --help' for more information.\n"
+        "stdout": "a-b_c=\n-bc\n",
+        "stderr": "tr: extra operand 'c'\nTry 'tr --help' for more information.\ntr: extra operand '-s'\nTry 'tr --help' for more information.\n"
       },
       "flags": []
     },

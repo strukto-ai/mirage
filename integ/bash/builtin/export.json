@@ -28,11 +28,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "export ZEP1=v1; export -p | grep ZEP1",
+      "command": "export ZEP1=v1; export -p | grep ZEP1; (export $(echo zq1=1 zq2=2); names='zq3 zq4'; zq3=3 zq4=4; export $names; set -- zq5=5 zq6=6; export \"$@\"; declare $(echo zq7=7) zq8=8; f() { local $(echo zq9=9 zqa=a); echo \"$zq9$zqa\"; }; f; echo \"$zq1$zq2$zq5$zq6$zq7$zq8[${zq9-u}]\"; export -p | grep -c -E ' zq[1-6]='; export \"$(echo zqb=1 zqc=2)\"; echo \"[$zqb][${zqc-u}]\"; export $((1+1)); echo rc=$?; export zq{d,e}=1; echo \"$zqd$zqe\"; readonly $(echo zqf=1); typeset $(echo zqg=2); echo \"$zqf$zqg\"; v=; export $v zqh=1; echo \"rc=$? [$zqh]\"; n=\"zqi=1 zqj=2\"; export $n > /dev/null zqk=3 <<< x; echo \"$zqi$zqj$zqk\"; a=(zql=1 zqm=2); declare \"${a[@]}\"; echo \"[$zql$zqm]\")",
       "expect": {
         "exit": 0,
-        "stdout": "declare -x ZEP1=\"v1\"\n",
-        "stderr": ""
+        "stdout": "declare -x ZEP1=\"v1\"\n9a\n125678[u]\n6\n[1 zqc=2][u]\nrc=1\n11\n12\nrc=0 [1]\n123\n[12]\n",
+        "stderr": "bash: line 1: export: `2': not a valid identifier\n"
       }
     },
     {
@@ -133,11 +133,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "export -z; echo rc=$?",
+      "command": "export -z; echo rc=$?; (export zq1=1 -p; echo rc=$?; declare -r zq2=1 -x zq3=2; echo rc=$?; declare -p zq2 zq3; v='-x -r'; declare $v zq4=1; declare -p zq4)",
       "expect": {
         "exit": 0,
-        "stdout": "rc=2\n",
-        "stderr": "bash: line 1: export: -z: invalid option\nexport: usage: export [-fn] [name[=value] ...] or export -p\n"
+        "stdout": "rc=2\nrc=1\nrc=1\ndeclare -r zq2=\"1\"\ndeclare -r zq3=\"2\"\ndeclare -rx zq4=\"1\"\n",
+        "stderr": "bash: line 1: export: -z: invalid option\nexport: usage: export [-fn] [name[=value] ...] or export -p\nbash: line 1: export: `-p': not a valid identifier\nbash: line 1: declare: `-x': not a valid identifier\n"
       }
     },
     {

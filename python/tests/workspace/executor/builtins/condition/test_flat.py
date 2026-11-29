@@ -2,6 +2,7 @@ from typing import cast
 
 import pytest
 
+from mirage.types import PathSpec
 from mirage.workspace.executor.builtins.condition import (
     CondContext,
     CondError,
@@ -53,6 +54,21 @@ async def test_flat_binary_string_and_integer_operators():
     assert await eval_flat(_ctx(), ["3", "-lt", "10"]) is True
     assert await eval_flat(_ctx(), ["10", "-le", "3"]) is False
     assert await eval_flat(_ctx(), ["!", "a", "=", "b"]) is True
+
+
+@pytest.mark.asyncio
+async def test_string_operators_read_a_path_word_as_typed():
+    # bash compares the words, not the files: `[ ./a.txt = a.txt ]` is
+    # false though both name /data/a.txt, and a glob's match compares by
+    # the name it expanded to. Only a file operator reads the path.
+    typed = PathSpec.from_str_path("./a.txt", cwd="/data")
+    assert typed.virtual == "/data/a.txt"
+    assert await eval_flat(_ctx(), [typed, "=", "./a.txt"]) is True
+    assert await eval_flat(_ctx(), [typed, "=", "/data/a.txt"]) is False
+    assert await eval_flat(_ctx(), [typed, "!=", "a.txt"]) is True
+    assert await eval_flat(_ctx(), ["./b.txt", ">", typed]) is True
+    assert await eval_flat(_ctx(), ["-n", typed]) is True
+    assert await eval_flat(_ctx(), [typed]) is True
 
 
 @pytest.mark.asyncio
@@ -116,6 +132,41 @@ async def test_file_pair_operators_match_bash(line, expected):
         "mkdir -p /w/d; printf a > /w/d/a.txt; "
         "touch -d '2020-01-01 00:00:00' /w/d/a.txt; "
         "printf bb > /w/d/b.txt; ln -s d/a.txt /w/l; cd /w"
+    )
+    io = await ws.shell(line)
+    assert io.exit_code == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,expected",
+    [
+        ("[ /w/d/a.txt = ./d/a.txt ]", 1),
+        ("[ d/a.txt = ./d/a.txt ]", 1),
+        ("[ d/a.txt != ./d/a.txt ]", 0),
+        ("[ d/a.txt = d/a.txt ]", 0),
+        ("[ d/a.tx? = d/a.txt ]", 0),
+        ("[ d/a.txt = d/a.tx? ]", 0),
+        ("[ '*.nope' = *.nope ]", 0),
+        ("[ 'd/*.nope' = d/*.nope ]", 0),
+        ("test d/a.txt = d/a.txt -a /w/d/a.txt != d/a.txt", 0),
+        ("[ d/b.txt \\> d/a.txt ]", 0),
+        ("[ ./d/a.txt \\< d/a.txt ]", 0),
+        ("[ -z d/*.nope ]", 1),
+        ("[ d/a.txt -ef ./d/a.txt ]", 0),
+        ("[ d/*.txt = d/a.txt ]", 2),
+    ],
+)
+async def test_string_operators_match_bash(line, expected):
+    # Pinned against GNU bash 5.2: a string operator compares the words,
+    # so two spellings of one file differ, a glob's match compares by the
+    # name it expanded to and an unmatched glob by the word as typed;
+    # -ef still reads the files, and two matches are too many arguments.
+    from mirage import RAMVFS, MountMode, Workspace
+
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell(
+        "mkdir -p /w/d; printf a > /w/d/a.txt; printf bb > /w/d/b.txt; cd /w"
     )
     io = await ws.shell(line)
     assert io.exit_code == expected

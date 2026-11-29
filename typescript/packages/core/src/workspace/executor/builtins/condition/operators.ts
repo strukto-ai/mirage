@@ -24,7 +24,7 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
 import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES } from '../../../../shell/constants.ts'
 import { ArithError } from '../../../../shell/errors.ts'
-import { FileType, MountMode, PathSpec, type FileStat } from '../../../../types.ts'
+import { FileType, MountMode, PathSpec, wordText, type FileStat } from '../../../../types.ts'
 import { isoTimestamp } from '../../../../utils/dates.ts'
 import { CycleError, dottedSpelling, resolvePath } from '../../../../utils/path.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
@@ -106,12 +106,14 @@ async function pathKind(
   return ['file', stat]
 }
 
+/** Evaluate a unary operator. A string operator reads the word as typed
+ * (`wordText`); only a file operator reads the path it names. */
 export async function applyUnary(
   ctx: CondContext,
   op: string,
   val: string | PathSpec,
 ): Promise<boolean> {
-  const text = scopePath(val)
+  const text = wordText(val)
   if (op === '-n') return text !== ''
   if (op === '-z') return text === ''
   if (op === '-v') {
@@ -235,14 +237,18 @@ function toInt(ctx: CondContext, text: string): bigint {
   return BigInt(trimmed)
 }
 
+/** Evaluate a test/[ binary operator. Strings and integers compare the
+ * words as typed, so two spellings of one file differ (`[ ./a = a ]` is
+ * false, as in bash) and a glob's match compares by the name it expanded
+ * to; only `-nt`, `-ot` and `-ef` read the paths. */
 export async function applyBinary(
   ctx: CondContext,
   left: string | PathSpec,
   op: string,
   right: string | PathSpec,
 ): Promise<boolean> {
-  const lt = scopePath(left)
-  const rt = scopePath(right)
+  const lt = wordText(left)
+  const rt = wordText(right)
   if (op === '=' || op === '==') return lt === rt
   if (op === '!=') return lt !== rt
   if (op === '<') return compareCodePoints(lt, rt) < 0

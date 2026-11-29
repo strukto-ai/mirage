@@ -14,13 +14,21 @@
 
 from typing import Any, Callable
 
+from mirage.cache.index.scope import command_scope
 from mirage.io import IOResult
+from mirage.io.yield_budget import YieldBudget
 from mirage.shell.call_stack import CallStack
-from mirage.shell.helpers import get_declaration_keyword, get_text
+from mirage.shell.helpers import (
+    REDIRECT_NODE_TYPES,
+    get_declaration_keyword,
+    get_text,
+)
 from mirage.shell.types import NodeType as NT
 from mirage.shell.variable import VarAttr
 from mirage.shell.voice import shell_voice
 from mirage.shell.xtrace import trace_array, trace_command
+from mirage.types import PathSpec, word_text
+from mirage.utils.glob_walk import has_glob, unmark_globs
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.builtins import handle_declare_functions
 from mirage.workspace.executor.builtins.declare.constants import (
@@ -35,7 +43,9 @@ from mirage.workspace.executor.builtins.declare.types import (
 )
 from mirage.workspace.executor.builtins.help import flag_help
 from mirage.workspace.executor.builtins.shared import builtin_usage, fail
-from mirage.workspace.expand import expand_node
+from mirage.workspace.expand import classify_word, expand_node
+from mirage.workspace.expand.globs import glob_options, resolve_globs
+from mirage.workspace.expand.parts import expand_words
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.assignment import expand_array_items
@@ -78,6 +88,54 @@ def _declare_option_refusal(
         f"{shell_voice()}{cmd}: {sign}{bad}: invalid option\n{builtin_usage(cmd)}",
         2,
     )
+
+
+async def _operand_words(
+    word: Any,
+    context: EvaluationContext,
+    execute_fn: Callable[..., Any],
+    registry: MountRegistry,
+    namespace: Namespace,
+    cs: CallStack | None,
+) -> list[str]:
+    """The words an operand that is no assignment comes to.
+
+    bash expands it as it does any command's word, so it splits and
+    globs: ``export $names`` marks each name, ``export $(cat .env)``
+    each assignment and ``export "$@"`` each parameter. An unquoted
+    expansion that comes back empty is no word at all (``export
+    $UNSET`` is a bare ``export`` and prints the listing), while a
+    quoted one is the empty operand the builtin refuses.
+
+    Args:
+        word (Any): the operand's node.
+        context (EvaluationContext): the evaluation's session and frame.
+        execute_fn (Callable): recursive execute for substitutions.
+        registry (MountRegistry): mount registry for glob resolution.
+        namespace (Namespace): addressing authority holding the links.
+        cs (CallStack | None): function-call scope, if any.
+    """
+    session = context.session
+    fields = await expand_words([word], context, execute_fn, cs)
+    if not any(has_glob(field) for field in fields):
+        return [unmark_globs(field) for field in fields]
+    # A declaration is no command, but its glob reads listings all the
+    # same, so it gets a scope of its own.
+    async with command_scope():
+        # One word can expand to a million, so classifying them yields.
+        budget = YieldBudget()
+        classified: list[str | PathSpec] = []
+        for field in fields:
+            classified.append(classify_word(field, registry, session.cwd))
+            await budget.run()
+        resolved = await resolve_globs(
+            classified,
+            registry,
+            noglob=bool(session.shell_options.get("noglob")),
+            links=namespace.session_links(session),
+            options=glob_options(session),
+        )
+    return [word_text(item) for item in resolved]
 
 
 async def execute_declaration(
@@ -141,46 +199,29 @@ async def execute_declaration(
             expanded = await expand_node(child, context, execute_fn, cs)
             operands.append(expanded)
             traced.append(expanded)
-        elif child.type in (
-            NT.SIMPLE_EXPANSION,
-            NT.EXPANSION,
-            NT.CONCATENATION,
-            NT.WORD,
-            NT.VARIABLE_NAME,
-            NT.STRING,
-            NT.RAW_STRING,
-            NT.ANSI_C_STRING,
-            NT.TRANSLATED_STRING,
+            continue
+        if child.type in REDIRECT_NODE_TYPES:
+            # A redirect typed among the operands is the statement's.
+            continue
+        # Every other operand is an ordinary word: a bare `readonly
+        # NAME` parses as a variable_name, a quoted assignment (`export
+        # 'FOO=bar'`) as a string, and an expansion or a substitution
+        # may come to several words or to none.
+        for expanded in await _operand_words(
+            child, context, execute_fn, registry, namespace, cs
         ):
-            # A bare `readonly NAME` / `export NAME` operand parses as
-            # a variable_name, not a word, and a quoted assignment
-            # (`export 'FOO=bar'`) as a plain string operand.
-            expanded = await expand_node(child, context, execute_fn, cs)
-            if not expanded and child.type in (
-                NT.SIMPLE_EXPANSION,
-                NT.EXPANSION,
-            ):
-                # An *unquoted* expansion that came back empty is
-                # removed by word splitting, so `export $UNSET` is a
-                # bare `export` and prints the listing. A quoted one
-                # is a real, empty operand: GNU answers both
-                # `export ""` and `export "$UNSET"` with
-                # ``export: `': not a valid identifier``, so it has
-                # to reach the builtin rather than vanish here.
-                continue
             traced.append(expanded)
-            if (
-                not opts_done
-                and expanded.startswith("-")
-                and len(expanded) > 1
-            ):
+            # bash reads options up to `--` or the first operand, so
+            # `export x=1 -p` refuses `-p` as a name.
+            options = not opts_done and not operands
+            if options and expanded.startswith("-") and len(expanded) > 1:
                 flag_words.append(expanded)
                 if expanded == "--":
                     opts_done = True
                 else:
                     flag_chars.update(expanded[1:])
             elif (
-                not opts_done
+                options
                 and expanded.startswith("+")
                 and len(expanded) > 1
                 and keyword not in VISIBLE_SCOPE_BUILTINS

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from mirage.io.yield_budget import YieldBudget
@@ -29,6 +29,7 @@ async def expand_words(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None = None,
+    assignments: Sequence[bool] = (),
 ) -> list[str]:
     """Expand parsed child nodes to words that still know their quoting.
 
@@ -36,21 +37,27 @@ async def expand_words(
     expansion anywhere in a word splits (``q$x`` too) and quoted text
     never does. A glob character quoting made literal travels under its
     own mark, so `"/data/"*.txt` still globs while `'/data/*'.txt` does
-    not; ``unmark_globs`` takes the marks off.
+    not; ``unmark_globs`` takes the marks off. A word bash reads as an
+    assignment neither splits nor globs: it stays one word, its glob
+    characters under the same marks.
 
     Args:
         parts (list[Any]): the word nodes to expand.
         context (EvaluationContext): the evaluation's session and frame.
         execute_fn (Callable): evaluator for command substitutions.
         call_stack (CallStack | None): shell call stack.
+        assignments (Sequence[bool]): which of ``parts`` bash reads as
+            assignments (``assignment_words``); none when empty.
     """
     result: list[str] = []
     # Each word expands in one step; the line yields between words, so a
     # cancel or its deadline lands before the last.
     budget = YieldBudget()
-    for part in parts:
+    for at, part in enumerate(parts):
+        assigned = at < len(assignments) and assignments[at]
+        mode = "assigned" if assigned else "fields"
         result.extend(
-            await expand(part, "fields", context, execute_fn, call_stack)
+            await expand(part, mode, context, execute_fn, call_stack)
         )
         await budget.run()
     return result

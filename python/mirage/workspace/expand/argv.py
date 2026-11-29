@@ -29,6 +29,9 @@ from mirage.utils.glob_walk import (
     unmark_globs,
 )
 from mirage.workspace.evaluation import EvaluationContext
+from mirage.workspace.executor.builtins.alias.operands import (
+    assignment_words,
+)
 from mirage.workspace.executor.builtins.condition.operands import (
     TEST_NAMES,
     file_operands,
@@ -137,7 +140,9 @@ async def expand_argv(
             way a listing does.
     """
     session = context.session
-    expanded = await expand_words(parts, context, execute_fn, call_stack)
+    expanded = await expand_words(
+        parts, context, execute_fn, call_stack, assignment_words(parts)
+    )
     if not expanded:
         return Argv(name="", args=(), operands=())
     # `set -f` turns pathname expansion off, which is the same word for

@@ -168,11 +168,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "alias axe=1\nunalias axe; alias axe; echo rc=$?; unalias nope; echo rc=$?",
+      "command": "alias axe=1\nunalias axe; alias axe; echo rc=$?; unalias nope; echo rc=$?; alias 'a b=c'; echo rc=$?; alias 'a b' 'a/b'; echo rc=$?; (unalias -a; alias -p zq=1; echo rc=$?; alias; alias zq=1; alias -p zr=2; alias)",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\nrc=1\n",
-        "stderr": "bash: line 2: alias: axe: not found\nbash: line 2: unalias: nope: not found\n"
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=0\nalias zq='1'\nalias zq='1'\nalias zr='2'\n",
+        "stderr": "bash: line 2: alias: axe: not found\nbash: line 2: unalias: nope: not found\nbash: line 2: alias: `a b': invalid alias name\nbash: line 2: alias: a b: not found\nbash: line 2: alias: a/b: not found\n"
       }
     },
     {
@@ -203,11 +203,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "alias aq=\"it's\"; alias aq; unalias aq",
+      "command": "alias aq=\"it's\"; alias aq; unalias aq; (v='a  zq9'; alias aq=$v; alias aq; alias 'aq'=$v; alias aq; set -- p q; alias aq=$*; alias aq; alias aq={$v,c}; alias aq; HOME=/h; alias aq=a:~/x; alias aq)",
       "expect": {
         "exit": 0,
-        "stdout": "alias aq='it'\\''s'\n",
-        "stderr": ""
+        "stdout": "alias aq='it'\\''s'\nalias aq='a  zq9'\nalias aq='a'\nalias aq='p q'\nalias aq='c'\nalias aq='a:/h/x'\n",
+        "stderr": "bash: line 1: alias: zq9: not found\nbash: line 1: alias: zq9: not found\n"
       }
     },
     {
