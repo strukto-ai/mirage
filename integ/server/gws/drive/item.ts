@@ -35,6 +35,8 @@ export function pushRevision(item: DriveItem): void {
     id: `${item.id}-r${String(item.revisions.length + 1)}`,
     modifiedTime: item.modifiedTime,
     md5Checksum: md5(item.content),
+    mimeType: item.mimeType,
+    originalFilename: item.originalFilename === '' ? item.name : item.originalFilename,
     content: Buffer.from(item.content),
   })
 }

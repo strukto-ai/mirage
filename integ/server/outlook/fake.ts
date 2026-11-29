@@ -15,6 +15,7 @@
 import { Prisma, PrismaClient } from '../../generated/outlook/index.js'
 import type { Dmmf, Fake } from '../kit/typescript/index.ts'
 import { config, type C } from './config.ts'
+import { forgetUids } from './imap.ts'
 import { outlookRoutes } from './routes.ts'
 
 // The fixture is the mailbox: its folders (a child folder names its parent),
@@ -31,4 +32,5 @@ export const outlookFake: Fake<C> = {
     attachments: 'OutlookAttachment',
   },
   routes: outlookRoutes,
+  afterReset: (_db, tenants, sql) => forgetUids(sql, tenants),
 }

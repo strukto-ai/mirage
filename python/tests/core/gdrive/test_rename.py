@@ -284,3 +284,52 @@ async def test_rename_whose_landing_went_through_is_finished(google_account):
     assert [(item["id"], item["name"]) for item in items] == [
         (src_id, "dst.txt")
     ]
+
+
+EARLY = "2020-01-01T00:00:00.000Z"
+LATE = "2030-01-01T00:00:00.000Z"
+
+
+@pytest.mark.asyncio
+async def test_rename_onto_an_older_file_of_a_shared_name_replaces_it(
+    google_account,
+):
+    # The older a.txt lists under its id; a move onto that path replaces
+    # it, held by the name Drive gives it.
+    old = await google_account.upload("a.txt", b"old")
+    new = await google_account.upload("a.txt", b"new")
+    await google_account.patch(old, modifiedTime=EARLY)
+    await google_account.patch(new, modifiedTime=LATE)
+    src_id = await google_account.upload("src.txt", b"src")
+    await call(
+        rename,
+        readdir,
+        google_account.drive_accessor(),
+        spec("/src.txt"),
+        dst=spec(f"/a__{old}.txt"),
+    )
+    assert sorted(
+        item["id"] for item in await google_account.items()
+    ) == sorted([new, src_id])
+    assert (await google_account.item(src_id))["name"] == f"a__{old}.txt"
+
+
+@pytest.mark.asyncio
+async def test_rename_undone_gives_an_older_file_its_shared_name_back(
+    google_account,
+):
+    old = await google_account.upload("a.txt", b"old")
+    new = await google_account.upload("a.txt", b"new")
+    await google_account.patch(old, modifiedTime=EARLY)
+    await google_account.patch(new, modifiedTime=LATE)
+    await google_account.upload("dst.txt", b"dst")
+    await google_account.refuse("DELETE", FILE, 403, DENIED, REASON)
+    with pytest.raises(PermissionError):
+        await call(
+            rename,
+            readdir,
+            google_account.drive_accessor(),
+            spec(f"/a__{old}.txt"),
+            dst=spec("/dst.txt"),
+        )
+    assert (await google_account.item(old))["name"] == "a.txt"

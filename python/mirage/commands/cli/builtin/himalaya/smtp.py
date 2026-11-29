@@ -19,7 +19,6 @@ from email.policy import default as default_policy
 import aiosmtplib
 
 from mirage.core.email.config import EmailConfig, access_token_of
-from mirage.vfs.secrets import reveal_secret
 
 IMPLICIT_TLS_PORT = 465
 
@@ -48,6 +47,7 @@ async def send_raw(config: EmailConfig, raw: bytes) -> Message:
     # when secure is false. An account with an access token signs in with
     # AUTH XOAUTH2 with the token asked for at this send.
     token = access_token_of(config)
+    password = config.password
 
     async def oauth_token() -> str:
         return token or ""
@@ -57,7 +57,7 @@ async def send_raw(config: EmailConfig, raw: bytes) -> Message:
         hostname=config.smtp_host,
         port=config.smtp_port,
         username=config.username,
-        password=None if token is not None else reveal_secret(config.password),
+        password=None if password is None else password.get_secret_value(),
         oauth_token_generator=None if token is None else oauth_token,
         use_tls=config.smtp_port == IMPLICIT_TLS_PORT,
         start_tls=None,

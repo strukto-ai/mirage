@@ -18,7 +18,8 @@ import type { Schema } from '../wire/fields.ts'
 // checked against: the Drive API discovery document (revision 20261117),
 // every property of each schema the fake serves and of the schemas they
 // reach. A nested object is a schema of its own; null is a value with
-// nothing selectable inside.
+// nothing selectable inside, exportLinks' map included; `keys` is a map
+// whose keys the caller names (appProperties, properties).
 
 export const USER: Schema = {
   displayName: null,
@@ -101,7 +102,7 @@ export const PERMISSION: Schema = {
 }
 
 export const FILE: Schema = {
-  appProperties: null,
+  appProperties: 'keys',
   capabilities: {
     canAcceptOwnership: null,
     canAccessViaGenAi: null,
@@ -224,7 +225,7 @@ export const FILE: Schema = {
   parents: null,
   permissionIds: null,
   permissions: PERMISSION,
-  properties: null,
+  properties: 'keys',
   quotaBytesUsed: null,
   resourceKey: null,
   sha1Checksum: null,

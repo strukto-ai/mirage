@@ -177,3 +177,51 @@ async def test_a_folder_taking_anothers_name_keeps_its_own_children(
         (FileChangeKind.CREATE, "/drive/A"),
     ]
     assert _kinds(third) == [(FileChangeKind.DELETE, "/drive/A/c.txt")]
+
+
+@pytest.mark.asyncio
+async def test_a_newer_file_of_a_seen_name_reports_its_folder_unknown(
+    google_account,
+):
+    # A newer a.txt takes the name from the one a read placed, whose path
+    # now carries its id: the feed names only the new file, so the folder
+    # is reported for a fresh inventory.
+    folder = await google_account.folder("docs")
+    old = await google_account.upload("a.txt", b"old", folder)
+    hook = build_delta_hook(google_account.drive_accessor())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(old, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    new = await google_account.upload("a.txt", b"new", folder)
+    await google_account.patch(new, modifiedTime=EDITED_AGAIN)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(
+        old, name="b.txt", modifiedTime="2030-01-03T00:00:00.000Z"
+    )
+    third = await hook.pull(ROOT, second.checkpoint)
+    assert _kinds(first) == [(FileChangeKind.UPDATE, "/drive/docs/a.txt")]
+    assert _kinds(second) == [
+        (FileChangeKind.UPDATE, "/drive/docs/a.txt"),
+        (FileChangeKind.UNKNOWN, "/drive/docs"),
+    ]
+    assert _kinds(third) == [
+        (FileChangeKind.DELETE, f"/drive/docs/a__{old}.txt"),
+        (FileChangeKind.CREATE, "/drive/docs/b.txt"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_change_in_an_older_folder_of_a_shared_name_is_at_its_id(
+    google_account,
+):
+    old = await google_account.folder("twin")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.folder("twin")
+    inside = await google_account.upload("f.txt", b"f", old)
+    hook = build_delta_hook(google_account.drive_accessor())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(inside, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, f"/drive/twin__{old}/f.txt")
+    ]

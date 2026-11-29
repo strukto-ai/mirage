@@ -19,6 +19,8 @@ export interface Revision {
   id: string
   modifiedTime: string
   md5Checksum: string
+  mimeType: string
+  originalFilename: string
   content: Buffer
 }
 

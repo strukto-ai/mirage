@@ -29,7 +29,7 @@ from mirage.types import DirListing, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.vfs.gdrive import GoogleDriveConfig, GoogleDriveVFS
 from mirage.workspace import Workspace
-from tests.fixtures.google_account import DRIVES, FILE, FILES, UNTIL_CLEARED
+from tests.fixtures.google_account import DRIVES, FILES, UNTIL_CLEARED
 from tests.fixtures.handed import entry_at
 
 ROOT = PathSpec(vfs_path="", virtual="/", directory="/")
@@ -389,9 +389,10 @@ async def test_a_shared_drive_root_carries_no_content_token(google_account):
 async def test_a_listed_file_deleted_since_is_looked_up_again(
     google_account, replaced
 ):
-    """Drive answers 404 for the id a listing named once another client
-    deletes the file; the folder is listed again, and what it names at
-    the path now answers, None for nothing.
+    """Once another client deletes the file a listing named, the
+    folder's items of its name no longer give the path to it; the folder
+    is listed again, and what it names at the path now answers, None for
+    nothing.
     """
     folder = await google_account.folder("docs")
     listed_id = await google_account.upload("a.txt", b"old", folder)
@@ -414,14 +415,16 @@ async def test_a_listed_file_deleted_since_is_looked_up_again(
 
 @pytest.mark.asyncio
 async def test_a_refused_lookup_of_a_listed_file_is_raised(google_account):
-    """Only Drive's 404 sends the folder to be listed again; a refusal
-    reaches the caller as it is."""
+    """A refusal of the query that confirms a listed row reaches the
+    caller as it is."""
     folder = await google_account.folder("docs")
     await google_account.upload("a.txt", b"a", folder)
     accessor = google_account.drive_accessor()
     path = PathSpec.from_str_path("/docs/a.txt")
     listed = await entry_at(readdir, accessor, path)
-    await google_account.refuse("GET", FILE, HTTPStatus.FORBIDDEN, "Forbidden")
+    await google_account.refuse(
+        "GET", FILES, HTTPStatus.FORBIDDEN, "Forbidden"
+    )
     with pytest.raises(GoogleApiError) as raised:
         await live_row(accessor, path, listed)
     assert raised.value.status == HTTPStatus.FORBIDDEN
@@ -494,7 +497,8 @@ async def test_a_listed_older_file_of_a_shared_name_is_still_there(
     google_account,
 ):
     """The id a row names is confirmed under the name the listing gave
-    it, the id included, so a write to it goes to that file."""
+    it, the id included, by one query for the items of the name it
+    shares, so a write to it goes to that file."""
     folder = await google_account.folder("docs")
     old = await google_account.upload("a.txt", b"old", folder)
     new = await google_account.upload("a.txt", b"new", folder)
@@ -508,4 +512,55 @@ async def test_a_listed_older_file_of_a_shared_name_is_still_there(
     assert row is not None
     assert row.name == f"a__{old}.txt"
     assert row.extra["file_id"] == old
-    assert await google_account.log() == [("get", old)]
+    assert row.extra["shared_name"] == "a.txt"
+    assert await google_account.log() == [("list", folder)]
+
+
+@pytest.mark.asyncio
+async def test_a_newer_file_of_the_name_filed_since_takes_the_path(
+    google_account,
+):
+    """Another client filing a newer file of a listed name takes the
+    name: the path names the newer file now, and a change to the path
+    lands on it, not on the one the listing named."""
+    folder = await google_account.folder("docs")
+    listed_id = await google_account.upload("a.txt", b"old", folder)
+    await google_account.patch(listed_id, modifiedTime=EARLY)
+    accessor = google_account.drive_accessor()
+    path = PathSpec.from_str_path("/docs/a.txt")
+    listed = await entry_at(readdir, accessor, path)
+    newer = await google_account.upload("a.txt", b"new", folder)
+    await google_account.patch(newer, modifiedTime=LATE)
+    row = await live_row(accessor, path, listed)
+    assert row is not None
+    assert row.extra["file_id"] == newer
+
+
+@pytest.mark.asyncio
+async def test_an_older_files_path_goes_with_the_newer_one(google_account):
+    """An older file's path carries its id only while a newer file holds
+    the name: once the newer one is gone the older lists by the name,
+    and the path with its id names nothing."""
+    folder = await google_account.folder("docs")
+    old = await google_account.upload("a.txt", b"old", folder)
+    new = await google_account.upload("a.txt", b"new", folder)
+    await google_account.patch(old, modifiedTime=EARLY)
+    await google_account.patch(new, modifiedTime=LATE)
+    accessor = google_account.drive_accessor()
+    path = PathSpec.from_str_path(f"/docs/a__{old}.txt")
+    listed = await entry_at(readdir, accessor, path)
+    await google_account.delete(new)
+    assert await live_row(accessor, path, listed) is None
+
+
+def test_a_name_held_outright_is_never_an_alias():
+    """A file literally named like another's alias keeps its name; the
+    alias takes the id once more."""
+    listed = listed_names(
+        [
+            {"id": "X", "name": "a.txt", "modifiedTime": EARLY},
+            {"id": "Y", "name": "a.txt", "modifiedTime": LATE},
+            {"id": "Z", "name": "a__X.txt", "modifiedTime": EARLY},
+        ]
+    )
+    assert listed == ["a__X__X.txt", "a.txt", "a__X.txt"]

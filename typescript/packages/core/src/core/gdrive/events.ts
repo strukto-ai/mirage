@@ -24,11 +24,12 @@ import {
   settle,
 } from '../../events/delta.ts'
 import { virtualOf } from '../../events/payload.ts'
+import { compareCodePoints } from '../../utils/sort.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { feedCheckpoint, feedState } from '../google/events.ts'
-import { uniqueSharedDriveName } from './readdir.ts'
+import { listedNames, namedSiblings, uniqueSharedDriveName, vfsName } from './readdir.ts'
 import { rootContext } from './resolve.ts'
 
 /**
@@ -45,11 +46,18 @@ function filenameOf(item: DriveFile): string {
   return item.name + (MIME_TO_EXT[item.mimeType ?? ''] ?? '')
 }
 
+/** A virtual path on the mount as a path below its root, '' for the root. */
+function relative(root: PathSpec, virtual: string): string {
+  const top = virtualOf(root, '')
+  const below = top === '/' ? virtual : virtual.slice(top.length)
+  return below.replace(/^\/+|\/+$/g, '')
+}
+
 /**
  * Where items sit on a Drive mount, found by their parents up to the mount
- * root, for one read. Each folder looked up is kept (name and parent, by id)
- * in `folders`, which the checkpoint carries to the next read. Mirrors
- * Python's `_Places`.
+ * root, for one read. Each folder looked up is kept (the name its folder's
+ * listing gives it, and its parent, by id) in `folders`, which the checkpoint
+ * carries to the next read. Mirrors Python's `_Places`.
  */
 class Places {
   readonly folders: Record<string, [string, string]>
@@ -95,6 +103,31 @@ class Places {
     return folderPath(folderId, this.top, this.folders, (id) => this.lookUp(id))
   }
 
+  /** The id of the folder at a mount path, among those looked up, null for none. */
+  async folderAt(path: string): Promise<string | null> {
+    if (path === '') return this.top
+    for (const folderId of Object.keys(this.folders)) {
+      if ((await this.folder(folderId)) === path) return folderId
+    }
+    return null
+  }
+
+  /**
+   * The name its folder's listing gives `item`: its own, or with its id when a
+   * newer item beside it shares it.
+   */
+  async listed(item: DriveFile, parent: string): Promise<string> {
+    const siblings = await namedSiblings(
+      this.drive,
+      parent,
+      item.driveId ?? null,
+      new Set([vfsName(item)]),
+    )
+    const names = listedNames(siblings)
+    const at = siblings.findIndex((one) => one.id === item.id)
+    return names[at] ?? vfsName(item)
+  }
+
   /**
    * A folder's name and parent, null when it is gone; a shared drive's root
    * sits under an unscoped mount's root by the name its listing gives it, and
@@ -115,7 +148,9 @@ class Places {
       const name = this.scoped ? '' : await this.driveName(folderId)
       return [name, name !== '' ? this.top : '']
     }
-    return [item.name, parents[0] ?? '']
+    const parent = parents[0]
+    if (parent === undefined) return [item.name, '']
+    return [await this.listed(item, parent), parent]
   }
 
   /** The name the root listing gives a shared drive, '' when it is no longer listed. */
@@ -214,11 +249,19 @@ export class GDriveDeltaHook implements DeltaHook {
       }
     }
     const moves = new Map<string, string | null>()
+    const shares = await Shares.read(drive, places, root, entries, seen)
+    for (const [itemId] of entries) {
+      const folder = places.folders[itemId]
+      const listed = shares.listed.get(itemId)
+      if (folder !== undefined && listed !== undefined) folder[0] = listed
+    }
+    shares.follow(places, root, seen, moves)
     for (const [itemId, item, gone] of entries) {
       let where: string | null = null
       if (item !== null) {
         const base = await places.under(item.parents ?? [])
-        if (base !== null) where = virtualOf(root, `${base}/${filenameOf(item)}`)
+        const name = shares.listed.get(itemId) ?? filenameOf(item)
+        if (base !== null) where = virtualOf(root, `${base}/${name}`)
       }
       if (gone && where !== null && !Object.hasOwn(seen, itemId)) seen[itemId] = where
       const now = gone ? null : where
@@ -227,12 +270,151 @@ export class GDriveDeltaHook implements DeltaHook {
       if (was !== null && was !== now) moves.set(was, now)
     }
     movedBelow(seen, moves, new Set(entries.map(([itemId]) => itemId)))
+    for (const folder of [...shares.crowded].sort(compareCodePoints)) {
+      changes.push([FileChangeKind.UNKNOWN, virtualOf(root, folder)])
+    }
     const events = changesUnder(root, changes, observed)
     if (unknown) events.push(lostAt(root, observed))
     return new Delta({
       changes: events,
       checkpoint: encode(token, top, places.kept(), seen),
     })
+  }
+}
+
+/**
+ * The id of the folder that was at a mount path when the last read ended: one
+ * placed there then, else one there now, null for none. Mirrors Python's
+ * `_folder_was`.
+ */
+async function folderWas(
+  places: Places,
+  root: PathSpec,
+  seen: Readonly<Record<string, string>>,
+  path: string,
+): Promise<string | null> {
+  if (path !== '') {
+    for (const folderId of Object.keys(places.folders)) {
+      const was = seen[folderId]
+      if (was !== undefined && relative(root, was) === path) return folderId
+    }
+  }
+  return places.folderAt(path)
+}
+
+/**
+ * How the names items share fall in the folders one read touches.
+ *
+ * Drive lets items of a folder share a name, and a listing names the newest by
+ * it and each older one by its id (`listedNames`), so a change to one of them
+ * moves the others' paths: a newer one filed takes the name, the newest
+ * leaving gives it back. Each folder an item of the read is in, or left, is
+ * asked once for the items of those names (`namedSiblings`). A folder where an
+ * item the feed did not name holds a name beside another, or one the read's
+ * newest left, is crowded: names moved there past what the feed says, so it is
+ * reported UNKNOWN for a fresh inventory. Mirrors Python's `_Shares`.
+ */
+class Shares {
+  readonly listed = new Map<string, string>()
+  readonly crowded = new Set<string>()
+  private readonly siblings: [string, string, DriveFile][] = []
+
+  /** Ask each touched folder for the items of the touched names. */
+  static async read(
+    drive: DriveApi,
+    places: Places,
+    root: PathSpec,
+    entries: readonly [string, DriveFile | null, boolean][],
+    seen: Readonly<Record<string, string>>,
+  ): Promise<Shares> {
+    const shares = new Shares()
+    const changed = new Set(entries.map(([itemId]) => itemId))
+    const wanted = new Map<string, Set<string>>()
+    const left = new Map<string, Set<string>>()
+    const paths = new Map<string, string>()
+    const corpus = new Map<string, string | null>()
+    const want = (into: Map<string, Set<string>>, folder: string, name: string): void => {
+      const names = into.get(folder) ?? new Set<string>()
+      names.add(name)
+      into.set(folder, names)
+    }
+    for (const [itemId, item, gone] of entries) {
+      let slot: [string, string] | null = null
+      const parent = item?.parents?.[0]
+      if (item !== null && parent !== undefined) {
+        const base = await places.under(item.parents ?? [])
+        if (base !== null) {
+          slot = [parent, filenameOf(item)]
+          want(wanted, parent, slot[1])
+          paths.set(parent, base)
+          corpus.set(parent, item.driveId ?? null)
+        }
+      }
+      const was = seen[itemId]
+      if (was === undefined) continue
+      const rel = relative(root, was)
+      const cut = rel.lastIndexOf('/')
+      const oldDir = cut === -1 ? '' : rel.slice(0, cut)
+      const oldName = rel.slice(cut + 1)
+      if (oldName.includes(`__${itemId}`)) continue
+      const folder = await folderWas(places, root, seen, oldDir)
+      const base = folder === null ? null : await places.folder(folder)
+      if (folder === null || base === null) {
+        shares.crowded.add(oldDir)
+        continue
+      }
+      if (gone || slot?.[0] !== folder || slot[1] !== oldName) {
+        want(wanted, folder, oldName)
+        want(left, folder, oldName)
+        paths.set(folder, base)
+        if (!corpus.has(folder)) corpus.set(folder, item?.driveId ?? null)
+      }
+    }
+    for (const [folder, names] of wanted) {
+      const siblings = await namedSiblings(drive, folder, corpus.get(folder) ?? null, names)
+      const held = new Map<string, number>()
+      const kept = new Set<string>()
+      for (const sibling of siblings) {
+        const name = vfsName(sibling)
+        held.set(name, (held.get(name) ?? 0) + 1)
+        if (!changed.has(sibling.id)) kept.add(name)
+      }
+      const path = paths.get(folder) ?? ''
+      for (const name of names) {
+        if (!kept.has(name)) continue
+        if ((held.get(name) ?? 0) > 1 || left.get(folder)?.has(name) === true) {
+          shares.crowded.add(path)
+        }
+      }
+      const listed = listedNames(siblings)
+      siblings.forEach((sibling, at) => {
+        shares.listed.set(sibling.id, listed[at] ?? vfsName(sibling))
+        if (!changed.has(sibling.id)) shares.siblings.push([folder, path, sibling])
+      })
+    }
+    return shares
+  }
+
+  /**
+   * Carry what the read did not name to the names it lists under now: a kept
+   * folder's name, and a placed item's path, a folder's new path among `moves`
+   * so what it holds follows.
+   */
+  follow(
+    places: Places,
+    root: PathSpec,
+    seen: Record<string, string>,
+    moves: Map<string, string | null>,
+  ): void {
+    for (const [folder, base, sibling] of this.siblings) {
+      const name = this.listed.get(sibling.id) ?? vfsName(sibling)
+      if (Object.hasOwn(places.folders, sibling.id)) places.folders[sibling.id] = [name, folder]
+      const was = seen[sibling.id]
+      const now = virtualOf(root, `${base}/${name}`)
+      if (was === undefined || was === now) continue
+      seen[sibling.id] = now
+      if (sibling.mimeType === FOLDER_MIME) moves.set(was, now)
+    }
   }
 }
 

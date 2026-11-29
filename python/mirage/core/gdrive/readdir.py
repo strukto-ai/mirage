@@ -13,17 +13,18 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
 import aiohttp
 
 from mirage.accessor.gdrive import GDriveAccessor
+from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.fingerprint import drive_fingerprint
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT
+from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
@@ -68,7 +69,10 @@ def listed_names(items: Sequence[Mapping[str, Any]]) -> list[str]:
     files with ids of their own, not revisions of one. The most recently
     modified keeps the name, the one a path names, and every other lists
     as ``<stem>__<id><ext>``, the id before the extension so the file
-    still opens by its type, the stem cut so the name fits NAME_MAX.
+    still opens by its type, the stem cut so the name fits NAME_MAX. A
+    name some item holds outright is never another's: an alias it would
+    take carries the id again (``<stem>__<id>__<id><ext>``) until it is
+    free.
 
     Args:
         items (Sequence[dict]): Drive file resources of one folder.
@@ -81,20 +85,46 @@ def listed_names(items: Sequence[Mapping[str, Any]]) -> list[str]:
             best.get("modifiedTime") or ""
         ):
             newest[name] = item
-    return [
-        name if newest[name] is item else _with_id(item, name)
-        for name, item in zip(names, items, strict=True)
-    ]
+    taken = set(newest)
+    listed: list[str] = []
+    for name, item in zip(names, items, strict=True):
+        if newest[name] is not item:
+            name = _alias(item, name, taken)
+            taken.add(name)
+        listed.append(name)
+    return listed
 
 
-def _with_id(item: Mapping[str, Any], name: str) -> str:
-    """``name`` with the item's id before its extension.
+def _alias(item: Mapping[str, Any], name: str, taken: Collection[str]) -> str:
+    """The first of ``name`` with the item's id once, twice, ... that no
+    other name holds, while the ids still fit NAME_MAX.
 
     Args:
         item (dict): the Drive file resource.
         name (str): its rendered vfs filename.
+        taken (Collection[str]): the names already given out.
     """
-    suffix = f"__{item.get('id', '')}"
+    times = 1
+    alias = _with_id(item, name)
+    while (
+        alias in taken
+        and byte_length(f"__{item.get('id', '')}" * (times + 1))
+        < NAME_MAX_BYTES
+    ):
+        times += 1
+        alias = _with_id(item, name, times)
+    return alias
+
+
+def _with_id(item: Mapping[str, Any], name: str, times: int = 1) -> str:
+    """``name`` with the item's id before its extension, ``times`` over.
+
+    Args:
+        item (dict): the Drive file resource.
+        name (str): its rendered vfs filename.
+        times (int): how many times the id is written.
+    """
+    suffix = f"__{item.get('id', '')}" * times
     mime = item.get("mimeType") or ""
     native = MIME_TO_EXT.get(mime)
     if native:
@@ -113,14 +143,58 @@ def _with_id(item: Mapping[str, Any], name: str) -> str:
 def listed_rows(items: Sequence[Mapping[str, Any]]) -> list[FileStat]:
     """One folder's items as its listing names them (``listed_names``).
 
+    A row listed under its id keeps the name it shares in
+    ``extra["shared_name"]``: what Drive calls it, which a change that
+    names it (a replace, a move undone) compares and writes back.
+
     Args:
         items (Sequence[dict]): Drive file resources of one folder.
     """
     rows: list[FileStat] = []
     for item, name in zip(items, listed_names(items), strict=True):
         row = stat_from_item(item)
-        rows.append(row if row.name == name else replace(row, name=name))
+        if row.name != name:
+            row = replace(
+                row, name=name, extra={**row.extra, "shared_name": row.name}
+            )
+        rows.append(row)
     return rows
+
+
+def _drive_names(rendered: str) -> list[str]:
+    """The Drive names an item may hold to list as ``rendered``: that
+    name, and the name without a Google file's suffix.
+
+    Args:
+        rendered (str): a vfs filename.
+    """
+    names = [rendered]
+    for ext in MIME_TO_EXT.values():
+        if rendered.endswith(ext) and len(rendered) > len(ext):
+            names.append(rendered[: -len(ext)])
+    return names
+
+
+async def named_siblings(
+    drive: DriveApi,
+    folder_id: str,
+    drive_id: str | None,
+    rendered: Collection[str],
+) -> list[DriveFile]:
+    """A folder's untrashed items that list as one of ``rendered`` or
+    share it, from one query: every item a listing would weigh to name
+    them, so ``listed_names`` over the answer names them as the whole
+    folder's listing does.
+
+    Args:
+        drive (DriveApi): the Drive client.
+        folder_id (str): the folder.
+        drive_id (str | None): its shared drive, None for My Drive.
+        rendered (Collection[str]): the vfs filenames.
+    """
+    names = sorted({name for one in rendered for name in _drive_names(one)})
+    files = await drive.list_files(folder_id, drive_id=drive_id, names=names)
+    return [item for item in files if vfs_name(item) in rendered]
 
 
 def resource_type_for(mime: str) -> str:
@@ -197,12 +271,14 @@ async def live_row(
     """What is at ``path`` now, for a change about to be made to it.
 
     A listed row names its item by id, and another client may have moved,
-    renamed or trashed the item since: a change made by that id would land
-    on a file at another path. One ``files.get`` confirms the item still
-    has the name and the folders the listing gave it, the name with its id
-    when another item of the folder shares it; otherwise that folder is
-    listed again, and what it names at the path answers, None for
-    nothing. A row that names no folder (a Shared Drive) is taken as is.
+    renamed or trashed the item since, or filed a newer item of its name
+    beside it, which takes the name: a change made by that id would land
+    on a file at another path. One query reads the folder's items of the
+    row's name and of the name it shares, and when they still give the
+    path to the item, with the folders the listing gave it, its row
+    answers; otherwise the folder is listed again, and what it names at
+    the path answers, None for nothing. A row that names no folder (a
+    Shared Drive) is taken as is.
 
     Args:
         accessor (GDriveAccessor): Drive accessor.
@@ -213,26 +289,22 @@ async def live_row(
     if entry is None or not folders:
         return entry
     drive = accessor.drive
-    try:
-        item = await drive.get_file(entry.extra["file_id"])
-    except GoogleApiError as exc:
-        if exc.status != 404:
-            raise
-        logger.debug("listed id for %s is gone: %s", path.virtual, exc)
-    else:
-        row = stat_from_item(item)
-        if (
-            not item.get("trashed")
-            and entry.name in (row.name, _with_id(item, row.name))
-            and row.extra.get("parents") == folders
-        ):
-            return replace(row, name=entry.name)
-    files = await drive.list_files(
-        folder_id=folders[0], drive_id=entry.extra.get("drive_id")
+    drive_id = entry.extra.get("drive_id")
+    names = {entry.name, entry.extra.get("shared_name", entry.name)}
+    siblings = await named_siblings(drive, folders[0], drive_id, names)
+    row = next(
+        (one for one in listed_rows(siblings) if one.name == entry.name), None
     )
+    if (
+        row is not None
+        and row.extra["file_id"] == entry.extra["file_id"]
+        and row.extra.get("parents") == folders
+    ):
+        return row
+    logger.debug("listed row for %s moved; listing again", path.virtual)
+    files = await drive.list_files(folders[0], drive_id=drive_id)
     return next(
-        (row for row in listed_rows(files) if row.name == entry.name),
-        None,
+        (one for one in listed_rows(files) if one.name == entry.name), None
     )
 
 

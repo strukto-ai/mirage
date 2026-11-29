@@ -354,6 +354,8 @@ export interface Rows {
     fileId: string
     modifiedTime: string
     md5Checksum: string
+    mimeType: string
+    originalFilename: string
     content: Uint8Array<ArrayBuffer>
     seq: number
   }[]
@@ -590,6 +592,8 @@ export function buildRows(tenant: string, st: GwsState): Rows {
         fileId: item.id,
         modifiedTime: revision.modifiedTime,
         md5Checksum: revision.md5Checksum,
+        mimeType: revision.mimeType,
+        originalFilename: revision.originalFilename,
         content: blob(revision.content),
         seq: (revisionSeq += 1),
       })

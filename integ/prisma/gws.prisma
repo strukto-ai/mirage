@@ -95,32 +95,32 @@ model Drive {
 }
 
 model DriveFile {
-  tenant       String
-  id           String
-  name         String
-  mimeType     String
-  trashed      Boolean @default(false)
-  starred      Boolean @default(false)
-  createdTime  String
-  modifiedTime String
+  tenant           String
+  id               String
+  name             String
+  mimeType         String
+  trashed          Boolean @default(false)
+  starred          Boolean @default(false)
+  createdTime      String
+  modifiedTime     String
   // Drive's change count and the name the content arrived under (empty for
   // the item's own name), which files.get reports as version and
   // originalFilename.
-  version          Int    @default(1)
-  originalFilename String @default("")
-  content      Bytes   @default("")
-  driveId      String?
-  seq          Int     @default(0)
+  version          Int     @default(1)
+  originalFilename String  @default("")
+  content          Bytes   @default("")
+  driveId          String?
+  seq              Int     @default(0)
 
-  drive       Drive?          @relation("DriveFiles", fields: [tenant, driveId], references: [tenant, id])
-  parents     DriveParent[]   @relation("ChildEdges")
-  children    DriveParent[]   @relation("ParentEdges")
-  revisions   Revision[]
-  permissions Permission[]
-  doc         Doc?
-  spreadsheet Spreadsheet?
+  drive        Drive?        @relation("DriveFiles", fields: [tenant, driveId], references: [tenant, id])
+  parents      DriveParent[] @relation("ChildEdges")
+  children     DriveParent[] @relation("ParentEdges")
+  revisions    Revision[]
+  permissions  Permission[]
+  doc          Doc?
+  spreadsheet  Spreadsheet?
   presentation Presentation?
-  form        Form?
+  form         Form?
 
   @@id([tenant, id])
   @@index([tenant, driveId])
@@ -192,13 +192,15 @@ model DriveParent {
 }
 
 model Revision {
-  tenant       String
-  id           String
-  fileId       String
-  modifiedTime String
-  md5Checksum  String
-  content      Bytes
-  seq          Int    @default(0)
+  tenant           String
+  id               String
+  fileId           String
+  modifiedTime     String
+  md5Checksum      String
+  mimeType         String @default("")
+  originalFilename String @default("")
+  content          Bytes
+  seq              Int    @default(0)
 
   file DriveFile @relation(fields: [tenant, fileId], references: [tenant, id])
 

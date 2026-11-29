@@ -41,9 +41,10 @@ async function copyChildren(drive: DriveApi, src: DriveNode, dstFolderId: string
  * Delete the item a move or copy replaced, while it is still there. Drive
  * deletes by id wherever the item went, so it is read again first: one another
  * writer trashed, renamed or moved while the replacement landed no longer holds
- * the destination and is left as it is. Drive has no conditional delete;
- * reading it just before leaves one request for another writer's move to land
- * in. Mirrors Python's `delete_replaced`.
+ * the destination and is left as it is. An item listed under its id is held by
+ * the name it shares. Drive has no conditional delete; reading it just before
+ * leaves one request for another writer's move to land in. Mirrors Python's
+ * `delete_replaced`.
  */
 export async function deleteReplaced(drive: DriveApi, row: FileStat): Promise<void> {
   const fileId = row.extra.file_id as string
@@ -55,7 +56,9 @@ export async function deleteReplaced(drive: DriveApi, row: FileStat): Promise<vo
   const then = new Set(parents ?? [])
   const moved =
     parents !== undefined && (now.size !== then.size || [...then].some((id) => !now.has(id)))
-  if (there.name !== row.name || moved) return
+  const shared = row.extra.shared_name
+  const held = typeof shared === 'string' ? shared : row.name
+  if (there.name !== held || moved) return
   await drive.deleteFile(fileId)
 }
 

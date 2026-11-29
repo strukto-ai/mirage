@@ -966,6 +966,54 @@ async function driveLinksHttp(at: string): Promise<void> {
   ])
   const refused = await api(`${base}/drive/v3/files/${String(plain.id)}?fields=bogus`, 't1')
   eq('drive links: a field the resource lacks is refused by name', refused.status, 400)
+  const at1 = `${base}/drive/v3/files/${String(plain.id)}`
+  const inside = await api(`${at1}?fields=name/typo`, 't1')
+  eq('drive links: a field selected inside a scalar is refused', inside.status, 400)
+  const keyed = await api(`${at1}?fields=appProperties/any`, 't1')
+  eq('drive links: appProperties takes any key', keyed.status, 200)
+  const rejected = await api(`${at1}?fields=bogus`, 't1', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'renamed.csv' }),
+  })
+  const kept = obj((await api(`${at1}?fields=name`, 't1')).body)
+  eq(
+    'drive links: a write whose fields are refused changes nothing',
+    [rejected.status, kept.name ?? null],
+    [400, 'notes.csv'],
+  )
+  await post(`${at1}/permissions`, 't1', { type: 'anyone', role: 'reader' })
+  const shared = obj((await api(`${at1}?fields=shared`, 't1')).body)
+  eq('drive links: a file granted to anyone is shared', shared.shared ?? null, true)
+  await api(`${base}/upload/drive/v3/files/${String(plain.id)}?uploadType=media`, 't1', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'text/html' },
+    body: '<p>x</p>',
+  })
+  const revisions = obj((await api(`${at1}/revisions?fields=revisions(mimeType)`, 't1')).body)
+  eq(
+    'drive links: each revision keeps the type its content arrived as',
+    revisions.revisions ?? null,
+    [{ mimeType: 'text/csv' }, { mimeType: 'text/html' }],
+  )
+  const order = async (by: string): Promise<JsonValue[]> =>
+    arr(
+      obj((await api(`${base}/drive/v3/files?orderBy=${by}&fields=files(name)`, 't1')).body).files,
+    ).map((one) => obj(one).name ?? null)
+  const bySize = await order('quotaBytesUsed')
+  eq(
+    'drive links: quota order reads a Sheets file as the 1024 bytes it reports',
+    bySize.indexOf('S') > bySize.indexOf('notes.csv'),
+    true,
+  )
+  await made({ name: '\u{1F600} smile' })
+  await made({ name: ' private' })
+  const byName = await order('name')
+  eq(
+    'drive links: name order runs by code point, an emoji after U+E000',
+    byName.indexOf('\u{1F600} smile') > byName.indexOf(' private'),
+    true,
+  )
 }
 
 function message(subject: string): JsonValue {

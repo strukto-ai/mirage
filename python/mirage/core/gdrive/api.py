@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -41,6 +41,7 @@ class DriveApi(Protocol):
         folder_id: str,
         drive_id: str | None = None,
         limit: int | None = None,
+        names: Sequence[str] = (),
     ) -> list[DriveFile]: ...
 
     async def list_children(
@@ -137,9 +138,14 @@ class DriveClient:
         folder_id: str,
         drive_id: str | None = None,
         limit: int | None = None,
+        names: Sequence[str] = (),
     ) -> list[DriveFile]:
         return await drive.list_files(
-            self.token_manager, folder_id, drive_id=drive_id, limit=limit
+            self.token_manager,
+            folder_id,
+            drive_id=drive_id,
+            limit=limit,
+            names=names,
         )
 
     async def list_children(

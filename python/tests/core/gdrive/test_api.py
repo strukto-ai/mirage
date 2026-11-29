@@ -40,9 +40,9 @@ BODY = {"name": "n"}
 DELEGATIONS = [
     Delegation(
         "list_files",
-        ("f1", "d1", 1),
+        ("f1", "d1", 1, ["a.txt"]),
         ("f1",),
-        {"drive_id": "d1", "limit": 1},
+        {"drive_id": "d1", "limit": 1, "names": ["a.txt"]},
     ),
     Delegation(
         "list_children",

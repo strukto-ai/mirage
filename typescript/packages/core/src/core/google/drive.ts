@@ -97,7 +97,8 @@ export function listFiles(
     pageSize?: number
     modifiedAfter?: string | null
     modifiedBefore?: string | null
-    name?: string | null
+    /** Keep only the items holding one of these exact names; empty keeps every name. */
+    names?: readonly string[]
     /**
      * Stop once this many files are in hand and do not request another
      * page. An emptiness probe wants one entry, and `pageSize` alone
@@ -115,10 +116,12 @@ export function listFiles(
   const pageSize = opts.pageSize ?? 1000
   const modifiedAfter = opts.modifiedAfter ?? null
   const modifiedBefore = opts.modifiedBefore ?? null
-  const name = opts.name ?? null
+  const names = opts.names ?? []
   const limit = opts.limit ?? null
   const parts: string[] = [`'${folderId}' in parents`]
-  if (name !== null) parts.push(`name='${escapeQueryValue(name)}'`)
+  if (names.length > 0) {
+    parts.push(`(${names.map((one) => `name='${escapeQueryValue(one)}'`).join(' or ')})`)
+  }
   if (mimeType !== null) parts.push(`mimeType='${mimeType}'`)
   if (!trashed) parts.push('trashed=false')
   if (modifiedAfter !== null) parts.push(`modifiedTime >= '${modifiedAfter}'`)

@@ -201,6 +201,8 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
         id: r.id,
         modifiedTime: r.modifiedTime,
         md5Checksum: r.md5Checksum,
+        mimeType: r.mimeType,
+        originalFilename: r.originalFilename,
         content: bytes(r.content),
       })),
       permissions: (permissionsOf.get(row.id) ?? []).map((p): Permission => ({
