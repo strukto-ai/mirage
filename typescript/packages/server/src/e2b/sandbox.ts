@@ -79,7 +79,10 @@ export type FileOperation =
     }
   | { readonly kind: 'move'; readonly path: string; readonly destination: string }
 
-/** Ends a command's admission; it may throw an `HttpError` to answer the command with. */
+/**
+ * Ends a command's admission; it may throw an `HttpError` to answer the
+ * command with. The route waits for it with no time limit.
+ */
 export type EndCommand = (end: CommandEnd) => Promise<void>
 
 /**
@@ -87,7 +90,8 @@ export type EndCommand = (end: CommandEnd) => Promise<void>
  * refuse it, and the limits it holds that work to. A refusal throws an
  * `HttpError` (`@struktoai/mirage-server/errors`), which the route answers.
  * Each `signal` aborts when the client leaves, the sandbox stops or, for a
- * command, its deadline passes. A host passes none to run the work as it is.
+ * command, its deadline passes, and once the request is done. A host passes
+ * none to run the work as it is.
  */
 export interface DataHooks {
   /**
@@ -102,7 +106,11 @@ export interface DataHooks {
    * An upload's body is read inside `work`, so a refusal reads none of it.
    */
   file?<T>(operation: FileOperation, signal: AbortSignal, work: () => Promise<T>): Promise<T>
-  /** The largest upload body taken, in bytes, at most `MAX_UPLOAD_BYTES`. */
+  /**
+   * The largest upload body taken, in bytes, multipart framing included. It
+   * is at most the server's own 64 MiB, which a value that is not a finite
+   * number of zero or more leaves in place.
+   */
   maxUploadBytes?: number
 }
 

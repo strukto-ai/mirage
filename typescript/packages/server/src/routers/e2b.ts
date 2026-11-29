@@ -638,6 +638,7 @@ function downloadOf(
   const canceled = new AbortController()
   const connection = AbortSignal.any([closed, canceled.signal])
   return new Promise((resolve, reject) => {
+    let answered = false
     const read = { kind: 'read', path } as const
     const running = withFiles(sandbox, hooks, read, connection, async (files, signal) => {
       const source = await files.read(path)
@@ -651,6 +652,7 @@ function downloadOf(
       try {
         sandbox.stopped.throwIfAborted()
         signal.throwIfAborted()
+        answered = true
         resolve(
           new ReadableStream({
             start(controller) {
@@ -692,6 +694,9 @@ function downloadOf(
       }
     })
     void running.catch(reject)
+    void running.catch((error: unknown) => {
+      if (answered) console.debug('sandbox download ended with an error:', error)
+    })
   })
 }
 
@@ -730,7 +735,11 @@ function registerData(
         throw new FileError('invalid_argument', 'expected a multipart file upload')
       }
       const hooks = hooksOf(request)
-      const maxBytes = Math.min(hooks.maxUploadBytes ?? Infinity, constants.MAX_UPLOAD_BYTES)
+      const limit = hooks.maxUploadBytes ?? constants.MAX_UPLOAD_BYTES
+      const maxBytes =
+        Number.isFinite(limit) && limit >= 0
+          ? Math.min(limit, constants.MAX_UPLOAD_BYTES)
+          : constants.MAX_UPLOAD_BYTES
       const write = { kind: 'write', path } as const
       return await withFiles(sandbox, hooks, write, request.closed, async (files, signal) => [
         await files.write(path, await multipartFile(request, contentType, signal, maxBytes)),
