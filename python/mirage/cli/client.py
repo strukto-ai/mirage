@@ -52,7 +52,8 @@ from mirage.server.paths import mirage_home
 logger = logging.getLogger(__name__)
 
 REMOTE_PROBE_TIMEOUT_SECONDS = 10.0
-# The code of the error a server on its way out answers a request with.
+# What a server on its way out says: the code of the error it answers a
+# request with, and its status at ``/v1/daemon/ready``.
 SHUTTING_DOWN = "shutting_down"
 
 
@@ -133,19 +134,29 @@ class DaemonClient:
             headers["Authorization"] = f"Bearer {token}"
         return headers
 
-    def request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        idempotent: bool = False,
+        **kwargs: Any,
+    ) -> httpx.Response:
         """Send a request to the daemon.
 
         A daemon this client may start can exit idle between two of its
-        requests, or as one reaches it. On its way out it builds nothing:
-        it refuses the connection, drops it, or answers that it is
-        shutting down, and the request did nothing. Once it is gone a
-        daemon is started in its place, and a request whose body can be
-        sent twice goes once more.
+        requests, or as one reaches it. One that refuses the connection,
+        or answers that it is shutting down, did nothing with the request:
+        once it is gone a daemon is started in its place, and a request
+        whose body can be sent twice goes once more. One that drops the
+        connection may have taken the request first, so only an
+        idempotent request goes again.
 
         Args:
             method (str): the HTTP method.
             path (str): the path under the daemon's URL.
+            idempotent (bool): the request does the same sent twice, as a
+                create that names its workspace does.
             **kwargs (Any): what ``httpx.Client.request`` takes.
         """
         extra = kwargs.pop("headers", {})
@@ -163,9 +174,7 @@ class DaemonClient:
             if not resend:
                 raise
         except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
-            # A daemon that still answers is not going, and may have taken
-            # the request before the connection dropped.
-            if not resend or self.is_reachable():
+            if not (resend and idempotent and self._gone()):
                 raise
         else:
             if not (resend and self._shutting_down(answer) and self._gone()):
@@ -188,21 +197,37 @@ class DaemonClient:
         return error is not None and error.get("code") == SHUTTING_DOWN
 
     def _gone(self, timeout: float = 30.0) -> bool:
-        """Whether the daemon stops answering within ``timeout`` seconds.
-
-        One that is shutting down answers ``/v1/health`` until it stops
-        listening, and another started before then could not take its
-        port.
+        """Whether a daemon on its way out is gone within ``timeout``
+        seconds, so another can take its port. True at once when none is
+        going: nothing listens, or the daemon there serves.
 
         Args:
             timeout (float): seconds the daemon has to go.
         """
         deadline = time.monotonic() + timeout
-        while self.is_reachable():
+        while self._going():
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.05)
         return True
+
+    def _going(self) -> bool:
+        """Whether the daemon on the port is on its way out: it says it is
+        shutting down, or holds the port without answering. A daemon
+        another command started in its place says it is ready."""
+        try:
+            said = self._client.get(
+                "/v1/daemon/ready", timeout=0.5, headers=self.headers()
+            )
+        except httpx.RequestError as exc:
+            logger.debug("the daemon did not say whether it is ready: %s", exc)
+            return self._listening()
+        try:
+            body = said.json()
+        except ValueError as exc:
+            logger.debug("the daemon's readiness is not JSON: %s", exc)
+            return False
+        return isinstance(body, dict) and body.get("status") == SHUTTING_DOWN
 
     def stream(
         self, method: str, path: str, **kwargs: Any

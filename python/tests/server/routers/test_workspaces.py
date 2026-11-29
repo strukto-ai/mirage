@@ -1369,6 +1369,45 @@ async def test_no_workspace_is_built_once_the_server_is_told_to_stop(by):
 
 
 @pytest.mark.asyncio
+async def test_a_workspace_still_building_when_the_server_is_told_to_stop():
+    # A create asked before the shutdown and built after it registered its
+    # workspace and answered 201 on a server that was going down. The
+    # secret is read on the workspace's own loop, so it is held with
+    # thread-safe events.
+    entered = threading.Event()
+    release = threading.Event()
+
+    async def gated_token(
+        config: HeldSourceConfig, ref: str
+    ) -> ResolvedSecret:
+        entered.set()
+        await asyncio.to_thread(release.wait)
+        return ResolvedSecret(fields={"credential": f"xoxb-{ref}"})
+
+    register_secrets("going-src", HeldSourceConfig, gated_token)
+    stopped = asyncio.Event()
+    app = build_app(idle_grace_seconds=10.0, on_idle_exit=stopped.set)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            building = asyncio.create_task(
+                client.post(
+                    "/v1/workspaces", json=_slack_body("going-src", "late")
+                )
+            )
+            assert await asyncio.to_thread(entered.wait, 5)
+            asked = await client.post("/v1/daemon/shutdown")
+            assert asked.status_code == 200
+            release.set()
+            late = await building
+            listed = await client.get("/v1/workspaces")
+    assert late.status_code == 503
+    assert late.json()["error"]["code"] == "shutting_down"
+    assert "late" not in [w["id"] for w in listed.json()["items"]]
+
+
+@pytest.mark.asyncio
 async def test_a_server_nothing_stops_builds_after_its_exit_event():
     app, exit_event = _make_app_with_short_grace(grace=0.05)
     async with app.router.lifespan_context(app):

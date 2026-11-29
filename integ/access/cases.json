@@ -626,7 +626,7 @@
   "stop": "1 stopped",
   "kill": "killed",
   "idle_exit": "exited",
-  "create_as_the_daemon_goes": "0 after",
+  "create_as_the_daemon_goes": "shutting_down 0 after",
   "mcp_unnamed": "2 1",
   "mcp_named": "kept\nkept\n",
   "mcp_unknown_session": "2",

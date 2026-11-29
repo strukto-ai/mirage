@@ -33,8 +33,9 @@ from mirage.cli.output import (
     handle_response,
 )
 from mirage.cli.policy import keep_policy_names
-from mirage.cli.settings import header, resolve_workspace
+from mirage.cli.settings import header, is_local_url, resolve_workspace
 from mirage.cli.vfs import WORKSPACE
+from mirage.utils.ids import new_workspace_id
 from mirage.utils.yaml import parse_yaml
 
 app = typer.Typer(no_args_is_help=True, help="Manage workspaces.")
@@ -392,13 +393,24 @@ def create_cmd(
     )
     if workspace_id:
         body["id"] = workspace_id
+    named = "id" in body or (
+        body.get("config", {}).get("workspace_id") is not None
+    )
     with make_client() as client:
         client.ensure_running()
+        # This CLI's own daemon may be sent the create twice, since it can
+        # exit as the request reaches it. So the workspace has its id
+        # before the request goes, and sent twice the create makes that
+        # one. A remote server is sent it once and names the workspace.
+        if not named and is_local_url(client.settings.url):
+            body["id"] = new_workspace_id()
+            named = True
         r = client.request(
             "POST",
             "/v1/workspaces",
             json=body,
             params={"explain": "true"} if explain else None,
+            idempotent=named,
         )
     created = handle_response(r)
     if not explain and isinstance(created, dict):
@@ -482,7 +494,9 @@ def start_cmd(
     with make_client() as client:
         client.ensure_running()
         r = client.request(
-            "POST", f"/v1/workspaces/{quote(workspace_id, safe='')}/start"
+            "POST",
+            f"/v1/workspaces/{quote(workspace_id, safe='')}/start",
+            idempotent=True,
         )
     started = handle_response(r)
     header(f"started {workspace_id}")

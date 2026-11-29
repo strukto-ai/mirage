@@ -141,6 +141,16 @@ def refused_build(exc: Exception, fixed: str) -> HttpError:
     return HttpError(ErrorCode.INVALID_REQUEST, fixed)
 
 
+def _shutting_down() -> HttpError:
+    """What a build answers on a server that is shutting down, before it
+    starts and again once it is built: a server told to stop while a
+    workspace builds would register it, answer it as created, and go
+    down with it.
+    """
+    refused("shutting_down")
+    return HttpError(ErrorCode.SHUTTING_DOWN, "server is shutting down")
+
+
 async def _has_state(request: Request, workspace_id: str) -> bool:
     """Whether the server's state root holds state for ``workspace_id``.
 
@@ -258,8 +268,7 @@ async def _claimed(
     """
     registry = request.app.state.registry
     if registry.draining:
-        refused("shutting_down")
-        raise HttpError(ErrorCode.SHUTTING_DOWN, "server is shutting down")
+        raise _shutting_down()
     if not registry.has_room():
         refused("max_workspaces")
         raise HttpError(
@@ -674,6 +683,8 @@ async def open_workspace(
                         mountpoint,
                         backend=backend,
                     )
+                if registry.draining:
+                    raise _shutting_down()
                 if not ephemeral:
                     await registry.save_config(wid, written)
                 entry = registry.add(
@@ -1013,6 +1024,9 @@ async def clone_workspace(
             # block the schema refuses, is the caller's mistake -- the
             # answer create, load and the historical clone already give.
             raise refused_build(e, "override could not be built")
+        if registry.draining:
+            await new_ws.close()
+            raise _shutting_down()
         try:
             entry = registry.add(
                 new_ws, workspace_id=wid, owner=request.state.account
@@ -1142,6 +1156,9 @@ async def load_workspace(request: Request) -> WorkspaceDetail:
             # other override the deployment got wrong; so is an upload
             # that is not a snapshot.
             raise refused_build(e, "snapshot could not be loaded")
+        if registry.draining:
+            await runner.stop()
+            raise _shutting_down()
         try:
             entry = registry.add(
                 runner,

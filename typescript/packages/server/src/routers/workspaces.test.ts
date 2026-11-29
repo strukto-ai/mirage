@@ -177,6 +177,49 @@ describe('workspaces router', () => {
     },
   )
 
+  // A create asked before the shutdown and built after it registered its
+  // workspace and answered 201 on a server that was going down.
+  it('refuses a workspace still building when the server is told to stop', async () => {
+    let entered = (): void => undefined
+    const reached = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release = (): void => undefined
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    registerSecrets(
+      'going-src',
+      LoadAccountConfig,
+      async (_config: LoadAccountConfig, ref: string) => {
+        entered()
+        await gate
+        return { fields: { credential: `xoxb-${ref}` } }
+      },
+    )
+    const app = buildApp({ idleGraceSeconds: 10, onIdleExit: () => undefined })
+    try {
+      const building = app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: slackPayload('going-src', 'late'),
+      })
+      await reached
+      const asked = await app.inject({ method: 'POST', url: '/v1/daemon/shutdown' })
+      expect(asked.statusCode).toBe(200)
+      release()
+      const late = await building
+      expect(late.statusCode).toBe(503)
+      expect(late.json<{ error: { code: string } }>().error.code).toBe('shutting_down')
+      const listed = await app.inject({ method: 'GET', url: '/v1/workspaces' })
+      const ids = listed.json<{ items: { id: string }[] }>().items.map((w) => w.id)
+      expect(ids).not.toContain('late')
+    } finally {
+      release()
+      await app.close()
+    }
+  })
+
   it('builds after a shutdown nothing acts on', async () => {
     const app = buildApp()
     try {

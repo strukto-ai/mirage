@@ -1324,20 +1324,32 @@ async def lifecycle(
     )
     token = (home / "auth_token").read_text().strip()
     auth = {"Authorization": f"Bearer {token}"}
+    running = False
     deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        lines = httpx.get(f"{url}/v1/workspaces/drains/lines", headers=auth)
-        if any(line["ended_at"] is None for line in lines.json()["items"]):
-            break
+    while not running and time.monotonic() < deadline:
         await asyncio.sleep(0.2)
-    httpx.post(f"{url}/v1/daemon/shutdown", headers=auth)
-    code, _, err = await cli(
-        "workspace", "create", str(config), "--id", "after"
-    )
-    got["create_as_the_daemon_goes"] = (
-        f"{code} {' '.join(ids()) if alive() else err.strip()[-120:]}"
-    )
-    await busy
+        lines = httpx.get(f"{url}/v1/workspaces/drains/lines", headers=auth)
+        running = any(
+            line["ended_at"] is None for line in lines.json()["items"]
+        )
+    if running:
+        httpx.post(f"{url}/v1/daemon/shutdown", headers=auth)
+        said = httpx.get(f"{url}/v1/daemon/ready").json()["status"]
+        code, _, err = await cli(
+            "workspace", "create", str(config), "--id", "after"
+        )
+        got["create_as_the_daemon_goes"] = (
+            f"{said} {code} "
+            f"{' '.join(ids()) if alive() else err.strip()[-120:]}"
+        )
+        await busy
+    else:
+        # With no line to drain the daemon exits at once, and the create
+        # would pass by starting another without ever being refused.
+        code, _, err = await busy
+        got["create_as_the_daemon_goes"] = (
+            f"no line ran: {code} {err.strip()[-120:]}"
+        )
     await cli("workspace", "delete", "after")
 
     await cli("workspace", "create", str(config), "--id", "e")

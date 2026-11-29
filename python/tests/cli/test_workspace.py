@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 from mirage.cli import workspace as workspace_cli
+from mirage.cli.settings import DaemonSettings
 from mirage.cli.workspace import (
     _format_findings,
     _format_jobs,
@@ -109,6 +111,7 @@ class _FakeResponse:
 class _FakeClient:
     def __init__(self, answer: _FakeResponse) -> None:
         self.answer = answer
+        self.settings = DaemonSettings()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def __enter__(self):
@@ -318,6 +321,42 @@ def test_create_still_takes_id(fake, tmp_path):
     result = _invoke("create", str(config), "--id", "w2")
     assert result.exit_code == 0, result.output
     assert fake.calls[0][2]["json"]["id"] == "w2"
+
+
+def test_create_names_its_workspace_for_its_own_daemon(fake, tmp_path):
+    # This CLI's own daemon may be sent the create twice, since it can
+    # exit as the request reaches it: named first, the create makes that
+    # workspace however often it goes, never a second one.
+    config = tmp_path / "c.yaml"
+    config.write_text("mounts: {/: {vfs: ram}}\n")
+    result = _invoke("create", str(config))
+    assert result.exit_code == 0, result.output
+    kwargs = fake.calls[0][2]
+    assert uuid.UUID(kwargs["json"]["id"]).version == 7
+    assert kwargs["idempotent"] is True
+
+
+def test_create_leaves_the_id_to_a_config_that_names_it(fake, tmp_path):
+    config = tmp_path / "c.yaml"
+    config.write_text("workspace_id: named\nmounts: {/: {vfs: ram}}\n")
+    result = _invoke("create", str(config))
+    assert result.exit_code == 0, result.output
+    kwargs = fake.calls[0][2]
+    assert "id" not in kwargs["json"]
+    assert kwargs["idempotent"] is True
+
+
+def test_create_leaves_the_name_to_a_remote_server(fake, tmp_path):
+    # A remote server is sent the create once, and the hosted API reads a
+    # caller's id as the workspace's name.
+    fake.settings = DaemonSettings(url="https://mirage.example.com")
+    config = tmp_path / "c.yaml"
+    config.write_text("mounts: {/: {vfs: ram}}\n")
+    result = _invoke("create", str(config))
+    assert result.exit_code == 0, result.output
+    kwargs = fake.calls[0][2]
+    assert "id" not in kwargs["json"]
+    assert kwargs["idempotent"] is False
 
 
 def test_create_sends_a_policy_name_as_written(fake, tmp_path):

@@ -15,10 +15,11 @@
 import { createReadStream, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { JsonValue } from '@struktoai/mirage-core/types'
+import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
 import { keepPolicyNames } from './policy.ts'
-import { header, resolveWorkspace } from './settings.ts'
+import { header, isLocalUrl, resolveWorkspace } from './settings.ts'
 import { emit, fail, formatAge, formatTable, handleList, handleResponse } from './output.ts'
 import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 
@@ -532,7 +533,7 @@ async function createCmd(
   if ((configPath === undefined) === (opts.template === undefined)) {
     fail('give a config file or --template NAME, not both', 2)
   }
-  const body: { config?: unknown; template?: string; id?: string } = {}
+  const body: { config?: Record<string, unknown>; template?: string; id?: string } = {}
   if (opts.template !== undefined) {
     body.template = opts.template
   } else if (configPath !== undefined) {
@@ -544,11 +545,21 @@ async function createCmd(
   }
   const id = opts.workspace ?? opts.id
   if (id !== undefined) body.id = id
+  let named = id !== undefined || (body.config?.workspace_id ?? null) !== null
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: true })
+  // This CLI's own daemon may be sent the create twice, since it can exit
+  // as the request reaches it. So the workspace has its id before the
+  // request goes, and sent twice the create makes that one. A remote server
+  // is sent it once and names the workspace.
+  if (!named && isLocalUrl(c.settings.url)) {
+    body.id = newWorkspaceId()
+    named = true
+  }
   const explain = opts.explain === true
   const r = await c.request('POST', explain ? '/v1/workspaces?explain=true' : '/v1/workspaces', {
     body: JSON.stringify(body),
+    idempotent: named,
   })
   if (explain) {
     emit(
@@ -607,7 +618,9 @@ async function startCmd(id: string): Promise<void> {
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: true })
   const started = (await handleResponse(
-    await c.request('POST', `/v1/workspaces/${encodeURIComponent(id)}/start`),
+    await c.request('POST', `/v1/workspaces/${encodeURIComponent(id)}/start`, {
+      idempotent: true,
+    }),
   )) as { id: string }
   header(`started ${id}`)
   emit(started, (d) => `Started workspace ${d.id}.`)

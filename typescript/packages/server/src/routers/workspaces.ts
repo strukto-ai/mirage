@@ -417,11 +417,18 @@ async function claimed<T>(
   }
 }
 
+/**
+ * What a build answers on a server that is shutting down, before it starts
+ * and again once it is built: a server told to stop while a workspace
+ * builds would register it, answer it as created, and go down with it.
+ */
+function shuttingDown(): HttpError {
+  refused('shutting_down')
+  return new HttpError('shutting_down', 'server is shutting down')
+}
+
 function requireBuildRoom(registry: WorkspaceRegistry): void {
-  if (registry.draining) {
-    refused('shutting_down')
-    throw new HttpError('shutting_down', 'server is shutting down')
-  }
+  if (registry.draining) throw shuttingDown()
   if (!registry.hasRoom()) {
     refused('max_workspaces')
     throw new HttpError(
@@ -631,11 +638,13 @@ function openWorkspace<T>(
         for (const [prefix, [backend, mountpoint]] of Object.entries(args.kernelMounts)) {
           await deps.host.mountKernel(ws, prefix, mountpoint, backend)
         }
+        if (deps.registry.draining) throw shuttingDown()
         if (!ephemeral) await deps.registry.saveConfig(wid, config)
         entry = deps.registry.add(ws, wid, account, [], ephemeral)
         entry.configDigest = digest
       } catch (e) {
         await ws.close()
+        if (e instanceof HttpError) throw e
         throw new HttpError('conflict', (e as Error).message)
       }
       return finish(entry, true)
@@ -830,6 +839,10 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
     if (past !== null) {
       await ws.close()
       throw new HttpError('invalid_request', past)
+    }
+    if (deps.registry.draining) {
+      await ws.close()
+      throw shuttingDown()
     }
     let entry
     try {
@@ -1026,6 +1039,10 @@ async function cloneWorkspace(
       // block the schema refuses, is the caller's mistake -- the
       // answer create, load and the historical clone already give.
       throw refusedBuild(e, 'override could not be built')
+    }
+    if (deps.registry.draining) {
+      await newWs.close()
+      throw shuttingDown()
     }
     let entry
     try {
