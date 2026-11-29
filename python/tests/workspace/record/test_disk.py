@@ -210,6 +210,32 @@ async def test_a_stale_guard_does_not_cost_the_next_claim(tmp_path):
     assert os.listdir(tmp_path) == ["k.json"]
 
 
+# The holder released the lock as this writer looked (its stat finds
+# none), and another writer took it before this one's claim: this one
+# loses without writing, and the new holder's lock stays. Concurrent
+# writers reach this only when their timing lines up.
+@pytest.mark.asyncio
+async def test_a_lock_taken_again_after_it_went_loses_the_claim(
+    tmp_path, monkeypatch
+):
+    client = DiskRecordClient(str(tmp_path), "")
+    await client.put("k", {"generation": 0})
+    lock_path = client.path("k") + ".lock"
+    Path(lock_path).write_text("9999999")
+    stats = count()
+    real_stat = os.stat
+
+    def stat(path, *args, **kwargs):
+        if path == lock_path and next(stats) == 0:
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat)
+    assert not await client.cas_put("k", {"generation": 1}, 0)
+    assert json.loads(Path(client.path("k")).read_text()) == {"generation": 0}
+    assert sorted(os.listdir(tmp_path)) == ["k.json", "k.json.lock"]
+
+
 @pytest.mark.asyncio
 async def test_a_guard_reclaimed_mid_reclaim_still_lets_the_claim_win(
     tmp_path, monkeypatch

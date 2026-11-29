@@ -119,6 +119,27 @@ describe('DiskRecordClient lock reclaim and release', () => {
     },
   )
 
+  // The holder released the lock as this writer looked (its stat finds
+  // none), and another writer took it before this one's claim: this one loses
+  // without writing, and the new holder's lock stays. Concurrent writers
+  // reach this only when their timing lines up.
+  it('loses the claim to a lock taken again after it went', async () => {
+    const client = new DiskRecordClient(root, '')
+    await client.put('k', { generation: 0 })
+    const lock = `${client.path('k')}.lock`
+    writeFileSync(lock, '9999999')
+    let stats = 0
+    vi.mocked(fs.stat).mockImplementation((async (p: string, opts?: { bigint?: boolean }) => {
+      if (p === lock && stats++ === 0) {
+        throw Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' })
+      }
+      return real.stat(p, opts)
+    }) as typeof fs.stat)
+    expect(await client.casPut('k', { generation: 1 }, 0)).toBe(false)
+    expect(JSON.parse(readFileSync(client.path('k'), 'utf8'))).toEqual({ generation: 0 })
+    expect(readdirSync(root).sort()).toEqual(['k.json', 'k.json.lock'])
+  })
+
   it('lets the next claim win over a stale guard', async () => {
     const client = new DiskRecordClient(root, '')
     staleLock(client, 'k')
