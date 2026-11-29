@@ -598,3 +598,25 @@ async def test_exchange_failure_rolls_back_or_reports_leftover(
     assert io.exit_code == 1
     assert io.stderr == err
     assert files == after
+
+
+def test_mv_v(env):
+    env.create_file("mv_src.txt", b"hello")
+    result = env.run("mv -v /data/mv_src.txt /data/mv_dst.txt")
+    assert "->" in result
+
+
+def test_mv_n(env):
+    env.create_file("a.txt", b"aaa")
+    env.create_file("b.txt", b"bbb")
+    env.run("mv -n /data/a.txt /data/b.txt")
+    result = env.run("cat /data/b.txt")
+    assert "bbb" in result
+
+
+def test_mv_f(env):
+    env.create_file("a.txt", b"aaa")
+    env.create_file("b.txt", b"bbb")
+    env.run("mv -f /data/a.txt /data/b.txt")
+    result = env.run("cat /data/b.txt")
+    assert "aaa" in result

@@ -574,3 +574,43 @@ async def test_tree_l_draws_no_mount_added_under_a_link_name():
     io = await ws.shell("tree -l --noreport /d/root")
     assert await io.stdout_str() == "/d/root\n`-- a -> ../real\n    `-- f\n"
     assert io.exit_code == 0
+
+
+def test_tree_d(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 tree cannot stat virtual directories")
+    env.create_file("sub/a.txt", b"hi")
+    result = env.run("tree -d /data")
+    assert "a.txt" not in result
+    assert "sub" in result
+
+
+def test_tree_a(env):
+    env.create_file(".hidden", b"secret")
+    env.create_file("visible.txt", b"hi")
+    result = env.run("tree -a /data")
+    assert ".hidden" in result
+
+
+def test_tree_L(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 tree cannot stat virtual directories")
+    env.create_file("sub/deep/a.txt", b"hi")
+    result = env.run("tree -L 1 /data")
+    assert "sub" in result
+    assert "a.txt" not in result
+
+
+def test_tree_P(env):
+    env.create_file("hello.txt", b"hi")
+    env.create_file("world.txt", b"hi")
+    result = env.run("tree -P hello* /data")
+    assert "hello" in result
+
+
+def test_tree_I(env):
+    env.create_file("keep.txt", b"hi")
+    env.create_file("skip.log", b"hi")
+    result = env.run("tree -I '*.log' /data")
+    assert "keep.txt" in result
+    assert "skip.log" not in result

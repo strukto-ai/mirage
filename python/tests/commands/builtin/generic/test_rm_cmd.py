@@ -99,3 +99,39 @@ async def test_remove_tree_skips_a_child_gone_before_its_stat():
     )
     assert failures == []
     assert calls == [("rmdir", "/t/inner")]
+
+
+def test_rm_d(env):
+    env.run("mkdir /data/emptydir")
+    env.run("rm -d /data/emptydir")
+    result = env.run("ls /data/")
+    assert "emptydir" not in result
+
+
+def test_rm_r(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 cannot stat virtual directories for rm -r")
+    env.create_file("sub/a.txt", b"hello")
+    env.run("rm -r /data/sub")
+    result = env.run("find /data -name a.txt")
+    assert result.strip() == ""
+
+
+def test_rm_f(env):
+    result = env.run("rm -f /data/nonexistent.txt")
+    assert result.strip() == ""
+
+
+def test_rm_R(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 cannot stat virtual directories for rm -R")
+    env.create_file("sub/a.txt", b"hi")
+    env.run("rm -R /data/sub")
+    result = env.run("find /data -name a.txt")
+    assert result.strip() == ""
+
+
+def test_rm_v(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("rm -v /data/f.txt")
+    assert "f.txt" in result

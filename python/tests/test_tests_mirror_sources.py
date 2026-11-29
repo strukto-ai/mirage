@@ -31,10 +31,6 @@ UNMIRRORED_DIRS = {
         "suite is grouped per feature, not per module"
     ),
     "commands/custom": "exercises the public command-registration API, not a package",
-    "commands/native": (
-        "the native-binary harness: each case runs a real coreutils binary "
-        "and diffs mirage against it"
-    ),
     "config": "loader tests plus the bad-config YAML shared with the TypeScript tree",
     "config/fixtures": "the YAML files themselves",
     "e2e": (

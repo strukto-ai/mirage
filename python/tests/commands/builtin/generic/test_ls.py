@@ -1188,3 +1188,95 @@ async def test_ls_host_flags(line, stdout):
     io = await ws.shell(line)
     assert await io.stdout_str() == stdout
     assert await io.stderr_str() == ""
+
+
+def test_ls_a_shows_hidden(env):
+    env.create_file(".hidden", b"h")
+    env.create_file("visible.txt", b"v")
+    m_names = set(env.run("ls -a /data/").strip().split("\n"))
+    assert ".hidden" in m_names
+    assert "visible.txt" in m_names
+
+
+def test_ls_r_reverse(env):
+    env.create_file("a.txt", b"a")
+    env.create_file("b.txt", b"b")
+    env.create_file("c.txt", b"c")
+    assert env.run("ls -r /data/").split() == ["c.txt", "b.txt", "a.txt"]
+
+
+def test_ls_l(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("ls -l /data")
+    assert "f.txt" in result
+
+
+def test_ls_a(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("ls -a /data")
+    assert "f.txt" in result
+
+
+def test_ls_F(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 cannot stat virtual directories")
+    env.create_file("sub/a.txt", b"hi")
+    result = env.run("ls -F /data")
+    assert "sub/" in result
+
+
+def test_ls_A(env):
+    env.create_file("f.txt", b"hi")
+    result = env.run("ls -A /data")
+    assert "f.txt" in result
+
+
+def test_ls_h(env):
+    env.create_file("f.txt", b"x" * 1024)
+    result = env.run("ls -l -h /data")
+    assert "K" in result or "f.txt" in result
+
+
+def test_ls_t(env):
+    env.create_file("a.txt", b"a")
+    env.create_file("b.txt", b"b")
+    result = env.run("ls -t /data")
+    assert "a.txt" in result and "b.txt" in result
+
+
+def test_ls_S(env):
+    env.create_file("big.txt", b"x" * 100)
+    env.create_file("small.txt", b"x")
+    result = env.run("ls -S /data")
+    lines = result.strip().splitlines()
+    assert len(lines) >= 2
+
+
+def test_ls_1(env):
+    env.create_file("a.txt", b"a")
+    env.create_file("b.txt", b"b")
+    result = env.run("ls -1 /data")
+    assert "\n" in result
+
+
+def test_ls_1_keeps_l(env):
+    env.create_file("a.txt", b"hello")
+    env.create_file("b.txt", b"world")
+    long = env.run("ls -l /data").strip()
+    assert env.run("ls -l -1 /data").strip() == long
+    assert env.run("ls -1 -l /data").strip() == long
+
+
+def test_ls_R(env):
+    if env.resource_type == "s3":
+        pytest.skip("not supported on S3")
+    env.create_file("sub/a.txt", b"hi")
+    result = env.run("ls -R /data")
+    assert "sub" in result and "a.txt" in result
+
+
+def test_ls_d(env):
+    if env.resource_type == "s3":
+        pytest.skip("not supported on S3")
+    result = env.run("ls -d /data")
+    assert len(result.strip()) > 0

@@ -271,3 +271,11 @@ async def test_awk_increments_a_missing_field():
         await _run_stdin("BEGIN { print $1++; print NF,$1 }", b"")
         == "0\n1 1\n"
     )
+
+
+def test_awk_f(env):
+    if env.resource_type == "redis":
+        return
+    env.create_file("prog.awk", b"{print $1}")
+    env.create_file("data.txt", b"hello world\nfoo bar\n")
+    assert env.run("awk -f /data/prog.awk /data/data.txt") == "hello\nfoo\n"

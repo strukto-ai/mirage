@@ -242,3 +242,8 @@ async def test_output_operand_spills_past_the_default_memory_budget():
 
     await run_with_memory(MemoryBudget(32 << 20, lambda: 0), run())
     assert written == 34 << 20
+
+
+def test_uniq_w(env):
+    data = b"abc\nabd\nxyz\n"
+    assert env.run("uniq -w 2", stdin=data) == "abc\nxyz\n"

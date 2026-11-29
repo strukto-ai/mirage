@@ -270,3 +270,14 @@ async def test_cut_closes_stdin_when_output_is_never_started():
     await close_quietly(output)
     await close_quietly(output)
     assert closed == [True]
+
+
+def test_cut_complement(env):
+    data = b"a:b:c:d\n"
+    assert env.run("cut -d: -f2 --complement", stdin=data) == "a:c:d\n"
+
+
+def test_cut_z(env):
+    data = b"a:b\x00c:d\x00"
+    result = env.run("cut -d: -f1 -z", stdin=data)
+    assert result == "a\x00c\x00"

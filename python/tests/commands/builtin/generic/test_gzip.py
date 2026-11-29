@@ -275,3 +275,38 @@ async def test_a_followed_link_gives_what_it_leads_to():
         _no_follow, PathSpec.from_str_path("/d/link"), "/d/link", resolver
     )
     assert info is not None and info.mode == 0o100600
+
+
+def test_gzip_c(env):
+    data = b"hello world\n"
+    result = env.run("gzip -c", stdin=data)
+    assert len(result) > 0
+
+
+def test_gzip_level(env):
+    data = b"hello world " * 100
+    r1 = env.run("gzip -1 -c", stdin=data)
+    r9 = env.run("gzip -9 -c", stdin=data)
+    assert len(r9) <= len(r1)
+
+
+def test_gzip_d(env):
+    env.create_file("f.txt", b"hello\n")
+    env.run("gzip /data/f.txt")
+    env.run("gzip -d /data/f.txt.gz")
+    result = env.run("cat /data/f.txt")
+    assert "hello" in result
+
+
+def test_gzip_k(env):
+    env.create_file("f.txt", b"hello\n")
+    env.run("gzip -k /data/f.txt")
+    original = env.run("cat /data/f.txt")
+    assert "hello" in original
+
+
+def test_gzip_f(env):
+    env.create_file("f.txt", b"hello\n")
+    env.run("gzip -f /data/f.txt")
+    result = env.run("gunzip -c /data/f.txt.gz")
+    assert "hello" in result

@@ -21,7 +21,10 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.backend_env import env
 from tests.fixtures.driver_ops import ops
+
+__all__ = ["env"]
 
 
 @pytest.fixture

@@ -327,3 +327,10 @@ async def test_verbose_known_sizes_emit_before_eof_and_close_both_inputs():
         await out.aclose()
     assert closed == [True, True]
     assert io.exit_code == 1
+
+
+def test_cmp_b(env):
+    env.create_file("a.txt", b"abc")
+    env.create_file("b.txt", b"axc")
+    result = env.run("cmp -b /data/a.txt /data/b.txt")
+    assert "differ" in result

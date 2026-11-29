@@ -41,3 +41,20 @@ async def test_readlink_normalize_with_f():
 async def test_readlink_missing_operand():
     with pytest.raises(ValueError, match="missing operand"):
         await readlink_generic([], [], Context())
+
+
+def test_readlink_n(env):
+    env.create_file("rl.txt", b"x")
+    result = env.run("readlink -n -f /data/rl.txt")
+    assert not result.endswith("\n")
+
+
+def test_readlink_m(env):
+    result = env.run("readlink -m /data/nonexistent/path")
+    assert "/data/nonexistent/path" in result or "nonexistent" in result
+
+
+def test_readlink_e(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("readlink -e /data/f.txt")
+    assert "f.txt" in result

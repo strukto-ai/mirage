@@ -95,3 +95,15 @@ async def test_file_asks_a_ranged_read_for_the_header():
     )
     assert out == b"/x: image/png\n"
     assert asked == [(0, 512)]
+
+
+def test_file_b(env):
+    env.create_file("f.txt", b"hello world\n")
+    result = env.run("file -b /data/f.txt")
+    assert ":" not in result.strip()
+
+
+def test_file_i(env):
+    env.create_file("f.txt", b"hello world\n")
+    result = env.run("file -i /data/f.txt")
+    assert "text/" in result or "application/" in result

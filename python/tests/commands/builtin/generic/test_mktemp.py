@@ -113,3 +113,20 @@ async def test_mktemp_draws_one_name_per_attempt():
     )
     assert (out, io.exit_code) == (None, 1)
     assert ids.random_u32() == 1664735368
+
+
+def test_mktemp_t(env):
+    result = env.run("mktemp -t foo.XXXXXX")
+    assert "/tmp/" in result
+
+
+def test_mktemp_d(env):
+    if env.resource_type == "disk":
+        pytest.skip("mktemp -d requires parent dirs on disk")
+    result = env.run("mktemp -d")
+    assert "/tmp/" in result
+
+
+def test_mktemp_p(env):
+    result = env.run("mktemp -p /data")
+    assert "/data/" in result

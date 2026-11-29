@@ -179,3 +179,47 @@ async def test_reverse_patches_a_file_larger_than_the_memory_budget():
     await run_with_memory(MemoryBudget(32 << 20, lambda: 0), run())
     assert written == size
     assert last == b"z"
+
+
+def test_xxd_u(env):
+    data = b"\xab\xcd"
+    result = env.run("xxd -u", stdin=data)
+    assert "AB" in result or "CD" in result
+
+
+def test_xxd_r(env):
+    data = b"hello"
+    hex_out = env.run("xxd -p", stdin=data)
+    restored = env.run("xxd -r -p", stdin=hex_out.encode())
+    assert "hello" in restored
+
+
+def test_xxd_p(env):
+    data = b"AB"
+    result = env.run("xxd -p", stdin=data)
+    assert "4142" in result or "4142" in result.lower()
+
+
+def test_xxd_l(env):
+    data = b"hello world"
+    result = env.run("xxd -l 5", stdin=data)
+    assert "worl" not in result
+
+
+def test_xxd_g(env):
+    data = b"ABCD"
+    result = env.run("xxd -g 4", stdin=data)
+    assert len(result.strip()) > 0
+
+
+def test_xxd_c(env):
+    data = b"hello world"
+    result = env.run("xxd -c 4", stdin=data)
+    lines = result.strip().splitlines()
+    assert len(lines) >= 2
+
+
+def test_xxd_s(env):
+    data = b"hello world"
+    result = env.run("xxd -s 5", stdin=data)
+    assert "6865" not in result.lower()

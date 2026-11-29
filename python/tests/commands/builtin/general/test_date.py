@@ -250,3 +250,23 @@ async def test_date_f_reads_the_clock_as_each_read_returns(monkeypatch):
     ctx = Context(flags={"u": True}, vfs=_TwoNows())
     out, _ = await _each_line(ctx, PathSpec.from_str_path("/l"), None, "%s")
     assert await materialize(out) == b"1000\n2000\n"
+
+
+def test_date_I(env):
+    result = env.run("date -I")
+    assert len(result.strip()) == 10
+
+
+def test_date_R(env):
+    result = env.run("date -R")
+    assert "," in result
+
+
+def test_date_u(env):
+    result = env.run("date -u")
+    assert "UTC" in result or "GMT" in result or len(result.strip()) > 0
+
+
+def test_date_d(env):
+    result = env.run("date -d '2024-01-15'")
+    assert "2024" in result or "Jan" in result

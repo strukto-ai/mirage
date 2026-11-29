@@ -220,3 +220,61 @@ async def test_check_list_larger_than_the_memory_budget_is_streamed():
         assert io.exit_code == 0
 
     await run_with_memory(MemoryBudget(32 << 20, lambda: 0), run())
+
+
+CHECKSUMS = [
+    ("md5sum", hashlib.md5),
+    ("sha1sum", hashlib.sha1),
+    ("sha256sum", hashlib.sha256),
+    ("sha384sum", hashlib.sha384),
+    ("sha512sum", hashlib.sha512),
+]
+
+
+@pytest.mark.parametrize("cmd,factory", CHECKSUMS)
+def test_checksum_digest_matches_hashlib(env, cmd, factory):
+    payload = b"hello\nworld\n"
+    env.create_file("f.txt", payload)
+    out = env.run(f"{cmd} /data/f.txt")
+    expected = factory(payload).hexdigest()
+    assert out == f"{expected}  /data/f.txt\n"
+
+
+@pytest.mark.parametrize("cmd,factory", CHECKSUMS)
+def test_checksum_stdin(env, cmd, factory):
+    payload = b"piped bytes\n"
+    out = env.run(cmd, stdin=payload)
+    expected = factory(payload).hexdigest()
+    assert out == f"{expected}  -\n"
+
+
+@pytest.mark.parametrize("cmd,factory", CHECKSUMS)
+def test_checksum_check_roundtrip(env, cmd, factory):
+    env.create_file("f.txt", b"hello\n")
+    sums = env.run(f"{cmd} /data/f.txt")
+    env.create_file("sums.txt", sums.encode())
+    result = env.run(f"{cmd} -c /data/sums.txt")
+    assert result == "/data/f.txt: OK\n"
+
+
+@pytest.mark.parametrize("cmd,factory", CHECKSUMS)
+def test_checksum_multiple_operands(env, cmd, factory):
+    env.create_file("a.txt", b"aaa\n")
+    env.create_file("b.txt", b"bbb\n")
+    out = env.run(f"{cmd} /data/a.txt /data/b.txt")
+    exp_a = factory(b"aaa\n").hexdigest()
+    exp_b = factory(b"bbb\n").hexdigest()
+    assert out == f"{exp_a}  /data/a.txt\n{exp_b}  /data/b.txt\n"
+
+
+def test_sha256sum_c(env):
+    env.create_file("f.txt", b"hello\n")
+    checksums = env.run("sha256sum /data/f.txt")
+    env.create_file("sums.txt", checksums.encode())
+    result = env.run("sha256sum -c /data/sums.txt")
+    assert "OK" in result
+
+
+def test_sha256sum_tag_and_zero(env):
+    assert env.run("sha256sum --tag", stdin=b"abc").startswith("SHA256 (-) = ")
+    assert env.run("sha256sum -b -z", stdin=b"abc").endswith(" *-\0")

@@ -66,3 +66,35 @@ async def test_patch_options_behave_as_pinned(
     line: str, expected: tuple[int, bytes, bytes]
 ) -> None:
     assert await _shell(line) == expected
+
+
+def test_patch_N(env):
+    env.create_file("f.txt", b"hello\nworld\n")
+    patch_content = (
+        b"--- a/f.txt\n"
+        b"+++ b/f.txt\n"
+        b"@@ -1,2 +1,2 @@\n"
+        b"-hello\n"
+        b"+goodbye\n"
+        b" world\n"
+    )
+    env.create_file("fix.patch", patch_content)
+    env.run("patch -N -p1 -i /data/fix.patch")
+    result = env.run("cat /data/f.txt")
+    assert "goodbye" in result
+
+
+def test_patch_R(env):
+    env.create_file("f.txt", b"goodbye\nworld\n")
+    patch_content = (
+        b"--- a/f.txt\n"
+        b"+++ b/f.txt\n"
+        b"@@ -1,2 +1,2 @@\n"
+        b"-hello\n"
+        b"+goodbye\n"
+        b" world\n"
+    )
+    env.create_file("fix.patch", patch_content)
+    env.run("patch -R -p1 -i /data/fix.patch")
+    result = env.run("cat /data/f.txt")
+    assert "hello" in result

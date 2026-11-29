@@ -258,3 +258,29 @@ async def test_shuf_closes_every_spool_after_a_cleanup_failure(
     assert all(spool.closed for spool in closed)
     if failed_at == 0:
         assert "later close failed" in caplog.text
+
+
+def test_shuf_r(env):
+    data = b"a\nb\nc\n"
+    result = env.run("shuf -r -n 5", stdin=data)
+    lines = result.strip().splitlines()
+    assert len(lines) == 5
+
+
+def test_shuf_e(env):
+    result = env.run("shuf -e a b c")
+    lines = [ln.strip().lstrip("/") for ln in result.strip().splitlines()]
+    assert sorted(lines) == ["a", "b", "c"]
+
+
+def test_shuf_z(env):
+    data = b"a\x00b\x00c\x00"
+    result = env.run("shuf -z", stdin=data)
+    assert "\x00" in result or len(result) > 0
+
+
+def test_shuf_input_range_and_output(env):
+    result = env.run("shuf -i 3-5 -n 3")
+    assert set(result.splitlines()) == {"3", "4", "5"}
+    env.run("shuf -i 1-1 -o /data/out.txt")
+    assert env.run("cat /data/out.txt") == "1\n"

@@ -43,3 +43,12 @@ async def test_pwd_ignores_operands_and_refuses_unknown_options():
     assert io.stderr == (
         b"bash: line 1: pwd: -x: invalid option\npwd: usage: pwd [-LP]\n"
     )
+
+
+def test_pwd_P(env):
+    assert env.run("pwd -P") == env.run("pwd")
+
+
+def test_pwd_L(env):
+    result = env.run("pwd -L")
+    assert len(result.strip()) > 0

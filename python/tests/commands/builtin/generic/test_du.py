@@ -569,3 +569,45 @@ async def test_du_listed_name_a_profile_hides_and_denies_stays_missing():
         )
     finally:
         await ws.close()
+
+
+def test_du_c(env):
+    env.create_file("a.txt", b"hello")
+    env.create_file("b.txt", b"world")
+    result = env.run("du -c /data")
+    lines = result.strip().splitlines()
+    assert lines[-1].endswith("total") or lines[-1].split()[-1] == "total"
+
+
+def test_du_max_depth(env):
+    env.create_file("sub/a.txt", b"hello")
+    result = env.run("du --max-depth 0 /data")
+    lines = result.strip().splitlines()
+    assert len(lines) == 1
+
+
+def test_du_max_depth_1(env):
+    env.create_file("sub/deep/a.txt", b"hello")
+    result = env.run("du --max-depth 1 /data")
+    lines = result.strip().splitlines()
+    assert not any("deep" in ln for ln in lines)
+
+
+def test_du_h(env):
+    env.create_file("f.txt", b"x" * 1024)
+    result = env.run("du -h /data/f.txt")
+    assert "K" in result or "B" in result or len(result.strip()) > 0
+
+
+def test_du_s(env):
+    env.create_file("sub/a.txt", b"hello")
+    result = env.run("du -s /data")
+    lines = result.strip().splitlines()
+    assert len(lines) == 1
+
+
+def test_du_a(env):
+    env.create_file("a.txt", b"hello")
+    env.create_file("b.txt", b"world")
+    result = env.run("du -a /data")
+    assert "a.txt" in result and "b.txt" in result

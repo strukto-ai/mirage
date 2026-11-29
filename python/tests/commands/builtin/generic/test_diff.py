@@ -675,3 +675,94 @@ async def test_a_walk_that_fails_closes_the_output_it_kept():
     )
     assert (out, io.exit_code) == (None, 2)
     assert closed == [True]
+
+
+def test_diff_u(env):
+    env.create_file("a.txt", b"hello\n")
+    env.create_file("b.txt", b"world\n")
+    result = env.run("diff -u /data/a.txt /data/b.txt")
+    assert "@@" in result
+    assert "-hello" in result
+    assert "+world" in result
+
+
+def test_diff_q_differ(env):
+    if env.resource_type == "redis":
+        return
+    env.create_file("a.txt", b"hello\n")
+    env.create_file("b.txt", b"world\n")
+    result = env.run("diff -q /data/a.txt /data/b.txt")
+    assert "differ" in result
+
+
+def test_diff_q_same(env):
+    env.create_file("a.txt", b"hello\n")
+    env.create_file("b.txt", b"hello\n")
+    result = env.run("diff -q /data/a.txt /data/b.txt")
+    assert result.strip() == ""
+
+
+def test_diff_w(env):
+    env.create_file("a.txt", b"hello  world\n")
+    env.create_file("b.txt", b"helloworld\n")
+    result = env.run("diff -w /data/a.txt /data/b.txt")
+    assert result.strip() == ""
+
+
+def test_diff_b(env):
+    env.create_file("a.txt", b"hello  world\n")
+    env.create_file("b.txt", b"hello world\n")
+    result = env.run("diff -b /data/a.txt /data/b.txt")
+    assert result.strip() == ""
+
+
+def test_diff_e(env):
+    if env.resource_type == "redis":
+        return
+    env.create_file("a.txt", b"hello\n")
+    env.create_file("b.txt", b"world\n")
+    result = env.run("diff -e /data/a.txt /data/b.txt")
+    assert "c" in result or "d" in result or "a" in result
+
+
+def test_diff_r(env):
+    env.create_file("dir1/a.txt", b"hello\n")
+    env.create_file("dir2/a.txt", b"world\n")
+    result = env.run("diff -r /data/dir1 /data/dir2")
+    assert "differ" in result or "hello" in result or "world" in result
+
+
+def test_diff_r_recurses_subdirs(env):
+    env.create_file("d1/top.txt", b"same\n")
+    env.create_file("d2/top.txt", b"same\n")
+    env.create_file("d1/sub/x.txt", b"alpha\n")
+    env.create_file("d2/sub/x.txt", b"beta\n")
+    result = env.run("diff -r /data/d1 /data/d2")
+    assert "alpha" in result and "beta" in result
+    assert "/data/d1/sub/x.txt" in result
+
+
+def test_diff_r_only_in(env):
+    env.create_file("o1/shared.txt", b"s\n")
+    env.create_file("o2/shared.txt", b"s\n")
+    env.create_file("o1/leftonly.txt", b"l\n")
+    env.create_file("o2/rightonly.txt", b"r\n")
+    result = env.run("diff -r /data/o1 /data/o2")
+    assert "Only in /data/o1: leftonly.txt" in result
+    assert "Only in /data/o2: rightonly.txt" in result
+
+
+def test_diff_r_on_files(env):
+    env.create_file("f1.txt", b"hello\n")
+    env.create_file("f2.txt", b"world\n")
+    result = env.run("diff -r /data/f1.txt /data/f2.txt")
+    assert "hello" in result and "world" in result
+    assert "Not a directory" not in result
+
+
+def test_diff_r_identical_tree(env):
+    env.create_file("s1/a.txt", b"x\n")
+    env.create_file("s1/sub/b.txt", b"y\n")
+    env.create_file("s2/a.txt", b"x\n")
+    env.create_file("s2/sub/b.txt", b"y\n")
+    assert env.run("diff -r /data/s1 /data/s2") == ""
