@@ -428,23 +428,19 @@ function shuttingDown(): HttpError {
 }
 
 /**
- * Keep the config `id` is built from, for `start`. A server told to stop
- * while the config is written refuses the create: the workspace it would
- * register next goes down with it. The id keeps the config it had, or none,
- * as if the create had not come.
+ * Keep the config `id` is built from, for `start`, and answer the one the id
+ * had, null for none: a create refused after this puts it back, as if the
+ * create had not come.
  */
 async function keepConfig(
   deps: WorkspaceRoutesDeps,
   account: string | null,
   id: string,
   config: Record<string, JsonValue>,
-): Promise<void> {
+): Promise<Record<string, JsonValue> | null> {
   const before = await deps.registry.savedConfig(id, account)
   await deps.registry.saveConfig(id, config)
-  if (!deps.registry.draining) return
-  if (before === null) await deps.registry.dropConfig(id)
-  else await deps.registry.saveConfig(id, before)
-  throw shuttingDown()
+  return before
 }
 
 function requireBuildRoom(registry: WorkspaceRegistry): void {
@@ -658,8 +654,19 @@ function openWorkspace<T>(
         for (const [prefix, [backend, mountpoint]] of Object.entries(args.kernelMounts)) {
           await deps.host.mountKernel(ws, prefix, mountpoint, backend)
         }
-        if (deps.registry.draining) throw shuttingDown()
-        if (!ephemeral) await keepConfig(deps, account, wid, config)
+        // Read at each ask: the build waits between the two.
+        const going = (): boolean => deps.registry.draining
+        if (going()) throw shuttingDown()
+        const before = ephemeral ? null : await keepConfig(deps, account, wid, config)
+        // Keeping the config is the last wait, and a server told to stop
+        // during it would register a workspace that goes down with it. Asked
+        // in the turn that registers, so no shutdown comes between; the id
+        // keeps the config it had.
+        if (going()) {
+          if (before !== null) await deps.registry.saveConfig(wid, before)
+          else if (!ephemeral) await deps.registry.dropConfig(wid)
+          throw shuttingDown()
+        }
         entry = deps.registry.add(ws, wid, account, [], ephemeral)
         entry.configDigest = digest
       } catch (e) {
