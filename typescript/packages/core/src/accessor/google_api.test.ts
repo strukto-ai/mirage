@@ -253,7 +253,9 @@ describe('the Google seams', () => {
       if (found.length > 0) offenders.push([name, found])
     }
     expect(offenders).toEqual([])
-  })
+    // The TypeScript compiler parses every Google module, which coverage
+    // slows about four times, past the 5 s default on a busy CI runner.
+  }, 30_000)
 
   it('no wire module takes an accessor', () => {
     const names = new Set(modules())

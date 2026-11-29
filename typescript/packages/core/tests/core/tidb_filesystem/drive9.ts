@@ -14,6 +14,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { debuglog } from 'node:util'
 import { TiDBFilesystemAccessor } from '../../../src/accessor/tidb_filesystem.ts'
 import { PathSpec } from '../../../src/types.ts'
 import { mountKey } from '../../../src/utils/key_prefix.ts'
@@ -23,6 +24,7 @@ import { TiDBFilesystemConfig } from '../../../src/vfs/tidb_filesystem/config.ts
 
 export const TOKEN = 'fs-token'
 const MTIME = 1792965402
+const log = debuglog('drive9')
 const MIN_PART_SIZE = 5 * 1024 * 1024
 
 interface Upload {
@@ -83,8 +85,14 @@ export class FakeDrive9 {
   peak = 0
   url = ''
   objectUrl = ''
+  // A client that hangs up mid-request, as a stopped upload does while a part
+  // is held (`partDelay`), leaves a body that can no longer be read and no
+  // one to answer; any other failure is the fake's own and still surfaces.
   private readonly server = createServer((req, res) => {
-    void this.route(req, res)
+    this.route(req, res).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') throw err
+      log('%s %s: the client hung up', req.method, req.url)
+    })
   })
 
   async start(): Promise<this> {
