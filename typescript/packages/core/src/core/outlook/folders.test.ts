@@ -48,6 +48,18 @@ describe('outlook folder names', () => {
     ])
   })
 
+  it('keeps a taken long folder name within NAME_MAX', () => {
+    const longest = 'b'.repeat(255)
+    const rows = folderRows(
+      [
+        { id: 'f1', displayName: longest },
+        { id: 'f2', displayName: longest },
+      ],
+      false,
+    )
+    expect(rows.map((r) => r.name)).toEqual([longest, 'b'.repeat(251) + '__f2'])
+  })
+
   it('gives only a child folder named like a date its id', () => {
     const dated = { id: 'f1', displayName: '2026-01-05' }
     expect(folderName(dated, false)).toBe('2026-01-05')

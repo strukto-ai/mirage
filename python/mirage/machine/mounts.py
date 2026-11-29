@@ -1233,12 +1233,18 @@ class MachineMounts:
                     f"{self._provider}: the machine mounts {under[0]} itself, "
                     f"and serving {prefix} would cover it"
                 )
-        for prefix in [
+        dropped = [
             p
             for p in self._served
             if p not in wanted or p in ended or p in resized
-        ]:
+        ]
+        for prefix in dropped:
             await self._drop(prefix, present)
+        if dropped:
+            # What a drop unmounted is gone from the machine: a prefix
+            # served again records what is under it now, not its old
+            # sshfs.
+            present = await self._table()
         new = [p for p in wanted if p not in self._served]
         for prefix in new:
             if await self._held(prefix, present):

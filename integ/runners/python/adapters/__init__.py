@@ -2988,7 +2988,7 @@ def build_onedrive(
 
 def build_outlook(
     mount: dict, run_id: str, service: Service | None
-) -> tuple[object, Callable[[], Awaitable[None]]]:
+) -> tuple[OutlookVFS, Callable[[], Awaitable[None]]]:
     assert isinstance(service, OutlookService)
     return service.vfs(mount), _noop
 

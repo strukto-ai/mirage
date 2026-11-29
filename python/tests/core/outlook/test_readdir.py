@@ -82,6 +82,22 @@ def test_a_numbered_attachment_name_never_takes_a_listed_one():
     ]
 
 
+def test_a_numbered_attachment_name_stays_within_name_max():
+    longest = "a" * 251 + ".txt"
+    rows = attachment_rows(
+        [
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "id": i,
+                "name": longest,
+            }
+            for i in ("a1", "a2")
+        ]
+    )
+    assert [r.name for r in rows] == [longest, "a" * 248 + "__2.txt"]
+    assert len(rows[1].name.encode()) == 255
+
+
 def test_attachment_rows_take_file_attachments_and_no_size():
     rows = attachment_rows(
         [

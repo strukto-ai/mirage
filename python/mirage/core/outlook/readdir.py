@@ -37,6 +37,7 @@ from mirage.utils.sanitize import (
     byte_length,
     path_safe_name,
     sanitize_label,
+    truncate_bytes,
 )
 
 TITLE_MAX = 80
@@ -67,11 +68,22 @@ def attachment_dir_name(subject: str, message_id: str) -> str:
     return message_filename(subject, message_id).removesuffix(MSG_SUFFIX)
 
 
-def _numbered(name: str, position: int) -> str:
+def _numbered(name: str, position: int, times: int) -> str:
+    """``name`` with ``__<position>`` ``times`` over before its extension,
+    its stem cut to what the rest leaves of NAME_MAX.
+
+    Args:
+        name (str): the attachment's name.
+        position (int): the attachment's position in its message.
+        times (int): how many times the suffix repeats.
+    """
     stem, dot, ext = name.rpartition(".")
-    if not dot or not stem:
-        return f"{name}__{position}"
-    return f"{stem}__{position}.{ext}"
+    tail = f".{ext}" if dot and stem else ""
+    suffix = f"__{position}" * times
+    if not tail or byte_length(suffix + tail) >= NAME_MAX_BYTES:
+        stem, tail = name, ""
+    room = max(NAME_MAX_BYTES - byte_length(suffix + tail), 0)
+    return f"{truncate_bytes(stem, room)}{suffix}{tail}"
 
 
 def attachment_rows(
@@ -79,7 +91,7 @@ def attachment_rows(
 ) -> list[FileStat]:
     """A message's file attachments as listed rows, named as Outlook names
     them; a name already taken takes the attachment's position, again
-    until the name is free.
+    until the name is free, its stem cut to keep the name within NAME_MAX.
 
     Graph's attachment ``size`` counts the attachment item, not its
     content, so a row carries no size. A row is dated when its message
@@ -94,9 +106,11 @@ def attachment_rows(
     for position, att in enumerate(attachments, 1):
         if att.get("@odata.type") != FILE_ATTACHMENT:
             continue
-        name = path_safe_name(str(att.get("name") or ""))
+        base = name = path_safe_name(str(att.get("name") or ""))
+        times = 0
         while name in taken:
-            name = _numbered(name, position)
+            times += 1
+            name = _numbered(base, position, times)
         taken.add(name)
         rows.append(ATTACHMENT(name, str(att["id"]), modified=received))
     return rows

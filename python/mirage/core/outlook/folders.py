@@ -20,7 +20,12 @@ from mirage.core.hierarchy.codec import iso_date_shaped
 from mirage.core.msgraph.client import graph_list, id_segment
 from mirage.core.outlook.messages import HEADERS, mailbox
 from mirage.types import FileStat, FileType
-from mirage.utils.sanitize import path_safe_name
+from mirage.utils.sanitize import (
+    NAME_MAX_BYTES,
+    byte_length,
+    path_safe_name,
+    truncate_bytes,
+)
 
 MailFolder = dict[str, Any]
 
@@ -90,7 +95,8 @@ def folder_rows(folders: list[MailFolder], nested: bool) -> list[FileStat]:
     """Sibling folders' listed rows, in Graph's order. Two display names
     can make one directory name (``a/b`` and ``a∕b`` once ``/`` is made
     safe), so a name already taken takes its folder's id after a ``__``,
-    as a child folder named like a date does.
+    as a child folder named like a date does, cut to keep it within
+    NAME_MAX.
 
     Args:
         folders (list[dict[str, Any]]): the folders Graph answered.
@@ -100,8 +106,12 @@ def folder_rows(folders: list[MailFolder], nested: bool) -> list[FileStat]:
     taken: set[str] = set()
     for folder in folders:
         row = folder_row(folder, nested)
+        base, times = row.name, 0
         while row.name in taken:
-            row = replace(row, name=f"{row.name}__{folder['id']}")
+            times += 1
+            suffix = f"__{folder['id']}" * times
+            room = max(NAME_MAX_BYTES - byte_length(suffix), 0)
+            row = replace(row, name=f"{truncate_bytes(base, room)}{suffix}")
         taken.add(row.name)
         rows.append(row)
     return rows
