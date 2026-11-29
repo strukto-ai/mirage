@@ -368,13 +368,13 @@ def expect(holds: bool, what: str) -> None:
 def selftest() -> None:
     """Check the merge, the grouping and the floors on made-up reports."""
     meta = {"branch_coverage": True}
-    shard_one = {
+    shard_one: dict[str, list[int] | list[list[int]]] = {
         "executed_lines": [1],
         "missing_lines": [2],
         "executed_branches": [[1, 2]],
         "missing_branches": [[1, 3]],
     }
-    shard_two = {
+    shard_two: dict[str, list[int] | list[list[int]]] = {
         "executed_lines": [2],
         "missing_lines": [1],
         "executed_branches": [[1, 3]],
