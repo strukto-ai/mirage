@@ -1830,6 +1830,30 @@ mod tests {
     use grep_regex::RegexMatcherBuilder;
 
     #[test]
+    fn a_line_search_finds_lines_by_inner_literals_of_two_bytes_or_more() {
+        let required = |pattern: &str, options: rg_matcher::Options| {
+            rg_matcher::Program::with_options(&[pattern.to_owned()], options)
+                .unwrap()
+                .filters
+                .required
+                .is_some()
+        };
+        let lines = rg_matcher::Options::default();
+        let whole = rg_matcher::Options {
+            line_regexp: true,
+            ..lines
+        };
+        let multiline = rg_matcher::Options {
+            multiline: true,
+            ..lines
+        };
+        assert!(required(".*ERROR.*user=alice.*", whole));
+        assert!(required(r"\w+=zzz\w*", lines));
+        assert!(!required(r"\w+=\w+", lines));
+        assert!(!required(r"\w+=zzz\w*", multiline));
+    }
+
+    #[test]
     fn returned_matches_keep_capture_shape_and_clear_previous_rows() {
         let program = rg_matcher::Program::with_options(
             &["(a)(b)?".to_owned()],

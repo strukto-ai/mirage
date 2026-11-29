@@ -227,6 +227,35 @@ fn fields_preserve_raw_passthrough_and_empty_fields() {
 }
 
 #[test]
+fn whole_records_write_what_decoding_them_writes() {
+    let input: &[u8] = b"a b c d e f\n\xff b c d e f\na \xff c d e f\na b c d \xffe f\n\
+        a b c d e \xff\na b\n\nab\na  b c d e \xfe\xff\n";
+    for (list, complement) in [
+        ("2,5", false),
+        ("1", false),
+        ("5", false),
+        ("3-", false),
+        ("2,5", true),
+        ("9", false),
+    ] {
+        let mut options = config(list, "fields");
+        options.push(typed("delimiter", b" "));
+        if complement {
+            options.push(switch("complement"));
+        }
+        assert_eq!(
+            execute(&options, input, input.len()),
+            execute(&options, input, 1),
+            "{list} {complement}"
+        );
+    }
+    let mut options = config("2", "fields");
+    options.push(typed("delimiter", b" "));
+    assert_eq!(execute(&options, b"a b \xff\n", 64), b"b\n");
+    assert_eq!(execute(&options, b"a \xff c\n", 64), b"\xef\xbf\xbd\n");
+}
+
+#[test]
 fn whitespace_extensions_keep_trimmed_and_boundary_fields() {
     let mut options = config("1,2,3", "fields");
     options.push(switch("w"));

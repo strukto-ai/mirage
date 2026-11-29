@@ -92,6 +92,17 @@ impl InnerLiterals {
         InnerLiterals { seq }
     }
 
+    /// The literals one of which every match of `hir` holds, at an offset
+    /// the set does not say, as `new` extracts them for a regex the engine
+    /// does not already accelerate: infinite for an alternation of
+    /// literals, which a prefix filter finds as well.
+    pub(crate) fn required(hir: &Hir) -> Seq {
+        if hir.properties().is_alternation_literal() {
+            return Seq::infinite();
+        }
+        Extractor::new().extract_untagged(hir)
+    }
+
     /// Returns a infinite set of inner literals, such that it can never
     /// produce a matcher.
     pub(crate) fn none() -> InnerLiterals {

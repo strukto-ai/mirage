@@ -78,7 +78,12 @@ impl LiteralFilters {
         Some(prefilter)
     }
 
-    fn new(hir: &Hir, limit: usize) -> Self {
+    /// The filters of `hir`, within `limit` bytes. With `lines`, matches
+    /// never span a line terminator, and where neither the prefixes nor the
+    /// suffixes make a filter, the required literals are the inner ones
+    /// grep-regex finds candidate lines by, each at least two bytes: a lone
+    /// byte on most lines costs each line a search of its own.
+    fn new(hir: &Hir, limit: usize, lines: bool) -> Self {
         let prefix = Self::extract(hir, ExtractKind::Prefix);
         let suffix = Self::extract(hir, ExtractKind::Suffix);
         let mut remaining = limit.min(64 * 1024);
@@ -87,7 +92,12 @@ impl LiteralFilters {
         } else {
             &prefix
         };
-        let required = Self::compile(required, &mut remaining);
+        let required = Self::compile(required, &mut remaining).or_else(|| {
+            lines
+                .then(|| InnerLiterals::required(hir))
+                .filter(|inner| Self::strength(inner).is_some_and(|(shortest, _)| shortest >= 2))
+                .and_then(|inner| Self::compile(&inner, &mut remaining))
+        });
         let prefix = Self::compile(&prefix, &mut remaining);
         let exact = match hir.kind() {
             regex_syntax::hir::HirKind::Literal(lit)
@@ -263,6 +273,7 @@ impl RegexMatcherBuilder {
         let literal_filters = LiteralFilters::new(
             chir.hir(),
             chir.config().size_limit.saturating_sub(nfa.memory_usage()),
+            chir.line_terminator().is_some(),
         );
         Ok(CompiledNfa {
             nfa,
