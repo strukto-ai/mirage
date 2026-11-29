@@ -73,9 +73,13 @@ export function exitCodeFromResponse(r: unknown): number {
  * The `error` object of a daemon's error body, or null when the body is not
  * one, such as a proxy's error page. Mirrors Python's `error_of`.
  */
-export function errorOf(
-  text: string,
-): { message: string; errno?: string; decision?: { reason: string } | null; fix?: string } | null {
+export function errorOf(text: string): {
+  message: string
+  code?: string
+  errno?: string
+  decision?: { reason: string } | null
+  fix?: string
+} | null {
   let body: unknown
   try {
     body = JSON.parse(text)
@@ -91,6 +95,7 @@ export function errorOf(
   return typeof (error as { message?: unknown }).message === 'string'
     ? (error as {
         message: string
+        code?: string
         errno?: string
         decision?: { reason: string } | null
         fix?: string

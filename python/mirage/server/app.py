@@ -326,6 +326,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
             pid_written = True
         on_exit = app.state.on_idle_exit
         if on_exit is not None:
+            app.state.registry.exit_watched = True
             exit_task = asyncio.create_task(
                 _watch_exit(app.state.exit_event, on_exit)
             )
@@ -545,8 +546,9 @@ def build_app(
             when the idle timer fires, and ``POST /v1/daemon/shutdown`` sets.
             Defaults to a fresh event.
         on_idle_exit (Callable[[], None] | None): called once the exit
-            event is set. None (default) keeps the app serving; the
-            daemon passes one that stops its process.
+            event is set, from when the app builds no workspace. None
+            (default) keeps the app serving; the daemon passes one that
+            stops its process.
         allowed_hosts (list[str] | None): ``Host`` names the app
             answers besides the loopback names (``127.0.0.1``,
             ``localhost``, ``::1``), which it always answers. ``None``

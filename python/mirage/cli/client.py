@@ -34,6 +34,7 @@ from mirage.cli.credentials import (
     read_login,
 )
 from mirage.cli.env import ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT
+from mirage.cli.output import error_of
 from mirage.cli.settings import (
     DaemonSettings,
     is_local_url,
@@ -51,6 +52,8 @@ from mirage.server.paths import mirage_home
 logger = logging.getLogger(__name__)
 
 REMOTE_PROBE_TIMEOUT_SECONDS = 10.0
+# The code of the error a server on its way out answers a request with.
+SHUTTING_DOWN = "shutting_down"
 
 
 class DaemonUnreachable(RuntimeError):
@@ -134,9 +137,11 @@ class DaemonClient:
         """Send a request to the daemon.
 
         A daemon this client may start can exit idle between two of its
-        requests. A connection it refused carried nothing, so the daemon
-        is started again and a request whose body can be sent twice goes
-        once more.
+        requests, or as one reaches it. On its way out it builds nothing:
+        it refuses the connection, drops it, or answers that it is
+        shutting down, and the request did nothing. Once it is gone a
+        daemon is started in its place, and a request whose body can be
+        sent twice goes once more.
 
         Args:
             method (str): the HTTP method.
@@ -144,22 +149,60 @@ class DaemonClient:
             **kwargs (Any): what ``httpx.Client.request`` takes.
         """
         extra = kwargs.pop("headers", {})
+        content = kwargs.get("content")
+        resend = (
+            self._may_spawn
+            and "files" not in kwargs
+            and (content is None or isinstance(content, (bytes, str)))
+        )
         try:
-            return self._client.request(
+            answer = self._client.request(
                 method, path, headers={**self.headers(), **extra}, **kwargs
             )
         except httpx.ConnectError:
-            content = kwargs.get("content")
-            if (
-                not self._may_spawn
-                or "files" in kwargs
-                or not (content is None or isinstance(content, (bytes, str)))
-            ):
+            if not resend:
                 raise
+        except (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError):
+            # A daemon that still answers is not going, and may have taken
+            # the request before the connection dropped.
+            if not resend or self.is_reachable():
+                raise
+        else:
+            if not (resend and self._shutting_down(answer) and self._gone()):
+                return answer
         self.ensure_running()
         return self._client.request(
             method, path, headers={**self.headers(), **extra}, **kwargs
         )
+
+    @staticmethod
+    def _shutting_down(answer: httpx.Response) -> bool:
+        """Whether the daemon answered that it is shutting down.
+
+        Args:
+            answer (httpx.Response): the daemon's answer.
+        """
+        if answer.status_code != 503:
+            return False
+        error = error_of(answer.text)
+        return error is not None and error.get("code") == SHUTTING_DOWN
+
+    def _gone(self, timeout: float = 30.0) -> bool:
+        """Whether the daemon stops answering within ``timeout`` seconds.
+
+        One that is shutting down answers ``/v1/health`` until it stops
+        listening, and another started before then could not take its
+        port.
+
+        Args:
+            timeout (float): seconds the daemon has to go.
+        """
+        deadline = time.monotonic() + timeout
+        while self.is_reachable():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
+        return True
 
     def stream(
         self, method: str, path: str, **kwargs: Any

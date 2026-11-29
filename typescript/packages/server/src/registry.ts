@@ -816,6 +816,20 @@ export class WorkspaceRegistry {
     if (this.idleDue && this.requests === 0) this.exitWhenIdle()
   }
 
+  /**
+   * Run the exit hook: the idle grace ran out, or the server was asked to
+   * shut down. The server is going from this call on, so it builds no
+   * workspace and starts no line: until it stops listening a request still
+   * reaches it, and a workspace built for one would be answered as created
+   * and then go down with the server. A server with no hook keeps serving.
+   * Mirrors Python's `trip_exit`.
+   */
+  tripExit(): void {
+    if (this.onIdleExit === null) return
+    this.draining = true
+    this.onIdleExit()
+  }
+
   private exitWhenIdle(): void {
     this.idleDue = false
     if (this.entries.size > 0 || this.onIdleExit === null) return
@@ -823,7 +837,7 @@ export class WorkspaceRegistry {
       this.idleDue = true
       return
     }
-    this.onIdleExit()
+    this.tripExit()
   }
 
   private startIdleTimer(): void {

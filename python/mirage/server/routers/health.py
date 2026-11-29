@@ -70,5 +70,5 @@ async def shutdown(request: Request) -> ShutdownResponse:
         raise HttpError(
             ErrorCode.FORBIDDEN, "an account may not shut the server down"
         )
-    request.app.state.exit_event.set()
+    request.app.state.registry.trip_exit()
     return ShutdownResponse(status="shutting_down", pid=os.getpid())

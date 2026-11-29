@@ -134,6 +134,65 @@ describe('workspaces router', () => {
     await app.close()
   })
 
+  // The daemon's hook closes its server, which answers until it stops
+  // listening. A create that lands in between was built on a daemon about
+  // to go: it is refused instead.
+  it.each(['idle', 'asked'])(
+    'builds no workspace once the server is told to stop (%s)',
+    async (by) => {
+      let exits = 0
+      const app = buildApp({
+        idleGraceSeconds: 0.05,
+        onIdleExit: () => {
+          exits += 1
+        },
+      })
+      try {
+        if (by === 'idle') {
+          const made = await app.inject({
+            method: 'POST',
+            url: '/v1/workspaces',
+            payload: { config: RAM },
+          })
+          const { id } = made.json<{ id: string }>()
+          await app.inject({ method: 'DELETE', url: `/v1/workspaces/${id}` })
+          await vi.waitFor(() => {
+            expect(exits).toBe(1)
+          })
+        } else {
+          const asked = await app.inject({ method: 'POST', url: '/v1/daemon/shutdown' })
+          expect(asked.statusCode).toBe(200)
+        }
+        const late = await app.inject({
+          method: 'POST',
+          url: '/v1/workspaces',
+          payload: { config: RAM },
+        })
+        expect(late.statusCode).toBe(503)
+        expect(late.json<{ error: { code: string } }>().error.code).toBe('shutting_down')
+        expect(exits).toBe(1)
+      } finally {
+        await app.close()
+      }
+    },
+  )
+
+  it('builds after a shutdown nothing acts on', async () => {
+    const app = buildApp()
+    try {
+      const asked = await app.inject({ method: 'POST', url: '/v1/daemon/shutdown' })
+      expect(asked.statusCode).toBe(200)
+      const late = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { config: RAM },
+      })
+      expect(late.statusCode).toBe(201)
+    } finally {
+      await app.close()
+    }
+  })
+
   it('pages and exports completed command logs', async () => {
     const app = buildApp()
     try {

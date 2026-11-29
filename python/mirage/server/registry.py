@@ -337,7 +337,9 @@ class WorkspaceRegistry:
     register on create, drop on delete, and trip an idle-shutdown
     event when the registry has been empty for ``idle_grace_seconds``.
     The exit waits for the requests in flight and the creates still
-    building, and a workspace one of them makes cancels it.
+    building, and a workspace one of them makes cancels it. Once the
+    event is tripped where something stops the server on it, no workspace
+    is built: one built then would go down with the server.
 
     Threading: the underlying ``dict`` is mutated only from the FastAPI
     server loop (the same loop the registry is constructed on), so no
@@ -414,6 +416,9 @@ class WorkspaceRegistry:
         self.exit_event = (
             exit_event if exit_event is not None else asyncio.Event()
         )
+        # Whether something stops the server once the exit event is set,
+        # which the app says as it starts to watch the event.
+        self.exit_watched = False
         self._idle_task: asyncio.Task[Any] | None = None
         self._requests = 0
         # The grace ran out with requests in flight or a create building:
@@ -430,6 +435,20 @@ class WorkspaceRegistry:
         self._requests -= 1
         if self._idle_due and not self._requests:
             self._exit_when_idle()
+
+    def trip_exit(self) -> None:
+        """Trip the exit event: the idle grace ran out, or the server was
+        asked to shut down.
+
+        Where something stops the server on it, the server is going from
+        this call on, so it builds no workspace and starts no line: until
+        the server stops listening a request still reaches it, and a
+        workspace built for one would be answered as created and then go
+        down with the server.
+        """
+        if self.exit_watched:
+            self.draining = True
+        self.exit_event.set()
 
     async def refusal(
         self, config: dict[str, JsonValue], account: str | None
@@ -1038,7 +1057,7 @@ class WorkspaceRegistry:
         if self._requests or self._creates:
             self._idle_due = True
             return
-        self.exit_event.set()
+        self.trip_exit()
 
     def _start_idle_timer(self) -> None:
         if self.idle_grace_seconds <= 0:

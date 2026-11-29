@@ -258,7 +258,7 @@ function lenientJson(app: FastifyInstance): void {
 }
 
 function noop(): void {
-  /* intentional no-op for onIdleExit default */
+  /* nothing to undo yet */
 }
 
 export function resolveE2bPort(
@@ -370,7 +370,6 @@ export function buildApp(options: BuildAppOptions = {}) {
   validateDaemonTable(readDaemonTable(mirageHome()))
   registerSecrets(STRUKTO, StruktoSourceConfig, fetchStrukto)
   const startedAt = Date.now() / 1000
-  const exitFn = options.onIdleExit ?? noop
   const authConfig = options.authConfig ?? resolveAuthConfig()
   const check = authenticator(authConfig)
   const e2bPort = options.e2bPort === false ? undefined : resolveE2bPort(options.e2bPort)
@@ -398,7 +397,7 @@ export function buildApp(options: BuildAppOptions = {}) {
     ...(options.idleGraceSeconds !== undefined
       ? { idleGraceSeconds: options.idleGraceSeconds }
       : {}),
-    onIdleExit: exitFn,
+    ...(options.onIdleExit !== undefined ? { onIdleExit: options.onIdleExit } : {}),
     accountsRequired: authConfig.mode === AuthMode.Jwt,
     owners: new DiskRecordClient(stateRoot, OWNERS_PREFIX),
     configs: new DiskRecordClient(stateRoot, CONFIGS_PREFIX),
@@ -440,7 +439,9 @@ export function buildApp(options: BuildAppOptions = {}) {
     host,
     auth: authConfig,
     startedAt,
-    exit: exitFn,
+    exit: () => {
+      registry.tripExit()
+    },
     snapshotStore: options.snapshotStore,
     resources,
   })
