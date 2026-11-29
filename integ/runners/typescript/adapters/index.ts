@@ -88,6 +88,7 @@ import {
   OCIVFS,
   OFFICE,
   OneDriveVFS,
+  OutlookVFS,
   PathSpec,
   PDFINFO,
   PDFTOTEXT,
@@ -1314,6 +1315,39 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
     cleanup: () => opened.closeAll(),
     faults: `${base}?_tenant=${token}`,
   }
+}
+
+// The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
+// a target's `mail` names one of its fixtures.
+const OUTLOOK_FIXTURES = 'outlook'
+
+// The Graph mail fake (integ/server/outlook/). Each target takes its own
+// MAILBOX, read off the bearer token the client sends on every call, and a
+// /reset naming that token seeds it with the fixture the target's `mail`
+// names.
+async function openOutlook(target: Target): Promise<Open> {
+  let base = process.env.OUTLOOK_URL ?? ''
+  while (base.endsWith('/')) base = base.slice(0, -1)
+  if (base === '') throw new Error('outlook target requires OUTLOOK_URL')
+  const token = `${runId()}-${target.id}`
+  const mail = target.mail ?? `${OUTLOOK_FIXTURES}/v1`
+  const prefix = `${OUTLOOK_FIXTURES}/`
+  if (!mail.startsWith(prefix)) {
+    throw new Error(`outlook target mail=${JSON.stringify(mail)} must live under ${prefix}`)
+  }
+  const reset = await fetch(`${base}/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenants: [token], fixture: mail.slice(prefix.length) }),
+  })
+  if (!reset.ok) throw new Error(`outlook reset failed: ${String(reset.status)}`)
+  const mounts: Record<string, OutlookVFS | RAMVFS> = {}
+  for (const m of target.mounts) {
+    mounts[m.path] =
+      m.vfs === 'ram' ? new RAMVFS() : new OutlookVFS({ accessToken: token, graphBaseUrl: base })
+  }
+  const ws = new Workspace(mounts, { ...WORKSPACE_OPTIONS, ...permissionOptions(target) })
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
 async function openSharePoint(target: Target, options?: OpenOptions): Promise<Open> {
@@ -2573,6 +2607,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   box: openBox,
   dropbox: openDropbox,
   onedrive: openOneDrive,
+  outlook: openOutlook,
   sharepoint: openSharePoint,
   mem0: openMem0,
   postgres: openPostgres,

@@ -1,0 +1,66 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import type { OutlookAccessor } from '../../accessor/outlook.ts'
+import { FileStat, FileType } from '../../types.ts'
+import { pathSafeName } from '../../utils/sanitize.ts'
+import { isoDateShaped } from '../hierarchy/codec.ts'
+import { graphList } from '../msgraph/client.ts'
+import { HEADERS, mailbox } from './messages.ts'
+
+export type MailFolder = Record<string, unknown>
+
+export const FOLDER_FIELDS = 'id,displayName,childFolderCount'
+export const FOLDER_PAGE = 100
+
+/**
+ * The mailbox's top-level folders, or one folder's child folders when
+ * `parentId` names it.
+ */
+export async function listFolders(
+  accessor: OutlookAccessor,
+  parentId: string | null = null,
+): Promise<MailFolder[]> {
+  const base = `${mailbox(accessor)}/mailFolders`
+  const url = parentId === null ? base : `${base}/${encodeURIComponent(parentId)}/childFolders`
+  return graphList(accessor.config, url, { $select: FOLDER_FIELDS, $top: FOLDER_PAGE }, undefined, {
+    ...HEADERS,
+  })
+}
+
+/**
+ * A folder's directory name: its display name, with `/` made safe. A child
+ * folder shares its directory with the folder's day directories, so one whose
+ * name reads as a date takes its id after a `__` and the date always names
+ * the day.
+ */
+export function folderName(folder: MailFolder, nested: boolean): string {
+  const display = folder.displayName
+  const name = pathSafeName(typeof display === 'string' ? display : '')
+  if (nested && isoDateShaped(name)) return `${name}__${String(folder.id)}`
+  return name
+}
+
+/** A folder's listed row, carrying its id and child folder count. */
+export function folderRow(folder: MailFolder, nested: boolean): FileStat {
+  const count = folder.childFolderCount
+  return new FileStat({
+    name: folderName(folder, nested),
+    type: FileType.DIRECTORY,
+    extra: {
+      folder_id: String(folder.id),
+      child_folders: typeof count === 'number' ? count : 0,
+    },
+  })
+}

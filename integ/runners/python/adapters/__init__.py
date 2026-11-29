@@ -48,6 +48,7 @@ from mirage import MountMode, Workspace
 from mirage.accessor.github import GitHubAccessor
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.accessor.onedrive import OneDriveConfig
+from mirage.accessor.outlook import OutlookConfig
 from mirage.accessor.sharepoint import SharePointConfig
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.commands.cli.mcp import mcp_cli
@@ -110,6 +111,7 @@ from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.oci import OCIVFS, OCIConfig
 from mirage.vfs.onedrive.onedrive import OneDriveVFS
+from mirage.vfs.outlook.outlook import OutlookVFS
 from mirage.vfs.postgres import PostgresConfig, PostgresVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
 from mirage.vfs.qingstor import QingStorConfig, QingStorVFS
@@ -1078,6 +1080,54 @@ class OneDriveService:
                 graph_base_url=self.url,
                 key_prefix=mount.get("prefix"),
             )
+        )
+
+    async def teardown(self) -> None:
+        return None
+
+
+# The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
+# a target's `mail` names one of its fixtures.
+OUTLOOK_FIXTURES = "outlook"
+
+
+class OutlookService:
+    """Points outlook mounts at the shared fake Microsoft Graph mail server.
+
+    The server (integ/server/outlook/) is external, Prisma-backed and shared
+    across both hosts. Each target takes its own MAILBOX, read off the
+    bearer token the Graph client sends on every call, and a /reset naming
+    that token seeds it with the fixture the target's `mail` names: the
+    folders, messages and attachments of integ/fixtures/outlook/<name>.json.
+
+    Args:
+        token (str): this target's mailbox, sent as the bearer token.
+        url (str): OUTLOOK_URL origin, used as the Graph service root.
+    """
+
+    def __init__(self, token: str, url: str) -> None:
+        self.token = token
+        self.url = url
+
+    @classmethod
+    async def create(cls, run_id: str, target: dict) -> "OutlookService":
+        url = os.environ["OUTLOOK_URL"].rstrip("/")
+        token = f"{run_id}-{target['id']}"
+        mail = str(target.get("mail", f"{OUTLOOK_FIXTURES}/v1"))
+        prefix = f"{OUTLOOK_FIXTURES}/"
+        if not mail.startswith(prefix):
+            raise ValueError(
+                f"outlook target mail={mail!r} must live under {prefix}"
+            )
+        body = {"tenants": [token], "fixture": mail[len(prefix) :]}
+        async with aiohttp.ClientSession() as session:
+            async with session.post(f"{url}/reset", json=body) as resp:
+                resp.raise_for_status()
+        return cls(token, url)
+
+    def vfs(self, mount: dict) -> OutlookVFS:
+        return OutlookVFS(
+            OutlookConfig(access_token=self.token, graph_base_url=self.url)
         )
 
     async def teardown(self) -> None:
@@ -2744,6 +2794,7 @@ Service = (
     | S3Service
     | S3DeniedService
     | OneDriveService
+    | OutlookService
     | SharePointService
     | Mem0Service
     | SSHService
@@ -2932,6 +2983,13 @@ def build_onedrive(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, OneDriveService)
+    return service.vfs(mount), _noop
+
+
+def build_outlook(
+    mount: dict, run_id: str, service: Service | None
+) -> tuple[object, Callable[[], Awaitable[None]]]:
+    assert isinstance(service, OutlookService)
     return service.vfs(mount), _noop
 
 
@@ -3242,6 +3300,7 @@ BUILDERS = {
     "databricks_volume": build_databricks_volume,
     "tidb_filesystem": build_tidb_filesystem,
     "onedrive": build_onedrive,
+    "outlook": build_outlook,
     "sharepoint": build_sharepoint,
     "mem0": build_mem0,
     "postgres": build_postgres,
@@ -3291,6 +3350,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DatabricksVolumeService.create(run_id)
     if target.get("service") == "onedrive":
         return await OneDriveService.create(run_id, target)
+    if target.get("service") == "outlook":
+        return await OutlookService.create(run_id, target)
     if target.get("service") == "sharepoint":
         return await SharePointService.create(run_id, target)
     if target.get("service") == "mem0":

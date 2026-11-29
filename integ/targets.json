@@ -177,6 +177,14 @@
         "ONEDRIVE_URL"
       ]
     },
+    "outlook": {
+      "python": [
+        "OUTLOOK_URL"
+      ],
+      "typescript": [
+        "OUTLOOK_URL"
+      ]
+    },
     "postgres": {
       "python": [
         "POSTGRES_DSN"
@@ -2398,6 +2406,28 @@
       ],
       "clis": [
         "gws"
+      ]
+    },
+    {
+      "id": "outlook",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "outlook",
+      "facet": "email",
+      "mail": "outlook/v1",
+      "mounts": [
+        {
+          "path": "/mail",
+          "vfs": "outlook",
+          "backend": "outlook"
+        },
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "ram"
+        }
       ]
     },
     {

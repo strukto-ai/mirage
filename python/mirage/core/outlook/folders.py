@@ -1,0 +1,85 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+from typing import Any
+
+from mirage.accessor.outlook import OutlookAccessor
+from mirage.core.hierarchy.codec import iso_date_shaped
+from mirage.core.msgraph.client import graph_list, id_segment
+from mirage.core.outlook.messages import HEADERS, mailbox
+from mirage.types import FileStat, FileType
+from mirage.utils.sanitize import path_safe_name
+
+MailFolder = dict[str, Any]
+
+FOLDER_FIELDS = "id,displayName,childFolderCount"
+FOLDER_PAGE = 100
+
+
+async def list_folders(
+    accessor: OutlookAccessor, parent_id: str | None = None
+) -> list[MailFolder]:
+    """The mailbox's top-level folders, or one folder's child folders.
+
+    Args:
+        accessor (OutlookAccessor): the mailbox.
+        parent_id (str | None): the folder whose children are asked for;
+            None for the top level.
+    """
+    base = f"{mailbox(accessor)}/mailFolders"
+    url = (
+        base
+        if parent_id is None
+        else f"{base}/{id_segment(parent_id)}/childFolders"
+    )
+    return await graph_list(
+        accessor,
+        url,
+        {"$select": FOLDER_FIELDS, "$top": FOLDER_PAGE},
+        headers=HEADERS,
+    )
+
+
+def folder_name(folder: MailFolder, nested: bool) -> str:
+    """A folder's directory name: its display name, with ``/`` made safe.
+
+    A child folder shares its directory with the folder's day
+    directories, so one whose name reads as a date takes its id after a
+    ``__`` and the date always names the day.
+
+    Args:
+        folder (dict[str, Any]): the folder Graph answered.
+        nested (bool): whether it is a child folder.
+    """
+    name = path_safe_name(str(folder.get("displayName") or ""))
+    if nested and iso_date_shaped(name):
+        return f"{name}__{folder['id']}"
+    return name
+
+
+def folder_row(folder: MailFolder, nested: bool) -> FileStat:
+    """A folder's listed row, carrying its id and child folder count.
+
+    Args:
+        folder (dict[str, Any]): the folder Graph answered.
+        nested (bool): whether it is a child folder.
+    """
+    return FileStat(
+        name=folder_name(folder, nested),
+        type=FileType.DIRECTORY,
+        extra={
+            "folder_id": str(folder["id"]),
+            "child_folders": int(folder.get("childFolderCount") or 0),
+        },
+    )

@@ -35,6 +35,7 @@ import { startMailArms } from '../mail/arms.ts'
 import { mem0Fake } from '../mem0/fake.ts'
 import { notionFake } from '../notion/fake.ts'
 import { onedriveFake } from '../onedrive/fake.ts'
+import { outlookFake } from '../outlook/fake.ts'
 import { slackFake } from '../slack/fake.ts'
 import { tavilyFake } from '../tavily/fake.ts'
 import { trelloFake } from '../trello/fake.ts'
@@ -161,6 +162,7 @@ const REGISTRY: Record<string, Entry> = {
   mem0: plain(mem0Fake),
   notion: plain(notionFake),
   onedrive: plain(onedriveFake),
+  outlook: plain(outlookFake),
   slack: plain(slackFake),
   tavily: plain(tavilyFake),
   trello: plain(trelloFake),

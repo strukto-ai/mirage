@@ -100,6 +100,9 @@ REGISTRY: dict[str, VFSEntry] = {
     "onedrive": VFSEntry(
         "mirage.vfs.onedrive:OneDriveVFS", "mirage.vfs.onedrive:OneDriveConfig"
     ),
+    "outlook": VFSEntry(
+        "mirage.vfs.outlook:OutlookVFS", "mirage.vfs.outlook:OutlookConfig"
+    ),
     "sharepoint": VFSEntry(
         "mirage.vfs.sharepoint:SharePointVFS",
         "mirage.vfs.sharepoint:SharePointConfig",

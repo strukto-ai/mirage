@@ -1,0 +1,382 @@
+{
+  "cases": [
+    {
+      "id": "outlook_root_lists_folders",
+      "seq": 535000,
+      "targets": [
+        "outlook"
+      ],
+      "clear_cache": true,
+      "command": "ls /mail",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive\nDrafts\nInbox\nSent Items\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_folder_lists_children_and_days",
+      "seq": 535001,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-01-05\n2026-01-05__AAMkFolder-Dated==\n2026-01-07\nProjects\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_day_lists_messages",
+      "seq": 535002,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-05",
+      "expect": {
+        "exit": 0,
+        "stdout": "Q2_Budget_Review__AAkALg-msg-0001=\nQ2_Budget_Review__AAkALg-msg-0001=.outlook.json\nStandup_notes__AAkALg-msg-0002=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_child_folder_nests",
+      "seq": 535003,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/Projects",
+      "expect": {
+        "exit": 0,
+        "stdout": "2026-01-06\nQ3 Close\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_grandchild_folder_nests",
+      "seq": 535004,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls '/mail/Inbox/Projects/Q3 Close/2026-01-08'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Close_checklist__AAkALg-msg-0006=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_dated_child_folder_takes_its_id",
+      "seq": 535005,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-05__AAMkFolder-Dated==/2026-01-02",
+      "expect": {
+        "exit": 0,
+        "stdout": "Filed_note__AAkALg-msg-0007=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_sent_items_folder",
+      "seq": 535006,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls '/mail/Sent Items/2026-01-06'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Re_onboarding__AAkALg-msg-0008=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_empty_folder",
+      "seq": 535007,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Drafts",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_cat_is_graph_json",
+      "seq": 535008,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -r '.from.emailAddress.address + \" \" + .subject' /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "lila@contoso.com Q2 Budget Review\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_cat_body_is_text",
+      "seq": 535009,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -r '.body.contentType, .body.content' /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "text\nplease find the budget attached\nfinal numbers due friday\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_cat_keeps_the_selected_fields",
+      "seq": 535010,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -c keys /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"bccRecipients\",\"body\",\"bodyPreview\",\"ccRecipients\",\"conversationId\",\"from\",\"hasAttachments\",\"id\",\"importance\",\"internetMessageId\",\"isDraft\",\"receivedDateTime\",\"replyTo\",\"sentDateTime\",\"subject\",\"toRecipients\"]\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_cat_recipients",
+      "seq": 535011,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -r '.ccRecipients[].emailAddress.address' /mail/Inbox/2026-01-07/Server_alert_worker-3__AAkALg-msg-0003=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "marcus@contoso.com\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_id_with_double_underscore",
+      "seq": 535012,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -r .id /mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "AAkALg__msg-0004=\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_size_is_the_rendered_length",
+      "seq": 535013,
+      "targets": [
+        "outlook"
+      ],
+      "command": "stat -c %s /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json; wc -c < /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "654\n654\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_a_message_and_its_attachments_date_from_receipt",
+      "seq": 535028,
+      "targets": [
+        "outlook"
+      ],
+      "command": "cd /mail/Inbox/2026-01-07; stat -c '%Y %n' Invoice_4471__AAkALg__msg-0004=.outlook.json Invoice_4471__AAkALg__msg-0004=/scan.txt Server_alert_worker-3__AAkALg-msg-0003=.outlook.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "1767775500 Invoice_4471__AAkALg__msg-0004=.outlook.json\n1767775500 Invoice_4471__AAkALg__msg-0004=/scan.txt\n1767755700 Server_alert_worker-3__AAkALg-msg-0003=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_head_of_a_message",
+      "seq": 535014,
+      "targets": [
+        "outlook"
+      ],
+      "command": "head -c 40 /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json; echo",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"id\":\"AAkALg-msg-0001=\",\"subject\":\"Q2 B\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_attachments_listed",
+      "seq": 535015,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=",
+      "expect": {
+        "exit": 0,
+        "stdout": "budget.csv\nnotes.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_attachment_bytes",
+      "seq": 535016,
+      "targets": [
+        "outlook"
+      ],
+      "command": "cat /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=/budget.csv",
+      "expect": {
+        "exit": 0,
+        "stdout": "amount,category\n120,travel\n80,meals\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_repeated_attachment_name_takes_its_position",
+      "seq": 535017,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=",
+      "expect": {
+        "exit": 0,
+        "stdout": "scan.txt\nscan__2.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_repeated_attachment_bytes",
+      "seq": 535018,
+      "targets": [
+        "outlook"
+      ],
+      "command": "cat /mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=/scan.txt /mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=/scan__2.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "page 1: invoice 4471\npage 2: total 240 usd\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_message_without_attachments_has_no_dir",
+      "seq": 535019,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-07",
+      "expect": {
+        "exit": 0,
+        "stdout": "Invoice_4471__AAkALg__msg-0004=\nInvoice_4471__AAkALg__msg-0004=.outlook.json\nServer_alert_worker-3__AAkALg-msg-0003=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_unlisted_day_is_empty",
+      "seq": 535020,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Inbox/2026-01-06",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_glob_moves_the_window",
+      "seq": 535021,
+      "targets": [
+        "outlook"
+      ],
+      "command": "echo /mail/Inbox/2026-01-*",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-05 /mail/Inbox/2026-01-05__AAMkFolder-Dated== /mail/Inbox/2026-01-07\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_find_every_message",
+      "seq": 535022,
+      "targets": [
+        "outlook"
+      ],
+      "command": "find /mail -name '*.outlook.json' | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Archive/2025-12-30/年度总结_Year_end_summary__AAkALg-msg-0009=.outlook.json\n/mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json\n/mail/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json\n/mail/Inbox/2026-01-05__AAMkFolder-Dated==/2026-01-02/Filed_note__AAkALg-msg-0007=.outlook.json\n/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=.outlook.json\n/mail/Inbox/2026-01-07/Server_alert_worker-3__AAkALg-msg-0003=.outlook.json\n/mail/Inbox/Projects/2026-01-06/Kickoff_agenda__AAkALg-msg-0005=.outlook.json\n/mail/Inbox/Projects/Q3 Close/2026-01-08/Close_checklist__AAkALg-msg-0006=.outlook.json\n/mail/Sent Items/2026-01-06/Re_onboarding__AAkALg-msg-0008=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_find_counts_messages",
+      "seq": 535023,
+      "targets": [
+        "outlook"
+      ],
+      "command": "find /mail -name '*.outlook.json' | wc -l",
+      "expect": {
+        "exit": 0,
+        "stdout": "9\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_cjk_subject",
+      "seq": 535024,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Archive/2025-12-30",
+      "expect": {
+        "exit": 0,
+        "stdout": "年度总结_Year_end_summary__AAkALg-msg-0009=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_missing_message",
+      "seq": 535025,
+      "targets": [
+        "outlook"
+      ],
+      "command": "cat /mail/Inbox/2026-01-05/Nope__AAkALg-none=.outlook.json",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: '/mail/Inbox/2026-01-05/Nope__AAkALg-none=.outlook.json': No such file or directory\n"
+      }
+    },
+    {
+      "id": "outlook_missing_folder",
+      "seq": 535026,
+      "targets": [
+        "outlook"
+      ],
+      "command": "ls /mail/Outbox",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/mail/Outbox': No such file or directory\n"
+      }
+    },
+    {
+      "id": "outlook_is_read_only",
+      "seq": 535027,
+      "targets": [
+        "outlook"
+      ],
+      "command": "touch /mail/Inbox/2026-01-05/note.txt",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "touch: cannot touch '/mail/Inbox/2026-01-05/note.txt': Read-only file system\n"
+      }
+    }
+  ]
+}

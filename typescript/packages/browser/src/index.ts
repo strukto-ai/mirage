@@ -13,11 +13,12 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 export * from '@struktoai/mirage-core'
-// The Airtable, Mem0, OneDrive and SharePoint config types are named below
+// The Airtable, Mem0, OneDrive, Outlook and SharePoint config types are named below
 // rather than left to the `export *` above: their VFS classes come through
 // it, but core's entry point carries no config type of theirs, so dropping
 // these lines would take them out of this package's API too.
 export type { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
+export type { OutlookConfig } from '@struktoai/mirage-core/accessor/outlook'
 export { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 export type { SharePointConfig } from '@struktoai/mirage-core/accessor/sharepoint'
 export type { AirtableConfig } from '@struktoai/mirage-core/core/airtable/config'

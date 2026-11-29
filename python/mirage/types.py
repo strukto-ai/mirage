@@ -1077,6 +1077,7 @@ class VFSName(StrEnum):
     NEXTCLOUD = "nextcloud"
     LANCEDB = "lancedb"
     ONEDRIVE = "onedrive"
+    OUTLOOK = "outlook"
     DROPBOX = "dropbox"
     QDRANT = "qdrant"
     SHAREPOINT = "sharepoint"
