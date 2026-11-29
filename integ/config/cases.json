@@ -286,6 +286,56 @@
       }
     },
     {
+      "id": "outlook_token_is_redacted_and_the_mailbox_kept",
+      "vfs": "outlook",
+      "config": {
+        "access_token": "t",
+        "user_id": "ann@contoso.com"
+      },
+      "expect": {
+        "state": {
+          "access_token": "<REDACTED>",
+          "user_id": "ann@contoso.com"
+        }
+      }
+    },
+    {
+      "id": "outlook_keeps_its_message_cap",
+      "vfs": "outlook",
+      "config": {
+        "access_token": "t",
+        "max_messages": 250
+      },
+      "expect": {
+        "state": {
+          "access_token": "<REDACTED>",
+          "max_messages": 250
+        }
+      }
+    },
+    {
+      "id": "outlook_refuses_a_message_cap_below_one",
+      "vfs": "outlook",
+      "config": {
+        "access_token": "t",
+        "max_messages": 0
+      },
+      "expect": {
+        "refused": "outlook: max"
+      }
+    },
+    {
+      "id": "outlook_refuses_a_drive_field",
+      "vfs": "outlook",
+      "config": {
+        "access_token": "t",
+        "drive_id": "d"
+      },
+      "expect": {
+        "refused": "outlook: drive_id"
+      }
+    },
+    {
       "id": "wandb_read_only_config",
       "vfs": "wandb",
       "config": {

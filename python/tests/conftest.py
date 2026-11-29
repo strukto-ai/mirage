@@ -126,6 +126,14 @@ def graph_origin() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
+def outlook_origin() -> Iterator[str]:
+    """The integ Microsoft Graph mail (Outlook) fake's origin, one fake for
+    every test that asks."""
+    with serve("outlook") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
 def hub_origin() -> Iterator[str]:
     """The integ Hugging Face Hub (model, dataset and space repos) fake's
     origin, one fake for every test that asks."""

@@ -272,7 +272,8 @@
                 "pages": [
                   "home/setup/slack",
                   "home/setup/discord",
-                  "home/setup/email"
+                  "home/setup/email",
+                  "home/setup/outlook"
                 ]
               },
               {
@@ -641,6 +642,7 @@
                   "python/vfs/slack",
                   "python/vfs/discord",
                   "python/vfs/gmail",
+                  "python/vfs/outlook",
                   "python/vfs/email"
                 ]
               },
@@ -920,6 +922,7 @@
                   "typescript/vfs/slack",
                   "typescript/vfs/discord",
                   "typescript/vfs/gmail",
+                  "typescript/vfs/outlook",
                   "typescript/vfs/email"
                 ]
               },

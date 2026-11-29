@@ -152,28 +152,31 @@ export async function graphGet(
   config: ReturnType<typeof resolveMsGraphConfig>,
   url: string,
   params?: Record<string, string | number | boolean>,
+  headers?: Record<string, string>,
 ): Promise<Record<string, unknown>> {
-  return (await graphRequest(config, 'GET', url, params === undefined ? {} : { params })) as Record<
-    string,
-    unknown
-  >
+  return (await graphRequest(config, 'GET', url, {
+    ...(params === undefined ? {} : { params }),
+    ...(headers === undefined ? {} : { headers }),
+  })) as Record<string, unknown>
 }
 
 /**
  * Every item a Graph collection answers, a page at a time; no page past the
- * one that brings `limit` items. Mirrors Python's `graph_list`.
+ * one that brings `limit` items. `headers` ride every page, such as the
+ * `Prefer` a mailbox read asks for. Mirrors Python's `graph_list`.
  */
 export async function graphList(
   config: ReturnType<typeof resolveMsGraphConfig>,
   url: string,
   params?: Record<string, string | number | boolean>,
   limit?: number,
+  headers?: Record<string, string>,
 ): Promise<Record<string, unknown>[]> {
   const items: Record<string, unknown>[] = []
   let next: string | null = url
   let nextParams = params
   while (next !== null) {
-    const payload = await graphGet(config, next, nextParams)
+    const payload = await graphGet(config, next, nextParams, headers)
     if (Array.isArray(payload.value)) {
       for (const item of payload.value) {
         if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
@@ -193,11 +196,13 @@ export async function graphGetBytes(
   url: string,
   window?: ByteWindow,
   auth = true,
+  headers?: Record<string, string>,
 ): Promise<Uint8Array> {
   return (await graphRequest(config, 'GET', url, {
     auth,
     read: 'bytes',
     window,
+    ...(headers === undefined ? {} : { headers }),
   })) as Uint8Array
 }
 

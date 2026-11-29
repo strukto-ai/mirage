@@ -1,0 +1,30 @@
+## Layout
+
+```text
+/outlook/
+  Inbox/
+    Projects/
+      Q3 Close/
+        2026-11-03/
+          Close_checklist__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A.outlook.json
+    2026-11-16/
+      Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B.outlook.json
+      Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B/
+        close.xlsx
+  Sent Items/
+  Archive/
+```
+
+- A mail folder is named by its display name, with `/` shown as `∕`. Child
+  folders nest inside their parent, beside its day folders, to any depth; a
+  child folder whose name reads as a date carries `__<folder-id>`, so a date
+  always names a day.
+- Inside a folder, one folder per day: the UTC date each message was
+  received.
+- A message file is named `<subject>__<message-id>.outlook.json`, the subject
+  sanitized and cut short when needed. `ls` the day rather than build the
+  name. The id is the message's immutable Graph id, which stays the same
+  when the message moves folders.
+- A message with file attachments has a folder of the same name without
+  `.outlook.json`, holding them by their Outlook names. A name two
+  attachments share takes the later one's position, as `scan__2.txt`.

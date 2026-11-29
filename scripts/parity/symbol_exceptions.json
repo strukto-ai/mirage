@@ -1934,6 +1934,11 @@
    "typescript_only": {
     "MAX_TIMER_MS": "Node's timers hold at most 2^31-1 ms and fire a longer delay at once; Python's asyncio.timeout takes any number of seconds."
    }
+  },
+  "accessor/outlook": {
+   "typescript_only": {
+    "resolveOutlookConfig": "A config built in code never passes the zod schema, so the accessor resolves the fields itself; pydantic validates an OutlookConfig as it is built."
+   }
   }
  }
 }

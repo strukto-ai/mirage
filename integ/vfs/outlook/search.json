@@ -1,0 +1,135 @@
+{
+  "cases": [
+    {
+      "id": "outlook_search_walks_every_folder",
+      "seq": 535100,
+      "targets": [
+        "outlook"
+      ],
+      "clear_cache": true,
+      "command": "grep -rl budget /mail | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json\n/mail/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json\n/mail/Inbox/Projects/2026-01-06/Kickoff_agenda__AAkALg-msg-0005=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_names_a_sender",
+      "seq": 535101,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rlw marcus /mail/Inbox | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json\n/mail/Inbox/2026-01-07/Server_alert_worker-3__AAkALg-msg-0003=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_reads_attachments",
+      "seq": 535102,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rl usd /mail | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=.outlook.json\n/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=/scan__2.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_counts_on_a_day",
+      "seq": 535103,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rc worker /mail/Inbox/2026-01-07 | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=.outlook.json:0\n/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=/scan.txt:0\n/mail/Inbox/2026-01-07/Invoice_4471__AAkALg__msg-0004=/scan__2.txt:0\n/mail/Inbox/2026-01-07/Server_alert_worker-3__AAkALg-msg-0003=.outlook.json:1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_ignores_case",
+      "seq": 535104,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rli YEAR /mail/Archive",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Archive/2025-12-30/年度总结_Year_end_summary__AAkALg-msg-0009=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_non_ascii",
+      "seq": 535105,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rl 年度 /mail",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Archive/2025-12-30/年度总结_Year_end_summary__AAkALg-msg-0009=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_nested_folder",
+      "seq": 535106,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rl accruals /mail/Inbox",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/Projects/Q3 Close/2026-01-08/Close_checklist__AAkALg-msg-0006=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_rg_lists_files",
+      "seq": 535107,
+      "targets": [
+        "outlook"
+      ],
+      "command": "rg -l budget /mail | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json\n/mail/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json\n/mail/Inbox/Projects/2026-01-06/Kickoff_agenda__AAkALg-msg-0005=.outlook.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_rg_counts",
+      "seq": 535108,
+      "targets": [
+        "outlook"
+      ],
+      "command": "rg -c handbook /mail",
+      "expect": {
+        "exit": 0,
+        "stdout": "/mail/Sent Items/2026-01-06/Re_onboarding__AAkALg-msg-0008=.outlook.json:1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_search_no_match",
+      "seq": 535109,
+      "targets": [
+        "outlook"
+      ],
+      "command": "grep -rl zebra /mail",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  ]
+}

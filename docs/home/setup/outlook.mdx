@@ -1,0 +1,173 @@
+---
+title: Outlook
+icon: envelope
+description: Virtualize an Outlook mailbox through Microsoft Graph.
+---
+
+<div className="not-prose flex flex-wrap gap-2 my-4">
+  <span title="Python" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/python-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+  <span title="Node.js" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="node-js" size={14} /></span>
+  <span title="Browser" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="globe" size={14} /></span>
+  <span title="Cloudflare" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/cloudflare-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+</div>
+
+An Outlook mailbox becomes a folder tree, read only: each mail folder a
+folder of days, each message Microsoft Graph's own message JSON and its
+attachments a folder beside it.
+
+## Setup
+
+The mount needs a Microsoft Graph access token with `Mail.Read`. A delegated
+token reads the signed-in user's mailbox; an app-only token names the
+mailbox with `user_id`.
+
+<AccordionGroup>
+  <Accordion title="Quick token (Graph Explorer)">
+    The fastest way to try it. The token lasts about an hour.
+
+    1. Open [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer)
+       and sign in.
+    1. Run `GET /me/mailFolders` and consent to `Mail.Read` when asked.
+    1. Open the **Access token** tab and copy the token.
+  </Accordion>
+  <Accordion title="Device-code token (own app registration)">
+    A delegated token from an app registration. The first sign-in is
+    interactive, so this is a development bootstrap, not an unattended
+    credential.
+
+    1. In the [Microsoft Entra admin center](https://entra.microsoft.com), go
+       to **Entra ID** > **App registrations** > **New registration**.
+    1. Under **Authentication**, set **Allow public client flows** to **Yes**.
+    1. Under **API permissions** > **Microsoft Graph** > **Delegated
+       permissions**, add `Mail.Read`.
+    1. Request a device code with the **Application (client) ID**, open
+       `https://microsoft.com/devicelogin` and enter the `user_code` it
+       prints:
+
+       ```bash
+       curl -s -X POST "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode" \
+         -d "client_id=$CLIENT_ID" \
+         -d "scope=Mail.Read offline_access"
+       ```
+
+    1. After signing in, exchange the `device_code` for tokens:
+
+       ```bash
+       curl -s -X POST "https://login.microsoftonline.com/common/oauth2/v2.0/token" \
+         -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+         -d "client_id=$CLIENT_ID" \
+         -d "device_code=$DEVICE_CODE"
+       ```
+
+    Mirage does not refresh Microsoft tokens itself: a long-running program
+    passes a callable as `access_token` that returns a fresh token.
+  </Accordion>
+</AccordionGroup>
+
+```bash
+export MS_GRAPH_MAIL_TOKEN=eyJ0eXAi...
+```
+
+## Connect
+
+<Tabs>
+  <Tab title="YAML" icon="file-code">
+    ```yaml workspace.yaml
+    mounts:
+      /outlook:
+        vfs: outlook
+        mode: read
+        config:
+          access_token: ${MS_GRAPH_MAIL_TOKEN}
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id mail
+    mirage shell -w mail -c 'ls /outlook'
+    ```
+  </Tab>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    import os
+
+    from mirage import MountMode, Workspace
+    from mirage.vfs.outlook import OutlookConfig, OutlookVFS
+
+    config = OutlookConfig(access_token=os.environ["MS_GRAPH_MAIL_TOKEN"])
+    ws = Workspace({"/outlook": OutlookVFS(config)}, mode=MountMode.READ)
+    result = await ws.shell("ls /outlook")
+    print(await result.stdout_str())
+    await ws.close()
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { MountMode, OutlookVFS, Workspace } from '@struktoai/mirage-node'
+
+    const ws = new Workspace(
+      {
+        '/outlook': new OutlookVFS({
+          accessToken: process.env.MS_GRAPH_MAIL_TOKEN!,
+        }),
+      },
+      { mode: MountMode.READ },
+    )
+    const result = await ws.shell('ls /outlook')
+    console.log(result.stdoutText)
+    await ws.close()
+    ```
+  </Tab>
+</Tabs>
+
+## Layout
+
+```text
+/outlook/
+  Inbox/
+    Projects/
+      2026-11-03/
+        Kickoff_agenda__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0A.outlook.json
+    2026-11-16/
+      Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B.outlook.json
+      Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B/
+        close.xlsx
+  Sent Items/
+  Archive/
+```
+
+- A mail folder is named by its display name; child folders nest inside it,
+  beside its day folders.
+- A message file is Microsoft Graph's message JSON, its body as plain text.
+- The part after `__` is the message's immutable Graph id, which stays the
+  same when the message moves folders.
+
+## Sample runs
+
+```bash
+$ ls /outlook
+Archive
+Inbox
+Sent Items
+```
+
+```bash
+$ grep -rl 'close numbers' /outlook/Inbox
+/outlook/Inbox/2026-11-16/Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B.outlook.json
+```
+
+```bash
+$ jq -r '.from.emailAddress.address, .body.content' /outlook/Inbox/2026-11-16/Q3_close_numbers__AAkALgAAAAAAHYQDEapmEc2byACqAC-EWg0B.outlook.json
+adele@contoso.com
+Numbers attached, final by Friday.
+```
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/vfs/outlook">
+    Every config field, the layout and the VFS.md.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/vfs/outlook">
+    Every config field, the layout and the VFS.md.
+  </Card>
+</CardGroup>

@@ -1,0 +1,238 @@
+---
+title: Outlook in TypeScript
+sidebarTitle: Outlook
+description: Virtualize an Outlook mailbox from Node or the browser.
+icon: envelope
+---
+
+import Layout from '/snippets/vfs/outlook/layout.mdx'
+
+`OutlookVFS` mounts an Outlook mailbox read only through Microsoft Graph:
+each mail folder becomes a folder of days, each message Graph's own message
+JSON and its attachments a folder beside it. Set up a token as in
+[Outlook setup](/home/setup/outlook).
+
+## Install
+
+```bash
+npm install @struktoai/mirage-node
+```
+
+## Configure
+
+```ts
+import { MountMode, OutlookVFS, Workspace } from '@struktoai/mirage-node'
+
+const outlook = new OutlookVFS({ accessToken: process.env.MS_GRAPH_MAIL_TOKEN! })
+const ws = new Workspace({ '/outlook': outlook }, { mode: MountMode.READ })
+
+const result = await ws.shell('ls /outlook && ls /outlook/Inbox | head -n 3')
+console.log(result.stdoutText)
+await ws.close()
+```
+
+With no `userId`, the mount is the signed-in user's mailbox (`/me`).
+
+### Fields
+
+{/* generated: config-table outlook omit=tenantHost start */}
+<ResponseField name="accessToken" type={"string | function"} required post={["secret"]}>
+  Microsoft Graph bearer token, or a function (sync or async) that returns one; it is called for each request and again after a `401`.
+</ResponseField>
+<ResponseField name="graphBaseUrl" type={"string"}>
+  Full Graph service root, version segment included, for any deployment but the worldwide one: a sovereign cloud, a private endpoint or a test server. Unset uses `https://graph.microsoft.com/v1.0`.
+</ResponseField>
+<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+  Seconds a Graph request may wait to connect, or between two reads of its answer, before it fails; also how long a server-side copy is polled before it fails as unconfirmed.
+</ResponseField>
+<ResponseField name="maxRetries" type={"number"} default={"5"}>
+  Times a request is retried after a `429`, `503` or `504` response. Each retry waits what `Retry-After` asks or an exponential backoff, at most 30 seconds.
+</ResponseField>
+<ResponseField name="userId" type={"string"}>
+  User ID or UPN whose mailbox the mount reads, under app-only auth; unset reads the signed-in user's.
+</ResponseField>
+<ResponseField name="maxMessages" type={"number"} default={"1000"}>
+  How many of a folder's newest messages the mount lists and `grep` searches; a day directory or a glob over days lists at most this many of its own.
+</ResponseField>
+
+Fields marked secret are redacted in snapshots.
+{/* generated: config-table outlook end */}
+
+## Authentication
+
+`accessToken` is a Microsoft Graph bearer token, or a function that returns
+one. A function is called for each request and again after a `401`, so a
+long-running mount outlives one token; a plain string lasts about an hour.
+
+A delegated token reads the signed-in user's mailbox. An app-only token
+cannot use `/me`, so it sets `userId` to the user's id or UPN. Either needs
+`Mail.Read`, or `Mail.Read.Shared` for another user's mailbox under a
+delegated token.
+
+<Layout />
+
+## Behavior
+
+- **Read only:** no command changes the mailbox.
+- **Graph's JSON:** a `.outlook.json` is the message as Microsoft Graph
+  answers it, cut to the fields a message keeps once delivered: `id`,
+  `subject`, `from`, `toRecipients`, `ccRecipients`, `bccRecipients`,
+  `replyTo`, `receivedDateTime`, `sentDateTime`, `importance`, `isDraft`,
+  `hasAttachments`, `conversationId`, `internetMessageId`, `bodyPreview` and
+  `body`. The body is plain text. Read state, flags and categories change
+  after delivery and are left out.
+- **Recent window:** `ls` of a folder lists its child folders and the days of
+  its `maxMessages` most recent messages, 1000 unless set. A glob over the day
+  names (`ls /outlook/Inbox/2026-03-*`) or a day folder named directly
+  reaches older days, each listing at most `maxMessages` of its own.
+- **Stable names:** the id in a name is Graph's immutable id, so a message
+  keeps its name when it moves to another folder.
+- **Dates:** a message, its attachment folder and its attachments are dated
+  when the message was received (`receivedDateTime`).
+- **Attachments:** a message's file attachments are listed with no size,
+  since Graph's attachment size counts more than the content; `cat` reads the
+  bytes. Attached Outlook items and links are not listed.
+- **Service root:** mounts address `https://graph.microsoft.com/v1.0` unless
+  `graphBaseUrl` names another root, given in full with its version
+  segment.
+
+## Integration
+
+Outlook answers these commands from what its listing already fetched, so
+fewer messages are read. See [Integration](/home/integration/overview).
+
+- `grep -r` and `rg`: listing a folder fetches its messages in full, and the
+  listing keeps each message's text. Only the messages whose text holds the
+  pattern's text, in any case, are read, and the output is what reading every
+  message prints. Outlook's own search is not used, since it matches whole
+  words and stops at 1,000 messages. Attachments are always read, and so is
+  every message for a text that is not ASCII. With `walk_limit: -1` in the
+  mount's `"@all"` [command limit](/home/limits#command-output), the listing
+  keeps no text and every message is read.
+
+## VFS.md
+
+The [VFS.md](/home/setup/vfs-md) an agent reads with Outlook mounted at
+`/<path>`.
+
+{/* generated: vfs-md outlook start */}
+<div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
+<Tabs>
+  <Tab title="Rendered">
+    **Virtual Filesystem**
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `outlook`, read |
+
+    **VFS Layout**
+
+    **`/<path>`**
+
+    ```text
+    /<path>
+      <folder>/                                  # Inbox, Sent Items, ...
+        <child folder>/                          # nested to any depth
+        <yyyy-mm-dd>/
+          <subject>__<message-id>.outlook.json   # the email, body included
+          <subject>__<message-id>/               # its attachments, if any
+            <attachment-name>
+    ```
+
+    - `<folder>` is an Outlook mail folder by its display name; a child
+      folder sits inside its parent beside the day directories, and one
+      named like a date carries `__<folder-id>`.
+    - `<yyyy-mm-dd>` is the UTC day the message was received. A folder
+      lists its most recent messages; listing a day, or globbing one such
+      as `2026-03-*`, queries only those days.
+    - `ls` a day directory for the names rather than building `<subject>`.
+    - A `.outlook.json` is Microsoft Graph's own message JSON: `.subject`,
+      `.from.emailAddress`, `.toRecipients[]`, `.ccRecipients[]`,
+      `.receivedDateTime`, `.body.content` (plain text), `.hasAttachments`,
+      `.conversationId`. Read state, flags and categories are not in it.
+    - The sibling directory holds attachments only (`cat` one for its bytes)
+      and is absent when there are none.
+    - The mount is read-only.
+
+    **Supported Unix Commands for VFS**
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` ask `outlook` which files may match. |
+
+    **Limitations of Unix Commands for VFS**
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `outlook` answers only for `*/*/*.outlook.json`, `*/*/*/*.outlook.json` and `*/*/*/*/*.outlook.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+  </Tab>
+  <Tab title="Raw">
+    ````markdown
+    ---
+    name: workspace-filesystem
+    description: The virtual filesystem layout of this workspace.
+    ---
+
+    # Virtual Filesystem
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `outlook`, read |
+
+    ## VFS Layout
+
+    ### `/<path>`
+
+    ```text
+    /<path>
+      <folder>/                                  # Inbox, Sent Items, ...
+        <child folder>/                          # nested to any depth
+        <yyyy-mm-dd>/
+          <subject>__<message-id>.outlook.json   # the email, body included
+          <subject>__<message-id>/               # its attachments, if any
+            <attachment-name>
+    ```
+
+    - `<folder>` is an Outlook mail folder by its display name; a child
+      folder sits inside its parent beside the day directories, and one
+      named like a date carries `__<folder-id>`.
+    - `<yyyy-mm-dd>` is the UTC day the message was received. A folder
+      lists its most recent messages; listing a day, or globbing one such
+      as `2026-03-*`, queries only those days.
+    - `ls` a day directory for the names rather than building `<subject>`.
+    - A `.outlook.json` is Microsoft Graph's own message JSON: `.subject`,
+      `.from.emailAddress`, `.toRecipients[]`, `.ccRecipients[]`,
+      `.receivedDateTime`, `.body.content` (plain text), `.hasAttachments`,
+      `.conversationId`. Read state, flags and categories are not in it.
+    - The sibling directory holds attachments only (`cat` one for its bytes)
+      and is absent when there are none.
+    - The mount is read-only.
+
+    ## Supported Unix Commands for VFS
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). `grep -r` and `rg` ask `outlook` which files may match. |
+
+    ## Limitations of Unix Commands for VFS
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `outlook` answers only for `*/*/*.outlook.json`, `*/*/*/*.outlook.json` and `*/*/*/*/*.outlook.json`; `grep -r` and `rg` read every other file. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+    ````
+  </Tab>
+</Tabs>
+</div>
+{/* generated: vfs-md outlook end */}

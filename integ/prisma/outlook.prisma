@@ -1,0 +1,58 @@
+// Schema for the Microsoft Graph mail fake (integ/server/outlook/), which
+// serves the outlook target: a mailbox's folders, their messages and the
+// messages' attachments, as Graph's /me/mailFolders and /me/messages answer
+// them.
+//
+// A folder names its parent by id, "" at the top level, since Outlook folders
+// nest. A message keeps the Graph fields it was seeded with as one JSON
+// object (`payload`); the fake derives the rest (bodyPreview, hasAttachments)
+// as Graph does. An attachment keeps its content base64, the way Graph's own
+// `contentBytes` spells it.
+//
+// `tenant` is one mailbox, read off the ordinary `Authorization: Bearer`
+// header the Graph client already sends on every call.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../generated/outlook"
+}
+
+datasource db {
+  provider     = "sqlite"
+  url          = env("INTEG_DB_URL")
+  relationMode = "prisma"
+}
+
+model OutlookFolder {
+  tenant      String
+  id          String
+  parentId    String @default("")
+  displayName String
+  seq         Int
+
+  @@id([tenant, id])
+}
+
+model OutlookMessage {
+  tenant           String
+  id               String
+  folderId         String
+  receivedDateTime String
+  payload          String
+  seq              Int
+
+  @@id([tenant, id])
+}
+
+model OutlookAttachment {
+  tenant       String
+  id           String
+  messageId    String
+  name         String
+  contentType  String @default("application/octet-stream")
+  isInline     Boolean @default(false)
+  contentBytes String
+  seq          Int
+
+  @@id([tenant, messageId, id])
+}
