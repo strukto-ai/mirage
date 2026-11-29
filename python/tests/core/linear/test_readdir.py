@@ -70,22 +70,28 @@ async def test_readdir_team_members(linear_account, accessor):
 
 
 # A project's file names its issues, so the listing asks Linear for the
-# issues of the projects it lists and no others.
+# issues of the projects it lists and no others, in one request.
 @pytest.mark.asyncio
 async def test_readdir_projects_asks_only_for_their_issues(
     linear_account, accessor
 ):
+    await linear_account.run.execute(
+        "INSERT INTO Project (tenant, id, teamId, name, updatedAt, seq) "
+        "VALUES ('default', 'PROJ2', 'TEAM1', 'Docs', "
+        "'2026-04-05T00:00:00Z', 1)"
+    )
+    await linear_account.run.record_requests()
     result = await readdir(
         accessor,
         _at(f"{ENG}/projects"),
         FileStat(name="projects", type=FileType.DIRECTORY),
     )
-    assert len(result) == 1
+    assert len(result) == 2
     issues = [
         v for name, v in await linear_account.asked() if name == "TeamIssues"
     ]
     assert [v["filter"] for v in issues] == [
-        {"project": {"id": {"in": ["PROJ1"]}}}
+        {"project": {"id": {"in": ["PROJ1", "PROJ2"]}}}
     ]
 
 
