@@ -15,6 +15,17 @@ async def test_read_bytes_uses_document_segments(dify_accessor, guide_path):
 
 
 @pytest.mark.asyncio
+async def test_read_bytes_of_a_document_with_no_segments_is_empty(
+    dify_dataset, dify_accessor, guide_path
+):
+    await dify_dataset.segments("doc-1", [])
+    rows = await tree.load_tree(dify_accessor)
+    row = next(r for r in rows["/guides"] if r.name == "quickstart")
+
+    assert await read.read(dify_accessor, guide_path, entry=row) == b""
+
+
+@pytest.mark.asyncio
 async def test_read_stream_separates_pages_with_single_newline(
     dify_dataset, dify_accessor, guide_path
 ):

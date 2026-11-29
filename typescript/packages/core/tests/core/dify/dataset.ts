@@ -86,18 +86,20 @@ export class DifyDataset {
    */
   async documents(...rows: DocumentRow[]): Promise<void> {
     await this.run.execute('DELETE FROM DifyDocument')
-    const values = rows
-      .map(() => "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)")
-      .join(', ')
-    const params: SQLInputValue[] = rows.flatMap((row, seq) => [
-      row.id,
-      row.name,
-      row.slug ?? null,
-      row.metadataName ?? 'slug',
-      row.size === undefined ? 123 : row.size,
-      seq,
-    ])
-    await this.run.execute(`INSERT INTO DifyDocument (${COLUMNS}) VALUES ${values}`, ...params)
+    if (rows.length > 0) {
+      const values = rows
+        .map(() => "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)")
+        .join(', ')
+      const params: SQLInputValue[] = rows.flatMap((row, seq) => [
+        row.id,
+        row.name,
+        row.slug ?? null,
+        row.metadataName ?? 'slug',
+        row.size === undefined ? 123 : row.size,
+        seq,
+      ])
+      await this.run.execute(`INSERT INTO DifyDocument (${COLUMNS}) VALUES ${values}`, ...params)
+    }
     await this.run.recordRequests()
   }
 
@@ -107,12 +109,14 @@ export class DifyDataset {
    */
   async segments(documentId: string, contents: string[]): Promise<void> {
     await this.run.execute('DELETE FROM DifySegment WHERE documentId = ?', documentId)
-    const values = contents.map(() => "('default', ?, ?, ?)").join(', ')
-    const params: SQLInputValue[] = contents.flatMap((content, seq) => [documentId, content, seq])
-    await this.run.execute(
-      `INSERT INTO DifySegment (tenant, documentId, content, seq) VALUES ${values}`,
-      ...params,
-    )
+    if (contents.length > 0) {
+      const values = contents.map(() => "('default', ?, ?, ?)").join(', ')
+      const params: SQLInputValue[] = contents.flatMap((content, seq) => [documentId, content, seq])
+      await this.run.execute(
+        `INSERT INTO DifySegment (tenant, documentId, content, seq) VALUES ${values}`,
+        ...params,
+      )
+    }
     await this.run.recordRequests()
   }
 
