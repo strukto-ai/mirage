@@ -68,6 +68,7 @@ import { PathSpec, type PolicyDecision } from '../../types.ts'
 import { isGlob } from '../../utils/hidden.ts'
 import { underPath } from '../../utils/key_prefix.ts'
 import { resolvePath } from '../../utils/path.ts'
+import { assignmentWords } from '../executor/builtins/alias/operands.ts'
 import { envChild, envVars } from '../executor/builtins/env/env.ts'
 import { scanOptions } from '../executor/builtins/getopt.ts'
 import { classifyBarePath } from '../expand/classify/path.ts'
@@ -741,7 +742,8 @@ async function* judgeWords(
 /** One command node's words, name first, the env prefix dropped. */
 function wordsOf(node: TSNodeLike, homes: Readonly<Record<string, string>> | null): Word[] {
   const [, parts] = splitEnvPrefix(getParts(node))
-  return parts.map((part) => readWord(part, homes))
+  const assignments = assignmentWords(parts)
+  return parts.map((part, at) => readWord(part, homes, true, assignments[at] === true))
 }
 
 /**

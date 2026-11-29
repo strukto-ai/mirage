@@ -158,6 +158,80 @@ fn quoting_and_splitting() {
     assert_eq!(ok(&mut sh, "echo $v"), ["a", "", "b"]);
 }
 
+/// The fields of the line's arguments read as assignments, each run with
+/// whether it is a quoted one.
+fn assigned(shell: &mut Shell, line: &str) -> Vec<Vec<(String, bool)>> {
+    let tree = crate::shell::parse(line.as_bytes());
+    let arguments: Vec<usize> = (0..tree.nodes.len())
+        .filter(|&n| tree.nodes[n].field == crate::shell::field_id("argument").unwrap())
+        .collect();
+    let mut host = Fake;
+    let mut diagnostics = Vec::new();
+    let room = shell.memory_room;
+    let mut expander = Expander {
+        shell,
+        host: &mut host,
+        tree: &tree,
+        diagnostics: &mut diagnostics,
+        room,
+    };
+    let mut out = Vec::new();
+    for argument in arguments {
+        let fields = run(expander.assigned(argument)).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+        out.extend(fields.iter().map(|field| {
+            field
+                .0
+                .iter()
+                .map(|(run, quoted)| (String::from_utf8_lossy(run).into_owned(), *quoted))
+                .collect()
+        }));
+    }
+    out
+}
+
+#[test]
+fn an_assignment_word_neither_splits_nor_globs() {
+    let word = |text: &str| vec![(text.to_owned(), true)];
+    let mut sh = shell();
+    sh.positional = Arc::new(vec![b"1".to_vec(), b"2 3".to_vec()]);
+    assert_eq!(
+        assigned(&mut sh, "alias k=$x k=$x* k=$@ k=\"$x\"'*'?"),
+        [
+            word("k=a b"),
+            word("k=a b*"),
+            word("k=1 2 3"),
+            word("k=a b*?")
+        ]
+    );
+    assert_eq!(
+        assigned(&mut sh, "alias k=~/x k=a:~/x k=$none"),
+        [word("k=/h/x"), word("k=a:/h/x"), word("k=")]
+    );
+    sh.vars.seed("IFS", Value::Scalar(b",".to_vec()));
+    assert_eq!(
+        assigned(&mut sh, "alias k=$* k=$@"),
+        [word("k=1,2 3"), word("k=1 2 3")]
+    );
+    sh.vars.seed("IFS", Value::Scalar(b" ".to_vec()));
+    // The words brace expansion makes are ordinary: they split, their
+    // glob characters stay live and a tilde after `=` stays.
+    let live = |text: &str| vec![(text.to_owned(), false)];
+    assert_eq!(
+        assigned(&mut sh, "alias k={$x,*} k={a,~}"),
+        [
+            live("k=a"),
+            live("b"),
+            live("k=*"),
+            live("k=a"),
+            live("k=~")
+        ]
+    );
+    assert_eq!(
+        ok(&mut sh, "alias k=$x k=$@"),
+        ["k=a", "b", "k=1", "2", "3"]
+    );
+}
+
 #[test]
 fn positional_splats() {
     let mut sh = shell();

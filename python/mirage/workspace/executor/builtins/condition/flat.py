@@ -29,7 +29,6 @@ from mirage.workspace.executor.builtins.condition.types import (
     FlatString,
     FlatUnary,
 )
-from mirage.workspace.executor.builtins.scope import _scope_path
 
 
 async def eval_flat(ctx: CondContext, argv: list[str | PathSpec]) -> bool:
@@ -57,7 +56,7 @@ async def _value(
     if node is None:
         return False
     if isinstance(node, FlatString):
-        return _scope_path(argv[node.at]) != ""
+        return word_text(argv[node.at]) != ""
     if isinstance(node, FlatUnary):
         return await apply_unary(ctx, node.op, argv[node.at])
     if isinstance(node, FlatBinary):

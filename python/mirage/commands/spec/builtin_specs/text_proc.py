@@ -134,6 +134,10 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-t", "--truncate-set1", action="store_true"),
             TEXT_OPERAND,
             Argument("text2", nargs="?", metavar=""),
+            # tr's first operand ends its options: `tr '+/' '-_'` maps to
+            # a dash and an underscore, and `tr a b -s` refuses -s as an
+            # extra operand (coreutils 9.7).
+            REMAINDER_OPERAND,
         )
     ),
     "paste": CommandSpec(

@@ -16,9 +16,11 @@ import { describe, expect, it } from 'vitest'
 import { eacces, fsError } from '../../../../errors/fs.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
-import { FileStat, FileType, type PathSpec } from '../../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
 import { CondError } from './errors.ts'
 import { evalFlat } from './flat.ts'
 import { type CondContext } from './types.ts'
@@ -61,6 +63,51 @@ describe('evalFlat', () => {
       await evalFlat(ctx(), ['x', ...Array.from({ length: 2999 }, () => ['-o', '']).flat()]),
     ).toBe(true)
     expect(await evalFlat(ctx(), chain(3000, ''))).toBe(false)
+  })
+
+  // Mirrors python's test_string_operators_read_a_path_word_as_typed. bash
+  // compares the words, not the files: `[ ./a.txt = a.txt ]` is false though
+  // both name /data/a.txt, and a glob's match compares by the name it
+  // expanded to. Only a file operator reads the path.
+  it('reads a path word as typed under a string operator', async () => {
+    const typed = PathSpec.fromStrPath('./a.txt', undefined, '/data')
+    expect(typed.virtual).toBe('/data/a.txt')
+    expect(await evalFlat(ctx(), [typed, '=', './a.txt'])).toBe(true)
+    expect(await evalFlat(ctx(), [typed, '=', '/data/a.txt'])).toBe(false)
+    expect(await evalFlat(ctx(), [typed, '!=', 'a.txt'])).toBe(true)
+    expect(await evalFlat(ctx(), ['./b.txt', '>', typed])).toBe(true)
+    expect(await evalFlat(ctx(), ['-n', typed])).toBe(true)
+    expect(await evalFlat(ctx(), [typed])).toBe(true)
+  })
+
+  // Mirrors python's test_string_operators_match_bash. Pinned against GNU
+  // bash 5.2: a string operator compares the words, so two spellings of one
+  // file differ, a glob's match compares by the name it expanded to and an
+  // unmatched glob by the word as typed; -ef still reads the files, and two
+  // matches are too many arguments.
+  it.each([
+    ['[ /w/d/a.txt = ./d/a.txt ]', 1],
+    ['[ d/a.txt = ./d/a.txt ]', 1],
+    ['[ d/a.txt != ./d/a.txt ]', 0],
+    ['[ d/a.txt = d/a.txt ]', 0],
+    ['[ d/a.tx? = d/a.txt ]', 0],
+    ['[ d/a.txt = d/a.tx? ]', 0],
+    ["[ '*.nope' = *.nope ]", 0],
+    ["[ 'd/*.nope' = d/*.nope ]", 0],
+    ['test d/a.txt = d/a.txt -a /w/d/a.txt != d/a.txt', 0],
+    ['[ d/b.txt \\> d/a.txt ]', 0],
+    ['[ ./d/a.txt \\< d/a.txt ]', 0],
+    ['[ -z d/*.nope ]', 1],
+    ['[ d/a.txt -ef ./d/a.txt ]', 0],
+    ['[ d/*.txt = d/a.txt ]', 2],
+  ] as const)('compares strings as bash does: %s', async (line, expected) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('mkdir -p /w/d; printf a > /w/d/a.txt; printf bb > /w/d/b.txt; cd /w')
+      expect((await ws.shell(line)).exitCode).toBe(expected)
+    } finally {
+      await ws.close()
+    }
   })
 
   // Mirrors python's test_a_refused_stat_reads_as_absent.

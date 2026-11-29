@@ -63,10 +63,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '<%s>\\n' *",
+      "command": "printf '<%s>\\n' *; printf '<%s>\\n' .* .h?dden .nope*",
       "expect": {
         "exit": 0,
-        "stdout": "<2026-09-10>\n<2026-09-11>\n<plain.txt>\n",
+        "stdout": "<2026-09-10>\n<2026-09-11>\n<plain.txt>\n<.hidden>\n<.hidden>\n<.nope*>\n",
         "stderr": ""
       }
     },
@@ -98,11 +98,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "for f in *; do printf '[%s]' \"$f\"; done; echo",
+      "command": "for f in *; do printf '[%s]' \"$f\"; done; echo; printf '{}' > 'two words.json' && printf '{}' > 'three other words.json' && printf '{}' > single.json && printf '{}' > '2026-09-10/in dir.json' && (for f in *' '*.json; do printf '[%s]' \"$f\"; done; echo; for f in *\" \"*.json; do printf '[%s]' \"$f\"; done; echo; for f in *\\ *.json; do printf '[%s]' \"$f\"; done; echo; for f in *.json; do printf '[%s]' \"$f\"; done; echo; for f in '* *.json'; do printf '[%s]' \"$f\"; done; echo; for f in *' '*.missing; do printf '[%s]' \"$f\"; done; echo; for f in 2026-09-10/*' '*.json '2026-09-1'?/i*; do printf '[%s]' \"$f\"; done; echo; cat *' '*.json; echo; ls *' '*.json; cat < 'two '*.json; echo; n='other words'; for f in *\"$n\"*; do printf '[%s]' \"$f\"; done; echo; (shopt -s nullglob; for f in *' '*.missing; do printf '[%s]' \"$f\"; done; echo end); (set -f; for f in *' '*.json; do printf '[%s]' \"$f\"; done; echo); (shopt -s failglob; printf '<%s>\\n' *' '*.missing; echo not-reached); echo \"rc=$?\"); rm 'two words.json' 'three other words.json' single.json '2026-09-10/in dir.json'",
       "expect": {
         "exit": 0,
-        "stdout": "[2026-09-10][2026-09-11][plain.txt]\n",
-        "stderr": ""
+        "stdout": "[2026-09-10][2026-09-11][plain.txt]\n[three other words.json][two words.json]\n[three other words.json][two words.json]\n[three other words.json][two words.json]\n[single.json][three other words.json][two words.json]\n[* *.json]\n[* *.missing]\n[2026-09-10/in dir.json][2026-09-10/in dir.json]\n{}{}\nthree other words.json\ntwo words.json\n{}\n[three other words.json]\nend\n[* *.json]\nrc=1\n",
+        "stderr": "bash: line 1: no match: * *.missing\n"
       }
     },
     {
@@ -133,10 +133,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '<%s>\\n' *-* ?lain.txt",
+      "command": "printf '<%s>\\n' *-* ?lain.txt; printf x > 'x=1' && printf x > 'two words.txt' && (printf '<%s>\\n' x=* *=* *' '* \"two \"* two*' '*.txt; a=(*' '* x=*); printf '<%s>\\n' \"${a[@]}\"; set -- *' '*; echo $#; (shopt -s nullglob; printf '<%s>\\n' *';'* *'('* *')'* {*}* *'&'* *'<'* *'>'* *'|'* end)); rm 'x=1' 'two words.txt'",
       "expect": {
         "exit": 0,
-        "stdout": "<2026-09-10>\n<2026-09-11>\n<plain.txt>\n",
+        "stdout": "<2026-09-10>\n<2026-09-11>\n<plain.txt>\n<x=1>\n<x=1>\n<two words.txt>\n<two words.txt>\n<two words.txt>\n<two words.txt>\n<x=1>\n1\n<end>\n",
         "stderr": ""
       }
     },
@@ -168,10 +168,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf '<%s>\\n' '*' \"*\" \\*; expr 4 '*' 3",
+      "command": "printf '<%s>\\n' '*' \"*\" \\*; expr 4 '*' 3; printf x > 'x=1' && printf x > 'a b' && printf '<%s>\\n' '*=*' \"* *\" '.*' \\*\\ \\*; rm 'x=1' 'a b'",
       "expect": {
         "exit": 0,
-        "stdout": "<*>\n<*>\n<*>\n12\n",
+        "stdout": "<*>\n<*>\n<*>\n12\n<*=*>\n<* *>\n<.*>\n<* *>\n",
         "stderr": ""
       }
     },
@@ -203,11 +203,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "x=*; printf '<%s>\\n' \"$x\"; case abc in *) echo matched;; esac",
+      "command": "x=*; printf '<%s>\\n' \"$x\"; case abc in *) echo matched;; esac; printf x > 'k=1' && printf x > 'k1=1' && (export k=*; printf '<%s>\\n' \"$k\"; export 'k'=*; printf '<%s>\\n' \"$k\"; declare k=k=*; printf '<%s>\\n' \"$k\"; f() { local k=*; printf '<%s>\\n' \"$k\"; }; f; alias k=*; alias k; alias 'k'=*; alias k; alias k=*; \\alias k=*; alias k; printf '<%s>\\n' k=* 'k'=*; k=0; export k'='*; printf '<%s>\\n' \"$k\"; k=0; n=k; export $n=*; printf '<%s>\\n' \"$k\"; k=0; declare 'k'=*; printf '<%s>\\n' \"$k\"; g() { n=k; local $n=*; printf '<%s>\\n' \"$k\"; }; g; (set -f; export 'k'=*; printf '<%s>\\n' \"$k\"); alias k=*; command alias k=*; alias k; a=alias; alias k=*; $a k=*; alias k; alias k=*; alias $n=*; alias k; alias k[1]=*; alias 'k[1]'; \\alias k[1]=*; alias k1; (unalias -a; shopt -s nullglob; alias k=zz*; alias 'k'=zz*); (set -f; alias 'k'=*; alias k); (shopt -s failglob; alias k=zz*; alias k; alias 'k'=zz*; echo no); echo \"rc=$?\"); rm 'k=1' 'k1=1'",
       "expect": {
         "exit": 0,
-        "stdout": "<*>\nmatched\n",
-        "stderr": ""
+        "stdout": "<*>\nmatched\n<*>\n<1>\n<k=*>\n<*>\nalias k='*'\nalias k='1'\nalias k='1'\n<k=1>\n<k=1>\n<1>\n<1>\n<1>\n<1>\n<*>\nalias k='1'\nalias k='1'\nalias k='1'\nalias k[1]='*'\nalias k1='1'\nalias k='zz*'\nalias k='*'\nalias k='zz*'\nrc=1\n",
+        "stderr": "bash: line 1: no match: k=zz*\n"
       }
     }
   ]

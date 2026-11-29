@@ -30,20 +30,25 @@ import type { ExecuteFn } from './types.ts'
  * expansion anywhere in a word splits (`q$x` too) and quoted text never
  * does. A glob character quoting made literal travels under its own mark,
  * so `"/data/"*.txt` still globs while `'/data/*'.txt` does not;
- * `unmarkGlobs` takes the marks off.
+ * `unmarkGlobs` takes the marks off. A word bash reads as an assignment
+ * neither splits nor globs: it stays one word, its glob characters under
+ * the same marks. `assignments` says which of `parts` those are
+ * (`assignmentWords`), none when empty.
  */
 export async function expandWords(
   parts: readonly TSNodeLike[],
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null = null,
+  assignments: readonly boolean[] = [],
 ): Promise<string[]> {
   const result: string[] = []
   // Each word expands in one step; the line yields between words, so a
   // cancel or its deadline lands before the last.
   const budget = new YieldBudget(callerSignal(context))
-  for (const part of parts) {
-    const fields = await expand(part, 'fields', context, executeFn, callStack)
+  for (const [at, part] of parts.entries()) {
+    const mode = assignments[at] === true ? 'assigned' : 'fields'
+    const fields = await expand(part, mode, context, executeFn, callStack)
     for (const field of fields as readonly string[]) result.push(field)
     await budget.run()
   }

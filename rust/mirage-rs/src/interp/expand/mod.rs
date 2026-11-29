@@ -659,22 +659,47 @@ impl<H: Host> Expander<'_, H> {
     /// A word in a command's argument list: its pieces, its tilde prefix
     /// expanded, split into fields on IFS.
     pub async fn fields(&mut self, node: usize) -> Result<Vec<Field>, Fault> {
-        if matches!(self.kind(node), "concatenation" | "brace_expression")
-            && self.shell.option("braceexpand")
-        {
-            if let Some(words) = self.brace_words(node).await? {
-                let mut out = Vec::new();
-                for mut chunks in words {
-                    self.tilde(&mut chunks);
-                    out.extend(self.split(&chunks).await?);
-                }
-                return Ok(out);
-            }
+        if let Some(fields) = self.braced(node).await? {
+            return Ok(fields);
         }
         let mut chunks = self.chunks(node, false).await?;
         self.tilde(&mut chunks);
         self.assignment_tildes(&mut chunks);
         self.split(&chunks).await
+    }
+
+    /// An argument bash reads as an assignment (`alias k=$v`): expanded as
+    /// an argument is, then one field, since such a word neither splits
+    /// nor globs. Its text is a quoted run for that reason, and a splat's
+    /// elements join where they would have ended a field. The words brace
+    /// expansion makes are ordinary ones again (`alias k={$v,c}` splits).
+    pub async fn assigned(&mut self, node: usize) -> Result<Vec<Field>, Fault> {
+        if let Some(fields) = self.braced(node).await? {
+            return Ok(fields);
+        }
+        let mut chunks = self.chunks(node, false).await?;
+        self.tilde(&mut chunks);
+        self.assignment_tildes(&mut chunks);
+        Ok(vec![Field(vec![(join(&chunks), true)])])
+    }
+
+    /// The fields of the words brace expansion makes of an argument, None
+    /// when nothing in it brace-expands.
+    async fn braced(&mut self, node: usize) -> Result<Option<Vec<Field>>, Fault> {
+        if !matches!(self.kind(node), "concatenation" | "brace_expression")
+            || !self.shell.option("braceexpand")
+        {
+            return Ok(None);
+        }
+        let Some(words) = self.brace_words(node).await? else {
+            return Ok(None);
+        };
+        let mut out = Vec::new();
+        for mut chunks in words {
+            self.tilde(&mut chunks);
+            out.extend(self.split(&chunks).await?);
+        }
+        Ok(Some(out))
     }
 
     /// Split a word's pieces into fields on the shell's IFS, pausing as a

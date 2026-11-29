@@ -35,7 +35,10 @@ import { checkEnv, entryBytes } from '../../../session/budget.ts'
 
 /** Define or print aliases. `mark` is the read the definition sits in:
  * bash expands aliases as it reads, so the commands of that read still see
- * the value from before it. */
+ * the value from before it. A definition whose name holds a metacharacter
+ * is `invalid alias name`, while the same name looked up is only `not
+ * found`, and `-p` with no alias defined is done before it reads an
+ * operand (bash 5.2). */
 export function handleAlias(
   args: string[],
   session: SessionState,
@@ -51,6 +54,9 @@ export function handleAlias(
   const operands = scan.operands
   const pieces: [boolean, string][] = []
   let failed = false
+  if (scan.letters.includes('p') && Object.keys(session.aliases).length === 0) {
+    return written('alias', pieces, 0)
+  }
   if (operands.length === 0 || scan.letters.includes('p')) {
     for (const name of Object.keys(session.aliases).sort(compareCodePoints)) {
       pieces.push([false, `alias ${name}=${singleQuote(session.aliases[name] ?? '')}\n`])
@@ -75,11 +81,6 @@ export function handleAlias(
       checkEnv(session, held === undefined ? 0 : entryBytes(name, held), entryBytes(name, value))
       changing(session, name, mark)
       setSessionEntry(session.aliases, name, value)
-      continue
-    }
-    if (BAD_NAME_RE.test(word)) {
-      failed = true
-      pieces.push([true, `${shellVoice()}alias: \`${word}': invalid alias name\n`])
       continue
     }
     const val = sessionEntry(session.aliases, word)

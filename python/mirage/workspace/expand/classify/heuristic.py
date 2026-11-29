@@ -14,16 +14,13 @@
 
 import re
 
-from mirage.context import extglob_active
 from mirage.types import PathSpec
-from mirage.utils.fnmatch import pattern_shape
 from mirage.utils.glob_walk import has_glob, unmark_globs
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import dotted_spelling, posix_normpath
 from mirage.workspace.expand.classify.relative import relative_spec
 from mirage.workspace.mount import MountRegistry
 
-_NON_PATH_CHAR = re.compile(r"[(){}=;|&<> ]")
 _RELATIVE_PATH = re.compile(
     r"(?:\.?[a-zA-Z0-9_\-]*/)*[a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+"
 )
@@ -47,15 +44,9 @@ def classify_word(
     - Relative + no glob -> plain text (never a path)
     - No mount match -> plain text
     """
-    # Whether the word globs is read off the marks, but whether it looks
-    # like a path at all is a question about the name itself, so the
-    # shape tests below read the literal spelling.
+    # Whether the word globs is read off the marks alone: quoting decides
+    # it, never the spelling around the glob character.
     word_has_glob = has_glob(word)
-    shape = (
-        pattern_shape(word)
-        if word_has_glob and extglob_active()
-        else unmark_globs(word)
-    )
 
     if word.startswith("/"):
         # A quoted character names the mount literally (`'/team+'/*`).
@@ -102,14 +93,13 @@ def classify_word(
             dotted=dotted_spelling(word),
         )
 
-    # Relative glob: a pattern under cwd, a bare `*`, `?` or `[a-z]`
-    # included, because bash expands every unquoted glob word (`echo *`
-    # lists the directory, and `expr 4 * 3` is the classic mistake). A
-    # quoted glob arrives with no marks and stays text. A word carrying
-    # shell syntax beside the glob (`x=*`) is an argument, not a path.
-    if word_has_glob and ("/" in word or not shape.startswith(".")):
-        if _NON_PATH_CHAR.search(shape):
-            return word
+    # Relative glob: a pattern under cwd, whatever stands beside the glob
+    # character, because bash expands every word that still holds a live
+    # one (`echo *` lists the directory, `expr 4 * 3` is the classic
+    # mistake, and `*' '*.json`, `x=*` and `.*` match the names spelled
+    # that way). A quoted glob character arrives under its mark, so it is
+    # not one here and the word stays text.
+    if word_has_glob:
         return relative_spec(word, registry, cwd)
 
     # Relative path (no glob): resolve against cwd if the word
@@ -119,7 +109,8 @@ def classify_word(
     #   cat file.txt   (file path — should resolve)
     #   for f in file.txt  (loop value — should stay text)
     # Users must use "./file.txt" or absolute paths for bare filenames.
-    if not word_has_glob and "/" in word and _RELATIVE_PATH.fullmatch(shape):
+    # The name's shape is read off its literal spelling.
+    if "/" in word and _RELATIVE_PATH.fullmatch(unmark_globs(word)):
         return relative_spec(word, registry, cwd)
 
     return word

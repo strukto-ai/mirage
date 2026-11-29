@@ -28,7 +28,7 @@ from mirage.io.cooperative import read_prefix
 from mirage.policy import PolicyDenied
 from mirage.shell.constants import SET_OPTION_DEFAULTS, SET_OPTION_NAMES
 from mirage.shell.errors import ArithError
-from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec, word_text
 from mirage.utils.dates import iso_timestamp
 from mirage.utils.path import CycleError, dotted_spelling, resolve_path
 from mirage.workspace.executor.builtins.condition.constants import (
@@ -134,12 +134,15 @@ async def path_kind(
 async def apply_unary(ctx: CondContext, op: str, val: str | PathSpec) -> bool:
     """Evaluate a unary operator.
 
+    A string operator reads the word as typed (``word_text``); only a
+    file operator reads the path it names.
+
     Args:
         ctx (CondContext): evaluation context.
         op (str): operator token, e.g. ``-n`` or ``-e``.
         val (str | PathSpec): operand.
     """
-    text = _scope_path(val)
+    text = word_text(val)
     if op == "-n":
         return text != ""
     if op == "-z":
@@ -300,14 +303,19 @@ async def apply_binary(
 ) -> bool:
     """Evaluate a test/[ binary operator (literal string semantics).
 
+    Strings and integers compare the words as typed, so two spellings of
+    one file differ (``[ ./a = a ]`` is false, as in bash) and a glob's
+    match compares by the name it expanded to; only ``-nt``, ``-ot`` and
+    ``-ef`` read the paths.
+
     Args:
         ctx (CondContext): evaluation context.
         left (str | PathSpec): left operand.
         op (str): operator token.
         right (str | PathSpec): right operand.
     """
-    lt = _scope_path(left)
-    rt = _scope_path(right)
+    lt = word_text(left)
+    rt = word_text(right)
     if op in ("=", "=="):
         return lt == rt
     if op == "!=":

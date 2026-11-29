@@ -2156,6 +2156,33 @@ it.each([
   expect(parsed.optionErrorKinds).toEqual([])
 })
 
+// tr's first operand ends its options too, so a set that starts with a dash
+// is a set: `tr '+/' '-_'` is the base64url idiom, and `tr a b -s` hands -s
+// over as a third operand for tr to refuse (coreutils 9.7). Ahead of the
+// first operand a dash word is still an option. Mirrors test_parser.py.
+it.each([
+  { argv: ['+/', '-_'], texts: ['+/', '-_'], flags: [] },
+  { argv: ['a', '-d'], texts: ['a', '-d'], flags: [] },
+  { argv: ['a', 'b', '-s'], texts: ['a', 'b', '-s'], flags: [] },
+  { argv: ['-d', 'a', '-c'], texts: ['a', '-c'], flags: ['--delete'] },
+  { argv: ['-s', '--', '-a', 'b'], texts: ['-a', 'b'], flags: ['--squeeze-repeats'] },
+  { argv: ['a', '--delete'], texts: ['a', '--delete'], flags: [] },
+])('ends tr options at its first operand: $argv', ({ argv, texts, flags }) => {
+  const parsed = parseCommand(specOf('tr'), argv, '/', 'tr')
+  expect(parsed.texts()).toEqual(texts)
+  expect(
+    Object.entries(parsed.flags)
+      .filter(([, on]) => on === true)
+      .map(([name]) => name),
+  ).toEqual(flags)
+  expect(parsed.optionErrorKinds).toEqual([])
+})
+
+it('refuses a dash word ahead of the first operand of tr', () => {
+  const parsed = parseCommand(specOf('tr'), ['-_', 'x'], '/', 'tr')
+  expect(parsed.invalidOptions).toEqual(['_'])
+})
+
 it.each([
   { nargs: 3, words: ['-p', '4', '5', '6'], expected: ['4', '5', '6'] },
   { nargs: 3, words: ['--point', '4', '5', '6'], expected: ['4', '5', '6'] },

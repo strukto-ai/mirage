@@ -17,11 +17,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
-from mirage.shell.helpers import get_text, literal_word
+from mirage.shell.helpers import brace_expands, get_text, literal_word
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 from mirage.utils.fnmatch import pattern_shape
-from mirage.utils.glob_walk import has_glob, mark_escaped_globs
+from mirage.utils.glob_walk import has_glob, mark_escaped_globs, mark_globs
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.script.bash import parse_bash_args
 from mirage.workspace.executor.builtins.script.constants import (
@@ -77,6 +77,7 @@ def read_word(
     node: TSNodeLike,
     homes: Mapping[str, str] | None = None,
     globs: bool = True,
+    assignment: bool = False,
 ) -> Word:
     """Read a word without losing which glob characters are quoted.
 
@@ -86,10 +87,16 @@ def read_word(
             names, ``""`` for a bare ``~``.
         globs (bool): whether the runtime expands pathname patterns in
             this word; inside ``[[ ]]`` it never does.
+        assignment (bool): whether bash reads the word as an assignment
+            (``assignment_words``), which globs no more than a quoted
+            word does: its glob characters read as quoted ones. The
+            words a brace expansion makes of it are ordinary again.
     """
-    return Word(
-        get_text(node), literal_word(node, homes), globs and _word_globs(node)
-    )
+    raw = get_text(node)
+    text = literal_word(node, homes)
+    if assignment and not brace_expands(raw):
+        return Word(raw, None if text is None else mark_globs(text), False)
+    return Word(raw, text, globs and _word_globs(node))
 
 
 @dataclass(frozen=True, slots=True)

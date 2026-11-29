@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { MountMode } from '../../../../types.ts'
-import { stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
+import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { applyStateDict, toStateDict } from '../../../snapshot/state.ts'
 
@@ -39,6 +39,41 @@ describe('alias', () => {
     await ws.shell(`shopt -s expand_aliases; alias ${aliases}`)
     const io = await ws.shell(line)
     expect([stdoutStr(io), io.exitCode]).toEqual([out, code])
+  })
+
+  // Pinned against bash 5.2.37: only a definition checks the name.
+  it.each([
+    ["alias 'a b=1'", '', "bash: line 1: alias: `a b': invalid alias name\n", 1],
+    [
+      "alias 'a b' 'a/b'",
+      '',
+      'bash: line 1: alias: a b: not found\nbash: line 1: alias: a/b: not found\n',
+      1,
+    ],
+    ["alias x=1; alias 'a b' x", "alias x='1'\n", 'bash: line 1: alias: a b: not found\n', 1],
+  ])(
+    'calls a bad name invalid when defined and only missing when looked up: %s',
+    async (line, out, err, code) => {
+      const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+      const io = await ws.shell(line)
+      expect([stdoutStr(io), stderrStr(io), io.exitCode]).toEqual([out, err, code])
+      await ws.close()
+    },
+  )
+
+  // Pinned against bash 5.2.37: `-p` over an empty table is done before its
+  // operands, so it neither defines `k` nor misses `nope`; with one alias
+  // defined it lists, then reads them.
+  it.each([
+    ['alias -p k=1; alias', '', '', 0],
+    ['alias -p nope', '', '', 0],
+    ['alias x=1; alias -p k=2; alias', "alias x='1'\nalias k='2'\nalias x='1'\n", '', 0],
+    ['alias x=1; alias -p nope', "alias x='1'\n", 'bash: line 1: alias: nope: not found\n', 1],
+  ])('reads no operand under -p with no alias defined: %s', async (line, out, err, code) => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), stderrStr(io), io.exitCode]).toEqual([out, err, code])
+    await ws.close()
   })
 
   it('keeps the arguments of an alias after a non-ASCII assignment', async () => {

@@ -13,14 +13,18 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../shell/voice.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import { commandScope } from '../../cache/index/scope.ts'
+import { callerSignal, sessionAccess, type RedirectResult } from '../../context/session_context.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
-import { getDeclarationKeyword, getText } from '../../shell/helpers.ts'
+import { REDIRECT_NODE_TYPES, getDeclarationKeyword, getText } from '../../shell/helpers.ts'
 import type { ParseScope } from '../../shell/parse/scope.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { VarAttr } from '../../shell/variable.ts'
 import { traceArray, traceCommand } from '../../shell/xtrace.ts'
+import { wordText, type PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
+import { hasGlob, unmarkGlobs } from '../../utils/glob_walk.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { VISIBLE_SCOPE_BUILTINS } from '../executor/builtins/declare/constants.ts'
@@ -29,7 +33,10 @@ import type { DeclarationOperand } from '../executor/builtins/declare/types.ts'
 import { flagHelp } from '../executor/builtins/help/index.ts'
 import { handleDeclareFunctions } from '../executor/builtins/index.ts'
 import { builtinUsage, fail } from '../executor/builtins/shared.ts'
+import { classifyWord } from '../expand/classify/index.ts'
+import { globOptions, resolveGlobs } from '../expand/globs.ts'
 import { expandNode } from '../expand/node.ts'
+import { expandWords } from '../expand/parts.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import type { Namespace } from '../mount/namespace/namespace.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -62,6 +69,49 @@ function declareOptionRefusal(
   if (bad === undefined) return null
   const sign = flagChars.has(bad) ? '-' : '+'
   return fail(cmd, `${shellVoice()}${cmd}: ${sign}${bad}: invalid option\n${builtinUsage(cmd)}`, 2)
+}
+
+/**
+ * The words an operand that is no assignment comes to.
+ *
+ * bash expands it as it does any command's word, so it splits and globs:
+ * `export $names` marks each name, `export $(cat .env)` each assignment and
+ * `export "$@"` each parameter. An unquoted expansion that comes back empty
+ * is no word at all (`export $UNSET` is a bare `export` and prints the
+ * listing), while a quoted one is the empty operand the builtin refuses.
+ * Mirrors Python's _operand_words.
+ */
+async function operandWords(
+  word: TSNodeLike,
+  context: EvaluationContext,
+  executeFn: ExecuteFn,
+  registry: MountRegistry,
+  namespace: Namespace,
+  callStack: CallStack | null,
+): Promise<string[]> {
+  const session = context.session
+  const fields = await expandWords([word], context, executeFn, callStack)
+  if (!fields.some((field) => hasGlob(field))) return fields.map((field) => unmarkGlobs(field))
+  // A declaration is no command, but its glob reads listings all the same,
+  // so it gets a scope of its own.
+  const resolved = await commandScope(async () => {
+    // One word can expand to a million, so classifying them yields.
+    const budget = new YieldBudget(callerSignal(context))
+    const access = sessionAccess(session)
+    const classified: (string | PathSpec)[] = []
+    for (const field of fields) {
+      classified.push(classifyWord(field, registry, session.cwd, access))
+      await budget.run()
+    }
+    return resolveGlobs(
+      classified,
+      registry,
+      session.shellOptions.noglob === true,
+      namespace.sessionLinks(session),
+      globOptions(session),
+    )
+  })
+  return resolved.map((item) => wordText(item))
 }
 
 /**
@@ -126,36 +176,32 @@ export async function executeDeclaration(
       const expanded = await expandNode(child, context, executeFn, callStack)
       operands.push(expanded)
       traced.push(expanded)
-    } else if (
-      child.type === NT.SIMPLE_EXPANSION ||
-      child.type === NT.EXPANSION ||
-      child.type === NT.CONCATENATION ||
-      child.type === NT.WORD ||
-      // A bare `readonly NAME` / `export NAME` operand parses as a
-      // variable_name, not a word, and a quoted assignment
-      // (`export 'FOO=bar'`) as a plain string operand.
-      child.type === NT.VARIABLE_NAME ||
-      child.type === NT.STRING ||
-      child.type === NT.RAW_STRING ||
-      child.type === NT.ANSI_C_STRING ||
-      child.type === NT.TRANSLATED_STRING
-    ) {
-      const expanded = await expandNode(child, context, executeFn, callStack)
-      // An *unquoted* expansion that came back empty is removed by
-      // word splitting, so `export $UNSET` is a bare `export` and
-      // prints the listing. A quoted one is a real, empty operand:
-      // GNU answers both `export ""` and `export "$UNSET"` with
-      // ``export: `': not a valid identifier``, so it has to reach
-      // the builtin rather than vanish here.
-      if (expanded === '' && (child.type === NT.SIMPLE_EXPANSION || child.type === NT.EXPANSION))
-        continue
+      continue
+    }
+    // A redirect typed among the operands is the statement's.
+    if (REDIRECT_NODE_TYPES.has(child.type)) continue
+    // Every other operand is an ordinary word: a bare `readonly NAME`
+    // parses as a variable_name, a quoted assignment (`export 'FOO=bar'`)
+    // as a string, and an expansion or a substitution may come to several
+    // words or to none.
+    for (const expanded of await operandWords(
+      child,
+      context,
+      executeFn,
+      registry,
+      namespace,
+      callStack,
+    )) {
       traced.push(expanded)
-      if (!optsDone && expanded.startsWith('-') && expanded.length > 1) {
+      // bash reads options up to `--` or the first operand, so
+      // `export x=1 -p` refuses `-p` as a name.
+      const options = !optsDone && operands.length === 0
+      if (options && expanded.startsWith('-') && expanded.length > 1) {
         flagWords.push(expanded)
         if (expanded === '--') optsDone = true
         else for (const ch of expanded.slice(1)) flagChars.add(ch)
       } else if (
-        !optsDone &&
+        options &&
         expanded.startsWith('+') &&
         expanded.length > 1 &&
         !VISIBLE_SCOPE_BUILTINS.has(keyword)

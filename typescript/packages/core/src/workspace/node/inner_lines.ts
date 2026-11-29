@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SHELL_SPECS, parseShellOptions } from '../../commands/spec/shell.ts'
-import { getText, literalWord } from '../../shell/helpers.ts'
+import { braceExpands, getText, literalWord } from '../../shell/helpers.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
-import { hasGlob, markEscapedGlobs } from '../../utils/glob_walk.ts'
+import { hasGlob, markEscapedGlobs, markGlobs } from '../../utils/glob_walk.ts'
 import { patternShape } from '../../utils/fnmatch.ts'
 import { parseBashArgs } from '../executor/builtins/script/bash.ts'
 import { BASH_LONG_OPTIONS } from '../executor/builtins/script/constants.ts'
@@ -53,14 +53,23 @@ function wordGlobs(node: TSNodeLike): boolean {
 /**
  * Read a word without losing which glob characters are quoted. `globs` says
  * whether the runtime expands pathname patterns in this word; inside `[[ ]]`
- * it never does.
+ * it never does. `assignment` says whether bash reads the word as an
+ * assignment (`assignmentWords`), which globs no more than a quoted word
+ * does: its glob characters read as quoted ones. The words a brace
+ * expansion makes of it are ordinary again.
  */
 export function readWord(
   node: TSNodeLike,
   homes: Readonly<Record<string, string>> | null = null,
   globs = true,
+  assignment = false,
 ): Word {
-  return { raw: getText(node), text: literalWord(node, homes), glob: globs && wordGlobs(node) }
+  const raw = getText(node)
+  const text = literalWord(node, homes)
+  if (assignment && !braceExpands(raw)) {
+    return { raw, text: text === null ? null : markGlobs(text), glob: false }
+  }
+  return { raw, text, glob: globs && wordGlobs(node) }
 }
 
 /**

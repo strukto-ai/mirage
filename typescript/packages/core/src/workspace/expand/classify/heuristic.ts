@@ -14,15 +14,12 @@
 
 import type { SessionAccess } from '../../../view/types.ts'
 import { PathSpec } from '../../../types.ts'
-import { extglobActive } from '../../../context/session_context.ts'
-import { patternShape } from '../../../utils/fnmatch.ts'
 import type { MountRegistry } from '../../mount/registry.ts'
 import { dottedSpelling, posixNormpath } from '../../../utils/path.ts'
 import { stripSlash } from '../../../utils/slash.ts'
 import { hasGlob, unmarkGlobs } from '../../../utils/glob_walk.ts'
 import { relativeSpec } from './relative.ts'
 
-const NON_PATH_CHAR = /[(){}=;|&<> ]/
 const RELATIVE_PATH = /^(?:\.?[a-zA-Z0-9_-]*\/)*[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/
 
 // Every caller hands this an already-expanded word, so quote removal has
@@ -36,11 +33,9 @@ export function classifyWord(
   cwd: string,
   access?: SessionAccess,
 ): string | PathSpec {
-  // Whether the word globs is read off the marks, but whether it looks
-  // like a path at all is a question about the name itself, so the shape
-  // tests below read the literal spelling.
+  // Whether the word globs is read off the marks alone: quoting decides
+  // it, never the spelling around the glob character.
   const wordHasGlob = hasGlob(word, access)
-  const shape = wordHasGlob && extglobActive(access) ? patternShape(word) : unmarkGlobs(word)
 
   if (word.startsWith('/')) {
     // A quoted character names the mount literally (`'/team+'/*`).
@@ -89,17 +84,16 @@ export function classifyWord(
     })
   }
 
-  // Relative glob: a pattern under cwd, a bare `*`, `?` or `[a-z]`
-  // included, because bash expands every unquoted glob word (`echo *`
-  // lists the directory, and `expr 4 * 3` is the classic mistake). A
-  // quoted glob arrives with no marks and stays text. A word carrying
-  // shell syntax beside the glob (`x=*`) is an argument, not a path.
-  if (wordHasGlob && (word.includes('/') || !shape.startsWith('.'))) {
-    if (NON_PATH_CHAR.test(shape)) return word
-    return relativeSpec(word, registry, cwd, access)
-  }
+  // Relative glob: a pattern under cwd, whatever stands beside the glob
+  // character, because bash expands every word that still holds a live
+  // one (`echo *` lists the directory, `expr 4 * 3` is the classic
+  // mistake, and `*' '*.json`, `x=*` and `.*` match the names spelled
+  // that way). A quoted glob character arrives under its mark, so it is
+  // not one here and the word stays text.
+  if (wordHasGlob) return relativeSpec(word, registry, cwd, access)
 
-  if (!wordHasGlob && word.includes('/') && RELATIVE_PATH.test(shape)) {
+  // The name's shape is read off its literal spelling.
+  if (word.includes('/') && RELATIVE_PATH.test(unmarkGlobs(word))) {
     return relativeSpec(word, registry, cwd, access)
   }
 

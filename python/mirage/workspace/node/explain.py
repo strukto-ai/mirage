@@ -90,6 +90,9 @@ from mirage.utils.hidden import is_glob
 from mirage.utils.key_prefix import under_path
 from mirage.utils.path import resolve_path
 from mirage.workspace.executor.builtins.alias.alias import expanding_aliases
+from mirage.workspace.executor.builtins.alias.operands import (
+    assignment_words,
+)
 from mirage.workspace.executor.builtins.env.env import env_child, env_vars
 from mirage.workspace.executor.builtins.getopt import scan_options
 from mirage.workspace.expand.classify.path import classify_bare_path
@@ -1214,7 +1217,10 @@ def _words_of(node: Any, homes: Mapping[str, str] | None) -> list[Word]:
             names, ``""`` for a bare ``~``.
     """
     _, parts = split_env_prefix(get_parts(node))
-    return [read_word(part, homes) for part in parts]
+    return [
+        read_word(part, homes, assignment=assigned)
+        for part, assigned in zip(parts, assignment_words(parts))
+    ]
 
 
 def _seeded(

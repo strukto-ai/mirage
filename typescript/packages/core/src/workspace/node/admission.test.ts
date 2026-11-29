@@ -918,6 +918,30 @@ describe("the shell's own tests", () => {
   })
 })
 
+// Mirrors python's test_an_alias_definition_names_no_path. bash globs no
+// assignment, so `alias k=*` names no file for a rule to cover, on the run
+// and on the dry run alike; the same word handed to echo is a pattern under
+// the working directory, which it covers.
+it('an alias definition names no path', async () => {
+  const assigned = SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'secret', paths: ['/data/k=*'] } },
+  })
+  const defined = 'cd /data && alias k=*'
+  const echoed = 'cd /data && echo k=*'
+  const ran = async (line: string) => {
+    const w = ws(null)
+    w.createSession('s', { profile: assigned })
+    const r = await w.shell(`${line}; echo $?`, { sessionId: 's' })
+    return [r.exitCode, DEC.decode(r.stdout), DEC.decode(r.stderr)]
+  }
+  expect(await ran(defined)).toEqual([0, '0\n', ''])
+  expect(await ran(echoed)).toEqual([1, '', 'echo: k=*: Permission denied\n'])
+  const w = ws(null)
+  w.createSession('s', { profile: assigned })
+  expect((await w.explain(defined, 's')).outcome).toBe(Outcome.ALLOW)
+  expect((await w.explain(echoed, 's')).outcome).toBe(Outcome.DENY)
+})
+
 const SEALED = SessionProfile({
   commands: {
     '*': ['allow', { decision: 'deny', reason: 'sealed', paths: ['/data/secret.txt'] }],
