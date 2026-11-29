@@ -13,6 +13,23 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 /**
+ * Connecting to a machine failed, so nothing was sent to it: a run, or the
+ * lookup ahead of one, never reached it, and no program ran. Mirrors
+ * Python's MachineUnreachableError.
+ */
+export class MachineUnreachableError extends Error {
+  constructor(
+    readonly machine: string,
+    override readonly cause: unknown,
+  ) {
+    super(
+      `could not reach ${machine}, so it did not run: ${cause instanceof Error ? cause.message : String(cause)}`,
+    )
+    this.name = 'MachineUnreachableError'
+  }
+}
+
+/**
  * The connection to a machine went while a run was on it, and how its
  * program ended went with it; what the run wrote before reached its sinks
  * already. Mirrors Python's ConnectionLostError.

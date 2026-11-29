@@ -458,6 +458,10 @@ export const STOP_GRACE_SECONDS = 1
 // PID names another process, which a stop leaves alone.
 export const HOST_START_SLACK_SECONDS = 2
 
+// How a machine's shell runs a whole line a runtime hands it: the words
+// ahead of the line.
+export const MACHINE_LINE: readonly string[] = ['/bin/sh', '-c']
+
 // Where Linux names the boot it is in, which a host process's pid and start
 // name it within.
 export const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'

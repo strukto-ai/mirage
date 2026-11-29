@@ -18,7 +18,7 @@
           "expect": {
             "exit": 129,
             "stdout": "before\n",
-            "stderr": "mirage: ssh:ssh: connection lost\n"
+            "stderr": "bash: line 1: lost the connection to ssh:ssh; it may still be running there\n"
           }
         },
         {
@@ -26,6 +26,36 @@
           "expect": {
             "exit": 0,
             "stdout": "after\n"
+          }
+        }
+      ]
+    },
+    {
+      "id": "a_machine_that_cannot_be_reached_runs_nothing",
+      "note": "Nothing was sent, so nothing ran: the line says so in the shell's voice and ends 126, as a program the shell could not run does. A connection lost once a run was sent ends 129 instead, its outcome unknown (dropped_connection_hangs_up). Why connecting failed follows the colon, in the host's and system's words.",
+      "runtimes": [
+        "ssh"
+      ],
+      "entry": {
+        "config": {
+          "port": 1,
+          "timeout": 5
+        }
+      },
+      "world": {
+        "mounts": {
+          "/ram": {
+            "vfs": "ram"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "uname",
+          "expect": {
+            "exit": 126,
+            "stdout": "",
+            "stderr_contains": "bash: line 1: could not reach ssh:ssh, so it did not run: "
           }
         }
       ]

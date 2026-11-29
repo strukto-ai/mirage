@@ -38,6 +38,7 @@ import { shellQuote } from '../utils/quote.ts'
 import { rstripSlash } from '../utils/slash.ts'
 import { MachineConfig, checkMountType, readAheadAdaptsOf, readAheadBytes } from './config.ts'
 import {
+  MACHINE_LINE,
   CHECK_LINE,
   CHECK_MARK,
   CHECK_WAIT_SECONDS,
@@ -65,7 +66,7 @@ import {
   stopLine,
 } from './constants.ts'
 import { parseMachineResources } from './resources.ts'
-import { ConnectionLostError } from './errors.ts'
+import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { isPipeTransport } from './mixin.ts'
 import { MachineMounts } from './mounts.ts'
 
@@ -256,6 +257,20 @@ export class OutputWatch {
  */
 function leansOnFolder(path: string | null): boolean {
   return path?.split(':').some((entry) => !entry.startsWith('/')) ?? false
+}
+
+/**
+ * What leads a line's report of how a run on a machine went, in the shell's
+ * voice: the program's word, or the voice alone for a whole line the
+ * machine's shell runs (`/bin/sh -c`), which names no one program the agent
+ * typed. Mirrors Python's `said_by`.
+ */
+export function saidBy(argv: readonly string[]): string {
+  const [lead, , voice] = missingProgram(argv[0] ?? '')
+  if (argv[0] === MACHINE_LINE[0] && argv[1] === MACHINE_LINE[1] && voice !== '') {
+    return voice.trimEnd()
+  }
+  return `${lead}:`
 }
 
 /**
@@ -491,11 +506,16 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     // Served here rather than in the constructor, which runs before a
     // subclass names itself.
     if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
-    await this.ensureConnected(ctx.signal)
+    const [lead, reason, voice] = missingProgram(argv[0] ?? '')
+    try {
+      await this.ensureConnected(ctx.signal)
+    } catch (error) {
+      if (!(error instanceof MachineUnreachableError)) throw error
+      return this.unreached(argv, error, errors)
+    }
     const refusal =
       (await this.mounts?.validate(binding, ctx.cwd.virtual, errors, ctx.signal)) ?? null
     if (refusal !== null) return refusal
-    const [lead, reason, voice] = missingProgram(argv[0] ?? '')
     const missing: [string, string, string] = [`${lead}: `, reason, voice]
     const run = this.mounts?.guarded(argv, missing) ?? argv
     const given = { ...this.config.env, ...ctx.env }
@@ -574,7 +594,11 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       logger.debug?.(`${String(this.machine)}: connection lost: ${String(error)}`)
       runner?.programSignaled(HANGUP_EXIT_CODE - 128)
       for (const filter of filters) await filter.finish()
-      await errors(new TextEncoder().encode(`mirage: ${String(this.machine)}: connection lost\n`))
+      await errors(
+        new TextEncoder().encode(
+          `${saidBy(argv)} lost the connection to ${String(this.machine)}; it may still be running there\n`,
+        ),
+      )
       done = { exitCode: HANGUP_EXIT_CODE }
     } finally {
       this.runs -= 1
@@ -636,6 +660,27 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * when the machine could not be reached in time. Mirrors Python's
    * `MachineHandle.check`.
    */
+  /**
+   * A run of `program` that never reached the machine: nothing was sent, so
+   * nothing ran, and the line says so in the shell's voice and ends 126, as
+   * a program the shell could not run does. A connection lost once the run
+   * was sent ends 129 instead, with the run's outcome unknown. Mirrors
+   * Python's `unreached`.
+   *
+   * @param argv the run's program and arguments.
+   * @param error why it never reached the machine.
+   * @param errors receives the report.
+   */
+  async unreached(
+    argv: readonly string[],
+    error: MachineUnreachableError,
+    errors: OutputFn,
+  ): Promise<RunResult> {
+    logger.debug?.(`${String(this.machine)}: not reached: ${String(error.cause)}`)
+    await errors(new TextEncoder().encode(`${saidBy(argv)} ${error.message}\n`))
+    return { exitCode: CANNOT_EXECUTE_STATUS }
+  }
+
   /**
    * What a line that needs input answers on a machine that takes none
    * (`takesInput`): 126, with why. Mirrors Python's `input_refused`.
@@ -841,13 +886,17 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   /**
    * Connect once; after a disconnect, or once the provider says the
    * connection went stale (`stale`), the next call connects again.
+   *
+   * @throws MachineUnreachableError connecting failed, so nothing was sent.
    */
   async ensureConnected(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted()
     if (this.stale()) this.disconnected()
     this.connecting ??= this.connect().catch((err: unknown) => {
       this.connecting = null
-      throw err
+      throw err instanceof MachineUnreachableError
+        ? err
+        : new MachineUnreachableError(String(this.machine), err)
     })
     await abortable(this.connecting, signal)
     signal?.throwIfAborted()

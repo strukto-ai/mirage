@@ -282,12 +282,14 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             await self.connect()
             return
         try:
-            self._sandbox = await sandbox.create(
-                self.config.template or DEFAULT_TEMPLATE,
-                timeout=BUSY_TIMEOUT_SECONDS,
-                lifecycle={"on_timeout": "pause", "auto_resume": False},
-                metadata=self._metadata(start),
-                **self._api_params(),
+            self._sandbox = await self._sent(
+                lambda: sandbox.create(
+                    self.config.template or DEFAULT_TEMPLATE,
+                    timeout=BUSY_TIMEOUT_SECONDS,
+                    lifecycle={"on_timeout": "pause", "auto_resume": False},
+                    metadata=self._metadata(start),
+                    **self._api_params(),
+                )
             )
         except Exception as exc:
             if self._memory is not None and self._made_nothing(exc):
@@ -386,6 +388,25 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         found = await listing.next_items()
         return found[0].sandbox_id if found else None
 
+    async def _sent[T](self, ask: Callable[[], Awaitable[T]]) -> T:
+        """Ask E2B, and ask once more when the first request never reached
+        it: a start, kill or pause never sent did nothing, so sending it
+        again is safe. One whose answer was lost on its way may have
+        happened, so it is not sent again; its error propagates.
+
+        Args:
+            ask (Callable[[], Awaitable[T]]): sends the request.
+        """
+        try:
+            return await ask()
+        except httpx.ConnectError:
+            logger.debug(
+                "%s: E2B not reached, asking once more",
+                self.machine,
+                exc_info=True,
+            )
+        return await ask()
+
     def _made_nothing(self, exc: BaseException) -> bool:
         """Whether a failed start is sure to have made no sandbox: E2B
         answered it with a refusal, or the request never reached E2B. A
@@ -421,7 +442,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         if sandbox_id is None:
             return
         try:
-            await self._sdk.AsyncSandbox.kill(sandbox_id, **self._api_params())
+            await self._sent(
+                lambda: self._sdk.AsyncSandbox.kill(
+                    sandbox_id, **self._api_params()
+                )
+            )
         except Exception:
             self._unsaved = True
             logger.debug(
@@ -560,7 +585,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             if sandbox_id is None and start is not None:
                 sandbox_id = await self._found(start.tag)
         if sandbox_id is not None:
-            await self._sdk.AsyncSandbox.kill(sandbox_id, **self._api_params())
+            await self._sent(
+                lambda: self._sdk.AsyncSandbox.kill(
+                    sandbox_id, **self._api_params()
+                )
+            )
         if self._memory is not None:
             await self._memory.forget(self.name)
         self._sandbox_id = None
@@ -577,8 +606,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         if self._sandbox_id is None:
             return
         try:
-            await self._sdk.AsyncSandbox.pause(
-                self._sandbox_id, **self._api_params()
+            sandbox_id = self._sandbox_id
+            await self._sent(
+                lambda: self._sdk.AsyncSandbox.pause(
+                    sandbox_id, **self._api_params()
+                )
             )
         except self._sdk.SandboxNotFoundException:
             logger.debug(

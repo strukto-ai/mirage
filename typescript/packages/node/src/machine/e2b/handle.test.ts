@@ -282,11 +282,21 @@ class FakeMachine {
   static createLost: Error | null = null
   // Every sandbox create made, with its metadata, as E2B lists them.
   static made: FakeMachine[] = []
+  // How many more times each call ('create', 'kill', 'pause') fails before
+  // it reaches E2B, as a refused connection does.
+  static unreached = new Map<string, number>()
   readonly commands = new FakeCommands()
   readonly pty = new FakePty()
   sandboxId = 'sb-live'
   metadata: Record<string, string> = {}
+  static reach(call: string): void {
+    const left = FakeMachine.unreached.get(call) ?? 0
+    if (left === 0) return
+    FakeMachine.unreached.set(call, left - 1)
+    throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
+  }
   static async create(template: string, opts: Record<string, unknown>): Promise<FakeMachine> {
+    FakeMachine.reach('create')
     FakeMachine.created.push([template, opts])
     await Promise.resolve()
     if (FakeMachine.createRefusal) throw FakeMachine.createRefusal
@@ -310,6 +320,7 @@ class FakeMachine {
     return { nextItems: () => Promise.resolve(found) }
   }
   static async kill(sandboxId: string, params: Record<string, unknown>): Promise<boolean> {
+    FakeMachine.reach('kill')
     FakeMachine.killed.push([sandboxId, params])
     await Promise.resolve()
     if (FakeMachine.killRefusal) throw FakeMachine.killRefusal
@@ -328,6 +339,7 @@ class FakeMachine {
     return FakeMachine.last
   }
   static async pause(sandboxId: string, params: Record<string, unknown>): Promise<boolean> {
+    FakeMachine.reach('pause')
     FakeMachine.paused.push([sandboxId, params])
     await Promise.resolve()
     if (FakeMachine.pauseRefusal) throw FakeMachine.pauseRefusal
@@ -370,6 +382,7 @@ beforeEach(() => {
   FakeMachine.createRefusal = null
   FakeMachine.createLost = null
   FakeMachine.made = []
+  FakeMachine.unreached = new Map()
   vi.restoreAllMocks()
 })
 
@@ -622,6 +635,46 @@ describe('E2BMachine started by Mirage', () => {
     await machine.close()
     await machine.pause()
     expect(FakeMachine.paused).toEqual([['sb-new-1', { apiKey: 'k' }]])
+  })
+  it('sends a start that never reached E2B once more', async () => {
+    const memory = new MapMemory()
+    FakeMachine.unreached = new Map([['create', 1]])
+    const machine = startable(memory)
+    await machine.connect()
+    expect(FakeMachine.created).toHaveLength(1)
+    expect([machine.instance, [...memory.kept]]).toEqual(['sb-new-1', [['box', 'sb-new-1']]])
+  })
+  it('sends a kill that never reached E2B once more', async () => {
+    const memory = new MapMemory(new Map([['box', 'sb-old']]))
+    FakeMachine.unreached = new Map([['kill', 1]])
+    await startable(memory).destroy()
+    expect(FakeMachine.killed).toEqual([['sb-old', { apiKey: 'k' }]])
+    expect(memory.kept.size).toBe(0)
+  })
+  it('sends a pause that never reached E2B once more', async () => {
+    const machine = startable(new MapMemory())
+    await machine.connect()
+    await machine.close()
+    FakeMachine.unreached = new Map([['pause', 1]])
+    await machine.pause()
+    expect(FakeMachine.paused).toEqual([['sb-new-1', { apiKey: 'k' }]])
+  })
+  it('sends a kill that twice never reached E2B no third time', async () => {
+    // Sent once more, never again: the second refusal propagates and the
+    // workspace still keeps the sandbox, so a later delete finds it.
+    const memory = new MapMemory(new Map([['box', 'sb-old']]))
+    FakeMachine.unreached = new Map([['kill', 2]])
+    await expect(startable(memory).destroy()).rejects.toThrow('fetch failed')
+    expect([[...FakeMachine.unreached], FakeMachine.killed]).toEqual([[['kill', 0]], []])
+    expect([...memory.kept]).toEqual([['box', 'sb-old']])
+  })
+  it('does not send again a kill whose answer was lost', async () => {
+    // E2B got the kill and may have done it: sending it again could only
+    // repeat it, so the lost answer propagates as it came.
+    const memory = new MapMemory(new Map([['box', 'sb-old']]))
+    FakeMachine.killRefusal = new FakeTimeoutError('answer lost')
+    await expect(startable(memory).destroy()).rejects.toThrow('answer lost')
+    expect(FakeMachine.killed).toEqual([['sb-old', { apiKey: 'k' }]])
   })
   it('sets a started sandbox to its busy timeout while Mirage works there, then idle', async () => {
     const machine = startable(new MapMemory())
@@ -1048,7 +1101,7 @@ describe('E2BMachine', () => {
       const result = await runLine(runtime, 'cat', new Uint8Array([1]))
       expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([
         129,
-        `e2b: ${said}\nmirage: e2b:box: connection lost\n`,
+        `e2b: ${said}\nbash: lost the connection to e2b:box; it may still be running there\n`,
       ])
       expect(gone.calls).toHaveLength(1)
       expect(gone.handles.some((h) => h.killed)).toBe(false)

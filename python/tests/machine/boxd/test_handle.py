@@ -532,7 +532,10 @@ async def test_a_dropped_connection_loses_the_line_and_reconnects():
     result = await machine_answer(box, [], ctx, "line")
     assert result.exit_code == 129
     assert b"boxd: connection reset\n" in result.stderr
-    assert b"mirage: boxd:box: connection lost\n" in result.stderr
+    assert (
+        b"bash: lost the connection to boxd:box; it may still be running "
+        b"there\n" in result.stderr
+    )
     FakeClient.stream_error = None
     again = await machine_answer(box, [], ctx, "line")
     assert again.exit_code == 0
@@ -551,8 +554,11 @@ async def test_a_refused_exec_loses_the_line_and_the_next_connects_again():
     assert b"boxd: machine is not running\n" in result.stderr
     FakeClient.stream_error = None
     FakeClient.status = "stopped"
-    with pytest.raises(RuntimeError, match="boxd machine start"):
-        await machine_answer(box, [], ctx, "line")
+    stopped = await machine_answer(box, [], ctx, "line")
+    assert stopped.exit_code == 126
+    assert (
+        b"so it did not run: machine m-live is not running" in stopped.stderr
+    )
     assert FakeClient.fetched == ["m-live", "m-live"]
 
 

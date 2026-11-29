@@ -1944,6 +1944,16 @@
    "typescript_only": {
     "resolveOutlookConfig": "A config built in code never passes the zod schema, so the accessor resolves the fields itself; pydantic validates an OutlookConfig as it is built."
    }
+  },
+  "machine/e2b/constants": {
+   "typescript_only": {
+    "NEVER_CONNECTED": "The cause codes of a fetch that never reached E2B (refused, name not resolved); Python's httpx raises one class for them, ConnectError, which the handle matches directly."
+   }
+  },
+  "machine/types": {
+   "typescript_only": {
+    "MachineOwners": "core cannot read the host's boot, pid or process table, so Node's Workspace hands WorkspaceMeta these two calls; Python's meta imports host_owner and owner_runs from machine/program directly."
+   }
   }
  }
 }

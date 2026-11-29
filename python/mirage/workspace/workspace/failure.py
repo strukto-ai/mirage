@@ -15,10 +15,12 @@
 import logging
 
 from mirage.commands.errors import UsageError
+from mirage.context.session_context import missing_program
 from mirage.errors.render import format_fs_error
 from mirage.errors.types import CommandTimeoutError
 from mirage.io import IOResult
 from mirage.io.errors import MemoryExhausted, PipeClosed
+from mirage.machine.errors import MachineUnreachableError
 from mirage.policy import (
     Deny,
     Pending,
@@ -27,7 +29,11 @@ from mirage.policy import (
 )
 from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.shell.bytes import encode_text
-from mirage.shell.constants import SIGPIPE_STATUS, TIMEOUT_STATUS
+from mirage.shell.constants import (
+    CANNOT_EXECUTE_STATUS,
+    SIGPIPE_STATUS,
+    TIMEOUT_STATUS,
+)
 from mirage.workspace.workspace.utils import command_name
 
 logger = logging.getLogger(__name__)
@@ -78,6 +84,15 @@ def failure_result(exc: BaseException, command: str) -> IOResult:
     if isinstance(exc, MemoryExhausted):
         return IOResult(
             exit_code=1, stderr=encode_text(f"{LINE_NAME}: {exc}\n")
+        )
+    if isinstance(exc, MachineUnreachableError):
+        # Nothing was sent: the lookup ahead of the run could not reach
+        # its machine, so the program never ran, as a run that could not
+        # connect says too.
+        lead, _, _ = missing_program(command_name(command) or command)
+        return IOResult(
+            exit_code=CANNOT_EXECUTE_STATUS,
+            stderr=encode_text(f"{lead}: {exc}\n"),
         )
     if isinstance(exc, OSError):
         name = command_name(command) or command

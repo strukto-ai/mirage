@@ -13,6 +13,23 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 
+class MachineUnreachableError(ConnectionError):
+    """Connecting to a machine failed, so nothing was sent to it: a run,
+    or the lookup ahead of one, never reached it, and no program ran.
+
+    Args:
+        machine (str): the machine, as ``provider:name``.
+        cause (Exception): why connecting failed.
+    """
+
+    def __init__(self, machine: str, cause: Exception) -> None:
+        super().__init__(
+            f"could not reach {machine}, so it did not run: {cause}"
+        )
+        self.machine = machine
+        self.cause = cause
+
+
 class ConnectionLostError(ConnectionError):
     """The connection to a machine went while a run was on it, and how
     its program ended went with it; what the run wrote before reached its
