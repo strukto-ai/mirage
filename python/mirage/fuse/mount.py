@@ -13,14 +13,17 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import contextlib
+import ctypes
 import importlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import Any
 
 from mirage.bridge.sync import blocking
@@ -169,6 +172,31 @@ def _prepare_mountpoint(mountpoint: str) -> None:
         os.rmdir(mountpoint)
 
 
+@contextlib.contextmanager
+def _sigpipe_kept() -> Iterator[None]:
+    # libfuse's fuse_main sets SIGPIPE to SIG_DFL as it unmounts whenever it
+    # finds SIGPIPE ignored, though Python ignored it first and libfuse never
+    # set it, so the next write to a closed socket would kill the process.
+    # The disposition is read before the mount and written back after,
+    # through libc, since signal.signal refuses any thread but the main one.
+    # The buffer outsizes struct sigaction (16 bytes on macOS, 152 on
+    # glibc), so it goes out and back without a field being read.
+    if not hasattr(signal, "SIGPIPE"):
+        yield
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    saved = ctypes.create_string_buffer(256)
+    if libc.sigaction(signal.SIGPIPE, None, saved) != 0:
+        raise OSError(ctypes.get_errno(), "cannot read SIGPIPE's disposition")
+    try:
+        yield
+    finally:
+        if libc.sigaction(signal.SIGPIPE, saved, None) != 0:
+            raise OSError(
+                ctypes.get_errno(), "cannot restore SIGPIPE's disposition"
+            )
+
+
 def _run_fuse(
     fuse: Any,
     fs: MirageFS,
@@ -199,14 +227,15 @@ def _run_fuse(
         opts["direct_io"] = True
     served = serve(mountpoint)
     try:
-        fuse.FUSE(
-            fs,
-            mountpoint,
-            nothreads=True,
-            foreground=True,
-            **opts,
-            **win_opts,
-        )
+        with _sigpipe_kept():
+            fuse.FUSE(
+                fs,
+                mountpoint,
+                nothreads=True,
+                foreground=True,
+                **opts,
+                **win_opts,
+            )
     finally:
         unserve(served)
 

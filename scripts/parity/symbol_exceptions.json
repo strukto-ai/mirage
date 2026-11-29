@@ -349,7 +349,8 @@
   },
   "fuse/mount": {
    "python_only": {
-    "_marshal_utimens": "mfusepy folds a timespec into one number and loses the utimensat markers, so the Python loader swaps in marshalling that reads them; fuse-native marshals in C, fixed by a pnpm patch."
+    "_marshal_utimens": "mfusepy folds a timespec into one number and loses the utimensat markers, so the Python loader swaps in marshalling that reads them; fuse-native marshals in C, fixed by a pnpm patch.",
+    "_sigpipe_kept": "mfusepy runs libfuse's fuse_main, whose teardown sets an ignored SIGPIPE back to SIG_DFL; fuse-native calls fuse_mount, fuse_new and fuse_loop_mt itself and never installs libfuse's signal handlers, so node's SIGPIPE stays ignored."
    }
   },
   "mount/sftp": {
