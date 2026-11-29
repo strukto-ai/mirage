@@ -53,6 +53,8 @@ import { McpToolOperations, OutputProgress } from './progress.ts'
 import { fsError } from '../errors.ts'
 import { answered, bodyOf, checked, explanationToDict } from '../io_serde.ts'
 import { VFS_CALLS, schemaOf, type VfsCall } from '../vfs_calls.ts'
+import { MachineName } from '@struktoai/mirage-core/execution/types'
+import { toFinding } from '../routers/machines.ts'
 
 // Diagnostics go to stderr, never stdout, which a stdio transport speaks on;
 // written whole, as a Worker's node:console cannot build a Console.
@@ -128,6 +130,20 @@ const EXPLAINED_SHELL: (typeof TOOLS)[number] = {
   inputSchema: explainable(SHELL_INPUT),
 }
 
+const DOCTOR_TOOL: (typeof TOOLS)[number] = {
+  name: 'doctor',
+  description:
+    'Check what each machine the workspace runs programs on has of what Mirage needs there, changing nothing: whether it answers, what serving the workspace there takes, whether its runs join a cgroup. Each finding names its fix. A machine that reaching would start, such as an E2B sandbox not running for the workspace, is not checked.',
+  annotations: READ_ONLY,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      machine: { type: 'string', description: 'Only this machine, as provider:name.' },
+    },
+    additionalProperties: false,
+  } as JsonSchemaType,
+}
+
 const VFS_TOOLS: ReadonlyMap<string, { tool: (typeof TOOLS)[number]; call: VfsCall }> = new Map(
   VFS_CALLS.map((call) => [
     `vfs_${call.name}`,
@@ -193,6 +209,7 @@ export function createMirageMcpServer(
     return [
       ...tools.map((tool) => (tool.name === 'shell' ? EXPLAINED_SHELL : tool)),
       ...[...VFS_TOOLS.values()].map(({ tool }) => tool),
+      DOCTOR_TOOL,
     ]
   }
   server.server.setRequestHandler('tools/list', async () => ({
@@ -230,6 +247,13 @@ export function createMirageMcpServer(
                 explain === true,
               ),
             )
+          }
+          if (tool === DOCTOR_TOOL) {
+            const machine = typeof given.machine === 'string' ? given.machine : null
+            const found = await workspace.doctor(
+              machine === null ? null : MachineName.parse(machine),
+            )
+            return json({ items: found.map(toFinding) as unknown as JsonValue })
           }
           if (tool === EXPLAINED_SHELL && explain === true) {
             return json(explanationToDict(await session.explain.shell(String(given.command))))

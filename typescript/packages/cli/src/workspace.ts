@@ -304,6 +304,32 @@ function formatMachines(items: MachineRecord[]): string {
   )
 }
 
+interface FindingRecord {
+  machine: string
+  check: string
+  state: string
+  detail: string
+  fix: string | null
+}
+
+/**
+ * The doctor's findings as a table, each fix on a line of its own under the
+ * finding it is for. Mirrors Python's `_format_findings`.
+ */
+function formatFindings(items: FindingRecord[]): string {
+  if (items.length === 0) return 'No machines.'
+  const table = formatTable(
+    ['MACHINE', 'CHECK', 'STATE', 'DETAIL'],
+    items.map((f) => [f.machine, f.check, f.state, f.detail]),
+  ).split('\n')
+  const lines = table.slice(0, 1)
+  items.forEach((item, at) => {
+    lines.push(table[at + 1] ?? '')
+    if (item.fix) lines.push(`  fix: ${item.fix}`)
+  })
+  return lines.join('\n')
+}
+
 /**
  * One of the workspace's record lists, by its route: `lines`, `jobs`,
  * `processes` or `machines`. The workspace is the current one when `id` is
@@ -450,6 +476,14 @@ export function app(program: Command): Command {
     .description('List the machines the workspace runs programs on, each checked now.')
     .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
     .action(listMachinesCmd)
+
+  ws.command('doctor')
+    .description(
+      'Check what each machine has of what Mirage needs there, changing nothing; each finding names its fix. A machine that checking would start, such as an E2B sandbox not running for the workspace, is left alone.',
+    )
+    .option(WORKSPACE_FLAGS, WORKSPACE_HELP)
+    .option('--machine <machine>', 'Only this machine (provider:name)')
+    .action(doctorCmd)
 
   ws.command('allow')
     .description('Allow a pending ask; the retry of the asked line passes.')
@@ -704,6 +738,13 @@ async function listProcessesCmd(opts: {
 
 async function listMachinesCmd(opts: { workspace?: string }): Promise<void> {
   emit((await listRecords(opts.workspace, 'machines', {})) as MachineRecord[], formatMachines)
+}
+
+async function doctorCmd(opts: { workspace?: string; machine?: string }): Promise<void> {
+  emit(
+    (await listRecords(opts.workspace, 'doctor', { machine: opts.machine })) as FindingRecord[],
+    formatFindings,
+  )
 }
 
 async function allowCmd(

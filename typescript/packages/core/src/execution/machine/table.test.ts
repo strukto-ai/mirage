@@ -97,6 +97,17 @@ describe('MachineTable', () => {
     expect(a.lines).toEqual([CHECK_LINE])
   })
 
+  it('runs the doctor on every machine or the one it names', async () => {
+    const table = new MachineTable({ a: new Box('a', 0), b: new Box('b', null) })
+    expect((await table.doctor()).map((f) => [f.name.toString(), f.check, f.state])).toEqual([
+      ['box:a', 'reachable', 'ok'],
+      ['box:a', 'cgroup', 'missing'],
+      ['box:b', 'reachable', 'failed'],
+    ])
+    expect((await table.doctor('box:b')).map((f) => f.name.toString())).toEqual(['box:b'])
+    expect(await table.doctor('box:z')).toEqual([])
+  })
+
   it('checks the one machine it names', async () => {
     const table = new MachineTable({ a: new Box('a', 0), b: new Box('b', 0) })
     expect((await table.check(() => 0, 'box:b')).map((m) => m.name.toString())).toEqual(['box:b'])

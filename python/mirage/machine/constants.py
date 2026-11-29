@@ -518,6 +518,61 @@ STOP_POLL_SECONDS = 0.02
 # the programs it runs and may name none of the system's directories.
 TOOLS_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
+# What starts each row the doctor's line prints, so a provider that
+# mixes the line's stderr into its stdout (Daytona) never passes a message
+# for one.
+DOCTOR_MARK = "D"
+
+# How long the doctor's line may take; a machine that does not answer in
+# it is reported unreachable.
+DOCTOR_WAIT_SECONDS = 10.0
+
+# The doctor's line: what a machine has of what Mirage needs there, read
+# and never changed (nothing installed, no folder made), one ``D key
+# value`` row each, looked up on the machine's PATH as the lines that
+# install them do, the system's own folders after it: the system, root or
+# sudo without a password, the FUSE
+# device and fusermount, sshfs, a mirage-fuse speaking this host's
+# fsproto, the uv, npm and package manager Mirage installs with, macFUSE
+# on a Mac, and whether the cgroup v2 tree is mounted writable.
+DOCTOR_LINE = (
+    f'PATH="${{PATH:+$PATH:}}{TOOLS_PATH}"; '
+    f'r() {{ printf \'{DOCTOR_MARK} %s %s\\n\' "$1" "$2"; }}; '
+    'r system "$(uname -s)"; '
+    'if [ "$(id -u)" = 0 ]; then r sudo root; '
+    "elif sudo -n true 2>/dev/null; then r sudo yes; else r sudo no; fi; "
+    "if [ -c /dev/fuse ]; then r fuse yes; else r fuse no; fi; "
+    'r fusermount "$(command -v fusermount3 || command -v fusermount || echo no)"; '
+    'r sshfs "$(command -v sshfs || echo no)"; '
+    f'{MIRAGE_FUSE_FIND}r mirage-fuse "${{f:-no}}"; '
+    'r uv "$(command -v uv || echo no)"; '
+    'r npm "$(command -v npm || echo no)"; '
+    'r packages "$(for p in apt-get apk dnf yum; do '
+    'command -v $p >/dev/null && { echo $p; break; }; done)"; '
+    "if [ -d /Library/Filesystems/macfuse.fs ]; then r macfuse yes; "
+    "else r macfuse no; fi; "
+    'r cgroup "$(awk \'$2 == "/sys/fs/cgroup" && $3 == "cgroup2" '
+    '{ split($4, o, ","); print o[1]; exit }\' /proc/mounts 2>/dev/null)"'
+)
+
+# What the doctor names to put sshfs in an image Mirage cannot install it
+# into itself.
+SSHFS_FIX = "apt-get update && apt-get install sshfs"
+
+# What the doctor names to put this release's mirage-fuse in an image
+# Mirage cannot install it into itself: the running host's version, so the
+# two speak one fsproto.
+MIRAGE_FUSE_FIX = f"uv tool install mirage-fuse=={MIRAGE_FUSE_VERSION}"
+
+# What the doctor names for a Linux machine without the FUSE device.
+FUSE_DEVICE_FIX = "give the machine /dev/fuse (docker run --device /dev/fuse)"
+
+# What the doctor names for a Linux machine without fusermount.
+FUSERMOUNT_FIX = "apt-get install fuse3"
+
+# What the doctor names for a Mac without macFUSE.
+MACFUSE_FIX = "brew install --cask macfuse"
+
 # How often something waiting for a process a scan found looks at the
 # machines, and how long a run's output must stay quiet, once its program
 # has exited while what the program left running keeps the exec open,

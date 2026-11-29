@@ -263,6 +263,7 @@ name the daemon has no saved policy for is read as a file too.
 | `mirage workspace list-jobs [-s S] [--state STATE] [--line LINE]` | List its jobs. |
 | `mirage workspace list-processes [-s S] [--state STATE] [--line LINE] [--job JOB] [--machine M]` | List its processes. |
 | `mirage workspace list-machines` | Check each [machine](/home/setup/machine/overview#machine-states) it runs programs on, and print its state. |
+| `mirage workspace doctor [--machine M]` | Check what each machine has of what Mirage needs there, changing nothing, and print each finding with its [fix](/home/setup/machine/overview#doctor). |
 
 Each takes `-w ID`, else `MIRAGE_WORKSPACE`, as `shell` and `vfs` do.
 `-s` keeps only that session's records.

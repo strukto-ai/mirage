@@ -235,7 +235,7 @@ async def test_all_calls_serves_the_vfs_calls_and_explain(workspace):
     tools = {
         t.name: t.input_schema["properties"] for t in await list_tools(server)
     }
-    assert len(tools) == 7 + len(VFS_CALLS)
+    assert len(tools) == 7 + len(VFS_CALLS) + 1
     assert "explain" in tools["shell"] and "explain" in tools["vfs_write"]
     assert "explain" not in tools["read"]
     await call_tool(server, "vfs_write", {"path": "/a", "data": "aGk="})
@@ -255,6 +255,16 @@ async def test_all_calls_serves_the_vfs_calls_and_explain(workspace):
     assert json.loads(missing.content[0].text)["errno"] == "ENOENT"
     assert json.loads(line.content[0].text)["outcome"] == "allow"
     assert await workspace.vfs.exists("/a")
+    # The doctor answers the HTTP route's findings; the workspace's own
+    # host is all this one runs programs on.
+    doctor = await call_tool(server, "doctor", {})
+    [host] = json.loads(doctor.content[0].text)["items"]
+    assert (host["check"], host["state"], host["fix"]) == (
+        "reachable",
+        "ok",
+        None,
+    )
+    assert host["machine"].startswith("host:")
 
 
 @pytest.mark.asyncio

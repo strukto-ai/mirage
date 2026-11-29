@@ -15,7 +15,12 @@
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
-from mirage.execution.machine.types import Machine, MachineState
+from mirage.execution.machine.types import (
+    FindingState,
+    Machine,
+    MachineFinding,
+    MachineState,
+)
 from mirage.execution.types import MachineName
 from mirage.server.errors import ErrorCode, HttpError, loader_error
 from mirage.server.routers.processes import (
@@ -28,7 +33,7 @@ from mirage.server.schemas import Instant
 from mirage.utils.dates import ms_to_rfc3339
 from mirage.workspace.workspace import Workspace
 
-router = APIRouter(prefix="/v1/workspaces/{workspace_id}/machines")
+router = APIRouter(prefix="/v1/workspaces/{workspace_id}")
 
 
 class MachineResponse(ProcessMachineResponse):
@@ -44,6 +49,18 @@ class MachineDetailResponse(MachineResponse):
     processes: list[ProcessResponse]
 
 
+class MachineFindingResponse(BaseModel):
+    machine: str
+    check: str
+    state: FindingState
+    detail: str
+    fix: str | None
+
+
+class MachineFindingList(BaseModel):
+    items: list[MachineFindingResponse]
+
+
 def _to_response(record: Machine, ws: Workspace) -> MachineResponse:
     return MachineResponse(
         type=record.name.provider,
@@ -54,7 +71,23 @@ def _to_response(record: Machine, ws: Workspace) -> MachineResponse:
     )
 
 
-@router.get("", response_model=MachineList)
+def to_finding(found: MachineFinding) -> MachineFindingResponse:
+    """A doctor's finding as the routes answer it, the machine by
+    its full name (``provider:name``).
+
+    Args:
+        found (MachineFinding): the finding.
+    """
+    return MachineFindingResponse(
+        machine=str(found.name),
+        check=found.check,
+        state=found.state,
+        detail=found.detail,
+        fix=found.fix,
+    )
+
+
+@router.get("/machines", response_model=MachineList)
 async def list_machines(workspace_id: str, request: Request) -> MachineList:
     """The machines the workspace runs programs on, its own host first,
     each checked now: ``managed`` when Mirage sees and stops every process
@@ -73,7 +106,7 @@ async def list_machines(workspace_id: str, request: Request) -> MachineList:
     return await runner.call(read())
 
 
-@router.get("/{machine}", response_model=MachineDetailResponse)
+@router.get("/machines/{machine}", response_model=MachineDetailResponse)
 async def get_machine(
     workspace_id: str, machine: str, request: Request
 ) -> MachineDetailResponse:
@@ -100,3 +133,26 @@ async def get_machine(
     if detail is None:
         raise HttpError(ErrorCode.NOT_FOUND, "machine not found")
     return detail
+
+
+@router.get("/doctor", response_model=MachineFindingList)
+async def doctor(
+    workspace_id: str, request: Request, machine: str | None = None
+) -> MachineFindingList:
+    """What each machine the workspace runs programs on has of what Mirage
+    needs there, or only the one ``machine`` names (``provider:name``),
+    read and never changed, each finding with its fix. A machine that
+    reaching would start or resume is not checked. Run on the workspace's
+    own loop."""
+    runner = require_entry(request, workspace_id).runner
+    try:
+        where = None if machine is None else MachineName.parse(machine)
+    except ValueError as exc:
+        raise loader_error(exc) from exc
+
+    async def read() -> MachineFindingList:
+        return MachineFindingList(
+            items=[to_finding(f) for f in await runner.ws.doctor(where)]
+        )
+
+    return await runner.call(read())

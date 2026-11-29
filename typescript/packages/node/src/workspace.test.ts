@@ -344,6 +344,10 @@ describe('a host scan', () => {
         `host:${hostname()}`,
         'host:laptop',
       ])
+      expect((await ws.doctor()).map((f) => [f.name.toString(), f.check, f.state])).toEqual([
+        [`host:${hostname()}`, 'reachable', 'ok'],
+        ['host:laptop', 'reachable', 'ok'],
+      ])
       expect((await ws.shell(`kill -9 ${held[0]?.[1] ?? ''}`)).exitCode).toBe(0)
     } finally {
       await ws.close()

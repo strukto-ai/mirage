@@ -147,9 +147,13 @@ async def test_calls_all_serves_the_vfs_calls_and_explain(tmp_path):
             said = await client.call_tool(
                 "shell", {"command": "rm /a.txt", "explain": True}
             )
+            doctor = await client.call_tool("doctor", {})
         async with httpx.AsyncClient() as http:
             refused = await http.post(f"{url}?calls=some", json={})
-    assert len(names) == 30
+    assert len(names) == 31 and "doctor" in names
+    assert [
+        f["check"] for f in json.loads(doctor.content[0].text)["items"]
+    ] == ["reachable"]
     assert json.loads(read.content[0].text) == {"data": "aGk="}
     assert json.loads(said.content[0].text)["outcome"] == "allow"
     assert refused.status_code == 400

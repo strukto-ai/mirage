@@ -566,6 +566,52 @@ processes. `{machine}` is the name `ps` shows, `provider:name` such as
 `mirage workspace list-machines -w ID` prints each machine, its id and its
 state.
 
+## Doctor
+
+The doctor checks what each machine has of what Mirage needs there before a
+program fails for want of it, and changes nothing: it installs nothing and
+makes no folder. It reports whether the machine answers and how fast, what
+serving the workspace there takes for its `mount_type`, and whether its runs
+join a [cgroup](#a-cgroup-per-run). Each finding has a fix where there is
+something to do.
+
+```text
+$ mirage workspace doctor -w ID
+MACHINE         CHECK        STATE        DETAIL
+host:laptop     reachable    ok           the workspace's own host
+docker:box      reachable    ok           0.1 s
+docker:box      mirage-fuse  missing      none speaking fsproto 1, and no uv or npm to install one
+  fix: uv tool install mirage-fuse==0.1.0
+docker:box      /dev/fuse    missing      a FUSE mount takes the device
+  fix: give the machine /dev/fuse (docker run --device /dev/fuse)
+docker:box      cgroup       missing      the cgroup tree is read-only, so a stop scans /proc
+e2b:sandbox     reachable    not_checked  not running for this workspace; reaching it would start it, so it is checked when a program first runs
+```
+
+| Check | When | Looks for |
+| --- | --- | --- |
+| `reachable` | Always | The machine answering the doctor's line, and how long it took |
+| `sshfs` | `mount_type` `ssh` or `both` | sshfs on the machine's `PATH` |
+| `mirage-fuse` | `mount_type` `mirage` or `both` | A mirage-fuse that speaks this host's fsproto |
+| `/dev/fuse`, `fusermount` | A mount on Linux | The FUSE device, and `fusermount3` or `fusermount` |
+| `macFUSE` | A mount on a Mac | macFUSE |
+| `cgroup` | Linux | A writable cgroup v2 tree, with root or passwordless `sudo` |
+
+A tool Mirage installs itself at the first mount is `missing` with no fix:
+sshfs, and the `fusermount` it brings, through `apt-get`, `apk`, `dnf` or
+`yum` with root or passwordless `sudo`, and mirage-fuse with `uv` or `npm`.
+The fix for mirage-fuse names the version of the Mirage that runs the doctor,
+so the two speak the same fsproto.
+
+A machine that reaching would start or resume, an E2B, Daytona, Microsandbox,
+smolvm or Cloudflare Container machine the workspace is not connected to now,
+is `not_checked`, since checking it would cost a start. It is checked when a
+program first runs there.
+
+`GET /v1/workspaces/{id}/doctor` answers the same findings, one machine with
+`?machine=provider:name`, and an MCP server that serves the VFS calls serves
+it as the `doctor` tool. In code it is `await ws.doctor()`.
+
 ## Pause
 
 `workspace.pause()` closes the workspace as `close()` does, then pauses each

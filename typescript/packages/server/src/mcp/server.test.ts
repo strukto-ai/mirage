@@ -229,7 +229,7 @@ describe('createMirageMcpServer', () => {
         tool.inputSchema.properties ?? {},
       ]),
     )
-    expect(tools.size).toBe(7 + VFS_CALLS.length)
+    expect(tools.size).toBe(7 + VFS_CALLS.length + 1)
     expect(tools.get('shell')).toHaveProperty('explain')
     expect(tools.get('vfs_write')).toHaveProperty('explain')
     expect(tools.get('read')).not.toHaveProperty('explain')
@@ -244,6 +244,16 @@ describe('createMirageMcpServer', () => {
     expect(JSON.parse(firstText(missing.content))).toMatchObject({ errno: 'ENOENT' })
     expect(JSON.parse(firstText(line.content))).toMatchObject({ outcome: 'allow' })
     expect(await workspace.vfs.exists('/a')).toBe(true)
+    // The doctor answers the HTTP route's findings; the workspace's own host
+    // is all this one runs programs on.
+    const doctor = await call('doctor', {})
+    const [host] = (
+      JSON.parse(firstText(doctor.content)) as {
+        items: { machine: string; check: string; state: string; fix: string | null }[]
+      }
+    ).items
+    expect([host?.check, host?.state, host?.fix]).toEqual(['reachable', 'ok', null])
+    expect(host?.machine.startsWith('host:')).toBe(true)
     await client.close()
     await server.close()
     await workspace.close()

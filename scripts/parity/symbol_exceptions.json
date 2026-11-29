@@ -601,7 +601,8 @@
     "LineRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts.",
     "JobRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts.",
     "ProcessRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts.",
-    "MachineRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts."
+    "MachineRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts.",
+    "FindingRecord": "TypeScript types the JSON records a verb prints; Python formats them as the decoded dicts."
    }
   },
   "server/auth/middleware": {
@@ -1638,11 +1639,13 @@
   "server/routers/machines": {
    "python_only": {
     "list_machines": "FastAPI routes are module functions; Fastify registers the same handler inline in registerMachinesRoutes.",
-    "get_machine": "FastAPI routes are module functions; Fastify registers the same handler inline in registerMachinesRoutes."
+    "get_machine": "FastAPI routes are module functions; Fastify registers the same handler inline in registerMachinesRoutes.",
+    "doctor": "FastAPI routes are module functions; Fastify registers the same handler inline in registerMachinesRoutes."
    },
    "typescript_only": {
     "WsIdParams": "Fastify types a route's path parameters with an interface; FastAPI reads each parameter from the route function's signature.",
-    "WsMachineParams": "Fastify types a route's path parameters with an interface; FastAPI reads each parameter from the route function's signature."
+    "WsMachineParams": "Fastify types a route's path parameters with an interface; FastAPI reads each parameter from the route function's signature.",
+    "WsDoctorQuery": "Fastify types a route's query with an interface; FastAPI reads each query parameter from the route function's signature."
    }
   },
   "commands/cli/builtin/gh/host": {

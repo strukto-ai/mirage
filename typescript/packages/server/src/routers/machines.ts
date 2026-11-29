@@ -12,7 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { Machine, MachineState } from '@struktoai/mirage-core/execution/machine/types'
+import type {
+  FindingState,
+  Machine,
+  MachineFinding,
+  MachineState,
+} from '@struktoai/mirage-core/execution/machine/types'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
 import type { RouteApp } from '../routes.ts'
 import { msToRfc3339 } from '@struktoai/mirage-core/utils/dates'
@@ -46,6 +51,36 @@ interface MachineList {
 
 interface MachineDetailResponse extends MachineResponse {
   processes: ProcessResponse[]
+}
+
+interface WsDoctorQuery {
+  machine?: string
+}
+
+export interface MachineFindingResponse {
+  machine: string
+  check: string
+  state: FindingState
+  detail: string
+  fix: string | null
+}
+
+interface MachineFindingList {
+  items: MachineFindingResponse[]
+}
+
+/**
+ * A doctor's finding as the routes answer it, the machine by its full name
+ * (`provider:name`). Mirrors Python's `to_finding`.
+ */
+export function toFinding(found: MachineFinding): MachineFindingResponse {
+  return {
+    machine: found.name.toString(),
+    check: found.check,
+    state: found.state,
+    detail: found.detail,
+    fix: found.fix,
+  }
 }
 
 function toResponse(record: Machine, ws: Workspace): MachineResponse {
@@ -103,4 +138,26 @@ export function router(
     }
     return detail
   })
+
+  app.get<{ Params: WsIdParams; Querystring: WsDoctorQuery }>(
+    '/v1/workspaces/:wsId/doctor',
+    async (req): Promise<MachineFindingList> => {
+      // What each machine the workspace runs programs on has of what Mirage
+      // needs there, or only the one `machine` names (`provider:name`), read
+      // and never changed, each finding with its fix. A machine that reaching
+      // would start or resume is not checked.
+      const { wsId } = req.params
+      if (deps.registry.visible(wsId, req.account) === null) {
+        throw new WorkspaceMissing(wsId)
+      }
+      let where: MachineName | null = null
+      try {
+        if (req.query.machine !== undefined) where = MachineName.parse(req.query.machine)
+      } catch (err) {
+        throw loaderError(err)
+      }
+      const ws = deps.registry.get(wsId).runner.ws
+      return { items: (await ws.doctor(where)).map(toFinding) }
+    },
+  )
 }

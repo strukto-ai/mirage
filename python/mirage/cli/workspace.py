@@ -314,6 +314,30 @@ def _format_machines(items: list[dict[str, Any]]) -> str:
     return format_table(["MACHINE", "ID", "STATE"], rows)
 
 
+def _format_findings(items: list[dict[str, Any]]) -> str:
+    """The doctor's findings as a table, each fix on a line of its own
+    under the finding it is for.
+
+    Args:
+        items (list[dict[str, Any]]): the findings, as the route answers.
+    """
+    if not items:
+        return "No machines."
+    table = format_table(
+        ["MACHINE", "CHECK", "STATE", "DETAIL"],
+        [
+            [item["machine"], item["check"], item["state"], item["detail"]]
+            for item in items
+        ],
+    ).split("\n")
+    lines = table[:1]
+    for row, item in zip(table[1:], items):
+        lines.append(row)
+        if item.get("fix"):
+            lines.append(f"  fix: {item['fix']}")
+    return "\n".join(lines)
+
+
 def _list_records(
     workspace_id: str | None, kind: str, params: dict[str, str]
 ) -> list[Any]:
@@ -761,6 +785,25 @@ def list_processes_cmd(
 def list_machines_cmd(workspace_id: str | None = WORKSPACE) -> None:
     """List the machines the workspace runs programs on, each checked now."""
     emit(_list_records(workspace_id, "machines", {}), human=_format_machines)
+
+
+@app.command("doctor")
+def doctor_cmd(
+    workspace_id: str | None = WORKSPACE,
+    machine: str = typer.Option(
+        "",
+        "--machine",
+        help="Only this machine (provider:name).",
+    ),
+) -> None:
+    """Check what each machine has of what Mirage needs there, changing
+    nothing; each finding names its fix. A machine that checking would
+    start, such as an E2B sandbox not running for the workspace, is left
+    alone."""
+    emit(
+        _list_records(workspace_id, "doctor", {"machine": machine}),
+        human=_format_findings,
+    )
 
 
 @app.command("allow")

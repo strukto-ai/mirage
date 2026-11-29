@@ -55,6 +55,7 @@ class DaytonaMachine(MachineHandle):
 
     provider = "daytona"
     pauses = True
+    starts_on_connect = True
     takes_input = False
     joins_streams = True
     config_cls = DaytonaConfig

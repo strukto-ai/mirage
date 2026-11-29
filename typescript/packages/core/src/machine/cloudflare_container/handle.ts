@@ -121,6 +121,7 @@ async function drain(
  */
 export class ContainerMachine extends MachineHandle<ContainerConfig> implements PipeTransport {
   static override readonly provider = 'cloudflare_container'
+  override readonly startsOnConnect = true
   static override readonly configFields: ConfigFields = ContainerConfig
   readonly [PIPE_TRANSPORT] = true as const
   // Settles once the container the last connect reached has exited.

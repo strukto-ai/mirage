@@ -32,6 +32,7 @@ from mcp.types import (
 
 from mirage import __version__
 from mirage.core.render.json import compact_json_text
+from mirage.execution.types import MachineName
 from mirage.server.errors import fs_error
 from mirage.server.io_serde import (
     answered,
@@ -40,6 +41,7 @@ from mirage.server.io_serde import (
     explanation_to_dict,
 )
 from mirage.server.mcp.progress import McpToolOperations, OutputProgress
+from mirage.server.routers.machines import to_finding
 from mirage.server.vfs_calls import VFS_CALLS, VfsCall, schema_of
 from mirage.types import JsonValue
 from mirage.workspace.tools.tool_descriptions import (
@@ -132,6 +134,28 @@ EXPLAINED_SHELL = Tool(
     input_schema=_explainable(SHELL_INPUT),
 )
 
+DOCTOR_TOOL = Tool(
+    name="doctor",
+    description=(
+        "Check what each machine the workspace runs programs on has of what "
+        "Mirage needs there, changing nothing: whether it answers, what "
+        "serving the workspace there takes, whether its runs join a cgroup. "
+        "Each finding names its fix. A machine that reaching would start, "
+        "such as an E2B sandbox not running for the workspace, is not checked."
+    ),
+    annotations=READ_ONLY,
+    input_schema={
+        "type": "object",
+        "properties": {
+            "machine": {
+                "type": "string",
+                "description": "Only this machine, as provider:name.",
+            }
+        },
+        "additionalProperties": False,
+    },
+)
+
 VFS_TOOLS: dict[str, tuple[Tool, VfsCall]] = {
     f"vfs_{call.name}": (
         Tool(
@@ -193,6 +217,7 @@ class MirageMcpServer:
     ) -> None:
         session = Session(workspace, session_id)
         self._session = session
+        self._workspace = workspace
         self._all_calls = all_calls
         if operations is not None:
             self._ops = operations
@@ -224,7 +249,8 @@ class MirageMcpServer:
         if not self._all_calls:
             return tools
         return [EXPLAINED_SHELL if t.name == "shell" else t for t in tools] + [
-            tool for tool, _ in VFS_TOOLS.values()
+            *(tool for tool, _ in VFS_TOOLS.values()),
+            DOCTOR_TOOL,
         ]
 
     async def list_tools(
@@ -305,6 +331,18 @@ class MirageMcpServer:
                         ),
                         explain,
                     )
+                )
+            if tool is DOCTOR_TOOL:
+                machine = given.get("machine")
+                where = None if machine is None else MachineName.parse(machine)
+                found = await self.hop(self._workspace.doctor(where))
+                return _json(
+                    {
+                        "items": [
+                            to_finding(f).model_dump(mode="json")
+                            for f in found
+                        ]
+                    }
                 )
             if tool is EXPLAINED_SHELL and explain:
                 said = await self.hop(

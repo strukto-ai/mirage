@@ -156,6 +156,7 @@ describe('the MCP endpoint over HTTP', () => {
       name: 'shell',
       arguments: { command: 'rm /a.txt', explain: true },
     })
+    const doctor = await client.callTool({ name: 'doctor', arguments: {} })
     const refused = await fetch(`${url}?calls=some`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -163,7 +164,10 @@ describe('the MCP endpoint over HTTP', () => {
     })
     const text = (result: typeof read): string =>
       (result.content as { text: string }[])[0]?.text ?? ''
-    expect(names).toHaveLength(30)
+    expect([names.length, names.includes('doctor')]).toEqual([31, true])
+    expect(
+      (JSON.parse(text(doctor)) as { items: { check: string }[] }).items.map((f) => f.check),
+    ).toEqual(['reachable'])
     expect(JSON.parse(text(read))).toEqual({ data: 'aGk=' })
     expect(JSON.parse(text(said))).toMatchObject({ outcome: 'allow' })
     expect(refused.status).toBe(400)

@@ -36,7 +36,11 @@ from mirage.context.session_context import (
     session_umask,
 )
 from mirage.execution.job.constants import HANGUP_EXIT_CODE
-from mirage.execution.machine.types import MachineProcess
+from mirage.execution.machine.types import (
+    FindingState,
+    MachineFinding,
+    MachineProcess,
+)
 from mirage.execution.process.types import ProcessUsage
 from mirage.execution.types import MachineName, MachinePid, MachineResources
 from mirage.io.errors import PipeClosed
@@ -55,6 +59,8 @@ from mirage.machine.constants import (
     CHECK_LINE,
     CHECK_MARK,
     CHECK_WAIT_SECONDS,
+    DOCTOR_LINE,
+    DOCTOR_WAIT_SECONDS,
     EXIT_DIGITS,
     FAKETIME_PROBE_SECONDS,
     MACHINE_LINE,
@@ -80,6 +86,7 @@ from mirage.machine.constants import (
     signal_line,
     stop_line,
 )
+from mirage.machine.doctor import doctor_findings
 from mirage.machine.errors import ConnectionLostError, MachineUnreachableError
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import MachineMounts
@@ -359,6 +366,10 @@ class MachineHandle:
     # Whether the machine's exec hands stderr back joined into stdout
     # (Daytona), so a run's pid and exit lines arrive on its stdout.
     joins_streams: ClassVar[bool] = False
+    # Whether connecting may start or resume the machine (a sandbox
+    # Mirage starts, one paused), which the doctor never does: it checks
+    # such a machine only while this handle is connected to it.
+    starts_on_connect: ClassVar[bool] = False
     config: MachineConfig
 
     def __init__(
@@ -948,6 +959,60 @@ class MachineHandle:
                 done.exit_code,
             )
         return done.exit_code == 0
+
+    async def doctor(self) -> list[MachineFinding]:
+        """What the machine has of what Mirage needs there, read and never
+        changed (``DOCTOR_LINE``): whether it answers and how fast, then
+        what serving the workspace there takes and whether its runs can
+        join a cgroup (``doctor_findings``). A machine connecting would
+        start or resume (``starts_on_connect``) is left alone unless this
+        handle is connected to it now. Connecting and the line take at
+        most ``DOCTOR_WAIT_SECONDS``."""
+        if self.starts_on_connect and (not self._connected or self._stale()):
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.NOT_CHECKED,
+                    "not running for this workspace; reaching it would "
+                    "start it, so it is checked when a program first runs",
+                )
+            ]
+        started = monotonic()
+        try:
+            done = await self._connected_line(DOCTOR_LINE, DOCTOR_WAIT_SECONDS)
+        except Exception as exc:
+            logger.debug(
+                "%s: doctor: not reached", self.machine, exc_info=True
+            )
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.FAILED,
+                    str(exc) or type(exc).__name__,
+                )
+            ]
+        if done.exit_code != 0:
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.FAILED,
+                    f"the doctor's line exited {done.exit_code}",
+                )
+            ]
+        took = monotonic() - started
+        return [
+            MachineFinding(
+                self.machine, "reachable", FindingState.OK, f"{took:.1f} s"
+            ),
+            *doctor_findings(
+                self.machine,
+                done.stdout.decode(errors="replace"),
+                self.config.mount_type,
+            ),
+        ]
 
     async def _system_time_env(self, env: dict[str, str]) -> dict[str, str]:
         """What a program on this machine needs to read the running

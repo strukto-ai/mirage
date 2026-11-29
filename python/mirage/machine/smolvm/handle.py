@@ -52,6 +52,7 @@ class SmolvmMachine(ProgramMachine):
 
     provider = "smolvm"
     pauses = True
+    starts_on_connect = True
     config_cls = SmolvmConfig
     config: SmolvmConfig
     program = "smolvm"

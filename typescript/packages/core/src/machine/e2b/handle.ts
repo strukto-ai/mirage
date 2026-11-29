@@ -206,6 +206,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   readonly [PIPE_TRANSPORT] = true as const
   static override readonly provider = 'e2b'
   protected override readonly pauses = true
+  override readonly startsOnConnect = true
   private sdk: E2bSdk | null = null
   private sandbox: Sandbox | null = null
   // The sandbox the config names, which is the user's; null when Mirage starts one.

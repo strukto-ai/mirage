@@ -44,6 +44,7 @@ export class DaytonaMachine extends MachineHandle<DaytonaConfig> {
   static override readonly configFields: ConfigFields = DaytonaConfig
   static override readonly provider = 'daytona'
   protected override readonly pauses = true
+  override readonly startsOnConnect = true
   override readonly takesInput = false
   override readonly joinsStreams = true
   private sdk: DaytonaSdk | null = null
