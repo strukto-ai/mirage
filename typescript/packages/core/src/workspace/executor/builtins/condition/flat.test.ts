@@ -132,6 +132,7 @@ describe('evalFlat', () => {
     ['[ [0-9]* -eq 10 ]', 2, 'bash: line 1: [: 1_0: integer expression expected\n'],
     ['test 10 -ge [0-9]_0', 2, 'bash: line 1: test: 1_0: integer expression expected\n'],
     ['z=$(printf \'%05000d\' 10); [ "-$z" -eq -10 ]', 0, ''],
+    ['z=$(printf \'%05000d\' 0); [ "${z}x" -eq 0 ] 2>/dev/null', 2, ''],
     ['n=$(printf \'9%.0s\' $(seq 5000)); [ "$n" -eq 0 ] 2>/dev/null', 2, ''],
   ] as const)('reads integers as bash does: %s', async (line, code, err) => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })

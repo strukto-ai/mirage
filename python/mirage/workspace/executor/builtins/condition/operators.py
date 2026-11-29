@@ -297,10 +297,11 @@ def to_int(ctx: CondContext, text: str) -> int:
         text (str): operand text.
     """
     read = INTEGER_RE.fullmatch(text)
-    # The leading zeros are off the digits, so a run too long for 64 bits
-    # is refused without converting it, however long the operand is.
-    if read is not None and len(read[2]) <= INTEGER_DIGITS:
-        value = int(f"{read[1]}{read[2] or '0'}")
+    # With the leading zeros off, a run too long for 64 bits is refused
+    # without converting it, however long the operand is.
+    digits = "" if read is None else read[2].lstrip("0")
+    if read is not None and len(digits) <= INTEGER_DIGITS:
+        value = int(f"{read[1]}{digits or '0'}")
         if INTEGER_MIN <= value <= INTEGER_MAX:
             return value
     raise CondError(f"{ctx.name}: {text}: integer expression expected")

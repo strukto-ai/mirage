@@ -210,6 +210,11 @@ async def test_string_operators_match_bash(line, expected):
         ),
         ("z=$(printf '%05000d' 10); [ \"-$z\" -eq -10 ]", 0, ""),
         (
+            "z=$(printf '%05000d' 0); [ \"${z}x\" -eq 0 ] 2>/dev/null",
+            2,
+            "",
+        ),
+        (
             "n=$(printf '9%.0s' $(seq 5000)); [ \"$n\" -eq 0 ] 2>/dev/null",
             2,
             "",
