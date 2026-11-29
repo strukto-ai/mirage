@@ -24,6 +24,10 @@ permissions:
       - .github/workflows/test_typescript.yml
       - .github/actions/setup-node-pnpm/action.yml
       - .github/actions/setup-rust/action.yml
+      # The coverage gate and the layout table it maps packages by.
+      - scripts/check_unit_coverage.py
+      - scripts/check_layout_parity.py
+      - scripts/coverage/**
       # README files under these trees are prose that nothing loads, so a
       # change to one alone runs nothing. integ/fixtures/** is not listed:
       # the fake hubs serve the READMEs there as fixture content.
@@ -69,6 +73,9 @@ jobs:
               - '.github/workflows/test_typescript.yml'
               - '.github/actions/setup-node-pnpm/action.yml'
               - '.github/actions/setup-rust/action.yml'
+              - 'scripts/check_unit_coverage.py'
+              - 'scripts/check_layout_parity.py'
+              - 'scripts/coverage/**'
               # README files under these trees are prose that nothing loads, so a
               # change to one alone runs nothing. integ/fixtures/** is not listed:
               # the fake hubs serve the READMEs there as fixture content.
@@ -220,9 +227,18 @@ jobs:
           gh release download "$QUICKJS_BUILD" -R quickjs-ng/quickjs \
             -p qjs-wasi.wasm -O /tmp/quickjs/qjs-wasi.wasm
 
+      # include names the files no test loads, which otherwise go unreported.
       - name: Run TypeScript tests
         working-directory: typescript
-        run: pnpm run test:leg:${{ matrix.leg }}
+        run: pnpm run test:leg:${{ matrix.leg }} --coverage.enabled --coverage.reporter=json --coverage.include='src/**/*.ts'
+
+      - name: Upload this leg's coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.leg }}
+          path: typescript/packages/*/coverage/coverage-final.json
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Save vitest's per-file durations
         if: github.ref == 'refs/heads/main'
@@ -306,11 +322,35 @@ jobs:
           npm_config_fetch_retries: "5"
         run: pnpm audit --no-color
 
+  # The two core legs each run half of core's files, so a file's coverage is
+  # the sum of both legs' reports, added up here once every leg is in.
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-*
+          path: coverage
+
+      # Each package's floor is in scripts/coverage/baseline.json and what is
+      # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
+      - name: Unit test coverage
+        run: |
+          python3 scripts/check_unit_coverage.py --selftest
+          find coverage -name coverage-final.json -print0 \
+            | xargs -0 python3 scripts/check_unit_coverage.py typescript --summary "$GITHUB_STEP_SUMMARY"
+
   gate:
     name: test-typescript-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, test]
+    needs: [changes, test, coverage]
     if: always()
     steps:
       - name: Check required jobs

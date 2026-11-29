@@ -233,7 +233,23 @@ jobs:
           # tests share this pass and the one server: each takes a key prefix
           # of its own (`redis_prefix`, tests/conftest.py), so no two tests
           # can race on a keyspace, whichever worker draws them.
-          uv run pytest -n 4 --dist worksteal
+          uv run pytest -n 4 --dist worksteal --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
+
+      # Each package's floor is in scripts/coverage/baseline.json and what is
+      # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
+      - name: Unit test coverage
+        run: |
+          python3 scripts/check_unit_coverage.py --selftest
+          python3 scripts/check_unit_coverage.py python "$RUNNER_TEMP/coverage.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      # Kept when the gate fails too: its missing_lines name what to test.
+      - name: Upload the coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-python
+          path: ${{ runner.temp }}/coverage.json
+          retention-days: 3
 
       # Each truth file owns the command it was captured against, so this
       # list is paths only and cannot drift from what is asserted. The
