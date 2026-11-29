@@ -62,7 +62,7 @@
     },
     {
       "id": "a_gone_e2b_sandbox_says_how_to_replace_it",
-      "note": "E2B answers an id it does not run with a 404, the same as for a sandbox it killed or that timed out.",
+      "note": "E2B answers an id it does not run with a 404, the same as for a sandbox it killed or that timed out. Connecting failed, so nothing ran: the line ends 126 (a_machine_that_cannot_be_reached_runs_nothing), and says how to replace the sandbox.",
       "runtimes": ["e2b"],
       "world": {
         "mounts": {
@@ -78,9 +78,9 @@
         {
           "command": "echo hi",
           "expect": {
-            "exit": 1,
+            "exit": 126,
             "stdout": "",
-            "stderr_contains": "sandbox i0000000000000000000 is not running: it was killed, reached its timeout or never existed; create a new sandbox and set the machine's sandbox_id to it\n"
+            "stderr_contains": "bash: line 1: could not reach e2b:e2b, so it did not run: sandbox i0000000000000000000 is not running: it was killed, reached its timeout or never existed; create a new sandbox and set the machine's sandbox_id to it\n"
           }
         }
       ]
