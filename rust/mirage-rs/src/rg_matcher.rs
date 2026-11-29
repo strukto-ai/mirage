@@ -6,10 +6,13 @@
 use std::ops::Deref;
 
 use grep_regex::{CompiledNfa, LiteralFilters, RegexMatcherBuilder};
+use memchr::memmem;
 use regex_automata::hybrid::{LazyStateID, dfa};
+use regex_automata::nfa::thompson::backtrack::{self, BoundedBacktracker};
 use regex_automata::nfa::thompson::{NFA, State, WhichCaptures};
+use regex_automata::util::look::Look;
 use regex_automata::util::prefilter::Prefilter;
-use regex_automata::util::primitives::StateID;
+use regex_automata::util::primitives::{NonMaxUsize, StateID};
 use regex_automata::{Anchored, Input, MatchErrorKind, MatchKind, PatternID, Span};
 use serde::Serialize;
 
@@ -46,6 +49,11 @@ const AUTOMATON_BYTES_PER_STATE: usize = 10;
 /// The most bytes an automaton reads before the states it built on the way
 /// are counted against the budget.
 const STRETCH: usize = 64;
+
+/// The most (NFA state, position) pairs the backtracker may visit to read a
+/// found match's groups, the bound of its work in one step; a longer match
+/// leaves its groups to the NFA, a step at a time.
+const BACKTRACK_VISITS: usize = 64 * 1024;
 
 impl SearchMemoryLimit {
     fn check(&self, nfa: &NFA) -> Result<(), StreamError> {
@@ -145,6 +153,25 @@ pub(crate) struct Program {
     /// NFA searches alone.
     automata: Option<(dfa::DFA, dfa::DFA)>,
     filters: LiteralFilters,
+    /// The searcher of `filters.exact`, built once for every haystack.
+    exact: Option<memmem::Finder<'static>>,
+    /// What reads the groups of a match the automata found, in one step,
+    /// when the match is short enough for its bounded memory.
+    backtracker: Option<BoundedBacktracker>,
+    /// Whether a search of many lines at once stops at the first line a
+    /// search of each line alone finds a match on: a line search, whose
+    /// pattern the builder stripped of the line terminator, that asserts
+    /// neither end of the haystack, which a line alone would place at its
+    /// own ends. As grep-searcher, it holds for `^` and `$` although
+    /// `non_matching` leaves the terminator out for them.
+    many_lines: bool,
+    /// Whether a line a search of it alone matches is selected only when a
+    /// match still starts on it with its terminator in view, as
+    /// grep-searcher's fast line search reads a line in its buffer: neither
+    /// CRLF line anchor matches between a line's last `\r` and its
+    /// terminator. Not where grep-regex finds lines by their inner literals,
+    /// as it checks each of those alone, without its terminator.
+    selects_with_terminator: bool,
     /// -P's matcher, which searches in place of the NFA.
     pcre: Option<Box<Pcre>>,
     /// The groups each -P match records: all of them, or the whole match.
@@ -162,6 +189,10 @@ impl Program {
                 nfa: NFA::never_match(),
                 automata: None,
                 filters: LiteralFilters::default(),
+                exact: None,
+                backtracker: None,
+                many_lines: false,
+                selects_with_terminator: false,
                 pcre: None,
                 pcre_groups: 0,
                 required_terms: None,
@@ -236,10 +267,38 @@ impl Program {
         let multiline = options.multiline
             && (!non_matching.contains(terminator)
                 || options.null_data && !non_matching.contains(b'\n'));
+        let exact = filters
+            .exact
+            .as_ref()
+            .map(|literal| memmem::Finder::new(literal).into_owned());
+        let backtracker = (automata.is_some() && nfa.group_info().group_len(PatternID::ZERO) > 1)
+            .then(|| {
+                BoundedBacktracker::builder()
+                    .configure(BoundedBacktracker::config().visited_capacity(BACKTRACK_VISITS / 8))
+                    .build_from_nfa(nfa.clone())
+                    .ok()
+            })
+            .flatten();
+        let looks = nfa.look_set_any();
+        let line_search = !options.multiline && !options.null_data && !options.crlf;
+        let crlf_anchors =
+            line_search && (looks.contains(Look::StartCRLF) || looks.contains(Look::EndCRLF));
+        let checks_candidates = crlf_anchors
+            && builder
+                .checks_candidate_lines(patterns)
+                .map_err(|err| StreamError::new(err.to_string()))?;
+        let many_lines = line_search
+            && !looks.contains(Look::Start)
+            && !looks.contains(Look::End)
+            && !checks_candidates;
         Ok(Self {
             nfa,
             automata,
             filters,
+            exact,
+            backtracker,
+            many_lines,
+            selects_with_terminator: crlf_anchors && !checks_candidates,
             pcre: None,
             pcre_groups: 0,
             multiline,
@@ -342,6 +401,10 @@ impl Program {
             nfa: NFA::never_match(),
             automata: None,
             filters: LiteralFilters::default(),
+            exact: None,
+            backtracker: None,
+            many_lines: false,
+            selects_with_terminator: false,
             pcre: Some(Box::new(compiled)),
             pcre_groups,
             multiline: options.multiline,
@@ -381,6 +444,12 @@ impl Program {
         self.cr_selects
     }
 
+    /// Whether a matched line that ends in `\r` before its terminator is
+    /// searched again with the terminator in view to be selected.
+    pub(crate) fn selects_with_terminator(&self) -> bool {
+        self.selects_with_terminator
+    }
+
     pub(crate) fn capture_names(&self) -> Box<dyn Iterator<Item = (&str, usize)> + '_> {
         match &self.pcre {
             Some(pcre) => Box::new(pcre.capture_names()),
@@ -397,6 +466,165 @@ impl Program {
     pub(crate) fn start(&self, haystack: Vec<u8>, all: bool) -> Search {
         Search::new(self, haystack, all)
     }
+
+    /// Whether `next_line` finds the first of many lines with a match.
+    pub(crate) fn searches_many_lines(&self) -> bool {
+        self.many_lines
+    }
+
+    /// No match at all, for a line that `next_line` found holds one where
+    /// the output needs no more than that it does.
+    pub(crate) fn no_matches(&self) -> Matches {
+        Matches {
+            rows: Vec::new(),
+            captures: Vec::new(),
+            group_count: self.nfa.group_info().group_len(PatternID::ZERO),
+        }
+    }
+
+    pub(crate) fn line_finder(&self) -> LineFinder {
+        LineFinder {
+            forward: self
+                .automata
+                .as_ref()
+                .map(|(forward, _)| (forward.clone(), forward.create_cache())),
+        }
+    }
+
+    /// The first line of `lines` that may hold a match, as grep-searcher's
+    /// fast line search finds it: the exact literal's searcher, or the
+    /// required literals and the forward automaton, read the lines
+    /// together, a line the required literals find with its terminator in
+    /// view where the program `selects_with_terminator`, and the line they
+    /// stop on is the caller's to search alone. `lines` holds whole lines,
+    /// each ended by `terminator` but perhaps the last, at the end of the
+    /// input, so an empty match past the last terminator starts no line.
+    /// Only for a program that `searches_many_lines`.
+    pub(crate) fn next_line(
+        &self,
+        finder: &mut LineFinder,
+        lines: &[u8],
+        terminator: u8,
+        budget: &mut usize,
+    ) -> NextLine {
+        debug_assert!(self.many_lines);
+        if let Some(exact) = &self.exact {
+            let found = exact.find(lines);
+            *budget =
+                budget.saturating_sub(found.map_or(lines.len(), |at| at + exact.needle().len()));
+            return found.map_or(NextLine::None, NextLine::Match);
+        }
+        let mut cursor = 0;
+        loop {
+            let (from, to) = match &self.filters.required {
+                Some(filter) => match scan_literals(filter, lines, cursor, budget, false) {
+                    Scan::Hit(at) => (
+                        line_start(lines, at, terminator),
+                        memchr::memchr(terminator, &lines[at..]).map_or(lines.len(), |i| at + i),
+                    ),
+                    Scan::Exhausted => return NextLine::None,
+                    Scan::Continue(at) => return NextLine::Paused(at),
+                    Scan::UseExact => return NextLine::Paused(cursor),
+                },
+                None => (cursor, lines.len()),
+            };
+            let Some(automaton) = finder.forward.as_mut() else {
+                return NextLine::Candidate(from);
+            };
+            let seen = (to + usize::from(self.selects_with_terminator)).min(lines.len());
+            let (walked, at) = self.read_forward(automaton, &lines[..seen], from, budget);
+            match walked {
+                Walked::Done(Some(end))
+                    if end == lines.len() && lines.last() == Some(&terminator) =>
+                {
+                    return NextLine::None;
+                }
+                Walked::Done(Some(end)) => return NextLine::Match(end),
+                Walked::Done(None) if self.filters.required.is_some() && to < lines.len() => {
+                    cursor = to + 1;
+                }
+                Walked::Done(None) => return NextLine::None,
+                Walked::Paused | Walked::Idle(_) => return NextLine::Paused(at),
+                Walked::Quit => return NextLine::Candidate(at),
+                Walked::GaveUp => {
+                    finder.forward = None;
+                    return NextLine::Candidate(at);
+                }
+            }
+        }
+    }
+
+    /// Read `hay` forwards from `from` to where the leftmost match ends,
+    /// the prefix scan taking over each time the automaton goes back to a
+    /// start state, with where the read stopped: where it found a match
+    /// end, else the byte it read last. The states it builds count against
+    /// the budget by the bytes they take, as `Search::locate` counts them.
+    fn read_forward(
+        &self,
+        automaton: &mut (dfa::DFA, dfa::Cache),
+        hay: &[u8],
+        from: usize,
+        budget: &mut usize,
+    ) -> (Walked, usize) {
+        let prefix = self
+            .filters
+            .prefix
+            .as_ref()
+            .filter(|_| !self.nfa.is_always_start_anchored());
+        let mut at = from;
+        loop {
+            if let Some(filter) = prefix {
+                match scan_literals(filter, hay, at, budget, true) {
+                    Scan::Hit(found) => at = found,
+                    Scan::Exhausted => return (Walked::Done(None), hay.len()),
+                    Scan::Continue(_) | Scan::UseExact => return (Walked::Paused, at),
+                }
+            }
+            let (refills, held) = (automaton.1.clear_count(), automaton.1.memory_usage());
+            let mut walk = Walk::new(at);
+            automaton.1.search_start(at);
+            let walked = walk.forward::<true>(automaton, hay, prefix.is_some(), budget);
+            automaton.1.search_finish(walk.at);
+            let built = if automaton.1.clear_count() == refills {
+                automaton.1.memory_usage().saturating_sub(held)
+            } else {
+                usize::MAX
+            };
+            *budget = budget.saturating_sub(built);
+            match walked {
+                Walked::Idle(next) => at = next,
+                walked => return (walked, walk.found.unwrap_or(walk.at)),
+            }
+        }
+    }
+}
+
+/// The first of many lines that may hold a match, as `Program::next_line`
+/// finds it.
+pub(crate) enum NextLine {
+    /// The line holding this offset holds a match, and no line before it
+    /// holds one.
+    Match(usize),
+    /// The line holding this offset may hold a match, and no line before
+    /// it holds one.
+    Candidate(usize),
+    /// No line holds a match.
+    None,
+    /// The budget ran out first, and no line before the one holding this
+    /// offset holds a match.
+    Paused(usize),
+}
+
+/// The forward automaton `Program::next_line` reads lines with, and the
+/// states it has built, kept from one read to the next. None once it gave
+/// up, which leaves each line to a search of its own.
+pub(crate) struct LineFinder {
+    forward: Option<(dfa::DFA, dfa::Cache)>,
+}
+
+/// Where the line holding `at` starts.
+pub(crate) fn line_start(lines: &[u8], at: usize, terminator: u8) -> usize {
+    memchr::memrchr(terminator, &lines[..at]).map_or(0, |i| i + 1)
 }
 
 /// The forward and reverse automata of a pattern, each building its states
@@ -698,8 +926,12 @@ impl Walk {
 
     /// Read `hay` forwards from where the walk began, unanchored, to where
     /// the leftmost match ends. With `idles` the walk hands back each time
-    /// it returns to a start state.
-    fn forward(
+    /// it returns to a start state. With `TIGHT` it reads on in a tight
+    /// loop while its states stay known and untagged, for a read of many
+    /// lines; a walk to the end of one match is over before that loop pays
+    /// for itself.
+    #[inline(always)]
+    fn forward<const TIGHT: bool>(
         &mut self,
         (dfa, cache): &mut (dfa::DFA, dfa::Cache),
         hay: &[u8],
@@ -722,7 +954,27 @@ impl Walk {
         let begin = self.at;
         let stop = hay.len().min(begin.saturating_add(*budget));
         while self.at < stop {
-            state = match dfa.next_state(cache, state, hay[self.at]) {
+            let mut known = None;
+            if TIGHT && !state.is_tagged() {
+                let rest = &hay[self.at..stop];
+                let read = rest
+                    .iter()
+                    .position(|&byte| {
+                        let next = dfa.next_state_untagged(cache, state, byte);
+                        if next.is_tagged() {
+                            known = Some(next).filter(|next| !next.is_unknown());
+                            return true;
+                        }
+                        state = next;
+                        false
+                    })
+                    .unwrap_or(rest.len());
+                self.at += read;
+                if self.at == stop {
+                    break;
+                }
+            }
+            state = match known.map_or_else(|| dfa.next_state(cache, state, hay[self.at]), Ok) {
                 Ok(state) => state,
                 Err(_) => {
                     *budget -= self.at - begin;
@@ -767,6 +1019,7 @@ impl Walk {
 
     /// Read `hay[from..end]` backwards from `end`, where a match ends, to
     /// the leftmost place a match ending there starts.
+    #[inline(always)]
     fn backward(
         &mut self,
         (dfa, cache): &mut (dfa::DFA, dfa::Cache),
@@ -851,6 +1104,9 @@ pub(crate) struct Search {
     /// Where the match the automata found ends, while the NFA reads its
     /// groups from where it starts.
     match_end: Option<usize>,
+    /// The backtracker's memory and the slots it fills, once it has read
+    /// a match's groups.
+    backtrack: Option<(backtrack::Cache, Vec<Option<NonMaxUsize>>)>,
     current: States,
     next: States,
     start_slots: Vec<Option<usize>>,
@@ -882,6 +1138,7 @@ impl Search {
             quit: false,
             gave_up: false,
             match_end: None,
+            backtrack: None,
             current: States::new(),
             next: States::new(),
             start_slots: Vec::new(),
@@ -1029,7 +1286,8 @@ impl Search {
         if let Some(pcre) = &program.pcre {
             return self.step_pcre(pcre, budget);
         }
-        if let Some(literal) = &program.filters.exact {
+        if let Some(finder) = &program.exact {
+            let literal = finder.needle();
             while *budget > 0 && !matches!(self.phase, Phase::Done) {
                 if matches!(self.phase, Phase::Emit { .. }) {
                     *budget -= 1;
@@ -1041,7 +1299,7 @@ impl Search {
                         .saturating_add(*budget)
                         .saturating_add(literal.len() - 1),
                 );
-                if let Some(at) = memchr::memmem::find(&self.haystack[self.from..end], literal) {
+                if let Some(at) = finder.find(&self.haystack[self.from..end]) {
                     let start = self.from + at;
                     let end = start + literal.len();
                     *budget = budget.saturating_sub(at + literal.len());
@@ -1165,7 +1423,7 @@ impl Search {
                     program.filters.prefix.is_some() && !program.nfa.is_always_start_anchored();
                 let walk = self.walk.get_or_insert_with(|| Walk::new(self.at));
                 automaton.1.search_start(walk.at);
-                let walked = walk.forward(automaton, &self.haystack, idles, &mut left);
+                let walked = walk.forward::<false>(automaton, &self.haystack, idles, &mut left);
                 automaton.1.search_finish(walk.at);
                 walked
             }
@@ -1189,7 +1447,7 @@ impl Search {
             }
             (Walked::Done(Some(start)), Phase::Reverse { end }) => {
                 self.walk = None;
-                self.located(start, end);
+                self.located(program, start, end, budget);
             }
             (walked, _) => {
                 if matches!(walked, Walked::GaveUp) {
@@ -1206,21 +1464,64 @@ impl Search {
     }
 
     /// Take the match the automata found: as it stands when the pattern
-    /// records no group past the whole match, else the NFA reads its groups
-    /// from its start, no further than its end.
-    fn located(&mut self, start: usize, end: usize) {
-        if self.group_count > 1 {
+    /// records no group past the whole match, else with the groups the
+    /// backtracker reads, or the NFA from its start, no further than its
+    /// end.
+    fn located(&mut self, program: &Program, start: usize, end: usize, budget: &mut usize) {
+        if self.group_count > 1 && !self.backtracked(program, start, end, budget) {
             self.from = start;
             self.at = start;
             self.match_end = Some(end);
             self.phase = Phase::InitializeStates;
             return;
         }
-        self.candidate.resize(2, None);
-        self.candidate[0] = Some(start);
-        self.candidate[1] = Some(end);
+        if self.group_count == 1 {
+            self.candidate.resize(2, None);
+            self.candidate[0] = Some(start);
+            self.candidate[1] = Some(end);
+        }
         self.has_candidate = true;
         self.finish_match();
+    }
+
+    /// Read the groups of the match at `start..end` in one step: the
+    /// backtracker searches from its start, anchored, no further than its
+    /// end, with the bytes around it in view, as the regex crate reads the
+    /// groups of a match its automata found. False when the match is too
+    /// long for the backtracker's bounded work, which leaves it to the NFA.
+    fn backtracked(
+        &mut self,
+        program: &Program,
+        start: usize,
+        end: usize,
+        budget: &mut usize,
+    ) -> bool {
+        let Some(backtracker) = &program.backtracker else {
+            return false;
+        };
+        if end - start > backtracker.max_haystack_len() {
+            return false;
+        }
+        let (cache, slots) = self.backtrack.get_or_insert_with(|| {
+            (
+                backtracker.create_cache(),
+                vec![None; program.nfa.group_info().slot_len()],
+            )
+        });
+        let input = Input::new(&self.haystack)
+            .span(start..end)
+            .anchored(Anchored::Yes);
+        if !matches!(
+            backtracker.try_search_slots(cache, &input, slots),
+            Ok(Some(_))
+        ) {
+            return false;
+        }
+        *budget = budget.saturating_sub(end - start + 1);
+        self.candidate.clear();
+        self.candidate
+            .extend(slots.iter().map(|slot| slot.map(NonMaxUsize::get)));
+        true
     }
 
     fn states_mut(&mut self, destination: Destination) -> &mut States {
@@ -1648,13 +1949,24 @@ mod tests {
                 true
             })
             .unwrap();
-        for (disabled, lazy) in [(false, true), (true, true), (false, false), (true, false)] {
+        for (disabled, lazy, backtracks) in [
+            (false, true, true),
+            (false, true, false),
+            (true, true, true),
+            (true, true, false),
+            (false, false, false),
+            (true, false, false),
+        ] {
             let mut program = rg_matcher::Program::with_options(&sources, options).unwrap();
             if disabled {
                 program.filters = grep_regex::LiteralFilters::default();
+                program.exact = None;
             }
             if !lazy {
                 program.automata = None;
+            }
+            if !backtracks {
+                program.backtracker = None;
             }
             let mut search = program.start(hay.to_vec(), true);
             let mut steps = 0;
@@ -1778,6 +2090,7 @@ mod tests {
             )
             .unwrap();
             program.filters.exact = None;
+            program.exact = None;
             if !lazy {
                 program.automata = None;
             }
@@ -2600,10 +2913,44 @@ mod tests {
     }
 
     #[test]
+    fn the_backtracker_reads_a_short_matchs_groups_and_leaves_a_long_ones_to_the_nfa() {
+        let mut program = rg_matcher::Program::with_options(
+            &[r"user=(\w+)".to_owned()],
+            rg_matcher::Options::default(),
+        )
+        .unwrap();
+        let long = [b"x user=".to_vec(), vec![b'a'; 100_000]].concat();
+        for (hay, backtracks, group) in [
+            (b"x user=alice y".to_vec(), true, (7, 12)),
+            (long.clone(), false, (7, long.len())),
+        ] {
+            let search_all = |program: &rg_matcher::Program| {
+                let mut search = program.start(hay.clone(), true);
+                let mut steps = 0;
+                while !search.step(program, &mut 64) {
+                    steps += 1;
+                }
+                (steps, search.backtrack.is_some(), search.take_matches())
+            };
+            let (read, backtracked, matches) = search_all(&program);
+            assert_eq!(backtracked, backtracks);
+            assert_eq!(matches.capture(0, 1), Some(group));
+            let backtracker = program.backtracker.take();
+            let (by_the_nfa, _, matches) = search_all(&program);
+            program.backtracker = backtracker;
+            assert_eq!(matches.capture(0, 1), Some(group));
+            if backtracks {
+                assert!(read * 4 < by_the_nfa, "{read} steps against {by_the_nfa}");
+            }
+        }
+    }
+
+    #[test]
     fn large_capture_rows_pause_one_slot_at_a_time() {
         let pattern = "(a?)".repeat(400);
-        let program =
+        let mut program =
             rg_matcher::Program::with_options(&[pattern], rg_matcher::Options::default()).unwrap();
+        program.backtracker = None;
         let mut search = program.start(b"a".to_vec(), false);
         let mut calls = 0;
         while !search.step(&program, &mut 1) {

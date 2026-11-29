@@ -94,10 +94,12 @@ async def test_a_builder_with_no_workspace_files_is_refused():
         (GenericCommand("ls", None), True),
         (GenericCommand("rm", None, write=True), True),
         (GenericCommand("head", None, read=True, pass_through=True), False),
+        (GenericCommand("rg", None, read=True, cuts_input=True), False),
     ],
 )
 async def test_a_run_binds_what_its_kind_decides(builder, split):
-    # A pass-through builder keeps its producer's chunks.
+    # A pass-through builder, or one that cuts its input itself, keeps its
+    # producer's chunks.
     seen: list[Reading | None] = []
 
     async def capture(accessor, paths, texts, ctx):
@@ -110,6 +112,7 @@ async def test_a_run_binds_what_its_kind_decides(builder, split):
         write=builder.write,
         read=builder.read,
         pass_through=builder.pass_through,
+        cuts_input=builder.cuts_input,
     )
     ctx = Context(vfs=Files(_nothing, log_ops=False))
     await _bind(run, None, None).fn(None, [], [], ctx)

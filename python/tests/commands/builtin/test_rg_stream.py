@@ -19,6 +19,7 @@ import pytest
 from mirage.commands.builtin.generic.rg import parse_flags
 from mirage.commands.builtin.rg_search import RgFlags, Tally
 from mirage.commands.builtin.rg_stream import (
+    OUTPUT_BYTES,
     SearchHints,
     compiled_terms,
     open_rg,
@@ -28,6 +29,7 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
+from mirage.io.yield_budget import YieldBudget
 
 
 def _flags(**flags: FlagValue) -> RgFlags:
@@ -208,3 +210,65 @@ async def test_closing_after_visible_output_keeps_current_tally() -> None:
     assert closed
     assert tally.selected
     assert tally.matched_lines == 1
+
+
+@pytest.mark.asyncio
+async def test_a_chunks_output_is_handed_on_in_few_pieces() -> None:
+    # What the feeds and drains of one chunk give back is held and handed
+    # on whole once OUTPUT_BYTES gather or the chunk is searched, so the
+    # pipe takes it in a few writes; the next chunk's output is its own.
+    f = _flags(text=True)
+    program = open_rg("needle", False, f)
+    tally = Tally()
+    data = (b"needle " + b"x" * 92 + b"\n") * 3000
+
+    async def source() -> AsyncIterator[bytes]:
+        yield data
+        yield b"needle\n"
+
+    pieces = [
+        chunk
+        async for chunk in stream_haystack(
+            source(), program, f, "f", None, tally, True, False
+        )
+    ]
+    assert b"".join(pieces) == data + b"needle\n"
+    assert pieces[-1] == b"needle\n"
+    assert all(len(piece) >= OUTPUT_BYTES for piece in pieces[:-2])
+    assert len(pieces) <= len(data) // OUTPUT_BYTES + 2
+    assert tally.selected
+
+
+@pytest.mark.asyncio
+async def test_every_pull_of_the_input_spends_the_yield_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A source can hand over empty chunks without suspending; each pull
+    # still spends the budget, so a run of them yields to the loop and
+    # meets cancellation, as the chunks() wrapper rg no longer takes did.
+    runs = 0
+    run = YieldBudget.run
+
+    async def counted(self: YieldBudget) -> None:
+        nonlocal runs
+        runs += 1
+        await run(self)
+
+    monkeypatch.setattr(YieldBudget, "run", counted)
+    f = _flags()
+    program = open_rg("needle", False, f)
+    tally = Tally()
+
+    async def source() -> AsyncIterator[bytes]:
+        for _ in range(5000):
+            yield b""
+        yield b"needle\n"
+
+    pieces = [
+        chunk
+        async for chunk in stream_haystack(
+            source(), program, f, "f", None, tally, True, False
+        )
+    ]
+    assert b"".join(pieces) == b"needle\n"
+    assert runs >= 5001

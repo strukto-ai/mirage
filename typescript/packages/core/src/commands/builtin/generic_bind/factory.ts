@@ -32,10 +32,11 @@ import { virtualFlags, virtualKey } from '../utils/paths.ts'
 
 function bind(b: GenericCommand, vfs: string | null, stream: Reading['stream']): Command[] {
   // The builder reads its files under the command tier's guards: what it
-  // reads, cut into pieces unless it passes its input through. Every call it
-  // makes is the dispatcher's, which judges each itself. Stdin is cut the
-  // same way, under the invocation's abort and deadline.
-  const reading: Reading = { split: b.passThrough !== true, stream }
+  // reads, cut into pieces unless it passes its input through or cuts it
+  // itself. Every call it makes is the dispatcher's, which judges each
+  // itself. Stdin is cut the same way, under the invocation's abort and
+  // deadline.
+  const reading: Reading = { split: b.passThrough !== true && b.cutsInput !== true, stream }
   const fn: CommandFn = (accessor, paths, texts, ctx) => {
     if (ctx.vfs === undefined) {
       return [

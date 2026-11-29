@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Buffer
+from typing import SupportsIndex
 
 import pytest
 
@@ -32,6 +33,32 @@ async def _stream(data: bytes) -> AsyncIterator[bytes]:
 
 async def _const(value):
     return value
+
+
+class _Scanned(bytes):
+    """A chunk that keeps how it was scanned for line ends."""
+
+    scans: list[str]
+
+    def count(
+        self,
+        sub: Buffer | SupportsIndex,
+        start: SupportsIndex | None = None,
+        end: SupportsIndex | None = None,
+        /,
+    ) -> int:
+        self.scans.append("count")
+        return super().count(sub, start, end)
+
+    def find(
+        self,
+        sub: Buffer | SupportsIndex,
+        start: SupportsIndex | None = None,
+        end: SupportsIndex | None = None,
+        /,
+    ) -> int:
+        self.scans.append("find")
+        return super().find(sub, start, end)
 
 
 @pytest.mark.asyncio
@@ -102,6 +129,8 @@ async def test_run_with_timeout_no_timeout_when_seconds_falsy():
         (b"abc", Limit(max_bytes=0), b"", True),
         (b"abc", Limit(max_bytes=3), b"abc", False),
         (b"a\nb", Limit(max_lines=1), b"a\n", True),
+        (b"a\nb\nc\nd\n", Limit(max_lines=3, max_bytes=5), b"a\nb\nc", True),
+        (b"x\n" * 1000, Limit(max_lines=999), b"x\n" * 999, True),
     ],
 )
 async def test_bounds_are_independent_of_chunks(
@@ -114,6 +143,35 @@ async def test_bounds_are_independent_of_chunks(
     result, err, _ = await guard_output(source(), None, 0, limit)
     assert result == expected
     assert (b"truncated" in await materialize(err)) is truncated
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lines, max_lines, expected, scans",
+    [
+        (100_000, 1, b"x\n", ["find"]),
+        (100_000, 3, b"x\n" * 3, ["find"] * 3),
+        (1000, 10**6, b"x\n" * 1000, ["count"]),
+        (1000, 999, b"x\n" * 999, ["count"] + ["find"] * 999),
+    ],
+)
+async def test_a_line_limit_reads_a_chunk_no_further_than_it_keeps(
+    lines, max_lines, expected, scans
+):
+    # A short limit over a long chunk finds its lines one at a time and
+    # never counts the chunk; a long limit counts it first, and finds
+    # line by line only in the chunk the limit falls in.
+    chunk = _Scanned(b"x\n" * lines)
+    chunk.scans = []
+
+    async def source():
+        yield chunk
+
+    result, _, _ = await guard_output(
+        source(), None, 0, Limit(max_lines=max_lines)
+    )
+    assert result == expected
+    assert chunk.scans == scans
 
 
 @pytest.mark.asyncio

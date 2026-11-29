@@ -25,6 +25,7 @@ regex-automata = { version = "=0.4.18", default-features = false, features = [
   "syntax",
   "meta",
   "hybrid",
+  "nfa-backtrack",
   "nfa-pikevm",
   "dfa-search",
   "perf-literal-substring",

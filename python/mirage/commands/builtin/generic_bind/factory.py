@@ -46,8 +46,10 @@ def _bind(
     stream: Callable[[Context, PathSpec], AsyncIterator[bytes] | None] | None,
 ) -> Command:
     # What the builder reads is cut into pieces unless it passes its input
-    # through.
-    reading = Reading(split=not builder.pass_through, stream=stream)
+    # through or cuts it itself.
+    reading = Reading(
+        split=not (builder.pass_through or builder.cuts_input), stream=stream
+    )
 
     async def bound(
         accessor: Accessor,
@@ -79,7 +81,8 @@ def _bind(
             # builder (cat, head) keeps the producer's chunks: it writes a
             # pipe in the writes the producer made, so a write the reader's
             # close cuts short is its SIGPIPE, and a scan inside it splits
-            # its own input.
+            # its own input. One that cuts its input itself (rg) keeps them
+            # too.
             ctx = replace(ctx, stdin=chunks(ctx.stdin))
         # The builder reaches every path through its files, so each is
         # keyed by its whole virtual path, as mirage's own commands are

@@ -43,6 +43,12 @@ export interface GenericCommand<A extends Accessor = Accessor> {
    */
   passThrough?: boolean
   /**
+   * The command cuts what it reads into pieces itself, with a yield between
+   * them (`rg` feeds its stream 64 KiB at a time), so its input keeps the
+   * producer's chunks.
+   */
+  cutsInput?: boolean
+  /**
    * The command only reads its operands while its output drains (`comm`,
    * `fold`), so a cross-mount run hands that output on live.
    */
