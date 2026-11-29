@@ -191,3 +191,34 @@ describe('gdrive rename', () => {
     expect((await account.items()).map((item) => [item.id, item.name])).toEqual([[src, 'dst.txt']])
   })
 })
+
+describe('a name two items share', () => {
+  const EARLY = '2020-01-01T00:00:00.000Z'
+  const LATE = '2030-01-01T00:00:00.000Z'
+
+  // Twin of test_rename_onto_an_older_file_of_a_shared_name_replaces_it: the
+  // older a.txt lists under its id; a move onto that path replaces it, held by
+  // the name Drive gives it.
+  it('replaces the older file a move lands on', async () => {
+    const old = await account.upload('a.txt', 'old')
+    const made = await account.upload('a.txt', 'new')
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    const srcId = await account.upload('src.txt', 'src')
+    await renamed('/src.txt', `/a__${old}.txt`)
+    expect((await account.items()).map((item) => item.id).sort()).toEqual([made, srcId].sort())
+    expect((await account.item(srcId)).name).toBe(`a__${old}.txt`)
+  })
+
+  // Twin of test_rename_undone_gives_an_older_file_its_shared_name_back.
+  it('gives an older file its shared name back when the move is undone', async () => {
+    const old = await account.upload('a.txt', 'old')
+    const made = await account.upload('a.txt', 'new')
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    await account.upload('dst.txt', 'dst')
+    await account.refuse('DELETE', FILE, 403, DENIED, { reason: REASON })
+    await expect(renamed(`/a__${old}.txt`, '/dst.txt')).rejects.toMatchObject({ code: 'EACCES' })
+    expect((await account.item(old)).name).toBe('a.txt')
+  })
+})

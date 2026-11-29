@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { GDriveAccessor } from '../../accessor/gdrive.ts'
+import type { DriveApi } from './api.ts'
 import { DirListing, FileStat, FileType, type PathSpec } from '../../types.ts'
 import { GoogleApiError } from '../google/client.ts'
 import { type DriveFile, FOLDER_MIME, MIME_TO_EXT } from '../google/drive.ts'
@@ -44,7 +45,10 @@ export function vfsName(item: DriveFile): string {
  * ids of their own, not revisions of one. The most recently modified keeps the
  * name, the one a path names, and every other lists as `<stem>__<id><ext>`,
  * the id before the extension so the file still opens by its type, the stem
- * cut so the name fits NAME_MAX. Mirrors Python's `listed_names`.
+ * cut so the name fits NAME_MAX. A name some item holds outright is never
+ * another's: an alias it would take carries the id again
+ * (`<stem>__<id>__<id><ext>`) until it is free. Mirrors Python's
+ * `listed_names`.
  */
 export function listedNames(items: readonly DriveFile[]): string[] {
   const newest = new Map<string, DriveFile>()
@@ -55,15 +59,31 @@ export function listedNames(items: readonly DriveFile[]): string[] {
       newest.set(name, item)
     }
   }
+  const taken = new Set(newest.keys())
   return items.map((item) => {
     const name = vfsName(item)
-    return newest.get(name) === item ? name : withId(item, name)
+    if (newest.get(name) === item) return name
+    const listed = alias(item, name, taken)
+    taken.add(listed)
+    return listed
   })
 }
 
-// `name` with the item's id before its extension.
-function withId(item: DriveFile, name: string): string {
-  const suffix = `__${item.id}`
+// The first of `name` with the item's id once, twice, ... that no other name
+// holds, while the ids still fit NAME_MAX.
+function alias(item: DriveFile, name: string, taken: ReadonlySet<string>): string {
+  let times = 1
+  let listed = withId(item, name)
+  while (taken.has(listed) && byteLength(`__${item.id}`.repeat(times + 1)) < NAME_MAX_BYTES) {
+    times += 1
+    listed = withId(item, name, times)
+  }
+  return listed
+}
+
+// `name` with the item's id before its extension, `times` over.
+function withId(item: DriveFile, name: string, times = 1): string {
+  const suffix = `__${item.id}`.repeat(times)
   const mime = item.mimeType ?? ''
   const native = MIME_TO_EXT[mime]
   let stem: string
@@ -86,14 +106,49 @@ function withId(item: DriveFile, name: string): string {
   return `${truncateBytes(stem, room)}${suffix}${tail}`
 }
 
-/** One folder's items as its listing names them (`listedNames`). */
+/**
+ * One folder's items as its listing names them (`listedNames`). A row listed
+ * under its id keeps the name it shares in `extra.shared_name`: what Drive
+ * calls it, which a change that names it (a replace, a move undone) compares
+ * and writes back.
+ */
 export function listedRows(items: readonly DriveFile[]): FileStat[] {
   const names = listedNames(items)
   return items.map((item, at) => {
     const row = statFromItem(item)
     const name = names[at] ?? row.name
-    return row.name === name ? row : row.with({ name })
+    if (row.name === name) return row
+    return row.with({ name, extra: { ...row.extra, shared_name: row.name } })
   })
+}
+
+// The Drive names an item may hold to list as `rendered`: that name, and the
+// name without a Google file's suffix.
+function driveNames(rendered: string): string[] {
+  const names = [rendered]
+  for (const ext of Object.values(MIME_TO_EXT)) {
+    if (rendered.endsWith(ext) && rendered.length > ext.length) {
+      names.push(rendered.slice(0, rendered.length - ext.length))
+    }
+  }
+  return names
+}
+
+/**
+ * A folder's untrashed items that list as one of `rendered` or share it, from
+ * one query: every item a listing would weigh to name them, so `listedNames`
+ * over the answer names them as the whole folder's listing does. Mirrors
+ * Python's `named_siblings`.
+ */
+export async function namedSiblings(
+  drive: DriveApi,
+  folderId: string,
+  driveId: string | null,
+  rendered: ReadonlySet<string>,
+): Promise<DriveFile[]> {
+  const names = [...new Set([...rendered].flatMap(driveNames))].sort(compareCodePoints)
+  const files = await drive.listFiles({ folderId, driveId, names })
+  return files.filter((item) => rendered.has(vfsName(item)))
 }
 
 export function resourceTypeFor(mime: string): string {
@@ -164,12 +219,14 @@ export function statFromItem(item: DriveFile): FileStat {
  * What is at `path` now, for a change about to be made to it.
  *
  * A listed row names its item by id, and another client may have moved,
- * renamed or trashed the item since: a change made by that id would land on a
- * file at another path. One `files.get` confirms the item still has the name
- * and the folders the listing gave it, the name with its id when another item
- * of the folder shares it; otherwise that folder is listed again, and what it
- * names at the path answers, null for nothing. A row that names no folder (a
- * Shared Drive) is taken as is. Mirrors Python's `live_row`.
+ * renamed or trashed the item since, or filed a newer item of its name beside
+ * it, which takes the name: a change made by that id would land on a file at
+ * another path. One query reads the folder's items of the row's name and of
+ * the name it shares, and when they still give the path to the item, with the
+ * folders the listing gave it, its row answers; otherwise the folder is listed
+ * again, and what it names at the path answers, null for nothing. A row that
+ * names no folder (a Shared Drive) is taken as is. Mirrors Python's
+ * `live_row`.
  */
 export async function liveRow(
   accessor: GDriveAccessor,
@@ -181,26 +238,21 @@ export async function liveRow(
   const folder = folders?.[0]
   if (folders === undefined || folder === undefined) return entry
   const drive = accessor.drive
-  try {
-    const item = await drive.getFile(entry.extra.file_id as string)
-    const row = statFromItem(item)
-    const filed = row.extra.parents as string[] | undefined
-    if (
-      item.trashed !== true &&
-      (entry.name === row.name || entry.name === withId(item, row.name)) &&
-      JSON.stringify(filed ?? []) === JSON.stringify(folders)
-    ) {
-      return row.with({ name: entry.name })
-    }
-  } catch (err) {
-    if (!(err instanceof GoogleApiError) || err.status !== 404) throw err
-    console.debug(`listed id for ${path.virtual} is gone: ${String(err)}`)
+  const driveId = (entry.extra.drive_id as string | undefined) ?? null
+  const shared = entry.extra.shared_name
+  const names = new Set([entry.name, typeof shared === 'string' ? shared : entry.name])
+  const siblings = await namedSiblings(drive, folder, driveId, names)
+  const row = listedRows(siblings).find((one) => one.name === entry.name)
+  if (
+    row !== undefined &&
+    row.extra.file_id === entry.extra.file_id &&
+    JSON.stringify(row.extra.parents ?? []) === JSON.stringify(folders)
+  ) {
+    return row
   }
-  const files = await drive.listFiles({
-    folderId: folder,
-    driveId: (entry.extra.drive_id as string | undefined) ?? null,
-  })
-  return listedRows(files).find((row) => row.name === entry.name) ?? null
+  console.debug(`listed row for ${path.virtual} moved; listing again`)
+  const files = await drive.listFiles({ folderId: folder, driveId })
+  return listedRows(files).find((one) => one.name === entry.name) ?? null
 }
 
 /**

@@ -601,6 +601,11 @@ async function remove(
       write(session, `${tag} NO no such mailbox`)
       return
     }
+    const refusal = await arm.store.deleteRefusal?.(arm.sql(session.run), session.tenant, name)
+    if (refusal !== undefined && refusal !== null) {
+      write(session, `${tag} NO ${refusal}`)
+      return
+    }
     await arm.store.deleteMailbox(arm.sql(session.run), session.tenant, name)
     if (session.mailbox === name) {
       session.state = 'auth'

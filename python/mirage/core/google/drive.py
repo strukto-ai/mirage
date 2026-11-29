@@ -14,7 +14,7 @@
 
 import hashlib
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from enum import Enum
 from typing import Any, Required, TypedDict, cast
 
@@ -121,7 +121,7 @@ async def list_files(
     page_size: int = 1000,
     modified_after: str | None = None,
     modified_before: str | None = None,
-    name: str | None = None,
+    names: Sequence[str] = (),
     limit: int | None = None,
 ) -> list[DriveFile]:
     """List files via Drive API.
@@ -138,7 +138,8 @@ async def list_files(
             with modifiedTime >= this.
         modified_before (str | None): RFC3339 timestamp; include only files
             with modifiedTime < this.
-        name (str | None): exact file name filter.
+        names (Sequence[str]): keep only the items holding one of these
+            exact names; empty keeps every name.
         limit (int | None): stop once this many files are in hand and do
             not request another page. An emptiness probe wants one
             entry, and ``page_size`` alone cannot express that: it caps
@@ -149,8 +150,9 @@ async def list_files(
         list[dict]: file metadata dicts.
     """
     parts = [f"'{folder_id}' in parents"]
-    if name is not None:
-        parts.append(f"name='{escape_query_value(name)}'")
+    if names:
+        either = " or ".join(f"name='{escape_query_value(n)}'" for n in names)
+        parts.append(f"({either})")
     if mime_type:
         parts.append(f"mimeType='{mime_type}'")
     if not trashed:

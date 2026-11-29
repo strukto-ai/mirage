@@ -27,6 +27,7 @@ export interface DriveApi {
     folderId: string
     driveId?: string | null
     limit?: number
+    names?: readonly string[]
   }): Promise<DriveFile[]>
   listChildren(
     folderIds: readonly string[],
@@ -76,6 +77,7 @@ export class DriveClient implements DriveApi {
     folderId: string
     driveId?: string | null
     limit?: number
+    names?: readonly string[]
   }): Promise<DriveFile[]> {
     return drive.listFiles(this.tokenManager, opts)
   }

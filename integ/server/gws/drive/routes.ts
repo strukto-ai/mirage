@@ -22,6 +22,7 @@ import type { GwsState } from '../store/state.ts'
 import type { DriveItem, Permission } from '../store/types.ts'
 import { asObj, asStr, asStrArr, asBool } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
+import type { Schema } from '../wire/fields.ts'
 import { FOLDER_MIME } from '../wire/mime.ts'
 import {
   NOT_FOUND,
@@ -56,6 +57,7 @@ import {
   permissionResource,
   permissionsOf,
   revisionResource,
+  selectionOf,
   updatedType,
   uploadType,
 } from './resource.ts'
@@ -82,6 +84,15 @@ const DEFAULT_GENERATE_COUNT = 10
 const QUOTA_BYTES = 15 * 1024 * 1024 * 1024
 
 type GwsCtx = Ctx<GwsState>
+
+// A write whose `fields` Drive refuses changes nothing: the selection is
+// judged before the handler runs.
+function fieldsFirst(schema: Schema, handler: (ctx: GwsCtx) => Reply): (ctx: GwsCtx) => Reply {
+  return (ctx) => {
+    const sel = selectionOf(ctx.query, schema, '')
+    return sel instanceof Map ? handler(ctx) : sel
+  }
+}
 
 // What files.get answers for `root`, the folder My Drive's top items name as
 // their parent: a folder of its own with no parent.
@@ -397,14 +408,14 @@ function findPermission(ctx: GwsCtx): [DriveItem, Permission] | Reply {
 
 export function driveRoutes(): KitRoute<C>[] {
   return [
-    route('POST', '/upload/drive/v3/files', uploadCreate, { write: true }),
-    route('PATCH', '/upload/drive/v3/files/:id', uploadPatch, { write: true }),
+    route('POST', '/upload/drive/v3/files', fieldsFirst(FILE, uploadCreate), { write: true }),
+    route('PATCH', '/upload/drive/v3/files/:id', fieldsFirst(FILE, uploadPatch), { write: true }),
 
     route('GET', '/drive/v3/files', (ctx) => listFiles(ctx.db, ctx.query)),
-    route('POST', '/drive/v3/files', createFile, { write: true }),
+    route('POST', '/drive/v3/files', fieldsFirst(FILE, createFile), { write: true }),
     route('GET', '/drive/v3/about', about),
 
-    route('POST', '/drive/v3/drives', createDrive, { write: true }),
+    route('POST', '/drive/v3/drives', fieldsFirst(DRIVE, createDrive), { write: true }),
     route('GET', '/drive/v3/drives', (ctx) =>
       driveReply(
         ctx.query,
@@ -431,7 +442,7 @@ export function driveRoutes(): KitRoute<C>[] {
       },
       ID,
     ),
-    route('PATCH', '/drive/v3/drives/:id', patchDrive, ID_WRITE),
+    route('PATCH', '/drive/v3/drives/:id', fieldsFirst(DRIVE, patchDrive), ID_WRITE),
     route('DELETE', '/drive/v3/drives/:id', deleteDrive, ID_WRITE),
 
     // files.generateIds and files.emptyTrash sit at fixed names under /files,
@@ -443,7 +454,7 @@ export function driveRoutes(): KitRoute<C>[] {
     route(
       'GET',
       '/drive/v3/files/generateIds',
-      (ctx) => {
+      fieldsFirst(GENERATED_IDS, (ctx) => {
         const count = Number.parseInt(ctx.query.get('count') ?? String(DEFAULT_GENERATE_COUNT), 10)
         const total = Number.isNaN(count) || count < 1 ? DEFAULT_GENERATE_COUNT : count
         return driveReply(
@@ -456,7 +467,7 @@ export function driveRoutes(): KitRoute<C>[] {
           GENERATED_IDS,
           DEFAULTS.generatedIds,
         )
-      },
+      }),
       { write: true },
     ),
     route(
@@ -483,7 +494,7 @@ export function driveRoutes(): KitRoute<C>[] {
       ),
     ),
     route('GET', '/drive/v3/changes', (ctx) => listChanges(ctx.db, ctx.query)),
-    route('POST', '/drive/v3/files/:id/copy', copyFile, { write: true }),
+    route('POST', '/drive/v3/files/:id/copy', fieldsFirst(FILE, copyFile), { write: true }),
     route('GET', '/drive/v3/files/:id/export', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
@@ -495,7 +506,7 @@ export function driveRoutes(): KitRoute<C>[] {
       return driveReply(
         ctx.query,
         {
-          revisions: item.revisions.map((r) => listedRevision(item, r)),
+          revisions: item.revisions.map(listedRevision),
           kind: 'drive#revisionList',
         },
         REVISION_LIST,
@@ -510,7 +521,7 @@ export function driveRoutes(): KitRoute<C>[] {
       if (ctx.query.get('alt') === 'media') {
         return media(revision.content, header(ctx.headers, 'range'))
       }
-      return driveReply(ctx.query, revisionResource(item, revision), REVISION, DEFAULTS.revision)
+      return driveReply(ctx.query, revisionResource(revision), REVISION, DEFAULTS.revision)
     }),
     route(
       'DELETE',
@@ -537,7 +548,9 @@ export function driveRoutes(): KitRoute<C>[] {
         DEFAULTS.permissionList,
       )
     }),
-    route('POST', '/drive/v3/files/:id/permissions', addPermission, { write: true }),
+    route('POST', '/drive/v3/files/:id/permissions', fieldsFirst(PERMISSION, addPermission), {
+      write: true,
+    }),
     route('GET', '/drive/v3/files/:id/permissions/:permissionId', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
@@ -548,7 +561,7 @@ export function driveRoutes(): KitRoute<C>[] {
     route(
       'PATCH',
       '/drive/v3/files/:id/permissions/:permissionId',
-      (ctx) => {
+      fieldsFirst(PERMISSION, (ctx) => {
         const found = findPermission(ctx)
         if (!Array.isArray(found)) return found
         // permissions.update takes only role (and expiration/expose flags a
@@ -556,7 +569,7 @@ export function driveRoutes(): KitRoute<C>[] {
         const role = asStr(asObj(ctx.json()).role)
         if (role !== undefined) found[1].role = role
         return driveReply(ctx.query, permissionResource(found[1]), PERMISSION, DEFAULTS.permission)
-      },
+      }),
       { write: true },
     ),
     route(
@@ -587,7 +600,7 @@ export function driveRoutes(): KitRoute<C>[] {
       },
       ID,
     ),
-    route('PATCH', '/drive/v3/files/:id', patchFile, ID_WRITE),
+    route('PATCH', '/drive/v3/files/:id', fieldsFirst(FILE, patchFile), ID_WRITE),
     route(
       'DELETE',
       '/drive/v3/files/:id',

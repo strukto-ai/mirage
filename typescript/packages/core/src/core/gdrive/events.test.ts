@@ -178,4 +178,44 @@ describe('GDriveDeltaHook', () => {
     ])
     expect(kinds(third)).toEqual([['delete', '/drive/A/c.txt']])
   })
+
+  // Twin of test_a_newer_file_of_a_seen_name_reports_its_folder_unknown: a
+  // newer a.txt takes the name from the one a read placed, whose path now
+  // carries its id; the feed names only the new file, so the folder is
+  // reported for a fresh inventory.
+  it('reports a folder unknown when a newer file takes a seen name', async () => {
+    const folder = await account.folder('docs')
+    const old = await account.upload('a.txt', 'old', folder)
+    const hook = buildDeltaHook(account.driveAccessor())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(old, { modifiedTime: EDITED })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    const made = await account.upload('a.txt', 'new', folder)
+    await account.patch(made, { modifiedTime: EDITED_AGAIN })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    await account.patch(old, { name: 'b.txt', modifiedTime: '2030-01-03T00:00:00.000Z' })
+    const third = await hook.pull(ROOT, second.checkpoint)
+    expect(kinds(first)).toEqual([['update', '/drive/docs/a.txt']])
+    expect(kinds(second)).toEqual([
+      ['update', '/drive/docs/a.txt'],
+      ['unknown', '/drive/docs'],
+    ])
+    expect(kinds(third)).toEqual([
+      ['delete', `/drive/docs/a__${old}.txt`],
+      ['create', '/drive/docs/b.txt'],
+    ])
+  })
+
+  // Twin of test_a_change_in_an_older_folder_of_a_shared_name_is_at_its_id.
+  it('places a change in an older folder of a shared name at its id', async () => {
+    const old = await account.folder('twin')
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    await account.folder('twin')
+    const inside = await account.upload('f.txt', 'f', old)
+    const hook = buildDeltaHook(account.driveAccessor())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(inside, { modifiedTime: EDITED })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    expect(kinds(first)).toEqual([['update', `/drive/twin__${old}/f.txt`]])
+  })
 })

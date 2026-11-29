@@ -49,6 +49,13 @@ const KEPT_FLAGS = 'imapFlags'
 // the run's connection, which lives exactly as long as the rows.
 const nextUid = new WeakMap<Db, Map<string, number>>()
 
+/** Forgets each reset tenant's next UID, read again from its fresh rows, so
+ * an identical reset hands out identical UIDs (and Graph ids). */
+export function forgetUids(db: Db, tenants: readonly string[]): void {
+  const byTenant = nextUid.get(db)
+  for (const tenant of tenants) byTenant?.delete(tenant)
+}
+
 function folders(db: Db, tenant: string): FolderRow[] {
   return all<FolderRow>(db, `${FOLDER} WHERE tenant = ? ORDER BY seq`, tenant)
 }
@@ -215,10 +222,10 @@ function makeFolder(db: Db, tenant: string, parentId: string, displayName: strin
   return row
 }
 
+// A folder with no child folders, and its messages: one with children is
+// refused before this (`deleteRefusal`), as a Graph folder takes its
+// subfolders with it and IMAP's DELETE must keep them.
 function dropFolder(db: Db, tenant: string, row: FolderRow): void {
-  for (const child of folders(db, tenant).filter((one) => one.parentId === row.id)) {
-    dropFolder(db, tenant, child)
-  }
   for (const message of all<MessageRow>(
     db,
     `${MESSAGE} WHERE tenant = ? AND folderId = ?`,
@@ -251,6 +258,11 @@ export const OUTLOOK_STORE: MailStore = {
     }
     if (made === null) throw new Error('outlook fake: a mailbox needs a name')
     return mailbox(db, tenant, made, canonical(name))
+  },
+  deleteRefusal: async (db, tenant, name) => {
+    const row = folderOf(db, tenant, name)
+    const parent = row !== null && folders(db, tenant).some((one) => one.parentId === row.id)
+    return parent ? 'DELETE failed.' : null
   },
   deleteMailbox: async (db, tenant, name) => {
     const row = folderOf(db, tenant, name)

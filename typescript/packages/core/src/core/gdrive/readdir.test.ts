@@ -22,7 +22,6 @@ import { GoogleApiError } from '../google/client.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import {
   DRIVES,
-  FILE,
   FILES,
   GoogleAccount,
   UNTIL_CLEARED,
@@ -334,9 +333,9 @@ describe('readdir rows', () => {
 // Mirrors python's test_a_listed_file_deleted_since_is_looked_up_again.
 describe('a listed file deleted since', () => {
   it.each([true, false])('is looked up again (replaced: %s)', async (replaced) => {
-    // Drive answers 404 for the id a listing named once another client
-    // deletes the file; the folder is listed again, and what it names at the
-    // path now answers, null for nothing.
+    // Once another client deletes the file a listing named, the folder's
+    // items of its name no longer give the path to it; the folder is listed
+    // again, and what it names at the path now answers, null for nothing.
     const folder = await account.folder('docs')
     const listedId = await account.upload('a.txt', 'old', folder)
     const accessor = account.driveAccessor()
@@ -350,14 +349,14 @@ describe('a listed file deleted since', () => {
   })
 
   it('raises a refused lookup of a listed file', async () => {
-    // Only Drive's 404 sends the folder to be listed again; a refusal
-    // reaches the caller as it is.
+    // A refusal of the query that confirms a listed row reaches the caller
+    // as it is.
     const folder = await account.folder('docs')
     await account.upload('a.txt', 'a', folder)
     const accessor = account.driveAccessor()
     const path = PathSpec.fromStrPath('/docs/a.txt')
     const listed = await entryAt(readdir, accessor, path)
-    await account.refuse('GET', FILE, 403, 'Forbidden')
+    await account.refuse('GET', FILES, 403, 'Forbidden')
     const raised = liveRow(accessor, path, listed)
     await expect(raised).rejects.toBeInstanceOf(GoogleApiError)
     await expect(raised).rejects.toMatchObject({ status: 403, message: 'Forbidden' })
@@ -419,7 +418,8 @@ describe('a name two items of a folder share', () => {
 
   it('confirms a listed older file under the name with its id', async () => {
     // The id a row names is confirmed under the name the listing gave it, the
-    // id included, so a write to it goes to that file.
+    // id included, by one query for the items of the name it shares, so a
+    // write to it goes to that file.
     const folder = await account.folder('docs')
     const old = await account.upload('a.txt', 'old', folder)
     const made = await account.upload('a.txt', 'new', folder)
@@ -432,6 +432,48 @@ describe('a name two items of a folder share', () => {
     const row = await liveRow(accessor, path, listed)
     expect(row?.name).toBe(`a__${old}.txt`)
     expect(row?.extra.file_id).toBe(old)
-    expect(await account.log()).toEqual([['get', old]])
+    expect(row?.extra.shared_name).toBe('a.txt')
+    expect(await account.log()).toEqual([['list', folder]])
+  })
+
+  it('gives the path to a newer file of the name filed since', async () => {
+    // Another client filing a newer file of a listed name takes the name: the
+    // path names the newer file now, and a change to the path lands on it.
+    const folder = await account.folder('docs')
+    const listedId = await account.upload('a.txt', 'old', folder)
+    await account.patch(listedId, { modifiedTime: EARLY })
+    const accessor = account.driveAccessor()
+    const path = PathSpec.fromStrPath('/docs/a.txt')
+    const listed = await entryAt(readdir, accessor, path)
+    const newer = await account.upload('a.txt', 'new', folder)
+    await account.patch(newer, { modifiedTime: LATE })
+    const row = await liveRow(accessor, path, listed)
+    expect(row?.extra.file_id).toBe(newer)
+  })
+
+  it("drops an older file's path once the newer one is gone", async () => {
+    // An older file's path carries its id only while a newer file holds the
+    // name: once the newer one is gone the path with its id names nothing.
+    const folder = await account.folder('docs')
+    const old = await account.upload('a.txt', 'old', folder)
+    const made = await account.upload('a.txt', 'new', folder)
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    const accessor = account.driveAccessor()
+    const path = PathSpec.fromStrPath(`/docs/a__${old}.txt`)
+    const listed = await entryAt(readdir, accessor, path)
+    await account.delete(made)
+    expect(await liveRow(accessor, path, listed)).toBeNull()
+  })
+
+  it('never gives a name held outright as an alias', () => {
+    // A file literally named like another's alias keeps its name; the alias
+    // takes the id once more.
+    const listed = listedNames([
+      { id: 'X', name: 'a.txt', modifiedTime: EARLY },
+      { id: 'Y', name: 'a.txt', modifiedTime: LATE },
+      { id: 'Z', name: 'a__X.txt', modifiedTime: EARLY },
+    ])
+    expect(listed).toEqual(['a__X__X.txt', 'a.txt', 'a__X.txt'])
   })
 })

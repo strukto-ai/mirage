@@ -38,12 +38,35 @@ function word(text: string): string {
   return isAscii(text) ? text : `=?utf-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`
 }
 
+// A display name as RFC 5322's phrase: an encoded word when not ASCII, a
+// quoted string when it holds a character a bare phrase may not, a comma
+// above all, which would split the address list.
+function phrase(name: string): string {
+  if (!isAscii(name)) return word(name)
+  return /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~ -]*$/.test(name)
+    ? name
+    : `"${name.replace(/(["\\])/g, '\\$1')}"`
+}
+
 function address(value: Json | undefined): string | null {
   const email = (value?.emailAddress ?? null) as Json | null
   const at = typeof email?.address === 'string' ? email.address : ''
   if (at === '') return null
   const name = typeof email?.name === 'string' ? email.name : ''
-  return name === '' ? `<${at}>` : `${word(name)} <${at}>`
+  return name === '' ? `<${at}>` : `${phrase(name)} <${at}>`
+}
+
+// The threading headers a received message carried, which Graph keeps among
+// its internetMessageHeaders.
+const THREADING = ['In-Reply-To', 'References'] as const
+
+function headerOf(payload: Json, name: string): string | null {
+  const headers = payload.internetMessageHeaders
+  if (!Array.isArray(headers)) return null
+  const found = headers.find(
+    (one) => typeof one === 'object' && one !== null && (one as Json).name === name,
+  ) as Json | undefined
+  return typeof found?.value === 'string' ? found.value : null
 }
 
 function addresses(value: Json | undefined): string[] {
@@ -84,6 +107,7 @@ export function renderRfc822(row: MessageRow, attachments: AttachmentRow[]): Buf
   for (const [name, key] of [
     ['To', 'toRecipients'],
     ['Cc', 'ccRecipients'],
+    ['Bcc', 'bccRecipients'],
     ['Reply-To', 'replyTo'],
   ] as const) {
     const listed = addresses(seeded[key] as Json | undefined)
@@ -96,7 +120,12 @@ export function renderRfc822(row: MessageRow, attachments: AttachmentRow[]): Buf
     typeof seeded.internetMessageId === 'string'
       ? seeded.internetMessageId
       : `<${row.id}@outlook.fake>`
-  head.push(`Message-ID: ${messageId}`, 'MIME-Version: 1.0')
+  head.push(`Message-ID: ${messageId}`)
+  for (const name of THREADING) {
+    const value = headerOf(seeded, name)
+    if (value !== null) head.push(`${name}: ${value}`)
+  }
+  head.push('MIME-Version: 1.0')
   const textPart = [
     'Content-Type: text/plain; charset="utf-8"',
     'Content-Transfer-Encoding: base64',
@@ -156,6 +185,16 @@ export async function receive(raw: Buffer): Promise<Received> {
     payload.sentDateTime = parsed.date.toISOString().replace(/\.\d{3}Z$/, 'Z')
   }
   if (parsed.messageId !== undefined) payload.internetMessageId = parsed.messageId
+  const references = Array.isArray(parsed.references)
+    ? parsed.references.join(' ')
+    : parsed.references
+  const threading = [
+    ['In-Reply-To', parsed.inReplyTo],
+    ['References', references],
+  ].filter((one): one is [string, string] => typeof one[1] === 'string' && one[1] !== '')
+  if (threading.length > 0) {
+    payload.internetMessageHeaders = threading.map(([name, value]) => ({ name, value }))
+  }
   return {
     payload,
     attachments: parsed.attachments.map((one, at) => ({

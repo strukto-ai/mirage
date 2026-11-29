@@ -16,11 +16,16 @@ import logging
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from http import HTTPStatus
-from typing import Any
+from typing import Any, cast
 
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
-from mirage.core.gdrive.readdir import unique_shared_drive_name
+from mirage.core.gdrive.readdir import (
+    listed_names,
+    named_siblings,
+    unique_shared_drive_name,
+    vfs_name,
+)
 from mirage.core.gdrive.resolve import root_context
 from mirage.core.google.client import GoogleApiError
 from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
@@ -61,12 +66,25 @@ def _filename_of(item: Mapping[str, Any]) -> str:
     return str(item["name"]) + MIME_TO_EXT.get(item.get("mimeType", ""), "")
 
 
+def _relative(root: PathSpec, virtual: str) -> str:
+    """A virtual path on the mount as a path below its root, "" for the
+    root itself.
+
+    Args:
+        root (PathSpec): Event root.
+        virtual (str): A virtual path on the root's mount.
+    """
+    top = virtual_of(root, "")
+    return virtual.strip("/") if top == "/" else virtual[len(top) :].strip("/")
+
+
 class _Places:
     """Where items sit on a Drive mount, found by their parents up to the
     mount root, for one read.
 
-    Each folder looked up is kept (name and parent, by id) in
-    ``folders``, which the checkpoint carries to the next read.
+    Each folder looked up is kept (the name its folder's listing gives
+    it, and its parent, by id) in ``folders``, which the checkpoint
+    carries to the next read.
     """
 
     def __init__(
@@ -121,6 +139,38 @@ class _Places:
             folder_id, self._top, self.folders, self._look_up
         )
 
+    async def folder_at(self, path: str) -> str | None:
+        """The id of the folder at a mount path, among those looked up,
+        None when none is.
+
+        Args:
+            path (str): The folder's path below the mount root.
+        """
+        if not path:
+            return self._top
+        for folder_id in list(self.folders):
+            if await self.folder(folder_id) == path:
+                return folder_id
+        return None
+
+    async def listed(self, item: DriveFile, parent: str) -> str:
+        """The name its folder's listing gives ``item``: its own, or with
+        its id when a newer item beside it shares it.
+
+        Args:
+            item (DriveFile): A Drive folder.
+            parent (str): The folder it sits in.
+        """
+        siblings = await named_siblings(
+            self._drive, parent, item.get("driveId"), {vfs_name(item)}
+        )
+        for sibling, name in zip(
+            siblings, listed_names(siblings), strict=True
+        ):
+            if sibling.get("id") == item.get("id"):
+                return name
+        return vfs_name(item)
+
     async def _look_up(self, folder_id: str) -> list[str] | None:
         """A folder's name and parent, None when it is gone; a shared drive's
         root sits under an unscoped mount's root by the name its listing
@@ -141,7 +191,12 @@ class _Places:
             self._drive_roots.add(folder_id)
             name = "" if self._scoped else await self._drive_name(folder_id)
             return [name, self._top if name else ""]
-        return [item["name"], parents[0] if parents else ""]
+        if not parents:
+            return [item["name"], ""]
+        return [
+            await self.listed(cast(DriveFile, item), parents[0]),
+            parents[0],
+        ]
 
     async def _drive_name(self, drive_id: str) -> str:
         """The name the root listing gives a shared drive, "" when the
@@ -258,12 +313,18 @@ class GDriveDeltaHook:
             elif gone:
                 places.folders.pop(item_id, None)
         moves: dict[str, str | None] = {}
+        shares = await _Shares.read(drive, places, root, entries, seen)
+        for item_id, item, _ in entries:
+            if item_id in places.folders and item_id in shares.listed:
+                places.folders[item_id][0] = shares.listed[item_id]
+        shares.follow(places, root, seen, moves)
         for item_id, item, gone in entries:
             where = None
             if item is not None:
                 base = await places.under(item.get("parents") or [])
                 if base is not None:
-                    where = virtual_of(root, f"{base}/{_filename_of(item)}")
+                    name = shares.listed.get(item_id, _filename_of(item))
+                    where = virtual_of(root, f"{base}/{name}")
             if gone and where is not None:
                 seen.setdefault(item_id, where)
             now = None if gone else where
@@ -274,6 +335,10 @@ class GDriveDeltaHook:
             if was is not None and was != now:
                 moves[was] = now
         moved_below(seen, moves, {item_id for item_id, _, _ in entries})
+        changes.extend(
+            (FileChangeKind.UNKNOWN, virtual_of(root, folder))
+            for folder in sorted(shares.crowded)
+        )
         events = changes_under(root, changes, observed)
         if unknown:
             events.append(lost_at(root, observed))
@@ -281,6 +346,152 @@ class GDriveDeltaHook:
             tuple(events),
             _encode(token, top, places.kept(), seen),
         )
+
+
+async def _folder_was(
+    places: _Places, root: PathSpec, seen: dict[str, str], path: str
+) -> str | None:
+    """The id of the folder that was at a mount path when the last read
+    ended: one placed there then, else one there now, None for none.
+
+    Args:
+        places (_Places): Where folders sit.
+        root (PathSpec): Event root.
+        seen (dict[str, str]): Each placed item's path, by id, as the
+            last read left them.
+        path (str): The folder's path below the mount root.
+    """
+    if path:
+        for folder_id in places.folders:
+            was = seen.get(folder_id)
+            if was is not None and _relative(root, was) == path:
+                return folder_id
+    return await places.folder_at(path)
+
+
+class _Shares:
+    """How the names items share fall in the folders one read touches.
+
+    Drive lets items of a folder share a name, and a listing names the
+    newest by it and each older one by its id (``listed_names``), so a
+    change to one of them moves the others' paths: a newer one filed
+    takes the name, the newest leaving gives it back. Each folder an item
+    of the read is in, or left, is asked once for the items of those
+    names (``named_siblings``). A folder where an item the feed did not
+    name holds a name beside another, or one the read's newest left, is
+    crowded: names moved there past what the feed says, so it is
+    reported UNKNOWN for a fresh inventory.
+    """
+
+    def __init__(self) -> None:
+        self.listed: dict[str, str] = {}
+        self.crowded: set[str] = set()
+        self._siblings: list[tuple[str, str, DriveFile]] = []
+
+    @classmethod
+    async def read(
+        cls,
+        drive: DriveApi,
+        places: _Places,
+        root: PathSpec,
+        entries: list[tuple[str, DriveFile | None, bool]],
+        seen: dict[str, str],
+    ) -> "_Shares":
+        """Ask each touched folder for the items of the touched names.
+
+        Args:
+            drive (DriveApi): The account's Drive client.
+            places (_Places): Where folders sit.
+            root (PathSpec): Event root.
+            entries (list): Each changed item, by id, with its gone flag.
+            seen (dict[str, str]): Each placed item's path, by id.
+        """
+        shares = cls()
+        changed = {item_id for item_id, _, _ in entries}
+        wanted: dict[str, set[str]] = {}
+        left: dict[str, set[str]] = {}
+        paths: dict[str, str] = {}
+        corpus: dict[str, str | None] = {}
+        for item_id, item, gone in entries:
+            slot = None
+            if item is not None and item.get("parents"):
+                parent = item["parents"][0]
+                base = await places.under(item["parents"])
+                if base is not None:
+                    slot = (parent, _filename_of(item))
+                    wanted.setdefault(parent, set()).add(slot[1])
+                    paths[parent] = base
+                    corpus[parent] = item.get("driveId")
+            was = seen.get(item_id)
+            if was is None:
+                continue
+            old_dir, _, old_name = _relative(root, was).rpartition("/")
+            if f"__{item_id}" in old_name:
+                continue
+            folder = await _folder_was(places, root, seen, old_dir)
+            base = None if folder is None else await places.folder(folder)
+            if folder is None or base is None:
+                shares.crowded.add(old_dir)
+                continue
+            if gone or slot != (folder, old_name):
+                wanted.setdefault(folder, set()).add(old_name)
+                left.setdefault(folder, set()).add(old_name)
+                paths[folder] = base
+                corpus.setdefault(
+                    folder, item.get("driveId") if item is not None else None
+                )
+        for folder, names in wanted.items():
+            siblings = await named_siblings(
+                drive, folder, corpus.get(folder), names
+            )
+            held: dict[str, int] = {}
+            kept: set[str] = set()
+            for sibling in siblings:
+                name = vfs_name(sibling)
+                held[name] = held.get(name, 0) + 1
+                if sibling["id"] not in changed:
+                    kept.add(name)
+            for name in names & kept:
+                if held[name] > 1 or name in left.get(folder, set()):
+                    shares.crowded.add(paths[folder])
+            for sibling, name in zip(
+                siblings, listed_names(siblings), strict=True
+            ):
+                shares.listed[sibling["id"]] = name
+                if sibling["id"] not in changed:
+                    shares._siblings.append((folder, paths[folder], sibling))
+        return shares
+
+    def follow(
+        self,
+        places: _Places,
+        root: PathSpec,
+        seen: dict[str, str],
+        moves: dict[str, str | None],
+    ) -> None:
+        """Carry what the read did not name to the names it lists under
+        now: a kept folder's name, and a placed item's path, a folder's
+        new path among ``moves`` so what it holds follows.
+
+        Args:
+            places (_Places): Where folders sit.
+            root (PathSpec): Event root.
+            seen (dict[str, str]): Each placed item's path, by id.
+            moves (dict[str, str | None]): Each moved folder's old path
+                and its new one.
+        """
+        for folder, base, sibling in self._siblings:
+            sibling_id = sibling["id"]
+            name = self.listed[sibling_id]
+            if sibling_id in places.folders:
+                places.folders[sibling_id] = [name, folder]
+            was = seen.get(sibling_id)
+            now = virtual_of(root, f"{base}/{name}")
+            if was is None or was == now:
+                continue
+            seen[sibling_id] = now
+            if sibling.get("mimeType") == FOLDER_MIME:
+                moves[was] = now
 
 
 def _encode(

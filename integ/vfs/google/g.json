@@ -531,6 +531,20 @@
         "stdout": "HELLO",
         "stderr": ""
       }
+    },
+    {
+      "id": "g_shared_name_lists_older_by_id",
+      "seq": 501006,
+      "targets": [
+        "gdrive"
+      ],
+      "clear_cache": true,
+      "command": "printf old > /data/samename.txt && O=$(gws drive files list --params \"{\\\"q\\\": \\\"name = 'samename.txt'\\\"}\" | jq -r '.files[0].id') && gws drive files create --json '{\"name\": \"samename.txt\", \"parents\": [\"f0001\"]}' > /dev/null && ls /data | grep '^samename' | sed \"s/$O/ID/\" && cat /data/samename__$O.txt && echo && printf new > /data/samename_src.txt && mv /data/samename_src.txt /data/samename__$O.txt && ls /data | grep '^samename' | sed \"s/$O/ID/\" && cat /data/samename__$O.txt && echo && gws drive files list --params \"{\\\"q\\\": \\\"name contains 'samename'\\\"}\" | jq '.files | length' && rm /data/samename.txt /data/samename__$O.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "samename.txt\nsamename__ID.txt\nold\nsamename.txt\nsamename__ID.txt\nnew\n2\n",
+        "stderr": ""
+      }
     }
   ]
 }

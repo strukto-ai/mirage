@@ -19,7 +19,7 @@ import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
 import { DOC_MIME, FOLDER_MIME, SHEET_MIME } from '../wire/mime.ts'
 import { driveError, googleError } from '../wire/reply.ts'
-import { DEFAULTS, driveReply, listedFile } from './resource.ts'
+import { DEFAULTS, driveReply, listedFile, quotaBytes } from './resource.ts'
 import { FILE_LIST } from './schema.ts'
 import { matchQuery, parseDriveQuery } from './query.ts'
 import { tabToCsv } from '../sheets/grid.ts'
@@ -29,8 +29,16 @@ export const MAX_PAGE_SIZE = 1000
 
 type Compare = (a: DriveItem, b: DriveItem) => number
 
+// Code-point order, which UTF-16's `<` breaks past U+FFFF: an emoji's
+// surrogates sort before U+E000 there, after it here.
 function codePoints(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0
+  const x = Array.from(a, (c) => c.codePointAt(0) ?? 0)
+  const y = Array.from(b, (c) => c.codePointAt(0) ?? 0)
+  for (let i = 0; i < Math.min(x.length, y.length); i += 1) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0)
+    if (d !== 0) return d
+  }
+  return x.length - y.length
 }
 
 const NATURAL = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -48,7 +56,7 @@ const KEYS: Readonly<Record<string, Compare>> = {
   viewedByMeTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
   recency: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
   sharedWithMeTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
-  quotaBytesUsed: (a, b) => a.content.length - b.content.length,
+  quotaBytesUsed: (a, b) => quotaBytes(a) - quotaBytes(b),
   starred: (a, b) => Number(b.starred) - Number(a.starred),
 }
 

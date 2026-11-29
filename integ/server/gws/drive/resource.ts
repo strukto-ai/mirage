@@ -497,6 +497,14 @@ function fullExtension(name: string): string {
   return parts.length > 2 && before === 'tar' ? `tar.${last}` : last
 }
 
+/** The quota an item reports: its bytes, an editor file's settled size, or
+ * nothing for a folder. */
+export function quotaBytes(item: DriveItem): number {
+  if (item.mimeType === FOLDER_MIME) return 0
+  if (EDITORS[item.mimeType] === undefined) return item.content.length
+  return item.mimeType === SLIDE_MIME ? 3664 : 1024
+}
+
 /** Every field of an item `fields=*` returns, in single-resource order. */
 export function fileResource(item: DriveItem): JsonObj {
   const folder = item.mimeType === FOLDER_MIME
@@ -531,7 +539,7 @@ export function fileResource(item: DriveItem): JsonObj {
   if (shared) out.driveId = item.driveId as string
   else out.owners = [user]
   out.lastModifyingUser = { ...user }
-  out.shared = false
+  out.shared = !shared && item.permissions.length > 0
   if (!shared) out.ownedByMe = true
   out.downloadRestrictions = {
     itemDownloadRestriction: { restrictedForReaders: false, restrictedForWriters: false },
@@ -559,16 +567,15 @@ export function fileResource(item: DriveItem): JsonObj {
     out.sha1Checksum = digest('sha1', item.content)
     out.sha256Checksum = digest('sha256', item.content)
     out.size = String(item.content.length)
-    out.quotaBytesUsed = String(item.content.length)
+    out.quotaBytesUsed = String(quotaBytes(item))
     const head = item.revisions[item.revisions.length - 1]
     if (head !== undefined) out.headRevisionId = head.id
   } else if (editor) {
     // What reads see once Drive has settled, a moment after the create.
-    const size = item.mimeType === SLIDE_MIME ? '3664' : '1024'
-    out.size = size
-    out.quotaBytesUsed = size
+    out.size = String(quotaBytes(item))
+    out.quotaBytesUsed = String(quotaBytes(item))
   } else {
-    out.quotaBytesUsed = '0'
+    out.quotaBytesUsed = String(quotaBytes(item))
   }
   out.isAppAuthorized = true
   const exports = EXPORTS[item.mimeType]
@@ -627,25 +634,26 @@ export function listedPermission(p: JsonObj): JsonObj {
   return ordered(p, LIST_PERMISSION_ORDER)
 }
 
-/** A revision, single-resource order. */
-export function revisionResource(item: DriveItem, r: Revision): JsonObj {
+/** A revision, single-resource order, with the type and filename its
+ * content arrived under. */
+export function revisionResource(r: Revision): JsonObj {
   return {
     kind: 'drive#revision',
     id: r.id,
-    mimeType: item.mimeType,
+    mimeType: r.mimeType,
     modifiedTime: r.modifiedTime,
     keepForever: false,
     published: false,
     lastModifyingUser: driveUser(),
-    originalFilename: item.originalFilename === '' ? item.name : item.originalFilename,
+    originalFilename: r.originalFilename,
     md5Checksum: r.md5Checksum,
     size: String(r.content.length),
   }
 }
 
 /** A revision as revisions.list renders its members. */
-export function listedRevision(item: DriveItem, r: Revision): JsonObj {
-  const full = revisionResource(item, r)
+export function listedRevision(r: Revision): JsonObj {
+  const full = revisionResource(r)
   full.lastModifyingUser = listUser(full.lastModifyingUser)
   return ordered(full, LIST_REVISION_ORDER)
 }
@@ -674,32 +682,39 @@ export const DEFAULTS = {
  * what `defaults` names when it gives none. With `defaults` null the method
  * requires `fields`, as about.get does.
  */
+/** The selection a request's `fields` makes, or the 400 Drive answers it
+ * with: a field the resource lacks, or none for a method that needs one. */
+export function selectionOf(
+  query: URLSearchParams,
+  schema: Schema,
+  defaults: string | null,
+): Selection | Reply {
+  const raw = query.get('fields')
+  if (raw === null) {
+    if (defaults !== null) return parseFields(defaults)
+    return driveError(
+      400,
+      "The 'fields' parameter is required for this method.",
+      'required',
+      'fields',
+    )
+  }
+  try {
+    const sel = parseFields(raw)
+    checkFields(sel, schema)
+    return sel
+  } catch (err: unknown) {
+    if (!(err instanceof FieldsError)) throw err
+    return driveError(400, err.message, 'invalidParameter', 'fields')
+  }
+}
+
 export function driveReply(
   query: URLSearchParams,
   body: JsonObj,
   schema: Schema,
   defaults: string | null,
 ): Reply {
-  const raw = query.get('fields')
-  let sel: Selection
-  if (raw === null) {
-    if (defaults === null) {
-      return driveError(
-        400,
-        "The 'fields' parameter is required for this method.",
-        'required',
-        'fields',
-      )
-    }
-    sel = parseFields(defaults)
-  } else {
-    try {
-      sel = parseFields(raw)
-      checkFields(sel, schema)
-    } catch (err: unknown) {
-      if (!(err instanceof FieldsError)) throw err
-      return driveError(400, err.message, 'invalidParameter', 'fields')
-    }
-  }
-  return ok(selectFields(body, sel))
+  const sel = selectionOf(query, schema, defaults)
+  return sel instanceof Map ? ok(selectFields(body, sel)) : sel
 }

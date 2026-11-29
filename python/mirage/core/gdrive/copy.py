@@ -58,8 +58,9 @@ async def delete_replaced(drive: DriveApi, row: FileStat) -> None:
     Drive deletes by id wherever the item went, so it is read again
     first: one another writer trashed, renamed or moved while the
     replacement landed no longer holds the destination and is left as it
-    is. Drive has no conditional delete; reading it just before leaves
-    one request for another writer's move to land in.
+    is. An item listed under its id is held by the name it shares. Drive
+    has no conditional delete; reading it just before leaves one request
+    for another writer's move to land in.
 
     Args:
         drive (DriveApi): the Drive client.
@@ -71,7 +72,7 @@ async def delete_replaced(drive: DriveApi, row: FileStat) -> None:
         return
     there = stat_from_item(live)
     parents = row.extra.get("parents")
-    if there.name != row.name or (
+    if there.name != row.extra.get("shared_name", row.name) or (
         parents is not None
         and set(there.extra.get("parents", [])) != set(parents)
     ):

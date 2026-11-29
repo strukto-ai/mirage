@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import hashlib
 from collections import Counter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
 from mirage.core.google.drive import ITEM_FIELDS
@@ -331,10 +331,15 @@ class FakeDriveApi:
         folder_id: str,
         drive_id: str | None = None,
         limit: int | None = None,
+        names: Sequence[str] = (),
     ) -> list[dict]:
         del drive_id
         self._fake.calls["list_files"] += 1
-        children = self._fake.list_children(folder_id)
+        children = [
+            child
+            for child in self._fake.list_children(folder_id)
+            if not names or child.get("name") in names
+        ]
         return children if limit is None else children[:limit]
 
     async def list_children(

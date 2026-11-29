@@ -39,6 +39,10 @@ export interface MailStore {
   mailboxesOf(db: Db, tenant: string): Promise<MailboxRow[]>
   createMailbox(db: Db, tenant: string, name: string): Promise<MailboxRow>
   deleteMailbox(db: Db, tenant: string, name: string): Promise<number>
+  // Why a DELETE is refused before it changes anything, for a store that
+  // cannot keep a mailbox's inferior names once it is gone (RFC 3501 6.3.4);
+  // null to delete it.
+  deleteRefusal?(db: Db, tenant: string, name: string): Promise<string | null>
   messagesOf(db: Db, tenant: string, mailbox: string): Promise<MessageRow[]>
   appendMessage(
     db: Db,

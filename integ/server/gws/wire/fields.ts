@@ -19,11 +19,12 @@ import type { JsonObj } from './json.ts'
 // selection inside it, or null for the whole value. `*` keeps every field.
 export type Selection = Map<string, Selection | null>
 
-// What a field may hold, for checking a selection: a nested schema, or null
-// for a value with nothing selectable inside (a scalar, or an object the
-// selection may not reach into).
+// What a field may hold, for checking a selection: a nested schema, null for
+// a value with nothing selectable inside (a scalar, or a map Google keeps
+// closed), or `keys` for a map whose keys the caller names, any of which a
+// selection may reach.
 export interface Schema {
-  readonly [field: string]: Schema | null
+  readonly [field: string]: Schema | null | 'keys'
 }
 
 // A field the resource does not have, which Google refuses by name.
@@ -95,13 +96,18 @@ export function parseFields(raw: string): Selection {
   return sel
 }
 
-/** Refuses the first field of `sel` that `schema` does not have. */
+/**
+ * Refuses the first field of `sel` that `schema` does not have, a field
+ * selected inside a scalar included, as Google names it.
+ */
 export function checkFields(sel: Selection, schema: Schema): void {
   for (const [key, sub] of sel) {
     if (key === '*') continue
     if (!(key in schema)) throw new FieldsError(key)
     const inner = schema[key]
-    if (sub !== null && inner !== null && inner !== undefined) checkFields(sub, inner)
+    if (sub === null || inner === 'keys') continue
+    if (inner === null || inner === undefined) throw new FieldsError(sub.keys().next().value ?? key)
+    checkFields(sub, inner)
   }
 }
 

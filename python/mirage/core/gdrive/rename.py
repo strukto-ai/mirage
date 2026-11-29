@@ -152,10 +152,10 @@ async def rename(
     body = {"name": name}
     if entry.modified:
         body["modifiedTime"] = entry.modified
-    back = {
-        **body,
-        "name": drive_target_name(posixpath.basename(src.vfs_path), mime),
-    }
+    # A move undone gives the item back the name Drive held, the one it
+    # shares when its path carried its id.
+    held = entry.extra.get("shared_name") or posixpath.basename(src.vfs_path)
+    back = {**body, "name": drive_target_name(held, mime)}
     if dst_entry is None:
         item = await _move(drive, file_id, body, dst_parent_id, src_parent_id)
         return stat_from_item(item) if isinstance(item, dict) else None

@@ -177,6 +177,7 @@ async function main(): Promise<void> {
 
     const client = imap(fake, { user: USER, accessToken: TOKEN })
     await client.connect()
+    const seededUidNext = (await client.status('Archive', { uidNext: true })).uidNext
     try {
       check(
         "the capability line is Exchange Online's",
@@ -303,6 +304,18 @@ async function main(): Promise<void> {
         after.parentFolderId === 'AAMkFolder-Projects==' && after.subject === 'Filed by IMAP',
         JSON.stringify([after.parentFolderId, after.subject]),
       )
+
+      // ---- DELETE keeps a folder's subfolders, so it refuses a parent
+      const dropped = await client.mailboxDelete('INBOX/Projects').then(
+        () => true,
+        () => false,
+      )
+      const kept = (await client.list()).map((box) => box.path)
+      check(
+        'DELETE of a folder with subfolders is refused, both kept',
+        !dropped && kept.includes('INBOX/Projects') && kept.includes('INBOX/Projects/Q3 Close'),
+        kept.join(','),
+      )
     } finally {
       await client.logout()
     }
@@ -336,8 +349,10 @@ async function main(): Promise<void> {
     })
     await transport.sendMail({
       from: USER,
-      to: 'lila@contoso.com',
+      to: { name: 'Chen, Lila', address: 'lila@contoso.com' },
       bcc: 'audit@contoso.com',
+      inReplyTo: '<parent@contoso.com>',
+      references: ['<root@contoso.com>', '<parent@contoso.com>'],
       subject: 'Q2 model',
       text: 'the model is attached',
       attachments: [{ filename: 'model.xlsx', content: SHEET, contentType: XLSX }],
@@ -365,6 +380,32 @@ async function main(): Promise<void> {
       'with its attachment',
       sentAttachments.some((one) => one.name === 'model.xlsx'),
     )
+    const reader = imap(fake, { user: USER, accessToken: TOKEN })
+    await reader.connect()
+    let source = ''
+    try {
+      const lock = await reader.getMailboxLock('Sent Items')
+      try {
+        const uids = (await reader.search({ subject: 'Q2 model' }, { uid: true })) || []
+        const fetched = await reader.fetchOne(String(uids[0]), { source: true }, { uid: true })
+        source = fetched === false ? '' : (fetched.source?.toString() ?? '')
+      } finally {
+        lock.release()
+      }
+    } finally {
+      await reader.logout()
+    }
+    const head = source.split('\r\n\r\n')[0] ?? ''
+    check(
+      'IMAP serves the sent copy with its quoted name, Bcc and thread',
+      [
+        'To: "Chen, Lila" <lila@contoso.com>',
+        'Bcc: <audit@contoso.com>',
+        'In-Reply-To: <parent@contoso.com>',
+        'References: <root@contoso.com> <parent@contoso.com>',
+      ].every((line) => head.split('\r\n').includes(line)),
+      head,
+    )
 
     // ---- and sends as the mailbox signed in, no one else
     const sendAs = createTransport({
@@ -385,6 +426,22 @@ async function main(): Promise<void> {
       'a From naming someone else is refused',
       denied.includes('554 5.2.252 SendAsDenied'),
       denied,
+    )
+
+    // ---- an identical reset hands out identical UIDs
+    await fetch(`${fake.http}/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenants: [TOKEN], fixture: 'v1' }),
+    })
+    const again = imap(fake, { user: USER, accessToken: TOKEN })
+    await again.connect()
+    const resetUidNext = (await again.status('Archive', { uidNext: true })).uidNext
+    await again.logout()
+    check(
+      'a reset starts UIDs where the seeded mailbox does',
+      resetUidNext === seededUidNext,
+      `${String(resetUidNext)} vs ${String(seededUidNext)}`,
     )
     process.stdout.write(`outlook selftest: ${String(checks)} checks passed\n`)
   } finally {
