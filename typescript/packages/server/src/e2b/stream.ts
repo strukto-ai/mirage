@@ -31,7 +31,9 @@ export function processResponse(
   const connection = AbortSignal.any([closed, canceled.signal])
   const deadline = new AbortController()
   let grace: ReturnType<typeof setTimeout> | undefined
+  let ending = false
   const closeStalledStream = (): void => {
+    if (ending) return
     grace ??= setTimeout(() => {
       stall()
     }, ABORT_JOIN_MS)
@@ -53,20 +55,24 @@ export function processResponse(
     const disarm = timeout === null ? undefined : atDeadline(timeout, expire)
     let process: LiveProcess | undefined
     let endCommand: EndCommand | undefined
-    let ending: Promise<HttpError | undefined> | undefined
+    let endedWith: Promise<HttpError | undefined> | undefined
     const ended = (end: CommandEnd): Promise<HttpError | undefined> => {
-      if (endCommand === undefined) return Promise.resolve(undefined)
-      ending ??= endCommand(end).then(
-        () => undefined,
-        (error: unknown) => {
-          if (error instanceof HttpError) return error
-          console.error('sandbox command end failed:', error)
-          return new HttpError('internal', 'command failed')
-        },
-      )
-      return ending
+      const run = endCommand
+      if (run === undefined) return Promise.resolve(undefined)
+      endedWith ??= Promise.resolve()
+        .then(() => run(end))
+        .then(
+          () => undefined,
+          (error: unknown) => {
+            if (error instanceof HttpError) return error
+            console.error('sandbox command end failed:', error)
+            return new HttpError('internal', 'command failed')
+          },
+        )
+      return endedWith
     }
-    let last: { end: CommandEnd; frames: Uint8Array[] } = { end: { kind: 'canceled' }, frames: [] }
+    let exitCode: number | undefined
+    let last: { end: CommandEnd; frames: Uint8Array[] } | undefined
     const stdin = command.stdin ? new BytePipe() : undefined
     try {
       try {
@@ -75,6 +81,7 @@ export function processResponse(
             throw new DOMException('command canceled', 'AbortError')
           }
           if (hooks.command !== undefined) endCommand = await hooks.command(command, signal)
+          if (signal.aborted) throw new DOMException('command canceled', 'AbortError')
           return sandbox.workspace.shell(command.line, {
             sessionId: sandbox.workspace.defaultSessionId,
             cwd: command.cwd ?? constants.HOME,
@@ -84,6 +91,12 @@ export function processResponse(
             stream: true,
           })
         })
+        void execution.wait().then(
+          (result) => {
+            exitCode = result.exitCode
+          },
+          () => undefined,
+        )
         if (sandbox.stopped.aborted) execution.cancel()
         process = { command, execution, stdin, killed: false }
         sandbox.processes.set(pid, process)
@@ -96,7 +109,7 @@ export function processResponse(
           if (signal.aborted) break
           yield encodeMessage({ data: { [event.stream]: encodeBase64(event.data) } })
         }
-        const { exitCode } = await execution.wait()
+        const result = await execution.wait()
         if (sandbox.stopped.aborted) {
           last = { end: { kind: 'canceled' }, frames: [endStream('canceled', 'command canceled')] }
         } else if (deadline.signal.aborted || remainingSeconds(deadlineAt) === 0) {
@@ -106,21 +119,21 @@ export function processResponse(
           }
         } else {
           last = {
-            end: { kind: 'exited', exitCode },
+            end: { kind: 'exited', exitCode: result.exitCode },
             frames: [
-              encodeMessage({ end: { exitCode, exited: true, status: 'exited' } }),
+              encodeMessage({ end: { exitCode: result.exitCode, exited: true, status: 'exited' } }),
               endStream(),
             ],
           }
         }
       } catch (error) {
-        if (hasAborted(connection)) {
-          last = { end: { kind: 'canceled' }, frames: [] }
-        } else if (deadline.signal.aborted) {
+        if (deadline.signal.aborted) {
           last = {
             end: { kind: 'deadline' },
             frames: [endStream('deadline_exceeded', constants.DEADLINE_MESSAGE)],
           }
+        } else if (hasAborted(connection)) {
+          last = { end: { kind: 'canceled' }, frames: [] }
         } else if (process?.killed === true) {
           last = {
             end: { kind: 'killed' },
@@ -148,12 +161,19 @@ export function processResponse(
         stdin?.closeReader()
         await execution?.close()
       }
+      ending = true
+      clearTimeout(grace)
       const refused = await ended(last.end)
       if (hasAborted(connection)) return
       if (refused === undefined) yield* last.frames
       else yield endStream(connectCode(refused.status), refused.message)
     } finally {
-      await ended(last.end)
+      await ended(
+        last?.end ??
+          (exitCode !== undefined
+            ? { kind: 'exited', exitCode }
+            : { kind: deadline.signal.aborted ? 'deadline' : 'canceled' }),
+      )
     }
   }
 

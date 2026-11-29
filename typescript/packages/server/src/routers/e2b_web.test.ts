@@ -454,10 +454,9 @@ it('ends the admission of a command the sandbox stopped before it started', asyn
     },
   }
   const command = await serve(store, startRequest(headers, 'printf hi'), stopping)
-  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-1)).toEqual({
-    flags: 2,
-    payload: { error: { code: 'canceled', message: 'command canceled' } },
-  })
+  expect(framesOf(new Uint8Array(await command.arrayBuffer()))).toEqual([
+    { flags: 2, payload: { error: { code: 'canceled', message: 'command canceled' } } },
+  ])
   expect(ends).toEqual([{ kind: 'canceled' }])
 })
 
@@ -479,15 +478,181 @@ it('reads none of an upload its file hook refuses', async () => {
   expect(request.bodyUsed).toBe(false)
 })
 
+/** The same upload as `uploadRequest`, its body sent in 16-byte chunks with no length. */
+async function streamedUpload(
+  headers: Record<string, string>,
+  path: string,
+  text: string,
+): Promise<Request> {
+  const whole = await uploadRequest(headers, path, text)
+  const bytes = new Uint8Array(await whole.arrayBuffer())
+  let at = 0
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.byteLength) {
+        controller.close()
+        return
+      }
+      controller.enqueue(bytes.slice(at, at + 16))
+      at += 16
+    },
+  })
+  return new Request(whole.url, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': whole.headers.get('content-type') ?? '' },
+    body,
+    duplex: 'half',
+  } as RequestInit)
+}
+
 it('refuses an upload past the host limit as it streams in', async () => {
   const store = new FakeBackend()
   stores.push(store)
   const headers = await hostedSandbox(store)
   const hooks: DataHooks = { maxUploadBytes: 400 }
-  const small = await serve(store, await uploadRequest(headers, 'a.txt', 'hi'), hooks)
+  const small = await serve(store, await streamedUpload(headers, 'a.txt', 'hi'), hooks)
   expect(small.status).toBe(200)
-  const large = await serve(store, await uploadRequest(headers, 'b.txt', 'x'.repeat(500)), hooks)
+  const large = await serve(store, await streamedUpload(headers, 'b.txt', 'x'.repeat(500)), hooks)
   expect(large.status).toBe(413)
+})
+
+it('keeps the server cap for an upload limit that is not a size', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  for (const maxUploadBytes of [Number.NaN, -1]) {
+    const upload = await serve(store, await uploadRequest(headers, 'a.txt', 'hi'), {
+      maxUploadBytes,
+    })
+    expect(upload.status).toBe(200)
+  }
+})
+
+/** Read the rest of a command's stream into frames, after the chunks already read. */
+async function framesFrom(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  read: Uint8Array[] = [],
+): Promise<Frame[]> {
+  const chunks = [...read]
+  for (let next = await reader.read(); !next.done; next = await reader.read()) {
+    chunks.push(next.value)
+  }
+  const body = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.byteLength, 0))
+  chunks.reduce((at, chunk) => {
+    body.set(chunk, at)
+    return at + chunk.byteLength
+  }, 0)
+  return framesOf(body)
+}
+
+function stdinCommand(headers: Record<string, string>, extra: Record<string, string> = {}) {
+  return new Request(`${ORIGIN}/process.Process/Start`, {
+    method: 'POST',
+    headers: { ...headers, ...extra, 'content-type': CONNECT_JSON },
+    body: startFrame('cat', true),
+  })
+}
+
+async function startedReader(
+  response: Response,
+): Promise<[ReadableStreamDefaultReader<Uint8Array>, Uint8Array, number]> {
+  const reader: ReadableStreamDefaultReader<Uint8Array> | undefined = response.body?.getReader()
+  if (reader === undefined) throw new Error('command answered without a stream')
+  const first = await reader.read()
+  const chunk = first.value ?? new Uint8Array()
+  const pid = framesOf(chunk).at(0)?.payload.event?.start?.pid
+  if (pid === undefined) throw new Error('command sent no start frame')
+  return [reader, chunk, pid]
+}
+
+it('ends a command once when its end throws at once', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const lost = new HttpError('unavailable', 'changes were lost')
+  let calls = 0
+  const end: EndCommand = () => {
+    calls += 1
+    throw lost
+  }
+  const command = await serve(store, startRequest(headers, 'printf hi'), {
+    command: () => Promise.resolve(end),
+  })
+  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'unavailable', message: lost.message } },
+  })
+  expect(calls).toBe(1)
+})
+
+it('sends the last frame after an end slower than the stall cutoff', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const ends: CommandEnd[] = []
+  const end: EndCommand = async (how) => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    ends.push(how)
+  }
+  const command = await serve(store, stdinCommand(headers), { command: () => Promise.resolve(end) })
+  const [reader, first] = await startedReader(command)
+  await Promise.all([...store.sandboxes.values()].map((sandbox) => sandbox.stop()))
+  expect((await framesFrom(reader, [first])).at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'canceled', message: 'command canceled' } },
+  })
+  expect(ends).toEqual([{ kind: 'canceled' }])
+})
+
+it('reports a command that exited before its client stopped reading as exited', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, ended, hooks } = endRecorder()
+  const command = await serve(store, startRequest(headers, 'printf hi'), hooks)
+  const [reader] = await startedReader(command)
+  const sandbox = [...store.sandboxes.values()][0]
+  while (sandbox !== undefined && sandbox.processes.size > 0) await tick()
+  await reader.cancel()
+  await ended
+  expect(ends).toEqual([{ kind: 'exited', exitCode: 0 }])
+})
+
+it('ends a command past its deadline as a deadline', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, hooks } = endRecorder()
+  const command = await serve(store, stdinCommand(headers, { 'connect-timeout-ms': '200' }), hooks)
+  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'deadline_exceeded', message: expect.any(String) as string } },
+  })
+  expect(ends).toEqual([{ kind: 'deadline' }])
+})
+
+it('ends a killed command as killed', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, hooks } = endRecorder()
+  const command = await serve(store, stdinCommand(headers), hooks)
+  const [reader, first, pid] = await startedReader(command)
+  const kill = await serve(
+    store,
+    new Request(`${ORIGIN}/process.Process/SendSignal`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ process: { pid }, signal: 9 }),
+    }),
+  )
+  expect(kill.status).toBe(200)
+  expect((await framesFrom(reader, [first])).at(-2)?.payload.event?.end).toEqual({
+    exitCode: 137,
+    exited: true,
+    status: 'signal: killed',
+  })
+  expect(ends).toEqual([{ kind: 'killed' }])
 })
 
 function gate(): [Promise<undefined>, () => void] {
