@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 
 import e2b
+import httpx
 import pytest
 from e2b import (
     CommandExitException,
@@ -256,6 +257,9 @@ class FakeMachine:
     create_lost = None
     # Every sandbox create made, with its metadata, as E2B lists them.
     made = []
+    # How many more times each call ("create", "kill", "pause") fails
+    # before it reaches E2B, as a refused connection does.
+    unreached = {}
 
     def __init__(self):
         self.commands = FakeCommands()
@@ -264,7 +268,15 @@ class FakeMachine:
         self.metadata = {}
 
     @classmethod
+    def _reach(cls, call):
+        left = cls.unreached.get(call, 0)
+        if left > 0:
+            cls.unreached[call] = left - 1
+            raise httpx.ConnectError("connection refused")
+
+    @classmethod
     async def create(cls, template, **opts):
+        cls._reach("create")
         cls.created.append((template, opts))
         await asyncio.sleep(0)
         if cls.create_refusal is not None:
@@ -293,6 +305,7 @@ class FakeMachine:
 
     @classmethod
     async def kill(cls, sandbox_id, **params):
+        cls._reach("kill")
         cls.killed.append((sandbox_id, params))
         await asyncio.sleep(0)
         if cls.kill_refusal is not None:
@@ -317,6 +330,7 @@ class FakeMachine:
 
     @classmethod
     async def pause(cls, sandbox_id, **params):
+        cls._reach("pause")
         cls.paused.append((sandbox_id, params))
         await asyncio.sleep(0)
         if cls.pause_refusal is not None:
@@ -339,6 +353,7 @@ def fake_sdk(monkeypatch):
     FakeMachine.create_refusal = None
     FakeMachine.create_lost = None
     FakeMachine.made = []
+    FakeMachine.unreached = {}
     monkeypatch.setattr(e2b, "AsyncSandbox", FakeMachine)
 
 
@@ -597,6 +612,58 @@ async def test_the_started_sandbox_is_paused():
     await machine.close()
     await machine.pause()
     assert FakeMachine.paused == [("sb-new-1", {"api_key": "k"})]
+
+
+@pytest.mark.asyncio
+async def test_a_start_that_never_reached_e2b_is_sent_once_more():
+    memory = MapMemory()
+    FakeMachine.unreached = {"create": 1}
+    machine = _startable(memory)
+    await machine.connect()
+    assert len(FakeMachine.created) == 1
+    assert (machine.instance, memory.kept) == ("sb-new-1", {"box": "sb-new-1"})
+
+
+@pytest.mark.asyncio
+async def test_a_kill_that_never_reached_e2b_is_sent_once_more():
+    memory = MapMemory({"box": "sb-old"})
+    FakeMachine.unreached = {"kill": 1}
+    await _startable(memory).destroy()
+    assert FakeMachine.killed == [("sb-old", {"api_key": "k"})]
+    assert memory.kept == {}
+
+
+@pytest.mark.asyncio
+async def test_a_pause_that_never_reached_e2b_is_sent_once_more():
+    machine = _startable(MapMemory())
+    await machine.connect()
+    await machine.close()
+    FakeMachine.unreached = {"pause": 1}
+    await machine.pause()
+    assert FakeMachine.paused == [("sb-new-1", {"api_key": "k"})]
+
+
+@pytest.mark.asyncio
+async def test_a_kill_that_twice_never_reached_e2b_is_not_sent_a_third_time():
+    # Sent once more, never again: the second refusal propagates and the
+    # workspace still keeps the sandbox, so a later delete finds it.
+    memory = MapMemory({"box": "sb-old"})
+    FakeMachine.unreached = {"kill": 2}
+    with pytest.raises(httpx.ConnectError):
+        await _startable(memory).destroy()
+    assert (FakeMachine.unreached, FakeMachine.killed) == ({"kill": 0}, [])
+    assert memory.kept == {"box": "sb-old"}
+
+
+@pytest.mark.asyncio
+async def test_a_kill_whose_answer_was_lost_is_not_sent_again():
+    # E2B got the kill and may have done it: sending it again could only
+    # repeat it, so the lost answer propagates as it came.
+    memory = MapMemory({"box": "sb-old"})
+    FakeMachine.kill_refusal = TimeoutException("answer lost")
+    with pytest.raises(TimeoutException):
+        await _startable(memory).destroy()
+    assert FakeMachine.killed == [("sb-old", {"api_key": "k"})]
 
 
 async def _settled():
@@ -1080,7 +1147,10 @@ async def test_a_sandbox_gone_mid_run_loses_the_connection_and_connects_again(
     result = await asyncio.wait_for(_line(runtime, "cat", b"\x01"), 5)
     assert (result.exit_code, result.stderr) == (
         129,
-        f"e2b: {said}\nmirage: e2b:box: connection lost\n".encode(),
+        (
+            f"e2b: {said}\nbash: lost the connection to e2b:box; it may "
+            "still be running there\n"
+        ).encode(),
     )
     assert len(gone.calls) == 1
     assert not any(h.killed for h in gone.handles)

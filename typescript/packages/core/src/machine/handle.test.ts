@@ -170,6 +170,17 @@ function fifoOf(lines: readonly string[]): [string, string] {
 
 // A box whose connection drops while it runs `train`, once the run has
 // written a line to each stream.
+/**
+ * Refuses every connect, as a machine whose host is down does: no run or
+ * lookup is ever sent to it.
+ */
+class UnreachableBox extends RecordingMachine {
+  override connect(): Promise<void> {
+    this.connectedCount += 1
+    return Promise.reject(new Error('connect ECONNREFUSED 127.0.0.1:1'))
+  }
+}
+
 class DroppedBox extends RecordingMachine {
   error: Error = new ConnectionLostError('closed by remote host')
 
@@ -490,7 +501,44 @@ describe('MachineHandle', () => {
     try {
       const io = await ws.shell('train')
       expect(io.exitCode).toBe(129)
-      expect(DEC.decode(io.stderr)).toBe(`warn\nmirage: ${String(box.machine)}: connection lost\n`)
+      expect(DEC.decode(io.stderr)).toBe(
+        `warn\nbash: line 1: train: lost the connection to ${String(box.machine)}; it may still be running there\n`,
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A run that never reached its machine ran nothing, which the line says in
+  // the shell's voice, ending 126 as a program the shell could not run does,
+  // where a connection lost under a sent run ends 129, outcome unknown.
+  it('says a run that never reached its machine did not run', async () => {
+    const box = new UnreachableBox({ captures: ['train'] })
+    const ran = await lineOn(box, {
+      flags: { c: 'train' },
+      stdin: null,
+      cwd: PathSpec.fromStrPath('/'),
+    })
+    expect([ran.exitCode, DEC.decode(ran.stdout), DEC.decode(ran.stderr)]).toEqual([
+      126,
+      '',
+      `bash: could not reach ${String(box.machine)}, so it did not run: ` +
+        'connect ECONNREFUSED 127.0.0.1:1\n',
+    ])
+    expect(box.execs).toEqual([])
+  })
+
+  it('says a lookup that never reached its machine did not run the program', async () => {
+    const box = new UnreachableBox({ captures: ['train'] })
+    const ws = sandboxWorkspace(box)
+    try {
+      const io = await ws.shell('train')
+      expect([io.exitCode, DEC.decode(io.stderr)]).toEqual([
+        126,
+        `bash: line 1: train: could not reach ${String(box.machine)}, so it did not run: ` +
+          'connect ECONNREFUSED 127.0.0.1:1\n',
+      ])
+      expect(box.execs).toEqual([])
     } finally {
       await ws.close()
     }
@@ -508,7 +556,7 @@ describe('MachineHandle', () => {
     expect([ran.exitCode, DEC.decode(ran.stdout), DEC.decode(ran.stderr)]).toEqual([
       129,
       'step 0\n',
-      `warn\nmirage: ${String(box.machine)}: connection lost\n`,
+      `warn\nbash: lost the connection to ${String(box.machine)}; it may still be running there\n`,
     ])
   })
 
@@ -537,7 +585,7 @@ describe('MachineHandle', () => {
     try {
       const io = await ws.shell('train')
       expect(io.exitCode).not.toBe(129)
-      expect(DEC.decode(io.stderr)).not.toContain('connection lost')
+      expect(DEC.decode(io.stderr)).not.toContain('lost the connection')
     } finally {
       await ws.close()
     }

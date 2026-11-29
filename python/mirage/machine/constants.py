@@ -492,6 +492,10 @@ HOST_STATES = {"I": "S", "U": "D"}
 # it the PID names another process, which a stop leaves alone.
 HOST_START_SLACK_SECONDS = 2.0
 
+# How a machine's shell runs a whole line a runtime hands it: the words
+# ahead of the line.
+MACHINE_LINE = ("/bin/sh", "-c")
+
 # Where Linux names the boot it is in, which a host process's pid and start
 # name it within.
 BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"

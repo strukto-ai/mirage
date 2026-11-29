@@ -272,8 +272,10 @@ async def test_process_refuses_empty_argv_and_a_stopped_container():
     with pytest.raises(ValueError, match="argv must not be empty"):
         await machine_answer(runtime, [], Context())
     assert not runtime.calls
-    with pytest.raises(RuntimeError, match="not running"):
-        await machine_answer(runtime, ["node"], Context())
+    answer = await machine_answer(runtime, ["node"], Context())
+    assert answer.exit_code == 126
+    assert b"so it did not run" in answer.stderr
+    assert b"not running" in answer.stderr
     assert len(runtime.calls) == 1
 
 

@@ -563,7 +563,9 @@ describe('ContainerMachine pipe', () => {
 })
 
 describe('ContainerMachine connection', () => {
-  const lost = `cloudflare_container: ${STOPPED}\nmirage: cloudflare_container:box: connection lost\n`
+  const lost = (program: string): string =>
+    `cloudflare_container: ${STOPPED}\nbash: ${program}: lost the connection to ` +
+    'cloudflare_container:box; it may still be running there\n'
 
   it('starts the container once, before the first line', async () => {
     const { box, start, machine } = boxed()
@@ -612,7 +614,7 @@ describe('ContainerMachine connection', () => {
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     box.refusals.push(new Error('container exited'))
     const cut = await run(machine, ['true'])
-    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost])
+    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost('true')])
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(2)
   })
@@ -628,7 +630,7 @@ describe('ContainerMachine connection', () => {
     })
     box.exit(error)
     const cut = await running
-    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost])
+    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost('sleep')])
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(2)
   })
@@ -640,7 +642,7 @@ describe('ContainerMachine connection', () => {
       },
     })
     const cut = await run(machine, ['boom'])
-    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost])
+    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost('boom')])
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(2)
   })
@@ -650,7 +652,7 @@ describe('ContainerMachine connection', () => {
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     box.exitsOnExec = true
     const cut = await run(machine, ['sleep', '60'])
-    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost])
+    expect([cut.exitCode, DEC.decode(cut.stderr)]).toEqual([129, lost('sleep')])
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(2)
   })
@@ -678,7 +680,9 @@ describe('ContainerMachine connection', () => {
   it('fails to connect without a container or a relay, saying how to reach one', async () => {
     const built = buildMachine('box', { provider: 'cloudflare_container', mountType: 'ssh' })
     expect(built).toBeInstanceOf(ContainerMachine)
-    await expect(run(built as ContainerMachine, ['true'])).rejects.toThrow(NO_CONTAINER)
+    const refused = await run(built as ContainerMachine, ['true'])
+    expect(refused.exitCode).toBe(126)
+    expect(DEC.decode(refused.stderr)).toContain(`so it did not run: ${NO_CONTAINER}`)
   })
 
   it('builds a relayed machine from config, which needs a token', () => {
@@ -704,7 +708,9 @@ describe('ContainerMachine connection', () => {
     const box = new FakeContainer()
     const quota = 'monthly container time is used up for this team; it resets on the 1st'
     const machine = new ContainerMachine('box', {}, box, () => Promise.reject(new Error(quota)))
-    await expect(run(machine, ['true'])).rejects.toThrow(quota)
+    const refused = await run(machine, ['true'])
+    expect(refused.exitCode).toBe(126)
+    expect(DEC.decode(refused.stderr)).toContain(`so it did not run: ${quota}`)
     expect(box.asked).toBe(0)
   })
 })

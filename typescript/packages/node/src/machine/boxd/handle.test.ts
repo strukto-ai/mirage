@@ -510,7 +510,7 @@ describe('BoxdMachine', () => {
     const result = await lineOn(machine, ctx)
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([
       129,
-      'boxd: connection reset\nmirage: boxd:box: connection lost\n',
+      'boxd: connection reset\nbash: lost the connection to boxd:box; it may still be running there\n',
     ])
     FakeClient.streamError = null
     const again = await lineOn(machine, ctx)
@@ -525,11 +525,13 @@ describe('BoxdMachine', () => {
     const result = await lineOn(machine, ctx)
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([
       129,
-      'boxd: machine is not running\nmirage: boxd:box: connection lost\n',
+      'boxd: machine is not running\nbash: lost the connection to boxd:box; it may still be running there\n',
     ])
     FakeClient.streamError = null
     FakeClient.status = 'stopped'
-    await expect(lineOn(machine, ctx)).rejects.toThrow('boxd machine start')
+    const stopped = await lineOn(machine, ctx)
+    expect(stopped.exitCode).toBe(126)
+    expect(DEC.decode(stopped.stderr)).toContain('so it did not run: machine m-live is not running')
     expect(FakeClient.fetched).toEqual(['m-live', 'm-live'])
   })
 

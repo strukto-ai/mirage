@@ -30,6 +30,7 @@ from mirage.machine.constants import (
     PIPE_UNSENT_BYTES,
     PROCESS,
 )
+from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.registry import build_machine
 from mirage.types import PathSpec
 from tests.fixtures.cloudflare_container import FakeContainer, FakeProcess
@@ -38,7 +39,8 @@ from tests.fixtures.machine import machine_answer
 ODD = bytes([0, 13, 10, 255, 128, 254, 0])
 LOST = (
     f"cloudflare_container: {STOPPED}\n"
-    "mirage: cloudflare_container:box: connection lost\n"
+    "bash: lost the connection to cloudflare_container:box; it may still "
+    "be running there\n"
 ).encode()
 
 
@@ -157,7 +159,9 @@ async def test_a_cancelled_line_kills_its_process():
 async def test_fails_a_line_with_the_error_start_raised():
     box = FakeContainer()
     machine = ContainerMachine("box", {}, box, over_quota)
-    with pytest.raises(RuntimeError, match="monthly container time"):
+    with pytest.raises(
+        MachineUnreachableError, match="monthly container time"
+    ):
         await machine.ensure_connected()
     assert box.procs == []
 
@@ -165,7 +169,7 @@ async def test_fails_a_line_with_the_error_start_raised():
 @pytest.mark.asyncio
 async def test_without_a_container_or_a_relay_connecting_says_how_to_reach_one():
     machine = build_machine("box", {"provider": "cloudflare_container"})
-    with pytest.raises(RuntimeError, match="set url and token"):
+    with pytest.raises(MachineUnreachableError, match="set url and token"):
         await machine.ensure_connected()
     assert NO_CONTAINER.startswith("cloudflare_container needs the container")
 

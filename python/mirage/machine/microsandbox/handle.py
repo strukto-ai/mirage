@@ -96,7 +96,7 @@ class MicrosandboxMachine(ProgramMachine):
         finally:
             self._closing = False
 
-    async def ensure_connected(self) -> None:
+    async def _ensure_connected(self) -> None:
         """Skip the connect-once latch: every exec probes the guest."""
 
     async def connect(self) -> None:

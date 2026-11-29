@@ -305,12 +305,14 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       return
     }
     try {
-      this.sandbox = await sdk.Sandbox.create(this.config.template ?? DEFAULT_TEMPLATE, {
-        ...this.apiParams(),
-        timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
-        lifecycle: { onTimeout: 'pause', autoResume: false },
-        metadata: this.metadata(start),
-      })
+      this.sandbox = await this.sent(() =>
+        sdk.Sandbox.create(this.config.template ?? DEFAULT_TEMPLATE, {
+          ...this.apiParams(),
+          timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
+          lifecycle: { onTimeout: 'pause', autoResume: false },
+          metadata: this.metadata(start),
+        }),
+      )
     } catch (error) {
       if (this.memory !== null && this.madeNothing(sdk, error)) {
         await this.memory.endStart(this.name, start.tag)
@@ -419,7 +421,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     this.sandbox = null
     if (id === null) return
     try {
-      await sdk.Sandbox.kill(id, this.apiParams())
+      await this.sent(() => sdk.Sandbox.kill(id, this.apiParams()))
     } catch (error) {
       this.unsaved = true
       logger.debug?.(
@@ -553,7 +555,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       const start = await this.memory.startOf(this.name)
       if (id === null && start !== null) id = await this.found(sdk, start.tag)
     }
-    if (id !== null) await sdk.Sandbox.kill(id, this.apiParams())
+    if (id !== null) await this.sent(() => sdk.Sandbox.kill(id, this.apiParams()))
     await this.memory?.forget(this.name)
     this.sandboxId = null
     this.startedHere = false
@@ -574,7 +576,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     if (id === null) return
     const sdk = await this.ensureSdk()
     try {
-      await sdk.Sandbox.pause(id, this.apiParams())
+      await this.sent(() => sdk.Sandbox.pause(id, this.apiParams()))
     } catch (error) {
       if (!(error instanceof sdk.SandboxNotFoundError)) throw error
       logger.debug?.(`${this.machine.toString()}: sandbox already gone, nothing to pause`)
@@ -597,6 +599,30 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       return true
     }
     if (error instanceof sdk.SandboxError && error.statusCode !== undefined) return true
+    return this.neverReached(error)
+  }
+
+  /**
+   * Ask E2B, and ask once more when the first request never reached it: a
+   * start, kill or pause never sent did nothing, so sending it again is
+   * safe. One whose answer was lost on its way may have happened, so it is
+   * not sent again; its error propagates. Mirrors Python's `_sent`.
+   */
+  private async sent<T>(ask: () => Promise<T>): Promise<T> {
+    try {
+      return await ask()
+    } catch (error) {
+      if (!this.neverReached(error)) throw error
+      logger.debug?.(`${this.machine.toString()}: E2B not reached, asking once more`)
+    }
+    return await ask()
+  }
+
+  /**
+   * Whether a request failed before it reached E2B: its connection was
+   * refused or E2B's name did not resolve. Python's `httpx.ConnectError`.
+   */
+  private neverReached(error: unknown): boolean {
     const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code
     return typeof code === 'string' && NEVER_CONNECTED.includes(code)
   }

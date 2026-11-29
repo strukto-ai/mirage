@@ -54,6 +54,7 @@ from mirage.machine.constants import (
     CHECK_WAIT_SECONDS,
     EXIT_DIGITS,
     FAKETIME_PROBE_SECONDS,
+    MACHINE_LINE,
     MACHINE_STOP_WAIT_SECONDS,
     NOT_RUNNING_STATUS,
     PIPE_SIGNAL,
@@ -75,7 +76,7 @@ from mirage.machine.constants import (
     signal_line,
     stop_line,
 )
-from mirage.machine.errors import ConnectionLostError
+from mirage.machine.errors import ConnectionLostError, MachineUnreachableError
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import MachineMounts
 from mirage.machine.resources import parse_machine_resources
@@ -297,6 +298,21 @@ def _leans_on_folder(path: str | None) -> bool:
     return path is not None and any(
         not entry.startswith("/") for entry in path.split(":")
     )
+
+
+def said_by(argv: Sequence[str]) -> str:
+    """What leads a line's report of how a run on a machine went, in the
+    shell's voice: the program's word, or the voice alone for a whole line
+    the machine's shell runs (``/bin/sh -c``), which names no one program
+    the agent typed. Mirrors TypeScript's ``saidBy``.
+
+    Args:
+        argv (Sequence[str]): the run's program and arguments.
+    """
+    lead, _, voice = missing_program(argv[0] if argv else "")
+    if tuple(argv[:2]) == MACHINE_LINE and voice:
+        return voice.rstrip()
+    return f"{lead}:"
 
 
 class MachineHandle:
@@ -578,9 +594,12 @@ class MachineHandle:
             output (OutputFn): receives stdout as it arrives.
             errors (OutputFn): receives stderr as it arrives.
         """
-        await self.ensure_connected()
-        run = argv
         lead, reason, voice = missing_program(argv[0])
+        try:
+            await self.ensure_connected()
+        except MachineUnreachableError as exc:
+            return await self.unreached(argv, exc, errors)
+        run = argv
         missing = (f"{lead}: ", reason, voice)
         if self._mounts is not None:
             refusal = await self._mounts.validate(
@@ -677,7 +696,10 @@ class MachineHandle:
                 runner.program_signaled(HANGUP_EXIT_CODE - 128)
             for line_filter in filters:
                 await line_filter.finish()
-            await errors(f"mirage: {self.machine}: connection lost\n".encode())
+            await errors(
+                f"{said_by(argv)} lost the connection to {self.machine}; it "
+                "may still be running there\n".encode()
+            )
             done = RunResult(exit_code=HANGUP_EXIT_CODE)
         finally:
             self._executing -= 1
@@ -737,6 +759,27 @@ class MachineHandle:
         execution.cancel()
         await asyncio.gather(execution, return_exceptions=True)
         return RunResult(exit_code=ended.result())
+
+    async def unreached(
+        self,
+        argv: Sequence[str],
+        exc: MachineUnreachableError,
+        errors: OutputFn,
+    ) -> RunResult:
+        """A run of ``argv`` that never reached the machine: nothing was
+        sent, so nothing ran, and the line says so in the shell's voice and
+        ends 126, as a program the shell could not run does. A connection
+        lost once the run was sent ends 129 instead, with the run's outcome
+        unknown.
+
+        Args:
+            argv (Sequence[str]): the run's program and arguments.
+            exc (MachineUnreachableError): why it never reached the machine.
+            errors (OutputFn): receives the report.
+        """
+        logger.debug("%s: not reached", self.machine, exc_info=exc)
+        await errors(f"{said_by(argv)} {exc}\n".encode())
+        return RunResult(exit_code=CANNOT_EXECUTE_STATUS)
 
     async def input_refused(self, errors: OutputFn) -> RunResult:
         """What a line that needs input answers on a machine that takes
@@ -967,8 +1010,21 @@ class MachineHandle:
 
     async def ensure_connected(self) -> None:
         """Connect once; after a disconnect, or once the provider says the
-        connection went stale (``_stale``), the next call connects
-        again."""
+        connection went stale (``_stale``), the next call connects again.
+
+        Raises:
+            MachineUnreachableError: connecting failed, so nothing was sent.
+        """
+        try:
+            await self._ensure_connected()
+        except MachineUnreachableError:
+            raise
+        except Exception as exc:
+            raise MachineUnreachableError(str(self.machine), exc) from exc
+
+    async def _ensure_connected(self) -> None:
+        """``ensure_connected``'s body, which a provider with a connection
+        of its own to keep replaces."""
         if self._stale():
             self._disconnected()
         async with self._connect_lock:

@@ -524,6 +524,53 @@ class DroppedBox(RecordingMachine):
         raise self.error
 
 
+class UnreachableBox(RecordingMachine):
+    """Refuses every connect, as a machine whose host is down does: no
+    run or lookup is ever sent to it."""
+
+    async def connect(self) -> None:
+        self.connected += 1
+        raise ConnectionRefusedError(61, "Connect call failed")
+
+
+# A run that never reached its machine ran nothing, which the line says
+# in the shell's voice, ending 126 as a program the shell could not run
+# does, where a connection lost under a sent run ends 129, outcome unknown.
+@pytest.mark.asyncio
+async def test_a_run_that_never_reached_its_machine_says_it_did_not_run():
+    box = UnreachableBox(captures=("train",))
+    ctx = Context(flags={"c": "train"}, cwd=PathSpec.from_str_path("/"))
+    ran = await _line(box, ctx)
+    assert (ran.exit_code, ran.stdout) == (126, b"")
+    assert (
+        ran.stderr
+        == (
+            f"bash: could not reach {box.machine}, so it did not run: "
+            "[Errno 61] Connect call failed\n"
+        ).encode()
+    )
+    assert box.execs == []
+
+
+@pytest.mark.asyncio
+async def test_a_lookup_that_never_reached_its_machine_says_it_did_not_run():
+    box = UnreachableBox(captures=("train",))
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC, **on(box))
+    try:
+        io = await ws.shell("train")
+        assert io.exit_code == 126
+        assert (
+            await materialize(io.stderr)
+            == (
+                f"bash: line 1: train: could not reach {box.machine}, so it did "
+                "not run: [Errno 61] Connect call failed\n"
+            ).encode()
+        )
+        assert box.execs == []
+    finally:
+        await ws.close()
+
+
 # What a run wrote before the drop reached its sinks already and stays,
 # the errors beside the message.
 @pytest.mark.asyncio
@@ -534,7 +581,10 @@ async def test_a_dropped_run_keeps_what_it_wrote_before_the_drop():
     assert (ran.exit_code, ran.stdout, ran.stderr) == (
         129,
         b"step 0\n",
-        f"warn\nmirage: {box.machine}: connection lost\n".encode(),
+        (
+            f"warn\nbash: lost the connection to {box.machine}; it may still "
+            "be running there\n"
+        ).encode(),
     )
 
 
@@ -551,7 +601,8 @@ async def test_a_transports_hint_comes_before_the_runs_message():
         b"step 0\n",
         (
             "warn\nrecbox: closed by remote host\n"
-            f"mirage: {box.machine}: connection lost\n"
+            f"bash: lost the connection to {box.machine}; it may still be "
+            "running there\n"
         ).encode(),
     )
 
@@ -563,8 +614,12 @@ async def test_a_dropped_connection_ends_the_line_as_hung_up():
     try:
         io = await ws.shell("train")
         assert io.exit_code == 129
-        assert await materialize(io.stderr) == (
-            f"warn\nmirage: {box.machine}: connection lost\n".encode()
+        assert (
+            await materialize(io.stderr)
+            == (
+                "warn\nbash: line 1: train: lost the connection to "
+                f"{box.machine}; it may still be running there\n"
+            ).encode()
         )
     finally:
         await ws.close()
@@ -580,7 +635,7 @@ async def test_another_connection_family_error_is_not_a_lost_connection():
     try:
         io = await ws.shell("train")
         assert io.exit_code != 129
-        assert b"connection lost" not in await materialize(io.stderr)
+        assert b"lost the connection" not in await materialize(io.stderr)
     finally:
         await ws.close()
 

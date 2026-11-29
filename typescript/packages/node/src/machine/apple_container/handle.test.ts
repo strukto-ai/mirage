@@ -342,11 +342,12 @@ it('refuses empty argv and a stopped container before executing', async () => {
     ),
   ).rejects.toThrow('argv must not be empty')
   expect(runtime.calls).toHaveLength(0)
-  await expect(
-    answerOf((output, errors) =>
-      machineRuntime(runtime).execute([], ['node'], ctx, { ...opts, output, errors }),
-    ),
-  ).rejects.toThrow('not running')
+  const refused = await answerOf((output, errors) =>
+    machineRuntime(runtime).execute([], ['node'], ctx, { ...opts, output, errors }),
+  )
+  expect(refused.exitCode).toBe(126)
+  expect(DEC.decode(refused.stderr)).toContain('so it did not run')
+  expect(DEC.decode(refused.stderr)).toContain('not running')
   expect(runtime.calls).toHaveLength(1)
 })
 

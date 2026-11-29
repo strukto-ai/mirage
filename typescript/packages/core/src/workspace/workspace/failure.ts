@@ -16,6 +16,8 @@ import { CommandTimeoutError } from '../../errors/types.ts'
 import { isFsError } from '../../errors/fs.ts'
 import { UsageError } from '../../commands/errors.ts'
 import { MemoryExhausted, PipeClosed } from '../../io/errors.ts'
+import { MachineUnreachableError } from '../../machine/errors.ts'
+import { missingProgram } from '../../context/session_context.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { ContentDriftError } from '../snapshot/drift.ts'
 import { encodeText } from '../../shell/bytes.ts'
@@ -23,7 +25,12 @@ import { decisionOf, renderDeny } from '../../policy/policies.ts'
 import type { Deny, Pending } from '../../policy/types.ts'
 import { ExecuteResult } from './types.ts'
 import { commandName } from './utils.ts'
-import { INTERRUPTED_STATUS, SIGPIPE_STATUS, TIMEOUT_STATUS } from '../../shell/constants.ts'
+import {
+  CANNOT_EXECUTE_STATUS,
+  INTERRUPTED_STATUS,
+  SIGPIPE_STATUS,
+  TIMEOUT_STATUS,
+} from '../../shell/constants.ts'
 
 /**
  * True for the errors that are the caller's problem, not the line's:
@@ -41,8 +48,13 @@ export function isControlFlowError(err: unknown): boolean {
  * like a failed command in bash, a diagnostic on stderr and an exit
  * code, never a throw. Callers re-raise control-flow errors (see
  * `isControlFlowError`) before reaching this.
+ *
+ * @param command the raw command line, for the diagnostic name.
  */
-export function failureResult(err: unknown): { stderr: Uint8Array; exitCode: number } {
+export function failureResult(
+  err: unknown,
+  command = '',
+): { stderr: Uint8Array; exitCode: number } {
   if (err instanceof PipeClosed) return { stderr: new Uint8Array(), exitCode: SIGPIPE_STATUS }
   if (err instanceof DOMException && err.name === 'AbortError') {
     return { stderr: encodeText(`${err.message}\n`), exitCode: INTERRUPTED_STATUS }
@@ -55,6 +67,13 @@ export function failureResult(err: unknown): { stderr: Uint8Array; exitCode: num
   }
   if (err instanceof MemoryExhausted) {
     return { stderr: encodeText(`${LINE_NAME}: ${err.message}\n`), exitCode: 1 }
+  }
+  if (err instanceof MachineUnreachableError) {
+    // Nothing was sent: the lookup ahead of the run could not reach its
+    // machine, so the program never ran, as a run that could not connect
+    // says too.
+    const [lead] = missingProgram(commandName(command) || command)
+    return { stderr: encodeText(`${lead}: ${err.message}\n`), exitCode: CANNOT_EXECUTE_STATUS }
   }
   const msg = err instanceof Error ? err.message : String(err)
   if (!isControlFlowError(err) && !isFsError(err)) {

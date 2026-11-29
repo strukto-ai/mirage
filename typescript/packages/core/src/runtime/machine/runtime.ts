@@ -16,7 +16,8 @@ import type { Context } from '../../commands/config.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import type { MachineTable } from '../../execution/machine/table.ts'
 import type { MachineName } from '../../execution/types.ts'
-import { RUN_DRAIN_SECONDS, fifoLine } from '../../machine/constants.ts'
+import { MACHINE_LINE, RUN_DRAIN_SECONDS, fifoLine } from '../../machine/constants.ts'
+import { MachineUnreachableError } from '../../machine/errors.ts'
 import type { MachineHandle } from '../../machine/handle.ts'
 import { servedPrefixes } from '../../machine/mounts.ts'
 import type { PathSpec } from '../../types.ts'
@@ -190,7 +191,7 @@ export class RemoteRuntime
   ): Promise<RunResult> {
     const line = ctx.flags.c
     return this.handle().run(
-      ['/bin/sh', '-c', typeof line === 'string' ? line : ''],
+      [...MACHINE_LINE, typeof line === 'string' ? line : ''],
       ctx,
       this.binding,
       output,
@@ -231,7 +232,12 @@ export class RemoteRuntime
       for (const [at, text] of texts.entries()) {
         if (ctx.vfs == null || !reads.has(text)) continue
         if (!handle.takesInput) return await handle.inputRefused(errors)
-        await handle.ensureConnected(ctx.signal)
+        try {
+          await handle.ensureConnected(ctx.signal)
+        } catch (error) {
+          if (!(error instanceof MachineUnreachableError)) throw error
+          return await handle.unreached(argv, error, errors)
+        }
         const made = await handle.execLine(
           fifoLine(crypto.randomUUID().replaceAll('-', ''), prefixes),
           null,

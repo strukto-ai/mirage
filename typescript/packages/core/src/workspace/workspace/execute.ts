@@ -1072,7 +1072,7 @@ async function runPreparedLine(
             // route still ends the line's entry, as Python's does.
             if (err instanceof RouteError) {
               if (recorded) {
-                const failed = failureResult(err)
+                const failed = failureResult(err, command)
                 await endRecord(
                   env,
                   new IOResult({ exitCode: failed.exitCode, stderr: failed.stderr }),
@@ -1085,7 +1085,7 @@ async function runPreparedLine(
               throw err
             }
             if (isControlFlowError(err)) throw err
-            const failed = failureResult(err)
+            const failed = failureResult(err, command)
             return await answerLine(
               env,
               command,
@@ -1458,7 +1458,7 @@ async function runOnLineRuntime(
     env.records.add(lineRecords)
     if (isLine) {
       const aborted = killed?.aborted === true
-      const failed = failureResult(aborted ? makeAbortError(killed) : error)
+      const failed = failureResult(aborted ? makeAbortError(killed) : error, command)
       if (aborted) failed.exitCode = INTERRUPTED_STATUS
       await logLine(new IOResult(failed))
     }

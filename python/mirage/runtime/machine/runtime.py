@@ -22,7 +22,12 @@ from mirage.commands.config import Context
 from mirage.context.session_context import current_caller
 from mirage.execution.machine.table import MachineTable
 from mirage.execution.types import MachineName
-from mirage.machine.constants import RUN_DRAIN_SECONDS, fifo_line
+from mirage.machine.constants import (
+    MACHINE_LINE,
+    RUN_DRAIN_SECONDS,
+    fifo_line,
+)
+from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mounts import served_prefixes
 from mirage.runtime.base import Runtime
@@ -219,7 +224,7 @@ class RemoteRuntime(
         """
         line = ctx.flags.get("c")
         return await self.handle().run(
-            ("/bin/sh", "-c", line if isinstance(line, str) else ""),
+            (*MACHINE_LINE, line if isinstance(line, str) else ""),
             ctx,
             self._binding,
             output,
@@ -273,7 +278,10 @@ class RemoteRuntime(
                     continue
                 if not handle.takes_input:
                     return await handle.input_refused(errors)
-                await handle.ensure_connected()
+                try:
+                    await handle.ensure_connected()
+                except MachineUnreachableError as exc:
+                    return await handle.unreached(argv, exc, errors)
                 made = await handle.exec_line(
                     fifo_line(uuid.uuid4().hex, prefixes), None, env, "/"
                 )
