@@ -288,6 +288,15 @@ markers = [
     "no_auth_override: skip the tests/server/conftest autouse MIRAGE_AUTH_MODE=local-with-no-token override",
 ]
 
+[tool.coverage.run]
+source = ["mirage"]
+branch = true
+
+# A TYPE_CHECKING block never runs, like a TypeScript type-only import,
+# which emits no code to count.
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:"]
+
 [tool.mypy]
 python_version = "3.12"
 # `files`, not `packages`: the two are mutually exclusive ("May only

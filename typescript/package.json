@@ -108,6 +108,7 @@
     "@struktoai/mirage-node": "workspace:*",
     "@struktoai/mirage-server": "workspace:*",
     "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "4.1.12",
     "eslint": "^9.0.0",
     "eslint-config-prettier": "^10.1.8",
     "knip": "^6.26.0",
