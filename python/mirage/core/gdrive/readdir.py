@@ -174,18 +174,14 @@ def _drive_names(rendered: str) -> list[str]:
     return names
 
 
-async def named_siblings(
+async def _named_siblings(
     drive: DriveApi,
     folder_id: str,
     drive_id: str | None,
     rendered: Collection[str],
 ) -> list[DriveFile]:
     """A folder's untrashed items that list as one of ``rendered`` or
-    share it, and those that hold an alias one of them would take: every
-    item a listing weighs to name them, so ``listed_names`` over the
-    answer names them as the whole folder's listing does. One query asks
-    for the names; when they are shared, one more asks for the aliases
-    they would take, and so on while a new alias turns up.
+    share it, from one query.
 
     Args:
         drive (DriveApi): the Drive client.
@@ -193,21 +189,38 @@ async def named_siblings(
         drive_id (str | None): its shared drive, None for My Drive.
         rendered (Collection[str]): the vfs filenames.
     """
-    wanted = set(rendered)
-    found: dict[str, DriveFile] = {}
-    asking = set(wanted)
-    while asking:
-        names = sorted({name for one in asking for name in _drive_names(one)})
-        files = await drive.list_files(
-            folder_id, drive_id=drive_id, names=names
-        )
-        for item in files:
-            if vfs_name(item) in wanted:
-                found[item["id"]] = item
-        items = list(found.values())
-        asking = set(listed_names(items)) - wanted
-        wanted |= asking
-    return list(found.values())
+    names = sorted({name for one in rendered for name in _drive_names(one)})
+    files = await drive.list_files(folder_id, drive_id=drive_id, names=names)
+    return [item for item in files if vfs_name(item) in rendered]
+
+
+async def items_naming(
+    drive: DriveApi,
+    folder_id: str,
+    drive_id: str | None,
+    rendered: Collection[str],
+) -> tuple[list[DriveFile], bool]:
+    """The items that decide what a folder's listing names ``rendered``,
+    and whether they are the whole folder.
+
+    A name held once and without ``__`` is no alias and becomes none, so
+    the items of those names decide it, read in one query. An alias is
+    settled only by the whole folder, since any other group's ids may
+    spell it too, so when a name is held twice or carries ``__`` the
+    folder is listed.
+
+    Args:
+        drive (DriveApi): the Drive client.
+        folder_id (str): the folder.
+        drive_id (str | None): its shared drive, None for My Drive.
+        rendered (Collection[str]): the vfs filenames.
+    """
+    if not any("__" in one for one in rendered):
+        items = await _named_siblings(drive, folder_id, drive_id, rendered)
+        held = [vfs_name(item) for item in items]
+        if len(held) == len(set(held)):
+            return items, False
+    return await drive.list_files(folder_id, drive_id=drive_id), True
 
 
 def resource_type_for(mime: str) -> str:
@@ -286,12 +299,12 @@ async def live_row(
     A listed row names its item by id, and another client may have moved,
     renamed or trashed the item since, or filed a newer item of its name
     beside it, which takes the name: a change made by that id would land
-    on a file at another path. One query reads the folder's items of the
-    row's name and of the name it shares, and when they still give the
-    path to the item, with the folders the listing gave it, its row
-    answers; otherwise the folder is listed again, and what it names at
-    the path answers, None for nothing. A row that names no folder (a
-    Shared Drive) is taken as is.
+    on a file at another path. The items that decide the name are read
+    (``items_naming``: one query, or the whole folder once an alias is
+    in play). When they still give the path to the item, with the
+    folders the listing gave it, its row answers; otherwise the folder's
+    listing answers what it names at the path, None for nothing. A row
+    that names no folder (a Shared Drive) is taken as is.
 
     Args:
         accessor (GDriveAccessor): Drive accessor.
@@ -303,12 +316,13 @@ async def live_row(
         return entry
     drive = accessor.drive
     drive_id = entry.extra.get("drive_id")
-    names = {entry.name, entry.extra.get("shared_name", entry.name)}
-    siblings = await named_siblings(drive, folders[0], drive_id, names)
-    row = next(
-        (one for one in listed_rows(siblings) if one.name == entry.name), None
+    files, whole = await items_naming(
+        drive, folders[0], drive_id, {entry.name}
     )
-    if (
+    row = next(
+        (one for one in listed_rows(files) if one.name == entry.name), None
+    )
+    if whole or (
         row is not None
         and row.extra["file_id"] == entry.extra["file_id"]
         and row.extra.get("parents") == folders

@@ -21,8 +21,8 @@ from typing import Any, cast
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.readdir import (
+    items_naming,
     listed_names,
-    named_siblings,
     unique_shared_drive_name,
     vfs_name,
 )
@@ -161,7 +161,7 @@ class _Places:
             item (DriveFile): A Drive folder.
             parent (str): The folder it sits in.
         """
-        siblings = await named_siblings(
+        siblings, _ = await items_naming(
             self._drive, parent, item.get("driveId"), {vfs_name(item)}
         )
         for sibling, name in zip(
@@ -315,7 +315,7 @@ class GDriveDeltaHook:
         for item_id, item, _ in entries:
             if item_id in places.folders and item_id in shares.listed:
                 places.folders[item_id][0] = shares.listed[item_id]
-        shares.follow(places, root, seen, moves)
+        await shares.follow(places, root, seen, moves)
         for item_id, item, gone in entries:
             where = None
             if item is not None:
@@ -376,8 +376,8 @@ class _Shares:
     newest by it and each older one by its id (``listed_names``), so a
     change to one of them moves the others' paths: a newer one filed
     takes the name, the newest leaving gives it back. Each folder an item
-    of the read is in, or left, is asked once for the items of those
-    names (``named_siblings``). A folder where an item the feed did not
+    of the read is in, or left, is asked once for the items that decide
+    those names (``items_naming``). A folder where an item the feed did not
     name holds a name beside another, or one the read's newest left, is
     crowded: names moved there past what the feed says, so it is
     reported UNKNOWN for a fresh inventory.
@@ -387,7 +387,8 @@ class _Shares:
         self.listed: dict[str, str] = {}
         self.crowded: set[str] = set()
         self.placed: set[str] = set()
-        self._siblings: list[tuple[str, str, DriveFile]] = []
+        self._crowded_folders: set[str] = set()
+        self._siblings: list[tuple[str, DriveFile]] = []
 
     @classmethod
     async def read(
@@ -411,7 +412,6 @@ class _Shares:
         changed = {item_id for item_id, _, _ in entries}
         wanted: dict[str, set[str]] = {}
         left: dict[str, set[str]] = {}
-        paths: dict[str, str] = {}
         corpus: dict[str, str | None] = {}
         for item_id, item, gone in entries:
             slot = None
@@ -423,7 +423,6 @@ class _Shares:
                     wanted.setdefault(parent, set()).add(slot[1])
                     if gone:
                         left.setdefault(parent, set()).add(slot[1])
-                    paths[parent] = base
                     corpus[parent] = item.get("driveId")
             was = seen.get(item_id)
             if was is None:
@@ -437,12 +436,11 @@ class _Shares:
             if gone or slot != (folder, old_name):
                 wanted.setdefault(folder, set()).add(old_name)
                 left.setdefault(folder, set()).add(old_name)
-                paths[folder] = base
                 corpus.setdefault(
                     folder, item.get("driveId") if item is not None else None
                 )
         for folder, names in wanted.items():
-            siblings = await named_siblings(
+            siblings, _ = await items_naming(
                 drive, folder, corpus.get(folder), names
             )
             held: dict[str, int] = {}
@@ -454,16 +452,16 @@ class _Shares:
                     kept.add(name)
             for name in names & kept:
                 if held[name] > 1 or name in left.get(folder, set()):
-                    shares.crowded.add(paths[folder])
+                    shares._crowded_folders.add(folder)
             for sibling, name in zip(
                 siblings, listed_names(siblings), strict=True
             ):
                 shares.listed[sibling["id"]] = name
                 if sibling["id"] not in changed:
-                    shares._siblings.append((folder, paths[folder], sibling))
+                    shares._siblings.append((folder, sibling))
         return shares
 
-    def follow(
+    async def follow(
         self,
         places: _Places,
         root: PathSpec,
@@ -474,7 +472,10 @@ class _Shares:
         now: a kept folder's name, and a placed item's path, a folder's
         new path among ``moves`` so what it holds follows. Each path it
         writes is where the item is now, so it joins ``placed``, which
-        the read's folder moves leave as it is.
+        the read's folder moves leave as it is. Every kept folder's name
+        is settled before any path is read, so a path below a folder the
+        read renamed is the folder's new one, and so is a crowded
+        folder's.
 
         Args:
             places (_Places): Where folders sit.
@@ -483,13 +484,22 @@ class _Shares:
             moves (dict[str, str | None]): Each moved folder's old path
                 and its new one.
         """
-        for folder, base, sibling in self._siblings:
+        for folder, sibling in self._siblings:
+            if sibling["id"] in places.folders:
+                places.folders[sibling["id"]] = [
+                    self.listed[sibling["id"]],
+                    folder,
+                ]
+        for folder in self._crowded_folders:
+            path = await places.under([folder])
+            if path is not None:
+                self.crowded.add(path)
+        for folder, sibling in self._siblings:
             sibling_id = sibling["id"]
             name = self.listed[sibling_id]
-            if sibling_id in places.folders:
-                places.folders[sibling_id] = [name, folder]
             was = seen.get(sibling_id)
-            if was is None:
+            base = await places.under([folder])
+            if was is None or base is None:
                 continue
             now = virtual_of(root, f"{base}/{name}")
             self.placed.add(sibling_id)

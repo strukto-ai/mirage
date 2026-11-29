@@ -582,3 +582,37 @@ def test_an_alias_past_name_max_is_still_free():
         assert len(alias.encode()) <= 255
         held.add(alias)
         items.append({"id": f"h{n}", "name": alias, "modifiedTime": EARLY})
+
+
+@pytest.mark.asyncio
+async def test_a_path_two_groups_alias_alike_names_the_listed_file(
+    google_account,
+):
+    """Two groups can spell one alias: folders named ``docs__<B>.txt``
+    and files named ``docs.txt__<F>`` both alias their older item to
+    ``docs__<B>.txt__<F>``. Only the whole folder settles which one
+    takes it, so every listed path still names the file the listing
+    gave it."""
+    folder = await google_account.folder("docs")
+    old_dir = await google_account.folder("tmp-a", folder)
+    new_dir = await google_account.folder("tmp-b", folder)
+    old_file = await google_account.upload("tmp-c", b"old", folder)
+    new_file = await google_account.upload("tmp-d", b"new", folder)
+    for made, name, when in [
+        (old_dir, f"docs__{old_file}.txt", EARLY),
+        (new_dir, f"docs__{old_file}.txt", LATE),
+        (old_file, f"docs.txt__{old_dir}", EARLY),
+        (new_file, f"docs.txt__{old_dir}", LATE),
+    ]:
+        await google_account.patch(made, name=name, modifiedTime=when)
+    accessor = google_account.drive_accessor()
+    docs = await entry_at(readdir, accessor, PathSpec.from_str_path("/docs"))
+    rows = _rows(
+        await readdir(accessor, PathSpec.from_str_path("/docs"), docs)
+    )
+    assert len(rows) == 4
+    for name, row in rows.items():
+        path = PathSpec.from_str_path(f"/docs/{name}")
+        live = await live_row(accessor, path, row)
+        assert live is not None
+        assert live.extra["file_id"] == row.extra["file_id"]

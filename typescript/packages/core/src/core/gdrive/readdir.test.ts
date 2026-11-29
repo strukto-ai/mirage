@@ -495,4 +495,32 @@ describe('a name two items of a folder share', () => {
       items.push({ id: `h${String(n)}`, name: alias, modifiedTime: EARLY })
     }
   })
+
+  // Twin of test_a_path_two_groups_alias_alike_names_the_listed_file: folders
+  // named `docs__<B>.txt` and files named `docs.txt__<F>` both alias their older
+  // item to `docs__<B>.txt__<F>`; only the whole folder settles which takes it,
+  // so every listed path still names the file the listing gave it.
+  it('resolves a path two groups alias alike to the listed file', async () => {
+    const folder = await account.folder('docs')
+    const oldDir = await account.folder('tmp-a', folder)
+    const newDir = await account.folder('tmp-b', folder)
+    const oldFile = await account.upload('tmp-c', 'old', folder)
+    const newFile = await account.upload('tmp-d', 'new', folder)
+    for (const [made, name, when] of [
+      [oldDir, `docs__${oldFile}.txt`, EARLY],
+      [newDir, `docs__${oldFile}.txt`, LATE],
+      [oldFile, `docs.txt__${oldDir}`, EARLY],
+      [newFile, `docs.txt__${oldDir}`, LATE],
+    ] as const) {
+      await account.patch(made, { name, modifiedTime: when })
+    }
+    const accessor = account.driveAccessor()
+    const docs = await entryAt(readdir, accessor, PathSpec.fromStrPath('/docs'))
+    const listed = rows(await readdir(accessor, PathSpec.fromStrPath('/docs'), docs))
+    expect(listed.size).toBe(4)
+    for (const [name, row] of listed) {
+      const live = await liveRow(accessor, PathSpec.fromStrPath(`/docs/${name}`), row)
+      expect(live?.extra.file_id).toBe(row.extra.file_id)
+    }
+  })
 })

@@ -136,33 +136,39 @@ function driveNames(rendered: string): string[] {
   return names
 }
 
-/**
- * A folder's untrashed items that list as one of `rendered` or share it, and
- * those that hold an alias one of them would take: every item a listing weighs
- * to name them, so `listedNames` over the answer names them as the whole
- * folder's listing does. One query asks for the names; when they are shared,
- * one more asks for the aliases they would take, and so on while a new alias
- * turns up. Mirrors Python's `named_siblings`.
- */
-export async function namedSiblings(
+// A folder's untrashed items that list as one of `rendered` or share it, from
+// one query. Mirrors Python's `_named_siblings`.
+async function namedSiblings(
   drive: DriveApi,
   folderId: string,
   driveId: string | null,
   rendered: ReadonlySet<string>,
 ): Promise<DriveFile[]> {
-  const wanted = new Set(rendered)
-  const found = new Map<string, DriveFile>()
-  let asking = new Set(wanted)
-  while (asking.size > 0) {
-    const names = [...new Set([...asking].flatMap(driveNames))].sort(compareCodePoints)
-    const files = await drive.listFiles({ folderId, driveId, names })
-    for (const item of files) {
-      if (wanted.has(vfsName(item))) found.set(item.id, item)
-    }
-    asking = new Set(listedNames([...found.values()]).filter((name) => !wanted.has(name)))
-    for (const name of asking) wanted.add(name)
+  const names = [...new Set([...rendered].flatMap(driveNames))].sort(compareCodePoints)
+  const files = await drive.listFiles({ folderId, driveId, names })
+  return files.filter((item) => rendered.has(vfsName(item)))
+}
+
+/**
+ * The items that decide what a folder's listing names `rendered`, and whether
+ * they are the whole folder. A name held once and without `__` is no alias and
+ * becomes none, so the items of those names decide it, read in one query. An
+ * alias is settled only by the whole folder, since any other group's ids may
+ * spell it too, so when a name is held twice or carries `__` the folder is
+ * listed. Mirrors Python's `items_naming`.
+ */
+export async function itemsNaming(
+  drive: DriveApi,
+  folderId: string,
+  driveId: string | null,
+  rendered: ReadonlySet<string>,
+): Promise<[DriveFile[], boolean]> {
+  if (![...rendered].some((one) => one.includes('__'))) {
+    const items = await namedSiblings(drive, folderId, driveId, rendered)
+    const held = items.map(vfsName)
+    if (new Set(held).size === held.length) return [items, false]
   }
-  return [...found.values()]
+  return [await drive.listFiles({ folderId, driveId }), true]
 }
 
 export function resourceTypeFor(mime: string): string {
@@ -235,12 +241,12 @@ export function statFromItem(item: DriveFile): FileStat {
  * A listed row names its item by id, and another client may have moved,
  * renamed or trashed the item since, or filed a newer item of its name beside
  * it, which takes the name: a change made by that id would land on a file at
- * another path. One query reads the folder's items of the row's name and of
- * the name it shares, and when they still give the path to the item, with the
- * folders the listing gave it, its row answers; otherwise the folder is listed
- * again, and what it names at the path answers, null for nothing. A row that
- * names no folder (a Shared Drive) is taken as is. Mirrors Python's
- * `live_row`.
+ * another path. The items that decide the name are read (`itemsNaming`: one
+ * query, or the whole folder once an alias is in play). When they still give
+ * the path to the item, with the folders the listing gave it, its row answers;
+ * otherwise the folder's listing answers what it names at the path, null for
+ * nothing. A row that names no folder (a Shared Drive) is taken as is.
+ * Mirrors Python's `live_row`.
  */
 export async function liveRow(
   accessor: GDriveAccessor,
@@ -253,10 +259,9 @@ export async function liveRow(
   if (folders === undefined || folder === undefined) return entry
   const drive = accessor.drive
   const driveId = (entry.extra.drive_id as string | undefined) ?? null
-  const shared = entry.extra.shared_name
-  const names = new Set([entry.name, typeof shared === 'string' ? shared : entry.name])
-  const siblings = await namedSiblings(drive, folder, driveId, names)
-  const row = listedRows(siblings).find((one) => one.name === entry.name)
+  const [items, whole] = await itemsNaming(drive, folder, driveId, new Set([entry.name]))
+  const row = listedRows(items).find((one) => one.name === entry.name)
+  if (whole) return row ?? null
   if (
     row !== undefined &&
     row.extra.file_id === entry.extra.file_id &&
