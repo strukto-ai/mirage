@@ -12,9 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import re
 
 KUBECTL_HINT = "the kubernetes machine needs `kubectl` on PATH"
+
+# The flag kubectl reads its kubeconfig's path from.
+KUBECONFIG_FLAG = "--kubeconfig="
 
 # `kubectl get pod` reports status.phase: Pending, Running, Succeeded,
 # Failed or Unknown. Only "Running" takes a line.
@@ -52,3 +56,32 @@ def empty_stdin(command: str) -> str:
         command (str): the shell command.
     """
     return f": | {{\n{command}\n}}"
+
+
+def kubeconfig(server: str, token: str, authority: str | None) -> bytes:
+    """A kubeconfig signing in to ``server`` with ``token`` alone.
+
+    Args:
+        server (str): the API server's URL.
+        token (str): the bearer token.
+        authority (str | None): the base64 certificate authority; None
+            trusts the system's roots.
+    """
+    cluster = {"server": server}
+    if authority is not None:
+        cluster["certificate-authority-data"] = authority
+    return json.dumps(
+        {
+            "apiVersion": "v1",
+            "kind": "Config",
+            "clusters": [{"name": "mirage", "cluster": cluster}],
+            "users": [{"name": "mirage", "user": {"token": token}}],
+            "contexts": [
+                {
+                    "name": "mirage",
+                    "context": {"cluster": "mirage", "user": "mirage"},
+                }
+            ],
+            "current-context": "mirage",
+        }
+    ).encode()

@@ -40,6 +40,12 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
     program: ClassVar[str]
     install_hint: ClassVar[str]
 
+    def _extra_input(self) -> tuple[str, bytes] | None:
+        """A flag and data each run of the program reads from the path
+        that flag names (``run_program``'s ``extra_input``); None for none.
+        """
+        return None
+
     def exec_words(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         """The program's words before each ``-e`` variable and after
         them, the second the target or ``--``."""
@@ -68,6 +74,7 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
             output=output,
             errors=errors,
             connection=True,
+            extra_input=self._extra_input(),
         )
 
     async def _program_answer(self, args: list[str]) -> RunAnswer:
@@ -123,4 +130,5 @@ class ProgramMachine(MachineHandle, PipeTransportMixin):
         return await open_program_pipe(
             self.program,
             exec_args(head, tail, {}, None, ("/bin/sh", "-c", command)),
+            self._extra_input(),
         )

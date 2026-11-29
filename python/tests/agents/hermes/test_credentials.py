@@ -17,7 +17,6 @@ import importlib.util
 import pytest
 
 from mirage.agents.hermes.constants import (
-    AMBIENT_MACHINES,
     KEYED_MACHINES,
     MONGO_VFS,
     OAUTH_VFS,
@@ -195,6 +194,14 @@ REFUSED = {
         "machines:\n  k: {provider: kubernetes, pod: p}\n",
         "kube",
     ),
+    "a kubernetes machine with a server but no token": (
+        "machines:\n  k: {provider: kubernetes, pod: p, server: 'https://k'}\n",
+        "kube",
+    ),
+    "a kubernetes machine with a token but no server": (
+        "machines:\n  k: {provider: kubernetes, pod: p, token: '${TOKEN}'}\n",
+        "kube",
+    ),
     "an e2b machine with no key": (
         "machines:\n  e: {provider: e2b}\n",
         "no api_key",
@@ -242,6 +249,8 @@ ALLOWED = {
     "host: h, private_key: '${KEY}', ssh_config: false}\n",
     "a dropbox access token": "  /d: {vfs: dropbox, config: "
     "{access_token: '${TOKEN}'}}\n",
+    "a kubernetes machine with a token": "machines:\n  k: {provider: "
+    "kubernetes, pod: p, server: 'https://k', token: '${TOKEN}'}\n",
 }
 
 
@@ -303,5 +312,5 @@ def test_every_backend_has_been_judged():
 
 
 def test_every_machine_provider_has_been_judged():
-    judged = {*AMBIENT_MACHINES, *KEYED_MACHINES, "ssh"}
+    judged = {*KEYED_MACHINES, "ssh", "kubernetes"}
     assert set(MACHINE_MODULES) - judged == UNCHECKED_MACHINES, UNJUDGED

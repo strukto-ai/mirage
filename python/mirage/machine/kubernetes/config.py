@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mirage.machine.config import (
     MachineConfig,
@@ -33,13 +33,38 @@ class KubernetesConfig(MachineConfig):
         container (str | None): the container in the pod; None keeps the
             pod's default.
         context (str | None): the kubeconfig context; None keeps the
-            current one.
+            current one. Refused with ``server``.
+        server (str | None): the cluster's API server, an ``https://``
+            URL; with ``token``, kubectl reads no ``~/.kube/config``.
+        token (str | None): a bearer token for ``server``, such as a
+            ServiceAccount token; kubectl gets it through a pipe, never its
+            arguments or a file.
+        certificate_authority_data (str | None): the base64 certificate
+            authority that signed ``server``'s certificate; None trusts the
+            system's roots.
     """
 
     pod: str
     namespace: str | None = None
     container: str | None = None
     context: str | None = None
+    server: str | None = None
+    token: str | None = field(default=None, repr=False)
+    certificate_authority_data: str | None = None
 
     def __post_init__(self) -> None:
         require_id("kubernetes", "pod", self.pod)
+        if (not self.server) != (not self.token):
+            raise ValueError("kubernetes needs server and token together")
+        if not self.server:
+            return
+        if not self.server.startswith("https://"):
+            raise ValueError(
+                "kubernetes server must be an https:// URL; kubectl sends "
+                "no token over http"
+            )
+        if self.context is not None:
+            raise ValueError(
+                "kubernetes context picks a ~/.kube/config entry, which "
+                "server and token replace"
+            )

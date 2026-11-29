@@ -12,7 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { type ChildProcess, execFile, spawn } from 'node:child_process'
+import {
+  type ChildProcess,
+  type ChildProcessByStdio,
+  type SpawnOptions,
+  execFile,
+  spawn,
+} from 'node:child_process'
 import { constants, hostname } from 'node:os'
 import { once } from 'node:events'
 import { constants as fsConstants, realpathSync } from 'node:fs'
@@ -300,6 +306,9 @@ export async function runProgram(
     // The child is the client a machine is reached through, so its own end
     // on a signal is the connection's.
     connection?: boolean
+    // A flag and data the child reads from the path that flag names, put
+    // first in `args`; the data rides a pipe, never a file or the arguments.
+    extraInput?: readonly [string, Uint8Array]
   },
 ): Promise<RunResult> {
   const { signal, children } = options
@@ -319,19 +328,24 @@ export async function runProgram(
     }
     if (signal?.aborted === true) throw makeAbortError(signal)
   }
+  const { extraInput } = options
+  const given = extraInput === undefined ? args : [`${extraInput[0]}${EXTRA_INPUT_PATH}`, ...args]
+  const [command, words]: [string, string[]] = prelude
+    ? [
+        '/bin/sh',
+        [fileURLToPath(new URL('./exec.sh', import.meta.url)), cwd ?? '.', executable, ...given],
+      ]
+    : [executable, given]
   const spawnOptions = {
     env: options.env,
-    stdio: 'pipe' as const,
     detached: process.platform !== 'win32',
     shell: false,
+    ...(prelude ? {} : { cwd }),
   }
-  const child = prelude
-    ? spawn(
-        '/bin/sh',
-        [fileURLToPath(new URL('./exec.sh', import.meta.url)), cwd ?? '.', executable, ...args],
-        spawnOptions,
-      )
-    : spawn(executable, args, { ...spawnOptions, cwd })
+  const child =
+    extraInput === undefined
+      ? spawn(command, words, { ...spawnOptions, stdio: 'pipe' })
+      : await spawnWithInput(command, words, extraInput[1], hint, spawnOptions)
   // What a direct program left running can hold its output open for as long
   // as it likes, and the program's own end is what a `wait` reports, so its
   // output gets a moment and no more, counting only time no sink was taking
@@ -1038,11 +1052,22 @@ export function pipeWriter(stream: Writable): PipeWriter {
  * output nobody read would otherwise hold open, exited or not. Mirrors
  * Python's `open_program_pipe`.
  */
-export function openProgramPipe(executable: string, args: string[]): Promise<MachinePipe> {
-  const child = spawn(executable, args, {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    detached: process.platform !== 'win32',
-  })
+export async function openProgramPipe(
+  executable: string,
+  args: string[],
+  extraInput?: readonly [string, Uint8Array],
+): Promise<MachinePipe> {
+  const spawnOptions = { detached: process.platform !== 'win32' }
+  const child =
+    extraInput === undefined
+      ? spawn(executable, args, { ...spawnOptions, stdio: ['pipe', 'pipe', 'pipe'] })
+      : await spawnWithInput(
+          executable,
+          [`${extraInput[0]}${EXTRA_INPUT_PATH}`, ...args],
+          extraInput[1],
+          null,
+          spawnOptions,
+        )
   let said = Buffer.alloc(0)
   child.stderr.on('data', (chunk: Buffer) => {
     said = Buffer.concat([said, chunk]).subarray(-PIPE_DIAGNOSTIC_BYTES)
@@ -1079,3 +1104,41 @@ export function openProgramPipe(executable: string, args: string[]): Promise<Mac
 }
 
 const DECODER = new TextDecoder()
+
+// Where a child started by `spawnWithInput` reads its extra input.
+const EXTRA_INPUT_PATH = '/dev/fd/5'
+
+// Node hands a child extra channels as sockets, which Linux cannot open
+// through /dev/fd, so `cat` copies channel 3 into a real pipe the shell
+// makes, which the command finds on channel 5 with its own stdin kept.
+const EXTRA_INPUT_RELAY = 'exec 4<&0; cat <&3 3<&- | "$0" "$@" 5<&0 0<&4 4<&- 3<&-'
+
+/**
+ * Start `command` leading a process group of its own, reading `data` from
+ * `EXTRA_INPUT_PATH`. A missing command rejects with `hint` when one is
+ * given, as a direct spawn would, though the relay starts it.
+ */
+async function spawnWithInput(
+  command: string,
+  args: string[],
+  data: Uint8Array,
+  hint: string | null,
+  options: Omit<SpawnOptions, 'stdio'>,
+): Promise<ChildProcessByStdio<Writable, Readable, Readable>> {
+  const found = await onHostPath(command)
+  if (!found.includes('/')) {
+    throw hint !== null
+      ? new Error(hint)
+      : Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })
+  }
+  const child = spawn('/bin/sh', ['-c', EXTRA_INPUT_RELAY, found, ...args], {
+    ...options,
+    stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+  })
+  const channel = child.stdio[3] as Writable | null
+  channel?.on('error', (err) => {
+    debuglog('mirage')('%s closed its extra input: %s', command, err)
+  })
+  channel?.end(data)
+  return child as unknown as ChildProcessByStdio<Writable, Readable, Readable>
+}

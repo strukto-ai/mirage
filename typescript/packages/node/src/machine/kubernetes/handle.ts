@@ -27,7 +27,9 @@ import {
   EXIT_PREFIX,
   EXIT_STATUS,
   emptyStdin,
+  KUBECONFIG_FLAG,
   KUBECTL_HINT,
+  kubeconfig,
   ownStdin,
   RUNNING_PHASE,
 } from './constants.ts'
@@ -127,6 +129,23 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
   constructor(name: string, config?: KubernetesConfig) {
     super(name, config, KubernetesMachine.configFields)
     requireId('kubernetes', 'pod', this.config.pod)
+    const { server, token, context } = this.config
+    if (!server !== !token) throw new Error('kubernetes needs server and token together')
+    if (!server) return
+    if (!server.startsWith('https://')) {
+      throw new Error('kubernetes server must be an https:// URL; kubectl sends no token over http')
+    }
+    if (context !== undefined) {
+      throw new Error(
+        'kubernetes context picks a ~/.kube/config entry, which server and token replace',
+      )
+    }
+  }
+
+  protected override extraInput(): readonly [string, Uint8Array] | undefined {
+    const { server, token, certificateAuthorityData } = this.config
+    if (!server || !token) return undefined
+    return [KUBECONFIG_FLAG, kubeconfig(server, token, certificateAuthorityData)]
   }
 
   /** The pod it runs in. */
@@ -212,7 +231,11 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
 
   override openPipe(command: string): Promise<MachinePipe> {
     const [head, tail] = this.execWords()
-    return openProgramPipe(this.program, [...head, ...tail, '/bin/sh', '-c', ownStdin(command)])
+    return openProgramPipe(
+      this.program,
+      [...head, ...tail, '/bin/sh', '-c', ownStdin(command)],
+      this.extraInput(),
+    )
   }
 }
 

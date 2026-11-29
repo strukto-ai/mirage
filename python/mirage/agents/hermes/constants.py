@@ -18,9 +18,6 @@ SETTING = "config"
 SOURCE = "hermes"
 ROUTED_SOURCES = frozenset({"env", SOURCE})
 
-AMBIENT_MACHINES = {
-    "kubernetes": "kubectl reads ~/.kube/config",
-}
 KEYED_MACHINES = frozenset({"e2b", "daytona", "boxd"})
 OAUTH_VFS = frozenset(
     {

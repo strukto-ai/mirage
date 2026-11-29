@@ -27,8 +27,23 @@ export interface KubernetesConfig extends MachineConfig {
   namespace?: string
   /** The container in the pod; unset keeps the pod's default. */
   container?: string
-  /** The kubeconfig context; unset keeps the current one. */
+  /** The kubeconfig context; unset keeps the current one. Refused with `server`. */
   context?: string
+  /**
+   * The cluster's API server, an `https://` URL; with `token`, kubectl
+   * reads no `~/.kube/config`.
+   */
+  server?: string
+  /**
+   * A bearer token for `server`, such as a ServiceAccount token; kubectl
+   * gets it through a pipe, never its arguments or a file.
+   */
+  token?: string
+  /**
+   * The base64 certificate authority that signed `server`'s certificate;
+   * unset trusts the system's roots.
+   */
+  certificateAuthorityData?: string
 }
 
 export const KubernetesConfig = {
@@ -37,4 +52,7 @@ export const KubernetesConfig = {
   namespace: { type: 'string' },
   container: { type: 'string' },
   context: { type: 'string' },
+  server: { type: 'string' },
+  token: { type: 'string' },
+  certificateAuthorityData: { type: 'string' },
 } satisfies ConfigFields<KubernetesConfig>

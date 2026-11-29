@@ -14,6 +14,7 @@
 
 import asyncio
 import json
+import os
 
 import pytest
 
@@ -362,3 +363,79 @@ async def test_a_pipe_holds_kubectl_exec_open_byte_for_byte(monkeypatch):
     pipe.writer.write(payload)
     assert await pipe.reader.readexactly(len(payload)) == payload
     await pipe.stop()
+
+
+KEYED = {
+    "pod": "p",
+    "namespace": "ns1",
+    "server": "https://k8s.example:6443",
+    "token": "the-token",
+    "certificate_authority_data": "Q0EtREFUQQ==",
+}
+ECHO_KUBECTL = """#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in --kubeconfig=*) cat "${arg#--kubeconfig=}" ;; esac
+done
+printf '\\nARGS %s\\n' "$*"
+"""
+
+
+@pytest.mark.parametrize(
+    "extra,refusal",
+    [
+        ({"server": "https://k"}, "server and token"),
+        ({"token": "t"}, "server and token"),
+        ({"server": "https://k", "token": ""}, "server and token"),
+        ({"server": "http://k", "token": "t"}, "https"),
+        ({"server": "https://k", "token": "t", "context": "c"}, "context"),
+    ],
+)
+def test_a_server_login_is_checked_whole(extra, refusal):
+    with pytest.raises(ValueError, match=refusal):
+        KubernetesMachine("box", config={"pod": "p", **extra})
+
+
+def test_the_token_stays_out_of_the_printed_config():
+    assert "the-token" not in repr(
+        KubernetesMachine("box", config=KEYED).config
+    )
+
+
+@pytest.fixture
+def echo_kubectl(tmp_path, monkeypatch):
+    kubectl = tmp_path / "kubectl"
+    kubectl.write_text(ECHO_KUBECTL)
+    kubectl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.asyncio
+async def test_a_server_login_reaches_kubectl_through_a_pipe(echo_kubectl):
+    machine = KubernetesMachine("box", config=KEYED)
+    said = (
+        await machine._program_answer(["get", "pod", *machine._scope(), "p"])
+    ).stdout
+    config, args = said.decode().split("\nARGS ")
+    login = json.loads(config)
+    assert login["users"][0]["user"]["token"] == "the-token"
+    assert login["clusters"][0]["cluster"] == {
+        "server": "https://k8s.example:6443",
+        "certificate-authority-data": "Q0EtREFUQQ==",
+    }
+    assert args.startswith("--kubeconfig=/dev/fd/")
+    assert "--namespace ns1" in args
+    assert "the-token" not in args
+
+
+@pytest.mark.asyncio
+async def test_a_server_login_reaches_the_pipes_kubectl(echo_kubectl):
+    pipe = await KubernetesMachine("box", config=KEYED).open_pipe("true")
+    try:
+        said = b""
+        while b"ARGS" not in said:
+            chunk = await pipe.reader.read(65536)
+            assert chunk
+            said += chunk
+    finally:
+        await pipe.stop()
+    assert b'"token": "the-token"' in said.split(b"\nARGS ")[0]
