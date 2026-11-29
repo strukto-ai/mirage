@@ -28,7 +28,7 @@ import { CLI } from '../commands/cli/types.ts'
 import { IOResult } from '../io/types.ts'
 import { CHUNK_SIZE } from '../io/cooperative.ts'
 import { PipeRecorder } from './executor/redirect.ts'
-import { Channel } from '../shell/console/index.ts'
+import { Channel, JobConsole } from '../shell/console/index.ts'
 
 class SignalProbeRuntime extends LanguageRuntime {
   readonly language = 'python'
@@ -608,6 +608,116 @@ it.each(['signal', 'stop'])('an aborted line starts no further op: by its %s', a
   }
 })
 
+// A line run straight to a sink takes no signal from its caller, and the
+// ops of its commands answer the workspace's stop all the same.
+it('a line with no signal of its caller answers the stop', async () => {
+  const ram = new AbortedRAM()
+  const names = Array.from({ length: 8 }, (_, n) => `/f${String(n)}`)
+  for (const name of names) ram.store.files.set(name, new Uint8Array([120]))
+  const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+  ram.abort = async () => {
+    await ws.cancel()
+  }
+  try {
+    await expect(
+      ws.shell(`rm ${names.join(' ')}`, { sink: new JobConsole() }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect([...ram.store.files.keys()].sort()).toEqual(names.slice(1))
+  } finally {
+    await ws.close()
+  }
+})
+
+// The op the dispatch refuses ends its command with the abort, which a
+// redirect takes as it takes a cancel: what was written into its file stays
+// there, as a killed program's writes do, and nothing after the command
+// runs. The file's own write answers no abort, in a line a command runs
+// (`eval`) and in a function's body too, nor does the landing of what a
+// copied descriptor still held.
+describe.each(['signal', 'stop'])(
+  'an aborted line keeps what it wrote to a file: by its %s',
+  (way) => {
+    it.each([
+      '{ echo one; rm NAMES; echo two; } > /out',
+      "eval '{ echo one; rm NAMES; echo two; } > /out'",
+      'f() { echo one; rm NAMES; echo two; }; f > /out',
+      "eval 'exec 3> /out; { echo one; rm NAMES; echo two; } >&3'",
+    ])('%s', async (line) => {
+      const ram = new AbortedRAM()
+      const names = Array.from({ length: 8 }, (_, n) => `/f${String(n)}`)
+      for (const name of names) ram.store.files.set(name, new Uint8Array([120]))
+      const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+      const controller = new AbortController()
+      ram.abort =
+        way === 'signal'
+          ? () => {
+              controller.abort()
+              return Promise.resolve()
+            }
+          : async () => {
+              await ws.cancel()
+            }
+      try {
+        await expect(
+          ws.shell(line.replace('NAMES', names.join(' ')), { signal: controller.signal }),
+        ).rejects.toMatchObject({ name: 'AbortError' })
+        expect(DEC.decode(ram.store.files.get('/out'))).toBe('one\n')
+        ram.store.files.delete('/out')
+        expect([...ram.store.files.keys()].sort()).toEqual(names.slice(1))
+      } finally {
+        await ws.close()
+      }
+    })
+  },
+)
+
+// The abort is the line's outcome, not the command's failure: worded as one,
+// the command would hand the line on to its `||` branch. A mount's command
+// and a CLI's leaf both pass the abort on.
+describe.each(['signal', 'stop'])('an aborted command is no failed command: by its %s', (way) => {
+  it.each(['rm NAMES', 'sweep'])('%s', async (command) => {
+    const ram = new AbortedRAM()
+    const names = Array.from({ length: 8 }, (_, n) => `/f${String(n)}`)
+    for (const name of names) ram.store.files.set(name, new Uint8Array([120]))
+    const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+    ws.registerCli(
+      'sweep',
+      new CLI({
+        spec: new CommandSpec({ name: 'sweep' }),
+        handlers: {
+          '': new CLIHandler({
+            fn: async (_accessor, _paths, _texts, ctx) => {
+              if (ctx.vfs === undefined) throw new Error('no files')
+              for (const name of names) await ctx.vfs.unlink(name)
+              return [null, new IOResult()]
+            },
+          }),
+        },
+      }),
+    )
+    const controller = new AbortController()
+    ram.abort =
+      way === 'signal'
+        ? () => {
+            controller.abort()
+            return Promise.resolve()
+          }
+        : async () => {
+            await ws.cancel()
+          }
+    try {
+      await expect(
+        ws.shell(`${command.replace('NAMES', names.join(' '))} || echo failed > /flag`, {
+          signal: controller.signal,
+        }),
+      ).rejects.toMatchObject({ name: 'AbortError' })
+      expect([...ram.store.files.keys()].sort()).toEqual(names.slice(1))
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 class GatedRAM extends RAMVFS {
   reach: () => void = () => undefined
   open: () => void = () => undefined
@@ -628,18 +738,22 @@ class GatedRAM extends RAMVFS {
 }
 
 // A job is not the caller's to abort, as bash leaves a background job alone
-// on SIGINT: no signal of the line it outlives refuses its ops, whether the
-// shell forked it or a command the line ran did.
-it.each(['{ cat /gate; rm /f1 /f2; } & sleep 30', "eval '{ cat /gate; rm /f1 /f2; } &'; sleep 30"])(
-  'a job goes on after its line was aborted: %s',
-  async (line) => {
+// on SIGINT: no signal of the line it outlives refuses its ops, the caller's
+// or the workspace's stop, whether the shell forked it or a command the line
+// ran did.
+describe.each(['signal', 'stop'])('a job goes on after its line was aborted: by its %s', (way) => {
+  it.each([
+    '{ cat /gate; rm /f1 /f2; } & sleep 30',
+    "eval '{ cat /gate; rm /f1 /f2; } &'; sleep 30",
+  ])('%s', async (line) => {
     const ram = new GatedRAM()
     for (const name of ['/f1', '/f2', '/f3', '/gate'])
       ram.store.files.set(name, new Uint8Array([120]))
     const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
     const controller = new AbortController()
-    void ram.reached.then(() => {
-      controller.abort()
+    void ram.reached.then(async () => {
+      if (way === 'signal') controller.abort()
+      else await ws.cancel()
     })
     try {
       await expect(ws.shell(line, { signal: controller.signal })).rejects.toMatchObject({
@@ -651,8 +765,8 @@ it.each(['{ cat /gate; rm /f1 /f2; } & sleep 30', "eval '{ cat /gate; rm /f1 /f2
     } finally {
       await ws.close()
     }
-  },
-)
+  })
+})
 
 it('keeps already produced redirect output after killing its job', async () => {
   let entered = (): void => undefined

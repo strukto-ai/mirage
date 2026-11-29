@@ -36,6 +36,7 @@ from mirage.rs.errors import StreamRefusal
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS
 from mirage.types import PathSpec, Producer
+from mirage.utils.abort import MirageAbortError
 from mirage.workspace.files import Files, reader_of
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,7 @@ class HandlerVoice:
             words it.
         passes (tuple[type[BaseException], ...]): the failures that are
             not the command's to word, which reach the workspace instead
-            (a limit timeout answers 124 there).
+            (a limit timeout answers 124 there, an abort ends the line).
         splits (bool): whether output is pulled through ``chunks``, which
             splits even a single blob, so an answer in bytes streams too.
     """
@@ -151,7 +152,7 @@ def mount_voice(name: str, paths: list[PathSpec]) -> HandlerVoice:
     """
     return HandlerVoice(
         fail=functools.partial(_mount_failure, name, paths),
-        passes=(CommandTimeoutError, PipeClosed),
+        passes=(CommandTimeoutError, MirageAbortError, PipeClosed),
     )
 
 
@@ -163,7 +164,7 @@ def cli_voice(prog: str) -> HandlerVoice:
     """
     return HandlerVoice(
         fail=functools.partial(_leaf_failure, prog),
-        passes=(CommandTimeoutError,),
+        passes=(CommandTimeoutError, MirageAbortError),
         splits=True,
     )
 

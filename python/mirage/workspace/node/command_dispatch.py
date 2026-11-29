@@ -1045,8 +1045,8 @@ async def _run_argv(
         # and no declared limit until its mount binds its own, so a
         # command a registered one runs keeps none of that one's. Its ops
         # answer the event its subtree runs under and its line's stop; a
-        # subtree that runs under none (a line a command runs) keeps what
-        # the command above it answers.
+        # subtree that runs under none keeps what is above it: a command's
+        # events (a line a command runs), a job's none.
         outer = current_caller()
         token = bind_caller(
             outer.changed(
@@ -1054,7 +1054,7 @@ async def _run_argv(
                     "gate": admitted if admitted is not None else outer.gate,
                     "aborts": (
                         outer.aborts
-                        if deps.cancel is None
+                        if deps.cancel is None and outer.aborts is not None
                         else tuple(
                             event
                             for event in (deps.cancel, outer.stop)
