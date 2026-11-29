@@ -151,6 +151,34 @@ async def test_the_doctor_reads_the_guest_state_and_resumes_none(
     assert sum(args[0] == "exec" for args in calls) == execs
 
 
+# A guest paused after the doctor read it running stays paused: the
+# doctor's line refuses to resume it, and a run after still does.
+@pytest.mark.asyncio
+async def test_the_doctor_leaves_a_guest_paused_meanwhile_paused(monkeypatch):
+    calls = []
+    states = [b'{"status":"Running"}']
+
+    async def invoke(executable, hint, args, stdin, output, errors, **_):
+        calls.append(args[0])
+        if args[0] == "status":
+            await output(states.pop(0) if states else b'{"status":"Paused"}')
+        return RunResult(exit_code=0)
+
+    monkeypatch.setattr("mirage.machine.transport.run_program", invoke)
+    machine = MicrosandboxMachine("box", config={"sandbox": "box"})
+    found = await machine.doctor()
+    assert (found[0].check, found[0].state) == (
+        "reachable",
+        FindingState.FAILED,
+    )
+    assert "sandbox box is paused; reaching it would resume it" in (
+        found[0].detail
+    )
+    assert calls == ["status", "status"]
+    await machine.connect()
+    assert calls == ["status", "status", "status", "resume"]
+
+
 SANDBOX = os.environ.get("MIRAGE_INTEG_MICROSANDBOX_SANDBOX")
 
 

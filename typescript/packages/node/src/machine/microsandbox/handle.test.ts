@@ -264,6 +264,36 @@ describe('MicrosandboxMachine', () => {
     }
   })
 
+  // A guest paused after the doctor read it running stays paused: the
+  // doctor's line refuses to resume it, and a run after still does.
+  it('leaves a guest paused meanwhile paused for the doctor', async () => {
+    const states = ['Running']
+    const invoke = vi
+      .spyOn(program, 'runProgram')
+      .mockImplementation((_exe, _hint, args, _stdin, options) =>
+        said(
+          options,
+          args[0] === 'status' ? JSON.stringify({ status: states.shift() ?? 'Paused' }) : '',
+        ),
+      )
+    try {
+      const machine = new MicrosandboxMachine('box', { sandbox: 'box' })
+      const findings = await machine.doctor()
+      expect([findings[0]?.check, findings[0]?.state]).toEqual(['reachable', 'failed'])
+      expect(findings[0]?.detail).toContain('sandbox box is paused; reaching it would resume it')
+      expect(invoke.mock.calls.map((call) => call[2][0])).toEqual(['status', 'status'])
+      await machine.connect()
+      expect(invoke.mock.calls.map((call) => call[2][0])).toEqual([
+        'status',
+        'status',
+        'status',
+        'resume',
+      ])
+    } finally {
+      invoke.mockRestore()
+    }
+  })
+
   it('preserves the status error', async () => {
     const invoke = vi
       .spyOn(program, 'runProgram')

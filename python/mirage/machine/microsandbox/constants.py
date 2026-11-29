@@ -23,6 +23,12 @@ MICROSANDBOX_HINT = (
 RUNNING_STATE = "Running"
 PAUSED_STATE = "Paused"
 
+# What the doctor says of a paused guest, which it leaves paused.
+PAUSED_DETAIL = (
+    "paused; reaching it would resume it, so it is checked when a program "
+    "first runs"
+)
+
 # What ``on_pause`` takes for a sandbox: suspend it, keeping its memory on
 # the host.
 ON_PAUSE: tuple[PauseAction, ...] = ("pause",)

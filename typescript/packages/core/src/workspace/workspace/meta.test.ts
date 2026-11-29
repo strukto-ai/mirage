@@ -103,4 +103,12 @@ describe('WorkspaceMeta machine starts', () => {
     await record.remember('vm', 'sb-1')
     expect(await record.machineStarts()).toEqual({ box: start('a') })
   })
+
+  it('lists the start of a machine named __proto__ as its own key', async () => {
+    const record = meta()
+    await record.beginStart('__proto__', start('a'))
+    const starts = await record.machineStarts()
+    expect(Object.keys(starts)).toEqual(['__proto__'])
+    expect(Object.getPrototypeOf(starts)).toBe(Object.prototype)
+  })
 })

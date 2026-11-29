@@ -139,12 +139,14 @@ export async function closeWorkspace(deps: CloseDeps): Promise<void> {
   if (deps.dropState) {
     // The machines' close removed the ones Mirage started and forgot each;
     // what the workspace still keeps outlives the drop.
-    const left: Record<string, string> = {}
-    const starts: Record<string, MachineStart> = {}
+    // Taken whole, never assigned key by key: a machine named `__proto__`
+    // would set the target's prototype and be dropped.
+    let left: Record<string, string> = {}
+    let starts: Record<string, MachineStart> = {}
     await settle([
       async () => {
-        Object.assign(left, (await deps.machineMemory?.remembered()) ?? {})
-        Object.assign(starts, (await deps.machineMemory?.machineStarts()) ?? {})
+        left = (await deps.machineMemory?.remembered()) ?? {}
+        starts = (await deps.machineMemory?.machineStarts()) ?? {}
       },
     ])
     await settle([() => dropState(deps)])

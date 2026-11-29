@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from mirage.execution.machine.types import FindingState, MachineFinding
@@ -24,6 +25,7 @@ from mirage.machine.microsandbox.config import MicrosandboxConfig
 from mirage.machine.microsandbox.constants import (
     INSPECT_TIMEOUT_SECONDS,
     MICROSANDBOX_HINT,
+    PAUSED_DETAIL,
     PAUSED_STATE,
     RUNNING_STATE,
     SANDBOX_GONE,
@@ -39,6 +41,13 @@ from mirage.machine.types import MachinePipe
 from mirage.runtime.types import OutputFn, RunResult
 
 logger = logging.getLogger(__name__)
+
+# Set while the doctor runs its line: that line's probe leaves a guest paused
+# since the doctor read it running as it is, while a run alongside, in a
+# context of its own, still resumes it.
+_DOCTORING: ContextVar[bool] = ContextVar(
+    "microsandbox_doctoring", default=False
+)
 
 
 class MicrosandboxMachine(ProgramMachine):
@@ -139,7 +148,8 @@ class MicrosandboxMachine(ProgramMachine):
         """``doctor`` by the guest's state, which asking never changes:
         a running guest is checked as any machine is; a paused one is left
         alone, since reaching it would resume it; any other is not
-        running, and says how to start it."""
+        running, and says how to start it. The line's own probe refuses
+        to resume a guest paused after its state was read."""
         sandbox = self.config.sandbox
         try:
             state = await self._state()
@@ -161,8 +171,7 @@ class MicrosandboxMachine(ProgramMachine):
                     self.machine,
                     "reachable",
                     FindingState.NOT_CHECKED,
-                    "paused; reaching it would resume it, so it is checked "
-                    "when a program first runs",
+                    PAUSED_DETAIL,
                 )
             ]
         if state != RUNNING_STATE:
@@ -180,12 +189,18 @@ class MicrosandboxMachine(ProgramMachine):
                     ),
                 )
             ]
-        return await self._doctor_line()
+        doctoring = _DOCTORING.set(True)
+        try:
+            return await self._doctor_line()
+        finally:
+            _DOCTORING.reset(doctoring)
 
     async def _probe(self) -> None:
         generation = self._generation
         sandbox = self.config.sandbox
         state = await self._state()
+        if state == PAUSED_STATE and _DOCTORING.get():
+            raise RuntimeError(f"sandbox {sandbox} is {PAUSED_DETAIL}")
         if state == PAUSED_STATE and not self._closing:
             await self._change_state(["resume", sandbox, "--quiet"])
         elif state != RUNNING_STATE:
