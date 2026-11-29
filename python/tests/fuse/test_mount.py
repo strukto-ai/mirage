@@ -12,8 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import ctypes
 import io
 import os
+import signal
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -56,6 +58,24 @@ class _AliveThread:
 
 
 _FUSE = SimpleNamespace(FUSE=_CaptureFuse)
+
+
+def _sigpipe_action() -> ctypes.Array[ctypes.c_char]:
+    raw = ctypes.create_string_buffer(256)
+    ctypes.CDLL(None).sigaction(signal.SIGPIPE, None, raw)
+    return raw
+
+
+def _handler(raw: ctypes.Array[ctypes.c_char]) -> int:
+    return ctypes.c_void_p.from_buffer(raw).value or 0
+
+
+class _LibfuseTeardown:
+    # What fuse_main does to SIGPIPE as it unmounts: a zeroed sigaction,
+    # which is SIG_DFL with no mask and no flags.
+    def __init__(self, *args, **kwargs):
+        zeroed = ctypes.create_string_buffer(256)
+        ctypes.CDLL(None).sigaction(signal.SIGPIPE, zeroed, None)
 
 
 @pytest.fixture
@@ -114,6 +134,24 @@ def test_run_fuse_serves_its_folder_while_mounted(fs):
     _run_fuse(SimpleNamespace(FUSE=_ServedFuse), fs, "/tmp/mp-served")
     assert seen == [True]
     assert "/tmp/mp-served" not in SERVED
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no SIGPIPE")
+def test_run_fuse_keeps_sigpipe_ignored_after_libfuse_resets_it(fs):
+    # Python ignores SIGPIPE so a write to a closed socket raises; left at
+    # SIG_DFL by libfuse, that write kills the process instead.
+    # signal.getsignal reads Python's own record, not the process's, so the
+    # disposition is read through libc. The process's own is put back at the
+    # end either way, so a failure cannot kill the tests after this one.
+    before = _sigpipe_action()
+    assert _handler(before) == signal.SIG_IGN
+    try:
+        _run_fuse(
+            SimpleNamespace(FUSE=_LibfuseTeardown), fs, "/tmp/mp-sigpipe"
+        )
+        assert _handler(_sigpipe_action()) == signal.SIG_IGN
+    finally:
+        ctypes.CDLL(None).sigaction(signal.SIGPIPE, before, None)
 
 
 def test_run_fuse_win32_adds_winfsp_owner_mapping(monkeypatch, fs):
