@@ -96,6 +96,18 @@ def test_an_identity_file_without_its_public_key_leaves_the_agent_whole(
     assert not {"agent_identities", "ignore_encrypted"} & kw.keys()
 
 
+def test_a_passphrase_protected_openssh_key_loads(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    path = tmp_path / "id"
+    path.write_bytes(key.export_private_key("openssh", passphrase="pp"))
+    options = asyncssh.SSHClientConnectionOptions(
+        **_connect_kwargs(
+            SSHConfig(host="dev", identity_file=str(path), passphrase="pp")
+        )
+    )
+    assert options.client_keys
+
+
 def test_connect_kwargs_passphrase_rides_the_identity_file():
     kw = _connect_kwargs(SSHConfig(host="dev", passphrase="pp"))
     assert "passphrase" not in kw
