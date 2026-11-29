@@ -29,6 +29,11 @@ export default mergeConfig(
       testTimeout: 15_000,
       // Where a test file finds the run's kit fakes; it starts none itself.
       globalSetup: ['../core/tests/fixtures/kit_fake_setup.ts'],
+      // A file's beforeAll waits for its kit fake, which `serve`
+      // (../core/tests/fixtures/kit_fake.ts) gives 20 s to start: a cold tsx
+      // start on a loaded runner can pass vitest's 10 s default, which ended
+      // the hook before `serve` could start the fake or say why it failed.
+      hookTimeout: 30_000,
     },
   }),
 )

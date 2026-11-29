@@ -72,10 +72,13 @@ const FETCH = globalThis.fetch
  * announces; the run's teardown (kit_fake_setup.ts) stops it. It needs
  * `pnpm install` and `pnpm run prisma:clients` in `integ/`. A bearer token
  * of `runToken`'s shape names its run and tenant; any other routes as before.
+ * A fake that exits before it announces fails every asker at once, with its
+ * status; one still starting after `START_MS` fails as slow, not as missing.
  */
 export async function serve(service: string): Promise<string> {
   const dir = inject('kitFakeDir')
   const announced = join(dir, `${service}.out`)
+  const ended = join(dir, `${service}.exit`)
   try {
     mkdirSync(join(dir, service))
     const child = spawn(
@@ -88,6 +91,14 @@ export async function serve(service: string): Promise<string> {
       },
     )
     writeFileSync(join(dir, `${service}.pid`), String(child.pid))
+    child.on('exit', (code, signal) => {
+      try {
+        writeFileSync(ended, code === null ? `signal ${String(signal)}` : `status ${String(code)}`)
+      } catch (err) {
+        // The run's teardown stops the fake and removes the directory with it.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      }
+    })
     child.unref()
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
@@ -99,11 +110,15 @@ export async function serve(service: string): Promise<string> {
     if (line.startsWith(name) && line.includes('\n')) {
       return line.slice(name.length, line.indexOf('\n')).replace(/\/+$/, '')
     }
+    if (existsSync(ended)) {
+      throw new Error(
+        `${service} fake exited (${readFileSync(ended, 'utf8')}) before it announced its origin; ` +
+          'run pnpm install and pnpm run prisma:clients in integ/',
+      )
+    }
     await delay(10)
   }
-  throw new Error(
-    `${service} fake did not start; run pnpm install and pnpm run prisma:clients in integ/`,
-  )
+  throw new Error(`${service} fake did not announce its origin within ${String(START_MS / 1000)} s`)
 }
 
 /** What one request to the fake sends beyond its method and path. */
