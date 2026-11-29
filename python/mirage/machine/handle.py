@@ -720,8 +720,10 @@ class MachineHandle:
             for line_filter in filters:
                 await line_filter.finish()
             await errors(
-                f"{said_by(argv)} lost the connection to {self.machine}; it "
-                "may still be running there\n".encode()
+                (
+                    f"{said_by(argv)} lost the connection to {self.machine}; "
+                    "it may still be running there\n"
+                ).encode()
             )
             done = RunResult(exit_code=HANGUP_EXIT_CODE)
         finally:
