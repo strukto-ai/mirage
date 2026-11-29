@@ -625,7 +625,11 @@ function withFiles<T>(
       sandbox.stopped.throwIfAborted()
       return run(new SandboxFiles(withCaller(session.vfs, { fileSignal: signal })), signal)
     }
-    return hooks.file === undefined ? work() : hooks.file(operation, signal, work)
+    if (hooks.file === undefined) return work()
+    const done = new AbortController()
+    return hooks.file(operation, AbortSignal.any([signal, done.signal]), work).finally(() => {
+      done.abort()
+    })
   })
 }
 
