@@ -67,6 +67,9 @@ describe('BytePipe', () => {
       expect(concat(parts)).toEqual(data)
       expect(parts[0]?.byteLength).toBe(read)
     },
+    // At 262,144 bytes a case moves 786 KB through bounded reads and compares
+    // it byte by byte, which coverage slows past the 5 s default on CI.
+    30_000,
   )
 
   it.each(['reader', 'writer'])('closing the %s wakes a blocked writer', async (endpoint) => {
