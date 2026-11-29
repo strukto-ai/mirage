@@ -86,11 +86,15 @@ function rfc5322(iso: string): string {
   return new Date(iso).toUTCString().replace('GMT', '+0000')
 }
 
-// A filename parameter: quoted as it is when ASCII, else RFC 2231's.
+// A parameter value as RFC 2045's quoted-string, its backslashes and quotes
+// escaped; a value that is not ASCII as an encoded word inside the quotes.
+function quoted(value: string): string {
+  return isAscii(value) ? `"${value.replace(/(["\\])/g, '\\$1')}"` : `"${word(value)}"`
+}
+
+// A filename parameter: quoted when ASCII, else RFC 2231's.
 function filename(name: string): string {
-  return isAscii(name) && !name.includes('"')
-    ? `filename="${name}"`
-    : `filename*=utf-8''${encodeURIComponent(name)}`
+  return isAscii(name) ? `filename=${quoted(name)}` : `filename*=utf-8''${encodeURIComponent(name)}`
 }
 
 /**
@@ -138,7 +142,7 @@ export function renderRfc822(row: MessageRow, attachments: AttachmentRow[]): Buf
   const parts = attachments.map((one) => {
     const inline = one.isInline === true || one.isInline === 1
     return [
-      `Content-Type: ${one.contentType}; name="${word(one.name)}"`,
+      `Content-Type: ${one.contentType}; name=${quoted(one.name)}`,
       `Content-Disposition: ${inline ? 'inline' : 'attachment'}; ${filename(one.name)}`,
       'Content-Transfer-Encoding: base64',
       '',

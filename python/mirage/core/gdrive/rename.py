@@ -13,13 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import posixpath
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from mirage.accessor.gdrive import GDriveAccessor
 from mirage.core.api.replace import land_then_retire
 from mirage.core.gdrive.api import DriveApi
 from mirage.core.gdrive.copy import delete_replaced, gone
-from mirage.core.gdrive.readdir import live_row, stat_from_item
+from mirage.core.gdrive.readdir import (
+    items_naming,
+    live_row,
+    stat_from_item,
+    vfs_name,
+)
 from mirage.core.gdrive.resolve import (
     drive_target_name,
     eacces_on_denied,
@@ -101,6 +107,51 @@ async def _moved_as(
     return dict(item)
 
 
+async def _kept_at(
+    drive: DriveApi, folder_id: str, moved: FileStat, replaced: FileStat
+) -> str | None:
+    """The modified time a move onto ``replaced`` lands with, so the
+    moved item keeps that path.
+
+    The newest item of a shared name holds it, so a moved item older
+    than another that shares the destination's name would hand that one
+    the path. Its own time is kept unless one is as new; then it lands a
+    millisecond past the newest. A destination listed under its id is a
+    name the moved item holds alone, and the moved item is no rival of
+    its own.
+
+    Args:
+        drive (DriveApi): the Drive client.
+        folder_id (str): the folder it lands in.
+        moved (FileStat): the item it moves, as the live row read it.
+        replaced (FileStat): the destination it replaces.
+    """
+    modified = moved.modified
+    if "shared_name" in replaced.extra:
+        return modified
+    own = {moved.extra["file_id"], replaced.extra["file_id"]}
+    items, _ = await items_naming(
+        drive, folder_id, replaced.extra.get("drive_id"), {replaced.name}
+    )
+    newest = max(
+        (
+            str(item.get("modifiedTime") or "")
+            for item in items
+            if vfs_name(item) == replaced.name and item.get("id") not in own
+        ),
+        default="",
+    )
+    if not newest or (modified and modified > newest):
+        return modified
+    later = datetime.fromisoformat(newest.replace("Z", "+00:00")) + timedelta(
+        milliseconds=1
+    )
+    return (
+        later.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]
+        + "Z"
+    )
+
+
 @eacces_on_denied
 async def rename(
     accessor: GDriveAccessor,
@@ -160,6 +211,9 @@ async def rename(
         item = await _move(drive, file_id, body, dst_parent_id, src_parent_id)
         return stat_from_item(item) if isinstance(item, dict) else None
     replaced = dst_entry
+    stamp = await _kept_at(drive, dst_parent_id, entry, replaced)
+    if stamp:
+        body = {**body, "modifiedTime": stamp}
 
     async def retire() -> None:
         if replaced.type is FileType.DIRECTORY:

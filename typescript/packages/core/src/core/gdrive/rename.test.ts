@@ -221,4 +221,43 @@ describe('a name two items share', () => {
     await expect(renamed(`/a__${old}.txt`, '/dst.txt')).rejects.toMatchObject({ code: 'EACCES' })
     expect((await account.item(old)).name).toBe('a.txt')
   })
+
+  // Twin of test_rename_onto_a_shared_name_keeps_the_moved_file_at_the_path:
+  // two a.txt from 2020 and 2030; a 2010 file moved onto a.txt replaces the
+  // 2030 one, which held the name. Kept at 2010 it would hand a.txt to the 2020
+  // file, so it lands a millisecond past that one.
+  it('keeps a file moved onto a shared name at the path', async () => {
+    const older = await account.upload('a.txt', '2020')
+    const newest = await account.upload('a.txt', '2030')
+    await account.patch(older, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    await account.patch(newest, { modifiedTime: '2030-01-01T00:00:00.000Z' })
+    const srcId = await account.upload('src.txt', '2010')
+    await account.patch(srcId, { modifiedTime: '2010-01-01T00:00:00.000Z' })
+    await renamed('/src.txt', '/a.txt')
+    const listed = await readdir(account.driveAccessor(), spec('/'))
+    const rows = new Map(
+      (Array.isArray(listed) ? listed : listed.entries).map((row) => [row.name, row.extra.file_id]),
+    )
+    expect(rows.get('a.txt')).toBe(srcId)
+    expect(rows.get(`a__${older}.txt`)).toBe(older)
+    expect((await account.item(srcId)).modifiedTime).toBe('2020-01-01T00:00:00.001Z')
+  })
+
+  // Twin of test_rename_of_an_older_twin_onto_its_name_keeps_its_time: the
+  // 2020 a.txt, listed by its id, moved onto the 2030 a.txt is the only a.txt
+  // left, so it holds the name at its own time.
+  it('keeps the time of an older twin moved onto its name', async () => {
+    const older = await account.upload('a.txt', '2020')
+    const newest = await account.upload('a.txt', '2030')
+    await account.patch(older, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    await account.patch(newest, { modifiedTime: '2030-01-01T00:00:00.000Z' })
+    await renamed(`/a__${older}.txt`, '/a.txt')
+    const listed = await readdir(account.driveAccessor(), spec('/'))
+    const rows = (Array.isArray(listed) ? listed : listed.entries).map((row) => [
+      row.name,
+      row.extra.file_id,
+    ])
+    expect(rows).toEqual([['a.txt', older]])
+    expect((await account.item(older)).modifiedTime).toBe('2020-01-01T00:00:00.000Z')
+  })
 })
