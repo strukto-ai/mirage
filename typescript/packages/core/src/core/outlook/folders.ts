@@ -64,3 +64,21 @@ export function folderRow(folder: MailFolder, nested: boolean): FileStat {
     },
   })
 }
+
+/**
+ * Sibling folders' listed rows, in Graph's order. Two display names can make
+ * one directory name (`a/b` and `a∕b` once `/` is made safe), so a name
+ * already taken takes its folder's id after a `__`, as a child folder named
+ * like a date does. Mirrors Python's `folder_rows`.
+ */
+export function folderRows(folders: readonly MailFolder[], nested: boolean): FileStat[] {
+  const rows: FileStat[] = []
+  const taken = new Set<string>()
+  for (const folder of folders) {
+    let row = folderRow(folder, nested)
+    while (taken.has(row.name)) row = row.with({ name: `${row.name}__${String(folder.id)}` })
+    taken.add(row.name)
+    rows.push(row)
+  }
+  return rows
+}

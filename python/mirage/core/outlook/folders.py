@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import replace
 from typing import Any
 
 from mirage.accessor.outlook import OutlookAccessor
@@ -83,3 +84,24 @@ def folder_row(folder: MailFolder, nested: bool) -> FileStat:
             "child_folders": int(folder.get("childFolderCount") or 0),
         },
     )
+
+
+def folder_rows(folders: list[MailFolder], nested: bool) -> list[FileStat]:
+    """Sibling folders' listed rows, in Graph's order. Two display names
+    can make one directory name (``a/b`` and ``a∕b`` once ``/`` is made
+    safe), so a name already taken takes its folder's id after a ``__``,
+    as a child folder named like a date does.
+
+    Args:
+        folders (list[dict[str, Any]]): the folders Graph answered.
+        nested (bool): whether they are child folders.
+    """
+    rows: list[FileStat] = []
+    taken: set[str] = set()
+    for folder in folders:
+        row = folder_row(folder, nested)
+        while row.name in taken:
+            row = replace(row, name=f"{row.name}__{folder['id']}")
+        taken.add(row.name)
+        rows.append(row)
+    return rows

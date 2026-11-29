@@ -60,6 +60,28 @@ def test_a_long_subject_leaves_room_for_the_id():
     assert name.endswith("__" + "A" * 150 + ".outlook.json")
 
 
+def test_a_numbered_attachment_name_never_takes_a_listed_one():
+    rows = attachment_rows(
+        [
+            {
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "id": i,
+                "name": n,
+            }
+            for i, n in (
+                ("a1", "report.txt"),
+                ("a2", "report__3.txt"),
+                ("a3", "report.txt"),
+            )
+        ]
+    )
+    assert [r.name for r in rows] == [
+        "report.txt",
+        "report__3.txt",
+        "report__3__3.txt",
+    ]
+
+
 def test_attachment_rows_take_file_attachments_and_no_size():
     rows = attachment_rows(
         [

@@ -769,6 +769,30 @@ async def test_ssh_leaves_a_file_mounted_at_its_own_path_off_the_machine():
 
 
 @pytest.mark.asyncio
+async def test_ssh_serves_a_prefix_again_once_an_unsized_mount_joins_it():
+    # sshfs takes its options when it starts, so a prefix whose mounts
+    # stop sizing every file is served again, keeping no attributes.
+    sandbox = FakeMachine("ssh")
+    ws = Workspace(
+        {"/": RAMVFS(), "/data": RAMVFS()}, mode=MountMode.WRITE, **on(sandbox)
+    )
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    unsized = RAMVFS()
+    unsized.sizes_always_known = False
+    ws.add_mount("/data/mail", unsized, MountMode.WRITE)
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert [
+        (f"o={SSHFS_OPTIONS};" in pipe, f"o={SSHFS_UNSIZED_OPTIONS};" in pipe)
+        for pipe in sandbox.pipes
+    ] == [(True, False), (False, True)]
+    assert served(sandbox) == ["/data", "/data"]
+    assert list(sandbox.table) == ["/data"]
+    assert (await ws.shell("python3 job.py")).exit_code == 0
+    assert len(sandbox.pipes) == 2
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_ssh_serves_a_directory_mounted_where_a_file_was():
     sandbox = FakeMachine("ssh")
     ws = workspace(sandbox)

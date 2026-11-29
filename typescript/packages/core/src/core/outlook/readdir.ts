@@ -20,7 +20,7 @@ import { compareCodePoints } from '../../utils/sort.ts'
 import { makeReaddir, type Listed } from '../hierarchy/readdir.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
 import { entryStat } from '../hierarchy/stat.ts'
-import { folderRow, listFolders } from './folders.ts'
+import { folderRows, listFolders } from './folders.ts'
 import {
   FILE_ATTACHMENT,
   listAttachments,
@@ -60,10 +60,10 @@ function numbered(name: string, position: number): string {
 
 /**
  * A message's file attachments as listed rows, named as Outlook names them; a
- * name already taken takes the attachment's position. Graph's attachment
- * `size` counts the attachment item, not its content, so a row carries no
- * size. A row is dated `received`, when its message was received, as the
- * message's own row is.
+ * name already taken takes the attachment's position, again until the name is
+ * free. Graph's attachment `size` counts the attachment item, not its content,
+ * so a row carries no size. A row is dated `received`, when its message was
+ * received, as the message's own row is.
  */
 export function attachmentRows(
   attachments: readonly Record<string, unknown>[],
@@ -75,7 +75,7 @@ export function attachmentRows(
     if (att['@odata.type'] !== FILE_ATTACHMENT) return
     const raw = att.name
     let name = pathSafeName(typeof raw === 'string' ? raw : '')
-    if (taken.has(name)) name = numbered(name, index + 1)
+    while (taken.has(name)) name = numbered(name, index + 1)
     taken.add(name)
     rows.push(ATTACHMENT(name, String(att.id), { modified: received }))
   })
@@ -161,7 +161,7 @@ export function daySpan(day: string): [string, string] | null {
 }
 
 async function listRoot(accessor: OutlookAccessor, _match: ScopeMatch): Promise<Listed | null> {
-  return (await listFolders(accessor)).map((f) => folderRow(f, false))
+  return folderRows(await listFolders(accessor), false)
 }
 
 async function listFolder(
@@ -178,7 +178,7 @@ async function listFolder(
   const entries: FileStat[] = []
   const childFolders = own.extra.child_folders
   if (typeof childFolders === 'number' && childFolders > 0) {
-    for (const f of await listFolders(accessor, folderId)) entries.push(folderRow(f, true))
+    entries.push(...folderRows(await listFolders(accessor, folderId), true))
   }
   const span = globSpan(match.pattern)
   const limit = accessor.config.maxMessages

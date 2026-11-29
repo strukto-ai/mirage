@@ -40,12 +40,14 @@ mailbox with `user_id`.
     1. Under **Authentication**, set **Allow public client flows** to **Yes**.
     1. Under **API permissions** > **Microsoft Graph** > **Delegated
        permissions**, add `Mail.Read`.
-    1. Request a device code with the **Application (client) ID**, open
+    1. Request a device code with the **Application (client) ID** and the
+       **Directory (tenant) ID** from the registration's **Overview**, open
        `https://microsoft.com/devicelogin` and enter the `user_code` it
-       prints:
+       prints. A registration that accepts accounts in any tenant can use
+       `common` for the tenant:
 
        ```bash
-       curl -s -X POST "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode" \
+       curl -s -X POST "https://login.microsoftonline.com/$TENANT_ID/oauth2/v2.0/devicecode" \
          -d "client_id=$CLIENT_ID" \
          -d "scope=Mail.Read offline_access"
        ```
@@ -53,7 +55,7 @@ mailbox with `user_id`.
     1. After signing in, exchange the `device_code` for tokens:
 
        ```bash
-       curl -s -X POST "https://login.microsoftonline.com/common/oauth2/v2.0/token" \
+       curl -s -X POST "https://login.microsoftonline.com/$TENANT_ID/oauth2/v2.0/token" \
          -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
          -d "client_id=$CLIENT_ID" \
          -d "device_code=$DEVICE_CODE"

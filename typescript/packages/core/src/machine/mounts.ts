@@ -575,6 +575,9 @@ export class MachineMounts {
   private owned = new Set<string>()
   // What each served prefix was laid over (as JSON), shown again once its server ends.
   private readonly under = new Map<string, string>()
+  // Whether each prefix sshfs serves held only mounts that size their files
+  // when it was served: its options are fixed from then on.
+  private readonly sized = new Map<string, boolean>()
   private lock: Promise<unknown> = Promise.resolve()
   private readonly random = `${SSHFS_SOURCE_PREFIX}${crypto.randomUUID().replaceAll('-', '')}`
   private name = this.random
@@ -1022,7 +1025,17 @@ export class MachineMounts {
     const visible = this.mountType === 'own' ? [] : await this.mountable(files, served)
     const seen = JSON.stringify([[...every].sort(compareCodePoints), visible])
     const ended = [...this.served].filter(([, entry]) => entry.ended).map(([prefix]) => prefix)
-    if (this.seen === seen && ended.length === 0 && (this.servesAll || ruled.size === 0)) {
+    // An sshfs serving a prefix whose mounts now size their files differently
+    // keeps the wrong options, so it is served again.
+    const resized = [...this.served.keys()].filter(
+      (p) => this.sized.has(p) && this.sized.get(p) !== sizesKnown(files, p),
+    )
+    if (
+      this.seen === seen &&
+      ended.length === 0 &&
+      resized.length === 0 &&
+      (this.servesAll || ruled.size === 0)
+    ) {
       return null
     }
     this.seen = null
@@ -1067,7 +1080,9 @@ export class MachineMounts {
       }
     }
     for (const prefix of [...this.served.keys()]) {
-      if (!wanted.includes(prefix) || ended.includes(prefix)) await this.drop(prefix, present)
+      if (!wanted.includes(prefix) || ended.includes(prefix) || resized.includes(prefix)) {
+        await this.drop(prefix, present)
+      }
     }
     const fresh = wanted.filter((p) => !this.served.has(p))
     for (const prefix of fresh) {
@@ -1196,6 +1211,7 @@ export class MachineMounts {
         ? sshfsLine(source, point, logPath, sized)
         : mirageFuseLine(source, point, logPath),
     )
+    if (this.transport === 'ssh') this.sized.set(prefix, sized)
     const entry: Served = {
       source,
       pipe,
@@ -1431,6 +1447,7 @@ export class MachineMounts {
     if (entry === undefined) return
     this.served.delete(prefix)
     this.under.delete(prefix)
+    this.sized.delete(prefix)
     if (present.get(prefix)?.[0] === entry.source) {
       try {
         const done = await this.run(this.unmountLine(prefix))
