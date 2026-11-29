@@ -208,13 +208,21 @@ async def test_string_operators_match_bash(line, expected):
             2,
             "bash: line 1: test: 1_0: integer expression expected\n",
         ),
+        ("z=$(printf '%05000d' 10); [ \"-$z\" -eq -10 ]", 0, ""),
+        (
+            "n=$(printf '9%.0s' $(seq 5000)); [ \"$n\" -eq 0 ] 2>/dev/null",
+            2,
+            "",
+        ),
     ],
 )
 async def test_integer_operands_match_bash(line, code, err):
     # Pinned against GNU bash 5.2 beside a file named `1_0`: an integer
     # is decimal digits with a sign perhaps, any whitespace ahead of it
     # and only spaces or tabs after, within 64 bits. A glob's match is
-    # read by the same rule, so the name `1_0` is no integer.
+    # read by the same rule, so the name `1_0` is no integer. Leading
+    # zeros are free, so 5000 digits that come to 10 are an integer and
+    # 5000 nines are not.
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell("mkdir -p /w; cd /w; printf x > 1_0")
     io = await ws.shell(line)

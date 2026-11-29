@@ -88,11 +88,15 @@ async function matched(
   registry: MountRegistry,
   namespace: Namespace,
 ): Promise<string[]> {
-  if (!fields.some((field) => hasGlob(field))) return fields.map((field) => unmarkGlobs(field))
   const session = context.session
+  // The session's own extglob setting says what a pattern is: the ambient
+  // one may be another session's where two overlap.
+  const access = sessionAccess(session)
+  if (!fields.some((field) => hasGlob(field, access))) {
+    return fields.map((field) => unmarkGlobs(field))
+  }
   // One word can expand to a million, so classifying them yields.
   const budget = new YieldBudget(callerSignal(context))
-  const access = sessionAccess(session)
   const classified: (string | PathSpec)[] = []
   for (const field of fields) {
     classified.push(classifyWord(field, registry, session.cwd, access))

@@ -29,9 +29,11 @@ INT_COMPARATORS: Mapping[str, Callable[[int, int], bool]] = {
 # sign perhaps, decimal digits, then spaces or tabs only, in 64 bits. So
 # `[ $'\n10 ' -eq 10 ]` holds, while `10` before a newline, `1_0`, `0x10`
 # and 9223372036854775808 are no integers.
-INTEGER_RE = re.compile(r"[ \t\n\v\f\r]*([+-]?[0-9]+)[ \t]*")
+INTEGER_RE = re.compile(r"[ \t\n\v\f\r]*([+-]?)(?=[0-9])0*([0-9]*)[ \t]*")
 INTEGER_MIN = -(2**63)
 INTEGER_MAX = 2**63 - 1
+# The most digits a 64-bit integer holds once its leading zeros are off.
+INTEGER_DIGITS = 19
 
 STRING_BINARY = frozenset({"=", "==", "!=", "<", ">"})
 NUMERIC_BINARY = frozenset(INT_COMPARATORS)

@@ -25,9 +25,11 @@ export const INT_COMPARATORS: ReadonlyMap<string, (li: bigint, ri: bigint) => bo
 // perhaps, decimal digits, then spaces or tabs only, in 64 bits. So
 // `[ $'\n10 ' -eq 10 ]` holds, while `10` before a newline, `1_0`, `0x10`
 // and 9223372036854775808 are no integers.
-export const INTEGER_RE = /^[ \t\n\v\f\r]*([+-]?[0-9]+)[ \t]*$/
+export const INTEGER_RE = /^[ \t\n\v\f\r]*([+-]?)(?=[0-9])0*([0-9]*)[ \t]*$/
 export const INTEGER_MIN = -(2n ** 63n)
 export const INTEGER_MAX = 2n ** 63n - 1n
+// The most digits a 64-bit integer holds once its leading zeros are off.
+export const INTEGER_DIGITS = 19
 
 const STRING_BINARY = new Set(['=', '==', '!=', '<', '>'])
 const NUMERIC_BINARY = new Set(INT_COMPARATORS.keys())
