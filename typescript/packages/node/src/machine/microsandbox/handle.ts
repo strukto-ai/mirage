@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
@@ -28,12 +29,18 @@ import {
   MICROSANDBOX_HINT,
   INSPECT_TIMEOUT_SECONDS,
   ON_PAUSE,
+  PAUSED_DETAIL,
   PAUSED_STATE,
   SANDBOX_GONE,
   ownSession,
 } from './constants.ts'
 import { execArgs, openProgramPipe, reportedState } from '../program.ts'
 import { ProgramMachine } from '../transport.ts'
+
+// Set while the doctor runs its line: that line's probe leaves a guest paused
+// since the doctor read it running as it is, while a run alongside, in a
+// context of its own, still resumes it. Mirrors Python's `_DOCTORING`.
+const DOCTORING = new AsyncLocalStorage<boolean>()
 
 /**
  * Run programs in an existing Microsandbox guest through `msb`.
@@ -141,7 +148,8 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
    * `doctor` by the guest's state, which asking never changes: a running
    * guest is checked as any machine is; a paused one is left alone, since
    * reaching it would resume it; any other is not running, and says how to
-   * start it. Mirrors Python's `MicrosandboxMachine.doctor`.
+   * start it. The line's own probe refuses to resume a guest paused after
+   * its state was read. Mirrors Python's `MicrosandboxMachine.doctor`.
    */
   override async doctor(): Promise<MachineFinding[]> {
     const sandbox = this.config.sandbox
@@ -159,7 +167,7 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
           name: this.machine,
           check: 'reachable',
           state: 'not_checked',
-          detail: 'paused; reaching it would resume it, so it is checked when a program first runs',
+          detail: PAUSED_DETAIL,
           fix: null,
         },
       ]
@@ -175,12 +183,14 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
         },
       ]
     }
-    return this.doctorLine()
+    return DOCTORING.run(true, () => this.doctorLine())
   }
 
   private async probe(signal?: AbortSignal): Promise<void> {
     const sandbox = this.config.sandbox
     const state = await this.state(signal)
+    if (state === PAUSED_STATE && DOCTORING.getStore() === true)
+      throw new Error(`sandbox ${sandbox} is ${PAUSED_DETAIL}`)
     if (state === PAUSED_STATE && !this.closing)
       await this.changeState(['resume', sandbox, '--quiet'], null, signal)
     else if (state !== RUNNING_STATE)

@@ -168,12 +168,14 @@ export class WorkspaceMeta implements MachineMemory {
   async machineStarts(): Promise<Record<string, MachineStart>> {
     const starts = (await this.store.loadMeta(this.wsId))?.machine_starts
     if (!isRecord(starts)) return {}
-    const found: Record<string, MachineStart> = {}
-    for (const [name, value] of Object.entries(starts)) {
-      const start = startFrom(value)
-      if (start !== null) found[name] = start
-    }
-    return found
+    // Own keys alone: assigning a machine named `__proto__` into `{}` would
+    // set its prototype and drop the start.
+    return Object.fromEntries(
+      Object.entries(starts).flatMap(([name, value]) => {
+        const start = startFrom(value)
+        return start === null ? [] : [[name, start] as const]
+      }),
+    )
   }
 
   /**

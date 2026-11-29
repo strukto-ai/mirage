@@ -129,3 +129,10 @@ async def test_every_start_under_way_is_listed_by_name(tmp_path):
     await meta.begin_start("vm", _start("b"))
     await meta.remember("vm", "sb-1")
     assert await meta.machine_starts() == {"box": _start("a")}
+
+
+@pytest.mark.asyncio
+async def test_a_machine_named_proto_lists_its_start(tmp_path):
+    meta = _meta(str(tmp_path))
+    await meta.begin_start("__proto__", _start("a"))
+    assert await meta.machine_starts() == {"__proto__": _start("a")}

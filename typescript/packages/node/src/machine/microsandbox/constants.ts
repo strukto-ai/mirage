@@ -22,6 +22,10 @@ export const MICROSANDBOX_HINT =
 export const RUNNING_STATE = 'Running'
 export const PAUSED_STATE = 'Paused'
 
+/** What the doctor says of a paused guest, which it leaves paused. */
+export const PAUSED_DETAIL =
+  'paused; reaching it would resume it, so it is checked when a program first runs'
+
 /** What `onPause` takes for a sandbox: suspend it, keeping its memory on the host. */
 export const ON_PAUSE: readonly PauseAction[] = ['pause']
 

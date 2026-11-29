@@ -1811,6 +1811,21 @@ async def test_a_start_whose_cleanup_failed_is_kept_past_the_delete(caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_start_of_a_machine_named_proto_is_kept_past_the_delete(
+    caplog,
+):
+    store = RAMWorkspaceStateStore()
+    box = _Started("box")
+    ws = _built(box, store)
+    start = MachineStart("t1", MachineOwner("host:boot", 7, 1.0), 2.0)
+    await box.memory_given.begin_start("__proto__", start)
+    await ws.delete()
+    record = await store.load_meta("w")
+    assert list(record["machine_starts"]) == ["__proto__"]
+    assert "t1" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_a_machine_the_config_no_longer_names_is_kept_past_the_delete():
     store = RAMWorkspaceStateStore()
     box = _Started("box")

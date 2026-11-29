@@ -1016,6 +1016,25 @@ describe('machines Mirage started', () => {
     }
   })
 
+  it('keeps the start of a machine named __proto__ past the delete', async () => {
+    // Its name is a key like any other: copied key by key, it would set the
+    // copy's prototype instead, and the start would go with the record.
+    const store = new RAMWorkspaceStateStore()
+    const box = new Started('box')
+    const ws = build(box, store)
+    const start = { tag: 't1', owner: { host: 'host:boot', pid: 7, started: 1 }, at: 2 }
+    await box.memoryGiven?.beginStart('__proto__', start)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await ws.delete()
+      const starts = (await store.loadMeta('w'))?.machine_starts as Record<string, unknown>
+      expect(Object.keys(starts)).toEqual(['__proto__'])
+      expect(String(warn.mock.calls[0]?.[0])).toContain('t1')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('keeps one the config no longer names in the record past the delete', async () => {
     const store = new RAMWorkspaceStateStore()
     const box = new Started('box')
