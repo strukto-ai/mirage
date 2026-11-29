@@ -964,7 +964,6 @@ describe('pipeWriter', () => {
   })
 })
 
-
 describe('hostOwner', () => {
   it('runs while its pid names it, and not once the pid names a later process', async () => {
     // The owner a start names is this process while its pid names a process
