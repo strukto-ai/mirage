@@ -129,8 +129,9 @@ async function requireStores(store: ResourceStore, config: Fields): Promise<void
   const saved = new Set((await store.listEntries('store')).map((e) => e.name))
   const missing = storesOf(config).filter((s) => !saved.has(s))
   if (missing.length > 0) {
-    throw new HttpError('invalid_request', `add ${missing.join(', ')} under Secret stores first`, {
+    throw new HttpError('invalid_request', `no such secret store: ${missing.join(', ')}`, {
       missing,
+      fix: `add ${missing.join(', ')} under Secret stores`,
     })
   }
 }

@@ -303,7 +303,11 @@ describe('max sessions', () => {
     const refused = await create('b')
     expect(refused.statusCode).toBe(429)
     expect(refused.json()).toEqual({
-      error: { code: 'session_limit', message: 'workspace is at max_sessions (2)' },
+      error: {
+        code: 'session_limit',
+        message: 'workspace is at max_sessions (2)',
+        fix: 'close a session, or raise max_sessions',
+      },
     })
     await app.inject({ method: 'DELETE', url: '/v1/workspaces/cap/sessions/a' })
     expect((await create('b')).statusCode).toBe(201)

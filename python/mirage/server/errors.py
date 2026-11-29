@@ -163,6 +163,8 @@ class HttpError(Exception):
         errno (str | None): the POSIX condition of a failed file call.
         decision (dict[str, JsonValue] | None): a policy's decision record.
         missing (list[str] | None): names that must exist first.
+        fix (str | None): what to do about it, a command to run where
+            one does it.
         headers (Mapping[str, str] | None): headers to answer with.
     """
 
@@ -175,6 +177,7 @@ class HttpError(Exception):
         errno: str | None = None,
         decision: dict[str, JsonValue] | None = None,
         missing: list[str] | None = None,
+        fix: str | None = None,
         headers: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(message)
@@ -184,6 +187,7 @@ class HttpError(Exception):
         self.errno = errno
         self.decision = decision
         self.missing = missing
+        self.fix = fix
         self.headers = dict(headers or {})
 
     @property
@@ -209,6 +213,8 @@ class HttpError(Exception):
             error["decision"] = self.decision
         if self.missing is not None:
             error["missing"] = list(self.missing)
+        if self.fix is not None:
+            error["fix"] = self.fix
         return error
 
     def response(self) -> JSONResponse:
@@ -235,7 +241,8 @@ class WorkspaceMissing(HttpError):
         """The answer when the workspace is stopped."""
         return HttpError(
             ErrorCode.WORKSPACE_STOPPED,
-            f"workspace '{self.workspace_id}' is stopped; start it first",
+            f"workspace '{self.workspace_id}' is stopped",
+            fix=f"mirage workspace start {self.workspace_id}",
         )
 
 

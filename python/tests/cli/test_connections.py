@@ -223,7 +223,10 @@ def test_set_parses_json_values(daemon, store):
         "--set",
         f"token={json.dumps(pointer)}",
     )
-    assert "add aws under Secret stores first" in r.output
+    assert (
+        "no such secret store: aws\nfix: add aws under Secret stores"
+        in r.output
+    )
 
 
 def test_update_keeps_fields_and_unset_removes_them(daemon, store):

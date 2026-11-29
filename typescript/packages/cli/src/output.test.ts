@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { exitCodeFromResponse, handleList } from './output.ts'
+import { errorMessage, exitCodeFromResponse, handleList } from './output.ts'
 
 describe('handleList', () => {
   it('reads the items of a list answer', async () => {
@@ -82,5 +82,26 @@ describe('exitCodeFromResponse', () => {
     ['number', 42],
   ])('%s returns zero', (_name, response) => {
     expect(exitCodeFromResponse(response)).toBe(0)
+  })
+})
+
+// An error that names a fix shows it on a line of its own; a body that is no
+// error body shows as it came.
+describe('errorMessage', () => {
+  it.each([
+    [
+      JSON.stringify({
+        error: {
+          code: 'workspace_stopped',
+          message: "workspace 'w' is stopped",
+          fix: 'mirage workspace start w',
+        },
+      }),
+      "workspace 'w' is stopped\nfix: mirage workspace start w",
+    ],
+    [JSON.stringify({ error: { code: 'not_found', message: 'gone' } }), 'gone'],
+    ['<html>bad gateway</html>', '<html>bad gateway</html>'],
+  ])('shows %s as %j', (body, shown) => {
+    expect(errorMessage(body)).toBe(shown)
   })
 })

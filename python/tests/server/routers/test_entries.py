@@ -193,8 +193,9 @@ async def test_a_pointer_is_refused_until_its_store_is_saved(client):
     assert r.json() == {
         "error": {
             "code": "invalid_request",
-            "message": "add aws under Secret stores first",
+            "message": "no such secret store: aws",
             "missing": ["aws"],
+            "fix": "add aws under Secret stores",
         }
     }
     r = await client.get("/v1/stores")

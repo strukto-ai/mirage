@@ -132,7 +132,9 @@ export function refusal(
   allowed: readonly string[],
 ): HttpError | undefined {
   if (!isHostAllowed(rawHost, allowed)) {
-    return new HttpError('host_not_allowed', `host is not allowed; add it to ${ENV_ALLOWED_HOSTS}`)
+    return new HttpError('host_not_allowed', 'host is not allowed', {
+      fix: `add the host to ${ENV_ALLOWED_HOSTS}`,
+    })
   }
   if (isCrossOrigin(rawHost, origin, fetchSite)) {
     return new HttpError('origin_not_allowed', 'cross-origin request refused')

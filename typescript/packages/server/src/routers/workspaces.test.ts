@@ -380,7 +380,11 @@ describe('workspaces router', () => {
       const full = await create()
       expect(full.statusCode).toBe(503)
       expect(full.json()).toEqual({
-        error: { code: 'server_full', message: 'server is at max_workspaces (2)' },
+        error: {
+          code: 'server_full',
+          message: 'server is at max_workspaces (2)',
+          fix: 'stop a workspace, or raise max_workspaces',
+        },
       })
       const clone = await app.inject({
         method: 'POST',

@@ -154,8 +154,9 @@ async def require_stores(store: ResourceStore, config: Fields) -> None:
     if missing:
         raise HttpError(
             ErrorCode.INVALID_REQUEST,
-            f"add {', '.join(missing)} under Secret stores first",
+            f"no such secret store: {', '.join(missing)}",
             missing=list(missing),
+            fix=f"add {', '.join(missing)} under Secret stores",
         )
 
 

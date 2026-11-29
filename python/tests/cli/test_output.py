@@ -1,6 +1,6 @@
 import pytest
 
-from mirage.cli.output import emit, exit_code_from_response
+from mirage.cli.output import emit, error_message, exit_code_from_response
 
 
 @pytest.mark.parametrize(
@@ -146,3 +146,21 @@ def test_emit_writes_non_ascii_as_raw_utf8(capsys):
     assert '"Café"' in printed
     assert '"東京"' in printed
     assert "\\u" not in printed
+
+
+# An error that names a fix shows it on a line of its own; a body that is
+# no error body shows as it came.
+@pytest.mark.parametrize(
+    "body,shown",
+    [
+        (
+            '{"error": {"code": "workspace_stopped", "message": "workspace '
+            '\'w\' is stopped", "fix": "mirage workspace start w"}}',
+            "workspace 'w' is stopped\nfix: mirage workspace start w",
+        ),
+        ('{"error": {"code": "not_found", "message": "gone"}}', "gone"),
+        ("<html>bad gateway</html>", "<html>bad gateway</html>"),
+    ],
+)
+def test_error_message_shows_the_fix_on_its_own_line(body, shown):
+    assert error_message(body) == shown

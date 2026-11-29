@@ -8202,6 +8202,12 @@ components:
                 type: string
               description: Names that must exist first, such as secret stores a saved config
                 refers to. Only the saved-config routes send it.
+            fix:
+              type: string
+              description: What to do about it, a command to run where one does it, such as
+                `mirage workspace start ID` for `workspace_stopped`. Like `message`, its wording
+                can change; show it, never parse it. The CLI prints it on a line of its own
+                (`fix:`).
           required:
             - code
             - message

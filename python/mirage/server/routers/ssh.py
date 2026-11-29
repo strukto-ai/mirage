@@ -20,6 +20,7 @@ import socket
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
+from mirage.server.constants import SSH_FIX
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.registry import WorkspaceRegistry
 from mirage.server.ssh.constants import (
@@ -61,8 +62,8 @@ async def ssh_tunnel(websocket: WebSocket, workspace_id: str) -> None:
         await websocket.send_denial_response(
             HttpError(
                 ErrorCode.NOT_SUPPORTED,
-                "SSH over HTTPS needs asyncssh; install the ssh extra "
-                "(pip install 'mirage-ai[ssh]')",
+                "SSH over HTTPS needs asyncssh, which the ssh extra installs",
+                fix=SSH_FIX,
             ).response()
         )
         return
@@ -161,8 +162,8 @@ async def codex_exec(websocket: WebSocket, workspace_id: str) -> None:
         await websocket.send_denial_response(
             HttpError(
                 ErrorCode.NOT_SUPPORTED,
-                "codex-exec needs asyncssh; install the ssh extra "
-                "(pip install 'mirage-ai[ssh]')",
+                "codex-exec needs asyncssh, which the ssh extra installs",
+                fix=SSH_FIX,
             ).response()
         )
         return

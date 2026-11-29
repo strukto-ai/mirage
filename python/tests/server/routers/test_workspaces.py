@@ -353,6 +353,10 @@ async def test_a_server_at_max_workspaces_answers_503():
         assert (
             r.json()["error"]["message"] == "server is at max_workspaces (2)"
         )
+        assert (
+            r.json()["error"]["fix"]
+            == "stop a workspace, or raise max_workspaces"
+        )
         r = await client.post(f"/v1/workspaces/{made[0]}/clone", json={})
         assert r.status_code == 503
         r = await client.post(
@@ -1760,7 +1764,8 @@ async def test_a_stopped_workspace_starts_with_its_files_and_cwd(tmp_path):
             {
                 "error": {
                     "code": "workspace_stopped",
-                    "message": "workspace 'keep' is stopped; start it first",
+                    "message": "workspace 'keep' is stopped",
+                    "fix": "mirage workspace start keep",
                 }
             },
         )

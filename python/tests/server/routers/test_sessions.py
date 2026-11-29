@@ -388,6 +388,10 @@ async def test_a_workspace_at_max_sessions_refuses_another():
         assert (
             r.json()["error"]["message"] == "workspace is at max_sessions (2)"
         )
+        assert (
+            r.json()["error"]["fix"]
+            == "close a session, or raise max_sessions"
+        )
         await client.delete(f"/v1/workspaces/{wid}/sessions/a")
         r = await client.post(
             f"/v1/workspaces/{wid}/sessions", json={"session_id": "b"}
