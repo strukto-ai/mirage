@@ -132,6 +132,14 @@ def test_a_private_key_alone_and_no_ssh_config_reach_the_client():
     assert kwargs["config"] == []
 
 
+def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
+    (tmp_path / "id.pub").write_text("public")
+    kwargs = SSHMachine(
+        "box", config={"host": "box", "identity_file": str(tmp_path / "id")}
+    )._connect_kwargs()
+    assert kwargs["agent_identities"] == [str(tmp_path / "id.pub")]
+
+
 def test_ssh_config_must_be_true_or_false():
     with pytest.raises(ValueError, match="ssh_config must be true or false"):
         SSHMachine("box", config={"host": "box", "ssh_config": "false"})

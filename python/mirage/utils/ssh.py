@@ -33,7 +33,9 @@ def connect_options(
         hostname (str | None): explicit address overriding the alias.
         port (int | None): SSH port, otherwise the client's default.
         username (str | None): login user, otherwise the client's default.
-        identity_file (str | None): explicit private key path.
+        identity_file (str | None): explicit private key path; with its
+            public key beside it (``<path>.pub``), the SSH agent offers
+            only that key, as OpenSSH's ``IdentitiesOnly`` does.
         timeout (int): bound on TCP connection and authentication in seconds.
         private_key (str | None): a private key's own text, offered
             after the one at ``identity_file``; with it set, the SSH
@@ -51,7 +53,12 @@ def connect_options(
         options["username"] = username
     keys: list[str | bytes] = []
     if identity_file is not None:
-        keys.append(str(Path(identity_file).expanduser()))
+        path = Path(identity_file).expanduser()
+        keys.append(str(path))
+        public = path.with_name(f"{path.name}.pub")
+        if private_key is None and public.exists():
+            options["agent_identities"] = [str(public)]
+            options["ignore_encrypted"] = True
     if private_key is not None:
         keys.append(private_key.encode())
         options["agent_path"] = None

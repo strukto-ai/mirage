@@ -27,7 +27,7 @@ export const SSHConfig = z.object({
     .string()
     .optional()
     .describe(
-      'Path to a private key; `~` is expanded. With neither this nor `privateKey` set, the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`) are tried.',
+      'Path to a private key; `~` is expanded. With its public key beside it (`<path>.pub`), the SSH agent offers only that key. With neither this nor `privateKey` set, the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`) are tried.',
     ),
   privateKey: secretStr()
     .optional()

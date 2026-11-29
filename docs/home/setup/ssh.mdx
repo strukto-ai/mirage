@@ -28,7 +28,10 @@ sftp -i ~/.ssh/id_ed25519 deploy@server.example.com
   so a [credential pointer](/home/service-credentials#pointer-fields) can read
   it from a secret store.
 - Without `identity_file` or `private_key`, the SSH agent and the default keys
-  in `~/.ssh` are tried. With `private_key` set, the SSH agent is not tried,
+  in `~/.ssh` are tried. With `identity_file` and its public key beside it
+  (`<path>.pub`), the agent offers only that key, as OpenSSH's
+  `IdentitiesOnly` does, so other keys in the agent cannot use up the
+  server's login attempts. With `private_key` set, the SSH agent is not tried,
   nor, in Python, Kerberos. `password` works too, but a key is preferred.
 
 ## Connect

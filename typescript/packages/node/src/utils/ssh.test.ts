@@ -14,6 +14,7 @@
 
 import { beforeEach, expect, it, vi } from 'vitest'
 import { readFile } from 'node:fs/promises'
+import type { AnyAuthMethod, BaseAgent, ParsedKey } from 'ssh2'
 import { connectOptions } from './ssh.ts'
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
@@ -67,4 +68,90 @@ it('offers a private key given as its text, with its passphrase, and reads no de
     key: 'key-text',
     passphrase: 'pass',
   })
+})
+it("limits the agent to the identity file's own key when its public half sits beside it", async () => {
+  const { OpenSSHAgent, utils } = await import('ssh2')
+  const own = utils.generateKeyPairSync('ed25519')
+  const other = utils.generateKeyPairSync('ed25519')
+  read.mockImplementation((path) =>
+    Promise.resolve(Buffer.from((path as string).endsWith('.pub') ? own.public : own.private)),
+  )
+  vi.spyOn(OpenSSHAgent.prototype, 'getIdentities').mockImplementation((cb) => {
+    cb(
+      undefined,
+      [other.public, own.public].map((key) => utils.parseKey(key) as ParsedKey),
+    )
+  })
+  vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
+  try {
+    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    const method = (options.authHandler as AnyAuthMethod[]).find((m) => m.type === 'agent')
+    expect(read).toHaveBeenCalledWith('/test-home/key.pub')
+    const agent = (method as { agent: BaseAgent<ParsedKey> }).agent
+    const offered = await new Promise<ParsedKey[]>((resolve, reject) => {
+      agent.getIdentities((err, keys) => {
+        if (err) reject(err)
+        else resolve((keys ?? []) as ParsedKey[])
+      })
+    })
+    expect(offered.map((key) => key.getPublicSSH())).toEqual([
+      (utils.parseKey(own.public) as ParsedKey).getPublicSSH(),
+    ])
+  } finally {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  }
+})
+it('offers the whole agent when the identity file has no public half beside it', async () => {
+  read.mockImplementation((path) =>
+    (path as string).endsWith('.pub')
+      ? Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }))
+      : Promise.resolve(Buffer.from('key')),
+  )
+  vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
+  try {
+    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    expect(options.authHandler).toContainEqual({
+      type: 'agent',
+      username: 'agent',
+      agent: '/tmp/agent.sock',
+    })
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+it("hands the identity file's own key to the agent to sign", async () => {
+  const { OpenSSHAgent, utils } = await import('ssh2')
+  const own = utils.generateKeyPairSync('ed25519')
+  read.mockImplementation((path) =>
+    Promise.resolve(Buffer.from((path as string).endsWith('.pub') ? own.public : own.private)),
+  )
+  const sign = vi.spyOn(OpenSSHAgent.prototype, 'sign').mockImplementation(() => true)
+  vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
+  try {
+    const options = await connectOptions('host', undefined, undefined, undefined, '~/key', 2)
+    const method = (options.authHandler as AnyAuthMethod[]).find((m) => m.type === 'agent')
+    const agent = (method as { agent: BaseAgent<ParsedKey> }).agent
+    const key = utils.parseKey(own.public) as ParsedKey
+    const data = Buffer.from('challenge')
+    const done = vi.fn()
+    agent.sign(key, data, { hash: 'sha256' }, done)
+    expect(sign).toHaveBeenCalledWith(key, data, { hash: 'sha256' }, done)
+  } finally {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  }
+})
+it('fails on a public key beside the identity file that does not parse', async () => {
+  read.mockImplementation((path) =>
+    Promise.resolve(Buffer.from((path as string).endsWith('.pub') ? 'not a key' : 'key')),
+  )
+  vi.stubEnv('SSH_AUTH_SOCK', '/tmp/agent.sock')
+  try {
+    await expect(
+      connectOptions('host', undefined, undefined, undefined, '~/key', 2),
+    ).rejects.toThrow('/test-home/key.pub')
+  } finally {
+    vi.unstubAllEnvs()
+  }
 })

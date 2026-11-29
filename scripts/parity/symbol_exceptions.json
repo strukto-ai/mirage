@@ -1962,6 +1962,11 @@
    "typescript_only": {
     "MachineOwners": "core cannot read the host's boot, pid or process table, so Node's Workspace hands WorkspaceMeta these two calls; Python's meta imports host_owner and owner_runs from machine/program directly."
    }
+  },
+  "utils/ssh": {
+   "typescript_only": {
+    "agentFor": "Wraps ssh2's agent to offer only the identity file's key, as OpenSSH's IdentitiesOnly does; asyncssh takes agent_identities instead."
+   }
   }
  }
 }

@@ -61,7 +61,7 @@ mount.
   Password for password authentication; prefer `identityFile`.
 </ResponseField>
 <ResponseField name="identityFile" type={"string"}>
-  Path to a private key; `~` is expanded. With neither this nor `privateKey` set, the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`) are tried.
+  Path to a private key; `~` is expanded. With its public key beside it (`<path>.pub`), the SSH agent offers only that key. With neither this nor `privateKey` set, the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`) are tried.
 </ResponseField>
 <ResponseField name="privateKey" type={"string"} post={["secret"]}>
   A private key's own text, such as one a credential pointer reads from a secret store; offered after `identityFile`'s. When set, the SSH agent is not tried.
@@ -90,7 +90,8 @@ Fields marked secret are redacted in snapshots.
 The mount offers, in order, the key at `identityFile`, then the key text in
 `privateKey`, which a [credential pointer](/home/service-credentials#pointer-fields)
 can read from a secret store. Without either, it tries the SSH agent and the
-default keys in `~/.ssh`. With `privateKey` set, it does not try the SSH
+default keys in `~/.ssh`. With `identityFile` and its public key beside it
+(`<path>.pub`), the agent offers only that key. With `privateKey` set, it does not try the SSH
 agent. `passphrase` unlocks an encrypted key. `password` works too, but a key
 is preferred.
 

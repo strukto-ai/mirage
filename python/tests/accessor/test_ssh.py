@@ -78,6 +78,24 @@ def test_connect_kwargs_leave_out_the_ssh_config_file():
     )
 
 
+def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
+    key = tmp_path / "id"
+    key.write_text("private")
+    (tmp_path / "id.pub").write_text("public")
+    kw = _connect_kwargs(SSHConfig(host="dev", identity_file=str(key)))
+    assert kw["agent_identities"] == [str(tmp_path / "id.pub")]
+    assert kw["ignore_encrypted"] is True
+
+
+def test_an_identity_file_without_its_public_key_leaves_the_agent_whole(
+    tmp_path,
+):
+    kw = _connect_kwargs(
+        SSHConfig(host="dev", identity_file=str(tmp_path / "id"))
+    )
+    assert not {"agent_identities", "ignore_encrypted"} & kw.keys()
+
+
 def test_connect_kwargs_passphrase_rides_the_identity_file():
     kw = _connect_kwargs(SSHConfig(host="dev", passphrase="pp"))
     assert "passphrase" not in kw
