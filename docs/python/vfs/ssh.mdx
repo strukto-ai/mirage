@@ -56,7 +56,7 @@ or `js` should run scripts from the mount.
   Login user; unset uses the local user name unless `~/.ssh/config` sets one for the host.
 </ResponseField>
 <ResponseField name="identity_file" type={"str"}>
-  Path to a private key; `~` is expanded. With neither this nor `private_key` set, the SSH agent and the default keys in `~/.ssh` are tried.
+  Path to a private key; `~` is expanded. With its public key beside it (`<path>.pub`), the SSH agent offers only that key. With neither this nor `private_key` set, the SSH agent and the default keys in `~/.ssh` are tried.
 </ResponseField>
 <ResponseField name="private_key" type={"str"} post={["secret"]}>
   A private key's own text, such as one a credential pointer reads from a secret store; offered after `identity_file`'s. When set, the SSH agent and Kerberos are not tried.
@@ -88,7 +88,8 @@ Fields marked secret are redacted in snapshots.
 The mount offers, in order, the key at `identity_file`, then the key text in
 `private_key`, which a [credential pointer](/home/service-credentials#pointer-fields)
 can read from a secret store. Without either, it tries the SSH agent and the
-default keys in `~/.ssh`. With `private_key` set, it tries neither the SSH
+default keys in `~/.ssh`. With `identity_file` and its public key beside it
+(`<path>.pub`), the agent offers only that key. With `private_key` set, it tries neither the SSH
 agent nor Kerberos. `passphrase` unlocks an encrypted key. `password` works
 too, but a key is preferred.
 

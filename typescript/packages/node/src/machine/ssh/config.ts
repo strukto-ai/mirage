@@ -32,7 +32,10 @@ export interface SSHMachineConfig extends MachineConfig {
   port?: number
   /** Login user; absent lets the client pick. */
   username?: string
-  /** Private key path (`~` expands). */
+  /**
+   * Private key path (`~` expands); with its public key beside it, the
+   * agent offers only that key.
+   */
   identityFile?: string
   /**
    * A private key's own text, such as one a credential pointer reads from

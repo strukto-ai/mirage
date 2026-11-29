@@ -29,9 +29,10 @@ class SSHConfig(BaseModel):
     """Login user; unset uses the local user name unless `~/.ssh/config`
     sets one for the host."""
     identity_file: str | None = None
-    """Path to a private key; `~` is expanded. With neither this nor
-    `private_key` set, the SSH agent and the default keys in `~/.ssh` are
-    tried."""
+    """Path to a private key; `~` is expanded. With its public key beside it
+    (`<path>.pub`), the SSH agent offers only that key. With neither this
+    nor `private_key` set, the SSH agent and the default keys in `~/.ssh`
+    are tried."""
     private_key: SecretStr | None = None
     """A private key's own text, such as one a credential pointer reads
     from a secret store; offered after `identity_file`'s. When set, the

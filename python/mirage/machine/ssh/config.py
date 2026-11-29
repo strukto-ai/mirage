@@ -34,7 +34,8 @@ class SSHMachineConfig(MachineConfig):
         port (int | None): sshd port; None means 22.
         username (str | None): login user; None lets the client pick.
         identity_file (str | None): private key path (``~`` expands);
-            None uses the running agent and default keys.
+            with its public key beside it, the agent offers only that
+            key. None uses the running agent and default keys.
         private_key (str | None): a private key's own text, such as
             one a credential pointer reads from a secret store; offered
             after ``identity_file``'s. When set, the SSH agent and
