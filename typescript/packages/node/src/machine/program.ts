@@ -1109,9 +1109,9 @@ const DECODER = new TextDecoder()
 const EXTRA_INPUT_PATH = '/dev/fd/5'
 
 // Node hands a child extra channels as sockets, which Linux cannot open
-// through /dev/fd, so `cat` copies channel 3 into a real pipe the shell
-// makes, which the command finds on channel 5 with its own stdin kept.
-const EXTRA_INPUT_RELAY = 'exec 4<&0; cat <&3 3<&- | "$0" "$@" 5<&0 0<&4 4<&- 3<&-'
+// through /dev/fd, so this script's `cat` copies channel 3 into a real pipe
+// the shell makes, which the command finds on channel 5 with its own stdin.
+const EXTRA_INPUT_RELAY = fileURLToPath(new URL('./extra_input.sh', import.meta.url))
 
 /**
  * Start `command` leading a process group of its own, reading `data` from
@@ -1131,7 +1131,7 @@ async function spawnWithInput(
       ? new Error(hint)
       : Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })
   }
-  const child = spawn('/bin/sh', ['-c', EXTRA_INPUT_RELAY, found, ...args], {
+  const child = spawn('/bin/sh', [EXTRA_INPUT_RELAY, found, ...args], {
     ...options,
     stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
   })
