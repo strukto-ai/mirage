@@ -239,9 +239,10 @@ function writable(ctx: CondContext, val: string | PathSpec): boolean {
 
 function toInt(ctx: CondContext, text: string): bigint {
   const read = INTEGER_RE.exec(text)
-  const [sign, digits] = [read?.[1] ?? '', read?.[2] ?? '']
-  // The leading zeros are off the digits, so a run too long for 64 bits is
-  // refused without converting it, however long the operand is.
+  const sign = read?.[1] ?? ''
+  // With the leading zeros off, a run too long for 64 bits is refused
+  // without converting it, however long the operand is.
+  const digits = (read?.[2] ?? '').replace(/^0+/, '')
   if (read !== null && digits.length <= INTEGER_DIGITS) {
     const value = BigInt(`${sign}${digits === '' ? '0' : digits}`)
     if (value >= INTEGER_MIN && value <= INTEGER_MAX) return value
