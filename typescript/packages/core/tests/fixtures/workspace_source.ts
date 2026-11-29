@@ -1,0 +1,74 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import type { ViteUserConfig } from 'vitest/config'
+
+const PACKAGES = fileURLToPath(new URL('../../../', import.meta.url))
+
+interface Manifest {
+  name: string
+  exports?: Record<string, string | { import: string }>
+}
+
+interface Alias {
+  find: RegExp
+  replacement: string
+}
+
+function pattern(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+function sourceAliases(): Alias[] {
+  const exact: Alias[] = []
+  const wildcard: Alias[] = []
+  for (const dir of readdirSync(PACKAGES)) {
+    const path = `${PACKAGES}${dir}/package.json`
+    if (!existsSync(path)) continue
+    const manifest = JSON.parse(readFileSync(path, 'utf8')) as Manifest
+    for (const [key, target] of Object.entries(manifest.exports ?? {})) {
+      const name = `${manifest.name}${key.slice(1)}`
+      const file =
+        typeof target === 'string'
+          ? `${PACKAGES}${dir}/${target.slice(2)}`
+          : `${PACKAGES}${dir}/src/${target.import.slice('./dist/'.length).replace(/\.js$/, '.ts')}`
+      const [head, tail] = name.split('*')
+      if (tail === undefined) {
+        exact.push({ find: new RegExp(`^${pattern(name)}$`), replacement: file })
+      } else {
+        wildcard.push({
+          find: new RegExp(`^${pattern(head ?? '')}(.+)${pattern(tail)}$`),
+          replacement: file.replace('*', '$1'),
+        })
+      }
+    }
+  }
+  return [...exact, ...wildcard]
+}
+
+// Every workspace package a test imports resolves to the source its dist file
+// is built from, so a test runs the code as that package's own tests do: the
+// lines it reaches count toward that package's coverage, and a change to a
+// package needs no rebuild before another package's tests. A file a package
+// ships as is (a wasm module) keeps its dist path. A coverage include matches
+// anywhere in a loaded file's path, so allowExternal reports the other
+// packages' files a test runs; their untested files are not, since only this
+// package's root is searched for those.
+export const WORKSPACE_SOURCE: ViteUserConfig = {
+  resolve: { alias: sourceAliases() },
+  test: { coverage: { allowExternal: true } },
+}

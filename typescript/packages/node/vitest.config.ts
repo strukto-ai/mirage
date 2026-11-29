@@ -12,18 +12,23 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { defineConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
 
-export default defineConfig({
-  test: {
-    environment: 'node',
-    include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
-    // This package's tests do real I/O: temp directories, Redis connections,
-    // and the lazy `redis` import the first case in a worker pays for.
-    // Vitest's 5s default is sized for pure computation, and the first Redis
-    // test in a file was already marginal under the full 200-file run.
-    testTimeout: 15_000,
-    // Where a test file finds the run's kit fakes; it starts none itself.
-    globalSetup: ['../core/tests/fixtures/kit_fake_setup.ts'],
-  },
-})
+import { WORKSPACE_SOURCE } from '../core/tests/fixtures/workspace_source.ts'
+
+export default mergeConfig(
+  WORKSPACE_SOURCE,
+  defineConfig({
+    test: {
+      environment: 'node',
+      include: ['src/**/*.test.ts', 'tests/**/*.test.ts'],
+      // This package's tests do real I/O: temp directories, Redis connections,
+      // and the lazy `redis` import the first case in a worker pays for.
+      // Vitest's 5s default is sized for pure computation, and the first Redis
+      // test in a file was already marginal under the full 200-file run.
+      testTimeout: 15_000,
+      // Where a test file finds the run's kit fakes; it starts none itself.
+      globalSetup: ['../core/tests/fixtures/kit_fake_setup.ts'],
+    },
+  }),
+)

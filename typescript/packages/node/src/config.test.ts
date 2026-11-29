@@ -1331,8 +1331,10 @@ describe('clis section', () => {
 // `vfs:` names a backend, so a deployment ships a runtime as a file
 // with no host program calling registerRuntime.
 describe('machines runtime: reference', () => {
+  // Core's source, the core these tests run (vitest.config.ts): the loader
+  // checks the class against its own Runtime, so the file must extend that one.
   const CORE = pathToFileURL(
-    resolve(fileURLToPath(import.meta.url), '../../../core/dist/index.js'),
+    resolve(fileURLToPath(import.meta.url), '../../../core/src/index.ts'),
   ).href
   const BOX =
     `import {LINE_EXECUTOR, Runtime} from ${JSON.stringify(CORE)}\n` +
@@ -1446,7 +1448,7 @@ describe('machines runtime: reference', () => {
 // from YAML without registering a factory in a host program.
 describe('mounts vfs: reference', () => {
   const CORE_RES = pathToFileURL(
-    resolve(fileURLToPath(import.meta.url), '../../../core/dist/index.js'),
+    resolve(fileURLToPath(import.meta.url), '../../../core/src/index.ts'),
   ).href
   const BACKEND =
     `import {RAMVFS} from ${JSON.stringify(CORE_RES)}\n` +
@@ -1494,12 +1496,13 @@ describe('mounts vfs: reference', () => {
 // own program tree from YAML instead of from a host program.
 describe('clis cli: reference', () => {
   // The fixture lives in a tmpdir with no node_modules of its own, so it
-  // imports core's built entry by URL. A real deployment's file sits in
-  // its own project and writes the bare specifier. Core is ESM-only with
-  // no `require` condition, so createRequire cannot resolve it and the
-  // path is spelled against this monorepo's layout.
+  // imports core by URL. A real deployment's file sits in its own project
+  // and writes the bare specifier. Core is ESM-only with no `require`
+  // condition, so createRequire cannot resolve it and the path is spelled
+  // against this monorepo's layout: core's source, which is the core these
+  // tests run (vitest.config.ts), so the fixture's classes are the loader's.
   const CORE = pathToFileURL(
-    resolve(fileURLToPath(import.meta.url), '../../../core/dist/index.js'),
+    resolve(fileURLToPath(import.meta.url), '../../../core/src/index.ts'),
   ).href
   const SPEC =
     `import {CLI, CLIHandler, CommandSpec} from ${JSON.stringify(CORE)}\n` +
