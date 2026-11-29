@@ -120,6 +120,10 @@ REFUSED = {
         "  /h: {vfs: ssh, config: {host: h, private_key: '${KEY}'}}\n",
         "ssh_config",
     ),
+    "an ssh machine reading its config file": (
+        "machines:\n  box: {provider: ssh, host: h, private_key: '${KEY}'}\n",
+        "ssh_config",
+    ),
     "dropbox with an app secret": (
         "  /d: {vfs: dropbox, config: "
         "{access_token: '${TOKEN}', client_secret: '${SECRET}'}}\n",

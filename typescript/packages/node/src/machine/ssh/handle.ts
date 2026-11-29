@@ -20,7 +20,7 @@ import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { currentCaller } from '@struktoai/mirage-core/context/session_context'
 import { PIPE_TRANSPORT, type PipeTransport } from '@struktoai/mirage-core/machine/mixin'
-import { requireId } from '@struktoai/mirage-core/machine/config'
+import { boolOf, requireId } from '@struktoai/mirage-core/machine/config'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -61,10 +61,7 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
   constructor(name: string, config?: SSHMachineConfig) {
     super(name, config, SSHMachine.configFields)
     requireId('ssh', 'host', this.config.host)
-    const sshConfig: unknown = this.config.sshConfig
-    if (sshConfig !== undefined && typeof sshConfig !== 'boolean') {
-      throw new Error(`ssh sshConfig must be true or false, got ${JSON.stringify(sshConfig)}`)
-    }
+    boolOf('ssh', 'sshConfig', this.config.sshConfig)
   }
 
   /** The host ssh reaches. */

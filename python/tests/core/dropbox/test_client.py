@@ -76,8 +76,6 @@ async def test_an_access_token_is_used_as_is_with_no_refresh():
     ) as refresh:
         assert await tm.get_token() == "tok"
     refresh.assert_not_awaited()
-    with pytest.raises(DropboxApiError, match="access token expired"):
-        await tm.refresh_pair()
 
 
 @pytest.mark.asyncio

@@ -48,8 +48,8 @@ from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource
 from mirage.machine.config import (
     MachineConfig,
+    bool_of,
     check_mount_type,
-    read_ahead_adapts_of,
     read_ahead_bytes,
 )
 from mirage.machine.constants import (
@@ -429,8 +429,8 @@ class MachineHandle:
         read_ahead_total = read_ahead_bytes(
             self.provider, self.config.read_ahead_total, "read_ahead_total"
         )
-        read_ahead_adapts = read_ahead_adapts_of(
-            self.provider, self.config.read_ahead_adapts
+        read_ahead_adapts = bool_of(
+            self.provider, "read_ahead_adapts", self.config.read_ahead_adapts
         )
         if self.config.mount_type is not None:
             if not isinstance(self, PipeTransportMixin):

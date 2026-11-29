@@ -12,10 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
 from dataclasses import dataclass
 
-from mirage.machine.config import MachineConfig, require_id
+from mirage.machine.config import MachineConfig, bool_of, require_id
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -55,8 +54,4 @@ class SSHMachineConfig(MachineConfig):
 
     def __post_init__(self) -> None:
         require_id("ssh", "host", self.host)
-        if not isinstance(self.ssh_config, bool):
-            raise ValueError(
-                "ssh ssh_config must be true or false, "
-                f"got {json.dumps(self.ssh_config)}"
-            )
+        bool_of("ssh", "ssh_config", self.ssh_config)

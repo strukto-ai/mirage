@@ -71,15 +71,13 @@ export const MachineConfig = {
 } satisfies ConfigFields<MachineConfig>
 
 /**
- * `readAheadAdapts` as set, null when unset; fail loud on one that is not
- * true or false. Mirrors Python's `read_ahead_adapts_of`.
+ * A true-or-false setting as set, null when unset; fail loud on one that is
+ * not true or false. Mirrors Python's `bool_of`.
  */
-export function readAheadAdaptsOf(provider: string, value: unknown): boolean | null {
+export function boolOf(provider: string, name: string, value: unknown): boolean | null {
   if (value === undefined || value === null) return null
   if (typeof value !== 'boolean') {
-    throw new Error(
-      `${provider} readAheadAdapts must be true or false, got ${JSON.stringify(value)}`,
-    )
+    throw new Error(`${provider} ${name} must be true or false, got ${JSON.stringify(value)}`)
   }
   return value
 }

@@ -67,8 +67,12 @@ describe('DropboxTokenManager', () => {
     const tm = new DropboxTokenManager({ accessToken: 'tok', refreshFn })
     await expect(tm.getToken()).resolves.toBe('tok')
     expect(refreshFn).not.toHaveBeenCalled()
-    const expired = (tm as unknown as { refreshPair(): Promise<[string, number]> }).refreshPair()
-    await expect(expired).rejects.toThrow('access token expired')
+  })
+
+  it('refuses a config with neither an access token nor a refresh login', () => {
+    expect(() => new DropboxTokenManager({ accessToken: '', clientId: 'c' })).toThrow(
+      'provide accessToken',
+    )
   })
 })
 

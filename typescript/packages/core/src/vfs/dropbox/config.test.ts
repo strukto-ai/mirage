@@ -20,6 +20,13 @@ it('takes an access token with no app key', () => {
   expect(parseConfigWithSchema(DropboxConfig, { access_token: 't' }).accessToken).toBe('t')
 })
 
-it('refuses a refresh login without the app key', () => {
-  expect(() => parseConfigWithSchema(DropboxConfig, { refresh_token: 'r' })).toThrow('accessToken')
+const LOGIN: Record<string, string> = { client_id: 'c', refresh_token: 'r' }
+
+it('takes a full refresh login', () => {
+  expect(parseConfigWithSchema(DropboxConfig, LOGIN).accessToken).toBeUndefined()
+})
+
+it.each([...Object.keys(LOGIN), 'access_token'])('refuses a login with an empty %s', (missing) => {
+  const config = missing in LOGIN ? { ...LOGIN, [missing]: '' } : { access_token: '' }
+  expect(() => parseConfigWithSchema(DropboxConfig, config)).toThrow('accessToken')
 })
