@@ -142,6 +142,7 @@ describe('VFSName', () => {
       'oci',
       'onedrive',
       'opfs',
+      'outlook',
       'postgres',
       'qdrant',
       'qingstor',
