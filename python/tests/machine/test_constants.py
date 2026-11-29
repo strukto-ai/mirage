@@ -37,6 +37,7 @@ from mirage.machine.constants import (
     RUN_WRAPPER_JOINED,
     SSHFS_LINE,
     SSHFS_OPTIONS,
+    SSHFS_UNSIZED_OPTIONS,
     TOOLS_PATH,
     darwin_start,
     decode_output,
@@ -520,6 +521,13 @@ def test_sshfs_keeps_names_and_attributes_a_second_and_never_contents():
         "dir_cache=no",
         "direct_io",
     } <= set(SSHFS_OPTIONS.split(","))
+
+
+def test_sshfs_over_unsized_files_keeps_no_attributes():
+    options = SSHFS_UNSIZED_OPTIONS.split(",")
+    assert set(options) == set(SSHFS_OPTIONS.split(",")) - {
+        "attr_timeout=1"
+    } | {"attr_timeout=0"}
 
 
 # Stand-ins for the tools SSHFS_LINE calls, on a PATH of their own: sudo

@@ -25,7 +25,8 @@ import {
   FSPROTO_VERSION,
   FSPROTO_WHOLE_BYTES,
 } from './constants.ts'
-import { type Frame, FrameReader, FsprotoServer, bounded, encodeFrame } from './fsproto.ts'
+import { type Frame, FrameReader, FsprotoServer, bounded, encodeFrame, wire } from './fsproto.ts'
+import type { MountAttrs } from './types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -175,6 +176,29 @@ async function watched(
   const serving = server.serve(end.reader, end.writer)
   return { server, end, serving }
 }
+
+function attrsOf(sized: boolean): MountAttrs {
+  const at = new Date(0)
+  return {
+    mtime: at,
+    atime: at,
+    ctime: at,
+    nlink: 1,
+    size: 0,
+    mode: 0o100644,
+    uid: 0,
+    gid: 0,
+    rdev: 0,
+    sized,
+  }
+}
+
+describe('wire', () => {
+  it('marks only a file of unknown size', () => {
+    expect(wire(attrsOf(false)).u).toBe(true)
+    expect('u' in wire(attrsOf(true))).toBe(false)
+  })
+})
 
 describe('encodeFrame', () => {
   // The bytes mirage-fuse's and Python's tests check too.

@@ -137,7 +137,7 @@ function under(path: string, prefix: string): boolean {
 
 /** Attributes as fsproto carries them, times in milliseconds. */
 export function wire(a: MountAttrs): Head {
-  return {
+  const head: Head = {
     m: a.mode,
     s: a.size,
     a: a.atime.getTime(),
@@ -146,6 +146,8 @@ export function wire(a: MountAttrs): Head {
     n: a.nlink,
     r: a.rdev,
   }
+  if (!a.sized) head.u = true
+  return head
 }
 
 function num(value: unknown): number | null {

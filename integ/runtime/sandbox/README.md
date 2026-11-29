@@ -21,7 +21,8 @@ folder, by a `..` or an absolute path, reaches the box as a link, which
 sshfs refuses since the fix for CVE-2026-47187 unless told otherwise, and an
 absolute target resolves on the box's own disk. A served file shows as owned by the box's user, so git
 takes a repository there as its own. A rename over an existing name lands, through the
-posix-rename extension the server names. Each `ssh` case has a `mirage` twin, the
+posix-rename extension the server names. A file its mount cannot size until
+it is read shows a program its length once the program opens it. Each `ssh` case has a `mirage` twin, the
 same mounts served by mirage-fuse, which answers alike except that a write into a
 read-only mount says `Read-only file system`, as Mirage does, where sshfs can only say
 `Permission denied`. mirage-fuse sends a file's writes ahead of their answers and its close

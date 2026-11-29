@@ -439,6 +439,9 @@ class MountCore:
             atime=when if atime is None else atime,
             mtime=when,
             ctime=when,
+            sized=size is not None
+            or s.size is not None
+            or s.type is not FileType.FILE,
         )
 
     async def root_attrs(self) -> MountAttrs:

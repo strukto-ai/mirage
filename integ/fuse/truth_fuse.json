@@ -19,6 +19,7 @@
   "singular_raises_multi": true,
   "collision_rejected": true,
   "api_stat_preopen_ok": true,
+  "api_fstat_open": 16,
   "api_cat": "{\"messages\": 2}",
   "api_size_postread": 16,
   "big_write_body_matches": true,

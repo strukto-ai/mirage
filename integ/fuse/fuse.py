@@ -387,6 +387,9 @@ def run_sizeless_probe(result: dict[str, ProbeValue]) -> None:
         expected_pre = len(API_CONTENT) if sys.platform == "win32" else 0
         result["api_stat_preopen_ok"] = pre == expected_pre
         with open(api_file, "rb") as fh:
+            # A tool that sizes the file it opened (tail -c, a zip reader)
+            # asks fstat, which sees the length the open read.
+            result["api_fstat_open"] = os.fstat(fh.fileno()).st_size
             result["api_cat"] = fh.read().decode().strip()
         result["api_size_postread"] = os.path.getsize(api_file)
     finally:

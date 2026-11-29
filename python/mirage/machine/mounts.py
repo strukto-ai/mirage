@@ -56,6 +56,7 @@ from mirage.machine.constants import (
     SSHFS_LINKS_OPTION,
     SSHFS_OPTIONS,
     SSHFS_SOURCE_PREFIX,
+    SSHFS_UNSIZED_OPTIONS,
     SYNTHETIC_CONF,
     UNMOUNT_WAIT_SECONDS,
     VIEW_KEYS,
@@ -265,6 +266,24 @@ def served_prefixes(
     return top_prefixes(p for p in prefixes if p.rstrip("/") not in own)
 
 
+def sizes_known(files: Files, prefix: str) -> bool:
+    """Whether every mount the session sees at or under ``prefix`` sizes
+    its files without reading them.
+
+    Args:
+        files (Files): the session's files.
+        prefix (str): a served prefix.
+    """
+    base = prefix.rstrip("/")
+    return all(
+        m.sizes_always_known
+        for m in reader_of(files).shown()
+        if not base
+        or m.prefix.rstrip("/") == base
+        or m.prefix.startswith(base + "/")
+    )
+
+
 def mount_paths(prefixes: Iterable[str]) -> set[str]:
     """The mountpoints a machine could hold of ``prefixes``.
 
@@ -371,7 +390,7 @@ def mirage_fuse_line(source: str, prefix: str, log: str) -> str:
     )
 
 
-def sshfs_line(source: str, prefix: str, log: str) -> str:
+def sshfs_line(source: str, prefix: str, log: str, sized: bool = True) -> str:
     """The pipe command that mounts ``source`` at ``prefix`` with sshfs,
     its errors in ``log``. It passes SSHFS_LINKS_OPTION only when the
     machine's sshfs names it in its help, which reads no input, so the
@@ -384,9 +403,13 @@ def sshfs_line(source: str, prefix: str, log: str) -> str:
         source (str): the sshfs source.
         prefix (str): the mountpoint.
         log (str): the log's path in the machine.
+        sized (bool): whether every mount under ``prefix`` sizes its
+            files without reading them; otherwise the kernel keeps no
+            attributes (SSHFS_UNSIZED_OPTIONS).
     """
+    options = SSHFS_OPTIONS if sized else SSHFS_UNSIZED_OPTIONS
     return (
-        f'o={SSHFS_OPTIONS}; case "$(sshfs -h 2>&1)" in '
+        f'o={options}; case "$(sshfs -h 2>&1)" in '
         f'*{SSHFS_LINKS_OPTION}*) o="$o,{SSHFS_LINKS_OPTION}";; esac; '
         'u=$(id -u 2>/dev/null) && g=$(id -g 2>/dev/null) && o="$o,uid=$u,gid=$g"; '
         f'exec sshfs -f -o "$o" {single_quote(source)} {single_quote(prefix)} '
@@ -1246,6 +1269,7 @@ class MachineMounts:
                         prefix,
                         present,
                         folder,
+                        sizes_known(files, prefix),
                     )
             except BaseException:
                 await self._unmount()
@@ -1322,6 +1346,7 @@ class MachineMounts:
         prefix: str,
         present: dict[str, tuple[str, str]],
         folder: str,
+        sized: bool,
     ) -> None:
         self._under[prefix] = present.get(prefix)
         old, kind = present.get(prefix, ("", ""))
@@ -1340,7 +1365,7 @@ class MachineMounts:
         source = f"{self._name}-{self._instance}-{self._serves}:{prefix}"
         self._sources.add(source)
         pipe = await self._open_pipe(
-            sshfs_line(source, point, log_path)
+            sshfs_line(source, point, log_path, sized)
             if self._transport == "ssh"
             else mirage_fuse_line(source, point, log_path)
         )

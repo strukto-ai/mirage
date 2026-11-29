@@ -127,16 +127,24 @@ pub struct Attrs {
     pub kept: bool,
     pub watched: bool,
     pub xattrs: bool,
+    /// Whether `size` is the file's length; false when the host does not
+    /// know it until the file is read (`u`): its 0 is a stand-in, so
+    /// neither the client nor the kernel keeps it, and a stat after the
+    /// open sees the length the open read.
+    pub sized: bool,
 }
 
 impl Attrs {
     /// The attributes in a reply's `a` (or a listing row), kept when the
     /// reply's `k` says so and the row's own `k`, which a folder another
     /// mount serves carries, does not say otherwise; watched when the
-    /// reply's `w` says a policy judges every call.
+    /// reply's `w` says a policy judges every call; not sized when the
+    /// row's `u` says its size is not known until it is read.
     pub fn parse(value: &Value, kept: bool, watched: bool) -> Option<Attrs> {
         let f = |key: &str| value.get(key).and_then(Value::as_f64);
-        let kept = !watched && kept && value.get("k").and_then(Value::as_bool) != Some(false);
+        let sized = value.get("u").and_then(Value::as_bool) != Some(true);
+        let kept =
+            !watched && sized && kept && value.get("k").and_then(Value::as_bool) != Some(false);
         Some(Attrs {
             mode: f("m")? as u32,
             size: f("s").unwrap_or(0.0) as u64,
@@ -148,6 +156,7 @@ impl Attrs {
             kept,
             watched,
             xattrs: value.get("x").and_then(Value::as_bool) == Some(true),
+            sized,
         })
     }
 
@@ -176,7 +185,7 @@ type Stream = (String, u64, Vec<(String, Attrs)>);
 
 impl Known {
     fn fresh(&self) -> bool {
-        self.attrs.kept || (!self.attrs.watched && self.at.elapsed() < SHORT)
+        self.attrs.kept || (!self.attrs.watched && self.attrs.sized && self.at.elapsed() < SHORT)
     }
 }
 
@@ -646,7 +655,7 @@ fn ms(when: TimeOrNow) -> Value {
 fn ttl(attrs: &Attrs) -> Duration {
     if attrs.kept {
         LONG
-    } else if attrs.watched {
+    } else if attrs.watched || !attrs.sized {
         Duration::ZERO
     } else {
         SHORT
@@ -1574,6 +1583,7 @@ impl MirageFs {
                 kept: false,
                 watched: false,
                 xattrs: false,
+                sized: true,
             });
             let parent = match split(&dir) {
                 Some((up, _)) if dir != self.shared.root => self.ino(&up),
@@ -1719,6 +1729,7 @@ impl Filesystem for MirageFs {
                     kept: true,
                     watched: false,
                     xattrs: false,
+                    sized: true,
                 };
                 return reply.entry(&LONG, &self.attr(0, &gone), Generation(0));
             }
@@ -3457,6 +3468,22 @@ mod tests {
         let mut later = kept.clone();
         later.mtime = 2000.0;
         assert_ne!(kept.version(), later.version());
+    }
+
+    #[test]
+    fn a_file_of_unknown_size_is_kept_by_neither_the_client_nor_the_kernel() {
+        let row = json!({"m": 0o100644, "s": 0, "u": true});
+        let unknown = Attrs::parse(&row, true, false).unwrap();
+        assert!(!unknown.sized && !unknown.kept);
+        assert_eq!(ttl(&unknown), Duration::ZERO);
+        let known = Known {
+            attrs: unknown,
+            at: Instant::now(),
+        };
+        assert!(!known.fresh());
+        let sized = Attrs::parse(&json!({"m": 0o100644, "s": 3}), false, false).unwrap();
+        assert!(sized.sized);
+        assert_eq!(ttl(&sized), SHORT);
     }
 
     #[test]

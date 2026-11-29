@@ -80,7 +80,7 @@ import {
 } from '@struktoai/mirage-core'
 import type { Language } from '@struktoai/mirage-core/runtime/types'
 import type { Handed } from '@struktoai/mirage-core/vfs/types'
-import type { FileStat } from '@struktoai/mirage-core/types'
+import { FileType, type FileStat } from '@struktoai/mirage-core/types'
 
 const BACKEND_READS = new WeakMap<BaseVFS, string[]>()
 
@@ -805,6 +805,32 @@ function nativeCalls(ws: Workspace): string[] {
  * commands do, and with no readTree of its own, as such a mount has none,
  * find stats each entry.
  */
+/**
+ * A RAM mount that names no file's size, as an API mount whose service sizes
+ * a file only by sending it: its stat, listing and tree rows carry none.
+ * Mirrors Python's `SizelessRAMVFS`.
+ */
+class SizelessRAMVFS extends RAMVFS {
+  override readonly sizesAlwaysKnown = false
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    return sizeless(await super.stat(path))
+  }
+
+  override async readdir(path: PathSpec): Promise<FileStat[]> {
+    return (await super.readdir(path)).map(sizeless)
+  }
+
+  override async readTree(path: PathSpec, handed?: Handed): Promise<Map<string, FileStat> | null> {
+    const tree = await super.readTree(path, handed)
+    return tree === null ? null : new Map([...tree].map(([key, row]) => [key, sizeless(row)]))
+  }
+}
+
+function sizeless(row: FileStat): FileStat {
+  return row.type === FileType.FILE ? row.with({ size: null }) : row
+}
+
 class FailingRAMVFS extends RAMVFS {
   static {
     Object.defineProperty(
@@ -843,6 +869,7 @@ class FailingRAMVFS extends RAMVFS {
 
 async function buildVfs(spec: MountSpecJson, runId: string): Promise<BaseVFS> {
   if (spec.vfs === 'shortcuts') return new ShortcutRAMVFS()
+  if (spec.vfs === 'sizeless') return new SizelessRAMVFS()
   if (spec.vfs === 'ram') {
     const vfs =
       spec.failing !== undefined ? new FailingRAMVFS(spec.failing) : new RAMVFS(spec.config ?? {})

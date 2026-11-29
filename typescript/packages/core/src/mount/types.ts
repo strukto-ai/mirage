@@ -34,6 +34,12 @@ export interface MountAttrs {
   uid: number
   gid: number
   rdev: number
+  /**
+   * Whether `size` is the file's length; false for a file its mount cannot
+   * size until it is read, whose 0 a client must ask again for rather than
+   * keep.
+   */
+  sized: boolean
 }
 
 /** One open file, whichever entry point opened it. */

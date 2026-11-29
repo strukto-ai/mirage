@@ -511,6 +511,26 @@ class _Sizeless:
 
 
 @pytest.mark.asyncio
+async def test_a_size_unknown_file_is_sized_only_while_a_handle_holds_it():
+    # Its 0 is a stand-in, marked so a client asks again; an open reads it
+    # whole, and its length answers by handle and by path until release.
+    ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("tee /data/a.txt", stdin=b"0123456789")
+    core = MountCore(_Sizeless(ws.vfs))
+    before = await core.getattr("/data/a.txt")
+    assert (before.size, before.sized) == (0, False)
+    fh = await core.open("/data/a.txt")
+    held = await core.fgetattr("/data/a.txt", fh)
+    by_path = await core.getattr("/data/a.txt")
+    assert (held.size, held.sized) == (10, True)
+    assert (by_path.size, by_path.sized) == (10, True)
+    await core.release(fh)
+    after = await core.getattr("/data/a.txt")
+    assert (after.size, after.sized) == (0, False)
+    assert (await core.getattr("/data")).sized
+
+
+@pytest.mark.asyncio
 async def test_o_trunc_open_hydrates_through_the_renderer():
     # An O_TRUNC open of a size-unknown file whose extension renders must
     # serve the rendered body of the now-empty file, not raw emptiness.

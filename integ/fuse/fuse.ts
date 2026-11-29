@@ -93,6 +93,14 @@ async function runSizelessProbe(
     const pre = (await stat(apiFile)).size
     const expectedPre = process.platform === 'win32' ? API_CONTENT.length : 0
     result.api_stat_preopen_ok = pre === expectedPre
+    // A tool that sizes the file it opened (tail -c, a zip reader) asks
+    // fstat, which sees the length the open read.
+    const opened = await open(apiFile, 'r')
+    try {
+      result.api_fstat_open = (await opened.stat()).size
+    } finally {
+      await opened.close()
+    }
     result.api_cat = (await readFile(apiFile, 'utf8')).trim()
     result.api_size_postread = (await stat(apiFile)).size
   } finally {

@@ -52,6 +52,7 @@ from mirage.machine.constants import (
     SSHFS_LINE,
     SSHFS_LINKS_OPTION,
     SSHFS_OPTIONS,
+    SSHFS_UNSIZED_OPTIONS,
     is_run,
 )
 from mirage.machine.handle import MachineHandle
@@ -66,6 +67,7 @@ from mirage.machine.mounts import (
     mount_table,
     running_line,
     served_prefixes,
+    sizes_known,
     source_name,
     sshfs_line,
     top_prefixes,
@@ -653,6 +655,31 @@ async def test_sshfs_passes_every_link_target_when_it_knows_how(
             "sftp stream",
         ],
     )
+
+
+def test_sshfs_over_unsized_files_asks_every_stat_again():
+    assert f"o={SSHFS_UNSIZED_OPTIONS};" in sshfs_line(
+        "mirage-w:/mail", "/mail", "", sized=False
+    )
+    assert f"o={SSHFS_OPTIONS};" in sshfs_line("mirage-w:/data", "/data", "")
+
+
+def test_a_prefix_is_sized_only_when_every_mount_under_it_is():
+    unsized = RAMVFS()
+    unsized.sizes_always_known = False
+    ws = Workspace(
+        {
+            "/data/": RAMVFS(),
+            "/home/a/": RAMVFS(),
+            "/home/b/mail/": unsized,
+        },
+        mode=MountMode.WRITE,
+    )
+    assert sizes_known(ws.vfs, "/data")
+    assert sizes_known(ws.vfs, "/home/a")
+    assert not sizes_known(ws.vfs, "/home")
+    assert not sizes_known(ws.vfs, "/home/b/mail")
+    assert not sizes_known(ws.vfs, "/")
 
 
 @pytest.mark.asyncio

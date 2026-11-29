@@ -33,6 +33,8 @@ export interface MountRow {
   readonly walkLimit?: number
   /** Mirrors `BaseVFS.soleWriter`: mirage-fuse's client may keep the mount's answers until a change is pushed. */
   readonly soleWriter?: boolean
+  /** Mirrors `BaseVFS.sizesAlwaysKnown`: a machine's sshfs may keep the mount's attributes. */
+  readonly sizesAlwaysKnown?: boolean
   /** The mount's own command limits. */
   readonly commandLimits?: ReadonlyMap<string, Limit>
   /** The workspace's, which a command's walk resolves through beside the mount's. */

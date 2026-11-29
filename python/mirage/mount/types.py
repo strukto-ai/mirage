@@ -43,6 +43,9 @@ class MountAttrs:
         atime (int): access time, nanoseconds since the epoch.
         mtime (int): modification time, nanoseconds since the epoch.
         ctime (int): change time, nanoseconds since the epoch.
+        sized (bool): whether ``size`` is the file's length; False for a
+            file its mount cannot size until it is read, whose 0 a client
+            must ask again for rather than keep.
     """
 
     mode: int
@@ -54,6 +57,7 @@ class MountAttrs:
     atime: int
     mtime: int
     ctime: int
+    sized: bool = True
 
 
 @dataclass(slots=True)

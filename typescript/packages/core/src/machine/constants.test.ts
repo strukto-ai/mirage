@@ -41,6 +41,7 @@ import {
   RUN_WRAPPER_JOINED,
   SSHFS_LINE,
   SSHFS_OPTIONS,
+  SSHFS_UNSIZED_OPTIONS,
   TOOLS_PATH,
   darwinStart,
   decodeOutput,
@@ -585,6 +586,13 @@ describe('ENCODE_OUTPUT', () => {
     } finally {
       rmSync(empty, { recursive: true, force: true })
     }
+  })
+})
+
+describe('SSHFS_UNSIZED_OPTIONS', () => {
+  it('keeps no attributes and the rest as SSHFS_OPTIONS does', () => {
+    const rest = SSHFS_OPTIONS.split(',').filter((o) => o !== 'attr_timeout=1')
+    expect(new Set(SSHFS_UNSIZED_OPTIONS.split(','))).toEqual(new Set([...rest, 'attr_timeout=0']))
   })
 })
 
