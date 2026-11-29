@@ -37,9 +37,11 @@ from mirage.machine.program import (
     Children,
     _served,
     close_children,
+    host_owner,
     host_signal,
     mirage_signal,
     open_program_pipe,
+    owner_runs,
     run_program,
     scan_host,
     serve,
@@ -47,6 +49,7 @@ from mirage.machine.program import (
     system_time_env,
     unserve,
 )
+from mirage.machine.types import MachineOwner
 from mirage.runtime.binding import answer_of
 from mirage.runtime.types import OutputFn, RunAnswer, RunResult
 from mirage.types import PathSpec
@@ -967,3 +970,17 @@ async def test_a_host_scan_leaves_a_group_whose_pid_went_to_another_program():
     finally:
         leader.kill()
         await leader.wait()
+
+
+@pytest.mark.asyncio
+async def test_this_process_runs_and_a_reused_pid_does_not():
+    # The owner a start names is this process while its pid names a
+    # process started when this one did; the same pid started an hour
+    # later is another process, and a start on another host cannot be
+    # told.
+    me = await host_owner()
+    assert me.pid == os.getpid()
+    assert await owner_runs(me) is True
+    later = MachineOwner(me.host, me.pid, me.started + 3600)
+    assert await owner_runs(later) is False
+    assert await owner_runs(MachineOwner("other:boot", 1, 0.0)) is None

@@ -12,11 +12,40 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { MachineMemory } from '../../machine/types.ts'
+import type {
+  MachineMemory,
+  MachineOwner,
+  MachineOwners,
+  MachineStart,
+} from '../../machine/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { CAS_MAX_RETRIES, generationOf } from '../record/types.ts'
 import type { SessionManager } from '../session/manager.ts'
 import type { WorkspaceStateStore } from '../store/base.ts'
+
+/**
+ * Changes one machine's entries in the record's `machines` and
+ * `machine_starts`, in place, answering whether the record needs writing.
+ */
+type MachineChange = (machines: Map<string, unknown>, starts: Map<string, unknown>) => boolean
+
+/** The start a record entry keeps; null for an entry that is not one. Mirrors Python's `_start_from`. */
+function startFrom(value: unknown): MachineStart | null {
+  if (!isRecord(value) || !isRecord(value.owner)) return null
+  const { tag, at, owner } = value
+  if (typeof tag !== 'string' || typeof at !== 'number') return null
+  const { host, pid, started } = owner
+  if (typeof host !== 'string' || typeof pid !== 'number' || typeof started !== 'number') {
+    return null
+  }
+  return { tag, owner: { host, pid, started }, at }
+}
+
+/** `start` as the record keeps it. Mirrors Python's `_start_entry`. */
+function startEntry(start: MachineStart): Record<string, unknown> {
+  const { host, pid, started } = start.owner
+  return { tag: start.tag, owner: { host, pid, started }, at: start.at }
+}
 
 /**
  * The workspace's discovery record: who it is and which session is its
@@ -30,18 +59,25 @@ export class WorkspaceMeta implements MachineMemory {
   private readonly store: WorkspaceStateStore
   private readonly sessions: SessionManager
   private readonly sessionIdExplicit: boolean
+  private readonly owners: MachineOwners
   private written = false
 
+  /**
+   * @param owners how the host names this process and tells whether the
+   *   owner of a start still runs.
+   */
   constructor(
     wsId: string,
     store: WorkspaceStateStore,
     sessions: SessionManager,
     sessionIdExplicit: boolean,
+    owners: MachineOwners,
   ) {
     this.wsId = wsId
     this.store = store
     this.sessions = sessions
     this.sessionIdExplicit = sessionIdExplicit
+    this.owners = owners
   }
 
   get workspaceId(): string {
@@ -90,14 +126,25 @@ export class WorkspaceMeta implements MachineMemory {
     return typeof instance === 'string' ? instance : null
   }
 
-  /** Keep `instance` under the record's `machines` as the machine started for `name`. */
+  /**
+   * Keep `instance` under the record's `machines` as the machine started for
+   * `name`, ending its start under way.
+   */
   remember(name: string, instance: string): Promise<void> {
-    return this.writeMachine(name, instance)
+    return this.write((machines, starts) => {
+      machines.set(name, instance)
+      starts.delete(name)
+      return true
+    })
   }
 
-  /** Drop the machine kept for `name` from the record's `machines`. */
+  /** Drop the machine kept for `name` from the record's `machines`, and its start under way. */
   forget(name: string): Promise<void> {
-    return this.writeMachine(name, null)
+    return this.write((machines, starts) => {
+      machines.delete(name)
+      starts.delete(name)
+      return true
+    })
   }
 
   /** Every machine the record's `machines` keeps, by name. */
@@ -111,12 +158,54 @@ export class WorkspaceMeta implements MachineMemory {
     )
   }
 
+  /** The start of `name` under way, from the record's `machine_starts`; null when none is. */
+  async startOf(name: string): Promise<MachineStart | null> {
+    const starts = (await this.store.loadMeta(this.wsId))?.machine_starts
+    return isRecord(starts) ? startFrom(starts[name]) : null
+  }
+
   /**
-   * Set or drop one machine under `machines`, merged into the record as it
-   * is now and compare-and-set, so machines started at once each land.
-   * Writes the record, as `ensure` would, when there is none yet.
+   * Keep `start` under the record's `machine_starts` unless a start of
+   * `name` already is, answering the one kept.
    */
-  private async writeMachine(name: string, instance: string | null): Promise<void> {
+  async beginStart(name: string, start: MachineStart): Promise<MachineStart> {
+    let held = start
+    await this.write((_machines, starts) => {
+      const current = startFrom(starts.get(name))
+      held = current ?? start
+      if (current !== null) return false
+      starts.set(name, startEntry(start))
+      return true
+    })
+    return held
+  }
+
+  /** Drop the start of `name` tagged `tag`, which made no machine; a start with another tag stays. */
+  endStart(name: string, tag: string): Promise<void> {
+    return this.write((_machines, starts) => {
+      if (startFrom(starts.get(name))?.tag !== tag) return false
+      starts.delete(name)
+      return true
+    })
+  }
+
+  /** This process, as a start it keeps names its owner. */
+  owner(): Promise<MachineOwner> {
+    return this.owners.owner()
+  }
+
+  /** Whether `owner` still runs; null when this host cannot tell. */
+  ownerRuns(owner: MachineOwner): Promise<boolean | null> {
+    return this.owners.ownerRuns(owner)
+  }
+
+  /**
+   * Apply `change` to the record's `machines` and `machine_starts` as they
+   * are now, compare-and-set, so machines started at once each land. Writes
+   * the record, as `ensure` would, when there is none yet; a change that
+   * needs no write writes none.
+   */
+  private async write(change: MachineChange): Promise<void> {
     for (let attempt = 0; attempt < CAS_MAX_RETRIES; attempt++) {
       const existing = await this.store.loadMeta(this.wsId)
       const stored = existing ?? {
@@ -124,14 +213,18 @@ export class WorkspaceMeta implements MachineMemory {
         default_session_id: this.sessions.defaultId,
         created_at: Date.now() / 1000,
       }
-      const kept = isRecord(stored.machines) ? stored.machines : {}
-      const machines = Object.fromEntries(
-        [...Object.entries(kept).filter(([key]) => key !== name)].concat(
-          instance === null ? [] : [[name, instance]],
-        ),
+      const machines = new Map(Object.entries(isRecord(stored.machines) ? stored.machines : {}))
+      const starts = new Map(
+        Object.entries(isRecord(stored.machine_starts) ? stored.machine_starts : {}),
       )
+      if (!change(machines, starts)) return
       const expected = generationOf(existing)
-      const fields = { ...stored, machines, generation: expected + 1 }
+      const fields = {
+        ...stored,
+        machines: Object.fromEntries(machines),
+        machine_starts: Object.fromEntries(starts),
+        generation: expected + 1,
+      }
       if (await this.store.casSetMeta(this.wsId, fields, expected)) return
     }
     throw new Error(`workspace ${this.wsId} meta kept conflicting with another writer`)

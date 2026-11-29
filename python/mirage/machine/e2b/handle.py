@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from functools import cached_property
@@ -21,10 +22,14 @@ from math import ceil
 from time import monotonic
 from typing import Any, cast
 
+import httpx
+
 from mirage.context.session_context import current_caller
 from mirage.io.stream import feed
 from mirage.io.types import ByteSource
 from mirage.machine.constants import (
+    MACHINE_START_HOLD_SECONDS,
+    MACHINE_START_POLL_SECONDS,
     PIPE_UNSENT_BYTES,
     PROCESS,
     decode_output,
@@ -43,15 +48,18 @@ from mirage.machine.e2b.constants import (
     DEFAULT_TEMPLATE,
     IDLE_MARGIN_SECONDS,
     IDLE_TIMEOUT_SECONDS,
+    MACHINE_KEY,
     PTY_MARK,
     PTY_RAW,
     SANDBOX_GONE,
+    START_KEY,
+    WORKSPACE_KEY,
 )
 from mirage.machine.e2b.sdk import E2bSdk
 from mirage.machine.errors import ConnectionLostError
 from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
-from mirage.machine.types import MachinePipe
+from mirage.machine.types import MachineOwner, MachinePipe, MachineStart
 from mirage.runtime.types import OutputFn, RunAnswer, RunResult
 
 logger = logging.getLogger(__name__)
@@ -246,7 +254,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         sandbox = self._sdk.AsyncSandbox
         if self.config.sandbox_id is None and self._sandbox_id is None:
             if self._memory is not None:
-                self._sandbox_id = await self._memory.recall(self.name)
+                self._sandbox_id = await self._recalled()
             self._started_here = self._sandbox_id is not None
         if self._sandbox_id is not None:
             params = self._api_params()
@@ -269,13 +277,22 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 if self._memory is not None:
                     await self._memory.forget(self.name)
                 self._sandbox_id = None
-        self._sandbox = await sandbox.create(
-            self.config.template or DEFAULT_TEMPLATE,
-            timeout=BUSY_TIMEOUT_SECONDS,
-            lifecycle={"on_timeout": "pause", "auto_resume": False},
-            metadata={"mirage_machine": self.name},
-            **self._api_params(),
-        )
+        start = await self._begin_start()
+        if start is None:
+            await self.connect()
+            return
+        try:
+            self._sandbox = await sandbox.create(
+                self.config.template or DEFAULT_TEMPLATE,
+                timeout=BUSY_TIMEOUT_SECONDS,
+                lifecycle={"on_timeout": "pause", "auto_resume": False},
+                metadata=self._metadata(start),
+                **self._api_params(),
+            )
+        except Exception as exc:
+            if self._memory is not None and self._made_nothing(exc):
+                await self._memory.end_start(self.name, start.tag)
+            raise
         self._sandbox_id = self._sandbox.sandbox_id
         self._started_here = True
         if self._memory is not None:
@@ -285,6 +302,113 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 await self._drop_unkept()
                 raise
         self._reached = True
+
+    async def _recalled(self) -> str | None:
+        """The sandbox Mirage started for this machine: the one the
+        workspace keeps, else the one a start under way made, found by
+        its tag and kept. A start another build has under way is waited
+        out while its owner runs or, when that cannot be told, for
+        ``MACHINE_START_HOLD_SECONDS`` from when it was kept; one whose
+        owner went without making a sandbox is dropped, and this build
+        starts its own.
+
+        Raises:
+            RuntimeError: a start whose owner still runs has not finished
+                within ``MACHINE_START_HOLD_SECONDS``.
+        """
+        memory = self._memory
+        if memory is None:
+            return None
+        while True:
+            # The start first: the write that keeps a start's sandbox drops
+            # the start with it, so a start gone by now left its sandbox
+            # for the read after.
+            start = await memory.start_of(self.name)
+            instance = await memory.recall(self.name)
+            if start is None:
+                return instance
+            found = await self._found(start.tag)
+            if found is not None:
+                await memory.remember(self.name, found)
+                return found
+            runs = await memory.owner_runs(start.owner)
+            waited = time.time() - start.at
+            if runs is False or (
+                runs is None and waited >= MACHINE_START_HOLD_SECONDS
+            ):
+                await memory.end_start(self.name, start.tag)
+                return instance
+            if waited >= MACHINE_START_HOLD_SECONDS:
+                raise RuntimeError(
+                    f"{self.machine}: another build has been starting its "
+                    f"sandbox for {int(waited)} s and has not finished"
+                )
+            await asyncio.sleep(MACHINE_START_POLL_SECONDS)
+
+    async def _begin_start(self) -> MachineStart | None:
+        """Keep a start of this machine before E2B is asked for a sandbox,
+        so a build after a lost answer or a crash finds the sandbox by its
+        tag instead of starting another. None when another build's start
+        is kept first, which this build's next connect waits out; a handle
+        with no workspace memory keeps nothing and starts at once."""
+        tag = uuid.uuid4().hex
+        if self._memory is None:
+            return MachineStart(tag, MachineOwner("", 0, 0.0), time.time())
+        start = MachineStart(tag, await self._memory.owner(), time.time())
+        held = await self._memory.begin_start(self.name, start)
+        return start if held.tag == tag else None
+
+    def _metadata(self, start: MachineStart) -> dict[str, str]:
+        """What a sandbox this handle starts carries: the machine's name,
+        the workspace's id and the start's tag (``START_KEY``).
+
+        Args:
+            start (MachineStart): the start making the sandbox.
+        """
+        metadata = {MACHINE_KEY: self.name, START_KEY: start.tag}
+        if self._memory is not None:
+            metadata[WORKSPACE_KEY] = self._memory.workspace_id
+        return metadata
+
+    async def _found(self, tag: str) -> str | None:
+        """The sandbox the start tagged ``tag`` made, running or paused;
+        None when E2B lists none.
+
+        Args:
+            tag (str): the start's tag.
+        """
+        sdk = self._sdk
+        query = sdk.SandboxQuery(
+            metadata={START_KEY: tag},
+            state=[sdk.SandboxState.RUNNING, sdk.SandboxState.PAUSED],
+        )
+        listing = sdk.AsyncSandbox.list(query=query, **self._api_params())
+        found = await listing.next_items()
+        return found[0].sandbox_id if found else None
+
+    def _made_nothing(self, exc: BaseException) -> bool:
+        """Whether a failed start is sure to have made no sandbox: E2B
+        answered it with a refusal, or the request never reached E2B. A
+        start whose answer was lost on its way may have made one, so its
+        start stays kept for the next build to find.
+
+        Args:
+            exc (BaseException): what the start raised.
+        """
+        sdk = self._sdk
+        if isinstance(exc, sdk.TimeoutException):
+            return False
+        if isinstance(
+            exc,
+            (
+                sdk.AuthenticationException,
+                sdk.RateLimitException,
+                sdk.ServiceBusyException,
+                httpx.ConnectError,
+            ),
+        ):
+            return True
+        return getattr(exc, "status_code", None) is not None
 
     async def _drop_unkept(self) -> None:
         """Kill a sandbox just started that the workspace could not keep:
@@ -423,7 +547,8 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         """Kill the sandbox Mirage started for this workspace, as the
         workspace is deleted, and forget it; one the config names stays,
         with the mounts the workspace left there released. Reaches the one
-        the workspace remembers when this build never connected."""
+        the workspace remembers when this build never connected, or the one
+        a start under way made, found by its tag."""
         if self.config.sandbox_id is not None:
             await self._release_mounts()
             return
@@ -431,9 +556,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         sandbox_id = self._sandbox_id
         if sandbox_id is None and self._memory is not None:
             sandbox_id = await self._memory.recall(self.name)
-        if sandbox_id is None:
-            return
-        await self._sdk.AsyncSandbox.kill(sandbox_id, **self._api_params())
+            start = await self._memory.start_of(self.name)
+            if sandbox_id is None and start is not None:
+                sandbox_id = await self._found(start.tag)
+        if sandbox_id is not None:
+            await self._sdk.AsyncSandbox.kill(sandbox_id, **self._api_params())
         if self._memory is not None:
             await self._memory.forget(self.name)
         self._sandbox_id = None

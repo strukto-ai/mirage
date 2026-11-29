@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import stat
 import sys
 import time
@@ -26,6 +27,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextvars import Context
 from dataclasses import replace
 
+import aiofiles
 import aiofiles.os
 
 from mirage.context.session_context import current_caller
@@ -36,6 +38,7 @@ from mirage.execution.types import MachinePid, MachineResources
 from mirage.io.stream import close_quietly, feed
 from mirage.io.types import ByteSource
 from mirage.machine.constants import (
+    BOOT_ID_PATH,
     EXEC_PRELUDE,
     FAKETIME_LIBRARIES,
     HOST_START_SLACK_SECONDS,
@@ -55,7 +58,7 @@ from mirage.machine.resources import (
     parse_darwin_resources,
     parse_resources,
 )
-from mirage.machine.types import MachinePipe
+from mirage.machine.types import MachineOwner, MachinePipe
 from mirage.runtime.types import OutputFn, RunAnswer, RunResult
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, SIGNALS
 from mirage.utils.clock import bound_system_clock
@@ -391,6 +394,65 @@ async def _started_at(pid: int) -> float | None:
     """
     text = (await _ps("-o", "lstart=", "-p", str(pid))).strip()
     return _lstart(text) if text else None
+
+
+async def _host_boot() -> str:
+    """This host's name and the boot it is in, which a process's pid and
+    start name it within; empty on a host that cannot say its boot.
+    Mirrors TypeScript's ``hostBoot``."""
+    if sys.platform.startswith("linux"):
+        try:
+            async with aiofiles.open(BOOT_ID_PATH) as f:
+                boot = (await f.read()).strip()
+        except OSError:
+            return ""
+    elif sys.platform == "darwin":
+        sysctl = await asyncio.create_subprocess_exec(
+            "sysctl",
+            "-n",
+            "kern.boottime",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await sysctl.communicate()
+        boot = out.decode().partition(",")[0].strip()
+    else:
+        return ""
+    return f"{socket.gethostname()}:{boot}" if boot else ""
+
+
+async def host_owner() -> MachineOwner:
+    """This process, as the owner of a machine start it keeps: this
+    host's name and boot, its pid and when it started. Mirrors
+    TypeScript's ``hostOwner``."""
+    pid = os.getpid()
+    try:
+        started = await _started_at(pid)
+    except OSError:
+        started = None
+    host = await _host_boot() if started is not None else ""
+    return MachineOwner(host, pid, started or 0.0)
+
+
+async def owner_runs(owner: MachineOwner) -> bool | None:
+    """Whether the process a machine start names still runs: its pid
+    names a process started when it did, to the second ``ps`` shows
+    (``HOST_START_SLACK_SECONDS``). None when this host cannot tell: the
+    owner ran on another host or boot, or this host has no ``ps``.
+    Mirrors TypeScript's ``ownerRuns``.
+
+    Args:
+        owner (MachineOwner): the process the start names.
+    """
+    if not owner.host or owner.host != await _host_boot():
+        return None
+    try:
+        started = await _started_at(owner.pid)
+    except OSError:
+        return None
+    if started is None:
+        return False
+    return abs(started - owner.started) <= HOST_START_SLACK_SECONDS
 
 
 async def _group_started(group: int) -> list[float]:

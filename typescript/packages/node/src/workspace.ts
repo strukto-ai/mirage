@@ -27,8 +27,16 @@ import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { savedVfsBuild } from '@struktoai/mirage-core/workspace/snapshot/state'
 import type { MountSnapshot } from '@struktoai/mirage-core/workspace/snapshot/types'
 import { buildVfs, knownVfsNames } from './vfs/registry.ts'
-import { hostResources, scanHost, stopHostRun, signalHost } from './machine/program.ts'
+import {
+  hostOwner,
+  hostResources,
+  ownerRuns,
+  scanHost,
+  stopHostRun,
+  signalHost,
+} from './machine/program.ts'
 import type { MachineProcess } from '@struktoai/mirage-core/execution/machine/types'
+import type { MachineOwner } from '@struktoai/mirage-core/machine/types'
 import {
   MachineName,
   type MachinePid,
@@ -83,6 +91,16 @@ export class Workspace extends CoreWorkspace {
   /** A signal to a host process reaches this host's processes. */
   protected override signalHost(target: MachinePid, signum: number): Promise<boolean> {
     return signalHost(target, signum)
+  }
+
+  /** This process, by this host's boot, its pid and its start. */
+  protected override hostOwner(): Promise<MachineOwner> {
+    return hostOwner()
+  }
+
+  /** Whether a start's owner still runs, as this host's `ps` tells. */
+  protected override ownerRuns(owner: MachineOwner): Promise<boolean | null> {
+    return ownerRuns(owner)
   }
 
   /** This host, by its name. */

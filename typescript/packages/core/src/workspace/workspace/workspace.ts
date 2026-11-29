@@ -103,6 +103,7 @@ import { WorkspaceRuntime } from '../../runtime/workspace.ts'
 import { MachineTable } from '../../execution/machine/table.ts'
 import type { MachineProcess } from '../../execution/machine/types.ts'
 import type { Machine } from '../../execution/machine/types.ts'
+import type { MachineOwner } from '../../machine/types.ts'
 import {
   programMachine,
   splitMachines,
@@ -536,6 +537,10 @@ export class Workspace {
       this.stateStoreInternal,
       this.sessionManager,
       options.sessionId !== undefined,
+      {
+        owner: () => this.hostOwner(),
+        ownerRuns: (owner) => this.ownerRuns(owner),
+      },
     )
     this.eventManager = new EventManager(this.registry)
     const sandboxResolver = new PrefixResolver(
@@ -1083,6 +1088,25 @@ export class Workspace {
     _groups: ReadonlyMap<number, readonly [string, number]>,
   ): Promise<MachineProcess[]> {
     return Promise.resolve([])
+  }
+
+  /**
+   * This process, as the owner of a machine start it keeps. A host whose
+   * processes this package cannot name (a browser, a Worker) gives no host,
+   * so a start it keeps is held for `MACHINE_START_HOLD_SECONDS`; Node's
+   * workspace names its pid.
+   */
+  protected hostOwner(): Promise<MachineOwner> {
+    return Promise.resolve({ host: '', pid: 0, started: 0 })
+  }
+
+  /**
+   * Whether the owner of a machine start still runs; null when this host
+   * cannot tell, as a host this package cannot see the processes of never
+   * can. Node's workspace reads its `ps`.
+   */
+  protected ownerRuns(_owner: MachineOwner): Promise<boolean | null> {
+    return Promise.resolve(null)
   }
 
   /**
