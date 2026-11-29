@@ -1,5 +1,5 @@
 {
-  "reason": "Each package's unit tests must cover the target share of its lines and branches. A package still under the target has a floor here, its coverage when the gate began or when a pull request last raised it, and may not fall under that. `scripts/check_unit_coverage.py <host> <reports> --write` raises floors to a new measure and never lowers one; a package at the target drops out of this list and from then on must stay at the target.",
+  "reason": "Each package's unit tests must cover the target share of its lines and branches. A package still under the target has a floor here, its coverage when the gate began or when a pull request last raised it, and may not fall under that. `scripts/check_unit_coverage.py <host> <reports> --write` raises recorded floors to a new measure and never lowers one; a package at the target drops out of this list and from then on must stay at the target. A package with no floor is held to the target: `--add-floors` gives one a floor, a deliberate step taken when the gate began.",
   "target": 95,
   "python": {
     "accessor": 94.9,

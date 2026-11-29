@@ -255,22 +255,30 @@ def problems(
 
 
 def raised(
-    found: dict[str, Count], floors: dict[str, float], target: float
+    found: dict[str, Count],
+    floors: dict[str, float],
+    target: float,
+    add: bool = False,
 ) -> dict[str, float]:
-    """The floors after this measure: a package under the target keeps
-    the higher of its floor and its measure, one at the target drops out.
+    """The floors after this measure: a recorded floor rises to the
+    measure and never drops, and a package at the target loses its floor.
+    A package under the target with no floor gets one only when ``add``
+    is set; otherwise the target still holds it, so a package that falls
+    from the target cannot be granted a lower floor by a rewrite.
 
     Args:
         found (dict[str, Count]): each package's count.
         floors (dict[str, float]): the host's recorded floors.
         target (float): the target percentage.
+        add (bool): also give a floor to each package under the target
+            that has none.
 
     Returns:
         dict[str, float]: the new floors, by package.
     """
     out: dict[str, float] = {}
     for package, count in sorted(found.items()):
-        if count.percent >= target:
+        if count.percent >= target or (package not in floors and not add):
             continue
         measured = count.covered * 1000 // count.total / 10
         out[package] = max(floors.get(package, measured), measured)
@@ -384,8 +392,11 @@ def selftest() -> None:
         not any(line.startswith("core/box:") for line in failed),
         "half a point",
     )
-    kept = {"core/s3": 80.0, "core/dropbox": 94.4, "core/box": 94.6}
-    expect(raised(found, floors, 95.0) == kept, "floors never drop")
+    expect(
+        raised(found, floors, 95.0) == {"core/s3": 80.0}, "floors never drop"
+    )
+    added = {"core/s3": 80.0, "core/dropbox": 94.4, "core/box": 94.6}
+    expect(raised(found, floors, 95.0, add=True) == added, "floors added")
     expect(
         raised({"core/s3": Count(96, 100)}, floors, 95.0) == {}, "target met"
     )
@@ -400,13 +411,20 @@ def main() -> int:
     parser.add_argument(
         "--write",
         action="store_true",
-        help="raise the host's floors to this measure",
+        help="raise the host's recorded floors to this measure",
+    )
+    parser.add_argument(
+        "--add-floors",
+        action="store_true",
+        help="with --write, also give each package under the target a floor",
     )
     parser.add_argument(
         "--summary", type=Path, help="also append the table here"
     )
     parser.add_argument("--selftest", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
+    if args.add_floors and not args.write:
+        parser.error("--add-floors goes with --write")
     if args.selftest:
         selftest()
         if args.host is None:
@@ -436,7 +454,7 @@ def main() -> int:
         with args.summary.open("a") as summary:
             summary.write(text)
     if args.write:
-        baseline[args.host] = raised(found, floors, target)
+        baseline[args.host] = raised(found, floors, target, args.add_floors)
         BASELINE.write_text(json.dumps(baseline, indent=2) + "\n")
         floors = baseline[args.host]
     failed = problems(found, floors, target, stale)
