@@ -894,6 +894,11 @@ describe('ContainerMachine on delete', () => {
     remember: () => Promise.resolve(),
     forget: () => Promise.resolve(),
     remembered: () => Promise.resolve({}),
+    startOf: () => Promise.resolve(null),
+    beginStart: (_name, start) => Promise.resolve(start),
+    endStart: () => Promise.resolve(),
+    owner: () => Promise.resolve({ host: '', pid: 0, started: 0 }),
+    ownerRuns: () => Promise.resolve(null),
   }
 
   it('never starts a stopped container', async () => {

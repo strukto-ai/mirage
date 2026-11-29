@@ -43,9 +43,34 @@ export type Transport = 'ssh' | 'mirage'
 export type PauseAction = 'pause'
 
 /**
+ * The process that holds a machine start under way: the host it runs on
+ * (its name and boot, empty where a host cannot say), its pid and when it
+ * started, so a pid the host gave to another process since is not taken
+ * for it. Mirrors Python's `MachineOwner`.
+ */
+export interface MachineOwner {
+  readonly host: string
+  readonly pid: number
+  readonly started: number
+}
+
+/**
+ * A start of a machine Mirage is making, kept before the provider is asked:
+ * `tag` is set on the machine the provider makes, so a later build finds it
+ * when the answer naming it never came; `at` is when the start was kept, in
+ * seconds since the epoch. Mirrors Python's `MachineStart`.
+ */
+export interface MachineStart {
+  readonly tag: string
+  readonly owner: MachineOwner
+  readonly at: number
+}
+
+/**
  * Where a workspace keeps the machines Mirage started for it, each its
  * provider's id by the machine's name, so a later build of the workspace
- * reaches the one it started instead of starting another. Mirrors Python's
+ * reaches the one it started instead of starting another, and each start
+ * under way until the machine it made is kept. Mirrors Python's
  * `MachineMemory`.
  */
 export interface MachineMemory {
@@ -53,12 +78,32 @@ export interface MachineMemory {
   readonly workspaceId: string
   /** The machine Mirage started for `name`; null when it started none. */
   recall(name: string): Promise<string | null>
-  /** Keep `instance` as the machine Mirage started for `name`. */
+  /** Keep `instance` as the machine Mirage started for `name`, ending the start of `name` under way. */
   remember(name: string, instance: string): Promise<void>
-  /** Drop the machine kept for `name`, once it is gone. */
+  /** Drop the machine kept for `name`, once it is gone, and the start of `name` under way. */
   forget(name: string): Promise<void>
   /** Every machine kept, its provider's id by the machine's name. */
   remembered(): Promise<Record<string, string>>
+  /** The start of `name` under way; null when none is. */
+  startOf(name: string): Promise<MachineStart | null>
+  /**
+   * Keep `start` as the start of `name` under way unless one already is,
+   * answering the one kept: `start` itself, or the one another build began
+   * first.
+   */
+  beginStart(name: string, start: MachineStart): Promise<MachineStart>
+  /** Drop the start of `name` tagged `tag`, which made no machine; one with another tag stays. */
+  endStart(name: string, tag: string): Promise<void>
+  /** This process, as a start it keeps names its owner. */
+  owner(): Promise<MachineOwner>
+  /** Whether `owner` still runs; null when this process cannot tell, as for one on another host. */
+  ownerRuns(owner: MachineOwner): Promise<boolean | null>
+}
+
+/** How the host names this process and tells whether another still runs. */
+export interface MachineOwners {
+  owner(): Promise<MachineOwner>
+  ownerRuns(owner: MachineOwner): Promise<boolean | null>
 }
 
 /** A command a machine runs with its stdin and stdout held open. */

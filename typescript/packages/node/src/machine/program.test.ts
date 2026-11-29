@@ -33,6 +33,8 @@ import {
   serve,
   unserve,
   closeChildren,
+  hostOwner,
+  ownerRuns,
   scanHost,
   openProgramPipe,
   pipeWriter,
@@ -959,5 +961,19 @@ describe('pipeWriter', () => {
     const draining = writer.drain()
     stream.destroy()
     await draining
+  })
+})
+
+
+describe('hostOwner', () => {
+  it('runs while its pid names it, and not once the pid names a later process', async () => {
+    // The owner a start names is this process while its pid names a process
+    // started when this one did; the same pid started an hour later is
+    // another process, and a start on another host cannot be told.
+    const me = await hostOwner()
+    expect(me.pid).toBe(process.pid)
+    expect(await ownerRuns(me)).toBe(true)
+    expect(await ownerRuns({ ...me, started: me.started + 3600 })).toBe(false)
+    expect(await ownerRuns({ host: 'other:boot', pid: 1, started: 0 })).toBeNull()
   })
 })

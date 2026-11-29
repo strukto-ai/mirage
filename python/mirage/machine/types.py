@@ -34,10 +34,37 @@ Transport: TypeAlias = Literal["ssh", "mirage"]
 PauseAction: TypeAlias = Literal["pause"]
 
 
+@dataclass(frozen=True, slots=True)
+class MachineOwner:
+    """The process that holds a machine start under way: the host it runs
+    on (its name and boot, empty where a host cannot say), its pid and
+    when it started, so a pid the host gave to another process since is
+    not taken for it.
+    """
+
+    host: str
+    pid: int
+    started: float
+
+
+@dataclass(frozen=True, slots=True)
+class MachineStart:
+    """A start of a machine Mirage is making, kept before the provider is
+    asked: ``tag`` is set on the machine the provider makes, so a later
+    build finds it when the answer naming it never came; ``at`` is when
+    the start was kept, in seconds since the epoch.
+    """
+
+    tag: str
+    owner: MachineOwner
+    at: float
+
+
 class MachineMemory(Protocol):
     """Where a workspace keeps the machines Mirage started for it, each
     its provider's id by the machine's name, so a later build of the
-    workspace reaches the one it started instead of starting another.
+    workspace reaches the one it started instead of starting another,
+    and each start under way until the machine it made is kept.
     """
 
     @property
@@ -52,16 +79,43 @@ class MachineMemory(Protocol):
         ...
 
     async def remember(self, name: str, instance: str) -> None:
-        """Keep ``instance`` as the machine Mirage started for
-        ``name``."""
+        """Keep ``instance`` as the machine Mirage started for ``name``,
+        ending the start of ``name`` under way."""
         ...
 
     async def forget(self, name: str) -> None:
-        """Drop the machine kept for ``name``, once it is gone."""
+        """Drop the machine kept for ``name``, once it is gone, and the
+        start of ``name`` under way."""
+        ...
+
+    async def owner(self) -> MachineOwner:
+        """This process, as a start it keeps names its owner."""
+        ...
+
+    async def owner_runs(self, owner: MachineOwner) -> bool | None:
+        """Whether ``owner`` still runs; None when this process cannot
+        tell, as for one on another host."""
         ...
 
     async def remembered(self) -> dict[str, str]:
         """Every machine kept, its provider's id by the machine's name."""
+        ...
+
+    async def start_of(self, name: str) -> MachineStart | None:
+        """The start of ``name`` under way; None when none is."""
+        ...
+
+    async def begin_start(
+        self, name: str, start: MachineStart
+    ) -> MachineStart:
+        """Keep ``start`` as the start of ``name`` under way unless one
+        already is, answering the one kept: ``start`` itself, or the one
+        another build began first."""
+        ...
+
+    async def end_start(self, name: str, tag: str) -> None:
+        """Drop the start of ``name`` tagged ``tag``, which made no
+        machine; one with another tag stays."""
         ...
 
 

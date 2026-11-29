@@ -492,6 +492,21 @@ HOST_STATES = {"I": "S", "U": "D"}
 # it the PID names another process, which a stop leaves alone.
 HOST_START_SLACK_SECONDS = 2.0
 
+# Where Linux names the boot it is in, which a host process's pid and start
+# name it within.
+BOOT_ID_PATH = "/proc/sys/kernel/random/boot_id"
+
+# How long a machine start under way, kept before its provider is asked,
+# holds the machine for its owner when no build can tell whether the owner
+# still runs (another host, or a host with no ``ps``): past it the start is
+# taken for one whose owner went, and a build that finds no machine it made
+# starts one of its own.
+MACHINE_START_HOLD_SECONDS = 120.0
+
+# How often a build waiting on a start another build has under way looks
+# again for the machine it made.
+MACHINE_START_POLL_SECONDS = 1.0
+
 # How often a stop in its grace checks whether the signalled group ended.
 STOP_POLL_SECONDS = 0.02
 

@@ -28,6 +28,13 @@ CLOSED_INPUT = ("broken pipe", "file already closed")
 # memory.
 ON_PAUSE: tuple[PauseAction, ...] = ("pause",)
 
+# The metadata a sandbox Mirage starts carries: the machine's name, the
+# workspace's id, and the tag of the start that made it, which a later
+# build looks the sandbox up by when the answer naming it never came.
+MACHINE_KEY = "mirage_machine"
+WORKSPACE_KEY = "mirage_workspace"
+START_KEY = "mirage_start"
+
 # The template a sandbox Mirage starts comes from when the config names
 # none: E2B's own.
 DEFAULT_TEMPLATE = "base"

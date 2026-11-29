@@ -458,6 +458,21 @@ export const STOP_GRACE_SECONDS = 1
 // PID names another process, which a stop leaves alone.
 export const HOST_START_SLACK_SECONDS = 2
 
+// Where Linux names the boot it is in, which a host process's pid and start
+// name it within.
+export const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
+
+// How long a machine start under way, kept before its provider is asked,
+// holds the machine for its owner when no build can tell whether the owner
+// still runs (another host, a Worker, or a host with no `ps`): past it the
+// start is taken for one whose owner went, and a build that finds no machine
+// it made starts one of its own.
+export const MACHINE_START_HOLD_SECONDS = 120
+
+// How often a build waiting on a start another build has under way looks
+// again for the machine it made.
+export const MACHINE_START_POLL_SECONDS = 1
+
 // The state letters `ps` prints on a host that has others than Linux's: an
 // idle process is a sleeping one, and macOS's U is Linux's D. Mirrors
 // Python's `HOST_STATES`.

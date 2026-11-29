@@ -34,7 +34,12 @@ import {
 import type { Context } from '@struktoai/mirage-core/commands/config'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { killLine } from '@struktoai/mirage-core/machine/mounts'
-import type { MachineMemory, MachinePipe } from '@struktoai/mirage-core/machine/types'
+import type {
+  MachineMemory,
+  MachineOwner,
+  MachinePipe,
+  MachineStart,
+} from '@struktoai/mirage-core/machine/types'
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
 import {
@@ -85,6 +90,9 @@ class FakeNotFoundError extends FakeSandboxError {}
 class FakeSandboxNotFoundError extends FakeNotFoundError {}
 class FakeTimeoutError extends FakeSandboxError {}
 class FakeSandboxNotRunningError extends FakeTimeoutError {}
+class FakeRateLimitError extends FakeSandboxError {}
+class FakeAuthenticationError extends Error {}
+class FakeServiceBusyError extends Error {}
 
 /**
  * The runtime's transport called directly: a run with no tag but the
@@ -268,15 +276,38 @@ class FakeMachine {
   static timeouts: [string, number][] = []
   static timeoutRefusal: Error | null = null
   static killRefusal: Error | null = null
+  // Thrown by create: before it made a sandbox (createRefusal), or after, as
+  // an answer lost on its way back (createLost).
+  static createRefusal: Error | null = null
+  static createLost: Error | null = null
+  // Every sandbox create made, with its metadata, as E2B lists them.
+  static made: FakeMachine[] = []
   readonly commands = new FakeCommands()
   readonly pty = new FakePty()
   sandboxId = 'sb-live'
+  metadata: Record<string, string> = {}
   static async create(template: string, opts: Record<string, unknown>): Promise<FakeMachine> {
     FakeMachine.created.push([template, opts])
     await Promise.resolve()
-    FakeMachine.last = new FakeMachine()
-    FakeMachine.last.sandboxId = `sb-new-${String(FakeMachine.created.length)}`
-    return FakeMachine.last
+    if (FakeMachine.createRefusal) throw FakeMachine.createRefusal
+    const made = new FakeMachine()
+    made.sandboxId = `sb-new-${String(FakeMachine.created.length)}`
+    made.metadata = { ...(opts.metadata as Record<string, string>) }
+    FakeMachine.made.push(made)
+    if (FakeMachine.createLost) throw FakeMachine.createLost
+    FakeMachine.last = made
+    return made
+  }
+  static list(opts: { query?: { metadata?: Record<string, string> } }): {
+    nextItems(): Promise<{ sandboxId: string }[]>
+  } {
+    const wanted = Object.entries(opts.query?.metadata ?? {})
+    const gone = FakeMachine.killed.map(([id]) => id)
+    const found = FakeMachine.made
+      .filter((box) => wanted.every(([key, value]) => box.metadata[key] === value))
+      .filter((box) => !gone.includes(box.sandboxId))
+      .map((box) => ({ sandboxId: box.sandboxId }))
+    return { nextItems: () => Promise.resolve(found) }
   }
   static async kill(sandboxId: string, params: Record<string, unknown>): Promise<boolean> {
     FakeMachine.killed.push([sandboxId, params])
@@ -313,6 +344,10 @@ class FakedE2BMachine extends E2BMachine {
       SandboxError: FakeSandboxError,
       SandboxNotFoundError: FakeSandboxNotFoundError,
       SandboxNotRunningError: FakeSandboxNotRunningError,
+      TimeoutError: FakeTimeoutError,
+      RateLimitError: FakeRateLimitError,
+      AuthenticationError: FakeAuthenticationError,
+      ServiceBusyError: FakeServiceBusyError,
     } as unknown as E2bSdk)
   }
 }
@@ -332,11 +367,21 @@ beforeEach(() => {
   FakeMachine.timeouts = []
   FakeMachine.timeoutRefusal = null
   FakeMachine.killRefusal = null
+  FakeMachine.createRefusal = null
+  FakeMachine.createLost = null
+  FakeMachine.made = []
   vi.restoreAllMocks()
 })
 
-/** A workspace's memory of the machines Mirage started, in a map. */
+/**
+ * A workspace's memory of the machines Mirage started, and of the starts
+ * under way, in maps; `runs` answers whether a start's owner still runs
+ * (null: this process cannot tell).
+ */
 class MapMemory implements MachineMemory {
+  readonly starts = new Map<string, MachineStart>()
+  runs: boolean | null = null
+  readonly me: MachineOwner = { host: 'host:boot', pid: 4242, started: 1000 }
   constructor(
     readonly kept = new Map<string, string>(),
     readonly workspaceId = 'w1',
@@ -346,14 +391,33 @@ class MapMemory implements MachineMemory {
   }
   remember(name: string, instance: string): Promise<void> {
     this.kept.set(name, instance)
+    this.starts.delete(name)
     return Promise.resolve()
   }
   forget(name: string): Promise<void> {
     this.kept.delete(name)
+    this.starts.delete(name)
     return Promise.resolve()
   }
   remembered(): Promise<Record<string, string>> {
     return Promise.resolve(Object.fromEntries(this.kept))
+  }
+  startOf(name: string): Promise<MachineStart | null> {
+    return Promise.resolve(this.starts.get(name) ?? null)
+  }
+  beginStart(name: string, start: MachineStart): Promise<MachineStart> {
+    if (!this.starts.has(name)) this.starts.set(name, start)
+    return Promise.resolve(this.starts.get(name) ?? start)
+  }
+  endStart(name: string, tag: string): Promise<void> {
+    if (this.starts.get(name)?.tag === tag) this.starts.delete(name)
+    return Promise.resolve()
+  }
+  owner(): Promise<MachineOwner> {
+    return Promise.resolve(this.me)
+  }
+  ownerRuns(): Promise<boolean | null> {
+    return Promise.resolve(this.runs)
   }
 }
 
@@ -364,11 +428,21 @@ function startable(memory: MachineMemory, config: Partial<E2BConfig> = {}): Fake
   return machine
 }
 
-const STARTED = {
-  apiKey: 'k',
-  timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
-  lifecycle: { onTimeout: 'pause', autoResume: false },
-  metadata: { mirage_machine: 'box' },
+function started(tag: string): Record<string, unknown> {
+  return {
+    apiKey: 'k',
+    timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
+    lifecycle: { onTimeout: 'pause', autoResume: false },
+    metadata: { mirage_machine: 'box', mirage_start: tag, mirage_workspace: 'w1' },
+  }
+}
+
+function tagOf(created: [string, Record<string, unknown>]): string {
+  return (created[1].metadata as Record<string, string>).mirage_start ?? ''
+}
+
+function held(at: number): MachineStart {
+  return { tag: 'other-tag', owner: { host: 'elsewhere', pid: 7, started: 1 }, at }
 }
 
 describe('E2BMachine started by Mirage', () => {
@@ -377,9 +451,87 @@ describe('E2BMachine started by Mirage', () => {
     const machine = startable(memory, { template: 'tpl' })
     expect([machine.instance, machine.startedByMirage]).toEqual(['box', false])
     await machine.connect()
-    expect(FakeMachine.created).toEqual([['tpl', STARTED]])
+    const [first] = FakeMachine.created
+    expect(FakeMachine.created).toEqual([['tpl', started(first ? tagOf(first) : '')]])
     expect([machine.instance, machine.startedByMirage]).toEqual(['sb-new-1', true])
+    expect([[...memory.kept], memory.starts.size]).toEqual([[['box', 'sb-new-1']], 0])
+  })
+  it('finds a sandbox whose answer was lost by its tag at the next connect', async () => {
+    // The sandbox was made, but the answer naming it never came back: its
+    // start stays kept, and the next build adopts that sandbox by the tag it
+    // carries instead of starting a second one.
+    const memory = new MapMemory()
+    FakeMachine.createLost = new FakeTimeoutError('answer lost')
+    await expect(startable(memory).connect()).rejects.toThrow('answer lost')
+    expect([memory.kept.size, [...memory.starts.keys()]]).toEqual([0, ['box']])
+    FakeMachine.createLost = null
+    const machine = startable(memory)
+    await machine.connect()
+    expect(FakeMachine.created).toHaveLength(1)
+    expect([machine.instance, [...memory.kept], memory.starts.size]).toEqual([
+      'sb-new-1',
+      [['box', 'sb-new-1']],
+      0,
+    ])
+  })
+  it('drops a start E2B refused, so the next connect starts one', async () => {
+    const memory = new MapMemory()
+    FakeMachine.createRefusal = new FakeRateLimitError('slow down')
+    await expect(startable(memory).connect()).rejects.toThrow('slow down')
+    expect(memory.starts.size).toBe(0)
+    FakeMachine.createRefusal = null
+    await startable(memory).connect()
+    expect([...memory.kept]).toEqual([['box', 'sb-new-2']])
+  })
+  it('waits out a start another build has under way and connects to its sandbox', async () => {
+    vi.useFakeTimers()
+    try {
+      const memory = new MapMemory()
+      memory.runs = true
+      memory.starts.set('box', held(Date.now() / 1000))
+      let looks = 0
+      const startOf = memory.startOf.bind(memory)
+      memory.startOf = async (name: string) => {
+        looks += 1
+        if (looks === 3) await memory.remember(name, 'sb-theirs')
+        return startOf(name)
+      }
+      const machine = startable(memory)
+      const connected = machine.connect()
+      await vi.runAllTimersAsync()
+      await connected
+      expect([FakeMachine.created, machine.instance, looks]).toEqual([[], 'sb-theirs', 3])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('drops a start whose owner went without a sandbox, and starts one', async () => {
+    const memory = new MapMemory()
+    memory.runs = false
+    memory.starts.set('box', held(0))
+    await startable(memory).connect()
+    expect([FakeMachine.created.length, [...memory.kept]]).toEqual([1, [['box', 'sb-new-1']]])
+  })
+  it('drops a start no build can vouch for once its hold lapses', async () => {
+    const memory = new MapMemory()
+    memory.starts.set('box', held(0))
+    await startable(memory).connect()
     expect([...memory.kept]).toEqual([['box', 'sb-new-1']])
+  })
+  it('refuses rather than doubles a start whose owner runs too long', async () => {
+    const memory = new MapMemory()
+    memory.runs = true
+    memory.starts.set('box', held(0))
+    await expect(startable(memory).connect()).rejects.toThrow('another build has been starting')
+    expect(FakeMachine.created).toEqual([])
+  })
+  it('kills the sandbox a start under way made as the workspace is deleted', async () => {
+    const memory = new MapMemory()
+    FakeMachine.createLost = new FakeTimeoutError('answer lost')
+    await expect(startable(memory).connect()).rejects.toThrow('answer lost')
+    await startable(memory).destroy()
+    expect(FakeMachine.killed).toEqual([['sb-new-1', { apiKey: 'k' }]])
+    expect([memory.kept.size, memory.starts.size]).toEqual([0, 0])
   })
   it('kills a sandbox it starts that the workspace cannot keep', async () => {
     const memory = new MapMemory()

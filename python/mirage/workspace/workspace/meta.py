@@ -13,10 +13,55 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import time
+from collections.abc import Callable
 
+from mirage.machine.program import host_owner, owner_runs
+from mirage.machine.types import MachineOwner, MachineStart
+from mirage.types import JsonValue
 from mirage.workspace.record.types import CAS_MAX_RETRIES, generation_of
 from mirage.workspace.session import SessionManager
 from mirage.workspace.store import WorkspaceStateStore
+
+# Changes one machine's entries in the record's ``machines`` and
+# ``machine_starts``, in place, answering whether the record needs writing.
+MachineChange = Callable[[dict[str, JsonValue], dict[str, JsonValue]], bool]
+
+
+def _start_from(value: JsonValue) -> MachineStart | None:
+    """The start a record entry keeps; None for an entry that is not one.
+
+    Args:
+        value (JsonValue): the entry under ``machine_starts``.
+    """
+    if not isinstance(value, dict):
+        return None
+    tag, owner, at = value.get("tag"), value.get("owner"), value.get("at")
+    if not isinstance(tag, str) or not isinstance(at, (int, float)):
+        return None
+    if not isinstance(owner, dict):
+        return None
+    host, pid, started = (owner.get(k) for k in ("host", "pid", "started"))
+    if not isinstance(host, str) or not isinstance(pid, int):
+        return None
+    if not isinstance(started, (int, float)):
+        return None
+    return MachineStart(
+        tag, MachineOwner(host, pid, float(started)), float(at)
+    )
+
+
+def _start_entry(start: MachineStart) -> dict[str, JsonValue]:
+    """``start`` as the record keeps it.
+
+    Args:
+        start (MachineStart): the start under way.
+    """
+    owner: dict[str, JsonValue] = {
+        "host": start.owner.host,
+        "pid": start.owner.pid,
+        "started": start.owner.started,
+    }
+    return {"tag": start.tag, "owner": owner, "at": start.at}
 
 
 class WorkspaceMeta:
@@ -81,22 +126,38 @@ class WorkspaceMeta:
 
     async def remember(self, name: str, instance: str) -> None:
         """Keep ``instance`` under the record's ``machines`` as the
-        machine started for ``name``.
+        machine started for ``name``, ending its start under way.
 
         Args:
             name (str): the machine's name under ``machines:``.
             instance (str): its provider's id.
         """
-        await self._write_machine(name, instance)
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            machines[name] = instance
+            starts.pop(name, None)
+            return True
+
+        await self._write(change)
 
     async def forget(self, name: str) -> None:
         """Drop the machine kept for ``name`` from the record's
-        ``machines``.
+        ``machines``, and its start under way.
 
         Args:
             name (str): the machine's name under ``machines:``.
         """
-        await self._write_machine(name, None)
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            machines.pop(name, None)
+            starts.pop(name, None)
+            return True
+
+        await self._write(change)
 
     async def remembered(self) -> dict[str, str]:
         """Every machine the record's ``machines`` keeps, by name."""
@@ -110,15 +171,84 @@ class WorkspaceMeta:
             if isinstance(name, str) and isinstance(instance, str)
         }
 
-    async def _write_machine(self, name: str, instance: str | None) -> None:
-        """Set or drop one machine under ``machines``, merged into the
-        record as it is now and compare-and-set, so machines started at
-        once each land. Writes the record, as ``ensure`` would, when there
-        is none yet.
+    async def start_of(self, name: str) -> MachineStart | None:
+        """The start of ``name`` under way, from the record's
+        ``machine_starts``; None when none is.
 
         Args:
             name (str): the machine's name under ``machines:``.
-            instance (str | None): its provider's id; None drops it.
+        """
+        record = await self._store.load_meta(self._workspace_id)
+        starts = record.get("machine_starts") if record is not None else None
+        return (
+            _start_from(starts.get(name)) if isinstance(starts, dict) else None
+        )
+
+    async def begin_start(
+        self, name: str, start: MachineStart
+    ) -> MachineStart:
+        """Keep ``start`` under the record's ``machine_starts`` unless a
+        start of ``name`` already is, answering the one kept.
+
+        Args:
+            name (str): the machine's name under ``machines:``.
+            start (MachineStart): the start this build is making.
+        """
+        held: list[MachineStart] = []
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            current = _start_from(starts.get(name))
+            held.append(start if current is None else current)
+            if current is not None:
+                return False
+            starts[name] = _start_entry(start)
+            return True
+
+        await self._write(change)
+        return held[-1]
+
+    async def end_start(self, name: str, tag: str) -> None:
+        """Drop the start of ``name`` tagged ``tag``, which made no
+        machine; a start with another tag stays.
+
+        Args:
+            name (str): the machine's name under ``machines:``.
+            tag (str): the start's tag.
+        """
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            current = _start_from(starts.get(name))
+            if current is None or current.tag != tag:
+                return False
+            del starts[name]
+            return True
+
+        await self._write(change)
+
+    async def owner(self) -> MachineOwner:
+        """This process, as a start it keeps names its owner."""
+        return await host_owner()
+
+    async def owner_runs(self, owner: MachineOwner) -> bool | None:
+        """Whether ``owner`` still runs; None when this host cannot tell.
+
+        Args:
+            owner (MachineOwner): the process a start names.
+        """
+        return await owner_runs(owner)
+
+    async def _write(self, change: MachineChange) -> None:
+        """Apply ``change`` to the record's ``machines`` and
+        ``machine_starts`` as they are now, compare-and-set, so machines
+        started at once each land. Writes the record, as ``ensure`` would,
+        when there is none yet; a change that needs no write writes none.
+
+        Args:
+            change (MachineChange): the change, asked again on a conflict.
         """
         for _ in range(CAS_MAX_RETRIES):
             existing = await self._store.load_meta(self._workspace_id)
@@ -131,20 +261,16 @@ class WorkspaceMeta:
                     "created_at": time.time(),
                 }
             )
-            kept = stored.get("machines")
-            machines = {
-                key: value
-                for key, value in (
-                    kept if isinstance(kept, dict) else {}
-                ).items()
-                if key != name
-            }
-            if instance is not None:
-                machines[name] = instance
+            kept, began = stored.get("machines"), stored.get("machine_starts")
+            machines = dict(kept) if isinstance(kept, dict) else {}
+            starts = dict(began) if isinstance(began, dict) else {}
+            if not change(machines, starts):
+                return
             expected = generation_of(existing)
             fields = {
                 **stored,
                 "machines": machines,
+                "machine_starts": starts,
                 "generation": expected + 1,
             }
             if await self._store.cas_set_meta(

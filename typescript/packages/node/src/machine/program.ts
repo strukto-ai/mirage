@@ -13,16 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
-import { constants } from 'node:os'
+import { constants, hostname } from 'node:os'
 import { once } from 'node:events'
 import { constants as fsConstants, realpathSync } from 'node:fs'
-import { access, open, stat } from 'node:fs/promises'
+import { access, open, readFile, stat } from 'node:fs/promises'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { Readable, type Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
-import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
+import type { MachineOwner, MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type {
   OutputFn,
   PipeWriter,
@@ -30,6 +30,7 @@ import type {
   RunResult,
 } from '@struktoai/mirage-core/runtime/types'
 import {
+  BOOT_ID_PATH,
   EXEC_PRELUDE,
   HOST_START_SLACK_SECONDS,
   PIPE_DIAGNOSTIC_BYTES,
@@ -531,6 +532,62 @@ function lstart(text: string): number {
 async function startedAt(pid: number): Promise<number | null> {
   const text = (await ps(['-o', 'lstart=', '-p', String(pid)])).trim()
   return text === '' ? null : lstart(text)
+}
+
+/**
+ * This host's name and the boot it is in, which a process's pid and start
+ * name it within; empty on a host that cannot say its boot. Mirrors Python's
+ * `_host_boot`.
+ */
+async function hostBoot(): Promise<string> {
+  let boot = ''
+  try {
+    if (process.platform === 'linux') {
+      boot = (await readFile(BOOT_ID_PATH, 'utf8')).trim()
+    } else if (process.platform === 'darwin') {
+      const { stdout } = await promisify(execFile)('sysctl', ['-n', 'kern.boottime'])
+      boot = stdout.split(',')[0]?.trim() ?? ''
+    }
+  } catch (error) {
+    debuglog('mirage')(`host boot unread: ${String(error)}`)
+    return ''
+  }
+  return boot === '' ? '' : `${hostname()}:${boot}`
+}
+
+/**
+ * This process, as the owner of a machine start it keeps: this host's name
+ * and boot, its pid and when it started. Mirrors Python's `host_owner`.
+ */
+export async function hostOwner(): Promise<MachineOwner> {
+  let started: number | null = null
+  try {
+    started = await startedAt(process.pid)
+  } catch (error) {
+    debuglog('mirage')(`own start unread: ${String(error)}`)
+  }
+  const host = started === null ? '' : await hostBoot()
+  return { host, pid: process.pid, started: started ?? 0 }
+}
+
+/**
+ * Whether the process a machine start names still runs: its pid names a
+ * process started when it did, to the second `ps` shows
+ * (`HOST_START_SLACK_SECONDS`). Null when this host cannot tell: the owner
+ * ran on another host or boot, or this host has no `ps`. Mirrors Python's
+ * `owner_runs`.
+ */
+export async function ownerRuns(owner: MachineOwner): Promise<boolean | null> {
+  if (owner.host === '' || owner.host !== (await hostBoot())) return null
+  let started: number | null
+  try {
+    started = await startedAt(owner.pid)
+  } catch (error) {
+    debuglog('mirage')(`owner start unread: ${String(error)}`)
+    return null
+  }
+  if (started === null) return false
+  return Math.abs(started - owner.started) <= HOST_START_SLACK_SECONDS
 }
 
 /**

@@ -26,9 +26,11 @@ import pytest
 from e2b import (
     CommandExitException,
     NotFoundException,
+    RateLimitException,
     SandboxException,
     SandboxNotFoundException,
     SandboxNotRunningException,
+    TimeoutException,
 )
 
 from mirage import RAMVFS, MountMode, Workspace
@@ -56,7 +58,7 @@ from mirage.machine.e2b.constants import (
     PTY_RAW,
 )
 from mirage.machine.mounts import kill_line, unmount_line
-from mirage.machine.types import MachinePipe
+from mirage.machine.types import MachineOwner, MachinePipe, MachineStart
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import PathSpec
 from tests.fixtures.machine import machine_answer, on
@@ -228,6 +230,15 @@ class FakePty:
         return True
 
 
+class FakeListing:
+    def __init__(self, found):
+        self.found = found
+
+    async def next_items(self):
+        await asyncio.sleep(0)
+        return self.found
+
+
 class FakeMachine:
     connected = []
     refusal = None
@@ -239,19 +250,46 @@ class FakeMachine:
     timeouts = []
     timeout_refusal = None
     kill_refusal = None
+    # Raised by create: before it made a sandbox (create_refusal), or
+    # after, as an answer lost on its way back (create_lost).
+    create_refusal = None
+    create_lost = None
+    # Every sandbox create made, with its metadata, as E2B lists them.
+    made = []
 
     def __init__(self):
         self.commands = FakeCommands()
         self.pty = FakePty()
         self.sandbox_id = "sb-live"
+        self.metadata = {}
 
     @classmethod
     async def create(cls, template, **opts):
         cls.created.append((template, opts))
         await asyncio.sleep(0)
-        cls.last = cls()
-        cls.last.sandbox_id = f"sb-new-{len(cls.created)}"
-        return cls.last
+        if cls.create_refusal is not None:
+            raise cls.create_refusal
+        made = cls()
+        made.sandbox_id = f"sb-new-{len(cls.created)}"
+        made.metadata = dict(opts.get("metadata") or {})
+        cls.made.append(made)
+        if cls.create_lost is not None:
+            raise cls.create_lost
+        cls.last = made
+        return made
+
+    @classmethod
+    def list(cls, query=None, **params):
+        wanted = (query.metadata or {}) if query is not None else {}
+        gone = [sandbox_id for sandbox_id, _ in cls.killed]
+        return FakeListing(
+            [
+                SimpleNamespace(sandbox_id=box.sandbox_id)
+                for box in cls.made
+                if all(box.metadata.get(k) == v for k, v in wanted.items())
+                and box.sandbox_id not in gone
+            ]
+        )
 
     @classmethod
     async def kill(cls, sandbox_id, **params):
@@ -298,6 +336,9 @@ def fake_sdk(monkeypatch):
     FakeMachine.timeouts = []
     FakeMachine.timeout_refusal = None
     FakeMachine.kill_refusal = None
+    FakeMachine.create_refusal = None
+    FakeMachine.create_lost = None
+    FakeMachine.made = []
     monkeypatch.setattr(e2b, "AsyncSandbox", FakeMachine)
 
 
@@ -311,23 +352,46 @@ async def test_connect_attaches_by_id_with_api_key():
 
 
 class MapMemory:
-    """A workspace's memory of the machines Mirage started, in a dict."""
+    """A workspace's memory of the machines Mirage started, and of the
+    starts under way, in dicts; ``runs`` answers whether a start's owner
+    still runs (None: this process cannot tell)."""
 
-    def __init__(self, kept=None, workspace_id="w1"):
+    def __init__(self, kept=None, workspace_id="w1", starts=None, runs=None):
         self.kept = dict(kept or {})
+        self.starts = dict(starts or {})
         self.workspace_id = workspace_id
+        self.runs = runs
+        self.me = MachineOwner("host:boot", 4242, 1000.0)
 
     async def recall(self, name):
         return self.kept.get(name)
 
     async def remember(self, name, instance):
         self.kept[name] = instance
+        self.starts.pop(name, None)
 
     async def forget(self, name):
         self.kept.pop(name, None)
+        self.starts.pop(name, None)
 
     async def remembered(self):
         return dict(self.kept)
+
+    async def start_of(self, name):
+        return self.starts.get(name)
+
+    async def begin_start(self, name, start):
+        return self.starts.setdefault(name, start)
+
+    async def end_start(self, name, tag):
+        if name in self.starts and self.starts[name].tag == tag:
+            del self.starts[name]
+
+    async def owner(self):
+        return self.me
+
+    async def owner_runs(self, owner):
+        return self.runs
 
 
 def _startable(memory, **config):
@@ -336,12 +400,21 @@ def _startable(memory, **config):
     return machine
 
 
-_STARTED = {
-    "timeout": BUSY_TIMEOUT_SECONDS,
-    "lifecycle": {"on_timeout": "pause", "auto_resume": False},
-    "metadata": {"mirage_machine": "box"},
-    "api_key": "k",
-}
+def _started(tag):
+    return {
+        "timeout": BUSY_TIMEOUT_SECONDS,
+        "lifecycle": {"on_timeout": "pause", "auto_resume": False},
+        "metadata": {
+            "mirage_machine": "box",
+            "mirage_start": tag,
+            "mirage_workspace": "w1",
+        },
+        "api_key": "k",
+    }
+
+
+def _tag_of(created):
+    return created[1]["metadata"]["mirage_start"]
 
 
 @pytest.mark.asyncio
@@ -350,9 +423,105 @@ async def test_a_sandbox_is_started_from_its_template_and_remembered():
     machine = _startable(memory, template="tpl")
     assert (machine.instance, machine.started_by_mirage) == ("box", False)
     await machine.connect()
-    assert FakeMachine.created == [("tpl", _STARTED)]
+    tag = _tag_of(FakeMachine.created[0])
+    assert FakeMachine.created == [("tpl", _started(tag))]
     assert (machine.instance, machine.started_by_mirage) == ("sb-new-1", True)
+    assert (memory.kept, memory.starts) == ({"box": "sb-new-1"}, {})
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_answer_was_lost_is_found_by_its_tag_next_time():
+    # The sandbox was made, but the answer naming it never came back: its
+    # start stays kept, and the next build adopts that sandbox by the tag
+    # it carries instead of starting a second one.
+    memory = MapMemory()
+    FakeMachine.create_lost = TimeoutException("answer lost")
+    with pytest.raises(TimeoutException):
+        await _startable(memory).connect()
+    assert (memory.kept, list(memory.starts)) == ({}, ["box"])
+    FakeMachine.create_lost = None
+    machine = _startable(memory)
+    await machine.connect()
+    assert len(FakeMachine.created) == 1
+    assert (machine.instance, memory.kept) == ("sb-new-1", {"box": "sb-new-1"})
+    assert memory.starts == {}
+
+
+@pytest.mark.asyncio
+async def test_a_start_e2b_refused_is_dropped_and_the_next_build_starts_one():
+    memory = MapMemory()
+    FakeMachine.create_refusal = RateLimitException("slow down")
+    with pytest.raises(RateLimitException):
+        await _startable(memory).connect()
+    assert memory.starts == {}
+    FakeMachine.create_refusal = None
+    await _startable(memory).connect()
+    assert memory.kept == {"box": "sb-new-2"}
+
+
+def _held(at):
+    return MachineStart("other-tag", MachineOwner("elsewhere", 7, 1.0), at)
+
+
+@pytest.mark.asyncio
+async def test_a_start_another_build_has_under_way_is_waited_out(monkeypatch):
+    # The other build's sandbox lands while this one waits, and this one
+    # connects to it rather than starting its own.
+    monkeypatch.setattr(e2b_handle, "MACHINE_START_POLL_SECONDS", 0)
+    memory = MapMemory(
+        starts={"box": _held(e2b_handle.time.time())}, runs=True
+    )
+    looks = 0
+    start_of = memory.start_of
+
+    async def landing(name):
+        nonlocal looks
+        looks += 1
+        if looks == 3:
+            await memory.remember(name, "sb-theirs")
+        return await start_of(name)
+
+    memory.start_of = landing
+    machine = _startable(memory)
+    await machine.connect()
+    assert FakeMachine.created == []
+    assert (machine.instance, looks) == ("sb-theirs", 3)
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_owner_went_without_a_sandbox_is_dropped():
+    memory = MapMemory(starts={"box": _held(0.0)}, runs=False)
+    await _startable(memory).connect()
+    assert len(FakeMachine.created) == 1
     assert memory.kept == {"box": "sb-new-1"}
+
+
+@pytest.mark.asyncio
+async def test_a_start_no_build_can_vouch_for_is_dropped_once_its_hold_lapses():
+    # Its owner ran on another host, and it was kept longer ago than the
+    # hold: this build starts its own.
+    memory = MapMemory(starts={"box": _held(0.0)}, runs=None)
+    await _startable(memory).connect()
+    assert memory.kept == {"box": "sb-new-1"}
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_owner_runs_too_long_is_refused_not_doubled():
+    memory = MapMemory(starts={"box": _held(0.0)}, runs=True)
+    with pytest.raises(RuntimeError, match="another build has been starting"):
+        await _startable(memory).connect()
+    assert FakeMachine.created == []
+
+
+@pytest.mark.asyncio
+async def test_delete_kills_the_sandbox_a_start_under_way_made():
+    memory = MapMemory()
+    FakeMachine.create_lost = TimeoutException("answer lost")
+    with pytest.raises(TimeoutException):
+        await _startable(memory).connect()
+    await _startable(memory).destroy()
+    assert FakeMachine.killed == [("sb-new-1", {"api_key": "k"})]
+    assert (memory.kept, memory.starts) == ({}, {})
 
 
 @pytest.mark.asyncio

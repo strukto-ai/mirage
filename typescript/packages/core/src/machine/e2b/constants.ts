@@ -27,6 +27,17 @@ export const CLOSED_INPUT = ['broken pipe', 'file already closed'] as const
 // What `onPause` takes for a sandbox: pause it, keeping its disk and memory.
 export const ON_PAUSE: readonly PauseAction[] = ['pause']
 
+// The metadata a sandbox Mirage starts carries: the machine's name, the
+// workspace's id, and the tag of the start that made it, which a later build
+// looks the sandbox up by when the answer naming it never came.
+export const MACHINE_KEY = 'mirage_machine'
+export const WORKSPACE_KEY = 'mirage_workspace'
+export const START_KEY = 'mirage_start'
+
+// The causes a failed request carries when it never reached E2B: refused,
+// or its host not found.
+export const NEVER_CONNECTED: readonly string[] = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN']
+
 // The template a sandbox Mirage starts comes from when the config names none: E2B's own.
 export const DEFAULT_TEMPLATE = 'base'
 

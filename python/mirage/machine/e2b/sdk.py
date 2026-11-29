@@ -24,6 +24,12 @@ if TYPE_CHECKING:
 class E2bSdk(Protocol):
     AsyncSandbox: type[e2b.AsyncSandbox]
     PtySize: type[e2b.PtySize]
+    SandboxQuery: type[e2b.SandboxQuery]
+    SandboxState: type[e2b.SandboxState]
+    AuthenticationException: type[Exception]
+    RateLimitException: type[Exception]
+    ServiceBusyException: type[Exception]
+    TimeoutException: type[Exception]
     CommandExitException: type[e2b.CommandExitException]
     NotFoundException: type[Exception]
     SandboxException: type[Exception]
