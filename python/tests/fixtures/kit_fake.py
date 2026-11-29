@@ -60,7 +60,9 @@ def serve(service: str) -> Iterator[str]:
     of its own. It needs ``pnpm install`` and ``pnpm run prisma:clients``
     in ``integ/``. A bearer token of :func:`run_token`'s shape names its
     run and tenant, for a client whose config takes a bare origin and so
-    cannot carry a run's path; any other token routes as before.
+    cannot carry a run's path; any other token routes as before. A fake
+    that exits before it announces fails at once, with its status; one
+    still starting after ``START_SECONDS`` fails as slow, not as missing.
 
     Args:
         service (str): directory under ``integ/server/`` holding main.ts.
@@ -86,12 +88,23 @@ def serve(service: str) -> Iterator[str]:
         with selectors.DefaultSelector() as waiting:
             waiting.register(process.stdout, selectors.EVENT_READ)
             ready = waiting.select(START_SECONDS)
-        line = process.stdout.readline() if ready else ""
+        if not ready:
+            raise RuntimeError(
+                f"{service} fake did not announce its origin within "
+                f"{START_SECONDS} s"
+            )
+        line = process.stdout.readline()
+        if not line:
+            raise RuntimeError(
+                f"{service} fake exited (status "
+                f"{process.wait(STOP_SECONDS)}) before it announced its "
+                "origin; run pnpm install and pnpm run prisma:clients in "
+                "integ/"
+            )
         name, _, origin = line.strip().partition("=")
         if name != f"{service.upper().replace('-', '_')}_URL" or not origin:
             raise RuntimeError(
-                f"{service} fake did not start; run pnpm install and "
-                "pnpm run prisma:clients in integ/"
+                f"{service} fake said {line.strip()!r} before its origin"
             )
         yield origin.rstrip("/")
     finally:
