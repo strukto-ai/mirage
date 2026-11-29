@@ -364,6 +364,10 @@ async function steps(
         })
       } else if (kind === 'records' && step.kind === 'machines') {
         answers.push({ text: (await get(wid).machines()).map((m) => m.state).join('\n') })
+      } else if (kind === 'records' && step.kind === 'doctor') {
+        answers.push({
+          text: (await get(wid).doctor()).map((f) => `${f.check} ${f.state}`).join('\n'),
+        })
       } else if (kind === 'records') {
         const ws = get(wid)
         const state = typeof step.state === 'string' ? step.state : undefined

@@ -381,6 +381,7 @@
     {"id": "lists_the_running_job", "input": {"step": "records", "id": "w", "kind": "jobs", "state": "running"}, "expect": {"text": "%1 sleep 30 running"}},
     {"id": "lists_its_running_process", "input": {"step": "records", "id": "w", "kind": "processes", "state": "running"}, "expect": {"text": "sleep 30 running"}},
     {"id": "lists_its_host_machine", "input": {"step": "records", "id": "w", "kind": "machines"}, "expect": {"text": "managed"}},
+    {"id": "doctors_its_host_machine", "input": {"step": "records", "id": "w", "kind": "doctor"}, "expect": {"text": "reachable ok"}},
     {"id": "deletes_the_workspace", "input": {"step": "delete", "id": "w"}, "expect": {"text": "deleted"}}
    ]
   },

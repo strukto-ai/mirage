@@ -864,11 +864,14 @@ class HttpSteps:
     async def records(
         self, wid: str, kind: str, state: str | None
     ) -> list[dict[str, Any]]:
-        """A record list, each record as its own route answers it."""
+        """A record list, each record as its own route answers it; the
+        doctor's findings as its one route answers them."""
         params = {"state": state} if state is not None else {}
         listed = await self._ok(
             "GET", f"/v1/workspaces/{wid}/{kind}", params=params
         )
+        if kind == "doctor":
+            return list(listed["items"])
         key = "pid" if kind == "processes" else "id"
         refs = [
             f"{r['type']}:{r['name']}" if kind == "machines" else r[key]
@@ -1112,7 +1115,8 @@ class CliSteps:
     async def records(
         self, wid: str, kind: str, state: str | None
     ) -> list[dict[str, Any]]:
-        args = ["workspace", f"list-{kind}", "-w", wid]
+        verb = "doctor" if kind == "doctor" else f"list-{kind}"
+        args = ["workspace", verb, "-w", wid]
         if state is not None:
             args += ["--state", state]
         return await self._json(*args)
@@ -1151,14 +1155,18 @@ def _prefix(path: str) -> str:
 
 
 def record_row(kind: str, record: dict[str, Any]) -> str:
-    """One line, job, process or machine as a ``records`` step prints it.
+    """One line, job, process, machine or doctor's finding as a
+    ``records`` step prints it.
 
     Args:
-        kind (str): ``lines``, ``jobs``, ``processes`` or ``machines``.
+        kind (str): ``lines``, ``jobs``, ``processes``, ``machines`` or
+            ``doctor``.
         record (dict[str, Any]): the record's fields.
     """
     if kind == "machines":
         return record["state"]
+    if kind == "doctor":
+        return f"{record['check']} {record['state']}"
     if kind == "jobs":
         return f"%{record['number']} {record['command']} {record['state']}"
     if kind == "processes":
@@ -1289,6 +1297,11 @@ class InAppSteps:
             return [
                 {"name": str(m.name), "state": m.state.value}
                 for m in await ws.machines()
+            ]
+        if kind == "doctor":
+            return [
+                {"check": f.check, "state": f.state.value}
+                for f in await ws.doctor()
             ]
         listed = {
             "lines": ws.lines,
