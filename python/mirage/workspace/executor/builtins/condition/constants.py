@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import operator
+import re
 from collections.abc import Callable, Mapping
 
 INT_COMPARATORS: Mapping[str, Callable[[int, int], bool]] = {
@@ -23,6 +24,14 @@ INT_COMPARATORS: Mapping[str, Callable[[int, int], bool]] = {
     "-gt": operator.gt,
     "-ge": operator.ge,
 }
+
+# A test's integer operand, by bash 5.2: any whitespace ahead of it, a
+# sign perhaps, decimal digits, then spaces or tabs only, in 64 bits. So
+# `[ $'\n10 ' -eq 10 ]` holds, while `10` before a newline, `1_0`, `0x10`
+# and 9223372036854775808 are no integers.
+INTEGER_RE = re.compile(r"[ \t\n\v\f\r]*([+-]?[0-9]+)[ \t]*")
+INTEGER_MIN = -(2**63)
+INTEGER_MAX = 2**63 - 1
 
 STRING_BINARY = frozenset({"=", "==", "!=", "<", ">"})
 NUMERIC_BINARY = frozenset(INT_COMPARATORS)

@@ -110,6 +110,37 @@ describe('evalFlat', () => {
     }
   })
 
+  // Mirrors python's test_integer_operands_match_bash. Pinned against GNU
+  // bash 5.2 beside a file named `1_0`: an integer is decimal digits with a
+  // sign perhaps, any whitespace ahead of it and only spaces or tabs after,
+  // within 64 bits. A glob's match is read by the same rule, so the name
+  // `1_0` is no integer.
+  it.each([
+    ["[ ' 10 ' -eq 10 ]", 0, ''],
+    ["[ $'\\n10\\t' -eq 10 ]", 0, ''],
+    ['[ +010 -eq 10 ]', 0, ''],
+    ['[ -9223372036854775808 -lt 9223372036854775807 ]', 0, ''],
+    ['[ 1_0 -eq 10 ]', 2, 'bash: line 1: [: 1_0: integer expression expected\n'],
+    ["[ $'10\\n' -eq 10 ]", 2, 'bash: line 1: [: 10\n: integer expression expected\n'],
+    ['[ 0x10 -eq 16 ]', 2, 'bash: line 1: [: 0x10: integer expression expected\n'],
+    [
+      '[ 9223372036854775808 -eq 0 ]',
+      2,
+      'bash: line 1: [: 9223372036854775808: integer expression expected\n',
+    ],
+    ['[ [0-9]* -eq 10 ]', 2, 'bash: line 1: [: 1_0: integer expression expected\n'],
+    ['test 10 -ge [0-9]_0', 2, 'bash: line 1: test: 1_0: integer expression expected\n'],
+  ] as const)('reads integers as bash does: %s', async (line, code, err) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('mkdir -p /w; cd /w; printf x > 1_0')
+      const io = await ws.shell(line)
+      expect([io.exitCode, io.stderrText]).toEqual([code, err])
+    } finally {
+      await ws.close()
+    }
+  })
+
   // Mirrors python's test_a_refused_stat_reads_as_absent.
   it.each([
     [['-e', '/data/b'], false],

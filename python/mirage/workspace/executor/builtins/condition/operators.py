@@ -35,6 +35,9 @@ from mirage.workspace.executor.builtins.condition.constants import (
     FILE_PAIR_BINARY,
     FILE_UNARY,
     INT_COMPARATORS,
+    INTEGER_MAX,
+    INTEGER_MIN,
+    INTEGER_RE,
 )
 from mirage.workspace.executor.builtins.condition.errors import CondError
 from mirage.workspace.executor.builtins.condition.types import CondContext
@@ -292,10 +295,11 @@ def to_int(ctx: CondContext, text: str) -> int:
         ctx (CondContext): evaluation context.
         text (str): operand text.
     """
-    try:
-        return int(text.strip())
-    except ValueError:
+    read = INTEGER_RE.fullmatch(text)
+    value = None if read is None else int(read[1])
+    if value is None or not INTEGER_MIN <= value <= INTEGER_MAX:
         raise CondError(f"{ctx.name}: {text}: integer expression expected")
+    return value
 
 
 async def apply_binary(

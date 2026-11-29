@@ -66,6 +66,7 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import Follow, LineFacts, PathSpec, PolicyDecision
+from mirage.utils import glob_walk
 from mirage.utils.abort import MirageAbortError
 from mirage.utils.filetype import get_extension
 from mirage.utils.hidden import path_visible
@@ -661,8 +662,19 @@ async def gate(
         # Only a named entry speaks (no tree root), so a name grants nothing;
         # the path's run is placed by its own words, so a route of the name
         # does not move it.
-        # Its words are classified by the program's own grammar.
-        classified = await classified_words(named, args, session, registry)
+        # Its words are classified by the program's own grammar. The
+        # caller read them already: only one it left a pattern still
+        # holds a live glob character.
+        classified = await classified_words(
+            named,
+            args,
+            session,
+            registry,
+            [
+                not (isinstance(word, PathSpec) and bool(word.pattern))
+                for word in operands
+            ],
+        )
         own = read_line(
             registry, named, args, classified[1:], session.cwd, env
         )
@@ -1047,7 +1059,11 @@ async def admit_test(
     Raises:
         CondRefused: the gate refused it.
     """
-    classified = await classified_words(name, words, session, registry)
+    # What a test tests is expanded already, so no glob character in it
+    # is live: `[[ $x == 'a * b' ]]` compares text and names no file.
+    classified = await classified_words(
+        name, words, session, registry, [True] * len(words)
+    )
     verdict = await admit(
         name,
         words,
@@ -1119,26 +1135,49 @@ def _word_hints(
 
 
 async def classified_words(
-    name: str, args: list[str], session: SessionState, registry: MountRegistry
+    name: str,
+    args: list[str],
+    session: SessionState,
+    registry: MountRegistry,
+    literal: Sequence[bool] = (),
 ) -> list[str | PathSpec]:
     """One command's literal words, classified the way the runtime would
     classify them, so the gate and the run name the same paths.
+
+    The run classifies a word with every glob character quoting made
+    literal under its mark, so only a live one makes a pattern: a quoted
+    ``'a * b'`` is text and a quoted ``'/data/a*'`` names that one file.
+    A word the caller knows to hold no live glob character is read the
+    same way here, and comes back with the marks off.
 
     Args:
         name (str): the head word.
         args (list[str]): the words after it.
         session (SessionState): the session running the line.
         registry (MountRegistry): registry holding the specs.
+        literal (Sequence[bool]): which of ``args`` hold no live glob
+            character (a quoted word, an assignment, a word expansion
+            already resolved); a word past its end may hold one.
     """
     line = [name, *args]
     word_kinds, word_bases = _word_hints(line, session, registry)
-    return await classify_parts(
-        line,
+    spelled = [
+        name,
+        *(
+            glob_walk.mark_globs(arg)
+            if at < len(literal) and literal[at]
+            else arg
+            for at, arg in enumerate(args)
+        ),
+    ]
+    classified = await classify_parts(
+        spelled,
         registry,
         session.cwd,
         word_kinds=word_kinds,
         word_bases=word_bases,
     )
+    return [glob_walk.literal_word(item) for item in classified]
 
 
 def redirect_paths(

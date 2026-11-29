@@ -218,6 +218,7 @@ from mirage.workspace.node.inner_lines import (
     Word,
     program_lines,
     runs_function,
+    word_literal,
 )
 from mirage.workspace.node.occurrence import (
     argv_frame,
@@ -947,12 +948,21 @@ async def _run_argv(
     # Ahead of every admission of the command: the gate walks a mount's tree
     # under the managed values its run reads. A first fetch changes how the
     # words read (an env-filled required option lets the walk reach the
-    # leaf, whose files are paths), so they are classified again.
+    # leaf, whose files are paths), so they are classified again. The
+    # words are expanded already: only one the first reading left a
+    # pattern still holds a live glob character.
     if name and await fill_tree_env(
         name, list(argv.args), session, registry, assigned
     ):
         words = await classified_words(
-            name, list(argv.args), session, registry
+            name,
+            list(argv.args),
+            session,
+            registry,
+            [
+                not (isinstance(word, PathSpec) and bool(word.pattern))
+                for word in argv.operands
+            ],
         )
         argv = dataclasses.replace(argv, operands=tuple(words[1:]))
 
@@ -1997,7 +2007,13 @@ async def _wrapped_verdict(
         if name in session.functions:
             view = session.fork()
             view.functions.pop(name)
-        operands = await classified_words(name, args, view, registry)
+        operands = await classified_words(
+            name,
+            args,
+            view,
+            registry,
+            [word_literal(w) for w in inner.argv[1:]],
+        )
         verdict = await admit(
             name,
             args,

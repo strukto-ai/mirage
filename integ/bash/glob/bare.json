@@ -203,11 +203,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "x=*; printf '<%s>\\n' \"$x\"; case abc in *) echo matched;; esac; printf x > 'k=1' && printf x > 'k1=1' && (export k=*; printf '<%s>\\n' \"$k\"; export 'k'=*; printf '<%s>\\n' \"$k\"; declare k=k=*; printf '<%s>\\n' \"$k\"; f() { local k=*; printf '<%s>\\n' \"$k\"; }; f; alias k=*; alias k; alias 'k'=*; alias k; alias k=*; \\alias k=*; alias k; printf '<%s>\\n' k=* 'k'=*; k=0; export k'='*; printf '<%s>\\n' \"$k\"; k=0; n=k; export $n=*; printf '<%s>\\n' \"$k\"; k=0; declare 'k'=*; printf '<%s>\\n' \"$k\"; g() { n=k; local $n=*; printf '<%s>\\n' \"$k\"; }; g; (set -f; export 'k'=*; printf '<%s>\\n' \"$k\"); alias k=*; command alias k=*; alias k; a=alias; alias k=*; $a k=*; alias k; alias k=*; alias $n=*; alias k; alias k[1]=*; alias 'k[1]'; \\alias k[1]=*; alias k1; (unalias -a; shopt -s nullglob; alias k=zz*; alias 'k'=zz*); (set -f; alias 'k'=*; alias k); (shopt -s failglob; alias k=zz*; alias k; alias 'k'=zz*; echo no); echo \"rc=$?\"); rm 'k=1' 'k1=1'",
+      "command": "x=*; printf '<%s>\\n' \"$x\"; case abc in *) echo matched;; esac; printf x > 'k=1' && printf x > 'k1=1' && (export k=*; printf '<%s>\\n' \"$k\"; export 'k'=*; printf '<%s>\\n' \"$k\"; declare k=k=*; printf '<%s>\\n' \"$k\"; f() { local k=*; printf '<%s>\\n' \"$k\"; }; f; alias k=*; alias k; alias 'k'=*; alias k; alias k=*; \\alias k=*; alias k; printf '<%s>\\n' k=* 'k'=*; k=0; export k'='*; printf '<%s>\\n' \"$k\"; k=0; n=k; export $n=*; printf '<%s>\\n' \"$k\"; k=0; declare 'k'=*; printf '<%s>\\n' \"$k\"; g() { n=k; local $n=*; printf '<%s>\\n' \"$k\"; }; g; (set -f; export 'k'=*; printf '<%s>\\n' \"$k\"); alias k=*; command alias k=*; alias k; a=alias; alias k=*; $a k=*; alias k; alias k=*; alias $n=*; alias k; alias k[1]=*; alias 'k[1]'; \\alias k[1]=*; alias k1; (unalias -a; shopt -s nullglob; alias k=zz*; alias 'k'=zz*); (set -f; alias 'k'=*; alias k); (shopt -s failglob; alias k=zz*; alias k; alias 'k'=zz*; echo no); echo \"rc=$?\"; (unset GLOBIGNORE; export p* \"${GLOBIGNORE:=*}\"; echo \"rc=$?\")); rm 'k=1' 'k1=1'",
       "expect": {
         "exit": 0,
-        "stdout": "<*>\nmatched\n<*>\n<1>\n<k=*>\n<*>\nalias k='*'\nalias k='1'\nalias k='1'\n<k=1>\n<k=1>\n<1>\n<1>\n<1>\n<1>\n<*>\nalias k='1'\nalias k='1'\nalias k='1'\nalias k[1]='*'\nalias k1='1'\nalias k='zz*'\nalias k='*'\nalias k='zz*'\nrc=1\n",
-        "stderr": "bash: line 1: no match: k=zz*\n"
+        "stdout": "<*>\nmatched\n<*>\n<1>\n<k=*>\n<*>\nalias k='*'\nalias k='1'\nalias k='1'\n<k=1>\n<k=1>\n<1>\n<1>\n<1>\n<1>\n<*>\nalias k='1'\nalias k='1'\nalias k='1'\nalias k[1]='*'\nalias k1='1'\nalias k='zz*'\nalias k='*'\nalias k='zz*'\nrc=1\nrc=1\n",
+        "stderr": "bash: line 1: no match: k=zz*\nbash: line 1: export: `p*': not a valid identifier\nbash: line 1: export: `*': not a valid identifier\n"
       }
     }
   ]

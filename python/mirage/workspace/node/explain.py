@@ -124,6 +124,7 @@ from mirage.workspace.node.inner_lines import (
     read_word,
     reads_of_test,
     runs_function,
+    word_literal,
 )
 from mirage.workspace.node.occurrence import (
     Frame,
@@ -693,7 +694,9 @@ async def _judge_words(
     )
     name = head.value
     args = [w.value for w in words[1:]]
-    classified = await classified_words(name, args, session, registry)
+    classified = await classified_words(
+        name, args, session, registry, [word_literal(w) for w in words[1:]]
+    )
     read_words = [*words[1:], *redirect_words]
     kinds = [
         *classified[1:],

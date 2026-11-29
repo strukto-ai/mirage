@@ -102,6 +102,7 @@ import {
   readWord,
   readsOfTest,
   runsFunction,
+  wordLiteral,
   wordValue,
   type InnerLine,
   type Word,
@@ -596,7 +597,13 @@ async function* judgeWords(
   const literal = stated && [...words, ...redirectWords].every((w) => w.text !== null)
   const name = wordValue(head)
   const args = words.slice(1).map(wordValue)
-  const classified = await classifiedWords(name, args, session, registry)
+  const classified = await classifiedWords(
+    name,
+    args,
+    session,
+    registry,
+    words.slice(1).map(wordLiteral),
+  )
   const readWords = [...words.slice(1), ...redirectWords]
   const kinds = [
     ...classified.slice(1),

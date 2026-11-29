@@ -21,7 +21,7 @@ from mirage.shell.helpers import brace_expands, get_text, literal_word
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 from mirage.utils.fnmatch import pattern_shape
-from mirage.utils.glob_walk import has_glob, mark_escaped_globs, mark_globs
+from mirage.utils.glob_walk import has_glob, mark_escaped_globs
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.script.bash import parse_bash_args
 from mirage.workspace.executor.builtins.script.constants import (
@@ -65,6 +65,16 @@ class Word:
         return self.text if self.text is not None else self.raw
 
 
+def word_literal(word: Word) -> bool:
+    """Whether the runtime hands a word over as this very text: nothing
+    in it expands, and no glob character in it is live.
+
+    Args:
+        word (Word): the word as the gate read it.
+    """
+    return word.text is not None and not word.glob
+
+
 def _word_globs(node: TSNodeLike) -> bool:
     if node.type in (NT.WORD, NT.NUMBER):
         return has_glob(pattern_shape(mark_escaped_globs(get_text(node))))
@@ -89,14 +99,12 @@ def read_word(
             this word; inside ``[[ ]]`` it never does.
         assignment (bool): whether bash reads the word as an assignment
             (``assignment_words``), which globs no more than a quoted
-            word does: its glob characters read as quoted ones. The
-            words a brace expansion makes of it are ordinary again.
+            word does. The words a brace expansion makes of it are
+            ordinary again.
     """
     raw = get_text(node)
-    text = literal_word(node, homes)
-    if assignment and not brace_expands(raw):
-        return Word(raw, None if text is None else mark_globs(text), False)
-    return Word(raw, text, globs and _word_globs(node))
+    live = globs and not (assignment and not brace_expands(raw))
+    return Word(raw, literal_word(node, homes), live and _word_globs(node))
 
 
 @dataclass(frozen=True, slots=True)

@@ -39,6 +39,22 @@ def _read(line: str) -> list[bool]:
         ("alias k=$v", [False, True]),
         ("alias k='a b'*", [False, True]),
         ("alias -p k=* *", [False, False, True, False]),
+        ("alias k[a[1]]=$v", [False, True]),
+        ("alias k[']']=$v", [False, True]),
+        ('alias k["]"]=$v', [False, True]),
+        ("alias k[\\]]=$v", [False, True]),
+        ("alias k[]=$v", [False, True]),
+        ("alias k[$(echo ])]=$v", [False, True]),
+        ("alias k[${n:-]}]=$v", [False, True]),
+        ('alias k[a"]"b]=$v', [False, True]),
+        ("alias k[a\\ b]=$v", [False, True]),
+        ("alias k[1]+=$v", [False, True]),
+        ("alias k[a[1]=$v", [False, False]),
+        ("alias k[[a]=$v", [False, False]),
+        ("alias k[a]]=$v", [False, False]),
+        ("alias k[a][b]=$v", [False, False]),
+        ("alias k[1]x=$v", [False, False]),
+        ("alias k[1=$v", [False, False]),
         ("x=1 alias k=*", [False, True]),
         ("alias ll-a=*", [False, False]),
         ("alias 9k=*", [False, False]),
@@ -63,8 +79,9 @@ def _read(line: str) -> list[bool]:
 def test_assignment_words_are_read_off_the_words_as_typed(line, assignments):
     # bash reads an assignment at parse time: the command word typed as
     # `alias`, and a word opening with a bare name and its `=`. A quote,
-    # an escape or an expansion in either makes the word an ordinary one
-    # (bash 5.2).
+    # an escape or an expansion in either makes the word an ordinary one.
+    # A subscript runs to the bracket that closes it, over a nested pair
+    # and over whatever is quoted or expanded inside (bash 5.2).
     assert _read(line) == assignments
 
 
@@ -136,6 +153,24 @@ async def test_only_an_assignment_word_keeps_its_glob(line, expected):
             "v='a b'; alias k={$v,c}; alias k",
             "alias k='c'\n",
             "bash: line 1: alias: b: not found\n",
+        ),
+        ("v='a b'; alias k[a[1]]=$v; alias", "alias k[a[1]]='a b'\n", ""),
+        ("v='a b'; alias k[']']=$v; alias", "alias k[]]='a b'\n", ""),
+        ("v='a b'; alias k[$(echo ])]=$v; alias", "alias k[]]='a b'\n", ""),
+        (
+            "v='a b'; alias k[a[1]=$v; alias",
+            "alias k[a[1]='a'\n",
+            "bash: line 1: alias: b: not found\n",
+        ),
+        (
+            "v='a b'; alias k[a][b]=$v; alias",
+            "alias k[a][b]='a'\n",
+            "bash: line 1: alias: b: not found\n",
+        ),
+        (
+            "v='a b'; alias k[$v]=$v; alias",
+            "",
+            "bash: line 1: alias: `k[a b]': invalid alias name\n",
         ),
     ],
 )

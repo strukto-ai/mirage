@@ -203,11 +203,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "alias aq=\"it's\"; alias aq; unalias aq; (v='a  zq9'; alias aq=$v; alias aq; alias 'aq'=$v; alias aq; set -- p q; alias aq=$*; alias aq; alias aq={$v,c}; alias aq; HOME=/h; alias aq=a:~/x; alias aq)",
+      "command": "alias aq=\"it's\"; alias aq; unalias aq; (v='a  zq9'; alias aq=$v; alias aq; alias 'aq'=$v; echo \"rc=$?\"; alias aq; set -- p q; alias aq=$*; alias aq; alias aq={$v,c}; echo \"rc=$?\"; alias aq; HOME=/h; alias aq=a:~/x; alias aq; (unalias -a; shopt -u failglob nullglob; v='a b'; alias k[a[1]]=$v k[']']=$v; alias; alias k[a[1]=$v; echo \"rc=$?\"; alias))",
       "expect": {
         "exit": 0,
-        "stdout": "alias aq='it'\\''s'\nalias aq='a  zq9'\nalias aq='a'\nalias aq='p q'\nalias aq='c'\nalias aq='a:/h/x'\n",
-        "stderr": "bash: line 1: alias: zq9: not found\nbash: line 1: alias: zq9: not found\n"
+        "stdout": "alias aq='it'\\''s'\nalias aq='a  zq9'\nrc=1\nalias aq='a'\nalias aq='p q'\nrc=1\nalias aq='c'\nalias aq='a:/h/x'\nalias k[]]='a b'\nalias k[a[1]]='a b'\nrc=1\nalias k[]]='a b'\nalias k[a[1]='a'\nalias k[a[1]]='a b'\n",
+        "stderr": "bash: line 1: alias: zq9: not found\nbash: line 1: alias: zq9: not found\nbash: line 1: alias: b: not found\n"
       }
     },
     {

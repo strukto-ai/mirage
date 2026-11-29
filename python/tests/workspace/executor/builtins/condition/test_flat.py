@@ -2,6 +2,7 @@ from typing import cast
 
 import pytest
 
+from mirage import RAMVFS, MountMode, Workspace
 from mirage.types import PathSpec
 from mirage.workspace.executor.builtins.condition import (
     CondContext,
@@ -125,8 +126,6 @@ async def test_flat_reports_a_bad_integer_as_an_error():
 async def test_file_pair_operators_match_bash(line, expected):
     # Pinned against GNU bash 5.2: a missing right side makes -nt true,
     # a missing left side makes -ot true, -ef follows symlinks.
-    from mirage import RAMVFS, MountMode, Workspace
-
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell(
         "mkdir -p /w/d; printf a > /w/d/a.txt; "
@@ -162,8 +161,6 @@ async def test_string_operators_match_bash(line, expected):
     # so two spellings of one file differ, a glob's match compares by the
     # name it expanded to and an unmatched glob by the word as typed;
     # -ef still reads the files, and two matches are too many arguments.
-    from mirage import RAMVFS, MountMode, Workspace
-
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell(
         "mkdir -p /w/d; printf a > /w/d/a.txt; printf bb > /w/d/b.txt; cd /w"
@@ -173,9 +170,59 @@ async def test_string_operators_match_bash(line, expected):
 
 
 @pytest.mark.asyncio
-async def test_equal_mtimes_are_neither_newer_nor_older():
-    from mirage import RAMVFS, MountMode, Workspace
+@pytest.mark.parametrize(
+    ("line", "code", "err"),
+    [
+        ("[ ' 10 ' -eq 10 ]", 0, ""),
+        ("[ $'\\n10\\t' -eq 10 ]", 0, ""),
+        ("[ +010 -eq 10 ]", 0, ""),
+        ("[ -9223372036854775808 -lt 9223372036854775807 ]", 0, ""),
+        (
+            "[ 1_0 -eq 10 ]",
+            2,
+            "bash: line 1: [: 1_0: integer expression expected\n",
+        ),
+        (
+            "[ $'10\\n' -eq 10 ]",
+            2,
+            "bash: line 1: [: 10\n: integer expression expected\n",
+        ),
+        (
+            "[ 0x10 -eq 16 ]",
+            2,
+            "bash: line 1: [: 0x10: integer expression expected\n",
+        ),
+        (
+            "[ 9223372036854775808 -eq 0 ]",
+            2,
+            "bash: line 1: [: 9223372036854775808: "
+            "integer expression expected\n",
+        ),
+        (
+            "[ [0-9]* -eq 10 ]",
+            2,
+            "bash: line 1: [: 1_0: integer expression expected\n",
+        ),
+        (
+            "test 10 -ge [0-9]_0",
+            2,
+            "bash: line 1: test: 1_0: integer expression expected\n",
+        ),
+    ],
+)
+async def test_integer_operands_match_bash(line, code, err):
+    # Pinned against GNU bash 5.2 beside a file named `1_0`: an integer
+    # is decimal digits with a sign perhaps, any whitespace ahead of it
+    # and only spaces or tabs after, within 64 bits. A glob's match is
+    # read by the same rule, so the name `1_0` is no integer.
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir -p /w; cd /w; printf x > 1_0")
+    io = await ws.shell(line)
+    assert (io.exit_code, await io.stderr_str()) == (code, err)
 
+
+@pytest.mark.asyncio
+async def test_equal_mtimes_are_neither_newer_nor_older():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     await ws.shell("mkdir -p /w; touch -d '2020-01-01 00:00:00' /w/a /w/b")
     assert (await ws.shell("[ /w/a -nt /w/b ]")).exit_code == 1

@@ -561,10 +561,10 @@
         "redis",
         "opfs"
       ],
-      "command": "printf '[1] 1true' | jq -c .; (e=$(printf 'UG90ZW50aWFs' | jq -r .data); echo \"rc=$? e=[$e]\"); jq -r .data <<< 'VG86IGFAYi5j'; printf 'UG90ZW50aWFs\\n' | jq -r .data",
+      "command": "printf '[1] 1true' | jq -c .; echo \"rc=$?\"; (e=$(printf 'UG90ZW50aWFs' | jq -r .data); echo \"rc=$? e=[$e]\"); jq -r .data <<< 'VG86IGFAYi5j'; echo \"rc=$?\"; printf 'UG90ZW50aWFs\\n' | jq -r .data",
       "expect": {
         "exit": 5,
-        "stdout": "[1]\nrc=5 e=[]\n",
+        "stdout": "[1]\nrc=5\nrc=5 e=[]\nrc=5\n",
         "stderr": "jq: parse error: Invalid numeric literal at EOF at line 1, column 9\njq: parse error: Invalid numeric literal at EOF at line 1, column 12\njq: parse error: Invalid numeric literal at line 2, column 0\njq: parse error: Invalid numeric literal at line 2, column 0\n"
       },
       "flags": [
@@ -2118,10 +2118,10 @@
         "redis",
         "opfs"
       ],
-      "command": "jq -n '  1 +'; jq -cn '{a:({b:{c:1}|tojson)}'; jq -cn '{a:\"—\",b:[1}'",
+      "command": "jq -n '  1 +'; echo \"rc=$?\"; jq -cn '{a:({b:{c:1}|tojson)}'; echo \"rc=$?\"; jq -cn '{a:\"—\",b:[1}'",
       "expect": {
         "exit": 3,
-        "stdout": "",
+        "stdout": "rc=3\nrc=3\n",
         "stderr": "jq: error: syntax error, unexpected end of file at <top-level>, line 1, column 5:\n      1 +\n        ^\njq: 1 compile error\njq: error: syntax error, unexpected INVALID_CHARACTER, expecting '}' at <top-level>, line 1, column 20:\n    {a:({b:{c:1}|tojson)}\n                       ^\njq: 1 compile error\njq: error: syntax error, unexpected INVALID_CHARACTER, expecting '|' or ',' or ']' at <top-level>, line 1, column 14:\n    {a:\"—\",b:[1}\n                 ^\njq: 1 compile error\n"
       },
       "flags": [
@@ -2137,10 +2137,10 @@
         "redis",
         "opfs"
       ],
-      "command": "jq -n '$x | nosuch(1)'; jq -cn --arg text x '{text:$raw}'",
+      "command": "jq -n '$x | nosuch(1)'; echo \"rc=$?\"; jq -cn --arg text x '{text:$raw}'",
       "expect": {
         "exit": 3,
-        "stdout": "",
+        "stdout": "rc=3\n",
         "stderr": "jq: error: $x is not defined at <top-level>, line 1, column 1:\n    $x | nosuch(1)\n    ^^\njq: error: nosuch/1 is not defined at <top-level>, line 1, column 6:\n    $x | nosuch(1)\n         ^^^^^^\njq: 2 compile errors\njq: error: $raw is not defined at <top-level>, line 1, column 7:\n    {text:$raw}\n          ^^^^\njq: 1 compile error\n"
       },
       "flags": [

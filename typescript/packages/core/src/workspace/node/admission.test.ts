@@ -942,6 +942,89 @@ it('an alias definition names no path', async () => {
   expect((await w.explain(echoed, 's')).outcome).toBe(Outcome.DENY)
 })
 
+describe('a rule over the working directory', () => {
+  const UNDER_DATA = SessionProfile({
+    commands: { '*': { decision: 'deny', reason: 'secret', paths: ['/data/*'] } },
+  })
+  const ran = async (line: string) => {
+    const w = ws(null)
+    await w.shell('echo a > /data/a.txt; echo s > /data/secret.txt')
+    w.createSession('s', { profile: UNDER_DATA })
+    const r = await w.shell(`${line}; echo $?`, { sessionId: 's' })
+    return [r.exitCode, DEC.decode(r.stdout), DEC.decode(r.stderr)]
+  }
+  const said = async (line: string) => {
+    const w = ws(null)
+    w.createSession('s', { profile: UNDER_DATA })
+    return (await w.explain(line, 's')).outcome
+  }
+
+  // Mirrors python's test_a_quoted_glob_character_names_no_path. The rule
+  // covers what a live pattern there may match, and nothing in a word
+  // quoting made literal: bash hands that word over as text, so the run and
+  // the dry run both let it by.
+  it.each([
+    ["cd /data && echo 'x = y * 2'", 'x = y * 2\n0\n'],
+    ['cd /data && echo "total: *"', 'total: *\n0\n'],
+    ["cd /data && echo 'what?' 'a*b' k\\=\\*", 'what? a*b k=*\n0\n'],
+    ["cd /data && printf '%s\\n' 'x * y'", 'x * y\n0\n'],
+    ["cd /data && [ 'a * b' = 'a * b' ]", '0\n'],
+    ["cd /data && x='a * b'; [[ $x == 'a * b' ]]", '0\n'],
+    ["cd /data && alias 'k=*' && alias k=*", '0\n'],
+  ])('lets a quoted glob character by: %s', async (line, out) => {
+    expect(await ran(line)).toEqual([0, out, ''])
+    expect(await said(line)).toBe(Outcome.ALLOW)
+  })
+
+  // Mirrors python's test_a_live_pattern_and_a_quoted_path_meet_the_rule.
+  // The same rule holds a word with a live glob character, whatever stands
+  // beside it, and the one file a quoted name is handed to a command that
+  // opens it.
+  it.each([
+    ['cd /data && echo a*b', 'echo: a*b: Permission denied\n'],
+    ['cd /data && echo x=* y=?', 'echo: x=*: Permission denied\n'],
+    ["cd /data && echo *' '*", 'echo: * *: Permission denied\n'],
+    ['cd /data && \\alias k=*', 'alias: k=*: Permission denied\n'],
+    ["cd /data && cat 'a*b'", "cat: 'a*b': Permission denied\n"],
+  ])('holds a live pattern and a quoted path: %s', async (line, refusal) => {
+    expect(await ran(line)).toEqual([1, '', refusal])
+    expect(await said(line)).toBe(Outcome.DENY)
+  })
+})
+
+// Mirrors python's test_a_policy_reads_a_word_that_does_not_glob_as_typed. A
+// word bash does not glob reaches a policy as its text, on the dry run as on
+// the run: the marks its glob characters are classified under never leave
+// the classifier.
+it.each(['alias k=*', "alias 'k=*'", "echo 'k=*'"])(
+  'a policy reads a word that does not glob as typed: %s',
+  async (line) => {
+    const seen: (readonly string[])[] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      {
+        mode: MountMode.WRITE,
+        policies: [
+          {
+            preCommand: (ctx: CommandContext): Action | null => {
+              seen.push([...ctx.argv])
+              return ctx.argv.length === 1 && ctx.argv[0] === 'k=*'
+                ? { kind: 'deny', reason: 'no star' }
+                : null
+            },
+          },
+        ],
+      },
+    )
+    open.push(w)
+    expect((await w.explain(line)).outcome).toBe(Outcome.DENY)
+    expect(seen).toEqual([['k=*']])
+    const r = await w.shell(line)
+    expect(r.exitCode).toBe(126)
+    expect(seen.at(-1)).toEqual(['k=*'])
+  },
+)
+
 const SEALED = SessionProfile({
   commands: {
     '*': ['allow', { decision: 'deny', reason: 'sealed', paths: ['/data/secret.txt'] }],

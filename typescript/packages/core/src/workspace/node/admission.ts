@@ -51,6 +51,7 @@ import { shellVoice } from '../../shell/voice.ts'
 import { Follow, PathSpec, type LineFacts, type PolicyDecision } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { getExtension } from '../../utils/filetype.ts'
+import * as globWalk from '../../utils/glob_walk.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { CondRefused } from '../executor/builtins/condition/errors.ts'
@@ -264,16 +265,30 @@ function seenWords(
 /**
  * One command's literal words, classified the way the runtime would
  * classify them, so the gate and the run name the same paths.
+ *
+ * The run classifies a word with every glob character quoting made
+ * literal under its mark, so only a live one makes a pattern: a quoted
+ * `'a * b'` is text and a quoted `'/data/a*'` names that one file. A word
+ * the caller knows to hold no live glob character is read the same way
+ * here, and comes back with the marks off. `literal` says which of `args`
+ * hold none (a quoted word, an assignment, a word expansion already
+ * resolved); a word past its end may hold one.
  */
 export async function classifiedWords(
   name: string,
   args: readonly string[],
   session: SessionState,
   registry: MountRegistry,
+  literal: readonly boolean[] = [],
 ): Promise<(string | PathSpec)[]> {
   const line = [name, ...args]
   const [wordKinds, wordBases] = wordHints(line, session, registry)
-  return await classifyParts(line, registry, session.cwd, wordKinds, wordBases)
+  const spelled = [
+    name,
+    ...args.map((arg, at) => (literal[at] === true ? globWalk.markGlobs(arg) : arg)),
+  ]
+  const classified = await classifyParts(spelled, registry, session.cwd, wordKinds, wordBases)
+  return classified.map((item) => globWalk.literalWord(item))
 }
 
 /**
@@ -571,8 +586,13 @@ export async function gate(
     // Only a named entry speaks (no tree root), so a name grants nothing; the
     // path's run is placed by its own words, so a route of the name does not
     // move it.
-    // Its words are classified by the program's own grammar.
-    const classified = (await classifiedWords(named, args, session, registry)).slice(1)
+    // Its words are classified by the program's own grammar. The caller read
+    // them already: only one it left a pattern still holds a live glob
+    // character.
+    const literal = operands.map(
+      (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
+    )
+    const classified = (await classifiedWords(named, args, session, registry, literal)).slice(1)
     const own = readLine(
       registry,
       named,
@@ -742,7 +762,15 @@ export async function admitTest(
   signal?: AbortSignal,
   claimant: Claimant | null = null,
 ): Promise<Admitted> {
-  const classified = await classifiedWords(name, words, session, registry)
+  // What a test tests is expanded already, so no glob character in it is
+  // live: `[[ $x == 'a * b' ]]` compares text and names no file.
+  const classified = await classifiedWords(
+    name,
+    words,
+    session,
+    registry,
+    words.map(() => true),
+  )
   const verdict = await admit(
     name,
     words,

@@ -16,11 +16,73 @@ import re
 from collections.abc import Sequence
 
 from mirage.shell.helpers import get_text
+from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 
-# A word bash reads as an assignment: a name, a subscript perhaps, then
-# `=` or `+=`, all of it typed bare.
-ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=")
+NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ESCAPED_RE = re.compile(r"\\.", re.DOTALL)
+# What stands in a word's bare spelling for anything not typed bare: an
+# escaped character, or a whole quoted or expanded piece.
+QUOTED = "\0"
+
+
+def _bare(node: TSNodeLike) -> str:
+    """A word as typed, with one ``QUOTED`` for each escaped character
+    and for each quoted or expanded piece, so what is left is only what
+    bash reads as syntax.
+
+    Args:
+        node (TSNodeLike): the word's node.
+    """
+    pieces = node.children if node.type == NT.CONCATENATION else [node]
+    return "".join(
+        ESCAPED_RE.sub(QUOTED, get_text(piece))
+        if piece.type in (NT.WORD, NT.NUMBER)
+        else QUOTED
+        for piece in pieces
+    )
+
+
+def _closing(spelled: str, at: int) -> int | None:
+    """Where the bracket opened at ``at`` closes, over any pair nested
+    inside it; None when it never does.
+
+    Args:
+        spelled (str): a word's bare spelling.
+        at (int): the index of the opening bracket.
+    """
+    depth = 0
+    for index in range(at, len(spelled)):
+        if spelled[index] == "[":
+            depth += 1
+        elif spelled[index] == "]":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
+
+
+def _assigns(node: TSNodeLike) -> bool:
+    """Whether bash reads a word as an assignment: a name, a subscript
+    perhaps, then ``=`` or ``+=``, all of it typed bare. The subscript
+    runs to the bracket that closes it, whatever is nested, quoted or
+    expanded inside: ``k[a[1]]=``, ``k[']']=`` and ``k[$(echo ])]=`` are
+    assignments, ``k[a[1]=`` and ``k[a][b]=`` are not (bash 5.2).
+
+    Args:
+        node (TSNodeLike): the word's node.
+    """
+    spelled = _bare(node)
+    name = NAME_RE.match(spelled)
+    if name is None:
+        return False
+    at = name.end()
+    if spelled.startswith("[", at):
+        close = _closing(spelled, at)
+        if close is None:
+            return False
+        at = close + 1
+    return spelled.startswith(("=", "+="), at)
 
 
 def assignment_words(parts: Sequence[TSNodeLike]) -> list[bool]:
@@ -44,7 +106,4 @@ def assignment_words(parts: Sequence[TSNodeLike]) -> list[bool]:
     """
     if not parts or get_text(parts[0]) != "alias":
         return [False] * len(parts)
-    return [
-        at > 0 and ASSIGNMENT_RE.match(get_text(part)) is not None
-        for at, part in enumerate(parts)
-    ]
+    return [at > 0 and _assigns(part) for at, part in enumerate(parts)]

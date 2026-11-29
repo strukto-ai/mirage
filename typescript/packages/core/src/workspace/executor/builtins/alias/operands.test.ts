@@ -32,8 +32,9 @@ function read(line: string): boolean[] {
 describe('assignmentWords', () => {
   // bash reads an assignment at parse time: the command word typed as
   // `alias`, and a word opening with a bare name and its `=`. A quote, an
-  // escape or an expansion in either makes the word an ordinary one
-  // (bash 5.2).
+  // escape or an expansion in either makes the word an ordinary one. A
+  // subscript runs to the bracket that closes it, over a nested pair and
+  // over whatever is quoted or expanded inside (bash 5.2).
   it.each<[string, boolean[]]>([
     ['alias k=*', [false, true]],
     ['alias k+=*', [false, true]],
@@ -42,6 +43,22 @@ describe('assignmentWords', () => {
     ['alias k=$v', [false, true]],
     ["alias k='a b'*", [false, true]],
     ['alias -p k=* *', [false, false, true, false]],
+    ['alias k[a[1]]=$v', [false, true]],
+    ["alias k[']']=$v", [false, true]],
+    ['alias k["]"]=$v', [false, true]],
+    ['alias k[\\]]=$v', [false, true]],
+    ['alias k[]=$v', [false, true]],
+    ['alias k[$(echo ])]=$v', [false, true]],
+    ['alias k[${n:-]}]=$v', [false, true]],
+    ['alias k[a"]"b]=$v', [false, true]],
+    ['alias k[a\\ b]=$v', [false, true]],
+    ['alias k[1]+=$v', [false, true]],
+    ['alias k[a[1]=$v', [false, false]],
+    ['alias k[[a]=$v', [false, false]],
+    ['alias k[a]]=$v', [false, false]],
+    ['alias k[a][b]=$v', [false, false]],
+    ['alias k[1]x=$v', [false, false]],
+    ['alias k[1=$v', [false, false]],
     ['x=1 alias k=*', [false, true]],
     ['alias ll-a=*', [false, false]],
     ['alias 9k=*', [false, false]],
@@ -120,6 +137,20 @@ describe('assignmentWords', () => {
     ["v='a b'; alias 'k'=$v; alias k", "alias k='a'\n", 'bash: line 1: alias: b: not found\n'],
     ["v='a b'; \\alias k=$v; alias k", "alias k='a'\n", 'bash: line 1: alias: b: not found\n'],
     ["v='a b'; alias k={$v,c}; alias k", "alias k='c'\n", 'bash: line 1: alias: b: not found\n'],
+    ["v='a b'; alias k[a[1]]=$v; alias", "alias k[a[1]]='a b'\n", ''],
+    ["v='a b'; alias k[']']=$v; alias", "alias k[]]='a b'\n", ''],
+    ["v='a b'; alias k[$(echo ])]=$v; alias", "alias k[]]='a b'\n", ''],
+    [
+      "v='a b'; alias k[a[1]=$v; alias",
+      "alias k[a[1]='a'\n",
+      'bash: line 1: alias: b: not found\n',
+    ],
+    [
+      "v='a b'; alias k[a][b]=$v; alias",
+      "alias k[a][b]='a'\n",
+      'bash: line 1: alias: b: not found\n',
+    ],
+    ["v='a b'; alias k[$v]=$v; alias", '', "bash: line 1: alias: `k[a b]': invalid alias name\n"],
   ])('an assignment word stays one word: %s', async (line, out, err) => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
