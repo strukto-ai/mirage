@@ -88,6 +88,32 @@ async def test_a_folder_that_is_not_there_reads_every_file(
 
 
 @pytest.mark.asyncio
+async def test_a_day_under_a_folder_that_is_not_there_reads_every_file(
+    mailbox: OutlookMailbox,
+):
+    found = await files_containing(
+        mailbox.accessor(),
+        "budget",
+        [spec("/outlook/Inbox/Nowhere/2026-01-05")],
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
+async def test_the_search_asks_no_day_its_folder_listing_seeded(
+    mailbox: OutlookMailbox,
+):
+    await mailbox.run.record_requests()
+    found = await files_containing(
+        mailbox.accessor(), "budget", [spec("/outlook/Inbox")]
+    )
+    assert found is not None
+    asked = await mailbox.run.params("GET", MESSAGES)
+    assert asked != []
+    assert not any("$filter" in a for a in asked)
+
+
+@pytest.mark.asyncio
 async def test_a_text_that_is_not_ascii_reads_every_file(
     mailbox: OutlookMailbox,
 ):

@@ -1040,7 +1040,7 @@ export class MachineMounts {
     }
     this.seen = null
     for (const p of [...every, ...served, ...this.served.keys()]) this.looked.add(p)
-    const present = await this.table(signal)
+    let present = await this.table(signal)
     for (const p of this.served.keys()) if (!ended.includes(p) && !present.has(p)) ended.push(p)
     const own = [...every]
       .filter(
@@ -1079,11 +1079,13 @@ export class MachineMounts {
         )
       }
     }
-    for (const prefix of [...this.served.keys()]) {
-      if (!wanted.includes(prefix) || ended.includes(prefix) || resized.includes(prefix)) {
-        await this.drop(prefix, present)
-      }
-    }
+    const dropped = [...this.served.keys()].filter(
+      (p) => !wanted.includes(p) || ended.includes(p) || resized.includes(p),
+    )
+    for (const prefix of dropped) await this.drop(prefix, present)
+    // What a drop unmounted is gone from the machine: a prefix served again
+    // records what is under it now, not its old sshfs.
+    if (dropped.length > 0) present = await this.table(signal)
     const fresh = wanted.filter((p) => !this.served.has(p))
     for (const prefix of fresh) {
       if (await this.held(prefix, present, signal)) {

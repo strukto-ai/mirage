@@ -14,7 +14,7 @@
 
 import type { OutlookAccessor } from '../../accessor/outlook.ts'
 import { FileStat, FileType } from '../../types.ts'
-import { pathSafeName } from '../../utils/sanitize.ts'
+import { NAME_MAX_BYTES, byteLength, pathSafeName, truncateBytes } from '../../utils/sanitize.ts'
 import { isoDateShaped } from '../hierarchy/codec.ts'
 import { graphList } from '../msgraph/client.ts'
 import { HEADERS, mailbox } from './messages.ts'
@@ -69,14 +69,20 @@ export function folderRow(folder: MailFolder, nested: boolean): FileStat {
  * Sibling folders' listed rows, in Graph's order. Two display names can make
  * one directory name (`a/b` and `a∕b` once `/` is made safe), so a name
  * already taken takes its folder's id after a `__`, as a child folder named
- * like a date does. Mirrors Python's `folder_rows`.
+ * like a date does, cut to keep it within NAME_MAX. Mirrors Python's
+ * `folder_rows`.
  */
 export function folderRows(folders: readonly MailFolder[], nested: boolean): FileStat[] {
   const rows: FileStat[] = []
   const taken = new Set<string>()
   for (const folder of folders) {
     let row = folderRow(folder, nested)
-    while (taken.has(row.name)) row = row.with({ name: `${row.name}__${String(folder.id)}` })
+    const base = row.name
+    for (let times = 1; taken.has(row.name); times++) {
+      const suffix = `__${String(folder.id)}`.repeat(times)
+      const room = Math.max(NAME_MAX_BYTES - byteLength(suffix), 0)
+      row = row.with({ name: `${truncateBytes(base, room)}${suffix}` })
+    }
     taken.add(row.name)
     rows.push(row)
   }

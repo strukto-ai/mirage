@@ -15,7 +15,13 @@
 import type { OutlookAccessor } from '../../accessor/outlook.ts'
 import { ContentType, DirListing, FileStat, FileType } from '../../types.ts'
 import { globSpan, hasGlobSpan } from '../../utils/glob_walk.ts'
-import { NAME_MAX_BYTES, byteLength, pathSafeName, sanitizeLabel } from '../../utils/sanitize.ts'
+import {
+  NAME_MAX_BYTES,
+  byteLength,
+  pathSafeName,
+  sanitizeLabel,
+  truncateBytes,
+} from '../../utils/sanitize.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { makeReaddir, type Listed } from '../hierarchy/readdir.ts'
 import type { ScopeMatch } from '../hierarchy/scope.ts'
@@ -52,16 +58,28 @@ export function attachmentDirName(subject: string, messageId: string): string {
   return messageFilename(subject, messageId).slice(0, -MSG_SUFFIX.length)
 }
 
-function numbered(name: string, position: number): string {
+/**
+ * `name` with `__<position>` `times` over before its extension, its stem cut
+ * to what the rest leaves of NAME_MAX. Mirrors Python's `_numbered`.
+ */
+function numbered(name: string, position: number, times: number): string {
   const dot = name.lastIndexOf('.')
-  if (dot <= 0) return `${name}__${String(position)}`
-  return `${name.slice(0, dot)}__${String(position)}${name.slice(dot)}`
+  let stem = dot > 0 ? name.slice(0, dot) : name
+  let tail = dot > 0 ? name.slice(dot) : ''
+  const suffix = `__${String(position)}`.repeat(times)
+  if (tail === '' || byteLength(suffix + tail) >= NAME_MAX_BYTES) {
+    stem = name
+    tail = ''
+  }
+  const room = Math.max(NAME_MAX_BYTES - byteLength(suffix + tail), 0)
+  return `${truncateBytes(stem, room)}${suffix}${tail}`
 }
 
 /**
  * A message's file attachments as listed rows, named as Outlook names them; a
  * name already taken takes the attachment's position, again until the name is
- * free. Graph's attachment `size` counts the attachment item, not its content,
+ * free, its stem cut to keep the name within NAME_MAX. Graph's attachment
+ * `size` counts the attachment item, not its content,
  * so a row carries no size. A row is dated `received`, when its message was
  * received, as the message's own row is.
  */
@@ -74,8 +92,9 @@ export function attachmentRows(
   attachments.forEach((att, index) => {
     if (att['@odata.type'] !== FILE_ATTACHMENT) return
     const raw = att.name
-    let name = pathSafeName(typeof raw === 'string' ? raw : '')
-    while (taken.has(name)) name = numbered(name, index + 1)
+    const base = pathSafeName(typeof raw === 'string' ? raw : '')
+    let name = base
+    for (let times = 1; taken.has(name); times++) name = numbered(base, index + 1, times)
     taken.add(name)
     rows.push(ATTACHMENT(name, String(att.id), { modified: received }))
   })

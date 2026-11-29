@@ -80,6 +80,23 @@ describe('outlook search', () => {
     ).toBeNull()
   })
 
+  it('reads every file for a day under a folder that is not there', async () => {
+    expect(
+      await filesContaining(mailbox.accessor(), 'budget', [
+        spec('/outlook/Inbox/Nowhere/2026-01-05'),
+      ]),
+    ).toBeNull()
+  })
+
+  it('asks no day its folder listing seeded', async () => {
+    await mailbox.run.recordRequests()
+    const found = await filesContaining(mailbox.accessor(), 'budget', [spec('/outlook/Inbox')])
+    expect(found).not.toBeNull()
+    const asked = await mailbox.run.params('GET', MESSAGES)
+    expect(asked).not.toEqual([])
+    expect(asked.some((a) => '$filter' in a)).toBe(false)
+  })
+
   it('reads every file for a text that is not ASCII', async () => {
     expect(await filesContaining(mailbox.accessor(), '年度', [spec('/outlook')])).toBeNull()
   })

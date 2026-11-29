@@ -55,6 +55,18 @@ def test_a_sibling_whose_safe_name_is_taken_takes_its_id():
     ]
 
 
+def test_a_taken_long_folder_name_stays_within_name_max():
+    longest = "b" * 255
+    rows = folder_rows(
+        [
+            {"id": "f1", "displayName": longest},
+            {"id": "f2", "displayName": longest},
+        ],
+        False,
+    )
+    assert [r.name for r in rows] == [longest, "b" * 251 + "__f2"]
+
+
 def test_only_a_child_folder_named_like_a_date_takes_its_id():
     dated = {"id": "f1", "displayName": "2026-01-05"}
     assert folder_name(dated, False) == "2026-01-05"

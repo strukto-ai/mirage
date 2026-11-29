@@ -68,6 +68,18 @@ describe('outlook names', () => {
     expect(rows.map((r) => r.name)).toEqual(['report.txt', 'report__3.txt', 'report__3__3.txt'])
   })
 
+  it('keeps a numbered attachment name within NAME_MAX', () => {
+    const longest = 'a'.repeat(251) + '.txt'
+    const rows = attachmentRows(
+      ['a1', 'a2'].map((id) => ({
+        '@odata.type': '#microsoft.graph.fileAttachment',
+        id,
+        name: longest,
+      })),
+    )
+    expect(rows.map((r) => r.name)).toEqual([longest, 'a'.repeat(248) + '__2.txt'])
+  })
+
   it('lists file attachments with no size, a repeated name by its position', () => {
     const file = '#microsoft.graph.fileAttachment'
     const rows = attachmentRows([
