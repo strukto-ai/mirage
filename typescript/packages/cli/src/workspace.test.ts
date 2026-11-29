@@ -113,6 +113,26 @@ describe('mirage workspace create', () => {
     }
   })
 
+  // The server takes an empty id for none, so a create sent twice would
+  // make two workspaces: the CLI names it, as it does for a config that
+  // names none.
+  it('takes an empty configured id for no name', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
+    tempDirs.push(dir)
+    const config = join(dir, 'ws.yaml')
+    writeFileSync(config, "workspace_id: ''\nmounts:\n  /:\n    vfs: ram\n")
+    const { url, seen, server } = await fakeServer()
+    try {
+      expect(await mirage(url, dir, 'create', config)).toBe(0)
+      const body = JSON.parse(seen[0]?.body ?? '') as { id: string }
+      expect(body.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      )
+    } finally {
+      server.close()
+    }
+  })
+
   // A remote server is sent the create once, and the hosted API reads a
   // caller's id as the workspace's name. 0.0.0.0 reaches this machine and
   // is no loopback name, so the CLI takes the server for a remote one.

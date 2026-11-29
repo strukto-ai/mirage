@@ -220,6 +220,66 @@ describe('workspaces router', () => {
     }
   })
 
+  // Keeping the config is the last wait before a create registers its
+  // workspace: told to stop meanwhile, the server registered it and answered
+  // 201. The create is refused, and the id is left with what it had: nothing
+  // for a new one, its own config for a stopped workspace being started.
+  it.each(['no config', 'a config'])(
+    'refuses a workspace keeping its config when the server is told to stop (it had %s)',
+    async (had) => {
+      const root = mkdtempSync(join(tmpdir(), 'ws-late-'))
+      const app = buildApp({
+        idleGraceSeconds: 10,
+        onIdleExit: () => undefined,
+        stateRoot: join(root, 'state'),
+      })
+      const save = app.registry.saveConfig.bind(app.registry)
+      let entered = (): void => undefined
+      const reached = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let release = (): void => undefined
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let held = false
+      vi.spyOn(app.registry, 'saveConfig').mockImplementation(async (id, config) => {
+        if (held) {
+          held = false
+          entered()
+          await gate
+        }
+        await save(id, config)
+      })
+      const body = { id: 'late', config: RAM }
+      try {
+        if (had === 'a config') {
+          const made = await app.inject({ method: 'POST', url: '/v1/workspaces', payload: body })
+          expect(made.statusCode).toBe(201)
+          await app.inject({ method: 'POST', url: '/v1/workspaces/late/stop' })
+        }
+        held = true
+        const building =
+          had === 'a config'
+            ? app.inject({ method: 'POST', url: '/v1/workspaces/late/start' })
+            : app.inject({ method: 'POST', url: '/v1/workspaces', payload: body })
+        await reached
+        const asked = await app.inject({ method: 'POST', url: '/v1/daemon/shutdown' })
+        expect(asked.statusCode).toBe(200)
+        release()
+        const late = await building
+        expect(late.statusCode).toBe(503)
+        expect(late.json<{ error: { code: string } }>().error.code).toBe('shutting_down')
+        expect(app.registry.has('late')).toBe(false)
+        expect((await app.registry.savedConfig('late', null)) !== null).toBe(had === 'a config')
+      } finally {
+        release()
+        await app.close()
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+  )
+
   it('builds after a shutdown nothing acts on', async () => {
     const app = buildApp()
     try {
