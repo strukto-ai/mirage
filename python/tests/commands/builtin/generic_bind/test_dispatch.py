@@ -282,6 +282,9 @@ _WALKS = (
 )
 
 
+_DIRS = ("/a", "/a/b", "/a/b/c", "/a/empty")
+
+
 async def _walks(vfs: RAMVFS) -> list[tuple[int, bytes, bytes]]:
     vfs.load_state(
         {
@@ -290,10 +293,14 @@ async def _walks(vfs: RAMVFS) -> list[tuple[int, bytes, bytes]]:
                 "/a/b/y.py": b"print(1)\n",
                 "/a/b/c/z.md": b"ada lovelace\n",
                 "/top": b"t\n",
-            }
+            },
+            # A folder no write dated shows when its store was made, and
+            # the two stores compared are made a walk apart, which may be
+            # a minute apart.
+            "modified": dict.fromkeys(_DIRS, "2024-01-15T10:00:00+00:00"),
         }
     )
-    vfs._store.dirs.update({"/a", "/a/b", "/a/b/c", "/a/empty"})
+    vfs._store.dirs.update(_DIRS)
     ws = Workspace({"/m/": vfs}, mode=MountMode.WRITE)
     try:
         out = []

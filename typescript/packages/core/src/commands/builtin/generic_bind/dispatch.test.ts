@@ -270,6 +270,8 @@ const WALKS = [
   'cp -r /m/a /m/copy && find /m/copy',
 ]
 
+const DIRS = ['/a', '/a/b', '/a/b/c', '/a/empty']
+
 async function walks(vfs: RAMVFS): Promise<[number, string, string][]> {
   const enc = new TextEncoder()
   vfs.loadState({
@@ -280,8 +282,11 @@ async function walks(vfs: RAMVFS): Promise<[number, string, string][]> {
       '/a/b/c/z.md': enc.encode('ada lovelace\n'),
       '/top': enc.encode('t\n'),
     },
+    // A folder no write dated shows when its store was made, and the two
+    // stores compared are made a walk apart, which may be a minute apart.
+    modified: Object.fromEntries(DIRS.map((dir) => [dir, '2024-01-15T10:00:00+00:00'])),
   })
-  for (const dir of ['/a', '/a/b', '/a/b/c', '/a/empty']) vfs.store.dirs.add(dir)
+  for (const dir of DIRS) vfs.store.dirs.add(dir)
   const ws = new Workspace({ '/m': vfs }, { mode: MountMode.WRITE })
   const dec = new TextDecoder()
   try {
