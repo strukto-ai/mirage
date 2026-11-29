@@ -56,6 +56,45 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Add ``--shard K/N``, with which CI splits the suite across runners.
+
+    Args:
+        parser (pytest.Parser): the run's option parser.
+    """
+    parser.addoption(
+        "--shard",
+        default=None,
+        help="run every Nth collected test, starting at the Kth (K/N)",
+    )
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Keep this shard's share of the collected tests.
+
+    Every Nth test from the Kth, so the shards stay the same size as tests
+    come and go, and every xdist worker, collecting the same list, keeps the
+    same share.
+
+    Args:
+        config (pytest.Config): the run's configuration.
+        items (list[pytest.Item]): the collected tests, narrowed in place.
+    """
+    shard = config.getoption("--shard")
+    if shard is None:
+        return
+    index, count = (int(part) for part in shard.split("/"))
+    if not 1 <= index <= count:
+        raise pytest.UsageError(f"--shard {shard}: K must be 1 to N")
+    kept = items[index - 1 :: count]
+    config.hook.pytest_deselected(
+        items=[item for n, item in enumerate(items) if n % count != index - 1]
+    )
+    items[:] = kept
+
+
 @pytest.fixture(autouse=True)
 def _fresh_sse_exit_flag() -> None:
     """Clear sse_starlette's process-wide "server is exiting" flag.

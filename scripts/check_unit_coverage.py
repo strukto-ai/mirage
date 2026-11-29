@@ -64,6 +64,22 @@ class IstanbulFile(TypedDict):
 
 
 @dataclass
+class PythonFile:
+    executed: set[int]
+    missing: set[int]
+    taken: set[tuple[int, ...]]
+    untaken: set[tuple[int, ...]]
+
+    @property
+    def lines(self) -> set[int]:
+        return self.executed | self.missing
+
+    @property
+    def branches(self) -> set[tuple[int, ...]]:
+        return self.taken | self.untaken
+
+
+@dataclass
 class Count:
     covered: int = 0
     total: int = 0
@@ -77,33 +93,52 @@ class Count:
         return self.total - self.covered
 
 
-def python_counts(report: Path) -> list[tuple[str, Count]]:
-    """Read one coverage.py JSON report.
+def python_counts(reports: list[Path]) -> list[tuple[str, Count]]:
+    """Read coverage.py JSON reports, adding up the shards.
 
     Args:
-        report (Path): the report `pytest --cov --cov-report=json:...`
-            wrote, measured from python/.
+        reports (list[Path]): one report per test shard, each written by
+            `pytest --cov --cov-report=json:...` from python/.
 
     Returns:
         list[tuple[str, Count]]: each file's path under mirage/ and its
             covered lines plus branches.
     """
-    data = json.loads(report.read_text())
-    if not data["meta"]["branch_coverage"]:
-        raise CoverageError(f"{report}: measured without branch coverage")
-    counts = []
-    for name, entry in data["files"].items():
-        if not name.startswith(PYTHON_PREFIX):
-            raise CoverageError(
-                f"{report}: {name} is not under {PYTHON_PREFIX}"
+    merged: dict[str, PythonFile] = {}
+    for report in reports:
+        data = json.loads(report.read_text())
+        if not data["meta"]["branch_coverage"]:
+            raise CoverageError(f"{report}: measured without branch coverage")
+        for name, entry in data["files"].items():
+            if not name.startswith(PYTHON_PREFIX):
+                raise CoverageError(
+                    f"{report}: {name} is not under {PYTHON_PREFIX}"
+                )
+            ran = PythonFile(
+                set(entry["executed_lines"]),
+                set(entry["missing_lines"]),
+                {tuple(arc) for arc in entry["executed_branches"]},
+                {tuple(arc) for arc in entry["missing_branches"]},
             )
-        summary = entry["summary"]
-        count = Count(
-            summary["covered_lines"] + summary["covered_branches"],
-            summary["num_statements"] + summary["num_branches"],
+            seen = merged.get(name)
+            if seen is None:
+                merged[name] = ran
+                continue
+            if seen.lines != ran.lines or seen.branches != ran.branches:
+                raise CoverageError(
+                    f"{report}: {name} has other lines than an earlier report"
+                )
+            seen.executed |= ran.executed
+            seen.taken |= ran.taken
+    return [
+        (
+            name.removeprefix(PYTHON_PREFIX),
+            Count(
+                len(f.executed) + len(f.taken), len(f.lines) + len(f.branches)
+            ),
         )
-        counts.append((name.removeprefix(PYTHON_PREFIX), count))
-    return counts
+        for name, f in merged.items()
+    ]
 
 
 def typescript_counts(reports: list[Path]) -> list[tuple[str, Count]]:
@@ -332,6 +367,57 @@ def expect(holds: bool, what: str) -> None:
 
 def selftest() -> None:
     """Check the merge, the grouping and the floors on made-up reports."""
+    meta = {"branch_coverage": True}
+    shard_one = {
+        "executed_lines": [1],
+        "missing_lines": [2],
+        "executed_branches": [[1, 2]],
+        "missing_branches": [[1, 3]],
+    }
+    shard_two = {
+        "executed_lines": [2],
+        "missing_lines": [1],
+        "executed_branches": [[1, 3]],
+        "missing_branches": [[1, 2]],
+    }
+    unlike_lines = {**shard_two, "missing_lines": [1, 3]}
+    unlike_branches = {**shard_two, "missing_branches": [[1, 2], [2, 3]]}
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = [Path(tmp, "1.json"), Path(tmp, "2.json")]
+
+        def write(
+            path: Path, entry: dict[str, list[int] | list[list[int]]]
+        ) -> None:
+            files = {"mirage/core/s3/read.py": entry}
+            path.write_text(json.dumps({"meta": meta, "files": files}))
+
+        write(paths[0], shard_one)
+        write(paths[1], shard_two)
+        counts = dict(python_counts(paths))
+        expect(
+            counts["core/s3/read.py"] == Count(4, 4), "python shards add up"
+        )
+        for entry, what in (
+            (unlike_lines, "lines"),
+            (unlike_branches, "branches"),
+        ):
+            write(paths[1], entry)
+            try:
+                python_counts(paths)
+            except CoverageError:
+                pass
+            else:
+                raise AssertionError(f"selftest: unlike python {what} refused")
+        paths[1].write_text(
+            json.dumps({"meta": {"branch_coverage": False}, "files": {}})
+        )
+        try:
+            python_counts(paths)
+        except CoverageError:
+            pass
+        else:
+            raise AssertionError("selftest: a lines-only report refused")
+
     read = "/w/typescript/packages/core/src/core/s3/read.ts"
     first = {
         read: {"s": {"0": 1, "1": 0}, "b": {"0": [1, 0]}},
@@ -340,8 +426,8 @@ def selftest() -> None:
     second = {read: {"s": {"0": 0, "1": 4}, "b": {"0": [0, 0]}}}
     with tempfile.TemporaryDirectory() as tmp:
         paths = [Path(tmp, "1.json"), Path(tmp, "2.json")]
-        for path, data in zip(paths, (first, second)):
-            path.write_text(json.dumps(data))
+        for path, report in zip(paths, (first, second)):
+            path.write_text(json.dumps(report))
         counts = dict(typescript_counts(paths))
         expect(counts["core/s3/read.ts"] == Count(3, 4), "shards add up")
         expect(counts["cli/run.ts"] == Count(0, 1), "cli maps to python's cli")
@@ -431,11 +517,9 @@ def main() -> int:
             return 0
     if args.host is None or not args.reports:
         parser.error("name a host and its coverage reports")
-    if args.host == "python" and len(args.reports) != 1:
-        parser.error("python takes one coverage.py JSON report")
     try:
         counts = (
-            python_counts(args.reports[0])
+            python_counts(args.reports)
             if args.host == "python"
             else typescript_counts(args.reports)
         )
