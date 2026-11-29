@@ -541,87 +541,154 @@ def test_a_streamed_body_is_not_sent_twice(monkeypatch):
     assert len(sent) == 1
 
 
-def _refusing_once(sent: list[bytes], code: str) -> httpx.MockTransport:
+def _daemon(
+    sent: list[bytes],
+    first: httpx.Response | type[httpx.TransportError],
+    ready: list[str | None],
+) -> httpx.MockTransport:
+    # A daemon that answers `first` to the first request and 201 to the
+    # next; its /v1/daemon/ready says each of `ready` in turn, None being
+    # no answer.
     def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(request.read())
-        if len(sent) == 1:
+        if request.url.path == "/v1/daemon/ready":
+            status = ready.pop(0)
+            if status is None:
+                raise httpx.ConnectError("refused", request=request)
             return httpx.Response(
-                503, json={"error": {"code": code, "message": "no"}}
+                200 if status == "ready" else 503, json={"status": status}
             )
-        return httpx.Response(201)
+        sent.append(request.read())
+        if len(sent) > 1:
+            return httpx.Response(201)
+        if isinstance(first, httpx.Response):
+            return first
+        raise first("dropped", request=request)
 
     return httpx.MockTransport(handle)
+
+
+def _refusal(code: str) -> httpx.Response:
+    return httpx.Response(503, json={"error": {"code": code, "message": "no"}})
 
 
 def test_a_daemon_that_says_it_is_shutting_down_is_waited_out_and_replaced(
     monkeypatch,
 ):
     # The idle exit came as the create reached the daemon, which builds
-    # nothing from then on: it answers that it is shutting down, and
-    # answers /v1/health until its server stops listening.
+    # nothing from then on: it answers that it is shutting down, and says
+    # so at /v1/daemon/ready until its server stops listening.
     sent: list[bytes] = []
-    health = [True, True, False]
-    left_to_answer: list[int] = []
-    transport = _refusing_once(sent, "shutting_down")
+    ready: list[str | None] = ["shutting_down", "shutting_down", None]
+    left_to_say: list[int] = []
+    transport = _daemon(sent, _refusal("shutting_down"), ready)
     with _spawning_client(monkeypatch, sent, transport) as client:
+        monkeypatch.setattr(client, "_listening", lambda: False)
         monkeypatch.setattr(
-            client, "is_reachable", lambda timeout=0.5: health.pop(0)
-        )
-        monkeypatch.setattr(
-            client,
-            "ensure_running",
-            lambda: left_to_answer.append(len(health)),
+            client, "ensure_running", lambda: left_to_say.append(len(ready))
         )
         r = client.request("POST", "/v1/workspaces", content=b"{}")
     assert r.status_code == 201
     assert sent == [b"{}", b"{}"]
-    # One is started only after the old daemon stopped answering: a daemon
-    # started before then could not take its port.
-    assert left_to_answer == [0]
+    # One is started only after the old daemon left its port: a daemon
+    # started before then could not take it.
+    assert left_to_say == [0]
 
 
-@pytest.mark.parametrize(
-    "dropped", [httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError]
-)
-def test_a_daemon_that_dropped_the_connection_as_it_went_is_replaced(
-    monkeypatch, dropped
-):
-    # The idle exit closed the daemon's server as the create arrived: the
-    # connection drops with no answer, and nothing answers after it.
+def test_a_daemon_started_in_its_place_takes_the_request(monkeypatch):
+    # Two commands were told the daemon is shutting down, and the other
+    # started one in its place before this one looked again. The daemon on
+    # the port says it is ready, so the request goes to it at once: waiting
+    # for it to stop answering would last the whole wait and fail.
     sent: list[bytes] = []
+    ready: list[str | None] = ["ready"]
     started = []
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(request.read())
-        if len(sent) == 1:
-            raise dropped("dropped", request=request)
-        return httpx.Response(201)
-
-    transport = httpx.MockTransport(handle)
+    transport = _daemon(sent, _refusal("shutting_down"), ready)
     with _spawning_client(monkeypatch, sent, transport) as client:
-        monkeypatch.setattr(client, "is_reachable", lambda timeout=0.5: False)
         monkeypatch.setattr(
             client, "ensure_running", lambda: started.append(True)
         )
         r = client.request("POST", "/v1/workspaces", content=b"{}")
     assert r.status_code == 201
     assert sent == [b"{}", b"{}"]
+    assert ready == []
     assert started == [True]
 
 
-def test_a_dropped_connection_is_passed_on_while_the_daemon_answers(
+def test_a_daemon_that_holds_its_port_without_answering_is_still_going(
     monkeypatch,
 ):
-    # A daemon that still answers is not going, and may have taken the
-    # request before the connection dropped: it is not sent a second.
+    # One missed answer is no proof the daemon left: while it holds its
+    # port nothing can be started in its place, and a request sent then
+    # would reach the daemon that is going.
+    sent: list[bytes] = []
+    ready: list[str | None] = [None, None]
+    listening = [True, False]
+    left_holding: list[int] = []
+    transport = _daemon(sent, _refusal("shutting_down"), ready)
+    with _spawning_client(monkeypatch, sent, transport) as client:
+        monkeypatch.setattr(client, "_listening", lambda: listening.pop(0))
+        monkeypatch.setattr(
+            client,
+            "ensure_running",
+            lambda: left_holding.append(len(listening)),
+        )
+        r = client.request("POST", "/v1/workspaces", content=b"{}")
+    assert r.status_code == 201
+    assert sent == [b"{}", b"{}"]
+    assert left_holding == [0]
+
+
+@pytest.mark.parametrize(
+    "dropped", [httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError]
+)
+def test_an_idempotent_request_goes_again_after_a_dropped_connection(
+    monkeypatch, dropped
+):
+    # The idle exit closed the daemon's server as the create arrived: the
+    # connection drops with no answer, and nothing listens after it. The
+    # create names its workspace, so sent again it makes that one.
     sent: list[bytes] = []
     started = []
+    transport = _daemon(sent, dropped, [None])
+    with _spawning_client(monkeypatch, sent, transport) as client:
+        monkeypatch.setattr(client, "_listening", lambda: False)
+        monkeypatch.setattr(
+            client, "ensure_running", lambda: started.append(True)
+        )
+        r = client.request(
+            "POST", "/v1/workspaces", content=b"{}", idempotent=True
+        )
+    assert r.status_code == 201
+    assert sent == [b"{}", b"{}"]
+    assert started == [True]
 
-    def handle(request: httpx.Request) -> httpx.Response:
-        sent.append(request.read())
-        raise httpx.ReadError("dropped", request=request)
 
-    transport = httpx.MockTransport(handle)
+def test_an_idempotent_request_goes_again_to_a_daemon_that_serves(
+    monkeypatch,
+):
+    # The connection dropped and the daemon is not going: it gets the
+    # request again, which does the same whether it took the first or not.
+    sent: list[bytes] = []
+    started = []
+    transport = _daemon(sent, httpx.ReadError, ["ready"])
+    with _spawning_client(monkeypatch, sent, transport) as client:
+        monkeypatch.setattr(
+            client, "ensure_running", lambda: started.append(True)
+        )
+        r = client.request(
+            "POST", "/v1/workspaces", content=b"{}", idempotent=True
+        )
+    assert r.status_code == 201
+    assert sent == [b"{}", b"{}"]
+    assert started == [True]
+
+
+def test_a_dropped_connection_is_passed_on_for_any_other_request(monkeypatch):
+    # The daemon may have taken the request before the connection dropped:
+    # a create that names no workspace, sent again, would make a second.
+    sent: list[bytes] = []
+    started = []
+    transport = _daemon(sent, httpx.ReadError, [])
     with _spawning_client(monkeypatch, sent, transport) as client:
         monkeypatch.setattr(
             client, "ensure_running", lambda: started.append(True)
@@ -637,7 +704,9 @@ def test_a_daemon_that_never_goes_keeps_its_shutting_down_answer(monkeypatch):
     # nothing is started beside it, and its answer is the caller's.
     sent: list[bytes] = []
     started = []
-    transport = _refusing_once(sent, "shutting_down")
+    transport = _daemon(
+        sent, _refusal("shutting_down"), ["shutting_down"] * 50
+    )
     with _spawning_client(monkeypatch, sent, transport) as client:
         assert client._gone(timeout=0.12) is False
         monkeypatch.setattr(client, "_gone", lambda: False)
@@ -653,7 +722,7 @@ def test_a_daemon_that_never_goes_keeps_its_shutting_down_answer(monkeypatch):
 def test_a_full_server_is_not_taken_for_one_shutting_down(monkeypatch):
     sent: list[bytes] = []
     started = []
-    transport = _refusing_once(sent, "server_full")
+    transport = _daemon(sent, _refusal("server_full"), [])
     with _spawning_client(monkeypatch, sent, transport) as client:
         monkeypatch.setattr(
             client, "ensure_running", lambda: started.append(True)
@@ -672,7 +741,7 @@ def test_a_client_that_may_not_start_the_daemon_passes_shutting_down_on():
         client._client.close()
         client._client = httpx.Client(
             base_url=client.settings.url,
-            transport=_refusing_once(sent, "shutting_down"),
+            transport=_daemon(sent, _refusal("shutting_down"), []),
         )
         r = client.request("POST", "/v1/workspaces/w/execute", content=b"{}")
     assert r.status_code == 503

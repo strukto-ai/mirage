@@ -35,7 +35,8 @@ import { errorOf } from './output.ts'
 import { isLocalUrl, loadDaemonSettings, type DaemonSettings } from './settings.ts'
 
 const REMOTE_PROBE_TIMEOUT_SECONDS = 10
-// The code of the error a server on its way out answers a request with.
+// What a server on its way out says: the code of the error it answers a
+// request with, and its status at `/v1/daemon/ready`.
 const SHUTTING_DOWN = 'shutting_down'
 
 const logger = { debug: debuglog('mirage') }
@@ -102,27 +103,30 @@ export class DaemonClient {
 
   /**
    * Send a request to the daemon. A daemon this client may start can exit
-   * idle between two of its requests, or as one reaches it. On its way out
-   * it builds nothing: it refuses the connection, drops it, or answers that
-   * it is shutting down, and the request did nothing. Once it is gone a
-   * daemon is started in its place, and a request whose body can be sent
-   * twice goes once more.
+   * idle between two of its requests, or as one reaches it. One that refuses
+   * the connection, or answers that it is shutting down, did nothing with
+   * the request: once it is gone a daemon is started in its place, and a
+   * request whose body can be sent twice goes once more. One that drops the
+   * connection may have taken the request first, so only an `idempotent`
+   * request goes again: one that does the same sent twice, as a create that
+   * names its workspace does.
    */
   async request(
     method: string,
     path: string,
-    init: RequestInit & { timeoutMs?: number | null } = {},
+    given: RequestInit & { timeoutMs?: number | null; idempotent?: boolean } = {},
   ): Promise<Response> {
+    const { idempotent = false, ...init } = given
     const resend = this.maySpawn && DaemonClient.resendable(init.body)
     let answer: Response | undefined
     try {
       answer = await this.send(method, path, init)
     } catch (err) {
-      // A daemon that still answers is not going, and may have taken the
-      // request before the connection dropped.
-      const went =
-        DaemonClient.refused(err) || (DaemonClient.dropped(err) && !(await this.isReachable()))
-      if (!resend || !went) throw err
+      const again =
+        resend &&
+        (DaemonClient.refused(err) ||
+          (DaemonClient.dropped(err) && idempotent && (await this.gone())))
+      if (!again) throw err
     }
     if (
       answer !== undefined &&
@@ -170,17 +174,55 @@ export class DaemonClient {
   }
 
   /**
-   * Whether the daemon stops answering within `timeoutMs`. One that is
-   * shutting down answers `/v1/health` until it stops listening, and
-   * another started before then could not take its port.
+   * Whether a daemon on its way out is gone within `timeoutMs`, so another
+   * can take its port. True at once when none is going: nothing listens, or
+   * the daemon there serves.
    */
   private async gone(timeoutMs = 30_000): Promise<boolean> {
     const deadline = Date.now() + timeoutMs
-    while (await this.isReachable()) {
+    while (await this.going()) {
       if (Date.now() >= deadline) return false
       await new Promise((r) => setTimeout(r, 50))
     }
     return true
+  }
+
+  /**
+   * Whether the daemon on the port is on its way out: it says it is shutting
+   * down, or holds the port without answering. A daemon another command
+   * started in its place says it is ready.
+   */
+  private async going(): Promise<boolean> {
+    const headers = await this.headers()
+    const ctrl = new AbortController()
+    const t = setTimeout(() => {
+      ctrl.abort()
+    }, 500)
+    let said: string
+    try {
+      const r = await fetch(this.settings.url + '/v1/daemon/ready', {
+        headers,
+        signal: ctrl.signal,
+      })
+      said = await r.text()
+    } catch (err) {
+      logger.debug('the daemon did not say whether it is ready: %s', err)
+      return await this.listening()
+    } finally {
+      clearTimeout(t)
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(said)
+    } catch (err) {
+      logger.debug("the daemon's readiness is not JSON: %s", err)
+      return false
+    }
+    return (
+      body !== null &&
+      typeof body === 'object' &&
+      (body as { status?: unknown }).status === SHUTTING_DOWN
+    )
   }
 
   private async send(

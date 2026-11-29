@@ -78,6 +78,58 @@ describe('mirage workspace create', () => {
       server.close()
     }
   })
+
+  // This CLI's own daemon may be sent the create twice, since it can exit
+  // as the request reaches it: named first, the create makes that workspace
+  // however often it goes, never a second one.
+  it('names its workspace for its own daemon', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
+    tempDirs.push(dir)
+    const config = join(dir, 'ws.yaml')
+    writeFileSync(config, 'mounts:\n  /:\n    vfs: ram\n')
+    const { url, seen, server } = await fakeServer()
+    try {
+      expect(await mirage(url, dir, 'create', config)).toBe(0)
+      const body = JSON.parse(seen[0]?.body ?? '') as { id: string }
+      expect(body.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      )
+    } finally {
+      server.close()
+    }
+  })
+
+  it('leaves the id to a config that names it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
+    tempDirs.push(dir)
+    const config = join(dir, 'ws.yaml')
+    writeFileSync(config, 'workspace_id: named\nmounts:\n  /:\n    vfs: ram\n')
+    const { url, seen, server } = await fakeServer()
+    try {
+      expect(await mirage(url, dir, 'create', config)).toBe(0)
+      expect(JSON.parse(seen[0]?.body ?? '')).not.toHaveProperty('id')
+    } finally {
+      server.close()
+    }
+  })
+
+  // A remote server is sent the create once, and the hosted API reads a
+  // caller's id as the workspace's name. 0.0.0.0 reaches this machine and
+  // is no loopback name, so the CLI takes the server for a remote one.
+  it('leaves the name to a remote server', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
+    tempDirs.push(dir)
+    const config = join(dir, 'ws.yaml')
+    writeFileSync(config, 'mounts:\n  /:\n    vfs: ram\n')
+    const { url, seen, server } = await fakeServer()
+    try {
+      const remote = url.replace('127.0.0.1', '0.0.0.0')
+      expect(await mirage(remote, dir, 'create', config)).toBe(0)
+      expect(JSON.parse(seen[0]?.body ?? '')).not.toHaveProperty('id')
+    } finally {
+      server.close()
+    }
+  })
 })
 
 interface Seen {
