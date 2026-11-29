@@ -267,6 +267,7 @@ describe('helpers', () => {
       uid: 501,
       gid: 20,
       rdev: 0,
+      sized: true,
     })
     expect(attrs).toEqual({
       mode: 0o100640,

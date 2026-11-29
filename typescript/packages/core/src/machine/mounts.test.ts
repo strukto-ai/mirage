@@ -59,6 +59,7 @@ import {
   SSHFS_LINE,
   SSHFS_LINKS_OPTION,
   SSHFS_OPTIONS,
+  SSHFS_UNSIZED_OPTIONS,
   UNMOUNT_WAIT_SECONDS,
 } from './constants.ts'
 import {
@@ -72,6 +73,7 @@ import {
   registerPipeServer,
   runningLine,
   servedPrefixes,
+  sizesKnown,
   sourceName,
   sshfsLine,
   topPrefixes,
@@ -741,6 +743,32 @@ describe('topPrefixes', () => {
   it('leaves out the root, the devices and nested mounts', () => {
     const prefixes = ['/', '/dev/', '/data/', '/data/sub/', '/database/', '/a/b/']
     expect(topPrefixes(prefixes)).toEqual(['/a/b', '/data', '/database'])
+  })
+})
+
+/** A RAM mount that cannot size its files, as an API mount cannot. */
+class UnsizedRAM extends RAMVFS {
+  override readonly sizesAlwaysKnown = false
+}
+
+describe('sizesKnown', () => {
+  it('is true only when every mount under the prefix sizes its files', () => {
+    const ws = new Workspace(
+      { '/data/': new RAMVFS(), '/home/a/': new RAMVFS(), '/home/b/mail/': new UnsizedRAM() },
+      { mode: MountMode.WRITE },
+    )
+    expect(sizesKnown(ws.vfs, '/data')).toBe(true)
+    expect(sizesKnown(ws.vfs, '/home/a')).toBe(true)
+    expect(sizesKnown(ws.vfs, '/home')).toBe(false)
+    expect(sizesKnown(ws.vfs, '/home/b/mail')).toBe(false)
+    expect(sizesKnown(ws.vfs, '/')).toBe(false)
+  })
+})
+
+describe('sshfsLine', () => {
+  it('keeps no attributes over files of unknown size', () => {
+    expect(sshfsLine('mirage-w:/mail', '/mail', '', false)).toContain(`o=${SSHFS_UNSIZED_OPTIONS};`)
+    expect(sshfsLine('mirage-w:/data', '/data', '')).toContain(`o=${SSHFS_OPTIONS};`)
   })
 })
 

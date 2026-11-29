@@ -670,6 +670,96 @@
       ]
     },
     {
+      "id": "mount_type_ssh_sizes_an_unsized_file_once_it_is_open",
+      "note": "A mount that cannot size a file stats it as 0 until it is read; the open reads it whole, so a program's fstat after the open sees that length, and tail -c seeks from it rather than print the whole file.",
+      "runtimes": [
+        "docker",
+        "e2b",
+        "microsandbox"
+      ],
+      "requires": [
+        "env:MIRAGE_INTEG_BOX_MOUNTS"
+      ],
+      "world": {
+        "mounts": {
+          "/api": {
+            "vfs": "sizeless"
+          }
+        }
+      },
+      "entry": {
+        "captures": [
+          "dash"
+        ],
+        "config": {
+          "mount_type": "ssh"
+        }
+      },
+      "steps": [
+        {
+          "command": "printf 0123456789 > /api/a.bin",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "dash -c 'tail -c 4 /api/a.bin; echo'",
+          "expect": {
+            "exit": 0,
+            "stdout": "6789\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
+      "id": "mount_type_mirage_sizes_an_unsized_file_once_it_is_open",
+      "note": "A mount that cannot size a file stats it as 0 until it is read; the open reads it whole, so a program's fstat after the open sees that length, and tail -c seeks from it rather than print the whole file.",
+      "runtimes": [
+        "docker",
+        "e2b",
+        "microsandbox"
+      ],
+      "requires": [
+        "env:MIRAGE_INTEG_BOX_MOUNTS"
+      ],
+      "world": {
+        "mounts": {
+          "/api": {
+            "vfs": "sizeless"
+          }
+        }
+      },
+      "entry": {
+        "captures": [
+          "dash"
+        ],
+        "config": {
+          "mount_type": "mirage"
+        }
+      },
+      "steps": [
+        {
+          "command": "printf 0123456789 > /api/a.bin",
+          "expect": {
+            "exit": 0,
+            "stdout": "",
+            "stderr": ""
+          }
+        },
+        {
+          "command": "dash -c 'tail -c 4 /api/a.bin; echo'",
+          "expect": {
+            "exit": 0,
+            "stdout": "6789\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "mount_type_ssh_leaves_a_file_mount_off_the_box",
       "sdk_only": "The case serves /served into the one shared docker box over sshfs and places VFS.md through the SDK, so it runs on the SDK pass only, serialized like the rest of sandbox/mounts.",
       "note": "sshfs mounts only a directory: a file mounted at a path of its own, such as the workspace's VFS.md, stays in the workspace, and the box sees the directories beside it.",

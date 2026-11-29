@@ -90,6 +90,15 @@ export const SSHFS_OPTIONS =
   `entry_timeout=${String(KERNEL_CACHE_SECONDS)},` +
   `negative_timeout=${String(KERNEL_CACHE_SECONDS)}`
 
+// A prefix holding a mount that cannot size its files keeps no attributes:
+// such a file stats as 0 until it is open, and only a stat asked again after
+// the open sees the length the open read, as the workspace's own FUSE mounts
+// keep none (attr_timeout=0).
+export const SSHFS_UNSIZED_OPTIONS =
+  'passive,dir_cache=no,direct_io,attr_timeout=0,' +
+  `entry_timeout=${String(KERNEL_CACHE_SECONDS)},` +
+  `negative_timeout=${String(KERNEL_CACHE_SECONDS)}`
+
 // sshfs with the fix for CVE-2026-47187 refuses a link whose target is
 // absolute or holds a `..` (EPERM), guarding a machine against a hostile
 // server. The server here is the workspace, and a project's own links

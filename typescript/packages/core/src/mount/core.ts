@@ -268,6 +268,7 @@ export class MountCore {
       uid: typeof s.uid === 'number' ? s.uid : this.uid,
       gid: typeof s.gid === 'number' ? s.gid : this.gid,
       rdev: deviceRdev(s),
+      sized: size !== null || s.size !== null || s.type !== FileType.FILE,
     }
   }
 

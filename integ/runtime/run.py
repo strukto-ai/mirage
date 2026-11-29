@@ -22,6 +22,7 @@ sys.path[:] = [p for p in sys.path if p not in (_RUNTIME_DIR, _INTEG_DIR, "")]
 import asyncio  # noqa: E402
 import builtins  # noqa: E402
 import copy  # noqa: E402
+import dataclasses  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
 import io  # noqa: E402
@@ -73,7 +74,7 @@ from mirage.runtime.types import (  # noqa: E402
     RunResult,
     ScriptSource,
 )
-from mirage.types import FileStat, Limit, PathSpec  # noqa: E402
+from mirage.types import FileStat, FileType, Limit, PathSpec  # noqa: E402
 from mirage.utils.key_prefix import mounted_path  # noqa: E402
 from mirage.utils.path import norm  # noqa: E402
 from mirage.vfs.base import BaseVFS  # noqa: E402
@@ -801,6 +802,36 @@ def _native_calls(ws: Workspace) -> list[str]:
     ]
 
 
+class SizelessRAMVFS(RAMVFS):
+    """A RAM mount that names no file's size, as an API mount whose
+    service sizes a file only by sending it: its stat, listing and tree
+    rows carry none."""
+
+    sizes_always_known = False
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        return _sizeless(await super().stat(path))
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        return [_sizeless(s) for s in await super().readdir(path)]
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        tree = await super().read_tree(path, limit)
+        if tree is None:
+            return None
+        return {key: _sizeless(row) for key, row in tree.items()}
+
+
+def _sizeless(row: FileStat) -> FileStat:
+    return (
+        dataclasses.replace(row, size=None)
+        if row.type is FileType.FILE
+        else row
+    )
+
+
 class FailingRAMVFS(RAMVFS):
     """A RAM mount whose named records fail their stat and read.
 
@@ -841,6 +872,8 @@ async def _build_vfs(spec: dict[str, Any], run_id: str) -> Any:
     kind = spec["vfs"]
     if kind == "shortcuts":
         return ShortcutRAMVFS()
+    if kind == "sizeless":
+        return SizelessRAMVFS()
     if kind == "ram":
         vfs = (
             FailingRAMVFS(spec["failing"])

@@ -637,6 +637,24 @@ describe('MountCore', () => {
     expect((await core.getattr('/data/u.json')).size).toBe(0)
   })
 
+  it('sizes a size-unknown file only while a handle holds it', async () => {
+    // Its 0 is a stand-in, marked so a client asks again; an open reads it
+    // whole, and its length answers by handle and by path until release.
+    const ws = new Workspace({ '/data/': new UnsizedRAM() }, { mode: MountMode.WRITE })
+    const core = new MountCore(ws.vfs)
+    const before = await core.getattr('/data/u.json')
+    expect([before.size, before.sized]).toEqual([0, false])
+    const fh = await core.open('/data/u.json')
+    const held = await core.fgetattr('/data/u.json', fh)
+    const byPath = await core.getattr('/data/u.json')
+    expect([held.size, held.sized]).toEqual([PAYLOAD.byteLength, true])
+    expect([byPath.size, byPath.sized]).toEqual([PAYLOAD.byteLength, true])
+    await core.release(fh)
+    const after = await core.getattr('/data/u.json')
+    expect([after.size, after.sized]).toEqual([0, false])
+    expect((await core.getattr('/data')).sized).toBe(true)
+  })
+
   it('keeps no hydration generation once the hydration has settled', async () => {
     const ws = new Workspace({ '/data/': new UnsizedRAM() }, { mode: MountMode.WRITE })
     const core = new MountCore(ws.vfs)

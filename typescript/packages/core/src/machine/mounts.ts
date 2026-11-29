@@ -55,6 +55,7 @@ import {
   SSHFS_LINE,
   SSHFS_LINKS_OPTION,
   SSHFS_OPTIONS,
+  SSHFS_UNSIZED_OPTIONS,
   SSHFS_SOURCE_PREFIX,
   SYNTHETIC_CONF,
   UNMOUNT_WAIT_SECONDS,
@@ -258,6 +259,21 @@ export function servedPrefixes(prefixes: Iterable<string>, local: Iterable<strin
   return topPrefixes([...prefixes].filter((p) => !own.has(rstripSlash(p))))
 }
 
+/**
+ * Whether every mount the session sees at or under `prefix` sizes its files
+ * without reading them. Mirrors Python's `sizes_known`.
+ *
+ * @param files the session's files.
+ * @param prefix a served prefix.
+ */
+export function sizesKnown(files: Files, prefix: string): boolean {
+  const base = rstripSlash(prefix)
+  return readerOf(files)
+    .shown()
+    .filter((m) => base === '' || rstripSlash(m.prefix) === base || m.prefix.startsWith(base + '/'))
+    .every((m) => m.sizesAlwaysKnown ?? false)
+}
+
 /** `text` with each byte of a character outside `[A-Za-z0-9-]` written `_xx`. */
 function escapeName(text: string): string {
   return text.replace(/[^A-Za-z0-9-]/gu, (c) =>
@@ -325,11 +341,14 @@ function darwinMountpointLine(prefix: string, root: string): string {
  * its help, which reads no input, so the pipe's stream is sshfs's alone. Each
  * file shows as the machine user's own, as on a disk that user mounted: the
  * host's uid means nothing there, and git refuses a repository another user
- * owns. The modes stay the workspace's. Mirrors Python's `sshfs_line`.
+ * owns. The modes stay the workspace's. When a mount under `prefix` cannot
+ * size its files (`sized` false) the kernel keeps no attributes
+ * (SSHFS_UNSIZED_OPTIONS). Mirrors Python's `sshfs_line`.
  */
-export function sshfsLine(source: string, prefix: string, log: string): string {
+export function sshfsLine(source: string, prefix: string, log: string, sized = true): string {
+  const options = sized ? SSHFS_OPTIONS : SSHFS_UNSIZED_OPTIONS
   return (
-    `o=${SSHFS_OPTIONS}; case "$(sshfs -h 2>&1)" in ` +
+    `o=${options}; case "$(sshfs -h 2>&1)" in ` +
     `*${SSHFS_LINKS_OPTION}*) o="$o,${SSHFS_LINKS_OPTION}";; esac; ` +
     'u=$(id -u 2>/dev/null) && g=$(id -g 2>/dev/null) && o="$o,uid=$u,gid=$g"; ' +
     `exec sshfs -f -o "$o" ${singleQuote(source)} ${singleQuote(prefix)} ` +
@@ -1084,6 +1103,7 @@ export class MachineMounts {
             prefix,
             present,
             folder,
+            sizesKnown(files, prefix),
             signal,
           )
         }
@@ -1157,6 +1177,7 @@ export class MachineMounts {
     prefix: string,
     present: ReadonlyMap<string, [string, string]>,
     folder: string,
+    sized: boolean,
     signal?: AbortSignal,
   ): Promise<void> {
     this.under.set(prefix, JSON.stringify(present.get(prefix) ?? null))
@@ -1172,7 +1193,7 @@ export class MachineMounts {
     this.sources.add(source)
     const pipe = await this.openPipe(
       this.transport === 'ssh'
-        ? sshfsLine(source, point, logPath)
+        ? sshfsLine(source, point, logPath, sized)
         : mirageFuseLine(source, point, logPath),
     )
     const entry: Served = {

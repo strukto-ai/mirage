@@ -32,8 +32,9 @@ from mirage.mount.fsproto import (
     FsprotoServer,
     bounded,
     encode_frame,
+    wire,
 )
-from mirage.mount.types import ServedPrefix
+from mirage.mount.types import MountAttrs, ServedPrefix
 from mirage.policy import Action, Policy, VfsContext
 from mirage.types import FileStat, PathSpec
 from mirage.utils.clock import ManualClock
@@ -133,6 +134,26 @@ async def served(
 
 
 # The bytes mirage-fuse's and TypeScript's tests check too.
+def _attrs(sized: bool) -> MountAttrs:
+    return MountAttrs(
+        mode=0o100644,
+        size=0,
+        nlink=1,
+        uid=0,
+        gid=0,
+        rdev=0,
+        atime=0,
+        mtime=0,
+        ctime=0,
+        sized=sized,
+    )
+
+
+def test_only_a_file_of_unknown_size_is_marked_on_the_wire():
+    assert wire(_attrs(False))["u"] is True
+    assert "u" not in wire(_attrs(True))
+
+
 def test_a_frame_has_the_shared_layout():
     assert encode_frame({"id": 1}, b"xy") == (
         b"\x00\x00\x00\x0e\x00\x00\x00\x08" + b'{"id":1}xy'

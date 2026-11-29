@@ -808,6 +808,7 @@ export class MountRegistry {
         searchable: vfs.searchable,
         walkLimit: vfs.walkLimit,
         soleWriter: vfs.soleWriter,
+        sizesAlwaysKnown: vfs.sizesAlwaysKnown,
         commandLimits: mount.commandLimits,
         workspaceLimits: this.commandLimits,
         keepsListings: mount.indexStore.ttl > 0,

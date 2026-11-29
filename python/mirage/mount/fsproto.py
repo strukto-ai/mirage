@@ -172,12 +172,14 @@ def under(path: str, prefix: str) -> bool:
 
 
 def wire(a: MountAttrs) -> Head:
-    """Attributes as fsproto carries them, times in milliseconds.
+    """Attributes as fsproto carries them, times in milliseconds; ``u``
+    marks a file whose size is not known until it is read, which the
+    client asks again for rather than keep.
 
     Args:
         a (MountAttrs): the attributes.
     """
-    return {
+    head: Head = {
         "m": a.mode,
         "s": a.size,
         "a": a.atime / 1e6,
@@ -186,6 +188,9 @@ def wire(a: MountAttrs) -> Head:
         "n": a.nlink,
         "r": a.rdev,
     }
+    if not a.sized:
+        head["u"] = True
+    return head
 
 
 def num(value: JsonValue) -> float | None:
