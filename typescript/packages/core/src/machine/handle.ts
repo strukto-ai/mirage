@@ -39,6 +39,9 @@ import { rstripSlash } from '../utils/slash.ts'
 import { MachineConfig, checkMountType, readAheadAdaptsOf, readAheadBytes } from './config.ts'
 import {
   MACHINE_LINE,
+  CGROUP_LINE,
+  CGROUP_MARK,
+  CGROUP_PROBE_SECONDS,
   CHECK_LINE,
   CHECK_MARK,
   CHECK_WAIT_SECONDS,
@@ -59,6 +62,7 @@ import {
   faketimeProbe,
   machineResourcesLine,
   runArgv,
+  runCgroup,
   runDoneMark,
   runExitMark,
   scanLine,
@@ -331,6 +335,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // there under a system_time: null for none. Concurrent first runs share
   // the probe; a failed probe clears it so a later run asks again.
   private faketime: Promise<string | null> | null = null
+  // Whether a run's program here joins a cgroup of its own (`CGROUP_LINE`),
+  // asked once before the first program runs. Concurrent first runs share the
+  // probe; a failed probe clears it so a later run asks again.
+  private cgroups: Promise<boolean> | null = null
   // The runs executing here right now; a scan asks only a machine with
   // one, or with processes an earlier scan found.
   private runs = 0
@@ -561,6 +569,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     }
     const watch = new OutputWatch()
     const mask = sessionUmask()
+    const cgroup = (await this.joinsCgroups(ctx.signal)) ? runCgroup(tag, nonce) : ''
     const execution = this.execArgv(
       runArgv(
         tag,
@@ -569,6 +578,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         missing,
         currentCaller().joinsErrors,
         mask === DEFAULT_UMASK ? null : mask,
+        cgroup,
       ),
       ctx.stdin,
       { ...given, ...clock },
@@ -881,6 +891,38 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       return {}
     }
     return library === null ? {} : faketimeEnv(library, env)
+  }
+
+  /**
+   * Whether a run's program here joins a cgroup of its own, which a stop
+   * ends all at once: asked once (`CGROUP_LINE`), which also readies the
+   * groups' folder and clears the empty ones runs left. A probe that fails
+   * runs this program in no group and leaves the question for the next run.
+   * Mirrors Python's `MachineHandle._joins_cgroups`.
+   */
+  private async joinsCgroups(signal?: AbortSignal): Promise<boolean> {
+    let probe = this.cgroups
+    if (probe === null) {
+      // Its own deadline, not the first caller's: every waiting run shares it.
+      const deadline = AbortSignal.timeout(CGROUP_PROBE_SECONDS * 1000)
+      probe = abortable(this.setup(CGROUP_LINE, deadline), deadline).then((found) => {
+        const joins = new TextDecoder().decode(found.stdout).includes(CGROUP_MARK)
+        if (!joins) {
+          logger.debug?.(`${this.machine.toString()}: runs join no cgroup, so a stop scans /proc`)
+        }
+        return joins
+      })
+      this.cgroups = probe
+    }
+    try {
+      return await abortable(probe, signal)
+    } catch (err) {
+      // This run's own deadline: the probe goes on for the others.
+      if (signal?.aborted === true) throw err
+      logger.debug?.(`${this.machine.toString()}: cgroup probe failed: ${String(err)}`)
+      if (this.cgroups === probe) this.cgroups = null
+      return false
+    }
   }
 
   /**

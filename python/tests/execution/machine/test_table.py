@@ -24,6 +24,7 @@ from mirage.execution.machine.types import MachineProcess, MachineState
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.types import MachineName, MachinePid
 from mirage.machine.constants import (
+    CGROUP_LINE,
     CHECK_LINE,
     CHECK_MARK,
     RUN_PID_MARK,
@@ -31,7 +32,7 @@ from mirage.machine.constants import (
     run_tag,
 )
 from mirage.machine.handle import MachineHandle
-from mirage.runtime.types import RunResult
+from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 
@@ -121,6 +122,13 @@ class _Sleeper(MachineHandle):
         await self.ended.wait()
         self.rows = []
         return RunResult(exit_code=self.code)
+
+    async def exec_line(self, line, stdin, env, cwd, *, bounded=False):
+        if line == CGROUP_LINE:
+            # Asked once before the first program: runs here join no
+            # cgroup, and only a program's run sleeps.
+            return RunAnswer(0, b"", b"")
+        return await super().exec_line(line, stdin, env, cwd, bounded=bounded)
 
     async def status(self, workspace, roots=None):
         return [r for r in self.rows if r.tag.startswith(f"{workspace}:")]

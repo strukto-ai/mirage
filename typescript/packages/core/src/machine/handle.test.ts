@@ -25,6 +25,8 @@ import { ExitLineFilter, MachineHandle, PidLineFilter } from './handle.ts'
 import { concat } from '../utils/bytes.ts'
 import type { Context } from '../commands/config.ts'
 import {
+  CGROUP_LINE,
+  CGROUP_MARK,
   PROCESS,
   FAKETIME_PROBE_SECONDS,
   FIFO_NAME,
@@ -39,6 +41,7 @@ import {
   RUN_PID_HOLD,
   RUN_PID_MARK,
   RUN_PROGRAM_AT,
+  runCgroup,
   runDoneMark,
   runExitMark,
   runTag,
@@ -103,6 +106,9 @@ class RecordingMachine extends MachineHandle {
     env: Record<string, string>,
     cwd: string,
   ): Promise<RunAnswer> {
+    // Asked once before the first program: runs here join no cgroup, and the
+    // lines recorded stay the ones a test runs.
+    if (line === CGROUP_LINE) return Promise.resolve(answer(EMPTY))
     this.execs.push([line, stdin, env, cwd])
     return Promise.resolve(answer(ENC.encode(`ran:${line}`)))
   }
@@ -127,6 +133,50 @@ class RecordingMachine extends MachineHandle {
     if (done.stdout.byteLength > 0) await output(done.stdout)
     if (done.stderr.byteLength > 0) await errors(done.stderr)
     return { exitCode: done.exitCode }
+  }
+}
+
+/**
+ * A box whose cgroup probe gets `answers` in turn (an Error throws),
+ * recording each run's group, tag and own word.
+ */
+class GroupedMachine extends RecordingMachine {
+  probes = 0
+  readonly groups: [string, string, string][] = []
+
+  constructor(private readonly answers: (RunAnswer | Error)[]) {
+    super({ captures: ['yes'] })
+  }
+
+  protected override execArgv(
+    argv: readonly string[],
+    stdin: ByteSource | null,
+    env: Record<string, string>,
+    cwd: string,
+    output: OutputFn,
+    errors: OutputFn,
+  ): Promise<RunResult> {
+    if (isRun(argv)) {
+      this.groups.push([
+        argv[RUN_PROGRAM_AT - 6] ?? '',
+        runTag(argv),
+        argv[RUN_PROGRAM_AT - 5] ?? '',
+      ])
+    }
+    return super.execArgv(argv, stdin, env, cwd, output, errors)
+  }
+
+  override execLine(
+    line: string,
+    stdin: Uint8Array | null,
+    env: Record<string, string>,
+    cwd: string,
+  ): Promise<RunAnswer> {
+    if (line !== CGROUP_LINE) return super.execLine(line, stdin, env, cwd)
+    this.probes += 1
+    const next = this.answers.shift()
+    if (next instanceof Error) return Promise.reject(next)
+    return Promise.resolve(next ?? answer(EMPTY))
   }
 }
 
@@ -753,6 +803,37 @@ describe('MachineHandle', () => {
       'yes',
       stopLine(runner.record.id.toString(), 2),
     ])
+  })
+
+  // A machine is asked once whether its runs join cgroups; where they do,
+  // each run's program joins a group of its own, in its tag's folder.
+  it('has each run join a group of its own where runs can', async () => {
+    const box = new GroupedMachine([answer(ENC.encode(`${CGROUP_MARK}\n`))])
+    const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+    for (let i = 0; i < 2; i++) expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect(box.probes).toBe(1)
+    expect(box.groups.map(([group]) => group)).toEqual(
+      box.groups.map(([, tag, nonce]) => runCgroup(tag, nonce)),
+    )
+    expect(box.groups[0]?.[2]).not.toBe(box.groups[1]?.[2])
+  })
+
+  it('asks a machine whose runs join no group once', async () => {
+    const box = new GroupedMachine([answer(EMPTY)])
+    const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+    for (let i = 0; i < 2; i++) expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect([box.probes, box.groups.map(([group]) => group)]).toEqual([1, ['', '']])
+  })
+
+  // A probe that fails runs the program in no group and leaves the question
+  // for the next run.
+  it('asks again at the next run after a failed cgroup probe', async () => {
+    const box = new GroupedMachine([new Error('down'), answer(ENC.encode(`${CGROUP_MARK}\n`))])
+    const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+    for (let i = 0; i < 2; i++) expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect(box.probes).toBe(2)
+    const [first, second] = box.groups
+    expect([first?.[0], second?.[0]]).toEqual(['', runCgroup(second?.[1] ?? '', second?.[2] ?? '')])
   })
 
   // A run in the box carries the id of the process it runs as, which a

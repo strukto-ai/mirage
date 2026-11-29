@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import {
+  CGROUP_LINE,
   CHECK_LINE,
   CHECK_MARK,
   RUN_PID_MARK,
@@ -22,7 +23,8 @@ import {
 } from '../../machine/constants.ts'
 import type * as machineConstants from '../../machine/constants.ts'
 import { MachineHandle } from '../../machine/handle.ts'
-import type { OutputFn, RunResult } from '../../runtime/types.ts'
+import type { ByteSource } from '../../io/types.ts'
+import type { OutputFn, RunAnswer, RunResult } from '../../runtime/types.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace/workspace.ts'
@@ -131,6 +133,22 @@ class Sleeper extends MachineHandle {
 
   finish(): void {
     this.end()
+  }
+
+  override execLine(
+    line: string,
+    stdin: ByteSource | null,
+    env: Record<string, string>,
+    cwd: string,
+    signal?: AbortSignal,
+    bounded = false,
+  ): Promise<RunAnswer> {
+    // Asked once before the first program: runs here join no cgroup, and only
+    // a program's run sleeps.
+    if (line === CGROUP_LINE) {
+      return Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: new Uint8Array() })
+    }
+    return super.execLine(line, stdin, env, cwd, signal, bounded)
   }
 
   protected override async execArgv(

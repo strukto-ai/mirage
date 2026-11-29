@@ -29,6 +29,8 @@ from mirage.io.errors import PipeClosed
 from mirage.io.types import materialize
 from mirage.machine import MachineConfig, MachineHandle
 from mirage.machine.constants import (
+    CGROUP_LINE,
+    CGROUP_MARK,
     FIFO_NAME,
     NOT_RUNNING_STATUS,
     PIPE_SIGNAL,
@@ -41,6 +43,7 @@ from mirage.machine.constants import (
     faketime_probe,
     fifo_line,
     is_run,
+    run_cgroup,
     run_done_mark,
     run_exit_mark,
     run_tag,
@@ -89,9 +92,44 @@ class RecordingMachine(MachineHandle):
     async def exec_line(
         self, line: str, stdin: bytes | None, env: dict[str, str], cwd: str
     ) -> RunAnswer:
+        if line == CGROUP_LINE:
+            # Asked once before the first program: runs here join no
+            # cgroup, and the lines recorded stay the ones a test runs.
+            return RunAnswer(0, b"", b"")
         self.execs.append((line, stdin, cwd))
         self.exec_envs.append(dict(env))
         return RunAnswer(0, b"ran:" + line.encode())
+
+
+class GroupedMachine(RecordingMachine):
+    """A machine whose cgroup probe gets ``answers`` in turn (an
+    exception raises), recording each run's group, tag and own word."""
+
+    def __init__(self, answers) -> None:
+        super().__init__(captures=("yes",))
+        self.answers = list(answers)
+        self.probes = 0
+        self.groups: list[tuple[str, str, str]] = []
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        if is_run(argv):
+            self.groups.append(
+                (
+                    argv[RUN_PROGRAM_AT - 6],
+                    run_tag(argv),
+                    argv[RUN_PROGRAM_AT - 5],
+                )
+            )
+        return await super()._exec_argv(argv, stdin, env, cwd, output, errors)
+
+    async def exec_line(self, line, stdin, env, cwd):
+        if line != CGROUP_LINE:
+            return await super().exec_line(line, stdin, env, cwd)
+        self.probes += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 async def _closed_pipe(data: bytes) -> None:
@@ -135,6 +173,45 @@ async def test_version_commands_reach_the_remote_environment(line):
         assert box.execs[0][0] == line
     finally:
         await ws.close()
+
+
+_YES = Context(flags={"c": "yes"}, cwd=PathSpec.from_str_path("/"))
+
+
+# A machine is asked once whether its runs join cgroups; where they do,
+# each run's program joins a group of its own, in its tag's folder.
+@pytest.mark.asyncio
+async def test_each_run_joins_a_group_of_its_own_where_runs_can():
+    box = GroupedMachine([RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b"")])
+    for _ in range(2):
+        assert (await _line(box, _YES)).exit_code == 0
+    assert box.probes == 1
+    assert [group for group, _, _ in box.groups] == [
+        run_cgroup(tag, nonce) for _, tag, nonce in box.groups
+    ]
+    assert box.groups[0][2] != box.groups[1][2]
+
+
+@pytest.mark.asyncio
+async def test_a_machine_whose_runs_join_no_group_is_asked_once():
+    box = GroupedMachine([RunAnswer(0, b"", b"")])
+    for _ in range(2):
+        assert (await _line(box, _YES)).exit_code == 0
+    assert (box.probes, [group for group, _, _ in box.groups]) == (1, ["", ""])
+
+
+# A probe that fails runs the program in no group and leaves the question
+# for the next run.
+@pytest.mark.asyncio
+async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run():
+    box = GroupedMachine(
+        [RuntimeError("down"), RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b"")]
+    )
+    for _ in range(2):
+        assert (await _line(box, _YES)).exit_code == 0
+    assert box.probes == 2
+    first, second = box.groups
+    assert (first[0], second[0]) == ("", run_cgroup(second[1], second[2]))
 
 
 class FifoBox(RecordingMachine):

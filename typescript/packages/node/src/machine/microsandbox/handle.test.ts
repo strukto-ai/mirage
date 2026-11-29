@@ -19,6 +19,7 @@ import { MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '../../workspace.ts'
 import {
+  CGROUP_LINE,
   EXEC_PRELUDE,
   runArgv,
   runDoneMark,
@@ -225,8 +226,11 @@ describe('MicrosandboxMachine', () => {
           ),
         ),
       ).rejects.toThrow(message)
-      expect(invoke).toHaveBeenCalledOnce()
-      expect(invoke.mock.calls[0]?.[2]).toEqual(['status', 'box', '--format', 'json'])
+      // The cgroup probe asks first, and is refused as the run is.
+      expect(invoke.mock.calls.map((call) => call[2])).toEqual([
+        ['status', 'box', '--format', 'json'],
+        ['status', 'box', '--format', 'json'],
+      ])
     } finally {
       invoke.mockRestore()
     }
@@ -287,7 +291,9 @@ describe('MicrosandboxMachine', () => {
       )
       expect(
         invoke.mock.calls
-          .filter(([, , args]) => args[0] === 'exec' && args[1] === 'box')
+          .filter(
+            ([, , args]) => args[0] === 'exec' && args[1] === 'box' && args.at(-1) !== CGROUP_LINE,
+          )
           .map(([executable, _hint, args, stdin]) => [executable, args, stdin]),
       ).toEqual([
         [
@@ -334,9 +340,16 @@ describe('MicrosandboxMachine', () => {
     const probing = new Promise<void>((resolve) => {
       started = resolve
     })
+    // The cgroup probe a first program waits on keeps a deadline of its own,
+    // so it is answered here: the probe the run's cancel reaches is its own.
+    let probed = phase !== 'initial'
     const invoke = vi
       .spyOn(program, 'runProgram')
-      .mockImplementation((_exe, _hint, _args, _stdin, options) => {
+      .mockImplementation((_exe, _hint, args, _stdin, options) => {
+        if (!probed) {
+          if (args[0] === 'exec' && args.at(-1) === CGROUP_LINE) probed = true
+          return said(options, args[0] === 'status' ? '{"status":"Running"}' : '')
+        }
         probeSignal = options.signal
         started()
         return new Promise((_resolve, reject) => {

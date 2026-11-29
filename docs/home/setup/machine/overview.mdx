@@ -530,7 +530,33 @@ machine's processors twice a second apart, so it takes about a second.
 
 Mirage finds a run's processes by `MIRAGE_PROCESS` in `/proc`, so it misses
 one that drops the variable or whose `/proc` entry it cannot read, such as a
-process of another user.
+process of another user, unless the run joined a cgroup of its own.
+
+### A cgroup per run
+
+On a Linux machine where Mirage can write the cgroup v2 tree, as root or
+through passwordless `sudo -n`, each program joins a cgroup of its own under
+`/sys/fs/cgroup/mirage/<process id>/`. Everything the program starts stays in
+it, whatever it does to its environment or session, so a stop or a timeout
+ends all of it: TERM to every process in the group, then the kernel's KILL for
+the whole group a second later. A child started with `env -i setsid`, which
+the `/proc` search cannot find, stops too.
+
+Mirage asks once per machine, before the first program, and readies the
+folder: made by root, or through `sudo` and handed to the login user, who then
+makes each run's group without sudo. Each group is removed when its run ends;
+one a lost machine left behind is cleared the next time a workspace asks.
+Where Mirage cannot write the tree, a run joins no group and a stop has the
+`/proc` search alone.
+
+| Machine | A cgroup per run |
+| --- | --- |
+| E2B | Yes, through `sudo` |
+| Daytona | Yes, through `sudo` |
+| SSH host | When the login is root or has passwordless `sudo`, on cgroup v2 |
+| Docker | Only with `--privileged`; a default container's cgroup tree is read-only |
+| Other containers and VMs | When the program runs as root or with passwordless `sudo`, over a writable cgroup v2 tree |
+| A Mac | No |
 
 `GET /v1/workspaces/{id}/machines` checks every machine, and
 `GET /v1/workspaces/{id}/machines/{machine}` checks one and lists its
@@ -613,7 +639,8 @@ command_limits:
 The deadline stops the run on every machine. On a provider, a timeout sends
 TERM, then KILL a second later, to every process of that run, and gives up
 after 5 seconds if the machine stops answering. That needs `/bin/sh`, `tr`,
-`grep` and `/proc` on the machine.
+`grep` and `/proc` on the machine; where the run joined a
+[cgroup](#a-cgroup-per-run), the KILL reaches its whole group at once.
 
 A dropped [SSH](/home/access/ssh) connection with a terminal sends `HUP`
 instead, then `CONT`, with no KILL after it: a process that ignores `HUP`
