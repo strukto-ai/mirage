@@ -293,11 +293,16 @@ def test_the_stop_line_ends_a_run_that_ignores_term(path):
     assert program.stdout is not None
     try:
         assert program.stdout.readline() == b"ready\n"
+        # Waiting out a program that ignores TERM, the stop line scans every
+        # process's environment up to ten more times before it kills, each
+        # scan a `tr` and a `grep` per process, so on a busy runner (one
+        # tracing coverage on every core) it took past 10 s. The bound only
+        # catches a stop line that never returns.
         done = subprocess.run(
             ["/bin/sh", "-c", stop_line(tag)],
             env=dict(os.environ) if path is None else {"PATH": path},
             check=False,
-            timeout=10,
+            timeout=60,
         )
         assert done.returncode == 0
         assert program.wait(timeout=5) == -9
