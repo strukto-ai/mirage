@@ -157,17 +157,18 @@ export function processResponse(
           last = { end: { kind: 'failed' }, frames: [endStream('internal', 'command failed')] }
         }
       } finally {
-        disarm?.()
         stdin?.closeReader()
         await execution?.close()
       }
       ending = true
       clearTimeout(grace)
       const refused = await ended(last.end)
+      disarm?.()
       if (hasAborted(connection)) return
       if (refused === undefined) yield* last.frames
       else yield endStream(connectCode(refused.status), refused.message)
     } finally {
+      disarm?.()
       await ended(
         last?.end ??
           (exitCode !== undefined

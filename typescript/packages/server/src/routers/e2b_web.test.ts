@@ -631,6 +631,46 @@ it('ends a command past its deadline as a deadline', async () => {
   expect(ends).toEqual([{ kind: 'deadline' }])
 })
 
+it('aborts the admission signal at the deadline while the host ends the command', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  let abortedDuringEnd = false
+  const hooks: DataHooks = {
+    command(_command, signal) {
+      return Promise.resolve(async () => {
+        abortedDuringEnd = await new Promise<boolean>((resolve) => {
+          signal.addEventListener(
+            'abort',
+            () => {
+              resolve(true)
+            },
+            { once: true },
+          )
+          setTimeout(() => {
+            resolve(false)
+          }, 2000)
+        })
+      })
+    },
+  }
+  const command = await serve(
+    store,
+    new Request(`${ORIGIN}/process.Process/Start`, {
+      method: 'POST',
+      headers: { ...headers, 'connect-timeout-ms': '300', 'content-type': CONNECT_JSON },
+      body: startFrame('printf hi'),
+    }),
+    hooks,
+  )
+  expect(framesOf(new Uint8Array(await command.arrayBuffer())).at(-2)?.payload.event?.end).toEqual({
+    exitCode: 0,
+    exited: true,
+    status: 'exited',
+  })
+  expect(abortedDuringEnd).toBe(true)
+})
+
 it('ends a killed command as killed', async () => {
   const store = new FakeBackend()
   stores.push(store)
