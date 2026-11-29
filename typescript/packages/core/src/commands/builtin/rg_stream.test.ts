@@ -15,6 +15,7 @@
 import { expect, it, vi } from 'vitest'
 
 import { materialize } from '../../io/types.ts'
+import { YieldBudget } from '../../io/yield_budget.ts'
 import { concat } from '../../utils/bytes.ts'
 import { UsageError } from '../errors.ts'
 import { specOf } from '../spec/builtins.ts'
@@ -258,6 +259,40 @@ it("hands on a chunk's output with one settle for what is held together", async 
     expect(settles).toBeLessThanOrEqual(Math.ceil(data.byteLength / (64 * 1024)) + 2)
     expect(tally.selected).toBe(true)
   } finally {
+    program.stream.close()
+  }
+})
+
+it('spends the yield budget on every pull of the input', async () => {
+  // A source can hand over empty chunks without a turn of the loop; each
+  // pull still spends the budget, so a run of them yields and meets the
+  // signal. Mirrors test_rg_stream.py.
+  const f = flagsOf({})
+  const program = await openRg('needle', false, f)
+  const tally: Tally = { selected: false }
+  async function* source(): AsyncIterable<Uint8Array> {
+    for (let pull = 0; pull < 5000; pull += 1) yield new Uint8Array(0)
+    yield await Promise.resolve(ENC.encode('needle\n'))
+  }
+  const run = vi.spyOn(YieldBudget.prototype, 'run')
+  try {
+    const pieces: Uint8Array[] = []
+    for await (const piece of streamHaystack(
+      source(),
+      program,
+      f,
+      'f',
+      null,
+      tally,
+      undefined,
+      true,
+      false,
+    ))
+      pieces.push(piece)
+    expect(DEC.decode(concat(pieces))).toBe('needle\n')
+    expect(run.mock.calls.length).toBeGreaterThanOrEqual(5001)
+  } finally {
+    run.mockRestore()
     program.stream.close()
   }
 })

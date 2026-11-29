@@ -241,6 +241,7 @@ async def stream_haystack(
     try:
         if not stream.done():
             async for chunk in source:
+                await budget.run()
                 for offset in range(0, len(chunk), BLOCK_BYTES):
                     if stream.done():
                         break

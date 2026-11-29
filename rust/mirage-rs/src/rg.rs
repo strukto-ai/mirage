@@ -734,17 +734,22 @@ impl Template {
         Self { bytes, parts }
     }
 
-    /// The bytes the match at `index` is replaced with.
-    fn len(&self, matches: &Matches, index: usize) -> usize {
-        self.parts
-            .iter()
-            .map(|part| match *part {
+    /// The bytes the match at `index` is replaced with, none past `usize`.
+    fn len(&self, matches: &Matches, index: usize) -> Option<usize> {
+        self.parts.iter().try_fold(0usize, |total, part| {
+            total.checked_add(match *part {
                 TemplatePart::Bytes(start, end) => end - start,
                 TemplatePart::Group(group) => group
                     .and_then(|group| matches.capture(index, group))
                     .map_or(0, |(start, end)| end - start),
             })
-            .sum()
+        })
+    }
+
+    /// The parts read to replace `matches` matches, each a unit of work
+    /// whether it writes bytes or not.
+    fn work(&self, matches: usize) -> Option<usize> {
+        matches.checked_mul(self.parts.len())
     }
 
     /// Write what the match at `index` of `data` is replaced with.
@@ -2004,7 +2009,13 @@ struct Input {
     record_end: Option<usize>,
     search: Option<Box<Search>>,
     scratch: Option<Box<Search>>,
-    selecting_cr: Option<(usize, Matches)>,
+    /// A line searched again to settle whether it is selected: its length
+    /// and the matches it prints.
+    selecting: Option<(usize, Matches)>,
+    /// Whether that search has the line's terminator in view, as
+    /// `Program::selects_with_terminator` asks of a matched line, rather
+    /// than its CRLF, as `Program::cr_selects` asks of an unmatched one.
+    selecting_with_terminator: bool,
     searching_number: u64,
     searching_offset: u64,
     searching_cr: bool,
@@ -2074,7 +2085,8 @@ impl Input {
             record_end: None,
             search: None,
             scratch: None,
-            selecting_cr: None,
+            selecting: None,
+            selecting_with_terminator: false,
             searching_number: 0,
             searching_offset: 0,
             searching_cr: false,
@@ -2478,13 +2490,15 @@ impl Input {
             out.extend_from_slice(&record.data[position..content.end]);
             out.extend_from_slice(config.end());
         }
-        *budget -= out.len() - before;
+        let work = template.work(record.found.len()).unwrap_or(0);
+        *budget -= (out.len() - before).max(work);
         self.last_printed = Some(record.number);
     }
 
     /// Whether `record` replaced as `template` replaces it, with the most
     /// its heads and endings can take, fits in `budget`, so it is written
-    /// whole: the line, or each -o piece.
+    /// whole: the line, or each -o piece. The template's parts read for
+    /// every match must fit too, as the writer charges them.
     fn replaced_fits(
         &self,
         template: &Template,
@@ -2492,6 +2506,12 @@ impl Input {
         config: &Config,
         budget: usize,
     ) -> bool {
+        if template
+            .work(record.found.len())
+            .is_none_or(|work| work > budget)
+        {
+            return false;
+        }
         let head = self
             .label
             .as_ref()
@@ -2510,7 +2530,7 @@ impl Input {
                 let mat = record.matches[index];
                 total
                     .checked_sub(mat.end - mat.start)?
-                    .checked_add(template.len(&record.matches, index))
+                    .checked_add(template.len(&record.matches, index)?)
             })
             .and_then(|total| total.checked_add(heads.checked_mul(head)?))
             .is_some_and(|total| total <= budget)
@@ -3000,9 +3020,19 @@ impl Rg {
                 let mut matches = search.take_matches();
                 let mut data = search.take_haystack();
                 let mut cr_selected = false;
-                if let Some((content, rendered)) = input.selecting_cr.take() {
-                    cr_selected = !matches.is_empty();
-                    matches = rendered;
+                if let Some((content, rendered)) = input.selecting.take() {
+                    if input.selecting_with_terminator {
+                        let selected = matches.first().is_some_and(|mat| mat.start <= content);
+                        search.recycle_matches(matches, INPUT_LIMIT);
+                        matches = if selected {
+                            rendered
+                        } else {
+                            program.no_matches()
+                        };
+                    } else {
+                        cr_selected = !matches.is_empty();
+                        matches = rendered;
+                    }
                     data.truncate(content);
                 } else if !config.multiline
                     && matches.is_empty()
@@ -3011,8 +3041,22 @@ impl Rg {
                     && program.cr_selects()
                     && !config.passthru
                 {
-                    input.selecting_cr = Some((data.len(), matches));
+                    input.selecting = Some((data.len(), matches));
+                    input.selecting_with_terminator = false;
                     data.extend_from_slice(b"\r\n");
+                    search.reset(data, false);
+                    input.search = Some(search);
+                    continue;
+                } else if program.selects_with_terminator()
+                    && !matches.is_empty()
+                    && input.searching_terminated
+                    && data.last() == Some(&b'\r')
+                    && !config.passthru
+                    && !(config.stop_on_nonmatch && input.stop_seen)
+                {
+                    input.selecting = Some((data.len(), matches));
+                    input.selecting_with_terminator = true;
+                    data.push(config.terminator());
                     search.reset(data, false);
                     input.search = Some(search);
                     continue;
@@ -3434,6 +3478,149 @@ mod tests {
         let mut metadata = Vec::new();
         stream.metadata(&mut metadata);
         (out, serde_json::from_slice(&metadata).unwrap())
+    }
+
+    #[test]
+    fn a_template_too_long_to_count_or_read_in_a_step_leaves_the_line_to_its_job() {
+        let program =
+            super::Program::with_options(&["a".into()], super::Options::default()).unwrap();
+        let matches = program.no_matches();
+        let template = super::Template {
+            bytes: std::sync::Arc::new(Vec::new()),
+            parts: vec![
+                super::TemplatePart::Bytes(0, usize::MAX),
+                super::TemplatePart::Bytes(0, 1),
+            ],
+        };
+        assert_eq!(template.len(&matches, 0), None);
+        let absent = "$9".repeat(40);
+        let template = super::Template::new(
+            std::sync::Arc::new(absent.clone().into_bytes()),
+            &program,
+            0,
+        );
+        assert_eq!(template.len(&matches, 0), Some(0));
+        assert_eq!(template.work(3000), Some(120_000));
+        assert_eq!(template.work(usize::MAX), None);
+        let data = [b"a".repeat(3000), b"\n".to_vec()].concat();
+        let config = json!({"pattern": "a", "replace": format!("b{absent}")});
+        let printed = [b"f:".to_vec(), b"b".repeat(3000), b"\n".to_vec()].concat();
+        assert!(run_lines(&data, &config, 4096, true).0 == printed);
+        let mut jobs = config.clone();
+        jobs["max_columns"] = json!(1u64 << 40);
+        assert!(run_lines(&data, &jobs, 4096, true).0 == printed);
+    }
+
+    #[test]
+    fn a_crlf_line_anchor_selects_the_lines_ripgrep_selects_and_prints_their_trimmed_matches() {
+        let data = b"ax\r\nb\n\r\nc\r\r\nfoo\r\nfoo\n";
+        let every = "f:1:ax\r\nf-2-b\nf:3:\r\nf:4:c\r\r\nf:5:foo\r\nf-6-foo\n";
+        let cases = [
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"line_numbers": true}),
+                "f:4:c\r\r\n",
+            ),
+            (r"(?mR:[^a-z\n]$)", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR:[^a-z\n]$)",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (r"(?mR)\r$", json!({"line_numbers": true}), "f:4:c\r\r\n"),
+            (r"(?mR)\r$", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR)\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"line_numbers": true}),
+                "f:1:ax\r\nf:4:c\r\r\n",
+            ),
+            (r"(?mR)a|\r$", json!({"count_only": true}), "f:2\n"),
+            (
+                r"(?mR)a|\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:1:a\nf:1:\r\nf:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)a|\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                every,
+            ),
+            (r"(?mR)\r^", json!({"line_numbers": true}), "f:4:c\r\r\n"),
+            (
+                r"(?mR)\r^",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:4:\r\nf:4:\r\n",
+            ),
+            (
+                r"(?mR)\r^",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:5:foo\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"line_numbers": true}),
+                "f:5:foo\r\n",
+            ),
+            (r"(?mR)\bfoo\r$", json!({"count_only": true}), "f:1\n"),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"invert": true, "line_numbers": true}),
+                "f:1:ax\r\nf:2:b\nf:3:\r\nf:4:c\r\r\nf:6:foo\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"only_matching": true, "line_numbers": true}),
+                "f:5:foo\r\n",
+            ),
+            (
+                r"(?mR)\bfoo\r$",
+                json!({"passthru": true, "line_numbers": true}),
+                "f-1-ax\r\nf-2-b\nf-3-\r\nf-4-c\r\r\nf:5:foo\r\nf-6-foo\n",
+            ),
+        ];
+        for (pattern, mut config, printed) in cases {
+            config["pattern"] = json!(pattern);
+            for width in [1, 5, 4096] {
+                for many in [true, false] {
+                    let (out, _) = run_lines(data, &config, width, many);
+                    assert_eq!(
+                        String::from_utf8_lossy(&out),
+                        printed,
+                        "{config} fed {width} at a time, many lines {many}",
+                    );
+                }
+            }
+        }
     }
 
     #[test]

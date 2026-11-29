@@ -182,6 +182,13 @@ impl RegexMatcherBuilder {
         })
     }
 
+    /// Whether the matcher `build_many` builds for `patterns` finds lines by
+    /// their inner literals and checks each line alone, without its line
+    /// terminator, rather than reading the buffer whole.
+    pub fn checks_candidate_lines<P: AsRef<str>>(&self, patterns: &[P]) -> Result<bool, Error> {
+        Ok(self.build_many(patterns)?.fast_line_regex.is_some())
+    }
+
     /// Build normalized patterns for resumable search, with conservative UTF-8
     /// prefixes and the byte set that cannot occur inside a match.
     pub fn build_nfa<P: AsRef<str>>(

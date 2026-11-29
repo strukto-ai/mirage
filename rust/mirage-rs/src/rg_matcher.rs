@@ -165,6 +165,13 @@ pub(crate) struct Program {
     /// own ends. As grep-searcher, it holds for `^` and `$` although
     /// `non_matching` leaves the terminator out for them.
     many_lines: bool,
+    /// Whether a line a search of it alone matches is selected only when a
+    /// match still starts on it with its terminator in view, as
+    /// grep-searcher's fast line search reads a line in its buffer: neither
+    /// CRLF line anchor matches between a line's last `\r` and its
+    /// terminator. Not where grep-regex finds lines by their inner literals,
+    /// as it checks each of those alone, without its terminator.
+    selects_with_terminator: bool,
     /// -P's matcher, which searches in place of the NFA.
     pcre: Option<Box<Pcre>>,
     /// The groups each -P match records: all of them, or the whole match.
@@ -185,6 +192,7 @@ impl Program {
                 exact: None,
                 backtracker: None,
                 many_lines: false,
+                selects_with_terminator: false,
                 pcre: None,
                 pcre_groups: 0,
                 required_terms: None,
@@ -272,11 +280,17 @@ impl Program {
             })
             .flatten();
         let looks = nfa.look_set_any();
-        let many_lines = !options.multiline
-            && !options.null_data
-            && !options.crlf
+        let line_search = !options.multiline && !options.null_data && !options.crlf;
+        let crlf_anchors =
+            line_search && (looks.contains(Look::StartCRLF) || looks.contains(Look::EndCRLF));
+        let checks_candidates = crlf_anchors
+            && builder
+                .checks_candidate_lines(patterns)
+                .map_err(|err| StreamError::new(err.to_string()))?;
+        let many_lines = line_search
             && !looks.contains(Look::Start)
-            && !looks.contains(Look::End);
+            && !looks.contains(Look::End)
+            && !checks_candidates;
         Ok(Self {
             nfa,
             automata,
@@ -284,6 +298,7 @@ impl Program {
             exact,
             backtracker,
             many_lines,
+            selects_with_terminator: crlf_anchors && !checks_candidates,
             pcre: None,
             pcre_groups: 0,
             multiline,
@@ -389,6 +404,7 @@ impl Program {
             exact: None,
             backtracker: None,
             many_lines: false,
+            selects_with_terminator: false,
             pcre: Some(Box::new(compiled)),
             pcre_groups,
             multiline: options.multiline,
@@ -426,6 +442,12 @@ impl Program {
     /// printing.
     pub(crate) fn cr_selects(&self) -> bool {
         self.cr_selects
+    }
+
+    /// Whether a matched line that ends in `\r` before its terminator is
+    /// searched again with the terminator in view to be selected.
+    pub(crate) fn selects_with_terminator(&self) -> bool {
+        self.selects_with_terminator
     }
 
     pub(crate) fn capture_names(&self) -> Box<dyn Iterator<Item = (&str, usize)> + '_> {
@@ -472,11 +494,12 @@ impl Program {
     /// The first line of `lines` that may hold a match, as grep-searcher's
     /// fast line search finds it: the exact literal's searcher, or the
     /// required literals and the forward automaton, read the lines
-    /// together, and the line they stop on is the caller's to search
-    /// alone. `lines` holds whole lines, each ended by `terminator` but
-    /// perhaps the last, at the end of the input, so an empty match past
-    /// the last terminator starts no line. Only for a program that
-    /// `searches_many_lines`.
+    /// together, a line the required literals find with its terminator in
+    /// view where the program `selects_with_terminator`, and the line they
+    /// stop on is the caller's to search alone. `lines` holds whole lines,
+    /// each ended by `terminator` but perhaps the last, at the end of the
+    /// input, so an empty match past the last terminator starts no line.
+    /// Only for a program that `searches_many_lines`.
     pub(crate) fn next_line(
         &self,
         finder: &mut LineFinder,
@@ -507,7 +530,8 @@ impl Program {
             let Some(automaton) = finder.forward.as_mut() else {
                 return NextLine::Candidate(from);
             };
-            let (walked, at) = self.read_forward(automaton, &lines[..to], from, budget);
+            let seen = (to + usize::from(self.selects_with_terminator)).min(lines.len());
+            let (walked, at) = self.read_forward(automaton, &lines[..seen], from, budget);
             match walked {
                 Walked::Done(Some(end))
                     if end == lines.len() && lines.last() == Some(&terminator) =>

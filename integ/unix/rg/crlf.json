@@ -198,6 +198,44 @@
         "o",
         "column"
       ]
+    },
+    {
+      "id": "rg_inline_crlf_anchor_selects_a_line_with_its_terminator_in_view",
+      "seq": 14490251,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "box"
+      ],
+      "command": "printf 'ax\\r\\nb\\n\\r\\nc\\r\\r\\nfoo\\r\\nfoo\\n' > /data/rgcranchor.txt; rg -n '(?mR:[^a-z\\n]$)' /data/rgcranchor.txt | od -An -tx1 | tr -d ' \\n'; echo; rg -c '(?mR)\\r$' /data/rgcranchor.txt; rg -n -v '(?mR)\\r$' /data/rgcranchor.txt | tr '\\r' '@'; rg -n -o '(?mR)a|\\r$' /data/rgcranchor.txt | tr '\\r' '@'; rg -n --passthru '(?mR)\\r$' /data/rgcranchor.txt | tr '\\r' '@'; rg -n '(?mR)\\bfoo\\r$' /data/rgcranchor.txt | tr '\\r' '@'",
+      "expect": {
+        "exit": 0,
+        "stdout": "343a630d0d0a\n1\n1:ax@\n2:b\n3:@\n5:foo@\n6:foo\n1:a\n1:@\n4:@\n4:@\n1:ax@\n2-b\n3:@\n4:c@@\n5:foo@\n6-foo\n5:foo@\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n",
+        "c",
+        "v",
+        "o",
+        "passthru"
+      ]
     }
   ]
 }

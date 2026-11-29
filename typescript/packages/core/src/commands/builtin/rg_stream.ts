@@ -229,6 +229,7 @@ export async function* streamHaystack(
   try {
     if (!stream.done()) {
       for await (const chunk of source) {
+        await budget.run()
         for (let offset = 0; offset < chunk.byteLength; offset += BLOCK_BYTES) {
           if (stream.done()) break
           await budget.run()
