@@ -49,11 +49,17 @@ const KEPT_FLAGS = 'imapFlags'
 // the run's connection, which lives exactly as long as the rows.
 const nextUid = new WeakMap<Db, Map<string, number>>()
 
-/** Forgets each reset tenant's next UID, read again from its fresh rows, so
- * an identical reset hands out identical UIDs (and Graph ids). */
-export function forgetUids(db: Db, tenants: readonly string[]): void {
-  const byTenant = nextUid.get(db)
-  for (const tenant of tenants) byTenant?.delete(tenant)
+// The next folder number a tenant hands out, past every one handed out
+// before, so a deleted folder's Graph id (and the UIDVALIDITY its mailbox had)
+// is never handed to another folder. Keyed like `nextUid`.
+const nextFolder = new WeakMap<Db, Map<string, number>>()
+
+/** Forgets each reset tenant's next UID and folder number, read again from its
+ * fresh rows, so an identical reset hands out identical UIDs and ids. */
+export function forgetCounters(db: Db, tenants: readonly string[]): void {
+  for (const counters of [nextUid.get(db), nextFolder.get(db)]) {
+    for (const tenant of tenants) counters?.delete(tenant)
+  }
 }
 
 function folders(db: Db, tenant: string): FolderRow[] {
@@ -203,12 +209,21 @@ function file(
 }
 
 function makeFolder(db: Db, tenant: string, parentId: string, displayName: string): FolderRow {
-  const top = one<{ top: number | null }>(
-    db,
-    'SELECT MAX(seq) AS top FROM OutlookFolder WHERE tenant = ?',
-    tenant,
-  )
-  const seq = top?.top === null || top?.top === undefined ? 0 : top.top + 1
+  let byTenant = nextFolder.get(db)
+  if (byTenant === undefined) {
+    byTenant = new Map()
+    nextFolder.set(db, byTenant)
+  }
+  let seq = byTenant.get(tenant)
+  if (seq === undefined) {
+    const top = one<{ top: number | null }>(
+      db,
+      'SELECT MAX(seq) AS top FROM OutlookFolder WHERE tenant = ?',
+      tenant,
+    )
+    seq = top?.top === null || top?.top === undefined ? 0 : top.top + 1
+  }
+  byTenant.set(tenant, seq + 1)
   const row: FolderRow = { id: `AAMkFolder-imap-${String(seq)}==`, parentId, displayName, seq }
   exec(
     db,

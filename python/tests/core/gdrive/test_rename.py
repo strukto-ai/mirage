@@ -333,3 +333,59 @@ async def test_rename_undone_gives_an_older_file_its_shared_name_back(
             dst=spec("/dst.txt"),
         )
     assert (await google_account.item(old))["name"] == "a.txt"
+
+
+@pytest.mark.asyncio
+async def test_rename_onto_a_shared_name_keeps_the_moved_file_at_the_path(
+    google_account,
+):
+    # Two a.txt from 2020 and 2030; a 2010 file moved onto a.txt replaces
+    # the 2030 one, which held the name. Kept at 2010 it would hand a.txt
+    # to the 2020 file, so it lands a millisecond past that one.
+    older = await google_account.upload("a.txt", b"2020")
+    newest = await google_account.upload("a.txt", b"2030")
+    await google_account.patch(older, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.patch(newest, modifiedTime="2030-01-01T00:00:00.000Z")
+    src_id = await google_account.upload("src.txt", b"2010")
+    await google_account.patch(src_id, modifiedTime="2010-01-01T00:00:00.000Z")
+    await call(
+        rename,
+        readdir,
+        google_account.drive_accessor(),
+        spec("/src.txt"),
+        dst=spec("/a.txt"),
+    )
+    rows = {
+        row.name: row.extra["file_id"]
+        for row in await readdir(google_account.drive_accessor(), spec("/"))
+    }
+    assert rows["a.txt"] == src_id
+    assert rows[f"a__{older}.txt"] == older
+    moved = await google_account.item(src_id)
+    assert moved["modifiedTime"] == "2020-01-01T00:00:00.001Z"
+
+
+@pytest.mark.asyncio
+async def test_rename_of_an_older_twin_onto_its_name_keeps_its_time(
+    google_account,
+):
+    # The 2020 a.txt, listed by its id, moved onto the 2030 a.txt: it is
+    # the only a.txt left, so it holds the name at its own time.
+    older = await google_account.upload("a.txt", b"2020")
+    newest = await google_account.upload("a.txt", b"2030")
+    await google_account.patch(older, modifiedTime="2020-01-01T00:00:00.000Z")
+    await google_account.patch(newest, modifiedTime="2030-01-01T00:00:00.000Z")
+    await call(
+        rename,
+        readdir,
+        google_account.drive_accessor(),
+        spec(f"/a__{older}.txt"),
+        dst=spec("/a.txt"),
+    )
+    rows = {
+        row.name: row.extra["file_id"]
+        for row in await readdir(google_account.drive_accessor(), spec("/"))
+    }
+    assert rows == {"a.txt": older}
+    moved = await google_account.item(older)
+    assert moved["modifiedTime"] == "2020-01-01T00:00:00.000Z"

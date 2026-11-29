@@ -19,7 +19,7 @@ import { landThenRetire } from '../api/replace.ts'
 import type { DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { deleteReplaced, gone } from './copy.ts'
-import { liveRow, statFromItem } from './readdir.ts'
+import { itemsNaming, liveRow, statFromItem, vfsName } from './readdir.ts'
 import { driveTargetName, eaccesOnDenied, parentFolder } from './resolve.ts'
 
 // Refuse a folder that holds anything, as mv's "Directory not empty".
@@ -63,6 +63,39 @@ async function movedAs(
   if (item.trashed === true || item.name !== name) return null
   const landing = folderId === 'root' ? (await drive.getFile('root')).id : folderId
   return (item.parents ?? []).includes(landing) ? item : null
+}
+
+/**
+ * The modified time a move onto `replaced` lands with, so the moved item keeps
+ * that path. The newest item of a shared name holds it, so a moved item older
+ * than another that shares the destination's name would hand that one the
+ * path. Its own time is kept unless one is as new; then it lands a millisecond
+ * past the newest. A destination listed under its id is a name the moved item
+ * holds alone, and the moved item is no rival of its own. Mirrors Python's
+ * `_kept_at`.
+ */
+async function keptAt(
+  drive: DriveApi,
+  folderId: string,
+  moved: FileStat,
+  replaced: FileStat,
+): Promise<string | null> {
+  const modified = moved.modified
+  if (typeof replaced.extra.shared_name === 'string') return modified
+  const own = new Set([moved.extra.file_id, replaced.extra.file_id])
+  const driveId = replaced.extra.drive_id
+  const [items] = await itemsNaming(
+    drive,
+    folderId,
+    typeof driveId === 'string' ? driveId : null,
+    new Set([replaced.name]),
+  )
+  const newest = items
+    .filter((item) => vfsName(item) === replaced.name && !own.has(item.id))
+    .map((item) => item.modifiedTime ?? '')
+    .reduce((top, one) => (one > top ? one : top), '')
+  if (newest === '' || (modified !== null && modified > newest)) return modified
+  return new Date(Date.parse(newest) + 1).toISOString()
 }
 
 /**
@@ -115,8 +148,10 @@ export const rename = eaccesOnDenied(async function (
     const landed: unknown = made
     return typeof landed === 'object' && landed !== null ? statFromItem(made) : null
   }
+  const kept = await keptAt(drive, dstParentId, entry, dstEntry)
+  const onto = kept ? { ...body, modifiedTime: kept } : body
   const item = await landThenRetire(
-    () => move(drive, fileId, body, dstParentId, srcParentId),
+    () => move(drive, fileId, onto, dstParentId, srcParentId),
     () => move(drive, fileId, back, srcParentId, dstParentId),
     async () => {
       if (dstEntry.type === FileType.DIRECTORY) await refuseChildren(drive, dstEntry, dst)

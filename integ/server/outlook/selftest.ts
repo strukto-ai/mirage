@@ -305,6 +305,21 @@ async function main(): Promise<void> {
         JSON.stringify([after.parentFolderId, after.subject]),
       )
 
+      // ---- a deleted folder's id is never handed to the next folder
+      await client.mailboxCreate('Scratch')
+      const topFolders = async (): Promise<Json[]> =>
+        items(await graph(fake, '/mailFolders?$top=50'))
+      const scratch = (await topFolders()).find((one) => one.displayName === 'Scratch')
+      await client.mailboxDelete('Scratch')
+      await client.mailboxCreate('Scratch2')
+      const scratch2 = (await topFolders()).find((one) => one.displayName === 'Scratch2')
+      check(
+        'a folder made after a delete takes a new id',
+        scratch?.id !== undefined && scratch2?.id !== undefined && scratch.id !== scratch2.id,
+        JSON.stringify([scratch?.id, scratch2?.id]),
+      )
+      await client.mailboxDelete('Scratch2')
+
       // ---- DELETE keeps a folder's subfolders, so it refuses a parent
       const dropped = await client.mailboxDelete('INBOX/Projects').then(
         () => true,
@@ -355,7 +370,10 @@ async function main(): Promise<void> {
       references: ['<root@contoso.com>', '<parent@contoso.com>'],
       subject: 'Q2 model',
       text: 'the model is attached',
-      attachments: [{ filename: 'model.xlsx', content: SHEET, contentType: XLSX }],
+      attachments: [
+        { filename: 'model.xlsx', content: SHEET, contentType: XLSX },
+        { filename: 'a\\b.txt', content: 'odd name', contentType: 'text/plain' },
+      ],
     })
     transport.close()
     const sent = items(await graph(fake, '/mailFolders/AAMkFolder-Sent==/messages?$top=50'))
@@ -395,6 +413,12 @@ async function main(): Promise<void> {
     } finally {
       await reader.logout()
     }
+    const reparsed = await simpleParser(Buffer.from(source))
+    check(
+      'an attachment name with a backslash reads back whole',
+      reparsed.attachments.some((one) => one.filename === 'a\\b.txt'),
+      JSON.stringify(reparsed.attachments.map((one) => one.filename)),
+    )
     const head = source.split('\r\n\r\n')[0] ?? ''
     check(
       'IMAP serves the sent copy with its quoted name, Bcc and thread',
