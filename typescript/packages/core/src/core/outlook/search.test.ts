@@ -62,6 +62,24 @@ describe('outlook search', () => {
     ])
   })
 
+  it('walks a day the window does not list', async () => {
+    // Two messages fill the window with 2026-01-07; 2026-01-05 is still a
+    // day, as stat answers, and its messages are searched.
+    const found = await filesContaining(mailbox.accessor(true, { maxMessages: 2 }), 'budget', [
+      spec('/outlook/Inbox/2026-01-05'),
+    ])
+    expect(found?.map((p) => p.virtual).sort()).toEqual([
+      '/outlook/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json',
+      '/outlook/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json',
+    ])
+  })
+
+  it('reads every file when a folder is not there', async () => {
+    expect(
+      await filesContaining(mailbox.accessor(), 'budget', [spec('/outlook/Nowhere')]),
+    ).toBeNull()
+  })
+
   it('reads every file for a text that is not ASCII', async () => {
     expect(await filesContaining(mailbox.accessor(), '年度', [spec('/outlook')])).toBeNull()
   })

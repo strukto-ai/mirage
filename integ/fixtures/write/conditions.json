@@ -95,6 +95,7 @@
     ],
     "onedrive": [],
     "opfs": [],
+    "outlook": [],
     "postgres": [],
     "qdrant": [],
     "qingstor": [
@@ -292,6 +293,7 @@
       },
       "onedrive": {},
       "opfs": {},
+      "outlook": {},
       "postgres": {},
       "qdrant": {},
       "qingstor": {

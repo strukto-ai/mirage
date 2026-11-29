@@ -248,6 +248,7 @@ UNCHECKED_VFS = {
     "nextcloud",
     "notion",
     "onedrive",
+    "outlook",
     "qdrant",
     "ram",
     "redis",

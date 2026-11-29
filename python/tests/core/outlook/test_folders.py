@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.core.outlook.folders import folder_name, folder_row, list_folders
+from mirage.core.outlook.folders import (
+    folder_name,
+    folder_row,
+    folder_rows,
+    list_folders,
+)
 from mirage.types import FileType
 from tests.fixtures.outlook_mailbox import (
     CHILD_FOLDERS,
@@ -32,6 +37,22 @@ def test_a_folder_is_named_by_its_display_name():
 
 def test_a_slash_in_a_name_is_made_safe():
     assert folder_name({"id": "f1", "displayName": "a/b"}, True) == "a∕b"
+
+
+def test_a_sibling_whose_safe_name_is_taken_takes_its_id():
+    rows = folder_rows(
+        [
+            {"id": "f1", "displayName": "a/b"},
+            {"id": "f2", "displayName": "a∕b"},
+            {"id": "f3", "displayName": "c"},
+        ],
+        False,
+    )
+    assert [(r.name, r.extra["folder_id"]) for r in rows] == [
+        ("a∕b", "f1"),
+        ("a∕b__f2", "f2"),
+        ("c", "f3"),
+    ]
 
 
 def test_only_a_child_folder_named_like_a_date_takes_its_id():

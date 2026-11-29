@@ -882,6 +882,33 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('serves a prefix again once an unsized mount joins it', async () => {
+    // sshfs takes its options when it starts, so a prefix whose mounts stop
+    // sizing every file is served again, keeping no attributes.
+    const sandbox = new FakeMachine('ssh')
+    const ws = new Workspace(
+      { '/': new RAMVFS(), '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, ...on(sandbox) },
+    )
+    expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+    ws.addMount('/data/mail', new UnsizedRAM(), MountMode.WRITE)
+    expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+    expect(
+      sandbox.pipes.map((pipe) => [
+        pipe.includes(`o=${SSHFS_OPTIONS};`),
+        pipe.includes(`o=${SSHFS_UNSIZED_OPTIONS};`),
+      ]),
+    ).toEqual([
+      [true, false],
+      [false, true],
+    ])
+    expect(sandbox.served()).toEqual(['/data', '/data'])
+    expect([...sandbox.table.keys()]).toEqual(['/data'])
+    expect((await ws.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.pipes).toHaveLength(2)
+    await ws.close()
+  })
+
   it('serves a directory mounted where a file was', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)

@@ -60,6 +60,34 @@ async def test_the_search_walks_below_a_nested_folder(mailbox: OutlookMailbox):
 
 
 @pytest.mark.asyncio
+async def test_the_search_walks_a_day_the_window_does_not_list(
+    mailbox: OutlookMailbox,
+):
+    # Two messages fill the window with 2026-01-07; 2026-01-05 is still a
+    # day, as stat answers, and its messages are searched.
+    found = await files_containing(
+        mailbox.accessor(max_messages=2),
+        "budget",
+        [spec("/outlook/Inbox/2026-01-05")],
+    )
+    assert found is not None
+    assert sorted(p.virtual for p in found) == [
+        "/outlook/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=.outlook.json",
+        "/outlook/Inbox/2026-01-05/Standup_notes__AAkALg-msg-0002=.outlook.json",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_folder_that_is_not_there_reads_every_file(
+    mailbox: OutlookMailbox,
+):
+    found = await files_containing(
+        mailbox.accessor(), "budget", [spec("/outlook/Nowhere")]
+    )
+    assert found is None
+
+
+@pytest.mark.asyncio
 async def test_a_text_that_is_not_ascii_reads_every_file(
     mailbox: OutlookMailbox,
 ):

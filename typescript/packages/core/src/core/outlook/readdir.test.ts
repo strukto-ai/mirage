@@ -57,6 +57,17 @@ describe('outlook names', () => {
     expect(name.endsWith(`__${'A'.repeat(150)}.outlook.json`)).toBe(true)
   })
 
+  it('never gives a numbered attachment name a listed one', () => {
+    const rows = attachmentRows(
+      [
+        ['a1', 'report.txt'],
+        ['a2', 'report__3.txt'],
+        ['a3', 'report.txt'],
+      ].map(([id, name]) => ({ '@odata.type': '#microsoft.graph.fileAttachment', id, name })),
+    )
+    expect(rows.map((r) => r.name)).toEqual(['report.txt', 'report__3.txt', 'report__3__3.txt'])
+  })
+
   it('lists file attachments with no size, a repeated name by its position', () => {
     const file = '#microsoft.graph.fileAttachment'
     const rows = attachmentRows([

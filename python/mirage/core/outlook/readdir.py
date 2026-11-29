@@ -19,7 +19,7 @@ from mirage.accessor.outlook import OutlookAccessor
 from mirage.core.hierarchy.readdir import Listed, make_readdir
 from mirage.core.hierarchy.scope import ScopeMatch
 from mirage.core.hierarchy.stat import entry_stat
-from mirage.core.outlook.folders import folder_row, list_folders
+from mirage.core.outlook.folders import folder_rows, list_folders
 from mirage.core.outlook.messages import (
     FILE_ATTACHMENT,
     OutlookMessage,
@@ -78,7 +78,8 @@ def attachment_rows(
     attachments: list[dict[str, Any]], received: str | None = None
 ) -> list[FileStat]:
     """A message's file attachments as listed rows, named as Outlook names
-    them; a name already taken takes the attachment's position.
+    them; a name already taken takes the attachment's position, again
+    until the name is free.
 
     Graph's attachment ``size`` counts the attachment item, not its
     content, so a row carries no size. A row is dated when its message
@@ -94,7 +95,7 @@ def attachment_rows(
         if att.get("@odata.type") != FILE_ATTACHMENT:
             continue
         name = path_safe_name(str(att.get("name") or ""))
-        if name in taken:
+        while name in taken:
             name = _numbered(name, position)
         taken.add(name)
         rows.append(ATTACHMENT(name, str(att["id"]), modified=received))
@@ -168,7 +169,7 @@ def _by_day(messages: list[OutlookMessage]) -> dict[str, list[OutlookMessage]]:
 
 
 async def _list_root(accessor: OutlookAccessor, match: ScopeMatch) -> Listed:
-    return [folder_row(f, nested=False) for f in await list_folders(accessor)]
+    return folder_rows(await list_folders(accessor), nested=False)
 
 
 async def _list_folder(
@@ -183,8 +184,7 @@ async def _list_folder(
     entries: list[FileStat] = []
     if int(own.extra.get("child_folders") or 0) > 0:
         entries.extend(
-            folder_row(f, nested=True)
-            for f in await list_folders(accessor, folder_id)
+            folder_rows(await list_folders(accessor, folder_id), nested=True)
         )
     span = glob_span(match.pattern)
     limit = accessor.config.max_messages

@@ -659,6 +659,9 @@ class MachineMounts:
         self._owned: set[str] = set()
         # What each served prefix was laid over, shown again once its server ends.
         self._under: dict[str, tuple[str, str] | None] = {}
+        # Whether each prefix sshfs serves held only mounts that size their
+        # files when it was served: its options are fixed from then on.
+        self._sized: dict[str, bool] = {}
         self._lock = asyncio.Lock()
         # Each kill of the sshfs of a server that ended, until it has run.
         self._kills: set[asyncio.Task[None]] = set()
@@ -1168,9 +1171,17 @@ class MachineMounts:
         ended = [
             p for p, (_, task, _, _) in self._served.items() if task.done()
         ]
+        # An sshfs serving a prefix whose mounts now size their files
+        # differently keeps the wrong options, so it is served again.
+        resized = [
+            p
+            for p in self._served
+            if p in self._sized and self._sized[p] != sizes_known(files, p)
+        ]
         if (
             self._seen == (frozenset(every), visible)
             and not ended
+            and not resized
             and (self._serves_all or not ruled)
         ):
             return None
@@ -1223,7 +1234,9 @@ class MachineMounts:
                     f"and serving {prefix} would cover it"
                 )
         for prefix in [
-            p for p in self._served if p not in wanted or p in ended
+            p
+            for p in self._served
+            if p not in wanted or p in ended or p in resized
         ]:
             await self._drop(prefix, present)
         new = [p for p in wanted if p not in self._served]
@@ -1369,6 +1382,8 @@ class MachineMounts:
             if self._transport == "ssh"
             else mirage_fuse_line(source, point, log_path)
         )
+        if self._transport == "ssh":
+            self._sized[prefix] = sized
         context = Context()
         context.run(SERVED_BY.set, self._machine)
         task = asyncio.create_task(
@@ -1632,6 +1647,7 @@ class MachineMounts:
         """
         pipe, task, _, source = self._served.pop(prefix)
         self._under.pop(prefix, None)
+        self._sized.pop(prefix, None)
         if present.get(prefix, ("", ""))[0] == source:
             try:
                 done = await self._run(self._unmount_line(prefix))

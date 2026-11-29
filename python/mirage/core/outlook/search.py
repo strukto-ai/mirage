@@ -23,6 +23,7 @@ from mirage.core.hierarchy.scope import ROOT
 from mirage.core.msgraph.client import GraphError
 from mirage.core.outlook.readdir import readdir
 from mirage.core.outlook.scope import detect_scope
+from mirage.core.outlook.stat import stat
 from mirage.types import FileStat, PathSpec
 from mirage.utils.key_prefix import mounted_path
 
@@ -50,9 +51,11 @@ async def files_containing(
     1,000 messages, so it is not asked. The listing fetches every message
     in full anyway and, under a ``walk_limit``, keeps each one's rendered
     text, lowercased; a file holds only what a message says once it is
-    delivered, so that text stays the file's. None for a text that is not
-    ASCII, whose case a lowercased copy may not keep, when a listing kept
-    no text, or when a listing fails.
+    delivered, so that text stays the file's. A day the folder's window
+    does not list is still a day, as ``stat`` answers. None for a text
+    that is not ASCII, whose case a lowercased copy may not keep, when a
+    listing kept no text, or when a listing fails or a directory is not
+    there.
 
     Args:
         accessor (OutlookAccessor): the mailbox.
@@ -66,10 +69,13 @@ async def files_containing(
     try:
         pending: list[tuple[PathSpec, FileStat | None]] = []
         for scope in under:
-            if detect_scope(scope).kind in WALKED:
-                pending.append(
-                    (scope, (await row_at(readdir, accessor, scope))[0])
-                )
+            kind = detect_scope(scope).kind
+            if kind not in WALKED:
+                continue
+            row, parent = await row_at(readdir, accessor, scope)
+            if row is None and kind == "day":
+                row = await stat(accessor, scope, None, parent)
+            pending.append((scope, row))
         while pending:
             current, row = pending.pop()
             for child_row in rows_of(await readdir(accessor, current, row)):
@@ -83,7 +89,12 @@ async def files_containing(
                         return None
                     if needle in kept:
                         found.append(child)
-    except (aiohttp.ClientError, GraphError, asyncio.TimeoutError) as exc:
+    except (
+        aiohttp.ClientError,
+        GraphError,
+        asyncio.TimeoutError,
+        FileNotFoundError,
+    ) as exc:
         logger.debug("outlook listing failed (%s); reading every file", exc)
         return None
     return found

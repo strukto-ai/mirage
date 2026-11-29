@@ -21,7 +21,7 @@ import {
   OutlookMailbox,
 } from '../../../tests/fixtures/outlook_mailbox.ts'
 import { FileType } from '../../types.ts'
-import { folderName, folderRow, listFolders } from './folders.ts'
+import { folderName, folderRow, folderRows, listFolders } from './folders.ts'
 
 describe('outlook folder names', () => {
   it('names a folder by its display name', () => {
@@ -30,6 +30,22 @@ describe('outlook folder names', () => {
 
   it('makes a slash in a name safe', () => {
     expect(folderName({ id: 'f1', displayName: 'a/b' }, true)).toBe('a∕b')
+  })
+
+  it('gives a sibling whose safe name is taken its id', () => {
+    const rows = folderRows(
+      [
+        { id: 'f1', displayName: 'a/b' },
+        { id: 'f2', displayName: 'a∕b' },
+        { id: 'f3', displayName: 'c' },
+      ],
+      false,
+    )
+    expect(rows.map((r) => [r.name, r.extra.folder_id])).toEqual([
+      ['a∕b', 'f1'],
+      ['a∕b__f2', 'f2'],
+      ['c', 'f3'],
+    ])
   })
 
   it('gives only a child folder named like a date its id', () => {

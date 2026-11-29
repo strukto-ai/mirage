@@ -2015,8 +2015,10 @@ impl Filesystem for MirageFs {
             let st = self.st();
             (st.watches, st.epoch)
         };
-        if !writes
-            && let Ok(attrs) = self.stat(&path)
+        // A read's stat, kept for the open: a file whose size the host does
+        // not know is never kept, its data no more than its attributes.
+        let known = if writes { None } else { self.stat(&path).ok() };
+        if let Some(attrs) = known.clone()
             && self.whole_first(&attrs)
         {
             if let Some(data) = self.cached(&path, &attrs) {
@@ -2069,6 +2071,7 @@ impl Filesystem for MirageFs {
                     self.rewritten(&path, |st| st.paths.get(&ino.0).cloned());
                 }
                 let (kept, watched) = keep_of(&frame);
+                let kept = kept && known.as_ref().is_none_or(|attrs| attrs.sized);
                 let fh = self.opened(
                     &path,
                     Some(host),

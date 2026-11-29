@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { OutlookAccessor } from '../../accessor/outlook.ts'
+import { isEnoent } from '../../errors/fs.ts'
 import type { FileStat, PathSpec } from '../../types.ts'
 import { mountedPath } from '../../utils/key_prefix.ts'
 import { rstripSlash } from '../../utils/slash.ts'
@@ -21,6 +22,7 @@ import { ROOT } from '../hierarchy/scope.ts'
 import { GraphError } from '../msgraph/client.ts'
 import { readdir } from './readdir.ts'
 import { detectScope } from './scope.ts'
+import { stat } from './stat.ts'
 
 // The directories above a message, walked down to its files.
 const WALKED: ReadonlySet<string> = new Set([ROOT, 'folder', 'day'])
@@ -36,9 +38,11 @@ function childOf(directory: PathSpec, name: string): PathSpec {
  * messages, so it is not asked. The listing fetches every message in full
  * anyway and, under a `walkLimit`, keeps each one's rendered text,
  * lowercased; a file holds only what a message says once it is delivered, so
- * that text stays the file's. null for a text that is not ASCII, whose case a
- * lowercased copy may not keep, when a listing kept no text, or when a
- * listing fails. Mirrors Python's `files_containing`.
+ * that text stays the file's. A day the folder's window does not list is
+ * still a day, as `stat` answers. null for a text that is not ASCII, whose
+ * case a lowercased copy may not keep, when a listing kept no text, or when a
+ * listing fails or a directory is not there. Mirrors Python's
+ * `files_containing`.
  */
 export async function filesContaining(
   accessor: OutlookAccessor,
@@ -51,9 +55,13 @@ export async function filesContaining(
   try {
     const pending: [PathSpec, FileStat | null][] = []
     for (const scope of under) {
-      if (WALKED.has(detectScope(scope).kind)) {
-        pending.push([scope, (await rowAt(readdir, accessor, scope))[0]])
-      }
+      const kind = detectScope(scope).kind
+      if (!WALKED.has(kind)) continue
+      const [row, parent] = await rowAt(readdir, accessor, scope)
+      pending.push([
+        scope,
+        row === null && kind === 'day' ? await stat(accessor, scope, null, parent) : row,
+      ])
     }
     for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
       const [current, row] = next
@@ -71,7 +79,14 @@ export async function filesContaining(
   } catch (err) {
     // fetch rejects with a TypeError when the connection fails and a
     // DOMException when its timeout aborts it
-    if (!(err instanceof GraphError || err instanceof TypeError || err instanceof DOMException)) {
+    if (
+      !(
+        err instanceof GraphError ||
+        err instanceof TypeError ||
+        err instanceof DOMException ||
+        isEnoent(err)
+      )
+    ) {
       throw err
     }
     console.debug(`outlook listing failed (${String(err)}); reading every file`)
