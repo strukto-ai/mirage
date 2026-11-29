@@ -23,8 +23,12 @@ import uuid
 
 import pytest
 
+from mirage.execution.job.constants import HANGUP_SIGNAL
 from mirage.execution.types import MachinePid
 from mirage.machine.constants import (
+    CGROUP_HOME,
+    CGROUP_LINE,
+    CGROUP_MARK,
     ENCODE_OUTPUT,
     MIRAGE_FUSE_FIND,
     MIRAGE_FUSE_LINE,
@@ -45,12 +49,14 @@ from mirage.machine.constants import (
     machine_dir_line,
     mount_field,
     run_argv,
+    run_cgroup,
     run_done_mark,
     run_exit_mark,
     run_tag,
     scan_line,
     signal_line,
     stop_line,
+    tag_cgroup,
     wrap_line,
 )
 from mirage.machine.handle import _parse_scan
@@ -135,6 +141,95 @@ def test_a_run_starts_its_program_under_the_session_s_umask():
         check=False,
     )
     assert own.stdout == b"0027\na b|" + run_done_mark("n") + b"0\n"
+
+
+# A tag's runs share a folder of groups, one group a run; a byte a path
+# cannot hold reads as _, so no tag names a folder outside the home.
+def test_a_run_s_group_sits_in_its_tag_s_folder():
+    assert tag_cgroup("w1:9") == f"{CGROUP_HOME}/w1:9"
+    assert tag_cgroup("a/../b c") == f"{CGROUP_HOME}/a_.._b_c"
+    assert run_cgroup("w1:9", "n1") == f"{CGROUP_HOME}/w1:9/n1"
+    argv = run_argv("w1:9", "n1", ("true",), cgroup=run_cgroup("w1:9", "n1"))
+    assert (argv[RUN_PROGRAM_AT:], run_tag(argv)) == (("true",), "w1:9")
+
+
+# A program whose group cannot be made or joined (no cgroup tree there, or
+# one gone under it) runs anyway, in none, and says how it ended.
+def test_a_run_that_cannot_join_its_group_runs_anyway(tmp_path):
+    group = str(tmp_path / "file" / "w1:9" / "n1")
+    (tmp_path / "file").write_text("")
+    program = ("sh", "-c", 'printf "%s|" "$@"; exit 3', "sh", "a b")
+    done = subprocess.run(
+        run_argv("w1:9", "n1", program, cgroup=group),
+        capture_output=True,
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (
+        3,
+        b"a b|" + run_done_mark("n1") + b"3\n",
+    )
+    assert done.stderr.endswith(run_exit_mark("n1") + b"3\n")
+
+
+# A hangup reaches only the run's session (setsid leaves it, nohup ignores
+# it), so the stop line for one never ends a tag's groups whole.
+def test_only_a_stop_ends_the_tag_s_groups_whole():
+    assert f"{tag_cgroup('w1:9')}" in stop_line("w1:9")
+    assert "cgroup.kill" in stop_line("w1:9", 2)
+    assert "cgroup.kill" not in stop_line("w1:9", HANGUP_SIGNAL)
+
+
+def _joins_cgroups() -> bool:
+    if not os.path.isdir("/proc/self"):
+        return False
+    done = subprocess.run(
+        ["/bin/sh", "-c", CGROUP_LINE],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    return CGROUP_MARK.encode() in done.stdout
+
+
+# Where runs join groups (root or passwordless sudo over a writable cgroup
+# v2 tree, as on a CI runner), a stop by tag ends what the tag no longer
+# marks: a child that cleared its environment and left the session, which
+# the /proc scan alone cannot find, and a program that ignores TERM.
+@pytest.mark.skipif(not _joins_cgroups(), reason="runs join no cgroup here")
+def test_the_stop_line_ends_what_left_the_tag_through_its_group():
+    tag = f"{uuid.uuid4().hex}:9"
+    nonce = uuid.uuid4().hex
+    line = (
+        "trap '' TERM; env -i setsid sleep 300 & echo $!; "
+        "echo ready; exec sleep 301"
+    )
+    run = subprocess.Popen(
+        run_argv(
+            tag, nonce, ("/bin/sh", "-c", line), cgroup=run_cgroup(tag, nonce)
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    assert run.stdout is not None
+    hidden = int(run.stdout.readline())
+    try:
+        assert run.stdout.readline() == b"ready\n"
+        procs = pathlib.Path(run_cgroup(tag, nonce), "cgroup.procs")
+        assert str(hidden) in procs.read_text().split()
+        done = subprocess.run(
+            ["/bin/sh", "-c", stop_line(tag)],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        assert done.returncode == 0
+        run.wait(timeout=5)
+        assert not os.path.exists(f"/proc/{hidden}")
+        assert not os.path.exists(tag_cgroup(tag))
+    finally:
+        if run.poll() is None:
+            run.kill()
+        run.stdout.close()
 
 
 # A joined run (`2>&1`) writes the program's stderr into its stdout where

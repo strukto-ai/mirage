@@ -49,6 +49,9 @@ from mirage.machine.config import (
     read_ahead_bytes,
 )
 from mirage.machine.constants import (
+    CGROUP_LINE,
+    CGROUP_MARK,
+    CGROUP_PROBE_SECONDS,
     CHECK_LINE,
     CHECK_MARK,
     CHECK_WAIT_SECONDS,
@@ -70,6 +73,7 @@ from mirage.machine.constants import (
     faketime_probe,
     machine_resources_line,
     run_argv,
+    run_cgroup,
     run_done_mark,
     run_exit_mark,
     scan_line,
@@ -388,6 +392,12 @@ class MachineHandle:
         self._faketime: str | None = None
         self._faketime_known = False
         self._faketime_lock = asyncio.Lock()
+        # Whether a run's program here joins a cgroup of its own
+        # (``CGROUP_LINE``), asked once before the first program runs;
+        # a probe that failed is not kept, so a later run asks again.
+        self._cgroups = False
+        self._cgroups_known = False
+        self._cgroups_lock = asyncio.Lock()
         # The runs executing here right now; a scan asks only a machine
         # with one, or with processes an earlier scan found.
         self._executing = 0
@@ -653,6 +663,7 @@ class MachineHandle:
             sink = out_exit.write
         watch = OutputWatch()
         mask = session_umask()
+        cgroup = run_cgroup(tag, nonce) if await self._joins_cgroups() else ""
         self._executing += 1
         execution = asyncio.ensure_future(
             self._exec_argv(
@@ -663,6 +674,7 @@ class MachineHandle:
                     missing,
                     current_caller().joins_errors,
                     None if mask == DEFAULT_UMASK else mask,
+                    cgroup,
                 ),
                 ctx.stdin,
                 {**given, **clock},
@@ -986,6 +998,32 @@ class MachineHandle:
                     "%s: no libfaketime, so programs run on its clock",
                     self.machine,
                 )
+
+    async def _joins_cgroups(self) -> bool:
+        """Whether a run's program here joins a cgroup of its own, which
+        a stop ends all at once: asked once (``CGROUP_LINE``), which also
+        readies the groups' folder and clears the empty ones runs left.
+        A probe that fails runs this program in no group and leaves the
+        question for the next run."""
+        async with self._cgroups_lock:
+            if self._cgroups_known:
+                return self._cgroups
+            try:
+                async with asyncio.timeout(CGROUP_PROBE_SECONDS):
+                    found = await self._setup(CGROUP_LINE)
+            except Exception:
+                logger.debug(
+                    "%s: cgroup probe failed", self.machine, exc_info=True
+                )
+                return False
+            self._cgroups = CGROUP_MARK.encode() in found.stdout
+            self._cgroups_known = True
+            if not self._cgroups:
+                logger.debug(
+                    "%s: runs join no cgroup, so a stop scans /proc",
+                    self.machine,
+                )
+            return self._cgroups
 
     async def _setup(self, line: str) -> RunAnswer:
         """Run one of Mirage's own lines on the machine: its environment,

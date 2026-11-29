@@ -24,6 +24,7 @@ from mirage.commands.config import Context
 from mirage.io.types import materialize
 from mirage.machine.apple_container import AppleContainerMachine
 from mirage.machine.constants import (
+    CGROUP_LINE,
     EXEC_PRELUDE,
     run_argv,
 )
@@ -54,6 +55,10 @@ class FakeAppleContainerMachine(AppleContainerMachine):
         self.calls: list[tuple[list[str], bytes | None]] = []
 
     async def _exec_program(self, args, stdin, output, errors):
+        if args[-1] == CGROUP_LINE:
+            # Asked once before the first program: runs here join no
+            # cgroup, and the calls recorded stay the ones a test makes.
+            return RunResult(exit_code=0)
         stdin = await materialize(stdin) if stdin is not None else None
         self.calls.append((list(args), stdin))
         if args[0] == "inspect":

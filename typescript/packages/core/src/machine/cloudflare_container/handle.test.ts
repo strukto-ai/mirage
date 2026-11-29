@@ -15,6 +15,7 @@
 import type { Context } from '../../commands/config.ts'
 import type { ByteSource } from '../../io/types.ts'
 import {
+  CGROUP_LINE,
   CHECK_LINE,
   CHECK_MARK,
   EXEC_PRELUDE,
@@ -572,7 +573,8 @@ describe('ContainerMachine connection', () => {
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(1)
-    expect(box.log).toEqual([`exec ${CHECK_LINE}`, 'exec true', 'exec true'])
+    // The cgroup probe asks once, before the first program.
+    expect(box.log).toEqual([`exec ${CHECK_LINE}`, `exec ${CGROUP_LINE}`, 'exec true', 'exec true'])
   })
 
   it('watches for the exit only once the started container answers', async () => {
@@ -587,7 +589,8 @@ describe('ContainerMachine connection', () => {
     const { box, start, machine } = boxed()
     box.refusals.push(new Error('container is not running'))
     expect((await run(machine, ['true'])).exitCode).toBe(0)
-    expect([start.mock.calls.length, box.asked]).toEqual([1, 3])
+    // Two checks, the cgroup probe, then the program.
+    expect([start.mock.calls.length, box.asked]).toEqual([1, 4])
   })
 
   it('gives up on a container that never answers', async () => {
@@ -663,7 +666,8 @@ describe('ContainerMachine connection', () => {
     box.exit()
     await new Promise((resolve) => setTimeout(resolve, 0))
     await machine.close()
-    expect([start.mock.calls.length, box.asked]).toEqual([1, 2])
+    // The check, the cgroup probe and the program; closing asks nothing.
+    expect([start.mock.calls.length, box.asked]).toEqual([1, 3])
     expect((await run(machine, ['true'])).exitCode).toBe(0)
     expect(start).toHaveBeenCalledTimes(2)
   })

@@ -21,7 +21,12 @@ from typing import Any
 from mirage.commands.config import Context
 from mirage.execution.machine.table import MachineTable
 from mirage.io.types import ByteSource, materialize
-from mirage.machine.constants import RUN_PROGRAM_AT, RUN_WRAPPER_JOINED, is_run
+from mirage.machine.constants import (
+    CGROUP_LINE,
+    RUN_PROGRAM_AT,
+    RUN_WRAPPER_JOINED,
+    is_run,
+)
 from mirage.machine.handle import MachineHandle
 from mirage.runtime.binding import answer_of
 from mirage.runtime.machine import RemoteRuntime
@@ -72,11 +77,15 @@ class ScriptedMachine(MachineHandle):
         output: OutputFn,
         errors: OutputFn,
     ) -> RunResult:
+        if argv == ("/bin/sh", "-c", CGROUP_LINE):
+            # Asked once before the first program: runs here join no
+            # cgroup, and the lines recorded stay the ones a test runs.
+            return RunResult(0)
         joined = is_run(argv) and argv[2] == RUN_WRAPPER_JOINED
         if is_run(argv):
             self.cwds.append(cwd)
             self.joined.append(joined)
-            self.umasks.append(argv[RUN_PROGRAM_AT - 6])
+            self.umasks.append(argv[RUN_PROGRAM_AT - 7])
             argv = argv[RUN_PROGRAM_AT:]
         line = argv[2] if argv[:2] == ("/bin/sh", "-c") else shlex.join(argv)
         data = await materialize(stdin) if stdin is not None else None

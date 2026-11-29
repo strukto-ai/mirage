@@ -537,12 +537,85 @@ RUN_START_WAIT_SECONDS = 10.0
 MACHINE_DIR = ".mirage"
 FIFO_NAME = "fd"
 
+# Where each run's cgroup lives on a Linux machine whose cgroup v2 tree
+# Mirage may write, as root or through ``sudo -n``: a folder per tag
+# (``tag_cgroup``), a group per run in it (``run_cgroup``). The run's
+# program joins its group before it starts, and everything it starts
+# stays there, whatever it does to its environment or session, so a stop
+# by tag ends all of it (``stop_line``); any build can, the group being
+# named by the tag alone. Elsewhere (a container whose cgroup tree is
+# read-only, a user with neither root nor sudo, cgroup v1, a Mac) a run
+# joins none, and the ``/proc`` scan by tag is all a stop has.
+CGROUP_HOME = "/sys/fs/cgroup/mirage"
+
+# What the cgroup line prints once runs here can join a group.
+CGROUP_MARK = "mirage-cgroup"
+
+# The line that readies ``CGROUP_HOME`` once per handle, before the first
+# program runs: made by root, or through ``sudo -n`` and handed to the
+# line's user, who then makes each run's group without sudo (only moving
+# the program into it takes root). It removes the empty groups runs left
+# (one a stop or a lost machine never cleared) and prints ``CGROUP_MARK``;
+# it prints nothing where runs cannot join one.
+CGROUP_LINE = (
+    f"PATH={TOOLS_PATH}; h={CGROUP_HOME}; "
+    "[ -d /proc/self ] && [ -f /sys/fs/cgroup/cgroup.controllers ] || exit 0; "
+    'if [ "$(id -u)" = 0 ]; then mkdir -p "$h" 2>/dev/null; '
+    "elif sudo -n true 2>/dev/null; then "
+    '[ -O "$h" ] || sudo -n /bin/sh -c \'mkdir -p "$1" && chown "$2" "$1"\' '
+    'sh "$h" "$(id -u)" 2>/dev/null; '
+    "else exit 0; fi; "
+    '[ -d "$h" ] && [ -w "$h" ] || exit 0; '
+    'for t in "$h"/*/; do rmdir "$t"*/ "$t" 2>/dev/null; done; '
+    f"echo {CGROUP_MARK}"
+)
+
+# How long the cgroup line may take; a machine that does not answer in it
+# runs this program in no group, and the next run asks again.
+CGROUP_PROBE_SECONDS = 10.0
+
+# The words that move the program a run's wrapper starts into its group
+# (``$1``), inside the line that reports its pid, whose parent it is: as
+# root, or through ``sudo -n`` for a user who made the group but may not
+# move a process into it. A program that could not join runs anyway, in
+# no group.
+CGROUP_JOIN = (
+    f'[ -z "$1" ] || {{ PATH={TOOLS_PATH}; '
+    'mkdir -p "$1" && { echo $PPID >"$1/cgroup.procs" || '
+    'echo $PPID | sudo -n tee "$1/cgroup.procs" >/dev/null; }; }; '
+)
+
+
+def tag_cgroup(tag: str) -> str:
+    """The folder of the groups a tag's runs join (``CGROUP_HOME``): the
+    tag, any byte a path could not hold read as ``_``.
+
+    Args:
+        tag (str): the run's tag (``PROCESS``).
+    """
+    return f"{CGROUP_HOME}/{re.sub(r'[^A-Za-z0-9._:-]', '_', tag)}"
+
+
+def run_cgroup(tag: str, nonce: str) -> str:
+    """The group one run's program joins (``CGROUP_HOME``).
+
+    Args:
+        tag (str): the run's tag (``PROCESS``).
+        nonce (str): the run's own word (``run_argv``).
+    """
+    return f"{tag_cgroup(tag)}/{nonce}"
+
+
 # Every program runs as a child of this wrapper, which outlives it to say
 # how it ended, since an exec holds on while anything the program started
 # keeps its output open (E2B, msb). Its first word is the ``umask`` the
 # session set, empty for a session that set none: the wrapper takes it
 # for itself, so its program starts under it (``umask 077; python3
-# gen.py``), and drops the word. After that ``$1`` is the run's own word,
+# gen.py``), and drops the word; the next is the group its program joins
+# (``run_cgroup``, ``CGROUP_JOIN``), empty where runs join none, which it
+# removes once the program has exited, and the tag's folder with it, when
+# nothing the program started is left there. After that ``$1`` is the
+# run's own word,
 # which no
 # program's output can know to forge; ``$2`` to ``$4`` the words a program
 # the machine cannot run is reported in (``PROGRAM_CHECK``); ``$5`` the
@@ -563,15 +636,16 @@ FIFO_NAME = "fd"
 # the program gets the real one back. It needs only a POSIX shell at
 # ``/bin/sh``.
 RUN_WRAPPER = (
-    '[ -z "$1" ] || umask "$1"; shift; '
+    '[ -z "$1" ] || umask "$1"; g=$2; shift 2; '
     "exec 6>&2 2>/dev/null; "
-    "( /bin/sh -c 'if read -r s </proc/$PPID/stat; then set -- ${s##*)}; "
-    "t=${20}; else t=$(" + darwin_start("$PPID") + "); fi; "
-    'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' || exit $?; '
+    "( /bin/sh -c '" + CGROUP_JOIN + "if read -r s </proc/$PPID/stat; then "
+    "set -- ${s##*)}; t=${20}; else t=$(" + darwin_start("$PPID") + "); fi; "
+    'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' sh "$g" || exit $?; '
     'export "$5"; exec 2>&6 6>&-; '
     '( set -- "$2" "$3" "$4" "$6"; ' + PROGRAM_CHECK + " ) || exit $?; "
     'shift 5; exec "$@" ); '
-    's=$?; [ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$1" "$s"; '
+    f's=$?; [ -z "$g" ] || PATH={TOOLS_PATH} rmdir "$g" "${{g%/*}}"; '
+    '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$1" "$s"; '
     'printf "\\036mirage-exit %s %s\\n" "$1" "$s" >&6; exit "$s"'
 )
 
@@ -584,10 +658,10 @@ RUN_WRAPPER_JOINED = RUN_WRAPPER.replace(
 )
 
 # Where a run's program starts in what ``run_argv`` builds: past
-# ``/bin/sh -c RUN_WRAPPER sh``, the session's umask, the run's own
-# word, the three words a program it cannot run is reported in, and the
-# tag's assignment.
-RUN_PROGRAM_AT = 10
+# ``/bin/sh -c RUN_WRAPPER sh``, the session's umask, the run's group,
+# the run's own word, the three words a program it cannot run is
+# reported in, and the tag's assignment.
+RUN_PROGRAM_AT = 11
 
 # The marks ahead of the pid line and the exit line the wrapper writes on
 # stderr, a record separator first so no program's output starts with it.
@@ -715,6 +789,13 @@ def stop_line(
     exits 127 without them, so it needs only a POSIX shell, tr, grep and
     ``/proc``.
 
+    On a machine whose runs join a group (``CGROUP_HOME``), the tag's
+    groups get ``signum`` first and, while anything is left in them a
+    second later, the kernel's KILL for the whole folder at once
+    (``cgroup.kill``), so a process that cleared its environment, or
+    forked faster than a scan could follow, stops too, and the emptied
+    groups are removed; the scan then takes what ran outside them.
+
     A Mac hides most environments, so there the run is ``root`` and what
     runs under it (``darwin_runs``), each process kept by its pid and
     start once found, so one whose parent exits stays in the run. A ``ps``
@@ -754,11 +835,25 @@ def stop_line(
         else "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; left || exit 0; "
         'done; [ -z "$f" ] || exit 1; kill -KILL $l 2>/dev/null; true'
     )
+    groups = (
+        ""
+        if hangup
+        else f"c={single_quote(tag_cgroup(process))}; "
+        "if held; then h=1; "
+        f'kill -{signum} $(cat "$c"/*/cgroup.procs 2>/dev/null) 2>/dev/null; '
+        "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; held || break; done; "
+        'held && { echo 1 >"$c/cgroup.kill" 2>/dev/null || '
+        'kill -KILL $(cat "$c"/*/cgroup.procs 2>/dev/null) 2>/dev/null; }; '
+        "for i in 1 2 3 4 5 6 7 8 9 10; do held || break; sleep 0.1; done; "
+        'rmdir "$c"/*/ "$c" 2>/dev/null; fi; '
+    )
     return (
-        f"m={mark}; f=; s=; g=; if [ -d /proc/self ]; then "
+        f"m={mark}; f=; s=; g=; h=; if [ -d /proc/self ]; then "
         f"PATH={TOOLS_PATH}; "
         "command -v tr >/dev/null || exit 127; "
         "command -v grep >/dev/null || exit 127; "
+        'held() { grep -qx "populated 1" "$c/cgroup.events" 2>/dev/null; }; '
+        f"{groups}"
         'sid() { q=; read -r t 2>/dev/null < "/proc/$1/stat" || return 1; '
         't=${t##*")"}; set -- $t; q=$4; }; '
         'up() { read -r t 2>/dev/null < "/proc/$1/stat" || return 1; '
@@ -779,8 +874,8 @@ def stop_line(
         'k=$(printf \'%s\\n\' "$o" | M="$m" R="$r" K="$k" awk '
         f"'{darwin_runs(True, 'ids')}'); r=; l=; "
         'for w in $k; do l="$l ${w%%@*}"; done; [ -n "$l" ]; }; fi; '
-        f"left || exit {NOT_RUNNING_STATUS}; kill -{signum} $l 2>/dev/null; "
-        f"{end}"
+        f'left || {{ [ -z "$h" ] || exit 0; exit {NOT_RUNNING_STATUS}; }}; '
+        f"kill -{signum} $l 2>/dev/null; {end}"
     )
 
 
@@ -846,6 +941,7 @@ def run_argv(
     missing: tuple[str, str, str] = ("", "command not found", ""),
     joined: bool = False,
     umask: int | None = None,
+    cgroup: str = "",
 ) -> tuple[str, ...]:
     """``argv`` under the wrapper every program runs in (``RUN_WRAPPER``).
 
@@ -861,6 +957,8 @@ def run_argv(
         umask (int | None): the mask the session set, which the
             program starts under; None for a session that set none,
             which leaves the machine's own.
+        cgroup (str): the group the program joins (``run_cgroup``);
+            empty where runs join none.
     """
     return (
         "/bin/sh",
@@ -868,6 +966,7 @@ def run_argv(
         RUN_WRAPPER_JOINED if joined else RUN_WRAPPER,
         "sh",
         "" if umask is None else f"{umask:04o}",
+        cgroup,
         nonce,
         *missing,
         f"{PROCESS}={tag}",

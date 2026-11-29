@@ -14,7 +14,12 @@
 
 import { MachineTable } from '../../src/execution/machine/table.ts'
 import { materialize, type ByteSource } from '../../src/io/types.ts'
-import { RUN_PROGRAM_AT, RUN_WRAPPER_JOINED, isRun } from '../../src/machine/constants.ts'
+import {
+  CGROUP_LINE,
+  RUN_PROGRAM_AT,
+  RUN_WRAPPER_JOINED,
+  isRun,
+} from '../../src/machine/constants.ts'
 import { MachineHandle } from '../../src/machine/handle.ts'
 import { RemoteRuntime } from '../../src/runtime/machine/runtime.ts'
 import type { OutputFn, RunAnswer, RunResult } from '../../src/runtime/types.ts'
@@ -70,11 +75,14 @@ export class ScriptedMachine extends MachineHandle {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
+    // Asked once before the first program: runs here join no cgroup, and the
+    // lines recorded stay the ones a test runs.
+    if (argv[0] === '/bin/sh' && argv[1] === '-c' && argv[2] === CGROUP_LINE) return { exitCode: 0 }
     const joined = isRun(argv) && argv[2] === RUN_WRAPPER_JOINED
     if (isRun(argv)) {
       this.cwds.push(cwd)
       this.joined.push(joined)
-      this.umasks.push(argv[RUN_PROGRAM_AT - 6] ?? '')
+      this.umasks.push(argv[RUN_PROGRAM_AT - 7] ?? '')
     }
     const run = isRun(argv) ? argv.slice(RUN_PROGRAM_AT) : argv
     const line = run[0] === '/bin/sh' && run[1] === '-c' ? (run[2] ?? '') : shellJoin(run)

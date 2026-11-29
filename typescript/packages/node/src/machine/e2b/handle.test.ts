@@ -43,6 +43,7 @@ import type {
 import { answerOf } from '@struktoai/mirage-core/runtime/binding'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
 import {
+  CGROUP_LINE,
   MOUNT_GUARD,
   PIPE_UNSENT_BYTES,
   PROCESS,
@@ -202,6 +203,14 @@ class FakeCommands {
     },
   ) {
     expect([opts.background, opts.timeoutMs]).toEqual([true, 0])
+    if (lineOf(command) === CGROUP_LINE) {
+      // Asked once before the first program: runs here join no cgroup, and
+      // the calls recorded stay the ones a test makes.
+      const probe = new FakeHandle(CGROUP_LINE, !opts.stdin)
+      probe.onStdout = opts.onStdout
+      probe.onStderr = opts.onStderr
+      return Promise.resolve(probe)
+    }
     this.calls.push([command, opts.stdin])
     if (this.runError) return Promise.reject(this.runError)
     const handle = new FakeHandle(lineOf(command), !opts.stdin)

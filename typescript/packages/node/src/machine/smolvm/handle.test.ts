@@ -20,7 +20,7 @@ import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Workspace } from '../../workspace.ts'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
-import { EXEC_PRELUDE, runArgv } from '@struktoai/mirage-core/machine/constants'
+import { CGROUP_LINE, EXEC_PRELUDE, runArgv } from '@struktoai/mirage-core/machine/constants'
 import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
 import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { isLineExecutor, isProcessExecutor } from '@struktoai/mirage-core/runtime/mixin'
@@ -46,6 +46,9 @@ class FakeSmolvmMachine extends SmolvmMachine {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
+    // Asked once before the first program: runs here join no cgroup, and the
+    // calls recorded stay the ones a test makes.
+    if (args.at(-1) === CGROUP_LINE) return { exitCode: 0 }
     const stdin = source === null ? null : await materialize(source)
     this.calls.push([args.slice(), stdin])
     if (args[1] === 'status') {

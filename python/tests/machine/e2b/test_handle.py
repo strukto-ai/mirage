@@ -40,6 +40,7 @@ from mirage.context.session_context import run_as_process
 from mirage.execution.process.table import ProcessTable
 from mirage.io.types import materialize
 from mirage.machine.constants import (
+    CGROUP_LINE,
     MOUNT_GUARD,
     PIPE_UNSENT_BYTES,
     PROCESS,
@@ -170,10 +171,18 @@ class FakeCommands:
         self, command, *, background, stdin, on_stdout, on_stderr, timeout
     ):
         assert (background, timeout) == (True, 0)
+        word = shlex.split(command)[-1]
+        if word == CGROUP_LINE:
+            # Asked once before the first program: runs here join no
+            # cgroup, and the calls recorded stay the ones a test makes.
+            handle = FakeHandle(word, stdin)
+            handle.on_stdout = on_stdout
+            handle.on_stderr = on_stderr
+            return handle
         self.calls.append((command, stdin))
         if self.run_error is not None:
             raise self.run_error
-        handle = FakeHandle(shlex.split(command)[-1], stdin)
+        handle = FakeHandle(word, stdin)
         handle.input_error = self.input_error
         handle.wait_error = self.wait_error
         handle.on_stdout = on_stdout

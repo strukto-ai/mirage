@@ -23,6 +23,7 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.machine.constants import (
+    CGROUP_LINE,
     EXEC_PRELUDE,
     run_argv,
     run_done_mark,
@@ -92,7 +93,8 @@ async def test_refuses_unusable_status_before_exec(
             ),
             kind="line",
         )
-    assert calls == [["status", "box", "--format", "json"]]
+    # The cgroup probe asks first, and is refused as the run is.
+    assert calls == [["status", "box", "--format", "json"]] * 2
 
 
 async def _missing_sandbox(executable, hint, args, stdin, output, errors, **_):
@@ -138,6 +140,10 @@ async def test_process_maps_the_msb_cli_contract(monkeypatch, stdin, stream):
     connections = []
 
     async def invoke(executable, hint, args, stdin, output, errors, **options):
+        if args[-1] == CGROUP_LINE:
+            # Asked once before the first program: runs here join no
+            # cgroup, and the calls recorded stay the ones a test makes.
+            return RunResult(exit_code=0)
         calls.append((executable, args, stdin))
         connections.append(options.get("connection"))
         if args[0] == "status":

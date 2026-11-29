@@ -29,6 +29,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  CGROUP_HOME,
+  CGROUP_LINE,
+  CGROUP_MARK,
   ENCODE_OUTPUT,
   MIRAGE_FUSE_FIND,
   MIRAGE_FUSE_LINE,
@@ -49,14 +52,17 @@ import {
   mountField,
   machineDirLine,
   runArgv,
+  runCgroup,
   runDoneMark,
   runExitMark,
   runTag,
   scanLine,
   signalLine,
   stopLine,
+  tagCgroup,
   wrapLine,
 } from './constants.ts'
+import { HANGUP_SIGNAL } from '../execution/job/constants.ts'
 import { FSPROTO_VERSION } from '../mount/constants.ts'
 
 const PRELUDE = `/bin/sh -c 'CDPATH= cd -- "$1" || exit 126; shift; exec "$@"' sh `
@@ -93,6 +99,93 @@ it("starts a run's program under the session's umask", () => {
   const own = spawnSync('sh', ['-c', 'umask 0027; exec "$@"', 'sh', ...runArgv('w', 'n', program)])
   const left = new TextDecoder().decode(runDoneMark('n'))
   expect(own.stdout.toString()).toBe(`0027\na b|${left}0\n`)
+})
+
+// A tag's runs share a folder of groups, one group a run; a byte a path cannot
+// hold reads as _, so no tag names a folder outside the home.
+it("puts a run's group in its tag's folder", () => {
+  expect(tagCgroup('w1:9')).toBe(`${CGROUP_HOME}/w1:9`)
+  expect(tagCgroup('a/../b c')).toBe(`${CGROUP_HOME}/a_.._b_c`)
+  expect(runCgroup('w1:9', 'n1')).toBe(`${CGROUP_HOME}/w1:9/n1`)
+  const argv = runArgv('w1:9', 'n1', ['true'], undefined, false, null, runCgroup('w1:9', 'n1'))
+  expect([argv.slice(RUN_PROGRAM_AT), runTag(argv)]).toEqual([['true'], 'w1:9'])
+})
+
+// A program whose group cannot be made or joined (no cgroup tree there, or one
+// gone under it) runs anyway, in none, and says how it ended.
+it('runs a program that cannot join its group anyway', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mirage-cgroup-'))
+  try {
+    writeFileSync(join(dir, 'file'), '')
+    const group = join(dir, 'file', 'w1:9', 'n1')
+    const program = ['sh', '-c', 'printf "%s|" "$@"; exit 3', 'sh', 'a b']
+    const argv = runArgv('w1:9', 'n1', program, undefined, false, null, group)
+    const done = spawnSync(argv[0] ?? '', argv.slice(1))
+    const ended = new TextDecoder().decode(runDoneMark('n1'))
+    expect([done.status, done.stdout.toString()]).toEqual([3, `a b|${ended}3\n`])
+    const mark = new TextDecoder().decode(runExitMark('n1'))
+    expect(done.stderr.toString().endsWith(`${mark}3\n`)).toBe(true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// A hangup reaches only the run's session (setsid leaves it, nohup ignores
+// it), so the stop line for one never ends a tag's groups whole.
+it("ends a tag's groups whole only for a stop", () => {
+  expect(stopLine('w1:9')).toContain(tagCgroup('w1:9'))
+  expect(stopLine('w1:9', 2)).toContain('cgroup.kill')
+  expect(stopLine('w1:9', HANGUP_SIGNAL)).not.toContain('cgroup.kill')
+})
+
+function joinsCgroups(): boolean {
+  if (!existsSync('/proc/self')) return false
+  const done = spawnSync('/bin/sh', ['-c', CGROUP_LINE], { timeout: 30_000 })
+  return done.stdout.toString().includes(CGROUP_MARK)
+}
+
+// Where runs join groups (root or passwordless sudo over a writable cgroup v2
+// tree, as on a CI runner), a stop by tag ends what the tag no longer marks: a
+// child that cleared its environment and left the session, which the /proc
+// scan alone cannot find, and a program that ignores TERM.
+it.skipIf(!joinsCgroups())('ends what left the tag through its group', async () => {
+  const tag = `${crypto.randomUUID().replaceAll('-', '')}:9`
+  const nonce = crypto.randomUUID().replaceAll('-', '')
+  const line = "trap '' TERM; env -i setsid sleep 300 & echo $!; echo ready; exec sleep 301"
+  const argv = runArgv(
+    tag,
+    nonce,
+    ['/bin/sh', '-c', line],
+    undefined,
+    false,
+    null,
+    runCgroup(tag, nonce),
+  )
+  const run = spawn(argv[0] ?? '', argv.slice(1), { stdio: ['ignore', 'pipe', 'ignore'] })
+  const exited = new Promise<void>((resolve) => {
+    run.once('exit', () => {
+      resolve()
+    })
+  })
+  let said = ''
+  const ready = new Promise<void>((resolve) => {
+    run.stdout.on('data', (chunk: Buffer) => {
+      said += chunk.toString()
+      if (said.includes('ready\n')) resolve()
+    })
+  })
+  try {
+    await ready
+    const hidden = said.split('\n')[0] ?? ''
+    const procs = readFileSync(join(runCgroup(tag, nonce), 'cgroup.procs'), 'utf8')
+    expect(procs.split('\n')).toContain(hidden)
+    const done = spawnSync('/bin/sh', ['-c', stopLine(tag)], { timeout: 10_000 })
+    expect(done.status).toBe(0)
+    await exited
+    expect([existsSync(`/proc/${hidden}`), existsSync(tagCgroup(tag))]).toEqual([false, false])
+  } finally {
+    run.kill('SIGKILL')
+  }
 })
 
 // A joined run (`2>&1`) writes the program's stderr into its stdout where the
