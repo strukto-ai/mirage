@@ -281,6 +281,9 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --import-mode=importlib"
+# A test still running after five minutes prints every thread's stack, so
+# a hang names its test instead of only stopping the run at 99%.
+faulthandler_timeout = 300
 markers = [
     "network: tests that require network access",
     "runtime_assets: tests requiring the downloaded CPython WASI or QuickJS build",
