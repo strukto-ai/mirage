@@ -51,6 +51,7 @@ from mirage.context import (
 )
 from mirage.context.session_context import (
     effective_path_mode,
+    in_landing,
     session_access,
 )
 from mirage.errors.constants import FS_ERRORS, MISS_ERRORS
@@ -1012,6 +1013,8 @@ class Dispatcher:
         next op, a whole tree's listing as soon as a ``stat``, before
         the cancel lands. The refusal is the one the shell makes between
         two commands, and TypeScript's ``guardDispatch`` makes for an op.
+        What a stopped command wrote still lands (``run_landing``), as a
+        killed program's writes stay in its files.
 
         Args:
             name (str): the op.
@@ -1029,9 +1032,10 @@ class Dispatcher:
             caller = current_caller()
         await task_turn()
         await while_paused(caller)
-        for event in caller.aborts:
-            if event.is_set():
-                raise MirageAbortError()
+        if not in_landing():
+            for event in caller.aborts or ():
+                if event.is_set():
+                    raise MirageAbortError()
         memory = self._namespace.registry.memory
         network = self._namespace.registry.network
         system_clock = self._namespace.registry.system_clock

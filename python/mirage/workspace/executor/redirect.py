@@ -76,6 +76,7 @@ from mirage.shell.helpers import get_text, literal_word
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.path import CycleError, ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
@@ -257,8 +258,13 @@ class PipeRecorder(Recorder):
         self.route: "JobRoute | None" = None
 
     async def consume(self, file: FileDescription, source: ByteSource) -> None:
-        # The write is the redirect's own, so it waits on no hold of its file.
-        token = bind_caller(current_caller().changed({"streamed": ()}))
+        # The write is the redirect's own, so it waits on no hold of its
+        # file. Nor does it answer the abort of the command whose first
+        # bytes started it, whose caller this task runs as: what a stopped
+        # command wrote stays in its file.
+        token = bind_caller(
+            current_caller().changed({"streamed": (), "aborts": None})
+        )
         try:
             await self.dispatch(
                 "append" if file.append else "write",
@@ -275,7 +281,9 @@ class PipeRecorder(Recorder):
         # offset as one streamed pwrite, as a descriptor's write does; into
         # a file still empty as one stream, as a description's first write
         # does.
-        token = bind_caller(current_caller().changed({"streamed": ()}))
+        token = bind_caller(
+            current_caller().changed({"streamed": (), "aborts": None})
+        )
         try:
             if not offset:
                 async with sole_stream(self.dispatch, file) as sole:
@@ -1697,7 +1705,9 @@ async def _handle_redirect(
     recorder.exec_streams = (session.exec_stdout, session.exec_stderr)
     depth = len(session.shadowed)
     session.shadowed.extend(shadowed)
-    cancelled: asyncio.CancelledError | CommandTimeoutError | None = None
+    cancelled: (
+        asyncio.CancelledError | CommandTimeoutError | MirageAbortError | None
+    ) = None
     produced: MachineName | None = None
     try:
         if command is None:
@@ -1751,7 +1761,11 @@ async def _handle_redirect(
             if diagnostic:
                 await recorder.emit(Channel.STDERR, diagnostic)
         await recorder.finish_writer()
-    except (asyncio.CancelledError, CommandTimeoutError) as exc:
+    except (
+        asyncio.CancelledError,
+        CommandTimeoutError,
+        MirageAbortError,
+    ) as exc:
         cancelled = exc
     except BaseException:
         await recorder.close()

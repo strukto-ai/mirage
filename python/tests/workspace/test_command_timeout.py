@@ -33,7 +33,7 @@ from mirage.policy.base import Policy
 from mirage.policy.builtin import output_cap as sg
 from mirage.runtime.python import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
-from mirage.shell.console import Channel
+from mirage.shell.console import Channel, JobConsole
 from mirage.types import FileStat, Limit, OnExceed, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
@@ -653,6 +653,121 @@ async def test_an_aborted_line_starts_no_further_op(way):
         await ws.close()
 
 
+@pytest.mark.asyncio
+async def test_a_line_with_no_event_of_its_caller_answers_the_stop():
+    # A line run straight to a sink takes no event from its caller, and
+    # the ops of its commands answer the workspace's stop all the same.
+
+    ram = _AbortedRAM()
+    names = [f"/f{n}" for n in range(8)]
+    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+
+    async def by_stop() -> None:
+        await ws.cancel()
+
+    ram.abort = by_stop
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(f"rm {' '.join(names)}", sink=JobConsole())
+        assert sorted(ram.accessor.store.files) == names[1:]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["cancel", "stop"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "{{ echo one; rm {names}; echo two; }} > /out",
+        "eval '{{ echo one; rm {names}; echo two; }} > /out'",
+        "f() {{ echo one; rm {names}; echo two; }}; f > /out",
+        "eval 'exec 3> /out; {{ echo one; rm {names}; echo two; }} >&3'",
+    ],
+)
+async def test_an_aborted_line_keeps_what_it_wrote_to_a_file(way, line):
+    # The op the dispatcher refuses ends its command with the abort, which
+    # a redirect takes as it takes a cancel: what was written into its
+    # file stays there, as a killed program's writes do, and nothing after
+    # the command runs. The file's own write answers no abort, whichever
+    # command's bytes started it: in a line a command runs (`eval`) and in
+    # a function's body it runs as that command. Nor does the landing of
+    # what a copied descriptor still held.
+
+    ram = _AbortedRAM()
+    names = [f"/f{n}" for n in range(8)]
+    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+    cancel = asyncio.Event()
+
+    async def by_cancel() -> None:
+        cancel.set()
+
+    async def by_stop() -> None:
+        await ws.cancel()
+
+    ram.abort = by_cancel if way == "cancel" else by_stop
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(line.format(names=" ".join(names)), cancel=cancel)
+        files = ram.accessor.store.files
+        assert files["/out"] == b"one\n"
+        assert sorted(set(files) - {"/out"}) == names[1:]
+    finally:
+        await ws.close()
+
+
+async def _sweep(
+    names: list[str], config, paths, texts, ctx: Context
+) -> tuple[None, IOResult]:
+    for name in names:
+        await ctx.vfs.unlink(PathSpec.from_str_path(name))
+    return None, IOResult()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["cancel", "stop"])
+@pytest.mark.parametrize("command", ["rm {names}", "sweep"])
+async def test_an_aborted_command_is_no_failed_command(way, command):
+    # The abort is the line's outcome, not the command's failure: worded
+    # as one (`rm: execute aborted`, status 1), the command handed the
+    # line on to its `||` branch, which ran under the workspace's stop
+    # until the cancel landed. A mount's command and a CLI's leaf both
+    # pass the abort on.
+
+    ram = _AbortedRAM()
+    names = [f"/f{n}" for n in range(8)]
+    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+    ws.register_cli(
+        "sweep",
+        CLI(
+            spec=CommandSpec(name="sweep"),
+            handlers={"": CLIHandler(fn=partial(_sweep, names))},
+        ),
+    )
+    cancel = asyncio.Event()
+
+    async def by_cancel() -> None:
+        cancel.set()
+
+    async def by_stop() -> None:
+        await ws.cancel()
+
+    ram.abort = by_cancel if way == "cancel" else by_stop
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(
+                f"{command.format(names=' '.join(names))}"
+                " || echo failed > /flag",
+                cancel=cancel,
+            )
+        assert sorted(ram.accessor.store.files) == names[1:]
+    finally:
+        await ws.close()
+
+
 class _GatedRAM(RAMVFS):
     """A RAM VFS that holds whoever asks for ``/gate`` until it is
     opened."""
@@ -670,6 +785,7 @@ class _GatedRAM(RAMVFS):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["cancel", "stop"])
 @pytest.mark.parametrize(
     "line",
     [
@@ -677,10 +793,11 @@ class _GatedRAM(RAMVFS):
         "eval '{ cat /gate; rm /f1 /f2; } &'; sleep 30",
     ],
 )
-async def test_a_job_goes_on_after_its_line_was_aborted(line):
+async def test_a_job_goes_on_after_its_line_was_aborted(way, line):
     # A job is not the caller's to abort, as bash leaves a background job
     # alone on SIGINT: no event of the line it outlives refuses its ops,
-    # whether the shell forked it or a command the line ran did.
+    # the caller's cancel or the workspace's stop, whether the shell
+    # forked it or a command the line ran did.
 
     ram = _GatedRAM()
     ram.accessor.store.files.update(
@@ -691,7 +808,10 @@ async def test_a_job_goes_on_after_its_line_was_aborted(line):
 
     async def abort_once_the_job_waits() -> None:
         await ram.reached.wait()
-        cancel.set()
+        if way == "cancel":
+            cancel.set()
+        else:
+            await ws.cancel()
 
     aborting = asyncio.create_task(abort_once_the_job_waits())
     try:

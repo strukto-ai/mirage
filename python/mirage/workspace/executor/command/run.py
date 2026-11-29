@@ -40,6 +40,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec
+from mirage.utils.abort import MirageAbortError
 from mirage.view.types import FollowOperands
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.command.flags import parse_flags
@@ -333,11 +334,11 @@ async def run_on_mount(
         return None, IOResult(
             exit_code=exc.exit_code, stderr=encode_text(f"{exc}\n")
         )
-    except (CommandTimeoutError, PipeClosed):
+    except (CommandTimeoutError, MirageAbortError, PipeClosed):
         # A limit timeout is answered by the workspace-level handler
-        # (exit 124), and a write into a pipe whose reader has gone is
-        # SIGPIPE, which the executor answers for the writer: neither is
-        # this command's error to word.
+        # (exit 124), an abort ends the line, and a write into a pipe
+        # whose reader has gone is SIGPIPE, which the executor answers for
+        # the writer: none is this command's error to word.
         raise
     except Exception as exc:
         # Every other thrown command error (a backend RuntimeError, a
