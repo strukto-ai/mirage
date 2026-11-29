@@ -26,10 +26,16 @@ const itemUrl = (path: string, action = ''): string => {
 }
 const refPath = (folder = ''): string =>
   folder !== '' ? `/me/drive/root:/${folder}` : '/me/drive/root:'
-const staged = (name: string, action = ''): RegExp =>
-  new RegExp(
-    `^${itemUrl(name).replaceAll('.', '\\.')}\\.mirage-[0-9a-f]{32}${action.replaceAll('/', '\\/')}$`,
-  )
+const staged =
+  (name: string, action = '') =>
+  (url: string): boolean => {
+    const stem = `${itemUrl(name)}.mirage-`
+    return (
+      url.startsWith(stem) &&
+      url.endsWith(action) &&
+      /^[0-9a-f]{32}$/.test(url.slice(stem.length, url.length - action.length))
+    )
+  }
 
 function loc(path: string, drive = ''): DriveLoc {
   return new DriveLoc({ drive, path, virtual: `/od/${path}`, url: itemUrl, ref: refPath })
@@ -39,7 +45,7 @@ const config = resolveMsGraphConfig({ accessToken: 'tok' })
 
 interface Route {
   method: string
-  url: string | RegExp
+  url: string | ((url: string) => boolean)
   status?: number
   body?: unknown
   location?: string
@@ -69,7 +75,7 @@ function stubFetch(routes: Route[]): Recorder {
       const index = queue.findIndex(
         (route) =>
           route.method === method &&
-          (typeof route.url === 'string' ? route.url === url : route.url.test(url)),
+          (typeof route.url === 'string' ? route.url === url : route.url(url)),
       )
       if (index === -1) throw new Error(`unstubbed request: ${method} ${url}`)
       const route = queue.splice(index, 1)[0]
@@ -147,7 +153,7 @@ describe('copyTree', () => {
     expect(rec.bodies[2]).toMatchObject({ name: 'b.txt' })
     const deleted = rec.calls.filter(([m]) => m === 'DELETE')
     expect(deleted).toHaveLength(1)
-    expect(deleted[0]?.[1]).toMatch(staged('b.txt'))
+    expect(deleted[0]?.[1]).toSatisfy(staged('b.txt'))
   })
 
   it('finds a copy whose landing went through by its hash', async () => {
