@@ -12,9 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from pydantic import ConfigDict, SecretStr
+from collections.abc import Callable
+
+from pydantic import ConfigDict, SecretStr, model_validator
 
 from mirage.core.api.config import TimeoutConfig
+from mirage.vfs.secrets import reveal_secret
 
 
 class EmailConfig(TimeoutConfig):
@@ -31,8 +34,16 @@ class EmailConfig(TimeoutConfig):
     plaintext and upgrades with STARTTLS when the server offers it."""
     username: str
     """Login for both IMAP and SMTP, usually the email address."""
-    password: SecretStr
-    """Password or app password for `username`."""
+    password: SecretStr | None = None
+    """Password or app password for `username`. Exactly one of `password`
+    and `access_token` is set."""
+    access_token: SecretStr | Callable[[], str | SecretStr] | None = None
+    """OAuth 2.0 access token for `username`, or a callable that returns
+    one, which IMAP and SMTP take through SASL XOAUTH2 in place of
+    `password`, as upstream himalaya's `sasl.xoauth2` does: what Outlook
+    and Gmail accounts sign in with. A callable is called at each login,
+    so a long-lived workspace logs in with a fresh token. Exactly one of
+    `password` and `access_token` is set."""
     use_ssl: bool = True
     """Speak TLS from the first byte of the IMAP connection (IMAPS); off
     connects in plaintext. SMTP follows `smtp_port` instead."""
@@ -51,3 +62,26 @@ class EmailConfig(TimeoutConfig):
     """Mailbox `himalaya message delete` moves messages to, as upstream's
     `mailbox.alias.trash`. Unset asks the server for the mailbox tagged
     `\\Trash` and falls back to `Trash`."""
+
+    @model_validator(mode="after")
+    def _one_credential(self) -> "EmailConfig":
+        if (self.password is None) == (self.access_token is None):
+            got = "neither" if self.password is None else "both"
+            raise ValueError(
+                "email auth takes exactly one of password or access_token; "
+                f"got {got}"
+            )
+        return self
+
+
+def access_token_of(config: EmailConfig) -> str | None:
+    """The token an XOAUTH2 login sends, a callable asked now; None for
+    an account that logs in with its password.
+
+    Args:
+        config (EmailConfig): the account.
+    """
+    token = config.access_token
+    if token is None:
+        return None
+    return str(reveal_secret(token() if callable(token) else token))

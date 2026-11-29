@@ -18,7 +18,7 @@ import { missingPeer } from '../utils/optional_peer.ts'
 import type { ImapFlow } from 'imapflow'
 import { judgeSocket } from '../io/web/network.ts'
 import { currentRequest, type IncomingRequest } from '../io/web/request.ts'
-import type { EmailConfig } from '../core/email/config.ts'
+import { accessTokenOf, type EmailConfig } from '../core/email/config.ts'
 
 export class EmailAccessor extends Accessor {
   readonly config: EmailConfig
@@ -64,11 +64,17 @@ export class EmailAccessor extends Accessor {
           missingPeer({ feature: 'EmailAccessor', packageName: 'imapflow' }),
         )) as unknown as { ImapFlow: typeof ImapFlow }
         const timeoutMs = (this.config.timeout ?? DEFAULT_TIMEOUT) * 1000
+        // An access token signs in with SASL XOAUTH2, the one OAuth mechanism
+        // Outlook offers, asked for as this connection opens.
+        const accessToken = await accessTokenOf(this.config)
         const client = new mod.ImapFlow({
           host: this.config.imapHost,
           port: this.config.imapPort,
           secure: this.config.useSsl,
-          auth: { user: this.config.username, pass: this.config.password },
+          auth:
+            accessToken === null
+              ? { user: this.config.username, pass: this.config.password ?? '' }
+              : { user: this.config.username, accessToken },
           logger: false,
           connectionTimeout: timeoutMs,
           greetingTimeout: timeoutMs,

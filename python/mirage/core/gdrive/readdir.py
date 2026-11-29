@@ -13,7 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import aiohttp
@@ -26,6 +27,7 @@ from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT
 from mirage.errors.fs import enoent, enotdir
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 from mirage.utils.filetype import content_type_for_path
+from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, truncate_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,79 @@ def unique_shared_drive_name(name: str, existing_names: set[str]) -> str:
         filename = f"{name} [Shared Drive {suffix}]"
         suffix += 1
     return filename
+
+
+def vfs_name(item: Mapping[str, Any]) -> str:
+    """The rendered vfs filename for a Drive item.
+
+    Args:
+        item (dict): Drive file resource.
+    """
+    ext = MIME_TO_EXT.get(item.get("mimeType") or "")
+    name = str(item.get("name", ""))
+    return f"{name}{ext}" if ext else name
+
+
+def listed_names(items: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The name each of one folder's items lists under, in their order.
+
+    Drive lets two items of a folder share a name: they are separate
+    files with ids of their own, not revisions of one. The most recently
+    modified keeps the name, the one a path names, and every other lists
+    as ``<stem>__<id><ext>``, the id before the extension so the file
+    still opens by its type, the stem cut so the name fits NAME_MAX.
+
+    Args:
+        items (Sequence[dict]): Drive file resources of one folder.
+    """
+    names = [vfs_name(item) for item in items]
+    newest: dict[str, Mapping[str, Any]] = {}
+    for name, item in zip(names, items, strict=True):
+        best = newest.get(name)
+        if best is None or str(item.get("modifiedTime") or "") > str(
+            best.get("modifiedTime") or ""
+        ):
+            newest[name] = item
+    return [
+        name if newest[name] is item else _with_id(item, name)
+        for name, item in zip(names, items, strict=True)
+    ]
+
+
+def _with_id(item: Mapping[str, Any], name: str) -> str:
+    """``name`` with the item's id before its extension.
+
+    Args:
+        item (dict): the Drive file resource.
+        name (str): its rendered vfs filename.
+    """
+    suffix = f"__{item.get('id', '')}"
+    mime = item.get("mimeType") or ""
+    native = MIME_TO_EXT.get(mime)
+    if native:
+        stem, tail = name[: -len(native)], native
+    elif mime == FOLDER_MIME:
+        stem, tail = name, ""
+    else:
+        base, dot, ext = name.rpartition(".")
+        stem, tail = (base, f".{ext}") if dot and base else (name, "")
+    if byte_length(suffix + tail) >= NAME_MAX_BYTES:
+        stem, tail = name, ""
+    room = max(NAME_MAX_BYTES - byte_length(suffix + tail), 0)
+    return f"{truncate_bytes(stem, room)}{suffix}{tail}"
+
+
+def listed_rows(items: Sequence[Mapping[str, Any]]) -> list[FileStat]:
+    """One folder's items as its listing names them (``listed_names``).
+
+    Args:
+        items (Sequence[dict]): Drive file resources of one folder.
+    """
+    rows: list[FileStat] = []
+    for item, name in zip(items, listed_names(items), strict=True):
+        row = stat_from_item(item)
+        rows.append(row if row.name == name else replace(row, name=name))
+    return rows
 
 
 def resource_type_for(mime: str) -> str:
@@ -124,8 +199,9 @@ async def live_row(
     A listed row names its item by id, and another client may have moved,
     renamed or trashed the item since: a change made by that id would land
     on a file at another path. One ``files.get`` confirms the item still
-    has the name and the folders the listing gave it; otherwise that folder
-    is listed again, and what it names at the path answers, None for
+    has the name and the folders the listing gave it, the name with its id
+    when another item of the folder shares it; otherwise that folder is
+    listed again, and what it names at the path answers, None for
     nothing. A row that names no folder (a Shared Drive) is taken as is.
 
     Args:
@@ -147,15 +223,15 @@ async def live_row(
         row = stat_from_item(item)
         if (
             not item.get("trashed")
-            and row.name == entry.name
+            and entry.name in (row.name, _with_id(item, row.name))
             and row.extra.get("parents") == folders
         ):
-            return row
+            return replace(row, name=entry.name)
     files = await drive.list_files(
         folder_id=folders[0], drive_id=entry.extra.get("drive_id")
     )
     return next(
-        (row for row in map(stat_from_item, files) if row.name == entry.name),
+        (row for row in listed_rows(files) if row.name == entry.name),
         None,
     )
 
@@ -191,7 +267,7 @@ async def readdir(
         drive_id = entry.extra.get("drive_id")
     drive = accessor.drive
     files = await drive.list_files(folder_id=folder_id, drive_id=drive_id)
-    rows = [stat_from_item(f) for f in files]
+    rows = listed_rows(files)
     complete = True
     if folder_id == "root" and not target.vfs_path.strip("/"):
         # Shared Drive enumeration is best-effort: if the account can't list

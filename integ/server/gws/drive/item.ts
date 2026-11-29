@@ -17,43 +17,17 @@ import { initialDocTab } from '../docs/body.ts'
 import { newSlide } from '../slides/page.ts'
 import { newTab } from '../sheets/grid.ts'
 import type { GwsState } from '../store/state.ts'
-import type { DriveItem, Revision } from '../store/types.ts'
-import type { JsonObj } from '../wire/json.ts'
-import { DOC_MIME, FOLDER_MIME, OWNER, SHEET_MIME, SLIDE_MIME, isNativeMime } from '../wire/mime.ts'
+import type { DriveItem } from '../store/types.ts'
+import { DOC_MIME, FOLDER_MIME, FORM_MIME, SHEET_MIME, SLIDE_MIME } from '../wire/mime.ts'
 import { ROOT } from './parents.ts'
 
 export function md5(data: Buffer): string {
   return createHash('md5').update(data).digest('hex')
 }
 
-function digest(algorithm: string, data: Buffer): string {
-  return createHash(algorithm).update(data).digest('hex')
-}
-
-export function fmtFile(item: DriveItem): JsonObj {
-  const out: JsonObj = {
-    kind: 'drive#file',
-    id: item.id,
-    name: item.name,
-    mimeType: item.mimeType,
-    parents: [...item.parents],
-    trashed: item.trashed,
-    createdTime: item.createdTime,
-    modifiedTime: item.modifiedTime,
-    owners: [OWNER],
-    capabilities: { canEdit: true },
-  }
-  if (item.driveId !== undefined) out.driveId = item.driveId
-  if (!isNativeMime(item.mimeType) && item.mimeType !== FOLDER_MIME) {
-    out.size = String(item.content.length)
-    out.md5Checksum = md5(item.content)
-    out.sha1Checksum = digest('sha1', item.content)
-    out.sha256Checksum = digest('sha256', item.content)
-  }
-  if (item.revisions.length > 0) {
-    out.headRevisionId = (item.revisions[item.revisions.length - 1] as Revision).id
-  }
-  return out
+// An editor file (Docs, Sheets, Slides, Forms), which Drive stores no bytes of.
+function isEditorMime(mime: string): boolean {
+  return mime === DOC_MIME || mime === SHEET_MIME || mime === SLIDE_MIME || mime === FORM_MIME
 }
 
 export function pushRevision(item: DriveItem): void {
@@ -92,14 +66,22 @@ export function createDriveItem(
   content: Buffer = Buffer.alloc(0),
   id?: string,
 ): DriveItem {
+  // An editor file's version is what Drive settles at a moment after the
+  // create, its first content written (4, a form 5); a file with bytes keeps
+  // the name they arrived under.
+  const editor = isEditorMime(mimeType)
+  const blob = !editor && mimeType !== FOLDER_MIME
   const item: DriveItem = {
     id: id ?? st.nextId('f'),
     name,
     mimeType,
     parents: parents.length > 0 ? parents : [ROOT],
     trashed: false,
+    starred: false,
     createdTime: st.now(),
     modifiedTime: '',
+    version: mimeType === FORM_MIME ? 5 : editor ? 4 : 1,
+    originalFilename: blob ? name : '',
     content,
     revisions: [],
     permissions: [],
@@ -107,7 +89,7 @@ export function createDriveItem(
   item.modifiedTime = item.createdTime
   const parentDrive = st.files.get(item.parents[0] ?? '')?.driveId
   if (parentDrive !== undefined) item.driveId = parentDrive
-  if (!isNativeMime(mimeType) && mimeType !== FOLDER_MIME) pushRevision(item)
+  if (blob) pushRevision(item)
   st.files.set(item.id, item)
   st.noteChange(item.id)
   autoLink(st, item)
@@ -131,5 +113,6 @@ export function touchNative(st: GwsState, id: string): void {
   const file = st.files.get(id)
   if (file === undefined) return
   file.modifiedTime = st.now()
+  file.version += 1
   st.noteChange(id)
 }

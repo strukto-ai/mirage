@@ -13,31 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import logging
-from collections.abc import AsyncIterator, Mapping
-from typing import Any
+from collections.abc import AsyncIterator
 
 import aiohttp
 
 from mirage.accessor.gdrive import GDriveAccessor
-from mirage.core.gdrive.readdir import readdir, stat_from_item
+from mirage.core.gdrive.readdir import listed_names, listed_rows, readdir
 from mirage.core.google.client import GoogleApiError
-from mirage.core.google.drive import FOLDER_MIME, MIME_TO_EXT, DriveFile
+from mirage.core.google.drive import FOLDER_MIME, DriveFile
 from mirage.types import DirListing, FileStat, FileType, PathSpec
 
 logger = logging.getLogger(__name__)
 
 PARENTS_PER_QUERY = 40
-
-
-def vfs_name(item: Mapping[str, Any]) -> str:
-    """The rendered vfs filename for a Drive item.
-
-    Args:
-        item (dict): Drive file resource.
-    """
-    ext = MIME_TO_EXT.get(item.get("mimeType", ""))
-    name = str(item["name"])
-    return f"{name}{ext}" if ext else name
 
 
 async def iter_tree(
@@ -51,7 +39,8 @@ async def iter_tree(
     The walk goes a level at a time, the level's folders listed together
     (``list_level``). Children are visited in vfs-name order so every
     traversal-based command (find, du) is deterministic, mirroring the
-    msgraph iter_tree contract.
+    msgraph iter_tree contract, each under the name its folder's listing
+    gives it (``listed_names``).
 
     Args:
         accessor (GDriveAccessor): backend accessor.
@@ -68,8 +57,11 @@ async def iter_tree(
         )
         below: list[tuple[str, str, str | None]] = []
         for rel, fid, did in level:
-            for item in sorted(children[fid], key=vfs_name):
-                name = vfs_name(item)
+            items = children[fid]
+            for name, item in sorted(
+                zip(listed_names(items), items, strict=True),
+                key=lambda pair: pair[0],
+            ):
                 child_rel = f"{rel}/{name}" if rel else name
                 is_dir = item.get("mimeType") == FOLDER_MIME
                 yield child_rel, item, is_dir
@@ -146,8 +138,9 @@ async def tree(
 
     The folder's own children are its listing, so the mount root keeps
     its Shared Drives and a folder that is not there raises what a
-    listing raises. Of two items with one name in a folder, the one its
-    listing keeps, the last, stands. None when that listing is short
+    listing raises. Each item sits under the name its folder's listing
+    gives it, so of two items with one name the newest keeps it and the
+    other takes its id (``listed_rows``). None when that listing is short
     (Shared Drives it could not list), or when a level below it fails, so
     the walk lists what is there and reports, or skips, each folder on
     its own.
@@ -181,8 +174,7 @@ async def tree(
         below: dict[str, tuple[str, str | None]] = {}
         for rel, (folder_id, drive_id) in level.items():
             rows = sorted(
-                map(stat_from_item, children[folder_id]),
-                key=lambda row: row.name,
+                listed_rows(children[folder_id]), key=lambda row: row.name
             )
             below.update(_placed(found, rel, rows, drive_id))
         level = below

@@ -371,7 +371,7 @@ async function main(): Promise<void> {
       badPass.close()
       check(
         'smtp refuses an unseeded run',
-        refusedRun.includes('no such account'),
+        refusedRun.includes('no account integ@example.com in run no-such-run'),
         refusedRun.slice(0, 100),
       )
       const badName = createTransport({
@@ -446,6 +446,7 @@ async function main(): Promise<void> {
       await a.logout()
     }
 
+    await xoauth2Checks(fake)
     await manifestChecks()
     await mimeChecks()
     await accountChecks()
@@ -454,6 +455,66 @@ async function main(): Promise<void> {
     process.stdout.write(`mail selftest: ${String(checks)} checks passed\n`)
   } finally {
     fake.child.kill('SIGTERM')
+  }
+}
+
+// An OAuth account signs in with SASL XOAUTH2 on both arms, its bearer token
+// read where a password is, so the token names the run. imapflow sends the
+// token inline (SASL-IR); a refused one is answered with the error
+// continuation first, and imapflow's empty line before the NO.
+async function xoauth2Checks(fake: Fake): Promise<void> {
+  const oauth = (accessToken: string): ImapFlow =>
+    new ImapFlow({
+      host: '127.0.0.1',
+      port: fake.imapPort,
+      secure: false,
+      auth: { user: OTHER, accessToken },
+      logger: false,
+    })
+  const signed = oauth(RUN_A)
+  await signed.connect()
+  try {
+    const listed = (await signed.list()).map((box) => box.path)
+    check('XOAUTH2 signs in to IMAP with the run as its token', listed.includes('INBOX'))
+  } finally {
+    await signed.logout()
+  }
+  let refused = ''
+  try {
+    await oauth('no-such-run').connect()
+  } catch (err: unknown) {
+    refused = detailOf(err)
+  }
+  check('a token for no run is refused', refused.includes('no account'), refused.slice(0, 100))
+  const transport = createTransport({
+    host: '127.0.0.1',
+    port: fake.smtpPort,
+    secure: false,
+    auth: { type: 'OAuth2', user: USER, accessToken: RUN_A },
+    tls: { rejectUnauthorized: false },
+  })
+  await transport.sendMail({
+    from: USER,
+    to: OTHER,
+    subject: 'delivered over xoauth2',
+    text: 'sent with a token',
+  })
+  transport.close()
+  const reader = oauth(RUN_A)
+  await reader.connect()
+  try {
+    const inbox = await reader.getMailboxLock('INBOX')
+    try {
+      const got = (await reader.search(
+        { subject: 'delivered over xoauth2' },
+        { uid: true },
+      )) as number[]
+      check('SMTP XOAUTH2 delivered into the run its token names', got.length === 1)
+    } finally {
+      inbox.release()
+    }
+  } finally {
+    await reader.logout()
   }
 }
 

@@ -97,6 +97,26 @@ describe('gdrive write', () => {
     expect(await account.items()).toHaveLength(1)
   })
 
+  it('changes the older file of a shared name by its listed name', async () => {
+    const old = await account.upload('a.txt', 'old')
+    const made = await account.upload('a.txt', 'new')
+    await account.patch(old, { modifiedTime: '2026-01-05T09:00:00.000Z' })
+    await account.patch(made, { modifiedTime: '2026-01-06T09:00:00.000Z' })
+    await written(`/a__${old}.txt`, 'changed')
+    expect(await account.content(old)).toBe('changed')
+    expect(await account.content(made)).toBe('new')
+    expect(await account.items()).toHaveLength(2)
+  })
+
+  it.each([
+    ['model.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['notes.txt', 'text/plain'],
+    ['blob.weird', 'application/octet-stream'],
+  ])('types an upload of %s by its extension', async (name, mime) => {
+    await written(`/${name}`, 'x')
+    expect((await account.find(name))?.mimeType).toBe(mime)
+  })
+
   it('missing parent raises ENOENT', async () => {
     await expect(written('/no/f.txt', 'x')).rejects.toMatchObject({ code: 'ENOENT' })
   })

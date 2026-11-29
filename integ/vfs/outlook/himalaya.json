@@ -1,0 +1,56 @@
+{
+  "cases": [
+    {
+      "id": "outlook_himalaya_lists_the_graph_inbox_over_imap",
+      "seq": 535200,
+      "targets": [
+        "outlook"
+      ],
+      "command": "himalaya --json envelope list | jq -r '.envelopes[] | [.id, .subject] | @tsv'",
+      "expect": {
+        "exit": 0,
+        "stdout": "4\tInvoice 4471\n3\tServer alert: worker-3\n2\tStandup notes\n1\tQ2 Budget Review\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_himalaya_reads_a_graph_message_and_its_attachments",
+      "seq": 535201,
+      "targets": [
+        "outlook"
+      ],
+      "command": "himalaya message read 1 | head -n 4; himalaya message read 1 | grep -x 'final numbers due friday'; himalaya --json attachment list 1 | jq -r '.attachments[].filename'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Date: Mon, 5 Jan 2026 09:29:41 +0000\nFrom: Lila Chen <lila@contoso.com>\nTo: Integ <integ@contoso.com>\nSubject: Q2 Budget Review\nfinal numbers due friday\nbudget.csv\nnotes.txt\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_himalaya_send_lands_in_sent_items_with_its_attachment",
+      "seq": 535202,
+      "targets": [
+        "outlook"
+      ],
+      "command": "himalaya message compose --to lila@contoso.com --subject 'Budget reply' --body 'numbers attached' --attach /mail/Inbox/2026-01-05/Q2_Budget_Review__AAkALg-msg-0001=/budget.csv --send; ls '/mail/Sent Items/2026-01-09' '/mail/Sent Items/2026-01-09/Budget_reply__AAkALg-imap-10='; cat '/mail/Sent Items/2026-01-09/Budget_reply__AAkALg-imap-10=/budget.csv'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Message successfully sent\n/mail/Sent Items/2026-01-09:\nBudget_reply__AAkALg-imap-10=\nBudget_reply__AAkALg-imap-10=.outlook.json\n\n/mail/Sent Items/2026-01-09/Budget_reply__AAkALg-imap-10=:\nbudget.csv\namount,category\n120,travel\n80,meals\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "outlook_himalaya_sent_copy_reads_as_graph_fields",
+      "seq": 535203,
+      "targets": [
+        "outlook"
+      ],
+      "command": "jq -c '[.subject, [.from.emailAddress.address], [.toRecipients[].emailAddress.address], .hasAttachments, .receivedDateTime]' '/mail/Sent Items/2026-01-09/Budget_reply__AAkALg-imap-10=.outlook.json'",
+      "expect": {
+        "exit": 0,
+        "stdout": "[\"Budget reply\",[\"integ@contoso.com\"],[\"lila@contoso.com\"],true,\"2026-01-09T09:00:01Z\"]\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

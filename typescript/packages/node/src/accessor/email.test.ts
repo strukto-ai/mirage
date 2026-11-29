@@ -73,3 +73,117 @@ it('drops an IMAP client whose socket the server reset and connects afresh', asy
     server.close()
   }
 })
+
+it('signs in with XOAUTH2 for an access token, asked at each connection', async () => {
+  // The server offers XOAUTH2 as Outlook does; the token function is asked as
+  // each connection logs in, so a reconnect sends a fresh token. Mirrors
+  // test_email.py.
+  const sent: string[] = []
+  const sockets: net.Socket[] = []
+  const server = net.createServer((sock) => {
+    sockets.push(sock)
+    sock.on('error', () => undefined)
+    sock.write('* OK [CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR] ready\r\n')
+    let buf = ''
+    sock.on('data', (chunk) => {
+      buf += String(chunk)
+      let end = buf.indexOf('\r\n')
+      while (end >= 0) {
+        const [tag, cmd, mechanism, blob] = buf.slice(0, end).split(' ')
+        buf = buf.slice(end + 2)
+        if (cmd?.toUpperCase() === 'CAPABILITY') {
+          sock.write('* CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR\r\n')
+        }
+        if (cmd?.toUpperCase() === 'AUTHENTICATE' && mechanism === 'XOAUTH2') {
+          sent.push(Buffer.from(blob ?? '', 'base64').toString())
+        }
+        sock.write(`${tag ?? '*'} OK done\r\n`)
+        end = buf.indexOf('\r\n')
+      }
+    })
+  })
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve((server.address() as net.AddressInfo).port)
+    })
+  })
+  const tokens = ['first', 'second']
+  const accessor = new EmailAccessor({
+    imapHost: '127.0.0.1',
+    imapPort: port,
+    useSsl: false,
+    smtpHost: '127.0.0.1',
+    smtpPort: 9,
+    username: 'u@example.com',
+    accessToken: () => tokens.shift() ?? '',
+    maxMessages: 200,
+    saveCopy: true,
+    sentFolder: null,
+    trashFolder: null,
+  })
+  try {
+    const first = await accessor.getImap()
+    const closed = new Promise((resolve) => first.once('close', resolve))
+    for (const sock of sockets) sock.resetAndDestroy()
+    await closed
+    await accessor.getImap()
+    expect(sent).toEqual([
+      'user=u@example.com\x01auth=Bearer first\x01\x01',
+      'user=u@example.com\x01auth=Bearer second\x01\x01',
+    ])
+  } finally {
+    await accessor.close()
+    server.close()
+  }
+})
+
+it('surfaces a token refused at once, with no challenge first', async () => {
+  // Exchange answers a refused XOAUTH2 token with its NO straight away, where
+  // Gmail sends an error continuation first. Mirrors test_imap.py.
+  const server = net.createServer((sock) => {
+    sock.on('error', () => undefined)
+    sock.write('* OK The Microsoft Exchange IMAP4 service is ready.\r\n')
+    let buf = ''
+    sock.on('data', (chunk) => {
+      buf += String(chunk)
+      let end = buf.indexOf('\r\n')
+      while (end >= 0) {
+        const [tag, cmd] = buf.slice(0, end).split(' ')
+        buf = buf.slice(end + 2)
+        if (cmd?.toUpperCase() === 'CAPABILITY') {
+          sock.write('* CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR\r\n')
+        }
+        const refused = cmd?.toUpperCase() === 'AUTHENTICATE'
+        sock.write(`${tag ?? '*'} ${refused ? 'NO AUTHENTICATE failed.' : 'OK done'}\r\n`)
+        end = buf.indexOf('\r\n')
+      }
+    })
+  })
+  const port = await new Promise<number>((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      resolve((server.address() as net.AddressInfo).port)
+    })
+  })
+  const accessor = new EmailAccessor({
+    imapHost: '127.0.0.1',
+    imapPort: port,
+    useSsl: false,
+    smtpHost: '127.0.0.1',
+    smtpPort: 9,
+    username: 'u@example.com',
+    accessToken: 'stale',
+    maxMessages: 200,
+    saveCopy: true,
+    sentFolder: null,
+    trashFolder: null,
+  })
+  try {
+    await expect(accessor.getImap()).rejects.toMatchObject({
+      authenticationFailed: true,
+      responseText: 'AUTHENTICATE failed.',
+    })
+  } finally {
+    await accessor.close()
+    server.close()
+  }
+})

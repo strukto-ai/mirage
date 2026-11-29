@@ -2417,6 +2417,9 @@
       "service": "outlook",
       "facet": "email",
       "mail": "outlook/v1",
+      "clis": [
+        "himalaya"
+      ],
       "mounts": [
         {
           "path": "/mail",

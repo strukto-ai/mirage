@@ -925,19 +925,20 @@ async function openEmail(target: Target): Promise<Open> {
   // it accepts. The registry camelizes onto declared fields.
   // h1 and h2 are the same spec installed twice: two head words, two
   // accounts, and neither shares the mount's account, so a line's
-  // behavior proves which config it ran under.
-  const integ = {
+  // behavior proves which config it ran under. h2 signs in with an access
+  // token, SASL XOAUTH2 on both arms, which the fake reads where a password
+  // is, so the run is its token.
+  const server = {
     imap_host: host,
     imap_port: EMAIL_IMAP_PORT,
     smtp_host: host,
     smtp_port: EMAIL_SMTP_PORT,
-    username: EMAIL_USERNAME,
-    password,
     use_ssl: false,
     trash_folder: 'Trash',
   }
+  const integ = { ...server, username: EMAIL_USERNAME, password }
   const alpha = { ...integ, username: EMAIL_USERNAME_ALPHA }
-  const beta = { ...integ, username: EMAIL_USERNAME_BETA }
+  const beta = { ...server, username: EMAIL_USERNAME_BETA, access_token: password }
   const installs: Record<string, Record<string, unknown>> = {
     himalaya: integ,
     h1: alpha,
@@ -1320,6 +1321,13 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
 // The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
 // a target's `mail` names one of its fixtures.
 const OUTLOOK_FIXTURES = 'outlook'
+// The fake's IMAP and SMTP ports, which CI pins beside its Graph port, and the
+// instant its clock starts at, so a message himalaya sends lands on a day a
+// golden can name.
+const OUTLOOK_IMAP_PORT = Number(process.env.OUTLOOK_IMAP_PORT ?? '3145')
+const OUTLOOK_SMTP_PORT = Number(process.env.OUTLOOK_SMTP_PORT ?? '3027')
+const OUTLOOK_EPOCH = '2026-01-09T09:00:00Z'
+const OUTLOOK_USERNAME = 'integ@contoso.com'
 
 // The Graph mail fake (integ/server/outlook/). Each target takes its own
 // MAILBOX, read off the bearer token the client sends on every call, and a
@@ -1338,7 +1346,11 @@ async function openOutlook(target: Target): Promise<Open> {
   const reset = await fetch(`${base}/reset`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tenants: [token], fixture: mail.slice(prefix.length) }),
+    body: JSON.stringify({
+      tenants: [token],
+      fixture: mail.slice(prefix.length),
+      epoch: OUTLOOK_EPOCH,
+    }),
   })
   if (!reset.ok) throw new Error(`outlook reset failed: ${String(reset.status)}`)
   const mounts: Record<string, OutlookVFS | RAMVFS> = {}
@@ -1347,6 +1359,24 @@ async function openOutlook(target: Target): Promise<Open> {
       m.vfs === 'ram' ? new RAMVFS() : new OutlookVFS({ accessToken: token, graphBaseUrl: base })
   }
   const ws = new Workspace(mounts, { ...WORKSPACE_OPTIONS, ...permissionOptions(target) })
+  // himalaya reaches the mailbox the mount reads over the fake's IMAP and
+  // SMTP, signed in with its token (XOAUTH2), as it reaches Outlook. Exchange
+  // files a sent message into Sent Items itself, so the install saves no copy
+  // of its own.
+  const host = new URL(base).hostname
+  for (const name of target.clis ?? []) {
+    if (name !== 'himalaya') throw new Error(`outlook target: unknown cli ${name}`)
+    ws.registerCli(name, HIMALAYA, {
+      imap_host: host,
+      imap_port: OUTLOOK_IMAP_PORT,
+      smtp_host: host,
+      smtp_port: OUTLOOK_SMTP_PORT,
+      username: OUTLOOK_USERNAME,
+      access_token: token,
+      use_ssl: false,
+      save_copy: false,
+    })
+  }
   return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 

@@ -98,7 +98,7 @@ describe('gslides read token', () => {
         // the listing and on the lookup.
         const listing = await account.run.call<DriveListing>(
           'GET',
-          `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'` }).toString()}`,
+          `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'`, fields: '*' }).toString()}`,
         )
         const files = listing.files.map((row) =>
           row.id === id ? { ...row, modifiedTime: '' } : row,

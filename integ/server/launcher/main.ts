@@ -32,10 +32,12 @@ import { httpFake } from '../http/fake.ts'
 import { linearFake } from '../linear/fake.ts'
 import { mailFake } from '../mail/fake.ts'
 import { startMailArms } from '../mail/arms.ts'
+import { mailBackend } from '../mail/backend.ts'
 import { mem0Fake } from '../mem0/fake.ts'
 import { notionFake } from '../notion/fake.ts'
 import { onedriveFake } from '../onedrive/fake.ts'
 import { outlookFake } from '../outlook/fake.ts'
+import { outlookBackend } from '../outlook/imap.ts'
 import { slackFake } from '../slack/fake.ts'
 import { tavilyFake } from '../tavily/fake.ts'
 import { trelloFake } from '../trello/fake.ts'
@@ -162,7 +164,14 @@ const REGISTRY: Record<string, Entry> = {
   mem0: plain(mem0Fake),
   notion: plain(notionFake),
   onedrive: plain(onedriveFake),
-  outlook: plain(outlookFake),
+  outlook: withArms(outlookFake, async (runtime, o) =>
+    startMailArms(
+      outlookBackend(runtime),
+      portOf(o.extras, 'imapPort'),
+      portOf(o.extras, 'smtpPort'),
+      'OUTLOOK',
+    ),
+  ),
   slack: plain(slackFake),
   tavily: plain(tavilyFake),
   trello: plain(trelloFake),
@@ -178,7 +187,7 @@ const REGISTRY: Record<string, Entry> = {
     startHubArms(runtime, portOf(o.extras, 'mcpPort')),
   ),
   mail: withArms(mailFake, async (runtime, o) =>
-    startMailArms(runtime, portOf(o.extras, 'imapPort'), portOf(o.extras, 'smtpPort')),
+    startMailArms(mailBackend(runtime), portOf(o.extras, 'imapPort'), portOf(o.extras, 'smtpPort')),
   ),
 }
 

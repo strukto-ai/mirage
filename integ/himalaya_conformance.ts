@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 
 import { start } from './server/kit/typescript/index.ts'
 import { startMailArms } from './server/mail/arms.ts'
+import { mailBackend } from './server/mail/backend.ts'
 import { mailFake } from './server/mail/fake.ts'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
@@ -35,6 +36,9 @@ const HIMALAYA_VERSION = '2.2.1'
 const RUN = 'conformance1'
 const ACCOUNTS = ['integ', 'alpha', 'beta']
 const SHIMS: Record<string, string> = { himalaya: 'integ', h1: 'alpha', h2: 'beta' }
+// The accounts that sign in with an access token, SASL XOAUTH2 on both arms,
+// as the runners install h2; the fake reads the token where a password is.
+const OAUTH_ACCOUNTS = new Set(['beta'])
 
 interface Expect {
   exit: number
@@ -70,6 +74,16 @@ function resolveBinary(): string | null {
   return found.status === 0 ? found.stdout.trim() : null
 }
 
+// One protocol's SASL block for an account: PLAIN with the run as its
+// password, or XOAUTH2 with the run as its token.
+function sasl(protocol: string, account: string): string {
+  return OAUTH_ACCOUNTS.has(account)
+    ? `${protocol}.sasl.xoauth2.username = "${account}@example.com"
+${protocol}.sasl.xoauth2.token.raw = "${RUN}"`
+    : `${protocol}.sasl.plain.username = "${account}@example.com"
+${protocol}.sasl.plain.password.raw = "${RUN}"`
+}
+
 function configToml(imapPort: string, smtpPort: string): string {
   return ACCOUNTS.map(
     (account, index) => `[accounts.${account}]
@@ -77,12 +91,10 @@ email = "${account}@example.com"
 ${index === 0 ? 'default = true' : ''}
 imap.server = "imap://127.0.0.1:${imapPort}"
 imap.starttls = false
-imap.sasl.plain.username = "${account}@example.com"
-imap.sasl.plain.password.raw = "${RUN}"
+${sasl('imap', account)}
 smtp.server = "smtp://127.0.0.1:${smtpPort}"
 smtp.starttls = false
-smtp.sasl.plain.username = "${account}@example.com"
-smtp.sasl.plain.password.raw = "${RUN}"
+${sasl('smtp', account)}
 mailbox.alias.trash = "Trash"
 message.send.save-copy = "Sent"
 `,
@@ -128,7 +140,7 @@ async function main(): Promise<void> {
   const cases = [...battery.cases].sort((a, b) => a.seq - b.seq)
 
   const http = await start(mailFake, 0)
-  const arms = await startMailArms(http.runtime, 0, 0)
+  const arms = await startMailArms(mailBackend(http.runtime), 0, 0)
   const imapUrl = arms.announces.find((one) => one.token === 'MAIL_IMAP_URL')?.url ?? ''
   const smtpUrl = arms.announces.find((one) => one.token === 'MAIL_SMTP_URL')?.url ?? ''
 

@@ -22,6 +22,8 @@ import { readdir } from './readdir.ts'
 import { PARENTS_PER_QUERY, iterTree, listLevel, tree } from './tree.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'
+const EARLY = '2026-01-05T09:00:00.000Z'
+const LATE = '2026-01-06T09:00:00.000Z'
 
 let origin: string
 let account: GoogleAccount
@@ -144,17 +146,42 @@ describe('gdrive tree', () => {
     expect(await levels()).toEqual([])
   })
 
-  it('keeps the last of two rows with one name', async () => {
+  it('names the older of two folders of one name by its id', async () => {
     const first = await account.folder('twin')
     const second = await account.folder('twin')
-    // Drive lists newest first: the second folder, older, is the last row.
     await account.patch(first, { modifiedTime: '2021-01-01T00:00:00Z' })
     await account.patch(second, { modifiedTime: '2020-01-01T00:00:00Z' })
     await account.upload('one.txt', '1', first)
     await account.upload('two.txt', '2', second)
     const found = await tree(account.driveAccessor(), scope())
-    expect([...(found?.keys() ?? [])].sort()).toEqual(['twin', 'twin/two.txt'])
-    expect(found?.get('twin')?.extra.file_id).toBe(second)
+    expect([...(found?.keys() ?? [])].sort()).toEqual([
+      'twin',
+      'twin/one.txt',
+      `twin__${second}`,
+      `twin__${second}/two.txt`,
+    ])
+    expect(found?.get('twin')?.extra.file_id).toBe(first)
+    expect(found?.get(`twin__${second}`)?.extra.file_id).toBe(second)
+  })
+
+  it('walks a shared name as its folder lists it', async () => {
+    const sub = await account.folder('sub')
+    const old = await account.upload('a.txt', 'old', sub)
+    const made = await account.upload('a.txt', 'new!', sub)
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    const walked: [string, string][] = []
+    for await (const [rel, item] of iterTree(account.driveAccessor(), scope(), 'root', null)) {
+      walked.push([rel, item.id])
+    }
+    expect(walked).toEqual([
+      ['sub', sub],
+      ['sub/a.txt', made],
+      [`sub/a__${old}.txt`, old],
+    ])
+    const found = await tree(account.driveAccessor(), scope())
+    expect(found?.get('sub/a.txt')?.size).toBe(4)
+    expect(found?.get(`sub/a__${old}.txt`)?.extra.file_id).toBe(old)
   })
 })
 

@@ -19,10 +19,10 @@ import { parseMultipartRelated } from '../gmail/mime.ts'
 import type { C } from '../store/client.ts'
 import { copyDocTabs } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
-import type { DriveItem, Permission, Revision } from '../store/types.ts'
+import type { DriveItem, Permission } from '../store/types.ts'
 import { asObj, asStr, asStrArr, asBool } from '../wire/json.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { FOLDER_MIME, OWNER } from '../wire/mime.ts'
+import { FOLDER_MIME } from '../wire/mime.ts'
 import {
   NOT_FOUND,
   driveError,
@@ -32,12 +32,46 @@ import {
   isReply,
   media,
   noContent,
-  ok,
 } from '../wire/reply.ts'
 import type { Ctx } from '../../kit/typescript/index.ts'
-import { createDriveItem, deleteTree, fmtFile, pushRevision } from './item.ts'
+import { createDriveItem, deleteTree, pushRevision } from './item.ts'
 import { exportFile, listFiles } from './list.ts'
-import { ROOT, followParentDrive, movedParents, refuseParents } from './parents.ts'
+import {
+  ROOT,
+  ROOT_ID,
+  followParentDrive,
+  movedParents,
+  refuseParents,
+  storedParent,
+} from './parents.ts'
+import {
+  DEFAULTS,
+  driveReply,
+  driveUser,
+  fileResource,
+  listedFile,
+  listedPermission,
+  listedRevision,
+  permissionOf,
+  permissionResource,
+  permissionsOf,
+  revisionResource,
+  updatedType,
+  uploadType,
+} from './resource.ts'
+import {
+  ABOUT,
+  CHANGE_LIST,
+  DRIVE,
+  DRIVE_LIST,
+  FILE,
+  GENERATED_IDS,
+  PERMISSION,
+  PERMISSION_LIST,
+  REVISION,
+  REVISION_LIST,
+  START_PAGE_TOKEN,
+} from './schema.ts'
 
 // The old fake spelled a resource id `[^/:]+`, so a path whose id half holds
 // an in-segment verb matched no route rather than being read as an id.
@@ -49,24 +83,24 @@ const QUOTA_BYTES = 15 * 1024 * 1024 * 1024
 
 type GwsCtx = Ctx<GwsState>
 
-function fmtRevision(r: Revision): JsonObj {
-  return {
-    kind: 'drive#revision',
-    id: r.id,
-    modifiedTime: r.modifiedTime,
-    md5Checksum: r.md5Checksum,
-    size: String(r.content.length),
-  }
-}
-
 // What files.get answers for `root`, the folder My Drive's top items name as
-// their parent.
-const MY_DRIVE: JsonObj = {
-  kind: 'drive#file',
-  id: ROOT,
-  name: 'My Drive',
-  mimeType: FOLDER_MIME,
-  owners: [OWNER],
+// their parent: a folder of its own with no parent.
+function myDrive(st: GwsState): DriveItem {
+  return {
+    id: ROOT_ID,
+    name: 'My Drive',
+    mimeType: FOLDER_MIME,
+    parents: [],
+    trashed: false,
+    starred: false,
+    createdTime: new Date(st.epochMs).toISOString(),
+    modifiedTime: new Date(st.epochMs).toISOString(),
+    version: 1,
+    originalFilename: '',
+    content: Buffer.alloc(0),
+    revisions: [],
+    permissions: [],
+  }
 }
 
 // Each file changed after the page token, at its newest state, and the token
@@ -74,26 +108,36 @@ const MY_DRIVE: JsonObj = {
 // which is all Drive sends for one.
 function listChanges(st: GwsState, query: URLSearchParams): Reply {
   const after = Number(query.get('pageToken') ?? '0')
-  const latest = new Map<string, number>()
-  for (const [seq, fileId] of st.changes) {
+  const latest = new Map<string, [number, string]>()
+  for (const [seq, fileId, time] of st.changes) {
     if (seq <= after) continue
     latest.delete(fileId)
-    latest.set(fileId, seq)
+    latest.set(fileId, [seq, time])
   }
   const changes: JsonValue[] = []
-  for (const fileId of latest.keys()) {
+  for (const [fileId, [, time]] of latest) {
     const item = st.files.get(fileId)
-    changes.push(
-      item === undefined
-        ? { kind: 'drive#change', changeType: 'file', fileId, removed: true }
-        : { kind: 'drive#change', changeType: 'file', fileId, removed: false, file: fmtFile(item) },
-    )
+    const entry: JsonObj = item === undefined ? {} : { file: listedFile(item) }
+    changes.push({
+      ...entry,
+      kind: 'drive#change',
+      type: 'file',
+      changeType: 'file',
+      time,
+      removed: item === undefined,
+      fileId,
+    })
   }
-  return ok({
-    kind: 'drive#changeList',
-    newStartPageToken: String(st.counters.get('change') ?? 0),
-    changes,
-  })
+  return driveReply(
+    query,
+    {
+      changes,
+      kind: 'drive#changeList',
+      newStartPageToken: String(st.counters.get('change') ?? 0),
+    },
+    CHANGE_LIST,
+    DEFAULTS.changeList,
+  )
 }
 
 function fileOr404(ctx: GwsCtx, key = 'id'): DriveItem | Reply {
@@ -103,40 +147,59 @@ function fileOr404(ctx: GwsCtx, key = 'id'): DriveItem | Reply {
 
 // A comma-separated id list as addParents and removeParents spell one.
 function idList(raw: string | null): string[] {
-  return raw === null ? [] : raw.split(',').filter((id) => id !== '')
+  return raw === null
+    ? []
+    : raw
+        .split(',')
+        .filter((id) => id !== '')
+        .map(storedParent)
+}
+
+// The parents a request body names, the root under either spelling.
+function bodyParents(raw: JsonValue | undefined): string[] | undefined {
+  return asStrArr(raw)?.map(storedParent)
 }
 
 function uploadCreate(ctx: GwsCtx): Reply {
   if (ctx.query.get('uploadType') === 'multipart') {
-    const { metadata, media: bytes } = parseMultipartRelated(
-      ctx.body,
-      header(ctx.headers, 'content-type'),
-    )
+    const {
+      metadata,
+      media: bytes,
+      mediaType,
+    } = parseMultipartRelated(ctx.body, header(ctx.headers, 'content-type'))
     const meta = asObj(JSON.parse(metadata) as JsonValue)
-    const parents = asStrArr(meta.parents) ?? []
+    const parents = bodyParents(meta.parents) ?? []
     const refused = refuseParents(ctx.db, parents)
     if (refused !== null) return refused
+    const name = String(meta.name ?? 'Untitled')
     const item = createDriveItem(
       ctx.db,
-      String(meta.name ?? 'Untitled'),
-      String(meta.mimeType ?? 'application/octet-stream'),
+      name,
+      uploadType(asStr(meta.mimeType), mediaType ?? undefined, name),
       parents,
       bytes,
     )
-    return ok(fmtFile(item))
+    return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
   }
-  const item = createDriveItem(ctx.db, 'Untitled', 'application/octet-stream', [], ctx.body)
-  return ok(fmtFile(item))
+  const type = uploadType(undefined, header(ctx.headers, 'content-type'), 'Untitled')
+  const item = createDriveItem(ctx.db, 'Untitled', type, [], ctx.body)
+  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
 }
 
+// New content: a media type that names one retypes the file, octet-stream
+// keeps its type; Drive counts it as two changes and records the current name
+// as the one the content arrived under.
 function uploadPatch(ctx: GwsCtx): Reply {
   const item = fileOr404(ctx)
   if (isReply(item)) return item
   item.content = ctx.body
+  item.mimeType = updatedType(item.mimeType, header(ctx.headers, 'content-type'))
   item.modifiedTime = ctx.db.now()
+  item.version += 2
+  item.originalFilename = item.name
   pushRevision(item)
   ctx.db.noteChange(item.id)
-  return ok(fmtFile(item))
+  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
 }
 
 function createFile(ctx: GwsCtx): Reply {
@@ -147,7 +210,7 @@ function createFile(ctx: GwsCtx): Reply {
   if (pinned !== undefined && ctx.db.files.has(pinned)) {
     return googleError(409, 'A file with that id already exists.', 'ALREADY_EXISTS')
   }
-  const parents = asStrArr(body.parents) ?? []
+  const parents = bodyParents(body.parents) ?? []
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const item = createDriveItem(
@@ -158,18 +221,28 @@ function createFile(ctx: GwsCtx): Reply {
     Buffer.alloc(0),
     pinned,
   )
-  return ok(fmtFile(item))
+  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
 }
 
+// about.get names no default: live Drive refuses it without `fields`.
 function about(ctx: GwsCtx): Reply {
-  return ok({
-    kind: 'drive#about',
-    user: { kind: 'drive#user', ...OWNER, permissionId: 'owner' },
-    storageQuota: {
-      limit: String(QUOTA_BYTES),
-      usage: String([...ctx.db.files.values()].reduce((n, f) => n + f.content.length, 0)),
+  const files = [...ctx.db.files.values()]
+  const used = (some: DriveItem[]): string => String(some.reduce((n, f) => n + f.content.length, 0))
+  return driveReply(
+    ctx.query,
+    {
+      kind: 'drive#about',
+      user: driveUser(),
+      storageQuota: {
+        limit: String(QUOTA_BYTES),
+        usage: used(files),
+        usageInDrive: used(files),
+        usageInDriveTrash: used(files.filter((f) => f.trashed)),
+      },
     },
-  })
+    ABOUT,
+    null,
+  )
 }
 
 function createDrive(ctx: GwsCtx): Reply {
@@ -180,7 +253,7 @@ function createDrive(ctx: GwsCtx): Reply {
   const root = createDriveItem(ctx.db, name, FOLDER_MIME, [], Buffer.alloc(0), id)
   root.parents = []
   root.driveId = id
-  return ok({ kind: 'drive#drive', id, name })
+  return driveReply(ctx.query, { kind: 'drive#drive', id, name }, DRIVE, DEFAULTS.drive)
 }
 
 function patchDrive(ctx: GwsCtx): Reply {
@@ -195,7 +268,12 @@ function patchDrive(ctx: GwsCtx): Reply {
     const root = ctx.db.files.get(drive.id)
     if (root !== undefined) root.name = name
   }
-  return ok({ kind: 'drive#drive', id: drive.id, name: drive.name })
+  return driveReply(
+    ctx.query,
+    { kind: 'drive#drive', id: drive.id, name: drive.name },
+    DRIVE,
+    DEFAULTS.drive,
+  )
 }
 
 function deleteDrive(ctx: GwsCtx): Reply {
@@ -248,18 +326,21 @@ function patchFile(ctx: GwsCtx): Reply {
   }
   const trashed = asBool(body.trashed)
   if (trashed !== undefined) item.trashed = trashed
+  const starred = asBool(body.starred)
+  if (starred !== undefined) item.starred = starred
   // modifiedTime is writable: a caller may set it, which Drive keeps to the
   // millisecond; any other update stamps the time of the change.
   item.modifiedTime = stamp === undefined ? ctx.db.now() : new Date(stamp).toISOString()
+  item.version += 1
   ctx.db.noteChange(item.id)
-  return ok(fmtFile(item))
+  return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
 }
 
 function copyFile(ctx: GwsCtx): Reply {
   const src = fileOr404(ctx)
   if (isReply(src)) return src
   const body = asObj(ctx.json())
-  const parents = asStrArr(body.parents) ?? [...src.parents]
+  const parents = bodyParents(body.parents) ?? [...src.parents]
   const refused = refuseParents(ctx.db, parents)
   if (refused !== null) return refused
   const copy = createDriveItem(
@@ -288,7 +369,7 @@ function copyFile(ctx: GwsCtx): Reply {
       slides: srcPres.slides.map((s) => ({ objectId: s.objectId, texts: new Map(s.texts) })),
     })
   }
-  return ok(fmtFile(copy))
+  return driveReply(ctx.query, fileResource(copy), FILE, DEFAULTS.file)
 }
 
 function addPermission(ctx: GwsCtx): Reply {
@@ -303,7 +384,7 @@ function addPermission(ctx: GwsCtx): Reply {
     ...(email === undefined ? {} : { emailAddress: email }),
   }
   item.permissions.push(permission)
-  return ok({ kind: 'drive#permission', ...permission })
+  return driveReply(ctx.query, permissionResource(permission), PERMISSION, DEFAULTS.permission)
 }
 
 function findPermission(ctx: GwsCtx): [DriveItem, Permission] | Reply {
@@ -325,10 +406,15 @@ export function driveRoutes(): KitRoute<C>[] {
 
     route('POST', '/drive/v3/drives', createDrive, { write: true }),
     route('GET', '/drive/v3/drives', (ctx) =>
-      ok({
-        kind: 'drive#driveList',
-        drives: [...ctx.db.drives.values()].map((d) => ({ kind: 'drive#drive', ...d })),
-      }),
+      driveReply(
+        ctx.query,
+        {
+          drives: [...ctx.db.drives.values()].map((d) => ({ kind: 'drive#drive', ...d })),
+          kind: 'drive#driveList',
+        },
+        DRIVE_LIST,
+        DEFAULTS.driveList,
+      ),
     ),
     route(
       'GET',
@@ -336,7 +422,12 @@ export function driveRoutes(): KitRoute<C>[] {
       (ctx) => {
         const drive = ctx.db.drives.get(ctx.params.id ?? '')
         if (drive === undefined) return NOT_FOUND
-        return ok({ kind: 'drive#drive', id: drive.id, name: drive.name })
+        return driveReply(
+          ctx.query,
+          { kind: 'drive#drive', id: drive.id, name: drive.name },
+          DRIVE,
+          DEFAULTS.drive,
+        )
       },
       ID,
     ),
@@ -355,11 +446,16 @@ export function driveRoutes(): KitRoute<C>[] {
       (ctx) => {
         const count = Number.parseInt(ctx.query.get('count') ?? String(DEFAULT_GENERATE_COUNT), 10)
         const total = Number.isNaN(count) || count < 1 ? DEFAULT_GENERATE_COUNT : count
-        return ok({
-          kind: 'drive#generatedIds',
-          space: ctx.query.get('space') ?? 'drive',
-          ids: Array.from({ length: total }, () => ctx.db.nextId('f')),
-        })
+        return driveReply(
+          ctx.query,
+          {
+            kind: 'drive#generatedIds',
+            space: ctx.query.get('space') ?? 'drive',
+            ids: Array.from({ length: total }, () => ctx.db.nextId('f')),
+          },
+          GENERATED_IDS,
+          DEFAULTS.generatedIds,
+        )
       },
       { write: true },
     ),
@@ -376,10 +472,15 @@ export function driveRoutes(): KitRoute<C>[] {
     ),
 
     route('GET', '/drive/v3/changes/startPageToken', (ctx) =>
-      ok({
-        kind: 'drive#startPageToken',
-        startPageToken: String(ctx.db.counters.get('change') ?? 0),
-      }),
+      driveReply(
+        ctx.query,
+        {
+          kind: 'drive#startPageToken',
+          startPageToken: String(ctx.db.counters.get('change') ?? 0),
+        },
+        START_PAGE_TOKEN,
+        DEFAULTS.startPageToken,
+      ),
     ),
     route('GET', '/drive/v3/changes', (ctx) => listChanges(ctx.db, ctx.query)),
     route('POST', '/drive/v3/files/:id/copy', copyFile, { write: true }),
@@ -391,7 +492,15 @@ export function driveRoutes(): KitRoute<C>[] {
     route('GET', '/drive/v3/files/:id/revisions', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
-      return ok({ kind: 'drive#revisionList', revisions: item.revisions.map(fmtRevision) })
+      return driveReply(
+        ctx.query,
+        {
+          revisions: item.revisions.map((r) => listedRevision(item, r)),
+          kind: 'drive#revisionList',
+        },
+        REVISION_LIST,
+        DEFAULTS.revisionList,
+      )
     }),
     route('GET', '/drive/v3/files/:id/revisions/:revisionId', (ctx) => {
       const item = fileOr404(ctx)
@@ -401,7 +510,7 @@ export function driveRoutes(): KitRoute<C>[] {
       if (ctx.query.get('alt') === 'media') {
         return media(revision.content, header(ctx.headers, 'range'))
       }
-      return ok(fmtRevision(revision))
+      return driveReply(ctx.query, revisionResource(item, revision), REVISION, DEFAULTS.revision)
     }),
     route(
       'DELETE',
@@ -421,16 +530,20 @@ export function driveRoutes(): KitRoute<C>[] {
     route('GET', '/drive/v3/files/:id/permissions', (ctx) => {
       const item = fileOr404(ctx)
       if (isReply(item)) return item
-      return ok({
-        kind: 'drive#permissionList',
-        permissions: item.permissions.map((p) => ({ ...p })),
-      })
+      return driveReply(
+        ctx.query,
+        { permissions: permissionsOf(item).map(listedPermission), kind: 'drive#permissionList' },
+        PERMISSION_LIST,
+        DEFAULTS.permissionList,
+      )
     }),
     route('POST', '/drive/v3/files/:id/permissions', addPermission, { write: true }),
     route('GET', '/drive/v3/files/:id/permissions/:permissionId', (ctx) => {
-      const found = findPermission(ctx)
-      if (!Array.isArray(found)) return found
-      return ok({ kind: 'drive#permission', ...found[1] })
+      const item = fileOr404(ctx)
+      if (isReply(item)) return item
+      const permission = permissionOf(item, ctx.params.permissionId ?? '')
+      if (permission === undefined) return googleError(404, 'Permission not found.', 'NOT_FOUND')
+      return driveReply(ctx.query, permission, PERMISSION, DEFAULTS.permission)
     }),
     route(
       'PATCH',
@@ -442,7 +555,7 @@ export function driveRoutes(): KitRoute<C>[] {
         // mock has no model for); type is immutable on the live API.
         const role = asStr(asObj(ctx.json()).role)
         if (role !== undefined) found[1].role = role
-        return ok({ kind: 'drive#permission', ...found[1] })
+        return driveReply(ctx.query, permissionResource(found[1]), PERMISSION, DEFAULTS.permission)
       },
       { write: true },
     ),
@@ -462,13 +575,15 @@ export function driveRoutes(): KitRoute<C>[] {
       'GET',
       '/drive/v3/files/:id',
       (ctx) => {
-        if (ctx.params.id === ROOT && !ctx.db.files.has(ROOT)) return ok(MY_DRIVE)
+        if (storedParent(ctx.params.id ?? '') === ROOT && !ctx.db.files.has(ROOT)) {
+          return driveReply(ctx.query, fileResource(myDrive(ctx.db)), FILE, DEFAULTS.file)
+        }
         const item = fileOr404(ctx)
         if (isReply(item)) return item
         if (ctx.query.get('alt') === 'media') {
           return media(item.content, header(ctx.headers, 'range'))
         }
-        return ok(fmtFile(item))
+        return driveReply(ctx.query, fileResource(item), FILE, DEFAULTS.file)
       },
       ID,
     ),

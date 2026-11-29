@@ -13,8 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { authorityHost, advertiseHost } from '../kit/typescript/index.ts'
-import type { Arm, Runtime } from '../kit/typescript/index.ts'
-import type { C } from './config.ts'
+import type { Arm } from '../kit/typescript/index.ts'
+import type { MailBackend } from './backend.ts'
 import { startImapServer } from './imap.ts'
 import { startSmtpServer } from './smtp.ts'
 
@@ -28,18 +28,22 @@ import { startSmtpServer } from './smtp.ts'
 // which builds an http:// URL: `http://host:3143` for an IMAP port is a working
 // string that says the wrong thing, and a harness copying it into a client's
 // config would be pointing an IMAP client at a scheme it does not speak.
+//
+// The backend is the world they serve, the mail fake's own or another fake's,
+// and `service` prefixes the announce tokens (`MAIL_IMAP_URL`).
 export async function startMailArms(
-  runtime: Runtime<C>,
+  backend: MailBackend,
   imapPort: number,
   smtpPort: number,
+  service = 'MAIL',
 ): Promise<Arm> {
-  const imap = await startImapServer(runtime, imapPort)
-  const smtp = await startSmtpServer(runtime, smtpPort)
+  const imap = await startImapServer(backend, imapPort)
+  const smtp = await startSmtpServer(backend, smtpPort)
   const host = authorityHost(advertiseHost())
   return {
     announces: [
-      { token: 'MAIL_IMAP_URL', url: `imap://${host}:${String(imap.port)}` },
-      { token: 'MAIL_SMTP_URL', url: `smtp://${host}:${String(smtp.port)}` },
+      { token: `${service}_IMAP_URL`, url: `imap://${host}:${String(imap.port)}` },
+      { token: `${service}_SMTP_URL`, url: `smtp://${host}:${String(smtp.port)}` },
     ],
     close: async () => {
       await Promise.all([imap.close(), smtp.close()])

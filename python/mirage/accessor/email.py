@@ -16,7 +16,7 @@ import asyncio
 
 from mirage.accessor.base import Accessor
 from mirage.accessor.imap import IMAPClient
-from mirage.core.email.config import EmailConfig
+from mirage.core.email.config import EmailConfig, access_token_of
 from mirage.vfs.secrets import reveal_secret
 
 
@@ -44,8 +44,14 @@ class EmailAccessor(Accessor):
                     self.config.use_ssl,
                     self.config.timeout,
                 )
-                response = await client.login(
-                    self.config.username, reveal_secret(self.config.password)
+                token = access_token_of(self.config)
+                response = await (
+                    client.login(
+                        self.config.username,
+                        reveal_secret(self.config.password),
+                    )
+                    if token is None
+                    else client.xoauth2(self.config.username, token)
                 )
                 if response.result != "OK":
                     detail = " ".join(

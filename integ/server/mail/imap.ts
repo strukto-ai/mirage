@@ -14,37 +14,21 @@
 
 import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
-import { bindHost, checkName } from '../kit/typescript/index.ts'
+import { bindHost } from '../kit/typescript/index.ts'
+import type { MailBackend, Mechanism } from './backend.ts'
 import { queue } from './queue.ts'
-import type { Runtime } from '../kit/typescript/index.ts'
-import { DEFAULT_MAILBOXES, INBOX, mailDomain, splitAddress, type C } from './config.ts'
+import { DEFAULT_MAILBOXES, INBOX } from './config.ts'
 import { SearchError, inSet, searchMessages, tokenize, type SearchMsg } from './search.ts'
-import {
-  appendMessage,
-  canonicalName,
-  createMailbox,
-  deleteMailbox,
-  mailboxOf,
-  mailboxesOf,
-  messagesOf,
-  removeMessage,
-  setFlags,
-  withSequence,
-  type Db,
-} from './store.ts'
+import { canonicalName, withSequence } from './store.ts'
 
-// The capability line every client reads before it decides how to talk. LITERAL+
-// matters: without it imapflow sends a synchronising literal and waits for the
-// `+ ` continuation, and a fake that answered neither hung the connection.
-// UIDPLUS is what makes APPEND report the UID it assigned, which the seeder
-// needs to know what it just wrote.
-// AUTH=PLAIN and SASL-IR are for the clients that refuse a bare LOGIN, real
-// himalaya among them.
-const CAPABILITIES = 'IMAP4rev1 LITERAL+ UIDPLUS ENABLE ID NAMESPACE AUTH=PLAIN SASL-IR'
+// The mechanisms AUTHENTICATE takes.
+const MECHANISMS = new Set(['PLAIN', 'XOAUTH2'])
 
-// The flags a mailbox advertises. \Recent is advertised but never set: this
-// fake has no session-scoped arrival state and every consumer reads \Seen.
-const FLAGS = '\\Answered \\Flagged \\Deleted \\Seen \\Draft'
+// Whether the backend's capability line names `extension`; MOVE and IDLE are
+// answered only where advertised.
+function advertises(arm: MailBackend, extension: string): boolean {
+  return arm.voice.capabilities.split(' ').includes(extension)
+}
 
 type State = 'unauth' | 'auth' | 'selected'
 
@@ -52,6 +36,8 @@ interface Session {
   socket: Socket
   state: State
   tenant: string
+  // The address the login named.
+  user: string
   run: string
   mailbox: string
   // EXAMINE's promise: the mailbox was opened READ-ONLY and stays that way
@@ -60,8 +46,11 @@ interface Session {
   // Set once the current command's literal has been read, so a line arriving
   // while a literal is outstanding is data rather than a command.
   pending: { need: number; chunks: Buffer[]; line: string } | null
-  // The tag of an AUTHENTICATE waiting for its credentials line.
-  saslTag: string | null
+  // An AUTHENTICATE waiting for a line from the client: its credentials, or
+  // the empty line that answers an XOAUTH2 refusal before its NO.
+  sasl: { tag: string; mechanism: string; refused: string | null } | null
+  // The tag of an IDLE waiting for the client's DONE.
+  idle: string | null
 }
 
 function write(session: Session, line: string): void {
@@ -129,7 +118,7 @@ function rawArgs(line: string, verb: string): string {
 }
 
 export function startImapServer(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   port: number,
 ): Promise<{
   server: Server
@@ -147,13 +136,15 @@ export function startImapServer(
       socket,
       state: 'unauth',
       tenant: '',
+      user: '',
       run: '',
       mailbox: '',
       readOnly: false,
       pending: null,
-      saslTag: null,
+      sasl: null,
+      idle: null,
     }
-    write(session, `* OK [CAPABILITY ${CAPABILITIES}] mirage mail fake ready`)
+    write(session, `* OK ${arm.voice.greeting}`)
     let buffer = Buffer.alloc(0)
     // Set after a literal's body is consumed: the command's terminating CRLF
     // arrives AFTER the body, and left in the buffer it reads as an empty
@@ -175,7 +166,7 @@ export function startImapServer(
           session.pending = null
           swallow = true
           const line = held.line
-          chain = chain.then(() => handle(runtime, session, line, body))
+          chain = chain.then(() => handle(arm, session, line, body))
           continue
         }
         if (swallow) {
@@ -202,7 +193,7 @@ export function startImapServer(
           if (literal[2] !== '+') write(session, '+ ready for literal data')
           continue
         }
-        chain = chain.then(() => handle(runtime, session, line, null))
+        chain = chain.then(() => handle(arm, session, line, null))
       }
     })
     socket.on('error', () => {
@@ -236,20 +227,31 @@ export function startImapServer(
   })
 }
 
-function db(runtime: Runtime<C>, session: Session): Db {
-  return runtime.pool.sql(session.run)
-}
-
 async function handle(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   line: string,
   literal: Buffer | null,
 ): Promise<void> {
-  if (session.saslTag !== null) {
-    const tag = session.saslTag
-    session.saslTag = null
-    await authenticate(runtime, session, tag, line.trim())
+  if (session.sasl !== null) {
+    const { tag, mechanism, refused } = session.sasl
+    session.sasl = null
+    if (refused !== null) {
+      write(session, `${tag} NO ${refused}`)
+      return
+    }
+    await authenticate(arm, session, tag, mechanism, line.trim())
+    return
+  }
+  if (session.idle !== null) {
+    const tag = session.idle
+    session.idle = null
+    write(
+      session,
+      line.trim().toUpperCase() === 'DONE'
+        ? `${tag} OK IDLE completed.`
+        : `${tag} BAD IDLE ends with DONE`,
+    )
     return
   }
   const cmd = parseCommand(line, literal)
@@ -258,7 +260,7 @@ async function handle(
     return
   }
   try {
-    await dispatch(runtime, session, cmd, line)
+    await dispatch(arm, session, cmd, line)
   } catch (err: unknown) {
     // A protocol error is answered on the wire and never thrown out of the
     // connection: a fake that drops the socket on a bad key looks to the client
@@ -269,14 +271,14 @@ async function handle(
 }
 
 async function dispatch(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   cmd: Command,
   line: string,
 ): Promise<void> {
   const { tag, name, args } = cmd
   if (name === 'CAPABILITY') {
-    write(session, `* CAPABILITY ${CAPABILITIES}`)
+    write(session, `* CAPABILITY ${arm.voice.capabilities}`)
     write(session, `${tag} OK CAPABILITY completed`)
     return
   }
@@ -285,13 +287,13 @@ async function dispatch(
     return
   }
   if (name === 'LOGOUT') {
-    write(session, '* BYE mirage mail fake signing off')
+    write(session, `* BYE ${arm.name} signing off`)
     write(session, `${tag} OK LOGOUT completed`)
     session.socket.end()
     return
   }
   if (name === 'ID') {
-    write(session, '* ID ("name" "mirage-mail-fake")')
+    write(session, `* ID ("name" "${arm.name.replaceAll(' ', '-')}")`)
     write(session, `${tag} OK ID completed`)
     return
   }
@@ -305,18 +307,23 @@ async function dispatch(
     return
   }
   if (name === 'LOGIN') {
-    await login(runtime, session, tag, args)
+    await login(arm, session, tag, args)
     return
   }
   if (name === 'AUTHENTICATE') {
+    const mechanism = (args[0] ?? '').toUpperCase()
+    if (!MECHANISMS.has(mechanism)) {
+      write(session, `${tag} NO unsupported authentication mechanism ${args[0] ?? ''}`)
+      return
+    }
     // A client without SASL-IR sends the credentials on the next line, after
     // the continuation.
     if (args[1] === undefined) {
-      session.saslTag = tag
+      session.sasl = { tag, mechanism, refused: null }
       write(session, '+ ')
       return
     }
-    await authenticate(runtime, session, tag, args[1])
+    await authenticate(arm, session, tag, mechanism, args[1])
     return
   }
   if (session.state === 'unauth') {
@@ -324,34 +331,34 @@ async function dispatch(
     return
   }
   if (name === 'LIST' || name === 'LSUB') {
-    await list(runtime, session, tag)
+    await list(arm, session, tag)
     return
   }
   if (name === 'STATUS') {
-    await status(runtime, session, tag, args)
+    await status(arm, session, tag, args)
     return
   }
   if (name === 'CREATE') {
-    await create(runtime, session, tag, args)
+    await create(arm, session, tag, args)
     return
   }
   if (name === 'DELETE') {
-    await remove(runtime, session, tag, args)
+    await remove(arm, session, tag, args)
     return
   }
   if (name === 'SELECT' || name === 'EXAMINE') {
-    await select(runtime, session, tag, args, name === 'EXAMINE')
+    await select(arm, session, tag, args, name === 'EXAMINE')
     return
   }
   if (name === 'APPEND') {
-    await append(runtime, session, tag, args, cmd.literal)
+    await append(arm, session, tag, args, cmd.literal)
     return
   }
   if (name === 'CLOSE') {
     // RFC 3501: CLOSE after EXAMINE returns to authenticated WITHOUT the
     // implicit expunge, because read-only means the permanent state holds.
     if (session.state === 'selected' && !session.readOnly) {
-      await expungeDeleted(runtime, session)
+      await expungeDeleted(arm, session)
     }
     session.state = 'auth'
     session.mailbox = ''
@@ -364,36 +371,52 @@ async function dispatch(
     write(session, `${tag} OK UNSELECT completed`)
     return
   }
+  if (name === 'IDLE' && advertises(arm, 'IDLE')) {
+    // RFC 2177: the server holds the command open until the client's DONE.
+    // Nothing arrives here meanwhile, so the wait has nothing to report.
+    session.idle = tag
+    write(session, '+ IDLE accepted, awaiting DONE command.')
+    return
+  }
   const uidMode = name === 'UID'
   const verb = uidMode ? (args[0] ?? '').toUpperCase() : name
   if (
     session.state !== 'selected' &&
-    ['SEARCH', 'FETCH', 'STORE', 'COPY', 'EXPUNGE'].includes(verb)
+    ['SEARCH', 'FETCH', 'STORE', 'COPY', 'MOVE', 'EXPUNGE'].includes(verb)
   ) {
     write(session, `${tag} NO command ${verb} illegal in state AUTH`)
     return
   }
   // EXAMINE announced READ-ONLY, and RFC 3501 means it: no change to the
   // mailbox's permanent state is permitted. COPY stays legal because it
-  // writes the target mailbox, not the selected one.
-  if (session.state === 'selected' && session.readOnly && ['STORE', 'EXPUNGE'].includes(verb)) {
+  // writes the target mailbox, not the selected one; MOVE takes the message
+  // out of the selected one.
+  if (
+    session.state === 'selected' &&
+    session.readOnly &&
+    ['STORE', 'MOVE', 'EXPUNGE'].includes(verb)
+  ) {
     write(session, `${tag} NO ${verb} refused: mailbox is opened READ-ONLY`)
     return
   }
   if (verb === 'SEARCH') {
-    await search(runtime, session, tag, rawArgs(line, uidMode ? 'SEARCH' : name), uidMode)
+    await search(arm, session, tag, rawArgs(line, uidMode ? 'SEARCH' : name), uidMode)
     return
   }
   if (verb === 'FETCH') {
-    await fetch(runtime, session, tag, uidMode ? args.slice(1) : args, uidMode)
+    await fetch(arm, session, tag, uidMode ? args.slice(1) : args, uidMode)
     return
   }
   if (verb === 'STORE') {
-    await store(runtime, session, tag, uidMode ? args.slice(1) : args, uidMode)
+    await store(arm, session, tag, uidMode ? args.slice(1) : args, uidMode)
     return
   }
   if (verb === 'COPY') {
-    await copy(runtime, session, tag, uidMode ? args.slice(1) : args, uidMode)
+    await copy(arm, session, tag, uidMode ? args.slice(1) : args, uidMode)
+    return
+  }
+  if (verb === 'MOVE' && advertises(arm, 'MOVE')) {
+    await move(arm, session, tag, uidMode ? args.slice(1) : args, uidMode)
     return
   }
   if (verb === 'EXPUNGE') {
@@ -404,38 +427,58 @@ async function dispatch(
       write(session, `${tag} BAD UID EXPUNGE takes a uid set`)
       return
     }
-    await expungeDeleted(runtime, session, uidMode ? uidSet : null)
+    await expungeDeleted(arm, session, uidMode ? uidSet : null)
     write(session, `${tag} OK EXPUNGE completed`)
     return
   }
   write(session, `${tag} BAD unsupported command ${name}`)
 }
 
+// PLAIN carries `authzid NUL user NUL password`; XOAUTH2 carries
+// `user=<user> ^A auth=Bearer <token> ^A ^A`, and its token is read where
+// PLAIN's password is. Where the voice has a challenge, a refused XOAUTH2 token
+// is answered with it first, and its NO waits for the client's empty line.
 async function authenticate(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
+  mechanism: string,
   blob: string,
 ): Promise<void> {
-  const [, user, pass] = Buffer.from(blob, 'base64').toString('utf8').split('\0')
-  await login(runtime, session, tag, [user ?? '', pass ?? ''])
+  const text = Buffer.from(blob, 'base64').toString('utf8')
+  if (mechanism === 'PLAIN') {
+    const [, user, pass] = text.split('\0')
+    await login(arm, session, tag, [user ?? '', pass ?? ''], 'PLAIN')
+    return
+  }
+  const fields = new Map(
+    text
+      .split('\x01')
+      .filter((field) => field.includes('='))
+      .map((field) => [field.slice(0, field.indexOf('=')), field.slice(field.indexOf('=') + 1)]),
+  )
+  const bearer = /^Bearer (\S+)$/.exec(fields.get('auth') ?? '')
+  const refused = await signIn(arm, session, fields.get('user') ?? '', bearer?.[1] ?? '', 'XOAUTH2')
+  if (refused === null) {
+    write(session, `${tag} OK [CAPABILITY ${arm.voice.capabilities}] AUTHENTICATE completed`)
+    return
+  }
+  const refusal = arm.voice.imapRefusal('AUTHENTICATE', refused)
+  const challenge = arm.voice.xoauth2Challenge
+  if (challenge === null) {
+    write(session, `${tag} NO ${refusal}`)
+    return
+  }
+  session.sasl = { tag, mechanism, refused: refusal }
+  write(session, `+ ${challenge}`)
 }
 
-// The whole point of this fake, in one function. The USERNAME is the tenant and
-// the PASSWORD is the run, so two runs log in at ONE address as ONE account and
-// get two mailboxes. That works only because the password is harness-side on
-// both arms and appears in no task text: nothing the agent does can observe it,
-// so nothing it does can depend on which run it is in.
-//
-// An account with no mailboxes in this run is REFUSED rather than provisioned.
-// Provisioning would make a typo'd password a fresh empty world that answers
-// every command successfully and holds nothing, which is the failure mode a
-// harness cannot see: every read succeeds and every assertion is vacuous.
 async function login(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
+  mechanism: Mechanism = 'LOGIN',
 ): Promise<void> {
   const user = args[0] ?? ''
   const pass = args[1] ?? ''
@@ -443,73 +486,73 @@ async function login(
     write(session, `${tag} BAD LOGIN takes a username and a password`)
     return
   }
-  const address = splitAddress(user)
-  const domain = mailDomain()
-  if (address === null || address.domain !== domain.toLowerCase()) {
-    write(
-      session,
-      `${tag} NO [AUTHENTICATIONFAILED] this server serves @${domain} only, not ${user}`,
-    )
+  const refused = await signIn(arm, session, user, pass, mechanism)
+  if (refused !== null) {
+    const command = mechanism === 'LOGIN' ? 'LOGIN' : 'AUTHENTICATE'
+    write(session, `${tag} NO ${arm.voice.imapRefusal(command, refused)}`)
     return
   }
-  let run: string
-  let tenant: string
-  try {
-    run = checkName('run', pass)
-    tenant = checkName('tenant', address.local)
-  } catch {
-    write(session, `${tag} NO [AUTHENTICATIONFAILED] invalid credentials`)
-    return
-  }
-  session.run = run
-  session.tenant = tenant
-  const boxes = await mailboxesOf(db(runtime, session), tenant)
-  if (boxes.length === 0) {
-    session.run = ''
-    session.tenant = ''
-    write(
-      session,
-      `${tag} NO [AUTHENTICATIONFAILED] no account ${user} in run ${run}; ` +
-        'seed it with POST /reset first',
-    )
-    return
-  }
+  write(session, `${tag} OK [CAPABILITY ${arm.voice.capabilities}] LOGIN completed`)
+}
+
+// The session signed in as the identity the backend's rule finds for `user`
+// and `secret`, a password or a bearer token alike; the refusal's text when
+// it finds none, null when it does.
+async function signIn(
+  arm: MailBackend,
+  session: Session,
+  user: string,
+  secret: string,
+  mechanism: Mechanism,
+): Promise<string | null> {
+  const found = await arm.signIn(user, secret, mechanism)
+  if (typeof found === 'string') return found
+  session.run = found.run
+  session.tenant = found.tenant
+  session.user = found.user
   session.state = 'auth'
-  write(session, `${tag} OK [CAPABILITY ${CAPABILITIES}] LOGIN completed`)
+  return null
 }
 
 function quoted(name: string): string {
   return `"${name.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }
 
-async function list(runtime: Runtime<C>, session: Session, tag: string): Promise<void> {
+async function list(arm: MailBackend, session: Session, tag: string): Promise<void> {
+  const boxes = await arm.store.mailboxesOf(arm.sql(session.run), session.tenant)
+  const names = new Set(boxes.map((box) => box.name))
   const parents = new Set<string>()
-  for (const box of await mailboxesOf(db(runtime, session), session.tenant)) {
+  for (const box of boxes) {
     // A parent that exists only as a path holds no mail, so hierarchical
-    // servers list it \\Noselect.
+    // servers list it \\Noselect; a parent that is a mailbox of its own (an
+    // Outlook folder holding mail and folders) is listed once, as itself.
     const parent = box.name.includes('/') ? box.name.slice(0, box.name.lastIndexOf('/')) : null
-    if (parent !== null && !parents.has(parent)) {
+    if (parent !== null && !names.has(parent) && !parents.has(parent)) {
       parents.add(parent)
       write(session, `* LIST (\\Noselect \\HasChildren) "/" ${quoted(parent)}`)
     }
-    write(session, `* LIST (\\HasNoChildren) "/" ${quoted(box.name)}`)
+    const children = boxes.some((one) => one.name.startsWith(`${box.name}/`))
+    write(
+      session,
+      `* LIST (${children ? '\\HasChildren' : '\\HasNoChildren'}) "/" ${quoted(box.name)}`,
+    )
   }
   write(session, `${tag} OK LIST completed`)
 }
 
 async function status(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
 ): Promise<void> {
   const name = canonicalName(args[0] ?? '')
-  const box = await mailboxOf(db(runtime, session), session.tenant, name)
+  const box = await arm.store.mailboxOf(arm.sql(session.run), session.tenant, name)
   if (box === null) {
     write(session, `${tag} NO [TRYCREATE] no such mailbox`)
     return
   }
-  const rows = await messagesOf(db(runtime, session), session.tenant, name)
+  const rows = await arm.store.messagesOf(arm.sql(session.run), session.tenant, name)
   const unseen = rows.filter((one) => !one.flags.split(' ').includes('\\Seen')).length
   const values: Record<string, number> = {
     MESSAGES: rows.length,
@@ -526,24 +569,24 @@ async function status(
 }
 
 async function create(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
 ): Promise<void> {
   const name = canonicalName(args[0] ?? '')
   await queue.enqueue(session.run, async () => {
-    if ((await mailboxOf(db(runtime, session), session.tenant, name)) !== null) {
+    if ((await arm.store.mailboxOf(arm.sql(session.run), session.tenant, name)) !== null) {
       write(session, `${tag} NO mailbox already exists`)
       return
     }
-    await createMailbox(db(runtime, session), session.tenant, name)
+    await arm.store.createMailbox(arm.sql(session.run), session.tenant, name)
     write(session, `${tag} OK CREATE completed`)
   })
 }
 
 async function remove(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
@@ -554,11 +597,11 @@ async function remove(
     return
   }
   await queue.enqueue(session.run, async () => {
-    if ((await mailboxOf(db(runtime, session), session.tenant, name)) === null) {
+    if ((await arm.store.mailboxOf(arm.sql(session.run), session.tenant, name)) === null) {
       write(session, `${tag} NO no such mailbox`)
       return
     }
-    await deleteMailbox(db(runtime, session), session.tenant, name)
+    await arm.store.deleteMailbox(arm.sql(session.run), session.tenant, name)
     if (session.mailbox === name) {
       session.state = 'auth'
       session.mailbox = ''
@@ -568,14 +611,14 @@ async function remove(
 }
 
 async function select(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
   readOnly: boolean,
 ): Promise<void> {
   const name = canonicalName(args[0] ?? '')
-  const box = await mailboxOf(db(runtime, session), session.tenant, name)
+  const box = await arm.store.mailboxOf(arm.sql(session.run), session.tenant, name)
   if (box === null) {
     // The state is left where it was. A SELECT that fails and still moves the
     // session to `selected` makes the NEXT command answer against whatever was
@@ -583,9 +626,12 @@ async function select(
     write(session, `${tag} NO [TRYCREATE] no such mailbox`)
     return
   }
-  const rows = await messagesOf(db(runtime, session), session.tenant, name)
-  write(session, `* FLAGS (${FLAGS})`)
-  write(session, `* OK [PERMANENTFLAGS (${FLAGS} \\*)] flags permitted`)
+  const rows = await arm.store.messagesOf(arm.sql(session.run), session.tenant, name)
+  // \Recent is never set: this fake has no session-scoped arrival state and
+  // every consumer reads \Seen.
+  const { flags, keywords } = arm.voice
+  write(session, `* FLAGS (${flags})`)
+  write(session, `* OK [PERMANENTFLAGS (${flags}${keywords ? ' \\*' : ''})] flags permitted`)
   write(session, `* ${String(rows.length)} EXISTS`)
   write(session, '* 0 RECENT')
   write(session, `* OK [UIDVALIDITY ${String(box.uidValidity)}] uid validity`)
@@ -596,12 +642,14 @@ async function select(
   write(session, `${tag} OK [${readOnly ? 'READ-ONLY' : 'READ-WRITE'}] SELECT completed`)
 }
 
-async function loaded(runtime: Runtime<C>, session: Session): Promise<SearchMsg[]> {
-  return withSequence(await messagesOf(db(runtime, session), session.tenant, session.mailbox))
+async function loaded(arm: MailBackend, session: Session): Promise<SearchMsg[]> {
+  return withSequence(
+    await arm.store.messagesOf(arm.sql(session.run), session.tenant, session.mailbox),
+  )
 }
 
 async function search(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   raw: string,
@@ -609,7 +657,7 @@ async function search(
 ): Promise<void> {
   let hits: SearchMsg[]
   try {
-    hits = searchMessages(raw, await loaded(runtime, session))
+    hits = searchMessages(raw, await loaded(arm, session))
   } catch (err: unknown) {
     if (!(err instanceof SearchError)) throw err
     write(session, `${tag} BAD ${err.message}`)
@@ -717,7 +765,7 @@ function highest(rows: { seq: number; uid: number }[], uidMode: boolean): number
 }
 
 async function fetch(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
@@ -725,7 +773,7 @@ async function fetch(
 ): Promise<void> {
   const set = args[0] ?? ''
   const items = args.slice(1).filter((one) => one !== '(' && one !== ')')
-  const rows = await loaded(runtime, session)
+  const rows = await loaded(arm, session)
   const top = highest(rows, uidMode)
   const wanted = rows.filter((one) => inSet(set, uidMode ? one.uid : one.seq, top))
   // A UID FETCH always reports the UID even when the client did not ask, which
@@ -777,7 +825,7 @@ async function fetch(
 const FLAG_OPS = /^([+-]?)FLAGS(\.SILENT)?$/i
 
 async function store(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
@@ -791,8 +839,15 @@ async function store(
   }
   const silent = op[2] !== undefined
   const given = args.slice(2).filter((one) => one !== '(' && one !== ')')
+  // A server that keeps no keywords refuses one rather than dropping it, as
+  // Exchange does.
+  const kept = new Set(arm.voice.flags.toLowerCase().split(' '))
+  if (!arm.voice.keywords && given.some((one) => !kept.has(one.toLowerCase()))) {
+    write(session, `${tag} BAD Command Argument Error. 11`)
+    return
+  }
   await queue.enqueue(session.run, async () => {
-    const rows = await loaded(runtime, session)
+    const rows = await loaded(arm, session)
     const top = highest(rows, uidMode)
     for (const msg of rows) {
       if (!inSet(set, uidMode ? msg.uid : msg.seq, top)) continue
@@ -804,7 +859,7 @@ async function store(
         for (const f of given) before.add(f)
       }
       const next = [...before]
-      await setFlags(db(runtime, session), session.tenant, session.mailbox, msg.uid, next)
+      await arm.store.setFlags(arm.sql(session.run), session.tenant, session.mailbox, msg.uid, next)
       if (!silent) {
         write(
           session,
@@ -817,7 +872,7 @@ async function store(
 }
 
 async function copy(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
@@ -826,12 +881,12 @@ async function copy(
   const set = args[0] ?? ''
   const target = canonicalName(args[1] ?? '')
   await queue.enqueue(session.run, async () => {
-    const box = await mailboxOf(db(runtime, session), session.tenant, target)
+    const box = await arm.store.mailboxOf(arm.sql(session.run), session.tenant, target)
     if (box === null) {
       write(session, `${tag} NO [TRYCREATE] no such mailbox`)
       return
     }
-    const rows = await loaded(runtime, session)
+    const rows = await loaded(arm, session)
     const top = highest(rows, uidMode)
     const sources: number[] = []
     const copies: number[] = []
@@ -839,8 +894,8 @@ async function copy(
       if (!inSet(set, uidMode ? msg.uid : msg.seq, top)) continue
       sources.push(msg.uid)
       copies.push(
-        await appendMessage(
-          db(runtime, session),
+        await arm.store.appendMessage(
+          arm.sql(session.run),
           session.tenant,
           target,
           msg.source,
@@ -858,8 +913,48 @@ async function copy(
   })
 }
 
+// RFC 6851: each message leaves the selected mailbox for the target as itself.
+// The copy is reported first, then each source by sequence number, highest
+// first, for the renumbering reason EXPUNGE reports that way.
+async function move(
+  arm: MailBackend,
+  session: Session,
+  tag: string,
+  args: string[],
+  uidMode: boolean,
+): Promise<void> {
+  const set = args[0] ?? ''
+  const target = canonicalName(args[1] ?? '')
+  const moveMessage = arm.store.moveMessage
+  if (moveMessage === undefined) {
+    write(session, `${tag} BAD unsupported command MOVE`)
+    return
+  }
+  await queue.enqueue(session.run, async () => {
+    const db = arm.sql(session.run)
+    const box = await arm.store.mailboxOf(db, session.tenant, target)
+    if (box === null) {
+      write(session, `${tag} NO [TRYCREATE] no such mailbox`)
+      return
+    }
+    const rows = await loaded(arm, session)
+    const top = highest(rows, uidMode)
+    const moving = rows.filter((msg) => inSet(set, uidMode ? msg.uid : msg.seq, top))
+    const copies: number[] = []
+    for (const msg of moving) {
+      copies.push(await moveMessage(db, session.tenant, session.mailbox, msg.uid, target))
+    }
+    if (moving.length > 0) {
+      const sources = moving.map((msg) => msg.uid).join(',')
+      write(session, `* OK [COPYUID ${String(box.uidValidity)} ${sources} ${copies.join(',')}]`)
+    }
+    for (const msg of [...moving].reverse()) write(session, `* ${String(msg.seq)} EXPUNGE`)
+    write(session, `${tag} OK MOVE completed`)
+  })
+}
+
 async function append(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   tag: string,
   args: string[],
@@ -879,18 +974,18 @@ async function append(
   const dated = rest.find((one) => !one.startsWith('\\') && /^\d/.test(one))
   const when = dated === undefined ? Number.NaN : parseInternalDate(dated)
   await queue.enqueue(session.run, async () => {
-    const box = await mailboxOf(db(runtime, session), session.tenant, mailbox)
+    const box = await arm.store.mailboxOf(arm.sql(session.run), session.tenant, mailbox)
     if (box === null) {
       write(session, `${tag} NO [TRYCREATE] no such mailbox`)
       return
     }
-    const uid = await appendMessage(
-      db(runtime, session),
+    const uid = await arm.store.appendMessage(
+      arm.sql(session.run),
       session.tenant,
       mailbox,
       literal,
       flags,
-      Number.isNaN(when) ? runtime.state(session.run).of(session.tenant).clock.nowMs() : when,
+      Number.isNaN(when) ? arm.nowMs(session) : when,
     )
     // UIDPLUS, which is why it is advertised: the seeder needs to know what UID
     // it just wrote without listing the mailbox again.
@@ -908,18 +1003,18 @@ async function append(
 // message the client deliberately left out survives; null means the bare
 // verb (and CLOSE's implicit sweep), which spares nothing.
 async function expungeDeleted(
-  runtime: Runtime<C>,
+  arm: MailBackend,
   session: Session,
   uidSet: string | null = null,
 ): Promise<void> {
   await queue.enqueue(session.run, async () => {
-    const rows = await loaded(runtime, session)
+    const rows = await loaded(arm, session)
     const top = highest(rows, true)
     const doomed = rows.filter(
       (one) => one.flags.includes('\\Deleted') && (uidSet === null || inSet(uidSet, one.uid, top)),
     )
     for (const msg of [...doomed].reverse()) {
-      await removeMessage(db(runtime, session), session.tenant, session.mailbox, msg.uid)
+      await arm.store.removeMessage(arm.sql(session.run), session.tenant, session.mailbox, msg.uid)
       write(session, `* ${String(msg.seq)} EXPUNGE`)
     }
   })

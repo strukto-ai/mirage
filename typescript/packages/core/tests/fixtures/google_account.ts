@@ -188,16 +188,16 @@ export class GoogleAccount {
     return file.id
   }
 
-  /** Replace a file's bytes, a new revision, and answer it as Drive does. */
+  /** Replace a file's bytes, a new revision, and answer all of it (`fields=*`). */
   update(fileId: string, data: string | Uint8Array): Promise<DriveItem> {
-    return this.run.call<DriveItem>('PATCH', `${UPLOAD}/${fileId}?uploadType=media`, {
+    return this.run.call<DriveItem>('PATCH', `${UPLOAD}/${fileId}?uploadType=media&fields=*`, {
       body: typeof data === 'string' ? ENC.encode(data) : data,
     })
   }
 
-  /** Change an item's metadata and answer it as Drive does. */
+  /** Change an item's metadata and answer all of it (`fields=*`). */
   patch(fileId: string, body: Record<string, JsonValue>): Promise<DriveItem> {
-    return this.run.call<DriveItem>('PATCH', `${FILES}/${fileId}`, { json: body })
+    return this.run.call<DriveItem>('PATCH', `${FILES}/${fileId}?fields=*`, { json: body })
   }
 
   /** Delete an item, and everything in it for a folder. */
@@ -214,17 +214,20 @@ export class GoogleAccount {
     return made.id
   }
 
-  /** An item as Drive answers a request for it. */
+  /** An item as Drive answers a request for all of it (`fields=*`). */
   item(fileId: string): Promise<DriveItem> {
-    return this.run.call<DriveItem>('GET', `${FILES}/${fileId}`)
+    return this.run.call<DriveItem>('GET', `${FILES}/${fileId}?fields=*`)
   }
 
   /**
-   * What Drive answers for a listing of a folder's untrashed items, every
-   * page of it as one answer.
+   * What Drive answers for a listing of all of each of a folder's untrashed
+   * items (`fields=*`), every page of it as one answer.
    */
   listing(folderId = 'root', driveId?: string): Promise<DriveListing> {
-    const params = new URLSearchParams({ q: `'${folderId}' in parents and trashed=false` })
+    const params = new URLSearchParams({
+      q: `'${folderId}' in parents and trashed=false`,
+      fields: '*',
+    })
     if (driveId !== undefined) {
       params.set('driveId', driveId)
       params.set('includeItemsFromAllDrives', 'true')
@@ -466,17 +469,20 @@ export class GoogleAccount {
     await this.run.call('DELETE', `${GMAIL}/labels/${labelId}`)
   }
 
-  /** The untrashed item named `name` in My Drive, null when there is none. */
+  /** All of the untrashed item named `name` in My Drive (`fields=*`), null when there is none. */
   async find(name: string): Promise<DriveItem | null> {
     const literal = name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
-    const params = new URLSearchParams({ q: `name = '${literal}' and trashed = false` })
+    const params = new URLSearchParams({
+      q: `name = '${literal}' and trashed = false`,
+      fields: 'files(*)',
+    })
     const made = await this.run.call<DriveListing>('GET', `${FILES}?${params.toString()}`)
     return made.files[0] ?? null
   }
 
-  /** Every untrashed item in My Drive, as Drive answers them. */
+  /** All of every untrashed item in My Drive (`fields=*`). */
   async items(): Promise<DriveItem[]> {
-    const params = new URLSearchParams({ q: 'trashed = false', pageSize: '1000' })
+    const params = new URLSearchParams({ q: 'trashed = false', pageSize: '1000', fields: '*' })
     return (await this.everyPage(params)).files
   }
 

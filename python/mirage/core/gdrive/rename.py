@@ -79,6 +79,9 @@ async def _moved_as(
     """The item a move onto ``name`` in ``folder_id`` landed, read by its
     id, None while it is not there.
 
+    My Drive's top is named by the ``root`` alias, which Drive never
+    reports as a parent: it names its own id, read here.
+
     Args:
         drive (DriveApi): the Drive client.
         file_id (str): the item moved.
@@ -86,11 +89,14 @@ async def _moved_as(
         folder_id (str): the folder it lands in.
     """
     item = await drive.get_file(file_id)
-    if (
-        item.get("trashed")
-        or item.get("name") != name
-        or folder_id not in (item.get("parents") or [])
-    ):
+    if item.get("trashed") or item.get("name") != name:
+        return None
+    landing = (
+        (await drive.get_file("root"))["id"]
+        if folder_id == "root"
+        else folder_id
+    )
+    if landing not in (item.get("parents") or []):
         return None
     return dict(item)
 

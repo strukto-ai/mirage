@@ -262,7 +262,7 @@
       "command": "gws drive permissions create --params '{\"fileId\": \"doc0001\"}' --json '{\"role\": \"reader\", \"type\": \"anyone\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"kind\":\"drive#permission\",\"id\":\"perm0001\",\"role\":\"reader\",\"type\":\"anyone\"}",
+        "stdout": "{\"kind\":\"drive#permission\",\"id\":\"perm0001\",\"type\":\"anyone\",\"role\":\"reader\"}",
         "stderr": ""
       }
     },
@@ -276,7 +276,7 @@
       "command": "gws drive permissions list --params '{\"fileId\": \"doc0001\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"kind\":\"drive#permissionList\",\"permissions\":[{\"id\":\"perm0001\",\"role\":\"reader\",\"type\":\"anyone\"}]}",
+        "stdout": "{\"permissions\":[{\"id\":\"10000000000000000001\",\"type\":\"user\",\"kind\":\"drive#permission\",\"role\":\"owner\"},{\"id\":\"perm0001\",\"type\":\"anyone\",\"kind\":\"drive#permission\",\"role\":\"reader\"}],\"kind\":\"drive#permissionList\"}",
         "stderr": ""
       }
     },
@@ -329,7 +329,7 @@
         "gdrive"
       ],
       "clear_cache": true,
-      "command": "printf v1 | tee /data/rev.txt > /dev/null && printf v2 | tee /data/rev.txt > /dev/null && F=$(gws drive files list --params \"{\\\"q\\\": \\\"name = 'rev.txt'\\\"}\" | jq -r '.files[0].id') && gws drive files list --params \"{\\\"q\\\": \\\"name = 'rev.txt'\\\"}\" | jq -r '.files[0].headRevisionId' | grep -c \"$F-r2\"",
+      "command": "printf v1 | tee /data/rev.txt > /dev/null && printf v2 | tee /data/rev.txt > /dev/null && F=$(gws drive files list --params \"{\\\"q\\\": \\\"name = 'rev.txt'\\\"}\" | jq -r '.files[0].id') && gws drive files list --params \"{\\\"q\\\": \\\"name = 'rev.txt'\\\", \\\"fields\\\": \\\"files(headRevisionId)\\\"}\" | jq -r '.files[0].headRevisionId' | grep -c \"$F-r2\"",
       "expect": {
         "exit": 0,
         "stdout": "1\n",

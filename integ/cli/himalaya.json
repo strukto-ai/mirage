@@ -1047,6 +1047,19 @@
       }
     },
     {
+      "id": "hm_duo_h2_sends_with_its_access_token",
+      "seq": 562133,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "h2 --json message compose --to nobody@example.com --subject 'Token probe' --body 'signed in with a token' --no-save --send",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"message\":\"Message successfully sent\"}",
+        "stderr": ""
+      }
+    },
+    {
       "id": "hm_duo_renamed_install_names_itself",
       "seq": 562126,
       "targets": [

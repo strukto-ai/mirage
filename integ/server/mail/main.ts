@@ -23,6 +23,7 @@ import {
   start,
 } from '../kit/typescript/index.ts'
 import { startMailArms } from './arms.ts'
+import { mailBackend } from './backend.ts'
 import {
   DEFAULT_IMAP_PORT,
   DEFAULT_SMTP_PORT,
@@ -61,7 +62,7 @@ const http = await start(
   parseFixtureRoot(argv),
 )
 const arms = await startMailArms(
-  http.runtime,
+  mailBackend(http.runtime),
   parseFlagPort(IMAP_FLAG, argv, DEFAULT_IMAP_PORT),
   parseFlagPort(SMTP_FLAG, argv, DEFAULT_SMTP_PORT),
 )

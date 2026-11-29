@@ -18,12 +18,16 @@ from mirage.core.gdrive.capacity import capacity
 from mirage.types import CapacityResult, CapacityState
 
 ABOUT = "/drive/v3/about"
+# about.get answers nothing without fields.
+QUOTA = {"fields": "storageQuota"}
 
 
 @pytest.mark.asyncio
 async def test_my_drives_quota_is_the_capacity(google_account):
     await google_account.upload("a.bin", b"x" * 400)
-    quota = (await google_account.run.call("GET", ABOUT))["storageQuota"]
+    quota = (await google_account.run.call("GET", ABOUT, params=QUOTA))[
+        "storageQuota"
+    ]
     accessor = google_account.drive_accessor(
         folder_id=await google_account.folder("scope")
     )
@@ -37,7 +41,7 @@ async def test_my_drives_quota_is_the_capacity(google_account):
 async def test_a_drive_with_no_limit_is_elastic(google_account):
     # An account with unlimited storage: Drive answers its usage and no
     # limit, which the fake's own quota is answered without.
-    about = await google_account.run.call("GET", ABOUT)
+    about = await google_account.run.call("GET", ABOUT, params=QUOTA)
     del about["storageQuota"]["limit"]
     await google_account.run.answer_next("GET", ABOUT, 200, about)
     accessor = google_account.drive_accessor(

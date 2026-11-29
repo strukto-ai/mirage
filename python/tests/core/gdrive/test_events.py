@@ -77,7 +77,7 @@ async def test_changes_are_placed_by_their_parents(google_account):
     # The shared drive itself changed: the fake's feed names files only,
     # so its own page is answered with Drive's drive change added.
     page = await google_account.run.call(
-        "GET", CHANGES, params={"pageToken": after_first}
+        "GET", CHANGES, params={"pageToken": after_first, "fields": "*"}
     )
     page["changes"].append(
         {"kind": "drive#change", "changeType": "drive", "driveId": drive}

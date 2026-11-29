@@ -66,8 +66,11 @@ how many messages each folder lists. `save_copy`, `sent_folder` and
 <ResponseField name="username" type={"str"} required>
   Login for both IMAP and SMTP, usually the email address.
 </ResponseField>
-<ResponseField name="password" type={"str"} required post={["secret"]}>
-  Password or app password for `username`.
+<ResponseField name="password" type={"str"} post={["secret"]}>
+  Password or app password for `username`. Exactly one of `password` and `access_token` is set.
+</ResponseField>
+<ResponseField name="access_token" type={"str | callable"} post={["secret"]}>
+  OAuth 2.0 access token for `username`, or a callable that returns one, which IMAP and SMTP take through SASL XOAUTH2 in place of `password`, as upstream himalaya's `sasl.xoauth2` does: what Outlook and Gmail accounts sign in with. A callable is called at each login, so a long-lived workspace logs in with a fresh token. Exactly one of `password` and `access_token` is set.
 </ResponseField>
 <ResponseField name="use_ssl" type={"bool"} default={"True"}>
   Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtp_port` instead.

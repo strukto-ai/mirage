@@ -1174,6 +1174,15 @@ jobs:
         working-directory: integ
         run: pnpm run mail:selftest
 
+      # The Outlook fake serves IMAP and SMTP over the mailbox its Graph routes
+      # serve, as Exchange Online does; the corpus reaches them only through
+      # himalaya. Asserted: a folder is a mailbox by its display path, what
+      # IMAP stores and appends Graph answers, what SMTP submits lands in Sent
+      # Items, and only an XOAUTH2 token signs in.
+      - name: Assert the outlook fake (IMAP and SMTP over the Graph mailbox)
+        working-directory: integ
+        run: pnpm run outlook:selftest
+
       # gws is the opposite case: the battery drives its seven surfaces harder
       # than anything else here, and sees none of what this asserts. Everything
       # below the surfaces changed when gws moved onto the kit's store -- state
@@ -2968,14 +2977,18 @@ jobs:
           echo "GWS_URL=http://127.0.0.1:19999" >> "$GITHUB_ENV"
 
       # The outlook mount runs in the email facet beside gmail and IMAP. The
-      # fake keeps one mailbox per bearer token, so both hosts share it.
-      - name: Start fake Outlook (Microsoft Graph mail) API
+      # fake keeps one mailbox per bearer token, so both hosts share it, and
+      # serves IMAP and SMTP over the same mailboxes for himalaya. Both runner
+      # adapters read OUTLOOK_IMAP_PORT and OUTLOOK_SMTP_PORT with the ports
+      # pinned here as their defaults. The last announce is the SMTP socket, so
+      # waiting on it waits for every listener.
+      - name: Start fake Outlook (Microsoft Graph mail, IMAP, SMTP)
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/outlook/main.ts --port 5103 > /tmp/outlook.log 2>&1 &
-          for i in $(seq 1 30); do grep -q "OUTLOOK_URL=" /tmp/outlook.log && break; sleep 1; done
+          nohup ./node_modules/.bin/tsx server/outlook/main.ts --port 5103 --imap-port 3145 --smtp-port 3027 > /tmp/outlook.log 2>&1 &
+          for i in $(seq 1 30); do grep -q "OUTLOOK_SMTP_URL=" /tmp/outlook.log && break; sleep 1; done
           cat /tmp/outlook.log
-          grep -q "OUTLOOK_URL=" /tmp/outlook.log
+          grep -q "OUTLOOK_SMTP_URL=" /tmp/outlook.log
           echo "OUTLOOK_URL=http://127.0.0.1:5103" >> "$GITHUB_ENV"
 
       - name: Start fake Slack Web API

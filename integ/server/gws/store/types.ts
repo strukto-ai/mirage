@@ -36,8 +36,15 @@ export interface DriveItem {
   parents: string[]
   driveId?: string
   trashed: boolean
+  starred: boolean
   createdTime: string
   modifiedTime: string
+  // Drive's count of the item's changes: a rename, a star or a trash adds one,
+  // new content two, as live Drive counts them.
+  version: number
+  // The name the content arrived under, which a rename keeps and new content
+  // takes the current name for; empty means the item's name.
+  originalFilename: string
   content: Buffer
   revisions: Revision[]
   permissions: Permission[]

@@ -100,8 +100,14 @@ model DriveFile {
   name         String
   mimeType     String
   trashed      Boolean @default(false)
+  starred      Boolean @default(false)
   createdTime  String
   modifiedTime String
+  // Drive's change count and the name the content arrived under (empty for
+  // the item's own name), which files.get reports as version and
+  // originalFilename.
+  version          Int    @default(1)
+  originalFilename String @default("")
   content      Bytes   @default("")
   driveId      String?
   seq          Int     @default(0)
@@ -130,6 +136,8 @@ model DriveChange {
   tenant String
   seq    Int
   fileId String
+  // When the change happened, which changes.list reports as its time.
+  time   String @default("")
 
   @@id([tenant, seq])
 }

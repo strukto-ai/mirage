@@ -22,7 +22,6 @@ from mirage.core.gdrive.tree import (
     iter_tree,
     list_level,
     tree,
-    vfs_name,
 )
 from mirage.types import FileType, PathSpec
 from mirage.utils.clock import ManualClock
@@ -158,18 +157,23 @@ async def test_a_short_root_listing_is_left_to_the_walk(google_account):
 
 
 @pytest.mark.asyncio
-async def test_of_two_names_alike_the_last_row_stands(google_account):
+async def test_of_two_names_alike_the_older_takes_its_id(google_account):
     first = await google_account.folder("twin")
     second = await google_account.folder("twin")
-    # Drive lists newest first: the second folder, older, is the last row.
     await google_account.patch(first, modifiedTime="2021-01-01T00:00:00Z")
     await google_account.patch(second, modifiedTime="2020-01-01T00:00:00Z")
     await google_account.upload("one.txt", b"1", first)
     await google_account.upload("two.txt", b"2", second)
     found = await tree(google_account.drive_accessor(), scope())
     assert found is not None
-    assert sorted(found) == ["twin", "twin/two.txt"]
-    assert found["twin"].extra["file_id"] == second
+    assert sorted(found) == [
+        "twin",
+        "twin/one.txt",
+        f"twin__{second}",
+        f"twin__{second}/two.txt",
+    ]
+    assert found["twin"].extra["file_id"] == first
+    assert found[f"twin__{second}"].extra["file_id"] == second
 
 
 @pytest.mark.asyncio
@@ -192,14 +196,6 @@ async def test_a_level_is_asked_per_shared_drive(google_account):
     assert children[mine] == []
     assert [item["id"] for item in children[left]] == [lone]
     assert [item["name"] for item in children[right]] == ["y.txt"]
-
-
-def test_vfs_name_renders_native_suffix():
-    assert (
-        vfs_name({"name": "Report", "mimeType": DOC_MIME})
-        == "Report.gdoc.json"
-    )
-    assert vfs_name({"name": "a.txt", "mimeType": "text/plain"}) == "a.txt"
 
 
 @pytest.mark.asyncio
@@ -253,3 +249,29 @@ async def test_a_level_asks_no_query_past_a_walks_limit(google_account):
         if listing.level
     ]
     assert sizes == [10]
+
+
+@pytest.mark.asyncio
+async def test_a_walk_names_a_shared_name_as_its_folder_lists_it(
+    google_account,
+):
+    sub = await google_account.folder("sub")
+    old = await google_account.upload("a.txt", b"old", sub)
+    new = await google_account.upload("a.txt", b"new!", sub)
+    await google_account.patch(old, modifiedTime="2026-01-05T09:00:00.000Z")
+    await google_account.patch(new, modifiedTime="2026-01-06T09:00:00.000Z")
+    walked = [
+        (rel, item["id"])
+        async for rel, item, _ in iter_tree(
+            google_account.drive_accessor(), spec("/"), "root", None
+        )
+    ]
+    assert walked == [
+        ("sub", sub),
+        ("sub/a.txt", new),
+        (f"sub/a__{old}.txt", old),
+    ]
+    found = await tree(google_account.drive_accessor(), scope())
+    assert found is not None
+    assert found["sub/a.txt"].size == 4
+    assert found[f"sub/a__{old}.txt"].extra["file_id"] == old

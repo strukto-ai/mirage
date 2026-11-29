@@ -173,6 +173,8 @@ describe('a Drive item as a row', () => {
   it('renders every kind in full', async () => {
     // Each kind's name suffix, size, token and extras, from the items as
     // Drive answers them.
+    // A top item's parent is My Drive's own id.
+    const root = (await account.item('root')).id
     const doc = await account.item(await account.create('Report', DOC_MIME))
     const folder = await account.item(await account.folder('d'))
     const blob = await account.item(await account.upload('a.bin', 'hello'))
@@ -188,7 +190,8 @@ describe('a Drive item as a row', () => {
         extra: {
           file_id: doc.id,
           mime_type: DOC_MIME,
-          parents: ['root'],
+          parents: [root],
+          source_size: 1024,
           resource_type: 'gdrive/gdoc',
         },
       }),
@@ -201,7 +204,7 @@ describe('a Drive item as a row', () => {
         extra: {
           file_id: folder.id,
           mime_type: 'application/vnd.google-apps.folder',
-          parents: ['root'],
+          parents: [root],
         },
       }),
     )
@@ -216,7 +219,7 @@ describe('a Drive item as a row', () => {
         extra: {
           file_id: blob.id,
           mime_type: 'application/octet-stream',
-          parents: ['root'],
+          parents: [root],
           md5_checksum: md5,
           head_revision_id: blob.headRevisionId as string,
           resource_type: 'gdrive/file',

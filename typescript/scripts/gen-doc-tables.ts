@@ -65,6 +65,12 @@ const SAMPLES: Record<string, Record<string, string | string[]>> = {
     volume: 'files',
   },
   disk: { root: '/' },
+  email: {
+    imap_host: 'imap.example.com',
+    smtp_host: 'smtp.example.com',
+    username: 'user@example.com',
+    password: 'password',
+  },
   gcal: { access_token: 'token' },
   gdocs: { access_token: 'token' },
   gdrive: { access_token: 'token' },

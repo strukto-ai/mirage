@@ -19,6 +19,7 @@ import { type DriveFile, FOLDER_MIME, MIME_TO_EXT } from '../google/drive.ts'
 import { driveFingerprint } from './fingerprint.ts'
 import { rootContext } from './resolve.ts'
 import { contentTypeForPath } from '../../utils/filetype.ts'
+import { NAME_MAX_BYTES, byteLength, truncateBytes } from '../../utils/sanitize.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { enotdir, enoent } from '../../errors/fs.ts'
 import { stripSlash } from '../../utils/slash.ts'
@@ -28,6 +29,71 @@ const RESOURCE_TYPES: Readonly<Record<string, string>> = {
   'application/vnd.google-apps.document': 'gdrive/gdoc',
   'application/vnd.google-apps.spreadsheet': 'gdrive/gsheet',
   'application/vnd.google-apps.presentation': 'gdrive/gslide',
+}
+
+/** The rendered vfs filename for a Drive item. */
+export function vfsName(item: DriveFile): string {
+  const ext = MIME_TO_EXT[item.mimeType ?? '']
+  return ext !== undefined ? `${item.name}${ext}` : item.name
+}
+
+/**
+ * The name each of one folder's items lists under, in their order.
+ *
+ * Drive lets two items of a folder share a name: they are separate files with
+ * ids of their own, not revisions of one. The most recently modified keeps the
+ * name, the one a path names, and every other lists as `<stem>__<id><ext>`,
+ * the id before the extension so the file still opens by its type, the stem
+ * cut so the name fits NAME_MAX. Mirrors Python's `listed_names`.
+ */
+export function listedNames(items: readonly DriveFile[]): string[] {
+  const newest = new Map<string, DriveFile>()
+  for (const item of items) {
+    const name = vfsName(item)
+    const best = newest.get(name)
+    if (best === undefined || (item.modifiedTime ?? '') > (best.modifiedTime ?? '')) {
+      newest.set(name, item)
+    }
+  }
+  return items.map((item) => {
+    const name = vfsName(item)
+    return newest.get(name) === item ? name : withId(item, name)
+  })
+}
+
+// `name` with the item's id before its extension.
+function withId(item: DriveFile, name: string): string {
+  const suffix = `__${item.id}`
+  const mime = item.mimeType ?? ''
+  const native = MIME_TO_EXT[mime]
+  let stem: string
+  let tail: string
+  if (native !== undefined) {
+    stem = name.slice(0, name.length - native.length)
+    tail = native
+  } else if (mime === FOLDER_MIME) {
+    stem = name
+    tail = ''
+  } else {
+    const dot = name.lastIndexOf('.')
+    ;[stem, tail] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, '']
+  }
+  if (byteLength(suffix + tail) >= NAME_MAX_BYTES) {
+    stem = name
+    tail = ''
+  }
+  const room = Math.max(NAME_MAX_BYTES - byteLength(suffix + tail), 0)
+  return `${truncateBytes(stem, room)}${suffix}${tail}`
+}
+
+/** One folder's items as its listing names them (`listedNames`). */
+export function listedRows(items: readonly DriveFile[]): FileStat[] {
+  const names = listedNames(items)
+  return items.map((item, at) => {
+    const row = statFromItem(item)
+    const name = names[at] ?? row.name
+    return row.name === name ? row : row.with({ name })
+  })
 }
 
 export function resourceTypeFor(mime: string): string {
@@ -100,9 +166,10 @@ export function statFromItem(item: DriveFile): FileStat {
  * A listed row names its item by id, and another client may have moved,
  * renamed or trashed the item since: a change made by that id would land on a
  * file at another path. One `files.get` confirms the item still has the name
- * and the folders the listing gave it; otherwise that folder is listed again,
- * and what it names at the path answers, null for nothing. A row that names
- * no folder (a Shared Drive) is taken as is. Mirrors Python's `live_row`.
+ * and the folders the listing gave it, the name with its id when another item
+ * of the folder shares it; otherwise that folder is listed again, and what it
+ * names at the path answers, null for nothing. A row that names no folder (a
+ * Shared Drive) is taken as is. Mirrors Python's `live_row`.
  */
 export async function liveRow(
   accessor: GDriveAccessor,
@@ -120,10 +187,10 @@ export async function liveRow(
     const filed = row.extra.parents as string[] | undefined
     if (
       item.trashed !== true &&
-      row.name === entry.name &&
+      (entry.name === row.name || entry.name === withId(item, row.name)) &&
       JSON.stringify(filed ?? []) === JSON.stringify(folders)
     ) {
-      return row
+      return row.with({ name: entry.name })
     }
   } catch (err) {
     if (!(err instanceof GoogleApiError) || err.status !== 404) throw err
@@ -133,7 +200,7 @@ export async function liveRow(
     folderId: folder,
     driveId: (entry.extra.drive_id as string | undefined) ?? null,
   })
-  return files.map(statFromItem).find((row) => row.name === entry.name) ?? null
+  return listedRows(files).find((row) => row.name === entry.name) ?? null
 }
 
 /**
@@ -166,7 +233,7 @@ export async function readdir(
   }
   const drive = accessor.drive
   const files = await drive.listFiles({ folderId, driveId })
-  const rows = files.map((f) => statFromItem(f))
+  const rows = listedRows(files)
   let complete = true
   if (atRoot && folderId === 'root') {
     // Shared Drive enumeration is best-effort: if the account can't list
