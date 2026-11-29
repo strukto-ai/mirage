@@ -278,11 +278,13 @@ describe('combinedLines over a hunk longer than a call takes arguments', () => {
     expect(body[200000]).toBe('++200000\n')
   })
 
+  // Matching two 100,000-line parents takes 0.4 s plain and eight times that
+  // with coverage counting every block, past the 5 s default on a CI runner.
   it('lays out the same 100,000 lines dropped in opposite orders', () => {
     const lines = numbers(100000)
     const body = combinedLines([lines, [...lines].reverse()], [], false)
     // One line pairs; every other line is dropped by one parent alone.
     expect(body).toHaveLength(1 + 199999)
     expect(body[0]).toBe('@@@ -1,100000 -1,100000 +1,0 @@@\n')
-  })
+  }, 30_000)
 })

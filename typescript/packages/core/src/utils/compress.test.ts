@@ -445,6 +445,9 @@ it.each([null, 1, 9])(
     const joined = new Uint8Array(await new Blob(parts as BlobPart[]).arrayBuffer())
     expect(await gunzipPartial(joined)).toEqual([data, null])
   },
+  // 512 KB is compressed, inflated and compared byte by byte, which coverage
+  // slows past the 5 s default on CI.
+  30_000,
 )
 
 it('produces gzip output before EOF and closes its source on early return', async () => {
