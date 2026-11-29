@@ -1713,7 +1713,10 @@ async function main(): Promise<void> {
     // ---- the clock is pinned and PERSISTED, which is what makes it resume
     check('reseed', (await reset(at, seed)) === 200)
     const made = await post(`${at}/v1/documents`, 't1', { title: 'A' })
-    const files = await api(`${at}/drive/v3/files?orderBy=createdTime&fields=files(createdTime)`, 't1')
+    const files = await api(
+      `${at}/drive/v3/files?orderBy=createdTime&fields=files(createdTime)`,
+      't1',
+    )
     const times = field(obj(files.body).files, 'createdTime')
     eq('the seed consumed the first tick, the doc the second', times, [
       '2026-02-01T00:00:01.000Z',
