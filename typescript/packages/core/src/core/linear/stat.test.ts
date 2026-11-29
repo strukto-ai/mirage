@@ -79,7 +79,7 @@ type Row = Record<string, unknown>
 async function listed(operation: string, path: string[]): Promise<Row> {
   let found: unknown = await linear.ask(operation, { teamId: 'TEAM1' })
   for (const key of path) found = (found as Row)[key]
-  return ((found as { nodes: Row[] }).nodes[0] ?? {})
+  return (found as { nodes: Row[] }).nodes[0] ?? {}
 }
 
 // Every node below the mount, keyed by its path below it.
