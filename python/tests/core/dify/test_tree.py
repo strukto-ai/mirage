@@ -59,6 +59,18 @@ async def test_load_tree_pages_through_a_large_dataset(
 
 
 @pytest.mark.asyncio
+async def test_load_tree_of_an_empty_dataset_lists_nothing(
+    dify_dataset, dify_accessor
+):
+    await dify_dataset.documents()
+
+    rows = await tree.load_tree(dify_accessor)
+
+    assert rows.get("/", []) == []
+    assert await dify_dataset.count(DOCUMENTS) == 1
+
+
+@pytest.mark.asyncio
 async def test_load_tree_skips_duplicate_slug(
     caplog, dify_dataset, dify_accessor
 ):

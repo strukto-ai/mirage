@@ -124,16 +124,18 @@ class DifyDataset:
             *rows (tuple[Any, ...]): the documents.
         """
         await self.run.execute("DELETE FROM DifyDocument")
-        values = ", ".join(
-            "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)"
-            for _ in rows
-        )
-        params = [
-            value for seq, row in enumerate(rows) for value in (*row, seq)
-        ]
-        await self.run.execute(
-            f"INSERT INTO DifyDocument ({COLUMNS}) VALUES {values}", *params
-        )
+        if rows:
+            values = ", ".join(
+                "('default', ?, ?, ?, ?, ?, 1716282000, 1, 0, 'completed', ?)"
+                for _ in rows
+            )
+            params = [
+                value for seq, row in enumerate(rows) for value in (*row, seq)
+            ]
+            await self.run.execute(
+                f"INSERT INTO DifyDocument ({COLUMNS}) VALUES {values}",
+                *params,
+            )
         await self.run.record_requests()
 
     async def segments(self, document_id: str, contents: list[str]) -> None:
@@ -147,17 +149,18 @@ class DifyDataset:
         await self.run.execute(
             "DELETE FROM DifySegment WHERE documentId = ?", document_id
         )
-        values = ", ".join("('default', ?, ?, ?)" for _ in contents)
-        params = [
-            value
-            for seq, content in enumerate(contents)
-            for value in (document_id, content, seq)
-        ]
-        await self.run.execute(
-            "INSERT INTO DifySegment (tenant, documentId, content, seq) "
-            f"VALUES {values}",
-            *params,
-        )
+        if contents:
+            values = ", ".join("('default', ?, ?, ?)" for _ in contents)
+            params = [
+                value
+                for seq, content in enumerate(contents)
+                for value in (document_id, content, seq)
+            ]
+            await self.run.execute(
+                "INSERT INTO DifySegment (tenant, documentId, content, seq) "
+                f"VALUES {values}",
+                *params,
+            )
         await self.run.record_requests()
 
     async def retrievals(self) -> list[dict[str, Any]]:

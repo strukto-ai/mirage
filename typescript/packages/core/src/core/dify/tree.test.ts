@@ -173,6 +173,12 @@ describe('the tree a dataset lists', () => {
     expect((await dataset.run.params('GET', DOCUMENTS)).map((p) => p.page)).toEqual(['1', '2'])
   })
 
+  it('lists nothing in an empty dataset', async () => {
+    await dataset.documents()
+    expect(await ls('ls /knowledge')).toEqual([''])
+    expect(await dataset.count(DOCUMENTS)).toBe(1)
+  })
+
   it('skips a duplicate slug', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     await dataset.documents(

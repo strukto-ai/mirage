@@ -64,6 +64,13 @@ it('reads a document from its segments', async () => {
   expect(decoder.decode(data)).toBe('first\nsecond')
 })
 
+it('reads a document with no segments as empty', async () => {
+  await dataset.segments('doc-1', [])
+  const data = await read(dataset.accessor(), spec(GUIDE), await guideRow())
+
+  expect(decoder.decode(data)).toBe('')
+})
+
 it('separates the pages of a stream with one newline', async () => {
   // Dify answers at most 100 segments a page: the stream walks on to the next
   // and joins across the boundary with one newline, as within a page.
