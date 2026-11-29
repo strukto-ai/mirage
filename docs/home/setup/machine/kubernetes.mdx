@@ -94,7 +94,31 @@ Python in the pod too.
 | `pod` | Name of a running pod. Required. |
 | `namespace` | The pod's namespace. Defaults to the context's. |
 | `container` | The container in the pod. Defaults to the pod's default. |
-| `context` | The kubeconfig context. Defaults to the current one. |
+| `context` | The kubeconfig context. Defaults to the current one. Not allowed with `server`. |
+| `server` | The cluster's API server, an `https://` URL. With `token`, `kubectl` reads no `~/.kube/config`. |
+| `token` | A bearer token for `server`, such as a ServiceAccount token. Required with `server`. |
+| `certificate_authority_data` | The base64 certificate authority that signed `server`'s certificate. Defaults to the system's roots. |
+
+### Signing in with a token
+
+To sign in with a token from the YAML rather than `kubectl`'s own login, set
+`server` and `token`:
+
+```yaml
+machines:
+  box:
+    provider: kubernetes
+    pod: mirage-box
+    namespace: agents
+    server: https://k8s.example.com:6443
+    token: ${K8S_TOKEN}
+    certificate_authority_data: ${K8S_CA}
+```
+
+Mirage hands `kubectl` a kubeconfig holding the token through a pipe, so the
+token is never in `kubectl`'s arguments, which other users of the host can see
+in `ps`, and never in a file. A token works until it expires; a cloud login
+that runs a helper, such as `aws eks get-token`, needs `context` instead.
 
 ## Connecting the workspace
 

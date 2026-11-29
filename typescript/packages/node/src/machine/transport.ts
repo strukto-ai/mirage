@@ -37,6 +37,15 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
   /** The program's words before each `-e` variable and after them, the second the target or `--`. */
   protected abstract execWords(): readonly [readonly string[], readonly string[]]
 
+  /**
+   * A flag and data each run of the program reads from the path that flag
+   * names (`runProgram`'s `extraInput`); undefined for none. Mirrors
+   * Python's `_extra_input`.
+   */
+  protected extraInput(): readonly [string, Uint8Array] | undefined {
+    return undefined
+  }
+
   /** Run the program once; the seam tests override. */
   protected execProgram(
     args: string[],
@@ -45,8 +54,10 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
     errors: OutputFn,
     signal?: AbortSignal,
   ): Promise<RunResult> {
+    const extraInput = this.extraInput()
     return runProgram(this.program, this.installHint, args, stdin, {
       ...(signal !== undefined ? { signal } : {}),
+      ...(extraInput !== undefined ? { extraInput } : {}),
       output,
       errors,
       connection: true,
@@ -103,6 +114,10 @@ export abstract class ProgramMachine<C extends MachineConfig = MachineConfig>
 
   openPipe(command: string): Promise<MachinePipe> {
     const [head, tail] = this.execWords()
-    return openProgramPipe(this.program, execArgs(head, tail, {}, null, ['/bin/sh', '-c', command]))
+    return openProgramPipe(
+      this.program,
+      execArgs(head, tail, {}, null, ['/bin/sh', '-c', command]),
+      this.extraInput(),
+    )
   }
 }

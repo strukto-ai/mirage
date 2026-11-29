@@ -21,7 +21,6 @@ from urllib.parse import parse_qs, urlsplit
 from pydantic import BaseModel, ConfigDict
 
 from mirage.agents.hermes.constants import (
-    AMBIENT_MACHINES,
     AWS_MECHANISM,
     KEYED_MACHINES,
     LANCE_S3_KEYS,
@@ -382,8 +381,12 @@ def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
 def _machine_refusal(name: str, machine: Mapping[str, Any]) -> str:
     provider = str(machine.get("provider", ""))
     label = f"machines.{name} ({provider})"
-    if provider in AMBIENT_MACHINES:
-        return f"{label}: {AMBIENT_MACHINES[provider]}"
+    if provider == "kubernetes" and not (
+        machine.get("server") and machine.get("token")
+    ):
+        return (
+            f"{label}: with no server and token, kubectl reads ~/.kube/config"
+        )
     if ":" in str(machine.get("runtime", "")):
         return f"{label}: {OUTSIDE}"
     if provider == "ssh":

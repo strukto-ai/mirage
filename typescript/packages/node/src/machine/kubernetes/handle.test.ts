@@ -19,7 +19,7 @@ import { materialize, type ByteSource } from '@struktoai/mirage-core/io/types'
 import { wrapLine } from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
-import type { OutputFn, RunResult } from '@struktoai/mirage-core/runtime/types'
+import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
 import { describe, expect, it } from 'vitest'
 import type { KubernetesConfig } from './config.ts'
 import { ExitLineFilter, exitReportStart, KubernetesMachine } from './handle.ts'
@@ -338,5 +338,91 @@ describe.skipIf(process.platform === 'win32')('KubernetesMachine pipe', () => {
       process.env.PATH = path
       await rm(dir, { recursive: true, force: true })
     }
+  })
+})
+
+const KEYED: KubernetesConfig = {
+  pod: 'p',
+  namespace: 'ns1',
+  server: 'https://k8s.example:6443',
+  token: 'the-token',
+  certificateAuthorityData: 'Q0EtREFUQQ==',
+}
+const ECHO_KUBECTL = `#!/bin/sh
+for arg in "$@"; do
+  case "$arg" in --kubeconfig=*) cat "\${arg#--kubeconfig=}" ;; esac
+done
+printf '\\nARGS %s\\n' "$*"
+`
+
+class AskingKubernetesMachine extends KubernetesMachine {
+  ask(args: string[]): Promise<RunAnswer> {
+    return this.programAnswer(args)
+  }
+}
+
+describe('KubernetesMachine server login', () => {
+  it.each([
+    [{ server: 'https://k' }, 'server and token'],
+    [{ token: 't' }, 'server and token'],
+    [{ server: 'https://k', token: '' }, 'server and token'],
+    [{ server: 'http://k', token: 't' }, 'https'],
+    [{ server: 'https://k', token: 't', context: 'c' }, 'context'],
+  ])('checks %o whole', (extra, refusal) => {
+    expect(() => new KubernetesMachine('box', { pod: 'p', ...extra })).toThrow(refusal)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('KubernetesMachine server login pipe', () => {
+  async function withEchoKubectl(body: () => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), 'echo-kubectl-'))
+    await writeFile(join(dir, 'kubectl'), ECHO_KUBECTL, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${dir}:${path ?? ''}`
+    try {
+      await body()
+    } finally {
+      process.env.PATH = path
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
+  it('reaches kubectl through a pipe, never its arguments', async () => {
+    await withEchoKubectl(async () => {
+      const said = DEC.decode(
+        (await new AskingKubernetesMachine('box', KEYED).ask(['get', 'pod', 'p'])).stdout,
+      )
+      const [config = '', args = ''] = said.split('\nARGS ')
+      const login = JSON.parse(config) as {
+        users: { user: { token: string } }[]
+        clusters: { cluster: Record<string, string> }[]
+      }
+      expect(login.users[0]?.user.token).toBe('the-token')
+      expect(login.clusters[0]?.cluster).toEqual({
+        server: 'https://k8s.example:6443',
+        'certificate-authority-data': 'Q0EtREFUQQ==',
+      })
+      expect(args.startsWith('--kubeconfig=/dev/fd/')).toBe(true)
+      expect(args).not.toContain('the-token')
+    })
+  })
+
+  it("reaches the pipe's kubectl", async () => {
+    await withEchoKubectl(async () => {
+      const pipe = await new KubernetesMachine('box', KEYED).openPipe('true')
+      let said = ''
+      try {
+        const reader = pipe.reader.getReader()
+        while (!said.includes('ARGS')) {
+          const { value, done } = await reader.read()
+          if (done) break
+          said += DEC.decode(value)
+        }
+        reader.releaseLock()
+      } finally {
+        await pipe.stop()
+      }
+      expect(said.split('\nARGS ')[0]).toContain('"token":"the-token"')
+    })
   })
 })

@@ -19,9 +19,11 @@ from mirage.machine.kubernetes.config import KubernetesConfig
 from mirage.machine.kubernetes.constants import (
     EXIT_PREFIX,
     EXIT_STATUS,
+    KUBECONFIG_FLAG,
     KUBECTL_HINT,
     RUNNING_PHASE,
     empty_stdin,
+    kubeconfig,
     own_stdin,
 )
 from mirage.machine.program import open_program_pipe, reported_state
@@ -128,6 +130,14 @@ class KubernetesMachine(ProgramMachine):
         """The pod it runs in."""
         return self.config.pod
 
+    def _extra_input(self) -> tuple[str, bytes] | None:
+        config = self.config
+        if not config.server or not config.token:
+            return None
+        return KUBECONFIG_FLAG, kubeconfig(
+            config.server, config.token, config.certificate_authority_data
+        )
+
     def _scope(self) -> tuple[str, ...]:
         """The flags naming the pod's cluster and namespace."""
         config = self.config
@@ -210,5 +220,7 @@ class KubernetesMachine(ProgramMachine):
     async def open_pipe(self, command: str) -> MachinePipe:
         head, tail = self.exec_words()
         return await open_program_pipe(
-            self.program, [*head, *tail, "/bin/sh", "-c", own_stdin(command)]
+            self.program,
+            [*head, *tail, "/bin/sh", "-c", own_stdin(command)],
+            self._extra_input(),
         )

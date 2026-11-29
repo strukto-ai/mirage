@@ -425,11 +425,16 @@
     "STREAM_LIMIT": "Python's stream readers take a buffer size, the subprocess protocol's and the ssh channel's reads; Node's streams size their own.",
     "_ExitWatch": "asyncio's Process.wait answers only once every pipe closed, so run_program reads the child's exit from its stream protocol; Node's child emits 'exit' at the exit itself.",
     "_drop": "end_tree drains a stopping child's output with a reader task per asyncio StreamReader; Node drops a stream's data by resuming it with no listener.",
-    "_spawn": "run_program and open_program_pipe share one loop.subprocess_exec spawn that keeps the transport stop_tree closes; Node's spawn hands back a ChildProcess whose streams close themselves."
+    "_extra_channel": "run_program's extra_input makes a real pipe with os.pipe and hands its read end through pass_fds; Node cannot make a pipe, so spawnWithInput relays one through sh.",
+    "_spawn": "run_program and open_program_pipe share one loop.subprocess_exec spawn that keeps the transport stop_tree closes; Node's spawn hands back a ChildProcess whose streams close themselves.",
+    "_write_all": "A thread fills _extra_channel's pipe so data larger than it holds never blocks the loop; Node writes its channel as a stream."
    },
    "typescript_only": {
+    "EXTRA_INPUT_PATH": "Where the relay puts the extra input, always channel 5; Python names the pipe's own descriptor.",
+    "EXTRA_INPUT_RELAY": "Node hands extra channels as sockets, which Linux cannot open through /dev/fd, so sh and cat copy one into a real pipe; Python makes the pipe itself.",
     "onHostPath": "Finds a program on the host PATH before the child starts in another directory with a clean env; Python uses shutil.which, and node's standard library has no PATH lookup.",
     "pipeWriter": "Gives a Node Writable the PipeWriter drain that asyncio's StreamWriter and asyncssh's writer already have; Node signals backpressure with a 'drain' event instead.",
+    "spawnWithInput": "Starts a child through EXTRA_INPUT_RELAY for runProgram and openProgramPipe; Python passes the pipe straight to _spawn.",
     "untilInputCloses": "Node waits on Writable close events with removable listeners; Python cancels the feeding asyncio task when process.wait completes."
    }
   },

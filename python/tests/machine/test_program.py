@@ -984,3 +984,32 @@ async def test_this_process_runs_and_a_reused_pid_does_not():
     later = MachineOwner(me.host, me.pid, me.started + 3600)
     assert await owner_runs(later) is False
     assert await owner_runs(MachineOwner("other:boot", 1, 0.0)) is None
+
+
+FED = b"fed-" * 50000
+
+
+@pytest.mark.asyncio
+async def test_a_fed_program_reads_its_data_from_the_path_it_is_given():
+    answer = await answer_of(
+        lambda output, errors: run_program(
+            "cat",
+            None,
+            [],
+            None,
+            output=output,
+            errors=errors,
+            extra_input=("", FED),
+        )
+    )
+    assert answer.exit_code == 0
+    assert answer.stdout == FED
+
+
+@pytest.mark.asyncio
+async def test_a_fed_pipe_reads_its_data_from_the_path_it_is_given():
+    pipe = await open_program_pipe("cat", [], extra_input=("", b"fed"))
+    try:
+        assert await asyncio.wait_for(pipe.reader.read(), 5) == b"fed"
+    finally:
+        await pipe.stop()

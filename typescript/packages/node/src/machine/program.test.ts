@@ -976,3 +976,60 @@ describe('hostOwner', () => {
     expect(await ownerRuns({ host: 'other:boot', pid: 1, started: 0 })).toBeNull()
   })
 })
+
+describe.skipIf(process.platform === 'win32')('extraInput', () => {
+  const data = new Uint8Array(200_000).fill(102)
+  const sink = (): Promise<void> => Promise.resolve()
+
+  it('a run reads its data from the path it is given', async () => {
+    const answer = await answerOf((output, errors) =>
+      runProgram('cat', null, [], null, { output, errors, extraInput: ['', data] }),
+    )
+    expect(answer.exitCode).toBe(0)
+    expect(Buffer.from(answer.stdout).equals(Buffer.from(data))).toBe(true)
+  })
+
+  it('a pipe reads its data from the path it is given, to its end', async () => {
+    const pipe = await openProgramPipe('cat', [], ['', new TextEncoder().encode('fed')])
+    try {
+      expect(await new Response(pipe.reader).text()).toBe('fed')
+    } finally {
+      await pipe.stop()
+    }
+  })
+
+  it('keeps stdin, every argument and the exit status through the relay', async () => {
+    const script = new TextEncoder().encode('cat; printf "%s|" "$@"; exit 3')
+    const answer = await answerOf((output, errors) =>
+      runProgram('sh', null, ['a b', 'c'], new TextEncoder().encode('in:'), {
+        output,
+        errors,
+        extraInput: ['', script],
+      }),
+    )
+    expect(answer.exitCode).toBe(3)
+    expect(new TextDecoder().decode(answer.stdout)).toBe('in:a b|c|')
+  })
+
+  it("keeps a pipe's stdin through the relay", async () => {
+    const pipe = await openProgramPipe('sh', [], ['', new TextEncoder().encode('cat')])
+    try {
+      pipe.writer.write(new TextEncoder().encode('round trip'))
+      await pipe.writer.drain()
+      pipe.writer.end()
+      expect(await new Response(pipe.reader).text()).toBe('round trip')
+    } finally {
+      await pipe.stop()
+    }
+  })
+
+  it('a missing program still answers with its hint', async () => {
+    await expect(
+      runProgram('mirage-no-such-program', 'install it', [], null, {
+        output: sink,
+        errors: sink,
+        extraInput: ['', data],
+      }),
+    ).rejects.toThrow('install it')
+  })
+})

@@ -21,6 +21,7 @@ import signal
 import socket
 import stat
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -129,6 +130,7 @@ async def run_program(
     errors: OutputFn,
     direct: bool = False,
     connection: bool = False,
+    extra_input: tuple[str, bytes] | None = None,
 ) -> RunResult:
     """One process run to its end: its output handed to the sinks as it
     arrives, and its exit status.
@@ -164,6 +166,9 @@ async def run_program(
             exec`` answers a TERM with 0 and leaves the program running).
         connection (bool): the child is the client a machine is reached
             through, so its own end on a signal is the connection's.
+        extra_input (tuple[str, bytes] | None): a flag and data the child
+            reads from the path that flag names, put first in ``args``;
+            the data rides a pipe, never a file or the arguments.
 
     Raises:
         RuntimeError: the executable is missing and ``hint`` names it.
@@ -179,6 +184,7 @@ async def run_program(
         if machine_pid is not None and runner is not None:
             runner.set_machine_pid(replace(machine_pid, exited=time.time()))
 
+    args, handed = _extra_channel(extra_input, args)
     try:
         process, transport = await _spawn(
             executable,
@@ -186,6 +192,7 @@ async def run_program(
             cwd=cwd,
             env=env,
             exited=exited,
+            pass_fds=handed,
             stdin=(
                 asyncio.subprocess.PIPE
                 if stdin is not None
@@ -197,6 +204,9 @@ async def run_program(
         if hint is None:
             raise
         raise RuntimeError(hint) from None
+    finally:
+        for fd in handed:
+            os.close(fd)
     if children is not None:
         children[process] = (transport, loop)
         # A program run directly is its runner's process on this host,
@@ -755,6 +765,7 @@ async def _spawn(
     cwd: str | None = None,
     env: dict[str, str] | None = None,
     exited: Callable[[], None] | None = None,
+    pass_fds: tuple[int, ...] = (),
 ) -> tuple[asyncio.subprocess.Process, asyncio.SubprocessTransport]:
     """Start a child leading a process group of its own, keeping the
     transport that closes our ends of its pipes (``stop_tree``). One in
@@ -771,6 +782,8 @@ async def _spawn(
             inherits this process's.
         exited (Callable[[], None] | None): called the moment the child
             exits, which ``wait`` answers only once its pipes closed.
+        pass_fds (tuple[int, ...]): descriptors the child inherits as
+            they are numbered here.
     """
     if sys.platform != "win32" and (
         _served(executable) or (cwd is not None and _served(cwd))
@@ -790,8 +803,40 @@ async def _spawn(
         stdout=asyncio.subprocess.PIPE,
         stderr=stderr,
         start_new_session=True,
+        pass_fds=pass_fds,
     )
     return asyncio.subprocess.Process(transport, protocol, loop), transport
+
+
+def _extra_channel(
+    extra_input: tuple[str, bytes] | None, args: list[str]
+) -> tuple[list[str], tuple[int, ...]]:
+    """``args`` with the flag naming a pipe the child reads the data from,
+    and that pipe's read end for the child to inherit; the caller closes
+    it once the child started. A thread writes the data, so data larger
+    than the pipe holds never blocks the loop.
+
+    Args:
+        extra_input (tuple[str, bytes] | None): the flag the path follows
+            and the data; None hands nothing.
+        args (list[str]): the arguments after the executable.
+    """
+    if extra_input is None:
+        return args, ()
+    flag, data = extra_input
+    read, write = os.pipe()
+    threading.Thread(
+        target=_write_all, args=(write, data), daemon=True
+    ).start()
+    return [f"{flag}/dev/fd/{read}", *args], (read,)
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    try:
+        with os.fdopen(fd, "wb") as pipe:
+            pipe.write(data)
+    except BrokenPipeError:
+        logger.debug("a child closed its extra input before reading it all")
 
 
 def _check_interpreter(executable: str, cwd: str | None) -> None:
@@ -1092,7 +1137,11 @@ async def close_children(children: Children) -> None:
     )
 
 
-async def open_program_pipe(executable: str, args: list[str]) -> MachinePipe:
+async def open_program_pipe(
+    executable: str,
+    args: list[str],
+    extra_input: tuple[str, bytes] | None = None,
+) -> MachinePipe:
     """Hold a byte transport to a machine helper until stopped.
 
     The tail of what the helper says on stderr is kept for
@@ -1104,13 +1153,21 @@ async def open_program_pipe(executable: str, args: list[str]) -> MachinePipe:
     Args:
         executable (str): the provider's program.
         args (list[str]): arguments starting a foreground helper.
+        extra_input (tuple[str, bytes] | None): a flag and data the helper
+            reads from the path that flag names, as for ``run_program``.
     """
-    child, transport = await _spawn(
-        executable,
-        args,
-        stdin=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    args, handed = _extra_channel(extra_input, args)
+    try:
+        child, transport = await _spawn(
+            executable,
+            args,
+            stdin=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            pass_fds=handed,
+        )
+    finally:
+        for fd in handed:
+            os.close(fd)
     assert child.stdin is not None and child.stdout is not None
     said = bytearray()
 

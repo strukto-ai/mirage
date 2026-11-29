@@ -14,6 +14,9 @@
 
 export const KUBECTL_HINT = 'the kubernetes machine needs `kubectl` on PATH'
 
+/** The flag kubectl reads its kubeconfig's path from. */
+export const KUBECONFIG_FLAG = '--kubeconfig='
+
 /**
  * `kubectl get pod` reports status.phase: Pending, Running, Succeeded,
  * Failed or Unknown. Only "Running" takes a line.
@@ -55,4 +58,34 @@ export function ownStdin(command: string): string {
  */
 export function emptyStdin(command: string): string {
   return `: | {\n${command}\n}`
+}
+
+/**
+ * A kubeconfig signing in to `server` with `token` alone. Mirrors Python's
+ * `kubeconfig`.
+ *
+ * @param server the API server's URL.
+ * @param token the bearer token.
+ * @param authority the base64 certificate authority; undefined trusts the
+ *   system's roots.
+ */
+export function kubeconfig(server: string, token: string, authority?: string): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      apiVersion: 'v1',
+      kind: 'Config',
+      clusters: [
+        {
+          name: 'mirage',
+          cluster: {
+            server,
+            ...(authority === undefined ? {} : { 'certificate-authority-data': authority }),
+          },
+        },
+      ],
+      users: [{ name: 'mirage', user: { token } }],
+      contexts: [{ name: 'mirage', context: { cluster: 'mirage', user: 'mirage' } }],
+      'current-context': 'mirage',
+    }),
+  )
 }
