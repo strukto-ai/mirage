@@ -545,11 +545,15 @@ async function framesFrom(
   return framesOf(body)
 }
 
-function stdinCommand(headers: Record<string, string>, extra: Record<string, string> = {}) {
+function stdinCommand(
+  headers: Record<string, string>,
+  extra: Record<string, string> = {},
+  line = 'cat',
+) {
   return new Request(`${ORIGIN}/process.Process/Start`, {
     method: 'POST',
     headers: { ...headers, ...extra, 'content-type': CONNECT_JSON },
-    body: startFrame('cat', true),
+    body: startFrame(line, true),
   })
 }
 
@@ -669,6 +673,47 @@ it('aborts the admission signal at the deadline while the host ends the command'
     status: 'exited',
   })
   expect(abortedDuringEnd).toBe(true)
+})
+
+it("aborts a file hook's signal once its operation is done", async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const signals: AbortSignal[] = []
+  const hooks: DataHooks = {
+    file(_operation, signal, work) {
+      signals.push(signal)
+      return work()
+    },
+  }
+  const upload = await serve(store, await uploadRequest(headers, 'a.txt', 'hi'), hooks)
+  expect(upload.status).toBe(200)
+  const download = await serve(store, new Request(`${ORIGIN}/files?path=a.txt`, { headers }), hooks)
+  expect(await download.text()).toBe('hi')
+  await tick()
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true])
+})
+
+it('ends a command killed before its client left as killed', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, ended, hooks } = endRecorder()
+  const command = await serve(store, stdinCommand(headers, {}, 'printf hi; cat'), hooks)
+  const [reader, , pid] = await startedReader(command)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  const kill = await serve(
+    store,
+    new Request(`${ORIGIN}/process.Process/SendSignal`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ process: { pid }, signal: 9 }),
+    }),
+  )
+  expect(kill.status).toBe(200)
+  await reader.cancel()
+  await ended
+  expect(ends).toEqual([{ kind: 'killed' }])
 })
 
 it('ends a killed command as killed', async () => {

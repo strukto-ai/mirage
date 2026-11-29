@@ -172,7 +172,14 @@ export function processResponse(
         last?.end ??
           (exitCode !== undefined
             ? { kind: 'exited', exitCode }
-            : { kind: deadline.signal.aborted ? 'deadline' : 'canceled' }),
+            : {
+                kind:
+                  process?.killed === true
+                    ? 'killed'
+                    : deadline.signal.aborted
+                      ? 'deadline'
+                      : 'canceled',
+              }),
       )
       disarm?.()
     }
