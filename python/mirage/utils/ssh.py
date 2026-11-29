@@ -58,6 +58,6 @@ def connect_options(
         options["gss_host"] = None
     if keys:
         options["client_keys"] = keys
-    if not ssh_config:
+    if ssh_config is False:
         options["config"] = []
     return options

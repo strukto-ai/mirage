@@ -64,6 +64,6 @@ export const DropboxConfig = z
   })
   .refine(
     ({ accessToken, clientId, refreshToken }) =>
-      accessToken !== undefined || (Boolean(clientId) && refreshToken !== undefined),
+      Boolean(accessToken) || (Boolean(clientId) && Boolean(refreshToken)),
     'DropboxConfig needs accessToken, or clientId and refreshToken',
   )

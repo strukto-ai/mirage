@@ -17,11 +17,21 @@ from pydantic import ValidationError
 
 from mirage.vfs.dropbox.config import DropboxConfig
 
+LOGIN = {"client_id": "c", "client_secret": "s", "refresh_token": "r"}
+
 
 def test_an_access_token_needs_no_app_credentials():
     assert DropboxConfig(access_token="tok").refresh_token is None
 
 
-def test_a_refresh_login_needs_the_app_key_and_secret():
+def test_a_full_refresh_login_needs_no_access_token():
+    assert DropboxConfig(**LOGIN).access_token is None
+
+
+@pytest.mark.parametrize("missing", [*LOGIN, "access_token"])
+def test_a_login_missing_a_part_is_refused(missing):
+    config = (
+        {**LOGIN, missing: ""} if missing in LOGIN else {"access_token": ""}
+    )
     with pytest.raises(ValidationError, match="access_token"):
-        DropboxConfig(client_id="c", refresh_token="r")
+        DropboxConfig(**config)

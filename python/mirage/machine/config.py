@@ -65,20 +65,20 @@ class MachineConfig(RuntimeConfig):
     read_ahead_adapts: bool | None = None
 
 
-def read_ahead_adapts_of(provider: str, value: JsonValue) -> bool | None:
-    """``read_ahead_adapts`` as set, None when unset; fail loud on one
+def bool_of(provider: str, name: str, value: JsonValue) -> bool | None:
+    """A true-or-false setting as set, None when unset; fail loud on one
     that is not true or false.
 
     Args:
         provider (str): the machine's provider, for the message.
+        name (str): the setting's name, for the message.
         value (JsonValue): the configured value.
     """
     if value is None:
         return None
     if not isinstance(value, bool):
         raise ValueError(
-            f"{provider} read_ahead_adapts must be true or false, "
-            f"got {json.dumps(value)}"
+            f"{provider} {name} must be true or false, got {json.dumps(value)}"
         )
     return value
 

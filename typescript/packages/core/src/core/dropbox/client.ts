@@ -117,13 +117,14 @@ export class DropboxTokenManager extends OAuthTokenManager {
       this.apiBase = DROPBOX_API_BASE
       this.contentBase = DROPBOX_CONTENT_BASE
     }
-    if (config.accessToken !== undefined) this.seed(config.accessToken, Number.POSITIVE_INFINITY)
+    if (config.accessToken) {
+      this.seed(config.accessToken, Number.POSITIVE_INFINITY)
+    } else if (!config.clientId || !config.refreshToken) {
+      throw new Error('DropboxTokenManager: provide accessToken, or clientId and refreshToken')
+    }
   }
 
   protected async refreshPair(): Promise<[string, number]> {
-    if (this.config.accessToken !== undefined) {
-      throw new DropboxApiError('Dropbox access token expired; mirage cannot refresh it', 401)
-    }
     if (this.config.refreshFn !== undefined) {
       const result = await this.config.refreshFn(this.config.refreshToken ?? '')
       return [result.accessToken, result.expiresIn]

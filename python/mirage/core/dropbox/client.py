@@ -107,15 +107,10 @@ class DropboxTokenManager(OAuthTokenManager):
         else:
             self.api_base = DROPBOX_API_BASE
             self.content_base = DROPBOX_CONTENT_BASE
-        if config.access_token is not None:
+        if config.access_token:
             self.seed(reveal_secret(config.access_token), float("inf"))
 
     async def refresh_pair(self) -> tuple[str, int]:
-        if self._config.access_token is not None:
-            raise DropboxApiError(
-                "Dropbox access token expired; mirage cannot refresh it",
-                401,
-            )
         return await refresh_access_token(self._config)
 
 

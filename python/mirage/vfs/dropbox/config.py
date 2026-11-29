@@ -39,11 +39,8 @@ class DropboxConfig(TimeoutConfig):
 
     @model_validator(mode="after")
     def _one_login(self) -> "DropboxConfig":
-        if self.access_token is None and (
-            not self.client_id
-            or self.client_secret is None
-            or self.refresh_token is None
-        ):
+        login = (self.client_id, self.client_secret, self.refresh_token)
+        if not self.access_token and not all(login):
             raise ValueError(
                 "DropboxConfig needs access_token, or client_id, "
                 "client_secret and refresh_token"
