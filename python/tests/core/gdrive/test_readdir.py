@@ -555,12 +555,30 @@ async def test_an_older_files_path_goes_with_the_newer_one(google_account):
 
 def test_a_name_held_outright_is_never_an_alias():
     """A file literally named like another's alias keeps its name; the
-    alias takes the id once more."""
+    alias takes a count after the id, the next free one."""
     listed = listed_names(
         [
             {"id": "X", "name": "a.txt", "modifiedTime": EARLY},
             {"id": "Y", "name": "a.txt", "modifiedTime": LATE},
             {"id": "Z", "name": "a__X.txt", "modifiedTime": EARLY},
+            {"id": "W", "name": "a__X__2.txt", "modifiedTime": EARLY},
         ]
     )
-    assert listed == ["a__X__X.txt", "a.txt", "a__X.txt"]
+    assert listed == ["a__X__3.txt", "a.txt", "a__X.txt", "a__X__2.txt"]
+
+
+def test_an_alias_past_name_max_is_still_free():
+    """Each candidate alias of a 255-byte name is cut to fit and differs
+    from the others, so a free one is found however many are held."""
+    name = "x" * 250 + ".xlsx"
+    items = [
+        {"id": "old", "name": name, "modifiedTime": EARLY},
+        {"id": "new", "name": name, "modifiedTime": LATE},
+    ]
+    held: set[str] = set()
+    for n in range(12):
+        alias = listed_names(items)[0]
+        assert alias not in held
+        assert len(alias.encode()) <= 255
+        held.add(alias)
+        items.append({"id": f"h{n}", "name": alias, "modifiedTime": EARLY})

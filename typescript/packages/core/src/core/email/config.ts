@@ -50,7 +50,7 @@ export const EmailConfig = z
       .boolean()
       .default(true)
       .describe(
-        'Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtpPort` instead.',
+        'Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtpPort` instead, and on any port but 465 sends an `accessToken` only after STARTTLS unless this is off.',
       ),
     maxMessages: z
       .number()

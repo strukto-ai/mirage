@@ -73,7 +73,7 @@ how many messages each folder lists. `save_copy`, `sent_folder` and
   OAuth 2.0 access token for `username`, or a callable that returns one, which IMAP and SMTP take through SASL XOAUTH2 in place of `password`, as upstream himalaya's `sasl.xoauth2` does: what Outlook and Gmail accounts sign in with. A callable is called at each login, so a long-lived workspace logs in with a fresh token. Exactly one of `password` and `access_token` is set.
 </ResponseField>
 <ResponseField name="use_ssl" type={"bool"} default={"True"}>
-  Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtp_port` instead.
+  Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtp_port` instead, and on any port but 465 sends an `access_token` only after STARTTLS unless this is off.
 </ResponseField>
 <ResponseField name="max_messages" type={"int"} default={"200"}>
   How many of a folder's newest messages the mount lists and `grep` searches, and the window `himalaya envelope list` and `search` page through.

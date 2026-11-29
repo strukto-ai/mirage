@@ -468,12 +468,31 @@ describe('a name two items of a folder share', () => {
 
   it('never gives a name held outright as an alias', () => {
     // A file literally named like another's alias keeps its name; the alias
-    // takes the id once more.
+    // takes a count after the id, the next free one.
     const listed = listedNames([
       { id: 'X', name: 'a.txt', modifiedTime: EARLY },
       { id: 'Y', name: 'a.txt', modifiedTime: LATE },
       { id: 'Z', name: 'a__X.txt', modifiedTime: EARLY },
+      { id: 'W', name: 'a__X__2.txt', modifiedTime: EARLY },
     ])
-    expect(listed).toEqual(['a__X__X.txt', 'a.txt', 'a__X.txt'])
+    expect(listed).toEqual(['a__X__3.txt', 'a.txt', 'a__X.txt', 'a__X__2.txt'])
+  })
+
+  it('finds a free alias past NAME_MAX', () => {
+    // Each candidate alias of a 255-byte name is cut to fit and differs from
+    // the others, so a free one is found however many are held.
+    const name = `${'x'.repeat(250)}.xlsx`
+    const items: { id: string; name: string; modifiedTime: string }[] = [
+      { id: 'old', name, modifiedTime: EARLY },
+      { id: 'new', name, modifiedTime: LATE },
+    ]
+    const held = new Set<string>()
+    for (let n = 0; n < 12; n += 1) {
+      const alias = listedNames(items)[0] ?? ''
+      expect(held.has(alias)).toBe(false)
+      expect(new TextEncoder().encode(alias).length).toBeLessThanOrEqual(255)
+      held.add(alias)
+      items.push({ id: `h${String(n)}`, name: alias, modifiedTime: EARLY })
+    }
   })
 })

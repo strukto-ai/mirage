@@ -218,4 +218,36 @@ describe('GDriveDeltaHook', () => {
     const first = await hook.pull(ROOT, baseline.checkpoint)
     expect(kinds(first)).toEqual([['update', `/drive/twin__${old}/f.txt`]])
   })
+
+  // Twin of test_an_older_folder_given_the_name_back_carries_its_children: the
+  // newer twin trashed hands the name back to the older one, which the feed
+  // does not name; its folder is reported for a fresh inventory, and what the
+  // older one holds is found under the name.
+  it('carries an older folder given the name back with its children', async () => {
+    const old = await account.folder('twin')
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const made = await account.folder('twin')
+    const inside = await account.upload('f.txt', 'f', old)
+    const hook = buildDeltaHook(account.driveAccessor())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(old, { modifiedTime: '2020-01-02T00:00:00.000Z' })
+    await account.patch(inside, { modifiedTime: EDITED })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    await account.patch(made, { trashed: true })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    await account.patch(inside, { modifiedTime: EDITED_AGAIN })
+    const third = await hook.pull(ROOT, second.checkpoint)
+    // A change to either twin may reorder them, so the first read reports
+    // their folder too.
+    expect(kinds(first)).toEqual([
+      ['update', `/drive/twin__${old}`],
+      ['update', `/drive/twin__${old}/f.txt`],
+      ['unknown', '/drive'],
+    ])
+    expect(kinds(second)).toEqual([
+      ['delete', '/drive/twin'],
+      ['unknown', '/drive'],
+    ])
+    expect(kinds(third)).toEqual([['update', '/drive/twin/f.txt']])
+  })
 })

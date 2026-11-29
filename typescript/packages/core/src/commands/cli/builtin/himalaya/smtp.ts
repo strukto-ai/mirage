@@ -49,12 +49,16 @@ export async function sendRaw(
     // Port 465 speaks TLS from its first byte (RFC 8314's implicit TLS);
     // with secure false nodemailer connects in plaintext and upgrades when
     // the server advertises STARTTLS. Mirrors Python's send_raw. An access
-    // token signs in with AUTH XOAUTH2.
+    // token signs in with AUTH XOAUTH2, and a bearer token goes out only after
+    // STARTTLS (requireTLS refuses a server that does not take it) unless the
+    // account turned TLS off.
     const timeoutMs = (config.timeout ?? DEFAULT_TIMEOUT) * 1000
+    const secure = config.smtpPort === IMPLICIT_TLS_PORT
     transporter = mod.createTransport({
       host: config.smtpHost,
       port: config.smtpPort,
-      secure: config.smtpPort === IMPLICIT_TLS_PORT,
+      secure,
+      requireTLS: accessToken !== null && config.useSsl && !secure,
       auth:
         accessToken === null
           ? { user: config.username, pass: config.password ?? '' }

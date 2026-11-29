@@ -140,6 +140,24 @@ describe('sendRaw', () => {
 
   it.each([25, 587, 2525])('upgrades with STARTTLS on port %i', async (port) => {
     await sendRaw(config(port), message('From: a@x', 'To: b@x'))
-    expect(transports.at(-1)).toMatchObject({ port, secure: false })
+    expect(transports.at(-1)).toMatchObject({ port, secure: false, requireTLS: false })
+  })
+
+  // Twin of test_send_raw_sends_a_token_only_after_starttls.
+  it.each([
+    [587, true, true],
+    [587, false, false],
+    [465, true, false],
+  ])('sends a token on port %i (useSsl %s) behind STARTTLS: %s', async (port, useSsl, required) => {
+    const config = buildEmailConfig({
+      imapHost: 'h',
+      smtpHost: 'h',
+      smtpPort: port,
+      username: 'u',
+      accessToken: 't',
+      useSsl,
+    })
+    await sendRaw(config, message('From: a@x', 'To: b@x'))
+    expect(transports.at(-1)).toMatchObject({ requireTLS: required })
   })
 })
