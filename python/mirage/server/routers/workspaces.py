@@ -153,28 +153,20 @@ def _shutting_down() -> HttpError:
 
 async def _keep_config(
     request: Request, workspace_id: str, written: dict[str, Any]
-) -> None:
-    """Keep the config ``workspace_id`` is built from, for ``start``.
-
-    A server told to stop while the config is written refuses the create:
-    the workspace it would register next goes down with it. The id keeps
-    the config it had, or none, as if the create had not come.
+) -> dict[str, JsonValue] | None:
+    """Keep the config ``workspace_id`` is built from, for ``start``, and
+    answer the one the id had, None for none: a create refused after this
+    puts it back, as if the create had not come.
 
     Args:
         request (Request): the creating request.
         workspace_id (str): the workspace.
         written (dict[str, Any]): its config as written.
     """
-    registry = request.app.state.registry
+    registry: WorkspaceRegistry = request.app.state.registry
     before = await registry.saved_config(workspace_id, request.state.account)
     await registry.save_config(workspace_id, written)
-    if not registry.draining:
-        return
-    if before is None:
-        await registry.drop_config(workspace_id)
-    else:
-        await registry.save_config(workspace_id, before)
-    raise _shutting_down()
+    return before
 
 
 async def _has_state(request: Request, workspace_id: str) -> bool:
@@ -711,8 +703,19 @@ async def open_workspace(
                     )
                 if registry.draining:
                     raise _shutting_down()
+                before = None
                 if not ephemeral:
-                    await _keep_config(request, wid, written)
+                    before = await _keep_config(request, wid, written)
+                # Keeping the config is the last wait, and a server told
+                # to stop during it would register a workspace that goes
+                # down with it. Asked in the turn that registers, so no
+                # shutdown comes between; the id keeps the config it had.
+                if registry.draining:
+                    if before is not None:
+                        await registry.save_config(wid, before)
+                    elif not ephemeral:
+                        await registry.drop_config(wid)
+                    raise _shutting_down()
                 entry = registry.add(
                     runner,
                     workspace_id=wid,

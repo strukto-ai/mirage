@@ -280,6 +280,41 @@ describe('workspaces router', () => {
     },
   )
 
+  // The create goes on a turn after the config's write resolves, and a stop
+  // that lands in between must be seen: it asks in the turn that registers.
+  it('refuses a workspace when the stop lands between its config and its registration', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ws-late-'))
+    const app = buildApp({
+      idleGraceSeconds: 10,
+      onIdleExit: () => undefined,
+      stateRoot: join(root, 'state'),
+    })
+    const save = app.registry.saveConfig.bind(app.registry)
+    vi.spyOn(app.registry, 'saveConfig').mockImplementation(async (id, config) => {
+      await save(id, config)
+      // Two turns on: after the write's own continuation, before the create's.
+      void Promise.resolve().then(() =>
+        Promise.resolve().then(() => {
+          app.registry.tripExit()
+        }),
+      )
+    })
+    try {
+      const late = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { id: 'late', config: RAM },
+      })
+      expect(late.statusCode).toBe(503)
+      expect(late.json<{ error: { code: string } }>().error.code).toBe('shutting_down')
+      expect(app.registry.has('late')).toBe(false)
+      expect(await app.registry.savedConfig('late', null)).toBeNull()
+    } finally {
+      await app.close()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('builds after a shutdown nothing acts on', async () => {
     const app = buildApp()
     try {
