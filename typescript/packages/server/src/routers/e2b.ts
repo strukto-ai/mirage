@@ -617,7 +617,7 @@ function withFiles<T>(
   closed: AbortSignal,
   run: (files: SandboxFiles, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
-  return sandbox.runFile(closed, (signal) => {
+  return sandbox.runFile(closed, async (signal) => {
     const work = async (): Promise<T> => {
       await sandbox.workspace.ensureSessionsLoaded()
       const session = new Session(sandbox.workspace, null)
@@ -627,9 +627,11 @@ function withFiles<T>(
     }
     if (hooks.file === undefined) return work()
     const done = new AbortController()
-    return hooks.file(operation, AbortSignal.any([signal, done.signal]), work).finally(() => {
+    try {
+      return await hooks.file(operation, AbortSignal.any([signal, done.signal]), work)
+    } finally {
       done.abort()
-    })
+    }
   })
 }
 

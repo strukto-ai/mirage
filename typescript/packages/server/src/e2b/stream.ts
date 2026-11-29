@@ -64,6 +64,11 @@ export function processResponse(
         .then(
           () => undefined,
           (error: unknown) => {
+            // An end that gave up on the admission signal refuses nothing.
+            if (signal.aborted && error === signal.reason) {
+              console.debug('sandbox command end aborted:', error)
+              return undefined
+            }
             if (error instanceof HttpError) return error
             console.error('sandbox command end failed:', error)
             return new HttpError('internal', 'command failed')
@@ -127,14 +132,7 @@ export function processResponse(
           }
         }
       } catch (error) {
-        if (deadline.signal.aborted) {
-          last = {
-            end: { kind: 'deadline' },
-            frames: [endStream('deadline_exceeded', constants.DEADLINE_MESSAGE)],
-          }
-        } else if (hasAborted(connection)) {
-          last = { end: { kind: 'canceled' }, frames: [] }
-        } else if (process?.killed === true) {
+        if (process?.killed === true) {
           last = {
             end: { kind: 'killed' },
             frames: [
@@ -142,6 +140,13 @@ export function processResponse(
               endStream(),
             ],
           }
+        } else if (deadline.signal.aborted) {
+          last = {
+            end: { kind: 'deadline' },
+            frames: [endStream('deadline_exceeded', constants.DEADLINE_MESSAGE)],
+          }
+        } else if (hasAborted(connection)) {
+          last = { end: { kind: 'canceled' }, frames: [] }
         } else if (
           sandbox.stopped.aborted ||
           (error instanceof Error && error.name === 'AbortError')

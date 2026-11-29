@@ -740,6 +740,61 @@ it('ends a killed command as killed', async () => {
   expect(ends).toEqual([{ kind: 'killed' }])
 })
 
+it('ends a command killed just before its client left as killed', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const { ends, ended, hooks } = endRecorder()
+  const command = await serve(store, stdinCommand(headers), hooks)
+  const [reader, , pid] = await startedReader(command)
+  await tick()
+  const process = [...store.sandboxes.values()][0]?.processes.get(pid)
+  if (process === undefined) throw new Error('command is not running')
+  // What the kill route does, with the client leaving before the command sees it.
+  process.killed = true
+  process.execution.cancel()
+  void reader.cancel()
+  await ended
+  expect(ends).toEqual([{ kind: 'killed' }])
+})
+
+it('keeps the last frame when an end gives up on its aborted signal', async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const hooks: DataHooks = {
+    command(_command, signal) {
+      return Promise.resolve(() => {
+        signal.throwIfAborted()
+        return Promise.resolve()
+      })
+    },
+  }
+  const command = await serve(store, stdinCommand(headers), hooks)
+  const [reader, first] = await startedReader(command)
+  await Promise.all([...store.sandboxes.values()].map((sandbox) => sandbox.stop()))
+  expect((await framesFrom(reader, [first])).at(-1)).toEqual({
+    flags: 2,
+    payload: { error: { code: 'canceled', message: 'command canceled' } },
+  })
+})
+
+it("aborts a file hook's signal when the hook throws at once", async () => {
+  const store = new FakeBackend()
+  stores.push(store)
+  const headers = await hostedSandbox(store)
+  const signals: AbortSignal[] = []
+  const hooks: DataHooks = {
+    file(_operation, signal) {
+      signals.push(signal)
+      throw QUOTA
+    },
+  }
+  const download = await serve(store, new Request(`${ORIGIN}/files?path=a`, { headers }), hooks)
+  expect(download.status).toBe(429)
+  expect(signals.map((signal) => signal.aborted)).toEqual([true])
+})
+
 function gate(): [Promise<undefined>, () => void] {
   let release = (): void => undefined
   const released = new Promise<undefined>((resolve) => {
