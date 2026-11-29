@@ -225,3 +225,37 @@ async def test_a_change_in_an_older_folder_of_a_shared_name_is_at_its_id(
     assert _kinds(first) == [
         (FileChangeKind.UPDATE, f"/drive/twin__{old}/f.txt")
     ]
+
+
+@pytest.mark.asyncio
+async def test_an_older_folder_given_the_name_back_carries_its_children(
+    google_account,
+):
+    # The newer twin trashed hands the name back to the older one, which
+    # the feed does not name: its folder is reported for a fresh
+    # inventory, and what the older one holds is found under the name.
+    old = await google_account.folder("twin")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    new = await google_account.folder("twin")
+    inside = await google_account.upload("f.txt", b"f", old)
+    hook = build_delta_hook(google_account.drive_accessor())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(old, modifiedTime="2020-01-02T00:00:00.000Z")
+    await google_account.patch(inside, modifiedTime=EDITED)
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(new, trashed=True)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(inside, modifiedTime=EDITED_AGAIN)
+    third = await hook.pull(ROOT, second.checkpoint)
+    # A change to either twin may reorder them, so the first read reports
+    # their folder too.
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, f"/drive/twin__{old}"),
+        (FileChangeKind.UPDATE, f"/drive/twin__{old}/f.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]
+    assert _kinds(second) == [
+        (FileChangeKind.DELETE, "/drive/twin"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+    ]
+    assert _kinds(third) == [(FileChangeKind.UPDATE, "/drive/twin/f.txt")]

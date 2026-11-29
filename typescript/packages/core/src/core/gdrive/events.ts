@@ -156,7 +156,7 @@ class Places {
   /** The name the root listing gives a shared drive, '' when it is no longer listed. */
   private async driveName(driveId: string): Promise<string> {
     if (this.drives === null) {
-      const taken = new Set((await this.drive.listFiles({ folderId: 'root' })).map(filenameOf))
+      const taken = new Set(listedNames(await this.drive.listFiles({ folderId: 'root' })))
       this.drives = new Map()
       for (const shared of await this.drive.listSharedDrives()) {
         const name = uniqueSharedDriveName(shared.name, taken)
@@ -269,7 +269,7 @@ export class GDriveDeltaHook implements DeltaHook {
       const was = settle(changes, seen, itemId, now, made)
       if (was !== null && was !== now) moves.set(was, now)
     }
-    movedBelow(seen, moves, new Set(entries.map(([itemId]) => itemId)))
+    movedBelow(seen, moves, new Set([...entries.map(([itemId]) => itemId), ...shares.placed]))
     for (const folder of [...shares.crowded].sort(compareCodePoints)) {
       changes.push([FileChangeKind.UNKNOWN, virtualOf(root, folder)])
     }
@@ -317,6 +317,7 @@ async function folderWas(
 class Shares {
   readonly listed = new Map<string, string>()
   readonly crowded = new Set<string>()
+  readonly placed = new Set<string>()
   private readonly siblings: [string, string, DriveFile][] = []
 
   /** Ask each touched folder for the items of the touched names. */
@@ -346,6 +347,7 @@ class Shares {
         if (base !== null) {
           slot = [parent, filenameOf(item)]
           want(wanted, parent, slot[1])
+          if (gone) want(left, parent, slot[1])
           paths.set(parent, base)
           corpus.set(parent, item.driveId ?? null)
         }
@@ -356,7 +358,6 @@ class Shares {
       const cut = rel.lastIndexOf('/')
       const oldDir = cut === -1 ? '' : rel.slice(0, cut)
       const oldName = rel.slice(cut + 1)
-      if (oldName.includes(`__${itemId}`)) continue
       const folder = await folderWas(places, root, seen, oldDir)
       const base = folder === null ? null : await places.folder(folder)
       if (folder === null || base === null) {
@@ -398,7 +399,8 @@ class Shares {
   /**
    * Carry what the read did not name to the names it lists under now: a kept
    * folder's name, and a placed item's path, a folder's new path among `moves`
-   * so what it holds follows.
+   * so what it holds follows. Each path it writes is where the item is now, so
+   * it joins `placed`, which the read's folder moves leave as it is.
    */
   follow(
     places: Places,
@@ -410,8 +412,10 @@ class Shares {
       const name = this.listed.get(sibling.id) ?? vfsName(sibling)
       if (Object.hasOwn(places.folders, sibling.id)) places.folders[sibling.id] = [name, folder]
       const was = seen[sibling.id]
+      if (was === undefined) continue
       const now = virtualOf(root, `${base}/${name}`)
-      if (was === undefined || was === now) continue
+      this.placed.add(sibling.id)
+      if (was === now) continue
       seen[sibling.id] = now
       if (sibling.mimeType === FOLDER_MIME) moves.set(was, now)
     }

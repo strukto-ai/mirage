@@ -63,9 +63,11 @@ const THREADING = ['In-Reply-To', 'References'] as const
 function headerOf(payload: Json, name: string): string | null {
   const headers = payload.internetMessageHeaders
   if (!Array.isArray(headers)) return null
-  const found = headers.find(
-    (one) => typeof one === 'object' && one !== null && (one as Json).name === name,
-  ) as Json | undefined
+  const wanted = name.toLowerCase()
+  const found = headers.find((one) => {
+    const held = typeof one === 'object' && one !== null ? (one as Json).name : undefined
+    return typeof held === 'string' && held.toLowerCase() === wanted
+  }) as Json | undefined
   return typeof found?.value === 'string' ? found.value : null
 }
 

@@ -539,7 +539,8 @@ export function fileResource(item: DriveItem): JsonObj {
   if (shared) out.driveId = item.driveId as string
   else out.owners = [user]
   out.lastModifyingUser = { ...user }
-  out.shared = !shared && item.permissions.length > 0
+  // Drive leaves `shared` out for an item in a shared drive.
+  if (!shared) out.shared = item.permissions.length > 0
   if (!shared) out.ownedByMe = true
   out.downloadRestrictions = {
     itemDownloadRestriction: { restrictedForReaders: false, restrictedForWriters: false },

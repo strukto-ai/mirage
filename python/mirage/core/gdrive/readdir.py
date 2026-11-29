@@ -71,8 +71,8 @@ def listed_names(items: Sequence[Mapping[str, Any]]) -> list[str]:
     as ``<stem>__<id><ext>``, the id before the extension so the file
     still opens by its type, the stem cut so the name fits NAME_MAX. A
     name some item holds outright is never another's: an alias it would
-    take carries the id again (``<stem>__<id>__<id><ext>``) until it is
-    free.
+    take carries a count after the id (``<stem>__<id>__2<ext>``, then 3,
+    ...) until it is free.
 
     Args:
         items (Sequence[dict]): Drive file resources of one folder.
@@ -96,35 +96,34 @@ def listed_names(items: Sequence[Mapping[str, Any]]) -> list[str]:
 
 
 def _alias(item: Mapping[str, Any], name: str, taken: Collection[str]) -> str:
-    """The first of ``name`` with the item's id once, twice, ... that no
-    other name holds, while the ids still fit NAME_MAX.
+    """The first of ``name`` with the item's id, then with the id and a
+    count (2, 3, ...), that no other name holds. Each count names a
+    different suffix the stem is cut around, so the names differ and one
+    is free within as many tries as names are taken.
 
     Args:
         item (dict): the Drive file resource.
         name (str): its rendered vfs filename.
         taken (Collection[str]): the names already given out.
     """
-    times = 1
+    count = 1
     alias = _with_id(item, name)
-    while (
-        alias in taken
-        and byte_length(f"__{item.get('id', '')}" * (times + 1))
-        < NAME_MAX_BYTES
-    ):
-        times += 1
-        alias = _with_id(item, name, times)
+    while alias in taken:
+        count += 1
+        alias = _with_id(item, name, f"__{count}")
     return alias
 
 
-def _with_id(item: Mapping[str, Any], name: str, times: int = 1) -> str:
-    """``name`` with the item's id before its extension, ``times`` over.
+def _with_id(item: Mapping[str, Any], name: str, count: str = "") -> str:
+    """``name`` with the item's id, and ``count`` after it, before its
+    extension.
 
     Args:
         item (dict): the Drive file resource.
         name (str): its rendered vfs filename.
-        times (int): how many times the id is written.
+        count (str): what follows the id, "" for nothing.
     """
-    suffix = f"__{item.get('id', '')}" * times
+    suffix = f"__{item.get('id', '')}{count}"
     mime = item.get("mimeType") or ""
     native = MIME_TO_EXT.get(mime)
     if native:
@@ -182,9 +181,11 @@ async def named_siblings(
     rendered: Collection[str],
 ) -> list[DriveFile]:
     """A folder's untrashed items that list as one of ``rendered`` or
-    share it, from one query: every item a listing would weigh to name
-    them, so ``listed_names`` over the answer names them as the whole
-    folder's listing does.
+    share it, and those that hold an alias one of them would take: every
+    item a listing weighs to name them, so ``listed_names`` over the
+    answer names them as the whole folder's listing does. One query asks
+    for the names; when they are shared, one more asks for the aliases
+    they would take, and so on while a new alias turns up.
 
     Args:
         drive (DriveApi): the Drive client.
@@ -192,9 +193,21 @@ async def named_siblings(
         drive_id (str | None): its shared drive, None for My Drive.
         rendered (Collection[str]): the vfs filenames.
     """
-    names = sorted({name for one in rendered for name in _drive_names(one)})
-    files = await drive.list_files(folder_id, drive_id=drive_id, names=names)
-    return [item for item in files if vfs_name(item) in rendered]
+    wanted = set(rendered)
+    found: dict[str, DriveFile] = {}
+    asking = set(wanted)
+    while asking:
+        names = sorted({name for one in asking for name in _drive_names(one)})
+        files = await drive.list_files(
+            folder_id, drive_id=drive_id, names=names
+        )
+        for item in files:
+            if vfs_name(item) in wanted:
+                found[item["id"]] = item
+        items = list(found.values())
+        asking = set(listed_names(items)) - wanted
+        wanted |= asking
+    return list(found.values())
 
 
 def resource_type_for(mime: str) -> str:

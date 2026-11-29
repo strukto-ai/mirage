@@ -206,9 +206,7 @@ class _Places:
             drive_id (str): The shared drive's id.
         """
         if self._drives is None:
-            taken = {
-                _filename_of(f) for f in await self._drive.list_files("root")
-            }
+            taken = set(listed_names(await self._drive.list_files("root")))
             self._drives = {}
             for shared in await self._drive.list_shared_drives():
                 name = unique_shared_drive_name(shared["name"], taken)
@@ -334,7 +332,9 @@ class GDriveDeltaHook:
             was = settle(changes, seen, item_id, now, made)
             if was is not None and was != now:
                 moves[was] = now
-        moved_below(seen, moves, {item_id for item_id, _, _ in entries})
+        moved_below(
+            seen, moves, {item_id for item_id, _, _ in entries} | shares.placed
+        )
         changes.extend(
             (FileChangeKind.UNKNOWN, virtual_of(root, folder))
             for folder in sorted(shares.crowded)
@@ -386,6 +386,7 @@ class _Shares:
     def __init__(self) -> None:
         self.listed: dict[str, str] = {}
         self.crowded: set[str] = set()
+        self.placed: set[str] = set()
         self._siblings: list[tuple[str, str, DriveFile]] = []
 
     @classmethod
@@ -420,14 +421,14 @@ class _Shares:
                 if base is not None:
                     slot = (parent, _filename_of(item))
                     wanted.setdefault(parent, set()).add(slot[1])
+                    if gone:
+                        left.setdefault(parent, set()).add(slot[1])
                     paths[parent] = base
                     corpus[parent] = item.get("driveId")
             was = seen.get(item_id)
             if was is None:
                 continue
             old_dir, _, old_name = _relative(root, was).rpartition("/")
-            if f"__{item_id}" in old_name:
-                continue
             folder = await _folder_was(places, root, seen, old_dir)
             base = None if folder is None else await places.folder(folder)
             if folder is None or base is None:
@@ -471,7 +472,9 @@ class _Shares:
     ) -> None:
         """Carry what the read did not name to the names it lists under
         now: a kept folder's name, and a placed item's path, a folder's
-        new path among ``moves`` so what it holds follows.
+        new path among ``moves`` so what it holds follows. Each path it
+        writes is where the item is now, so it joins ``placed``, which
+        the read's folder moves leave as it is.
 
         Args:
             places (_Places): Where folders sit.
@@ -486,8 +489,11 @@ class _Shares:
             if sibling_id in places.folders:
                 places.folders[sibling_id] = [name, folder]
             was = seen.get(sibling_id)
+            if was is None:
+                continue
             now = virtual_of(root, f"{base}/{name}")
-            if was is None or was == now:
+            self.placed.add(sibling_id)
+            if was == now:
                 continue
             seen[sibling_id] = now
             if sibling.get("mimeType") == FOLDER_MIME:

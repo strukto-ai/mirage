@@ -45,9 +45,15 @@ async def send_raw(config: EmailConfig, raw: bytes) -> Message:
     # connection that is TLS already). That is nodemailer's
     # `secure: port === 465` in the TS backend, which upgrades the same way
     # when secure is false. An account with an access token signs in with
-    # AUTH XOAUTH2 with the token asked for at this send.
+    # AUTH XOAUTH2 with the token asked for at this send; a bearer token
+    # goes out only after STARTTLS (start_tls=True refuses a server that
+    # does not offer it) unless the account turned TLS off.
     token = access_token_of(config)
     password = config.password
+    implicit = config.smtp_port == IMPLICIT_TLS_PORT
+    start_tls = (
+        True if token is not None and config.use_ssl and not implicit else None
+    )
 
     async def oauth_token() -> str:
         return token or ""
@@ -59,8 +65,8 @@ async def send_raw(config: EmailConfig, raw: bytes) -> Message:
         username=config.username,
         password=None if password is None else password.get_secret_value(),
         oauth_token_generator=None if token is None else oauth_token,
-        use_tls=config.smtp_port == IMPLICIT_TLS_PORT,
-        start_tls=None,
+        use_tls=implicit,
+        start_tls=start_tls,
         timeout=config.timeout,
     )
     return message

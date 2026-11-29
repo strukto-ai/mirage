@@ -72,7 +72,7 @@ shape what `himalaya` does after a send or delete.
   OAuth 2.0 access token for `username`, or a function (sync or async) that returns one, which IMAP and SMTP take through SASL XOAUTH2 in place of `password`, as upstream himalaya's `sasl.xoauth2` does: what Outlook and Gmail accounts sign in with. A function is called at each login, so a long-lived workspace logs in with a fresh token. Exactly one of `password` and `accessToken` is set.
 </ResponseField>
 <ResponseField name="useSsl" type={"boolean"} default={"true"}>
-  Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtpPort` instead.
+  Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtpPort` instead, and on any port but 465 sends an `accessToken` only after STARTTLS unless this is off.
 </ResponseField>
 <ResponseField name="maxMessages" type={"number"} default={"200"}>
   How many of a folder's newest messages the mount lists and `grep` searches, and the window `himalaya envelope list` and `search` page through.

@@ -46,7 +46,9 @@ class EmailConfig(TimeoutConfig):
     `password` and `access_token` is set."""
     use_ssl: bool = True
     """Speak TLS from the first byte of the IMAP connection (IMAPS); off
-    connects in plaintext. SMTP follows `smtp_port` instead."""
+    connects in plaintext. SMTP follows `smtp_port` instead, and on any
+    port but 465 sends an `access_token` only after STARTTLS unless this
+    is off."""
     max_messages: int = 200
     """How many of a folder's newest messages the mount lists and `grep`
     searches, and the window `himalaya envelope list` and `search` page

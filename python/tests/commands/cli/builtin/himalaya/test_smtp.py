@@ -82,3 +82,28 @@ async def test_send_raw_signs_in_with_the_password_otherwise(sent):
     await send_raw(_config(587), RAW)
     assert sent[-1]["password"] == "p"
     assert sent[-1]["oauth_token_generator"] is None
+
+
+@pytest.mark.parametrize(
+    ("port", "use_ssl", "start_tls"),
+    [(587, True, True), (587, False, None), (465, True, None)],
+)
+@pytest.mark.asyncio
+async def test_send_raw_sends_a_token_only_after_starttls(
+    sent, port, use_ssl, start_tls
+):
+    # A bearer token goes out on a port without implicit TLS only after
+    # STARTTLS, which start_tls=True requires, unless the account turned
+    # TLS off; port 465 is TLS from its first byte already.
+    await send_raw(
+        EmailConfig(
+            imap_host="h",
+            smtp_host="h",
+            smtp_port=port,
+            username="u",
+            access_token="t",
+            use_ssl=use_ssl,
+        ),
+        RAW,
+    )
+    assert sent[-1]["start_tls"] is start_tls

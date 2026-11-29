@@ -46,8 +46,8 @@ export function vfsName(item: DriveFile): string {
  * name, the one a path names, and every other lists as `<stem>__<id><ext>`,
  * the id before the extension so the file still opens by its type, the stem
  * cut so the name fits NAME_MAX. A name some item holds outright is never
- * another's: an alias it would take carries the id again
- * (`<stem>__<id>__<id><ext>`) until it is free. Mirrors Python's
+ * another's: an alias it would take carries a count after the id
+ * (`<stem>__<id>__2<ext>`, then 3, ...) until it is free. Mirrors Python's
  * `listed_names`.
  */
 export function listedNames(items: readonly DriveFile[]): string[] {
@@ -69,21 +69,23 @@ export function listedNames(items: readonly DriveFile[]): string[] {
   })
 }
 
-// The first of `name` with the item's id once, twice, ... that no other name
-// holds, while the ids still fit NAME_MAX.
+// The first of `name` with the item's id, then with the id and a count (2, 3,
+// ...), that no other name holds. Each count names a different suffix the stem
+// is cut around, so the names differ and one is free within as many tries as
+// names are taken.
 function alias(item: DriveFile, name: string, taken: ReadonlySet<string>): string {
-  let times = 1
+  let count = 1
   let listed = withId(item, name)
-  while (taken.has(listed) && byteLength(`__${item.id}`.repeat(times + 1)) < NAME_MAX_BYTES) {
-    times += 1
-    listed = withId(item, name, times)
+  while (taken.has(listed)) {
+    count += 1
+    listed = withId(item, name, `__${String(count)}`)
   }
   return listed
 }
 
-// `name` with the item's id before its extension, `times` over.
-function withId(item: DriveFile, name: string, times = 1): string {
-  const suffix = `__${item.id}`.repeat(times)
+// `name` with the item's id, and `count` after it, before its extension.
+function withId(item: DriveFile, name: string, count = ''): string {
+  const suffix = `__${item.id}${count}`
   const mime = item.mimeType ?? ''
   const native = MIME_TO_EXT[mime]
   let stem: string
@@ -135,10 +137,12 @@ function driveNames(rendered: string): string[] {
 }
 
 /**
- * A folder's untrashed items that list as one of `rendered` or share it, from
- * one query: every item a listing would weigh to name them, so `listedNames`
- * over the answer names them as the whole folder's listing does. Mirrors
- * Python's `named_siblings`.
+ * A folder's untrashed items that list as one of `rendered` or share it, and
+ * those that hold an alias one of them would take: every item a listing weighs
+ * to name them, so `listedNames` over the answer names them as the whole
+ * folder's listing does. One query asks for the names; when they are shared,
+ * one more asks for the aliases they would take, and so on while a new alias
+ * turns up. Mirrors Python's `named_siblings`.
  */
 export async function namedSiblings(
   drive: DriveApi,
@@ -146,9 +150,19 @@ export async function namedSiblings(
   driveId: string | null,
   rendered: ReadonlySet<string>,
 ): Promise<DriveFile[]> {
-  const names = [...new Set([...rendered].flatMap(driveNames))].sort(compareCodePoints)
-  const files = await drive.listFiles({ folderId, driveId, names })
-  return files.filter((item) => rendered.has(vfsName(item)))
+  const wanted = new Set(rendered)
+  const found = new Map<string, DriveFile>()
+  let asking = new Set(wanted)
+  while (asking.size > 0) {
+    const names = [...new Set([...asking].flatMap(driveNames))].sort(compareCodePoints)
+    const files = await drive.listFiles({ folderId, driveId, names })
+    for (const item of files) {
+      if (wanted.has(vfsName(item))) found.set(item.id, item)
+    }
+    asking = new Set(listedNames([...found.values()]).filter((name) => !wanted.has(name)))
+    for (const name of asking) wanted.add(name)
+  }
+  return [...found.values()]
 }
 
 export function resourceTypeFor(mime: string): string {
