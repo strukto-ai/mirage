@@ -95,11 +95,19 @@ jobs:
               - '!integ/README.md'
               - '!integ/runtime/**/README.md'
 
+  # Two halves of the suite (tests/conftest.py's --shard): coverage tracing
+  # more than doubles pytest's time, which one runner took past 22 minutes.
+  # mypy, the cleanup check and the examples run once, in the first half.
   test:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    name: test (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     services:
       redis:
         image: redis:7
@@ -163,6 +171,7 @@ jobs:
       # request could read. Pull requests restore main's newest store.
       - name: Restore the mypy incremental store
         id: mypy-cache
+        if: matrix.shard == 1
         uses: actions/cache/restore@v6
         with:
           path: python/.mypy_cache
@@ -176,17 +185,19 @@ jobs:
       # generate parity manifests -- and this is the repo's only mypy run, so it is
       # spelled exactly as the py-mypy hook spells it locally.
       - name: Type check (mypy)
+        if: matrix.shard == 1
         working-directory: python
         run: uv run mypy
 
       - name: Save the mypy incremental store
-        if: github.ref == 'refs/heads/main' && steps.mypy-cache.outputs.cache-hit != 'true'
+        if: matrix.shard == 1 && github.ref == 'refs/heads/main' && steps.mypy-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: python/.mypy_cache
           key: ${{ steps.mypy-cache.outputs.cache-primary-key }}
 
       - name: Check S3 cache test cleanup
+        if: matrix.shard == 1
         working-directory: python
         shell: bash
         env:
@@ -233,22 +244,15 @@ jobs:
           # tests share this pass and the one server: each takes a key prefix
           # of its own (`redis_prefix`, tests/conftest.py), so no two tests
           # can race on a keyspace, whichever worker draws them.
-          uv run pytest -n 4 --dist worksteal --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
+          uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
 
-      # Each package's floor is in scripts/coverage/baseline.json and what is
-      # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
-      - name: Unit test coverage
-        run: |
-          python3 scripts/check_unit_coverage.py --selftest
-          python3 scripts/check_unit_coverage.py python "$RUNNER_TEMP/coverage.json" --summary "$GITHUB_STEP_SUMMARY"
-
-      # Kept when the gate fails too: its missing_lines name what to test.
-      - name: Upload the coverage report
-        if: ${{ !cancelled() }}
+      # Its missing_lines name what is left to test.
+      - name: Upload this half's coverage
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-python
+          name: coverage-python-${{ matrix.shard }}
           path: ${{ runner.temp }}/coverage.json
+          if-no-files-found: error
           retention-days: 3
 
       # Each truth file owns the command it was captured against, so this
@@ -257,6 +261,7 @@ jobs:
       # so one stale truth file reports every other one in the same run
       # instead of hiding the examples listed below it.
       - name: Examples (output checked against integ/ truth files)
+        if: matrix.shard == 1
         env:
           REDIS_URL: redis://localhost:6379/0
         run: |
@@ -312,6 +317,30 @@ jobs:
           run integ/truth/python/redis_cache.json
           run integ/truth/python/redis_vfs.json
           exit $bad
+
+  # A file's coverage is what the two halves covered between them, added up
+  # here once both are in.
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: coverage-python-*
+          path: coverage
+
+      # Each package's floor is in scripts/coverage/baseline.json and what is
+      # left unmeasured, with the reason, in scripts/coverage/exclusions.json.
+      - name: Unit test coverage
+        run: |
+          python3 scripts/check_unit_coverage.py --selftest
+          find coverage -name coverage.json -print0 \
+            | xargs -0 python3 scripts/check_unit_coverage.py --summary "$GITHUB_STEP_SUMMARY" python
 
   # The runtimes, then installs that must leave a package out, then the
   # informational audit: each takes under a minute, about what a job of its
@@ -526,7 +555,7 @@ jobs:
     name: test-python-gate
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: [changes, test, runtime]
+    needs: [changes, test, coverage, runtime]
     if: always()
     steps:
       - name: Check required jobs

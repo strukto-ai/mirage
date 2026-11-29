@@ -344,7 +344,7 @@ jobs:
         run: |
           python3 scripts/check_unit_coverage.py --selftest
           find coverage -name coverage-final.json -print0 \
-            | xargs -0 python3 scripts/check_unit_coverage.py typescript --summary "$GITHUB_STEP_SUMMARY"
+            | xargs -0 python3 scripts/check_unit_coverage.py --summary "$GITHUB_STEP_SUMMARY" typescript
 
   gate:
     name: test-typescript-gate
