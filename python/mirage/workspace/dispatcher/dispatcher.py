@@ -1014,7 +1014,9 @@ class Dispatcher:
         the cancel lands. The refusal is the one the shell makes between
         two commands, and TypeScript's ``guardDispatch`` makes for an op.
         What a stopped command wrote still lands (``run_landing``), as a
-        killed program's writes stay in its files.
+        killed program's writes stay in its files. A refused write closes
+        the stream it was handed, as one that ran does, and records
+        nothing.
 
         Args:
             name (str): the op.
@@ -1035,6 +1037,8 @@ class Dispatcher:
         if not in_landing():
             for event in caller.aborts or ():
                 if event.is_set():
+                    if name in ("write", "append", "pwrite"):
+                        await close_quietly(kwargs.get("data"))
                     raise MirageAbortError()
         memory = self._namespace.registry.memory
         network = self._namespace.registry.network

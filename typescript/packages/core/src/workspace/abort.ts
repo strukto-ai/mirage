@@ -12,6 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { closeQuietly } from '../io/stream.ts'
+import type { ByteSource } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import { makeAbortError } from '../utils/abort.ts'
 import {
@@ -92,7 +94,8 @@ export function abortedLine(session: SessionState): AbortSignal | undefined {
  * dispatcher refuses the same way, by the events its caller carries
  * (`Caller.aborts`): the cancel that ends an asyncio task lands turns of the
  * loop after the event that asked for it, and an op that never waits gives
- * the loop none.
+ * the loop none. A refused write closes the stream it was handed, as one
+ * that ran does.
  *
  * The command's ops also share one yield budget: a walk the index answers
  * resolves each op in a microtask, which no timer or abort ever runs between,
@@ -112,7 +115,19 @@ export function guardDispatch(
   const budget = new YieldBudget()
   let together: Promise<void> | undefined | null = null
   return (op, path, args, kwargs, report, caller) => {
-    if (signal?.aborted === true) return Promise.reject(makeAbortError(signal))
+    const refuse = async (fired: AbortSignal): Promise<never> => {
+      const data = args?.[0] ?? kwargs?.data
+      if (
+        (op === 'write' || op === 'append' || op === 'pwrite') &&
+        data !== null &&
+        typeof data === 'object' &&
+        Symbol.asyncIterator in data
+      ) {
+        await closeQuietly(data as ByteSource)
+      }
+      throw makeAbortError(fired)
+    }
+    if (signal?.aborted === true) return refuse(signal)
     if (together === null) {
       together = budget.run()
       queueMicrotask(() => {
@@ -122,7 +137,7 @@ export function guardDispatch(
     const pending = together
     if (pending === undefined) return dispatch(op, path, args, kwargs, report, caller)
     return pending.then(() => {
-      if (signal?.aborted === true) throw makeAbortError(signal)
+      if (signal?.aborted === true) return refuse(signal)
       return dispatch(op, path, args, kwargs, report, caller)
     })
   }
