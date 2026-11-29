@@ -469,10 +469,10 @@ describe('VFSName coverage', () => {
 // refused at load.
 describe('buildVfs colon reference', () => {
   const CORE = pathToFileURL(
-    resolve(fileURLToPath(import.meta.url), '../../../../core/dist/index.js'),
+    resolve(fileURLToPath(import.meta.url), '../../../../core/src/index.ts'),
   ).href
   const CORE_BASE = pathToFileURL(
-    resolve(fileURLToPath(import.meta.url), '../../../../core/dist/vfs/base.js'),
+    resolve(fileURLToPath(import.meta.url), '../../../../core/src/vfs/base.ts'),
   ).href
   const BACKEND =
     `import {RAMVFS} from ${JSON.stringify(CORE)}\n` +

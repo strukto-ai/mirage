@@ -12,12 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { defineConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
 
-export default defineConfig({
-  test: {
-    environment: 'node',
-    include: ['src/**/*.test.ts'],
-    testTimeout: 15_000,
-  },
-})
+import { WORKSPACE_SOURCE } from '../core/tests/fixtures/workspace_source.ts'
+
+export default mergeConfig(
+  WORKSPACE_SOURCE,
+  defineConfig({
+    test: {
+      environment: 'node',
+      include: ['src/**/*.test.ts'],
+      testTimeout: 15_000,
+    },
+  }),
+)
