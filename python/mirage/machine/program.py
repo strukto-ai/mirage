@@ -43,6 +43,7 @@ from mirage.machine.constants import (
     FAKETIME_LIBRARIES,
     HOST_START_SLACK_SECONDS,
     HOST_STATES,
+    PID_NAMESPACE_PATH,
     PIPE_DIAGNOSTIC_BYTES,
     PIPE_DIAGNOSTIC_WAIT_SECONDS,
     RUN_DRAIN_SECONDS,
@@ -398,14 +399,18 @@ async def _started_at(pid: int) -> float | None:
 
 async def _host_boot() -> str:
     """This host's name and the boot it is in, which a process's pid and
-    start name it within; empty on a host that cannot say its boot.
-    Mirrors TypeScript's ``hostBoot``."""
+    start name it within, and on Linux the PID namespace too, since
+    containers on one kernel share a boot; empty on a host that cannot
+    say them. Mirrors TypeScript's ``hostBoot``."""
     if sys.platform.startswith("linux"):
         try:
             async with aiofiles.open(BOOT_ID_PATH) as f:
                 boot = (await f.read()).strip()
+            namespace = await aiofiles.os.readlink(PID_NAMESPACE_PATH)
         except OSError:
+            logger.debug("host boot unread", exc_info=True)
             return ""
+        boot = f"{boot}:{namespace}" if boot else ""
     elif sys.platform == "darwin":
         sysctl = await asyncio.create_subprocess_exec(
             "sysctl",
@@ -429,6 +434,7 @@ async def host_owner() -> MachineOwner:
     try:
         started = await _started_at(pid)
     except OSError:
+        logger.debug("own start unread", exc_info=True)
         started = None
     host = await _host_boot() if started is not None else ""
     return MachineOwner(host, pid, started or 0.0)
@@ -449,6 +455,7 @@ async def owner_runs(owner: MachineOwner) -> bool | None:
     try:
         started = await _started_at(owner.pid)
     except OSError:
+        logger.debug("owner start unread", exc_info=True)
         return None
     if started is None:
         return False

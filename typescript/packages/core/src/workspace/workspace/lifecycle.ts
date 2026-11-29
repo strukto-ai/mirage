@@ -15,7 +15,7 @@
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { releaseInputs } from '../../io/async_line_iterator.ts'
 import type { JobTable } from '../../execution/job/index.ts'
-import type { MachineMemory } from '../../machine/types.ts'
+import type { MachineMemory, MachineStart } from '../../machine/types.ts'
 import { ABORT_JOIN_MS } from '../../utils/abort.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -44,19 +44,27 @@ export interface CloseDeps {
 
 /**
  * Keep, past a delete, each machine Mirage started that is still there:
- * one whose removal failed, or whose entry the config no longer names. A
- * later build of the workspace that names it again removes it as that one
- * is deleted.
+ * one whose removal failed, or whose entry the config no longer names; and
+ * each start still under way, whose tag is how a later delete finds the
+ * machine it may have made. A later build of the workspace that names it
+ * again removes it as that one is deleted.
  */
 async function keepMachines(
   memory: MachineMemory | null,
   left: Record<string, string>,
+  starts: Record<string, MachineStart>,
 ): Promise<void> {
   for (const [name, instance] of Object.entries(left)) {
     console.warn(
       `machine ${name}: ${instance} was not removed with its workspace, and is kept so a later delete removes it`,
     )
     await memory?.remember(name, instance)
+  }
+  for (const [name, start] of Object.entries(starts)) {
+    console.warn(
+      `machine ${name}: the start tagged ${start.tag} was not settled with its workspace, and is kept so a later delete finds what it made`,
+    )
+    await memory?.beginStart(name, start)
   }
 }
 
@@ -132,9 +140,15 @@ export async function closeWorkspace(deps: CloseDeps): Promise<void> {
     // The machines' close removed the ones Mirage started and forgot each;
     // what the workspace still keeps outlives the drop.
     const left: Record<string, string> = {}
-    await settle([async () => Object.assign(left, (await deps.machineMemory?.remembered()) ?? {})])
+    const starts: Record<string, MachineStart> = {}
+    await settle([
+      async () => {
+        Object.assign(left, (await deps.machineMemory?.remembered()) ?? {})
+        Object.assign(starts, (await deps.machineMemory?.machineStarts()) ?? {})
+      },
+    ])
     await settle([() => dropState(deps)])
-    await settle([() => keepMachines(deps.machineMemory, left)])
+    await settle([() => keepMachines(deps.machineMemory, left, starts)])
   }
   if (deps.ownsStateStore) await settle([() => deps.stateStore.close()])
   await settle([() => deps.cache.clear()])

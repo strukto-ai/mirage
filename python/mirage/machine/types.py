@@ -105,12 +105,29 @@ class MachineMemory(Protocol):
         """The start of ``name`` under way; None when none is."""
         ...
 
+    async def machine_starts(self) -> dict[str, MachineStart]:
+        """Every start under way, by the machine's name."""
+        ...
+
     async def begin_start(
         self, name: str, start: MachineStart
-    ) -> MachineStart:
+    ) -> MachineStart | None:
         """Keep ``start`` as the start of ``name`` under way unless one
         already is, answering the one kept: ``start`` itself, or the one
-        another build began first."""
+        another build began first; None, keeping nothing, when a machine
+        is already kept for ``name``."""
+        ...
+
+    async def adopt(self, name: str, tag: str, instance: str) -> bool:
+        """Keep ``instance``, which the start tagged ``tag`` made, as the
+        machine for ``name``, ending that start; whether it is kept now.
+        A start with another tag stays."""
+        ...
+
+    async def release_start(self, name: str, tag: str) -> None:
+        """Keep the start of ``name`` tagged ``tag`` for a later build to
+        find its machine by, owned by no process: its attempt ended not
+        knowing whether it made one."""
         ...
 
     async def end_start(self, name: str, tag: str) -> None:

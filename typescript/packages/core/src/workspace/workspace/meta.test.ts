@@ -64,4 +64,43 @@ describe('WorkspaceMeta machine starts', () => {
     expect(await record.startOf('box')).toBeNull()
     expect(await record.remembered()).toEqual({ other: 'sb-9' })
   })
+
+  it('keeps no start once another build kept its machine', async () => {
+    // Another build kept its sandbox after this one found none: a start here
+    // would make a second sandbox and overwrite the first.
+    const record = meta()
+    await record.remember('box', 'sb-theirs')
+    expect(await record.beginStart('box', start('mine'))).toBeNull()
+    expect(await record.startOf('box')).toBeNull()
+  })
+
+  it('keeps a found machine only while its start stands', async () => {
+    const record = meta()
+    await record.beginStart('box', start('theirs'))
+    expect(await record.adopt('box', 'mine', 'sb-mine')).toBe(false)
+    expect([await record.recall('box'), await record.startOf('box')]).toEqual([
+      null,
+      start('theirs'),
+    ])
+    expect(await record.adopt('box', 'theirs', 'sb-theirs')).toBe(true)
+    expect([await record.recall('box'), await record.startOf('box')]).toEqual(['sb-theirs', null])
+    expect(await record.adopt('box', 'theirs', 'sb-theirs')).toBe(true)
+  })
+
+  it('keeps the tag and time of a released start, but no owner', async () => {
+    const record = meta()
+    await record.beginStart('box', start('mine'))
+    await record.releaseStart('box', 'other')
+    expect(await record.startOf('box')).toEqual(start('mine'))
+    await record.releaseStart('box', 'mine')
+    expect(await record.startOf('box')).toEqual({ tag: 'mine', owner: NOBODY, at: 200 })
+  })
+
+  it('lists every start under way by name', async () => {
+    const record = meta()
+    await record.beginStart('box', start('a'))
+    await record.beginStart('vm', start('b'))
+    await record.remember('vm', 'sb-1')
+    expect(await record.machineStarts()).toEqual({ box: start('a') })
+  })
 })

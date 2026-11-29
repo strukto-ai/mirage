@@ -997,6 +997,25 @@ describe('machines Mirage started', () => {
     }
   })
 
+  it('keeps a start whose cleanup failed in the record past the delete', async () => {
+    // Its tag is how a later delete finds the sandbox the start may have
+    // made; dropping it with the record would leave that sandbox unseen.
+    const store = new RAMWorkspaceStateStore()
+    const box = new Unkillable('box')
+    const ws = build(box, store)
+    const start = { tag: 't1', owner: { host: 'host:boot', pid: 7, started: 1 }, at: 2 }
+    await box.memoryGiven?.beginStart('box', start)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await expect(ws.delete()).rejects.toThrow('kill refused')
+      const starts = (await store.loadMeta('w'))?.machine_starts as Record<string, { tag: string }>
+      expect(starts.box?.tag).toBe('t1')
+      expect(String(warn.mock.calls[0]?.[0])).toContain('t1')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('keeps one the config no longer names in the record past the delete', async () => {
     const store = new RAMWorkspaceStateStore()
     const box = new Started('box')

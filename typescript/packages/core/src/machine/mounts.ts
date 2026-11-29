@@ -51,6 +51,7 @@ import {
   MOUNT_WAIT_SECONDS,
   PIPE_SERVER_HINT,
   SERVED_KINDS,
+  SSH_ON_MAC,
   SSHFS_HINT,
   SSHFS_LINE,
   SSHFS_LINKS_OPTION,
@@ -1095,9 +1096,7 @@ export class MachineMounts {
     if (fresh.length > 0) {
       const ssh = this.transport === 'ssh'
       if (ssh && this.darwin === true) {
-        throw new Error(
-          `${this.provider}: mount_type ssh needs a Linux machine; a Mac takes mount_type mirage`,
-        )
+        throw new Error(`${this.provider}: ${SSH_ON_MAC}`)
       }
       const make = pipeServers.get(this.transport)
       if (make === undefined) throw new Error(ssh ? PIPE_SERVER_HINT : FSPROTO_SERVER_HINT)

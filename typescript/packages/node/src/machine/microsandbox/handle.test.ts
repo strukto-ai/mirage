@@ -206,31 +206,59 @@ describe('MicrosandboxMachine', () => {
     ['[]', 'unreadable json'],
     ['not json', 'unreadable json'],
   ])('refuses unusable status %s before exec', async (status, message) => {
+    // A guest that is not running, or whose status cannot be read, ran
+    // nothing: the run ends 126 and says so, as any machine not reached.
     const invoke = vi
       .spyOn(program, 'runProgram')
       .mockImplementation((_exe, _hint, _args, _stdin, options) => said(options, status))
     try {
       const runtime = new MicrosandboxMachine('box', { sandbox: 'box' })
-      await expect(
-        answerOf((output, errors) =>
-          machineRuntime(runtime).execute(
-            [],
-            [],
-            {
-              flags: { c: 'touch /must-not-exist' },
-              cwd: PathSpec.fromStrPath('/'),
-              env: {},
-              stdin: null,
-            },
-            { kind: 'line', output, errors },
-          ),
+      const answer = await answerOf((output, errors) =>
+        machineRuntime(runtime).execute(
+          [],
+          [],
+          {
+            flags: { c: 'touch /must-not-exist' },
+            cwd: PathSpec.fromStrPath('/'),
+            env: {},
+            stdin: null,
+          },
+          { kind: 'line', output, errors },
         ),
-      ).rejects.toThrow(message)
+      )
+      const told = DEC.decode(answer.stderr)
+      expect(answer.exitCode).toBe(126)
+      expect(told).toContain('could not reach microsandbox:box, so it did not run')
+      expect(told).toContain(message)
       // The cgroup probe asks first, and is refused as the run is.
       expect(invoke.mock.calls.map((call) => call[2])).toEqual([
         ['status', 'box', '--format', 'json'],
         ['status', 'box', '--format', 'json'],
       ])
+    } finally {
+      invoke.mockRestore()
+    }
+  })
+
+  // The doctor asks the guest's state, which asking never changes: a paused
+  // guest is left paused, one not running says how to start it, and a
+  // running one gets the doctor's line.
+  it.each([
+    ['Paused', 'not_checked', 0],
+    ['Stopped', 'failed', 0],
+    ['Running', 'ok', 1],
+  ] as const)('reads a %s guest for the doctor and resumes none', async (state, found, execs) => {
+    const invoke = vi
+      .spyOn(program, 'runProgram')
+      .mockImplementation((_exe, _hint, args, _stdin, options) =>
+        said(options, args[0] === 'status' ? JSON.stringify({ status: state }) : 'D cgroup ro\n'),
+      )
+    try {
+      const findings = await new MicrosandboxMachine('box', { sandbox: 'box' }).doctor()
+      expect([findings[0]?.check, findings[0]?.state]).toEqual(['reachable', found])
+      const verbs = invoke.mock.calls.map((call) => call[2][0])
+      expect(verbs).not.toContain('resume')
+      expect(verbs.filter((verb) => verb === 'exec')).toHaveLength(execs)
     } finally {
       invoke.mockRestore()
     }

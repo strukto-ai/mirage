@@ -378,7 +378,8 @@ async def test_connect_attaches_by_id_with_api_key():
 class MapMemory:
     """A workspace's memory of the machines Mirage started, and of the
     starts under way, in dicts; ``runs`` answers whether a start's owner
-    still runs (None: this process cannot tell)."""
+    still runs (None: this process cannot tell, as for a start no process
+    owns)."""
 
     def __init__(self, kept=None, workspace_id="w1", starts=None, runs=None):
         self.kept = dict(kept or {})
@@ -401,11 +402,30 @@ class MapMemory:
     async def remembered(self):
         return dict(self.kept)
 
+    async def machine_starts(self):
+        return dict(self.starts)
+
     async def start_of(self, name):
         return self.starts.get(name)
 
     async def begin_start(self, name, start):
+        if name in self.kept:
+            return None
         return self.starts.setdefault(name, start)
+
+    async def adopt(self, name, tag, instance):
+        if name not in self.starts or self.starts[name].tag != tag:
+            return self.kept.get(name) == instance
+        self.kept[name] = instance
+        del self.starts[name]
+        return True
+
+    async def release_start(self, name, tag):
+        start = self.starts.get(name)
+        if start is not None and start.tag == tag:
+            self.starts[name] = MachineStart(
+                tag, MachineOwner("", 0, 0.0), start.at
+            )
 
     async def end_start(self, name, tag):
         if name in self.starts and self.starts[name].tag == tag:
@@ -415,7 +435,7 @@ class MapMemory:
         return self.me
 
     async def owner_runs(self, owner):
-        return self.runs
+        return self.runs if owner.host else None
 
 
 def _startable(memory, **config):
@@ -433,6 +453,7 @@ def _started(tag):
             "mirage_start": tag,
             "mirage_workspace": "w1",
         },
+        "idempotency_key": tag,
         "api_key": "k",
     }
 
@@ -479,6 +500,50 @@ async def test_a_start_e2b_refused_is_dropped_and_the_next_build_starts_one():
         await _startable(memory).connect()
     assert memory.starts == {}
     FakeMachine.create_refusal = None
+    await _startable(memory).connect()
+    assert memory.kept == {"box": "sb-new-2"}
+
+
+@pytest.mark.asyncio
+async def test_a_start_a_gateway_failed_is_kept_but_owned_by_no_process(
+    monkeypatch,
+):
+    # A 502 may come after E2B made the sandbox, so the tag stays for the
+    # next build to find it by; but this attempt is over, so the start no
+    # longer names this live process, and a build after the hold starts
+    # its own rather than waiting on it for good.
+    memory = MapMemory(runs=True)
+    failed = SandboxException("502: bad gateway")
+    failed.status_code = 502
+    FakeMachine.create_refusal = failed
+    with pytest.raises(SandboxException):
+        await _startable(memory).connect()
+    assert memory.starts["box"].owner == MachineOwner("", 0, 0.0)
+    FakeMachine.create_refusal = None
+    monkeypatch.setattr(e2b_handle, "MACHINE_START_HOLD_SECONDS", 0)
+    await _startable(memory).connect()
+    assert (memory.kept, memory.starts) == ({"box": "sb-new-2"}, {})
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_sandbox_was_killed_unkept_is_ended():
+    # The workspace could not keep the sandbox, so it was killed: that
+    # start made nothing that lasts, and the same live process starts
+    # again at once instead of waiting on itself.
+    memory = MapMemory(runs=True)
+    remember = memory.remember
+    failures = [OSError("record unwritable")]
+
+    async def flaky(name, instance):
+        if failures:
+            raise failures.pop()
+        await remember(name, instance)
+
+    memory.remember = flaky
+    with pytest.raises(OSError, match="record unwritable"):
+        await _startable(memory).connect()
+    assert FakeMachine.killed == [("sb-new-1", {"api_key": "k"})]
+    assert memory.starts == {}
     await _startable(memory).connect()
     assert memory.kept == {"box": "sb-new-2"}
 

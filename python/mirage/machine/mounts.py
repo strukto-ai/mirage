@@ -51,6 +51,7 @@ from mirage.machine.constants import (
     MOUNT_WAIT_SECONDS,
     PIPE_SERVER_HINT,
     SERVED_KINDS,
+    SSH_ON_MAC,
     SSHFS_HINT,
     SSHFS_LINE,
     SSHFS_LINKS_OPTION,
@@ -1256,10 +1257,7 @@ class MachineMounts:
         if new:
             ssh = self._transport == "ssh"
             if ssh and self._darwin:
-                raise RuntimeError(
-                    f"{self._provider}: mount_type ssh needs a Linux machine; "
-                    "a Mac takes mount_type mirage"
-                )
+                raise RuntimeError(f"{self._provider}: {SSH_ON_MAC}")
             server = pipe_server(self._transport)
             line = SSHFS_LINE if ssh else MIRAGE_FUSE_LINE
             if (await self._run(line)).exit_code != 0:

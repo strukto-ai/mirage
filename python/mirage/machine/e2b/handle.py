@@ -283,18 +283,21 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             await self.connect()
             return
         try:
+            # The start's tag is its idempotency key too, so a create the
+            # SDK or ``_sent`` sends again lands on the sandbox the first
+            # made, if it made one.
             self._sandbox = await self._sent(
                 lambda: sandbox.create(
                     self.config.template or DEFAULT_TEMPLATE,
                     timeout=BUSY_TIMEOUT_SECONDS,
                     lifecycle={"on_timeout": "pause", "auto_resume": False},
                     metadata=self._metadata(start),
+                    idempotency_key=start.tag,
                     **self._api_params(),
                 )
             )
-        except Exception as exc:
-            if self._memory is not None and self._made_nothing(exc):
-                await self._memory.end_start(self.name, start.tag)
+        except BaseException as exc:
+            await self._settle_start(start, self._made_nothing(exc))
             raise
         self._sandbox_id = self._sandbox.sandbox_id
         self._started_here = True
@@ -302,15 +305,46 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             try:
                 await self._memory.remember(self.name, self._sandbox_id)
             except Exception:
-                await self._drop_unkept()
+                await self._settle_start(start, await self._drop_unkept())
                 raise
         self._reached = True
+
+    async def _settle_start(
+        self, start: MachineStart, made_nothing: bool
+    ) -> None:
+        """Settle a start whose attempt failed: drop it when it surely
+        made no sandbox; else keep its tag for a later build to find the
+        sandbox by, owned by no process, so the next build waits out
+        ``MACHINE_START_HOLD_SECONDS`` rather than this process. A record
+        that cannot be written is logged; the start's own failure is what
+        propagates.
+
+        Args:
+            start (MachineStart): the start that failed.
+            made_nothing (bool): whether it surely made no sandbox.
+        """
+        memory = self._memory
+        if memory is None:
+            return
+        try:
+            if made_nothing:
+                await memory.end_start(self.name, start.tag)
+            else:
+                await memory.release_start(self.name, start.tag)
+        except Exception:
+            logger.debug(
+                "%s: start %s not settled",
+                self.machine,
+                start.tag,
+                exc_info=True,
+            )
 
     async def _recalled(self) -> str | None:
         """The sandbox Mirage started for this machine: the one the
         workspace keeps, else the one a start under way made, found by
         its tag and kept. A start another build has under way is waited
-        out while its owner runs or, when that cannot be told, for
+        out while its owner runs or, when that cannot be told (an owner
+        on another host, or a start its attempt released), for
         ``MACHINE_START_HOLD_SECONDS`` from when it was kept; one whose
         owner went without making a sandbox is dropped, and this build
         starts its own.
@@ -332,8 +366,11 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 return instance
             found = await self._found(start.tag)
             if found is not None:
-                await memory.remember(self.name, found)
-                return found
+                # Kept only while its start is still the one under way; a
+                # start ended since leaves the record to the next look.
+                if await memory.adopt(self.name, start.tag, found):
+                    return found
+                continue
             runs = await memory.owner_runs(start.owner)
             waited = time.time() - start.at
             if runs is False or (
@@ -352,14 +389,15 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         """Keep a start of this machine before E2B is asked for a sandbox,
         so a build after a lost answer or a crash finds the sandbox by its
         tag instead of starting another. None when another build's start
-        is kept first, which this build's next connect waits out; a handle
-        with no workspace memory keeps nothing and starts at once."""
+        is kept first, which this build's next connect waits out, or its
+        sandbox already is, which that connect reaches; a handle with no
+        workspace memory keeps nothing and starts at once."""
         tag = uuid.uuid4().hex
         if self._memory is None:
             return MachineStart(tag, MachineOwner("", 0, 0.0), time.time())
         start = MachineStart(tag, await self._memory.owner(), time.time())
         held = await self._memory.begin_start(self.name, start)
-        return start if held.tag == tag else None
+        return start if held is not None and held.tag == tag else None
 
     def _metadata(self, start: MachineStart) -> dict[str, str]:
         """What a sandbox this handle starts carries: the machine's name,
@@ -410,9 +448,10 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
 
     def _made_nothing(self, exc: BaseException) -> bool:
         """Whether a failed start is sure to have made no sandbox: E2B
-        answered it with a refusal, or the request never reached E2B. A
-        start whose answer was lost on its way may have made one, so its
-        start stays kept for the next build to find.
+        answered it with a refusal (a 4xx, or busy), or the request never
+        reached E2B. A start whose answer was lost on its way, or that a
+        gateway answered with a 5xx, may have made one, so its start stays
+        kept for the next build to find.
 
         Args:
             exc (BaseException): what the start raised.
@@ -430,18 +469,19 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
             ),
         ):
             return True
-        return getattr(exc, "status_code", None) is not None
+        status = getattr(exc, "status_code", None)
+        return isinstance(status, int) and 400 <= status < 500
 
-    async def _drop_unkept(self) -> None:
+    async def _drop_unkept(self) -> bool:
         """Kill a sandbox just started that the workspace could not keep:
         no later build would reach it, so it would outlive the workspace
         unseen. The next connect starts another. One the kill misses stays
         this handle's, so the next connect reaches it and saves it, and a
-        delete removes it."""
+        delete removes it. Whether it is gone."""
         sandbox_id = self._sandbox_id
         self._sandbox = None
         if sandbox_id is None:
-            return
+            return True
         try:
             await self._sent(
                 lambda: self._sdk.AsyncSandbox.kill(
@@ -456,9 +496,10 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
                 sandbox_id,
                 exc_info=True,
             )
-            return
+            return False
         self._sandbox_id = None
         self._started_here = False
+        return True
 
     async def _became_busy(self) -> None:
         """Keep a sandbox Mirage manages up while Mirage has work there:

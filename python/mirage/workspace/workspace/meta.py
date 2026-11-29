@@ -184,21 +184,42 @@ class WorkspaceMeta:
             _start_from(starts.get(name)) if isinstance(starts, dict) else None
         )
 
+    async def machine_starts(self) -> dict[str, MachineStart]:
+        """Every start under way the record's ``machine_starts`` keeps,
+        by name."""
+        record = await self._store.load_meta(self._workspace_id)
+        starts = record.get("machine_starts") if record is not None else None
+        if not isinstance(starts, dict):
+            return {}
+        found = {
+            name: _start_from(value)
+            for name, value in starts.items()
+            if isinstance(name, str)
+        }
+        return {
+            name: start for name, start in found.items() if start is not None
+        }
+
     async def begin_start(
         self, name: str, start: MachineStart
-    ) -> MachineStart:
+    ) -> MachineStart | None:
         """Keep ``start`` under the record's ``machine_starts`` unless a
-        start of ``name`` already is, answering the one kept.
+        start of ``name`` already is, answering the one kept; None, and
+        nothing kept, when ``machines`` already keeps a machine for
+        ``name``, as another build may have kept since this one looked.
 
         Args:
             name (str): the machine's name under ``machines:``.
             start (MachineStart): the start this build is making.
         """
-        held: list[MachineStart] = []
+        held: list[MachineStart | None] = []
 
         def change(
             machines: dict[str, JsonValue], starts: dict[str, JsonValue]
         ) -> bool:
+            if isinstance(machines.get(name), str):
+                held.append(None)
+                return False
             current = _start_from(starts.get(name))
             held.append(start if current is None else current)
             if current is not None:
@@ -208,6 +229,59 @@ class WorkspaceMeta:
 
         await self._write(change)
         return held[-1]
+
+    async def adopt(self, name: str, tag: str, instance: str) -> bool:
+        """Keep ``instance``, the machine the start tagged ``tag`` made,
+        under ``machines``, ending that start; whether it is kept now. A
+        start with another tag stays, and nothing is written for it.
+
+        Args:
+            name (str): the machine's name under ``machines:``.
+            tag (str): the start's tag.
+            instance (str): the machine it made, its provider's id.
+        """
+        kept: list[bool] = []
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            current = _start_from(starts.get(name))
+            if current is None or current.tag != tag:
+                kept.append(machines.get(name) == instance)
+                return False
+            kept.append(True)
+            machines[name] = instance
+            del starts[name]
+            return True
+
+        await self._write(change)
+        return kept[-1]
+
+    async def release_start(self, name: str, tag: str) -> None:
+        """Keep the start of ``name`` tagged ``tag`` for a later build to
+        find its machine by, but owned by no process: the attempt that
+        kept it ended without knowing whether it made a machine, so a
+        later build waits it out for ``MACHINE_START_HOLD_SECONDS`` from
+        when it was kept, then starts its own. A start with another tag
+        stays as it is.
+
+        Args:
+            name (str): the machine's name under ``machines:``.
+            tag (str): the start's tag.
+        """
+
+        def change(
+            machines: dict[str, JsonValue], starts: dict[str, JsonValue]
+        ) -> bool:
+            current = _start_from(starts.get(name))
+            if current is None or current.tag != tag:
+                return False
+            starts[name] = _start_entry(
+                MachineStart(tag, MachineOwner("", 0, 0.0), current.at)
+            )
+            return True
+
+        await self._write(change)
 
     async def end_start(self, name: str, tag: str) -> None:
         """Drop the start of ``name`` tagged ``tag``, which made no

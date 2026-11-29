@@ -29,7 +29,7 @@ from mirage.concurrency.limiter import run_blocking
 from mirage.execution.job import JobTable
 from mirage.execution.process.table import ProcessTable
 from mirage.io.async_line_iterator import release_inputs
-from mirage.machine.types import MachineMemory
+from mirage.machine.types import MachineMemory, MachineStart
 from mirage.observe.store import ObserverStore
 from mirage.runtime.python.host.fs import HostFs, make_rmtree, os_routing
 from mirage.runtime.python.host.open import make_open
@@ -159,16 +159,21 @@ def unpatch_process(patched: list[Patched]) -> None:
 
 
 async def _keep_machines(
-    memory: MachineMemory | None, left: dict[str, str]
+    memory: MachineMemory | None,
+    left: dict[str, str],
+    starts: dict[str, MachineStart],
 ) -> None:
     """Keep, past a delete, each machine Mirage started that is still
     there: one whose removal failed, or whose entry the config no longer
-    names. A later build of the workspace that names it again removes it
-    as that one is deleted.
+    names; and each start still under way, whose tag is how a later
+    delete finds the machine it may have made. A later build of the
+    workspace that names it again removes it as that one is deleted.
 
     Args:
         memory (MachineMemory | None): where the workspace keeps them.
         left (dict[str, str]): the machines still kept, by name.
+        starts (dict[str, MachineStart]): the starts still under way, by
+            name.
     """
     for name, instance in left.items():
         logger.warning(
@@ -179,6 +184,15 @@ async def _keep_machines(
         )
         if memory is not None:
             await memory.remember(name, instance)
+    for name, start in starts.items():
+        logger.warning(
+            "machine %s: the start tagged %s was not settled with its "
+            "workspace, and is kept so a later delete finds what it made",
+            name,
+            start.tag,
+        )
+        if memory is not None:
+            await memory.begin_start(name, start)
 
 
 async def _drop_state(deps: CloseDeps) -> None:
@@ -283,13 +297,15 @@ async def close_workspace(deps: CloseDeps) -> list[BaseException]:
         # The machines' close removed the ones Mirage started and forgot
         # each; what the workspace still keeps outlives the drop.
         left: dict[str, str] = {}
+        starts: dict[str, MachineStart] = {}
         if deps.machine_memory is not None:
             try:
                 left = await deps.machine_memory.remembered()
+                starts = await deps.machine_memory.machine_starts()
             except Exception as exc:
                 failures.append(exc)
         await settle(_drop_state(deps))
-        await settle(_keep_machines(deps.machine_memory, left))
+        await settle(_keep_machines(deps.machine_memory, left, starts))
     if deps.owns_state_store:
         await settle(deps.state_store.close())
     try:

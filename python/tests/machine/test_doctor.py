@@ -113,21 +113,20 @@ def test_mirage_fuse_is_installed_with_uv_or_npm_else_named_at_this_release():
 
 
 # A privileged container that holds every tool: each check is ok, and its
-# runs join a cgroup of their own.
+# runs join a cgroup of their own. Under ``both`` the host serves what it
+# serves through mirage-fuse, so sshfs is not asked for.
 def test_a_machine_with_every_tool_is_ok_for_both_mount_types():
     found = doctor_findings(
         BOX,
         said(
             fuse="yes",
             fusermount="/usr/bin/fusermount3",
-            sshfs="/usr/bin/sshfs",
             mirage_fuse="/usr/local/bin/mirage-fuse",
             cgroup="rw",
         ),
         "both",
     )
     assert [(f.check, f.state) for f in found] == [
-        ("sshfs", FindingState.OK),
         ("mirage-fuse", FindingState.OK),
         ("/dev/fuse", FindingState.OK),
         ("fusermount", FindingState.OK),
@@ -157,21 +156,47 @@ def test_an_unserved_machine_is_asked_only_of_its_cgroup(rows, detail):
 
 # A Mac mounts through macFUSE and has no cgroups to ask of.
 def test_a_mac_is_asked_for_macfuse_and_not_for_cgroups():
-    missing = doctor_findings(BOX, said(system="Darwin"), "ssh")
+    missing = doctor_findings(BOX, said(system="Darwin", uv="uv"), "mirage")
     assert shown(missing) == [
-        (
-            "sshfs",
-            FindingState.MISSING,
-            "apt-get update && apt-get install sshfs",
-        ),
+        ("mirage-fuse", FindingState.MISSING, None),
         ("macFUSE", FindingState.MISSING, "brew install --cask macfuse"),
     ]
     held = doctor_findings(
         BOX,
+        said(
+            system="Darwin",
+            macfuse="yes",
+            mirage_fuse="/opt/homebrew/bin/mirage-fuse",
+        ),
+        "mirage",
+    )
+    assert [(f.check, f.state) for f in held] == [
+        ("mirage-fuse", FindingState.OK),
+        ("macFUSE", FindingState.OK),
+    ]
+
+
+# A Mac refuses mount_type ssh whatever it holds, sshfs included: the
+# doctor says to take mirage, and checks what that needs.
+def test_a_mac_under_ssh_is_told_to_take_mirage():
+    found = doctor_findings(
+        BOX,
         said(system="Darwin", macfuse="yes", sshfs="/opt/homebrew/bin/sshfs"),
         "ssh",
     )
-    assert [(f.check, f.state) for f in held] == [
-        ("sshfs", FindingState.OK),
-        ("macFUSE", FindingState.OK),
+    assert shown(found) == [
+        (
+            "mount_type",
+            FindingState.FAILED,
+            "set mount_type: mirage for this machine",
+        ),
+        (
+            "mirage-fuse",
+            FindingState.MISSING,
+            f"uv tool install mirage-fuse=={MIRAGE_FUSE_VERSION}",
+        ),
+        ("macFUSE", FindingState.OK, None),
     ]
+    assert found[0].detail == (
+        "mount_type ssh needs a Linux machine; a Mac takes mount_type mirage"
+    )

@@ -13,10 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import logging
 from typing import Any
 
+from mirage.execution.machine.types import FindingState, MachineFinding
 from mirage.io.types import ByteSource
 from mirage.machine.constants import EXEC_PRELUDE, not_running_hint
+from mirage.machine.errors import MachineUnreachableError
 from mirage.machine.microsandbox.config import MicrosandboxConfig
 from mirage.machine.microsandbox.constants import (
     INSPECT_TIMEOUT_SECONDS,
@@ -34,6 +37,8 @@ from mirage.machine.program import (
 from mirage.machine.transport import ProgramMachine
 from mirage.machine.types import MachinePipe
 from mirage.runtime.types import OutputFn, RunResult
+
+logger = logging.getLogger(__name__)
 
 
 class MicrosandboxMachine(ProgramMachine):
@@ -108,19 +113,79 @@ class MicrosandboxMachine(ProgramMachine):
         probe.add_done_callback(self._probes.discard)
         await probe
 
-    async def _probe(self) -> None:
-        generation = self._generation
-        sandbox = self.config.sandbox
+    async def _reach(self) -> None:
+        """``connect`` ahead of an exec: a guest that cannot be asked, or
+        is not running, ran nothing (``MachineUnreachableError``)."""
+        try:
+            await self.connect()
+        except Exception as exc:
+            raise MachineUnreachableError(str(self.machine), exc) from exc
+
+    async def _state(self) -> str:
+        """The guest's state, as ``msb status`` reports it; asking never
+        resumes it."""
         try:
             async with asyncio.timeout(INSPECT_TIMEOUT_SECONDS):
                 status = await self._program_answer(
-                    ["status", sandbox, "--format", "json"]
+                    ["status", self.config.sandbox, "--format", "json"]
                 )
         except TimeoutError as error:
             raise RuntimeError(
                 f"msb status timed out after {INSPECT_TIMEOUT_SECONDS} seconds"
             ) from error
-        state = reported_state(status, "msb status", ("status",))
+        return reported_state(status, "msb status", ("status",))
+
+    async def doctor(self) -> list[MachineFinding]:
+        """``doctor`` by the guest's state, which asking never changes:
+        a running guest is checked as any machine is; a paused one is left
+        alone, since reaching it would resume it; any other is not
+        running, and says how to start it."""
+        sandbox = self.config.sandbox
+        try:
+            state = await self._state()
+        except Exception as exc:
+            logger.debug(
+                "%s: doctor: status unread", self.machine, exc_info=True
+            )
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.FAILED,
+                    str(exc) or type(exc).__name__,
+                )
+            ]
+        if state == PAUSED_STATE:
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.NOT_CHECKED,
+                    "paused; reaching it would resume it, so it is checked "
+                    "when a program first runs",
+                )
+            ]
+        if state != RUNNING_STATE:
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.FAILED,
+                    not_running_hint(
+                        "sandbox",
+                        sandbox,
+                        state,
+                        {},
+                        "start it with msb start",
+                    ),
+                )
+            ]
+        return await self._doctor_line()
+
+    async def _probe(self) -> None:
+        generation = self._generation
+        sandbox = self.config.sandbox
+        state = await self._state()
         if state == PAUSED_STATE and not self._closing:
             await self._change_state(["resume", sandbox, "--quiet"])
         elif state != RUNNING_STATE:
@@ -153,7 +218,7 @@ class MicrosandboxMachine(ProgramMachine):
         errors: OutputFn,
     ) -> RunResult:
         # Released msb can still auto-start a guest stopped after this probe.
-        await self.connect()
+        await self._reach()
         # Piped stdin skips --stream: msb fails more runs that close it early.
         # No stdin says --no-stdin, else msb's EOF to a finished guest fails it.
         words, tail = self.exec_words()
@@ -175,7 +240,7 @@ class MicrosandboxMachine(ProgramMachine):
 
     async def open_pipe(self, command: str) -> MachinePipe:
         """Hold a byte-preserving msb stream open for guest sshfs."""
-        await self.connect()
+        await self._reach()
         head, tail = self.exec_words()
         return await open_program_pipe(
             self.program,

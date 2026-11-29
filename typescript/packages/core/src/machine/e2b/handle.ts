@@ -306,18 +306,19 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       return
     }
     try {
+      // The start's tag is its idempotency key too, so a create the SDK or
+      // `sent` sends again lands on the sandbox the first made, if it made one.
       this.sandbox = await this.sent(() =>
         sdk.Sandbox.create(this.config.template ?? DEFAULT_TEMPLATE, {
           ...this.apiParams(),
           timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
           lifecycle: { onTimeout: 'pause', autoResume: false },
           metadata: this.metadata(start),
+          idempotencyKey: start.tag,
         }),
       )
     } catch (error) {
-      if (this.memory !== null && this.madeNothing(sdk, error)) {
-        await this.memory.endStart(this.name, start.tag)
-      }
+      await this.settleStart(start, this.madeNothing(sdk, error))
       throw error
     }
     this.sandboxId = this.sandbox.sandboxId
@@ -325,19 +326,39 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     try {
       await this.memory?.remember(this.name, this.sandboxId)
     } catch (error) {
-      await this.dropUnkept(sdk)
+      await this.settleStart(start, await this.dropUnkept(sdk))
       throw error
     }
     this.reached = true
   }
 
   /**
+   * Settle a start whose attempt failed: drop it when it surely made no
+   * sandbox; else keep its tag for a later build to find the sandbox by,
+   * owned by no process, so the next build waits out
+   * `MACHINE_START_HOLD_SECONDS` rather than this process. A record that
+   * cannot be written is logged; the start's own failure is what propagates.
+   * Mirrors Python's `_settle_start`.
+   */
+  private async settleStart(start: MachineStart, madeNothing: boolean): Promise<void> {
+    const memory = this.memory
+    if (memory === null) return
+    try {
+      if (madeNothing) await memory.endStart(this.name, start.tag)
+      else await memory.releaseStart(this.name, start.tag)
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: start ${start.tag} not settled: ${String(error)}`)
+    }
+  }
+
+  /**
    * The sandbox Mirage started for this machine: the one the workspace keeps,
    * else the one a start under way made, found by its tag and kept. A start
    * another build has under way is waited out while its owner runs or, when
-   * that cannot be told, for `MACHINE_START_HOLD_SECONDS` from when it was
-   * kept; one whose owner went without making a sandbox is dropped, and this
-   * build starts its own. Mirrors Python's `_recalled`.
+   * that cannot be told (an owner on another host, or a start its attempt
+   * released), for `MACHINE_START_HOLD_SECONDS` from when it was kept; one
+   * whose owner went without making a sandbox is dropped, and this build
+   * starts its own. Mirrors Python's `_recalled`.
    *
    * @throws Error a start whose owner still runs has not finished within
    *   `MACHINE_START_HOLD_SECONDS`.
@@ -354,8 +375,10 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       if (start === null) return instance
       const found = await this.found(sdk, start.tag)
       if (found !== null) {
-        await memory.remember(this.name, found)
-        return found
+        // Kept only while its start is still the one under way; a start
+        // ended since leaves the record to the next look.
+        if (await memory.adopt(this.name, start.tag, found)) return found
+        continue
       }
       const runs = await memory.ownerRuns(start.owner)
       const waited = Date.now() / 1000 - start.at
@@ -377,8 +400,9 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
    * Keep a start of this machine before E2B is asked for a sandbox, so a
    * build after a lost answer or a crash finds the sandbox by its tag instead
    * of starting another. Null when another build's start is kept first,
-   * which this build's next connect waits out; a handle with no workspace
-   * memory keeps nothing and starts at once. Mirrors Python's `_begin_start`.
+   * which this build's next connect waits out, or its sandbox already is,
+   * which that connect reaches; a handle with no workspace memory keeps
+   * nothing and starts at once. Mirrors Python's `_begin_start`.
    */
   private async beginStart(): Promise<MachineStart | null> {
     const tag = crypto.randomUUID().replaceAll('-', '')
@@ -386,7 +410,7 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     if (this.memory === null) return { tag, owner: { host: '', pid: 0, started: 0 }, at }
     const start = { tag, owner: await this.memory.owner(), at }
     const held = await this.memory.beginStart(this.name, start)
-    return held.tag === tag ? start : null
+    return held?.tag === tag ? start : null
   }
 
   /**
@@ -415,12 +439,13 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
    * Kill a sandbox just started that the workspace could not keep: no later
    * build would reach it, so it would outlive the workspace unseen. The next
    * connect starts another. One the kill misses stays this handle's, so the
-   * next connect reaches it and saves it, and a delete removes it.
+   * next connect reaches it and saves it, and a delete removes it. Whether
+   * it is gone.
    */
-  private async dropUnkept(sdk: E2bSdk): Promise<void> {
+  private async dropUnkept(sdk: E2bSdk): Promise<boolean> {
     const id = this.sandboxId
     this.sandbox = null
-    if (id === null) return
+    if (id === null) return true
     try {
       await this.sent(() => sdk.Sandbox.kill(id, this.apiParams()))
     } catch (error) {
@@ -428,10 +453,11 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       logger.debug?.(
         `${this.machine.toString()}: unkept sandbox ${id} not killed: ${String(error)}`,
       )
-      return
+      return false
     }
     this.sandboxId = null
     this.startedHere = false
+    return true
   }
 
   /**
@@ -549,14 +575,20 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       return
     }
     this.stopRefresher()
-    const sdk = await this.ensureSdk()
     let id = this.sandboxId
+    let start: MachineStart | null = null
     if (id === null && this.memory !== null) {
       id = await this.memory.recall(this.name)
-      const start = await this.memory.startOf(this.name)
-      if (id === null && start !== null) id = await this.found(sdk, start.tag)
+      if (id === null) start = await this.memory.startOf(this.name)
     }
-    if (id !== null) await this.sent(() => sdk.Sandbox.kill(id, this.apiParams()))
+    // The SDK only when there is a sandbox to find or kill: an entry that
+    // never started one deletes without it.
+    if (id !== null || start !== null) {
+      const sdk = await this.ensureSdk()
+      if (id === null && start !== null) id = await this.found(sdk, start.tag)
+      const kill = id
+      if (kill !== null) await this.sent(() => sdk.Sandbox.kill(kill, this.apiParams()))
+    }
     await this.memory?.forget(this.name)
     this.sandboxId = null
     this.startedHere = false
@@ -586,9 +618,10 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
 
   /**
    * Whether a failed start is sure to have made no sandbox: E2B answered it
-   * with a refusal, or the request never reached E2B. A start whose answer
-   * was lost on its way may have made one, so its start stays kept for the
-   * next build to find. Mirrors Python's `_made_nothing`.
+   * with a refusal (a 4xx, or busy), or the request never reached E2B. A
+   * start whose answer was lost on its way, or that a gateway answered with
+   * a 5xx, may have made one, so its start stays kept for the next build to
+   * find. Mirrors Python's `_made_nothing`.
    */
   private madeNothing(sdk: E2bSdk, error: unknown): boolean {
     if (error instanceof sdk.TimeoutError) return false
@@ -599,7 +632,9 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     ) {
       return true
     }
-    if (error instanceof sdk.SandboxError && error.statusCode !== undefined) return true
+    if (error instanceof sdk.SandboxError && error.statusCode !== undefined) {
+      return error.statusCode >= 400 && error.statusCode < 500
+    }
     return this.neverReached(error)
   }
 

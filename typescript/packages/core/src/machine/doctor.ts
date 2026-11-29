@@ -20,6 +20,8 @@ import {
   FUSERMOUNT_FIX,
   MACFUSE_FIX,
   MIRAGE_FUSE_FIX,
+  SSH_ON_MAC,
+  SSH_ON_MAC_FIX,
   SSHFS_FIX,
 } from './constants.ts'
 import type { MountType } from './types.ts'
@@ -58,7 +60,10 @@ function present(value: string | undefined): value is string {
  * A tool Mirage installs at the first mount (sshfs, and the fusermount it
  * brings, through a package manager with root or sudo; mirage-fuse with uv or
  * npm) is missing with no fix; one it cannot install names how to put it in
- * the image. Mirrors Python's `doctor_findings`.
+ * the image. The host serves through sshfs under `ssh` and through
+ * mirage-fuse under `mirage` and `both`; a Mac refuses `ssh` outright, so it
+ * is told to take `mirage`, and what that needs is checked instead. Mirrors
+ * Python's `doctor_findings`.
  *
  * @param name the machine.
  * @param said what the doctor's line printed there.
@@ -73,14 +78,12 @@ export function doctorFindings(
   const rows = doctorRows(said)
   const darwin = rows.get('system') === 'Darwin'
   const privileged = rows.get('sudo') === 'root' || rows.get('sudo') === 'yes'
-  const serves: readonly string[] =
+  let serves: readonly string[] =
     mountType === 'ssh'
       ? ['sshfs']
-      : mountType === 'mirage'
+      : mountType === 'mirage' || mountType === 'both'
         ? ['mirage-fuse']
-        : mountType === 'both'
-          ? ['sshfs', 'mirage-fuse']
-          : []
+        : []
   const found: MachineFinding[] = []
   const finding = (
     check: string,
@@ -89,6 +92,10 @@ export function doctorFindings(
     fix: string | null = null,
   ): void => {
     found.push({ name, check, state, detail, fix })
+  }
+  if (darwin && mountType === 'ssh') {
+    finding('mount_type', 'failed', SSH_ON_MAC, SSH_ON_MAC_FIX)
+    serves = ['mirage-fuse']
   }
   const packages = rows.get('packages') ?? ''
   const installsSshfs =
