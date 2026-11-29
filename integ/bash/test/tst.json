@@ -343,11 +343,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "[ a = a ]; echo $?; [ /data/a.txt = /data/./a.txt ]; echo $?; [ /data/sub/../a.txt != /data/a.txt ]; echo $?; (cd /data && [ ./a.txt = a.txt ]; echo $?; [ sub/x.txt = ./sub/x.txt ]; echo $?; [ ./a.txt \\< a.txt ]; echo $?; [ ./b.txt \\> a.txt ]; echo $?; test ! ./a.txt = a.txt; echo $?; test ./a.txt = ./a.txt -a /data/a.txt != ./a.txt; echo $?; [ ./a.txt -eq 1 ]; echo $?)",
+      "command": "[ a = a ]; echo $?; [ /data/a.txt = /data/./a.txt ]; echo $?; [ /data/sub/../a.txt != /data/a.txt ]; echo $?; (cd /data && [ ./a.txt = a.txt ]; echo $?; [ sub/x.txt = ./sub/x.txt ]; echo $?; [ ./a.txt \\< a.txt ]; echo $?; [ ./b.txt \\> a.txt ]; echo $?; test ! ./a.txt = a.txt; echo $?; test ./a.txt = ./a.txt -a /data/a.txt != ./a.txt; echo $?; [ ./a.txt -eq 1 ]; echo $?; [ ' 10 ' -eq 10 ]; echo $?; [ 1_0 -eq 10 ]; echo $?; [ 9223372036854775808 -eq 0 ]; echo $?)",
       "expect": {
         "exit": 0,
-        "stdout": "0\n1\n0\n1\n1\n0\n1\n0\n0\n2\n",
-        "stderr": "bash: line 1: [: ./a.txt: integer expression expected\n"
+        "stdout": "0\n1\n0\n1\n1\n0\n1\n0\n0\n2\n0\n2\n2\n",
+        "stderr": "bash: line 1: [: ./a.txt: integer expression expected\nbash: line 1: [: 1_0: integer expression expected\nbash: line 1: [: 9223372036854775808: integer expression expected\n"
       }
     },
     {

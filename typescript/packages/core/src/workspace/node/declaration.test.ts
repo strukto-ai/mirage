@@ -179,4 +179,40 @@ describe('executeDeclaration', () => {
     const io = await ws.shell(line)
     expect([stdoutStr(io), stderrStr(io), io.exitCode]).toEqual([out, '', 0])
   })
+
+  // Pinned against GNU bash 5.2 beside files named `pkg` and `p2`: the words
+  // expand in the order typed, and an ordinary operand's pattern is matched
+  // only then, so it meets the GLOBIGNORE a later word set. An array
+  // literal's items are matched at their own place.
+  it.each([
+    [
+      'unset GLOBIGNORE pkg; export p* "${GLOBIGNORE:=*}"; echo "rc=$? [${pkg-unset}]"',
+      'rc=1 [unset]\n',
+      "bash: line 1: export: `p*': not a valid identifier\n" +
+        "bash: line 1: export: `*': not a valid identifier\n",
+    ],
+    [
+      'unset GLOBIGNORE pkg; export p* x="${GLOBIGNORE:=*}"; echo "rc=$? [${pkg-unset}][$x]"',
+      'rc=1 [unset][*]\n',
+      "bash: line 1: export: `p*': not a valid identifier\n",
+    ],
+    [
+      'unset GLOBIGNORE; readonly p* "${GLOBIGNORE:=*}"; echo "rc=$?"',
+      'rc=1\n',
+      "bash: line 1: readonly: `p*': not a valid identifier\n" +
+        "bash: line 1: readonly: `*': not a valid identifier\n",
+    ],
+    [
+      'unset GLOBIGNORE; declare a=(p*) "${GLOBIGNORE:=*}"; echo "rc=$?"; declare -p a',
+      'rc=1\ndeclare -a a=([0]="p2" [1]="pkg")\n',
+      "bash: line 1: declare: `*': not a valid identifier\n",
+    ],
+    ['i=0; export a=$((i+=1)) $(echo b)=$((i+=1)) c=$((i+=1)); echo "$a$b$c"', '123\n', ''],
+    ['unset v; export ${v:=x}=1 y=$v; echo "$x $y"', '1 x\n', ''],
+  ])('expands every operand before one pattern matches: %s', async (line, out, err) => {
+    const ws = makeWs()
+    await ws.shell('cd /data; printf x > pkg; printf x > p2')
+    const io = await ws.shell(line)
+    expect([stdoutStr(io), stderrStr(io), io.exitCode]).toEqual([out, err, 0])
+  })
 })

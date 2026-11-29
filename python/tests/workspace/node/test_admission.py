@@ -1079,6 +1079,90 @@ async def test_an_alias_definition_names_no_path():
     assert (await ws.explain(echoed, "s")).outcome is Outcome.DENY
 
 
+DENY_UNDER_DATA = {
+    "commands": {
+        "*": {
+            "decision": "deny",
+            "reason": "secret",
+            "paths": ["/data/*"],
+        }
+    }
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "out"),
+    [
+        ("cd /data && echo 'x = y * 2'", "x = y * 2\n0\n"),
+        ('cd /data && echo "total: *"', "total: *\n0\n"),
+        ("cd /data && echo 'what?' 'a*b' k\\=\\*", "what? a*b k=*\n0\n"),
+        ("cd /data && printf '%s\\n' 'x * y'", "x * y\n0\n"),
+        ("cd /data && [ 'a * b' = 'a * b' ]", "0\n"),
+        ("cd /data && x='a * b'; [[ $x == 'a * b' ]]", "0\n"),
+        ("cd /data && alias 'k=*' && alias k=*", "0\n"),
+    ],
+)
+async def test_a_quoted_glob_character_names_no_path(line, out):
+    # A rule over the working directory covers what a live pattern there
+    # may match, and nothing in a word quoting made literal: bash hands
+    # that word over as text, so the run and the dry run both let it by.
+    assert await _tested(DENY_UNDER_DATA, line) == (0, out, "")
+    ws = _ws()
+    ws.create_session("s", profile=DENY_UNDER_DATA)
+    assert (await ws.explain(line, "s")).outcome is Outcome.ALLOW
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "refusal"),
+    [
+        ("cd /data && echo a*b", "echo: a*b: Permission denied\n"),
+        ("cd /data && echo x=* y=?", "echo: x=*: Permission denied\n"),
+        ("cd /data && echo *' '*", "echo: * *: Permission denied\n"),
+        ("cd /data && \\alias k=*", "alias: k=*: Permission denied\n"),
+        ("cd /data && cat 'a*b'", "cat: 'a*b': Permission denied\n"),
+    ],
+)
+async def test_a_live_pattern_and_a_quoted_path_meet_the_rule(line, refusal):
+    # The same rule holds a word with a live glob character, whatever
+    # stands beside it, and the one file a quoted name is handed to a
+    # command that opens it.
+    assert await _tested(DENY_UNDER_DATA, line) == (1, "", refusal)
+    ws = _ws()
+    ws.create_session("s", profile=DENY_UNDER_DATA)
+    assert (await ws.explain(line, "s")).outcome is Outcome.DENY
+
+
+class Words(Policy):
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, ...]] = []
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        self.seen.append(tuple(ctx.argv))
+        return Deny("no star") if tuple(ctx.argv) == ("k=*",) else None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["alias k=*", "alias 'k=*'", "echo 'k=*'"])
+async def test_a_policy_reads_a_word_that_does_not_glob_as_typed(line):
+    # A word bash does not glob reaches a policy as its text, on the dry
+    # run as on the run: the marks its glob characters are classified
+    # under never leave the classifier.
+    policy = Words()
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[policy]
+    )
+    try:
+        assert (await ws.explain(line)).outcome is Outcome.DENY
+        assert policy.seen == [("k=*",)]
+        ran = await ws.shell(line)
+        assert ran.exit_code == 126
+        assert policy.seen[-1] == ("k=*",)
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_double_brackets_admit_each_leaf():
     # The line's reader sees every literal leaf, so a ruled one holds

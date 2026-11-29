@@ -34,7 +34,14 @@ import { followPaths } from '../links/links.ts'
 import { scopePath, toScope } from '../scope.ts'
 import { TARGET_RE } from '../constants.ts'
 import { absPath } from '../shared.ts'
-import { FILE_PAIR_BINARY, FILE_UNARY, INT_COMPARATORS } from './constants.ts'
+import {
+  FILE_PAIR_BINARY,
+  FILE_UNARY,
+  INT_COMPARATORS,
+  INTEGER_MAX,
+  INTEGER_MIN,
+  INTEGER_RE,
+} from './constants.ts'
 import { CondError } from './errors.ts'
 import { type CondContext } from './types.ts'
 
@@ -230,11 +237,12 @@ function writable(ctx: CondContext, val: string | PathSpec): boolean {
 }
 
 function toInt(ctx: CondContext, text: string): bigint {
-  const trimmed = text.trim()
-  if (!/^[+-]?\d+$/.test(trimmed)) {
+  const read = INTEGER_RE.exec(text)
+  const value = read?.[1] === undefined ? null : BigInt(read[1])
+  if (value === null || value < INTEGER_MIN || value > INTEGER_MAX) {
     throw new CondError(`${ctx.name}: ${text}: integer expression expected`)
   }
-  return BigInt(trimmed)
+  return value
 }
 
 /** Evaluate a test/[ binary operator. Strings and integers compare the

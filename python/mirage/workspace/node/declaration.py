@@ -14,7 +14,6 @@
 
 from typing import Any, Callable
 
-from mirage.cache.index.scope import command_scope
 from mirage.io import IOResult
 from mirage.io.yield_budget import YieldBudget
 from mirage.shell.call_stack import CallStack
@@ -50,6 +49,7 @@ from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.assignment import expand_array_items
 from mirage.workspace.node.types import ExpandedWords
+from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import prefix_temporaries
 from mirage.workspace.types import ExecutionNode
 
@@ -90,51 +90,44 @@ def _declare_option_refusal(
     )
 
 
-async def _operand_words(
-    word: Any,
-    context: EvaluationContext,
-    execute_fn: Callable[..., Any],
+async def _matched(
+    fields: list[str],
+    session: SessionState,
     registry: MountRegistry,
     namespace: Namespace,
-    cs: CallStack | None,
 ) -> list[str]:
-    """The words an operand that is no assignment comes to.
+    """The words the fields of an operand that is no assignment come to
+    once their patterns are matched.
 
-    bash expands it as it does any command's word, so it splits and
-    globs: ``export $names`` marks each name, ``export $(cat .env)``
-    each assignment and ``export "$@"`` each parameter. An unquoted
-    expansion that comes back empty is no word at all (``export
-    $UNSET`` is a bare ``export`` and prints the listing), while a
-    quoted one is the empty operand the builtin refuses.
+    bash expands such an operand as it does any command's word, so it
+    splits and globs: ``export $names`` marks each name, ``export
+    $(cat .env)`` each assignment and ``export "$@"`` each parameter. An
+    unquoted expansion that comes back empty is no word at all
+    (``export $UNSET`` is a bare ``export`` and prints the listing),
+    while a quoted one is the empty operand the builtin refuses.
 
     Args:
-        word (Any): the operand's node.
-        context (EvaluationContext): the evaluation's session and frame.
-        execute_fn (Callable): recursive execute for substitutions.
+        fields (list[str]): the operand's expanded fields, each still
+            knowing its quoting.
+        session (SessionState): the session running the statement.
         registry (MountRegistry): mount registry for glob resolution.
         namespace (Namespace): addressing authority holding the links.
-        cs (CallStack | None): function-call scope, if any.
     """
-    session = context.session
-    fields = await expand_words([word], context, execute_fn, cs)
     if not any(has_glob(field) for field in fields):
         return [unmark_globs(field) for field in fields]
-    # A declaration is no command, but its glob reads listings all the
-    # same, so it gets a scope of its own.
-    async with command_scope():
-        # One word can expand to a million, so classifying them yields.
-        budget = YieldBudget()
-        classified: list[str | PathSpec] = []
-        for field in fields:
-            classified.append(classify_word(field, registry, session.cwd))
-            await budget.run()
-        resolved = await resolve_globs(
-            classified,
-            registry,
-            noglob=bool(session.shell_options.get("noglob")),
-            links=namespace.session_links(session),
-            options=glob_options(session),
-        )
+    # One word can expand to a million, so classifying them yields.
+    budget = YieldBudget()
+    classified: list[str | PathSpec] = []
+    for field in fields:
+        classified.append(classify_word(field, registry, session.cwd))
+        await budget.run()
+    resolved = await resolve_globs(
+        classified,
+        registry,
+        noglob=bool(session.shell_options.get("noglob")),
+        links=namespace.session_links(session),
+        options=glob_options(session),
+    )
     return [word_text(item) for item in resolved]
 
 
@@ -181,6 +174,12 @@ async def execute_declaration(
     plus_chars: set[str] = set()
     opts_done = False
     traced: list[str] = []
+    # bash expands every word of the statement, in the order typed,
+    # before it matches one file name: `export p* "${GLOBIGNORE:=*}"`
+    # matches `p*` under the GLOBIGNORE its second word set. An array
+    # literal's items expand and match at their own place. An ordinary
+    # operand waits here as its fields, a list, beside the assignments.
+    expansions: list[DeclarationOperand | list[str]] = []
     for child in node.named_children:
         if child.type == NT.VARIABLE_ASSIGNMENT:
             val_nodes = [
@@ -191,14 +190,13 @@ async def execute_declaration(
                 items = await expand_array_items(
                     val_nodes[0], context, execute_fn, registry, namespace, cs
                 )
-                operands.append(
+                expansions.append(
                     (key.removesuffix("+"), key.endswith("+"), items)
                 )
-                traced.append(key.removesuffix("+"))
                 continue
-            expanded = await expand_node(child, context, execute_fn, cs)
-            operands.append(expanded)
-            traced.append(expanded)
+            expansions.append(
+                await expand_node(child, context, execute_fn, cs)
+            )
             continue
         if child.type in REDIRECT_NODE_TYPES:
             # A redirect typed among the operands is the statement's.
@@ -207,8 +205,18 @@ async def execute_declaration(
         # NAME` parses as a variable_name, a quoted assignment (`export
         # 'FOO=bar'`) as a string, and an expansion or a substitution
         # may come to several words or to none.
-        for expanded in await _operand_words(
-            child, context, execute_fn, registry, namespace, cs
+        expansions.append(await expand_words([child], context, execute_fn, cs))
+    for expansion in expansions:
+        if isinstance(expansion, tuple):
+            operands.append(expansion)
+            traced.append(expansion[0])
+            continue
+        if isinstance(expansion, str):
+            operands.append(expansion)
+            traced.append(expansion)
+            continue
+        for expanded in await _matched(
+            expansion, session, registry, namespace
         ):
             traced.append(expanded)
             # bash reads options up to `--` or the first operand, so

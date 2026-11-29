@@ -15,7 +15,7 @@
 import { SHELL_SPECS, parseShellOptions } from '../../commands/spec/shell.ts'
 import { braceExpands, getText, literalWord } from '../../shell/helpers.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
-import { hasGlob, markEscapedGlobs, markGlobs } from '../../utils/glob_walk.ts'
+import { hasGlob, markEscapedGlobs } from '../../utils/glob_walk.ts'
 import { patternShape } from '../../utils/fnmatch.ts'
 import { parseBashArgs } from '../executor/builtins/script/bash.ts'
 import { BASH_LONG_OPTIONS } from '../executor/builtins/script/constants.ts'
@@ -55,8 +55,7 @@ function wordGlobs(node: TSNodeLike): boolean {
  * whether the runtime expands pathname patterns in this word; inside `[[ ]]`
  * it never does. `assignment` says whether bash reads the word as an
  * assignment (`assignmentWords`), which globs no more than a quoted word
- * does: its glob characters read as quoted ones. The words a brace
- * expansion makes of it are ordinary again.
+ * does. The words a brace expansion makes of it are ordinary again.
  */
 export function readWord(
   node: TSNodeLike,
@@ -65,11 +64,8 @@ export function readWord(
   assignment = false,
 ): Word {
   const raw = getText(node)
-  const text = literalWord(node, homes)
-  if (assignment && !braceExpands(raw)) {
-    return { raw, text: text === null ? null : markGlobs(text), glob: false }
-  }
-  return { raw, text, glob: globs && wordGlobs(node) }
+  const live = globs && !(assignment && !braceExpands(raw))
+  return { raw, text: literalWord(node, homes), glob: live && wordGlobs(node) }
 }
 
 /**
@@ -122,6 +118,14 @@ export function readsOfTest(
 /** The text the gate works with: the literal when it has one, the word as typed otherwise. */
 export function wordValue(word: Word): string {
   return word.text ?? word.raw
+}
+
+/**
+ * Whether the runtime hands the word over as this very text: nothing in it
+ * expands, and no glob character in it is live.
+ */
+export function wordLiteral(word: Word): boolean {
+  return word.text !== null && word.glob !== true
 }
 
 function valueAt(args: readonly Word[], index: number): string {

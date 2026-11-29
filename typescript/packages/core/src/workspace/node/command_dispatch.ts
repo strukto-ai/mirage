@@ -159,7 +159,7 @@ import {
 import { ExecutionNode } from '../types.ts'
 import { admit, Admitted, admitRedirect, classifiedWords, type Refused } from './admission.ts'
 import { UNREADABLE_LINES } from './explain.ts'
-import { programLines, runsFunction, type Word, wordValue } from './inner_lines.ts'
+import { programLines, runsFunction, type Word, wordLiteral, wordValue } from './inner_lines.ts'
 import { argvFrame, claimantFor, evaluatedFrom, wholeOccurrence } from './occurrence.ts'
 import type { ExpandedWords } from './types.ts'
 
@@ -915,9 +915,14 @@ async function runArgv(
   // Ahead of every admission of the command: the gate walks a mount's tree
   // under the managed values its run reads. A first fetch changes how the
   // words read (an env-filled required option lets the walk reach the leaf,
-  // whose files are paths), so they are classified again.
+  // whose files are paths), so they are classified again. The words are
+  // expanded already: only one the first reading left a pattern still holds
+  // a live glob character.
   if (name !== '' && (await fillTreeEnv(name, argv.args, session, registry, assigned))) {
-    const words = await classifiedWords(name, argv.args, session, registry)
+    const literal = argv.operands.map(
+      (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
+    )
+    const words = await classifiedWords(name, argv.args, session, registry, literal)
     argv = new Argv(argv.name, argv.args, words.slice(1), argv.prefix)
   }
 
@@ -1624,7 +1629,13 @@ async function wrappedVerdict(
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
       delete view.functions[name]
     }
-    const operands = await classifiedWords(name, args, view, registry)
+    const operands = await classifiedWords(
+      name,
+      args,
+      view,
+      registry,
+      inner.argv.slice(1).map(wordLiteral),
+    )
     const verdict = await admit(
       name,
       args,

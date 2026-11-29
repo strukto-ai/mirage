@@ -357,6 +357,96 @@
         "stdout": "",
         "stderr": "echo: k=*: Permission denied\n"
       }
+    },
+    {
+      "id": "explain_a_quoted_glob_character_names_no_path",
+      "seq": 960065,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "covered",
+      "session_profiles": {
+        "covered": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && echo 'x = y * 2' \"total: *\" 'what?' k\\=\\* && alias 'k=*' && alias k)",
+      "expect": {
+        "exit": 0,
+        "stdout": "x = y * 2 total: * what? k=*\nalias k='*'\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "explain_a_test_compares_quoted_text_under_a_covering_rule",
+      "seq": 960066,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "covered",
+      "session_profiles": {
+        "covered": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && [ 'a * b' = 'a * b' ] && x='a * b' && [[ $x == 'a * b' ]] && echo same)",
+      "expect": {
+        "exit": 0,
+        "stdout": "same\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "explain_a_live_pattern_under_a_covering_rule_is_refused",
+      "seq": 960067,
+      "targets": [
+        "ram",
+        "disk",
+        "opfs"
+      ],
+      "session": "covered",
+      "session_profiles": {
+        "covered": {
+          "commands": {
+            "*": {
+              "decision": "deny",
+              "reason": "kept",
+              "paths": [
+                "/data/*"
+              ]
+            }
+          }
+        }
+      },
+      "explain": true,
+      "command": "(cd /data && echo x=* y=?)",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "echo: x=*: Permission denied\n"
+      }
     }
   ]
 }

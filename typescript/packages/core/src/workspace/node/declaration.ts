@@ -13,7 +13,6 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../shell/voice.ts'
-import { commandScope } from '../../cache/index/scope.ts'
 import { callerSignal, sessionAccess, type RedirectResult } from '../../context/session_context.ts'
 import { YieldBudget } from '../../io/yield_budget.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
@@ -72,45 +71,40 @@ function declareOptionRefusal(
 }
 
 /**
- * The words an operand that is no assignment comes to.
+ * The words the fields of an operand that is no assignment come to once
+ * their patterns are matched.
  *
- * bash expands it as it does any command's word, so it splits and globs:
- * `export $names` marks each name, `export $(cat .env)` each assignment and
- * `export "$@"` each parameter. An unquoted expansion that comes back empty
- * is no word at all (`export $UNSET` is a bare `export` and prints the
- * listing), while a quoted one is the empty operand the builtin refuses.
- * Mirrors Python's _operand_words.
+ * bash expands such an operand as it does any command's word, so it splits
+ * and globs: `export $names` marks each name, `export $(cat .env)` each
+ * assignment and `export "$@"` each parameter. An unquoted expansion that
+ * comes back empty is no word at all (`export $UNSET` is a bare `export`
+ * and prints the listing), while a quoted one is the empty operand the
+ * builtin refuses. `fields` are the operand's expanded fields, each still
+ * knowing its quoting. Mirrors Python's _matched.
  */
-async function operandWords(
-  word: TSNodeLike,
+async function matched(
+  fields: readonly string[],
   context: EvaluationContext,
-  executeFn: ExecuteFn,
   registry: MountRegistry,
   namespace: Namespace,
-  callStack: CallStack | null,
 ): Promise<string[]> {
-  const session = context.session
-  const fields = await expandWords([word], context, executeFn, callStack)
   if (!fields.some((field) => hasGlob(field))) return fields.map((field) => unmarkGlobs(field))
-  // A declaration is no command, but its glob reads listings all the same,
-  // so it gets a scope of its own.
-  const resolved = await commandScope(async () => {
-    // One word can expand to a million, so classifying them yields.
-    const budget = new YieldBudget(callerSignal(context))
-    const access = sessionAccess(session)
-    const classified: (string | PathSpec)[] = []
-    for (const field of fields) {
-      classified.push(classifyWord(field, registry, session.cwd, access))
-      await budget.run()
-    }
-    return resolveGlobs(
-      classified,
-      registry,
-      session.shellOptions.noglob === true,
-      namespace.sessionLinks(session),
-      globOptions(session),
-    )
-  })
+  const session = context.session
+  // One word can expand to a million, so classifying them yields.
+  const budget = new YieldBudget(callerSignal(context))
+  const access = sessionAccess(session)
+  const classified: (string | PathSpec)[] = []
+  for (const field of fields) {
+    classified.push(classifyWord(field, registry, session.cwd, access))
+    await budget.run()
+  }
+  const resolved = await resolveGlobs(
+    classified,
+    registry,
+    session.shellOptions.noglob === true,
+    namespace.sessionLinks(session),
+    globOptions(session),
+  )
   return resolved.map((item) => wordText(item))
 }
 
@@ -148,6 +142,12 @@ export async function executeDeclaration(
   const plusChars = new Set<string>()
   let optsDone = false
   const traced: string[] = []
+  // bash expands every word of the statement, in the order typed, before it
+  // matches one file name: `export p* "${GLOBIGNORE:=*}"` matches `p*` under
+  // the GLOBIGNORE its second word set. An array literal's items expand and
+  // match at their own place. An ordinary operand waits here as its fields,
+  // a list, beside the assignments.
+  const expansions: (DeclarationOperand | string[])[] = []
   for (const child of node.namedChildren) {
     if (child.type === NT.VARIABLE_ASSIGNMENT) {
       const valNodes = child.namedChildren.filter((c) => c.type !== NT.VARIABLE_NAME)
@@ -157,10 +157,8 @@ export async function executeDeclaration(
         const eq = text.indexOf('=')
         const key = eq >= 0 ? text.slice(0, eq) : text
         const append = key.endsWith('+')
-        const name = append ? key.slice(0, -1) : key
-        traced.push(name)
-        operands.push({
-          name,
+        expansions.push({
+          name: append ? key.slice(0, -1) : key,
           append,
           items: await expandArrayItems(
             firstVal,
@@ -173,9 +171,7 @@ export async function executeDeclaration(
         })
         continue
       }
-      const expanded = await expandNode(child, context, executeFn, callStack)
-      operands.push(expanded)
-      traced.push(expanded)
+      expansions.push(await expandNode(child, context, executeFn, callStack))
       continue
     }
     // A redirect typed among the operands is the statement's.
@@ -184,14 +180,20 @@ export async function executeDeclaration(
     // parses as a variable_name, a quoted assignment (`export 'FOO=bar'`)
     // as a string, and an expansion or a substitution may come to several
     // words or to none.
-    for (const expanded of await operandWords(
-      child,
-      context,
-      executeFn,
-      registry,
-      namespace,
-      callStack,
-    )) {
+    expansions.push(await expandWords([child], context, executeFn, callStack))
+  }
+  for (const expansion of expansions) {
+    if (typeof expansion === 'string') {
+      operands.push(expansion)
+      traced.push(expansion)
+      continue
+    }
+    if (!Array.isArray(expansion)) {
+      operands.push(expansion)
+      traced.push(expansion.name)
+      continue
+    }
+    for (const expanded of await matched(expansion, context, registry, namespace)) {
       traced.push(expanded)
       // bash reads options up to `--` or the first operand, so
       // `export x=1 -p` refuses `-p` as a name.
