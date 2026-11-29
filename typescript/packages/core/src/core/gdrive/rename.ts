@@ -50,7 +50,9 @@ async function move(
 }
 
 // The item a move onto `name` in `folderId` landed, read by its id, null while
-// it is not there. Mirrors Python's `_moved_as`.
+// it is not there. My Drive's top is named by the `root` alias, which Drive
+// never reports as a parent: it names its own id, read here. Mirrors Python's
+// `_moved_as`.
 async function movedAs(
   drive: DriveApi,
   fileId: string,
@@ -58,10 +60,9 @@ async function movedAs(
   folderId: string,
 ): Promise<DriveFile | null> {
   const item = await drive.getFile(fileId)
-  if (item.trashed === true || item.name !== name || !(item.parents ?? []).includes(folderId)) {
-    return null
-  }
-  return item
+  if (item.trashed === true || item.name !== name) return null
+  const landing = folderId === 'root' ? (await drive.getFile('root')).id : folderId
+  return (item.parents ?? []).includes(landing) ? item : null
 }
 
 /**

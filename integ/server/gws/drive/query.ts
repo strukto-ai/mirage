@@ -15,6 +15,7 @@
 import { docPlainText } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
+import { storedParent } from './parents.ts'
 
 export interface QueryClause {
   field: string
@@ -174,7 +175,7 @@ export function fullTextOf(st: GwsState, item: DriveItem): string {
 export function matchClause(st: GwsState, item: DriveItem, clause: QueryClause): boolean {
   switch (clause.field) {
     case 'parents':
-      return item.parents.includes(clause.value)
+      return item.parents.includes(storedParent(clause.value))
     case 'name':
       if (clause.op === 'contains') return item.name.includes(clause.value)
       if (clause.op === '!=') return item.name !== clause.value

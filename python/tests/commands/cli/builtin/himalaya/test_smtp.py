@@ -59,3 +59,26 @@ async def test_send_raw_upgrades_with_starttls_elsewhere(sent, port):
     assert sent[-1]["port"] == port
     assert sent[-1].get("use_tls", False) is False
     assert sent[-1]["start_tls"] is None
+
+
+@pytest.mark.asyncio
+async def test_send_raw_signs_in_with_xoauth2_for_an_access_token(sent):
+    await send_raw(
+        EmailConfig(
+            imap_host="h",
+            smtp_host="h",
+            username="u",
+            access_token=lambda: "fresh",
+        ),
+        RAW,
+    )
+    assert sent[-1]["username"] == "u"
+    assert sent[-1]["password"] is None
+    assert await sent[-1]["oauth_token_generator"]() == "fresh"
+
+
+@pytest.mark.asyncio
+async def test_send_raw_signs_in_with_the_password_otherwise(sent):
+    await send_raw(_config(587), RAW)
+    assert sent[-1]["password"] == "p"
+    assert sent[-1]["oauth_token_generator"] is None

@@ -74,7 +74,8 @@ export class GwsState {
   events = new Map<string, Map<string, CalendarEvent>>()
   forms = new Map<string, FormDoc>()
   counters = new Map<string, number>()
-  changes: [number, string][] = []
+  // Each Drive change: its seq, the file, and when it happened.
+  changes: [number, string, string][] = []
   gmailChanges: GmailChange[] = []
   calendarChanges: [number, string, string][] = []
   readonly epochMs: number
@@ -85,9 +86,11 @@ export class GwsState {
     this.ticks = ticks
   }
 
-  // Record that a Drive file was made, changed or removed, for changes.list.
+  // Record that a Drive file was made, changed or removed, for changes.list,
+  // at the time of the request's last tick: the change happened then, and
+  // reading the clock again would advance it.
   noteChange(fileId: string): void {
-    this.changes.push([this.next('change'), fileId])
+    this.changes.push([this.next('change'), fileId, this.current()])
   }
 
   // Record a change to a mailbox, for history.list; its seq is the history id
@@ -139,5 +142,10 @@ export class GwsState {
 
   now(): string {
     return new Date(this.nowMs()).toISOString()
+  }
+
+  // The time of the last tick, without taking another.
+  current(): string {
+    return new Date(this.epochMs + this.ticks * TICK_MS).toISOString()
   }
 }

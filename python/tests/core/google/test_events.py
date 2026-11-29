@@ -48,7 +48,7 @@ async def _shared(google_account, since: str, shared: str) -> None:
         shared (str): the doc shared with the account.
     """
     page = await google_account.run.call(
-        "GET", CHANGES, params={"pageToken": since}
+        "GET", CHANGES, params={"pageToken": since, "fields": "*"}
     )
     for change in page["changes"]:
         if change["fileId"] == shared and "file" in change:

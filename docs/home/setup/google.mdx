@@ -264,6 +264,9 @@ export GOOGLE_REFRESH_TOKEN=1//0...
 
 - `/gdrive` mirrors My Drive plus one folder per Shared Drive. Docs, Sheets
   and Slides there read as `.gdoc.json`, `.gsheet.json` and `.gslide.json`.
+- Drive lets one folder hold several files of the same name. The most
+  recently modified keeps the name; each older one shows as
+  `<name>__<file id>`, before its extension (`budget__1AbC.xlsx`).
 - `/gdocs`, `/gsheets` and `/gslides` split files into `owned/` and `shared/`,
   named `<date>_<title>__<id>`, holding the API's JSON.
 - `/gmail` is read only: one folder per label and day, a `.gmail.json` per

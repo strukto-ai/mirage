@@ -16,23 +16,18 @@ import type { GDriveAccessor } from '../../accessor/gdrive.ts'
 import { DirListing, type FileStat, FileType, type PathSpec } from '../../types.ts'
 import { GoogleApiError } from '../google/client.ts'
 import type { DriveFile } from '../google/drive.ts'
-import { FOLDER_MIME, MIME_TO_EXT } from '../google/drive.ts'
+import { FOLDER_MIME } from '../google/drive.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import { readdir, statFromItem } from './readdir.ts'
+import { listedNames, listedRows, readdir, vfsName } from './readdir.ts'
 
 export const PARENTS_PER_QUERY = 40
-
-// The rendered vfs filename for a Drive item.
-function vfsName(item: DriveFile): string {
-  const ext = MIME_TO_EXT[item.mimeType ?? '']
-  return ext !== undefined ? `${item.name}${ext}` : item.name
-}
 
 // Walk the subtree of the folder `folderId` (in shared drive `driveId`) at
 // `path`, yielding [mount-relative path, item, isDir]. The walk goes a level
 // at a time, the level's folders listed together (`listLevel`). Children are
 // visited in vfs-name order so every traversal-based command (find, du) is
-// deterministic, mirroring the python iter_tree contract.
+// deterministic, mirroring the python iter_tree contract, each under the name
+// its folder's listing gives it (`listedNames`).
 export async function* iterTree(
   accessor: GDriveAccessor,
   path: PathSpec,
@@ -47,11 +42,12 @@ export async function* iterTree(
     )
     const below: [string, string, string | null][] = []
     for (const [rel, fid, did] of level) {
-      const items = [...(children.get(fid) ?? [])].sort((a, b) =>
-        compareCodePoints(vfsName(a), vfsName(b)),
-      )
-      for (const item of items) {
-        const name = vfsName(item)
+      const items = children.get(fid) ?? []
+      const names = listedNames(items)
+      const named = items
+        .map((item, at) => [names[at] ?? vfsName(item), item] as const)
+        .sort((a, b) => compareCodePoints(a[0], b[0]))
+      for (const [name, item] of named) {
         const childRel = rel !== '' ? `${rel}/${name}` : name
         const isDir = item.mimeType === FOLDER_MIME
         yield [childRel, item, isDir]
@@ -112,8 +108,9 @@ export async function listLevel(
  *
  * The folder's own children are its listing, so the mount root keeps its
  * Shared Drives and a folder that is not there raises what a listing raises.
- * Of two items with one name in a folder, the one its listing keeps, the last,
- * stands. Null when that listing is short (Shared Drives it could not list),
+ * Each item sits under the name its folder's listing gives it, so of two items
+ * with one name the newest keeps it and the other takes its id (`listedRows`).
+ * Null when that listing is short (Shared Drives it could not list),
  * or when a level below it fails, so the walk lists what is there and reports,
  * or skips, each folder on its own; null too once it holds more than `limit`
  * items, which no level is paged past. Mirrors Python's `tree`.
@@ -148,9 +145,9 @@ export async function tree(
       return null
     const below = new Map<string, [string, string | null]>()
     for (const [rel, [folderId, driveId]] of level) {
-      const rows = (children.get(folderId) ?? [])
-        .map(statFromItem)
-        .sort((a, b) => compareCodePoints(a.name, b.name))
+      const rows = listedRows(children.get(folderId) ?? []).sort((a, b) =>
+        compareCodePoints(a.name, b.name),
+      )
       for (const [key, folder] of placed(found, rel, rows, driveId)) below.set(key, folder)
     }
     level = below

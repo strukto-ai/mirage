@@ -160,8 +160,9 @@ async function reset(base: string, body: JsonValue): Promise<number> {
   return r.status
 }
 
+// Each file's name, oldest first: Drive lists the newest first unless asked.
 async function fileNames(base: string, tenant: string): Promise<string[]> {
-  const got = await api(`${base}/drive/v3/files`, tenant)
+  const got = await api(`${base}/drive/v3/files?orderBy=createdTime`, tenant)
   return field(obj(got.body).files, 'name')
 }
 
@@ -885,6 +886,88 @@ async function driveMoveHttp(at: string): Promise<void> {
   ])
 }
 
+// What live Drive answers, probed: a read names only kind, id, name and
+// mimeType unless it asks for more, an octet-stream upload is typed by its
+// name, an Office file opens in an editor, a plain one in the preview.
+async function driveLinksHttp(at: string): Promise<void> {
+  const base = `${at}/_run/drivelinks`
+  const asked = 'fields=id,mimeType,webViewLink'
+  check('drive links world seeds', (await reset(base, { tenants: ['t1'], epoch: EPOCH })) === 200)
+  const made = async (body: JsonValue): Promise<Obj> =>
+    obj((await post(`${base}/drive/v3/files?${asked}`, 't1', body)).body)
+  const folder = await made({ name: 'F', mimeType: 'application/vnd.google-apps.folder' })
+  const sheet = await made({ name: 'S', mimeType: 'application/vnd.google-apps.spreadsheet' })
+  const form = await made({ name: 'Q', mimeType: 'application/vnd.google-apps.form' })
+  const boundary = 'selftest-boundary'
+  const uploaded = async (name: string, media: string, query = asked): Promise<Obj> =>
+    obj(
+      (
+        await api(`${base}/upload/drive/v3/files?uploadType=multipart&${query}`, 't1', {
+          method: 'POST',
+          headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+          body:
+            `--${boundary}\r\nContent-Type: application/json\r\n\r\n` +
+            `${JSON.stringify({ name })}\r\n` +
+            `--${boundary}\r\nContent-Type: ${media}\r\n\r\nPK\r\n--${boundary}--\r\n`,
+        })
+      ).body,
+    )
+  const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  const typed = await uploaded('model.xlsx', xlsx)
+  eq(
+    'drive links: an upload whose metadata names no type takes its media type',
+    typed.mimeType ?? null,
+    xlsx,
+  )
+  const named = await uploaded('report.pdf', 'application/octet-stream')
+  eq(
+    'drive links: an octet-stream upload is typed by its name',
+    named.mimeType ?? null,
+    'application/pdf',
+  )
+  const bare = await uploaded('blob.weird', 'application/octet-stream')
+  eq(
+    'drive links: a name Drive has no type for stays octet-stream',
+    bare.mimeType ?? null,
+    'application/octet-stream',
+  )
+  const plain = await uploaded('notes.csv', 'text/csv')
+  eq(
+    'drive links: a plain file opens in the preview',
+    plain.webViewLink ?? null,
+    `https://drive.google.com/file/d/${String(plain.id)}/view?usp=drivesdk`,
+  )
+  eq(
+    'drive links: an Office file opens in its editor',
+    String(typed.webViewLink ?? ''),
+    `https://docs.google.com/spreadsheets/d/${String(typed.id)}/edit?usp=drivesdk&ouid=100000000000000000001&rtpof=true&sd=true`,
+  )
+  eq(
+    'drive links: a folder opens in the folder view',
+    folder.webViewLink ?? null,
+    `https://drive.google.com/drive/folders/${String(folder.id)}`,
+  )
+  eq(
+    'drive links: a Sheets file opens in its editor',
+    sheet.webViewLink ?? null,
+    `https://docs.google.com/spreadsheets/d/${String(sheet.id)}/edit?usp=drivesdk`,
+  )
+  eq(
+    'drive links: a Forms file opens in its editor',
+    form.webViewLink ?? null,
+    `https://docs.google.com/forms/d/${String(form.id)}/edit?usp=drivesdk`,
+  )
+  const narrow = await uploaded('narrow.txt', 'text/plain', '')
+  eq('drive links: a read naming no fields gets kind, id, name and mimeType', Object.keys(narrow), [
+    'kind',
+    'id',
+    'name',
+    'mimeType',
+  ])
+  const refused = await api(`${base}/drive/v3/files/${String(plain.id)}?fields=bogus`, 't1')
+  eq('drive links: a field the resource lacks is refused by name', refused.status, 400)
+}
+
 function message(subject: string): JsonValue {
   return {
     raw: Buffer.from(`To: dana@example.com\r\nSubject: ${subject}\r\n\r\nhello\r\n`).toString(
@@ -1569,6 +1652,7 @@ async function main(): Promise<void> {
     await compatibilityHttp(at)
     await gridRangesHttp(at)
     await driveMoveHttp(at)
+    await driveLinksHttp(at)
     await draftsHttp(at)
     await gmailHistoryHttp(at)
     await calendarSyncHttp(at)
@@ -1629,7 +1713,7 @@ async function main(): Promise<void> {
     // ---- the clock is pinned and PERSISTED, which is what makes it resume
     check('reseed', (await reset(at, seed)) === 200)
     const made = await post(`${at}/v1/documents`, 't1', { title: 'A' })
-    const files = await api(`${at}/drive/v3/files`, 't1')
+    const files = await api(`${at}/drive/v3/files?orderBy=createdTime&fields=files(createdTime)`, 't1')
     const times = field(obj(files.body).files, 'createdTime')
     eq('the seed consumed the first tick, the doc the second', times, [
       '2026-02-01T00:00:01.000Z',
@@ -1704,7 +1788,7 @@ async function main(): Promise<void> {
       'a run on another epoch seeds',
       (await reset(rd, { ...seed, epoch: OTHER_EPOCH })) === 200,
     )
-    const other = await api(`${rd}/drive/v3/files`, 't1')
+    const other = await api(`${rd}/drive/v3/files?fields=files(createdTime)`, 't1')
     eq(
       'a second epoch does not reuse the first epoch template',
       field(obj(other.body).files, 'createdTime'),

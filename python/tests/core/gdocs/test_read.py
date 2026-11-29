@@ -72,7 +72,7 @@ async def _answer_listing(google_account, **fields_by_id) -> None:
         **fields_by_id: file id to the fields its row carries.
     """
     listing = await google_account.run.call(
-        "GET", FILES, params={"q": f"mimeType = '{MIME}'"}
+        "GET", FILES, params={"q": f"mimeType = '{MIME}'", "fields": "*"}
     )
     files = [
         {**row, **fields_by_id.get(row["id"], {})} for row in listing["files"]

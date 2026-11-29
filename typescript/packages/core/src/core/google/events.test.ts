@@ -65,7 +65,7 @@ async function pageToken(): Promise<string> {
 async function sharedIn(since: string, shared: string): Promise<void> {
   const page = await account.run.call<{ [key: string]: JsonValue; changes: Change[] }>(
     'GET',
-    `${CHANGES}?pageToken=${since}`,
+    `${CHANGES}?pageToken=${since}&fields=*`,
   )
   for (const change of page.changes) {
     const file = change.file

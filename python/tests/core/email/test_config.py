@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from mirage.accessor.email import EmailAccessor
-from mirage.core.email.config import EmailConfig
+from mirage.core.email.config import EmailConfig, access_token_of
 from mirage.types import VFSName
 
 
@@ -66,3 +66,45 @@ def test_accessor_creation():
     )
     accessor = EmailAccessor(config)
     assert accessor.config is config
+
+
+@pytest.mark.parametrize(
+    ("credentials", "got"),
+    [
+        ({}, "neither"),
+        ({"password": "p", "access_token": "t"}, "both"),
+    ],
+)
+def test_config_takes_exactly_one_credential(credentials, got):
+    with pytest.raises(ValidationError) as raised:
+        EmailConfig(imap_host="h", smtp_host="h", username="u", **credentials)
+    assert (
+        f"email auth takes exactly one of password or access_token; got {got}"
+    ) in str(raised.value)
+
+
+def test_an_access_token_is_sent_as_given():
+    config = EmailConfig(
+        imap_host="h", smtp_host="h", username="u", access_token="tok"
+    )
+    assert config.password is None
+    assert access_token_of(config) == "tok"
+
+
+def test_a_token_function_is_asked_at_each_login():
+    handed = iter(["first", "second"])
+    config = EmailConfig(
+        imap_host="h",
+        smtp_host="h",
+        username="u",
+        access_token=lambda: next(handed),
+    )
+    assert access_token_of(config) == "first"
+    assert access_token_of(config) == "second"
+
+
+def test_a_password_account_has_no_token():
+    config = EmailConfig(
+        imap_host="h", smtp_host="h", username="u", password="p"
+    )
+    assert access_token_of(config) is None

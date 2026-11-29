@@ -17,14 +17,66 @@ import { docPlainText } from '../docs/body.ts'
 import type { GwsState } from '../store/state.ts'
 import type { DriveItem } from '../store/types.ts'
 import type { JsonObj } from '../wire/json.ts'
-import { DOC_MIME, SHEET_MIME } from '../wire/mime.ts'
-import { googleError, ok } from '../wire/reply.ts'
-import { fmtFile } from './item.ts'
+import { DOC_MIME, FOLDER_MIME, SHEET_MIME } from '../wire/mime.ts'
+import { driveError, googleError } from '../wire/reply.ts'
+import { DEFAULTS, driveReply, listedFile } from './resource.ts'
+import { FILE_LIST } from './schema.ts'
 import { matchQuery, parseDriveQuery } from './query.ts'
 import { tabToCsv } from '../sheets/grid.ts'
 
 export const DEFAULT_PAGE_SIZE = 100
 export const MAX_PAGE_SIZE = 1000
+
+type Compare = (a: DriveItem, b: DriveItem) => number
+
+function codePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+const NATURAL = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+
+// Each orderBy key ascending, as live Drive sorts it: `name` by lowercased
+// code points (so an accented letter sorts after z), `name_natural` by a
+// locale collation that reads digit runs as numbers, folders first.
+const KEYS: Readonly<Record<string, Compare>> = {
+  name: (a, b) => codePoints(a.name.toLowerCase(), b.name.toLowerCase()),
+  name_natural: (a, b) => NATURAL.compare(a.name, b.name),
+  folder: (a, b) => Number(b.mimeType === FOLDER_MIME) - Number(a.mimeType === FOLDER_MIME),
+  createdTime: (a, b) => codePoints(a.createdTime, b.createdTime),
+  modifiedTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
+  modifiedByMeTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
+  viewedByMeTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
+  recency: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
+  sharedWithMeTime: (a, b) => codePoints(a.modifiedTime, b.modifiedTime),
+  quotaBytesUsed: (a, b) => a.content.length - b.content.length,
+  starred: (a, b) => Number(b.starred) - Number(a.starred),
+}
+
+// Most recently modified first, which is the order Drive lists in when asked
+// for none and how it breaks a tie in any other, whichever way that one runs.
+const RECENT_FIRST: Compare = (a, b) =>
+  codePoints(b.modifiedTime, a.modifiedTime) || codePoints(a.id, b.id)
+
+/** The order an `orderBy` value names, or null for a key Drive refuses. */
+function orderOf(raw: string | null): Compare | null {
+  if (raw === null || raw.trim() === '') return RECENT_FIRST
+  const keys: Compare[] = []
+  for (const part of raw.split(',')) {
+    const [key = '', direction = '', ...rest] = part.trim().split(/\s+/)
+    const compare = KEYS[key]
+    if (compare === undefined || rest.length > 0 || !['', 'asc', 'desc'].includes(direction)) {
+      return null
+    }
+    keys.push(direction === 'desc' ? (a, b) => compare(b, a) : compare)
+  }
+  return (a, b) => {
+    for (const compare of keys) {
+      const got = compare(a, b)
+      if (got !== 0) return got
+    }
+    return RECENT_FIRST(a, b)
+  }
+}
 
 export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   const q = query.get('q')
@@ -50,13 +102,11 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   } else {
     items = items.filter((item) => !item.trashed)
   }
-  if (query.get('orderBy') === 'modifiedTime desc') {
-    items.sort((a, b) =>
-      a.modifiedTime === b.modifiedTime
-        ? a.id.localeCompare(b.id)
-        : b.modifiedTime.localeCompare(a.modifiedTime),
-    )
+  const order = orderOf(query.get('orderBy'))
+  if (order === null) {
+    return driveError(400, 'Invalid Value', 'invalid', 'orderBy')
   }
+  items.sort(order)
   // Drive caps a page at pageSize (default 100) and hands back a token when
   // more remain. Backends that ignore it silently see a truncated listing.
   const rawSize = query.get('pageSize')
@@ -72,15 +122,13 @@ export function listFiles(st: GwsState, query: URLSearchParams): Reply {
   }
   const start = rawToken === null ? 0 : parsedStart
   const page = items.slice(start, start + pageSize)
-  const body: JsonObj = {
-    kind: 'drive#fileList',
-    incompleteSearch: false,
-    files: page.map(fmtFile) as JsonValue[],
-  }
+  // The envelope in the order live Drive writes it.
+  const body: JsonObj = { files: page.map(listedFile) as JsonValue[], kind: 'drive#fileList' }
   if (start + pageSize < items.length) {
     body.nextPageToken = String(start + pageSize)
   }
-  return ok(body)
+  body.incompleteSearch = false
+  return driveReply(query, body, FILE_LIST, DEFAULTS.fileList)
 }
 
 export function exportFile(st: GwsState, item: DriveItem, mimeType: string): Reply {

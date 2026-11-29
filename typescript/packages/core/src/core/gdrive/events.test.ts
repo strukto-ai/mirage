@@ -88,7 +88,7 @@ describe('GDriveDeltaHook', () => {
     // its own page is answered with Drive's drive change added.
     const page = await account.run.call<{ [key: string]: JsonValue; changes: JsonValue[] }>(
       'GET',
-      `${CHANGES}?pageToken=${afterFirst}`,
+      `${CHANGES}?pageToken=${afterFirst}&fields=*`,
     )
     page.changes.push({ kind: 'drive#change', changeType: 'drive', driveId: drive })
     await account.run.answerNext('GET', CHANGES, 200, page)

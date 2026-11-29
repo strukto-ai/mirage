@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import logging
 import re
 import ssl
@@ -191,6 +192,49 @@ class IMAPClient:
             password (str): its password.
         """
         return await self._command("LOGIN", _quoted(user), _quoted(password))
+
+    async def xoauth2(self, user: str, token: str) -> IMAPResponse:
+        """Authenticate with SASL XOAUTH2, an OAuth 2.0 bearer token.
+
+        The client response goes after the server's continuation, so a
+        server without SASL-IR takes it too. A refused token comes back
+        as a second continuation carrying the server's error, which the
+        client answers with an empty line before the server's ``NO``.
+
+        Args:
+            user (str): the account name.
+            token (str): its access token.
+
+        Raises:
+            ValueError: a field holds a ^A, CR or LF, which would end the
+                field or the command line early.
+        """
+        if any(c in user + token for c in "\x01\r\n"):
+            raise ValueError(
+                "an XOAUTH2 field cannot hold a ^A or a line break"
+            )
+        blob = f"user={user}\x01auth=Bearer {token}\x01\x01".encode()
+        async with self._lock:
+            self._tag += 1
+            tag = f"M{self._tag:04d}"
+            lines: _Lines = []
+            try:
+                self._writer.write(f"{tag} AUTHENTICATE XOAUTH2\r\n".encode())
+                await self._writer.drain()
+                answer = base64.b64encode(blob) + b"\r\n"
+                while True:
+                    raw = await self._readline()
+                    if raw.startswith(b"+"):
+                        self._writer.write(answer)
+                        await self._writer.drain()
+                        answer = b"\r\n"
+                        continue
+                    done = await self._take(raw, tag, "AUTHENTICATE", lines)
+                    if done is not None:
+                        return done
+            except BaseException:
+                self._writer.close()
+                raise
 
     async def list(self, reference: str, pattern: str) -> IMAPResponse:
         """LIST mailboxes.

@@ -115,6 +115,29 @@ describe('sendRaw', () => {
     expect(transports.at(-1)).toMatchObject({ port: 465, secure: true })
   })
 
+  it('signs in with XOAUTH2 for an access token, a transporter per send', async () => {
+    const tokens = ['first', 'second']
+    const config = buildEmailConfig({
+      imapHost: 'h',
+      smtpHost: 'h',
+      username: 'u',
+      accessToken: () => tokens.shift() ?? '',
+    })
+    await sendRaw(config, message('From: a@x', 'To: b@x'))
+    expect(transports.at(-1)).toMatchObject({
+      auth: { type: 'OAuth2', user: 'u', accessToken: 'first' },
+    })
+    await sendRaw(config, message('From: a@x', 'To: b@x'))
+    expect(transports.at(-1)).toMatchObject({
+      auth: { type: 'OAuth2', user: 'u', accessToken: 'second' },
+    })
+  })
+
+  it('signs in with the password otherwise', async () => {
+    await sendRaw(config(587), message('From: a@x', 'To: b@x'))
+    expect(transports.at(-1)).toMatchObject({ auth: { user: 'u', pass: 'p' } })
+  })
+
   it.each([25, 587, 2525])('upgrades with STARTTLS on port %i', async (port) => {
     await sendRaw(config(port), message('From: a@x', 'To: b@x'))
     expect(transports.at(-1)).toMatchObject({ port, secure: false })

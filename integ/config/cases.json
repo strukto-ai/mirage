@@ -336,6 +336,50 @@
       }
     },
     {
+      "id": "email_access_token_signs_in_in_place_of_a_password",
+      "vfs": "email",
+      "config": {
+        "imap_host": "imap.example.com",
+        "smtp_host": "smtp.example.com",
+        "username": "u@example.com",
+        "access_token": "t"
+      },
+      "expect": {
+        "state": {
+          "imap_host": "imap.example.com",
+          "smtp_host": "smtp.example.com",
+          "username": "u@example.com",
+          "access_token": "<REDACTED>"
+        }
+      }
+    },
+    {
+      "id": "email_refuses_a_password_and_a_token",
+      "vfs": "email",
+      "config": {
+        "imap_host": "imap.example.com",
+        "smtp_host": "smtp.example.com",
+        "username": "u@example.com",
+        "password": "pw",
+        "access_token": "t"
+      },
+      "expect": {
+        "refused": "email: config: "
+      }
+    },
+    {
+      "id": "email_needs_a_password_or_a_token",
+      "vfs": "email",
+      "config": {
+        "imap_host": "imap.example.com",
+        "smtp_host": "smtp.example.com",
+        "username": "u@example.com"
+      },
+      "expect": {
+        "refused": "email: config: "
+      }
+    },
+    {
       "id": "wandb_read_only_config",
       "vfs": "wandb",
       "config": {

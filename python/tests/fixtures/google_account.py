@@ -239,7 +239,7 @@ class GoogleAccount:
         made: dict[str, Any] = await self.run.call(
             "PATCH",
             f"{UPLOAD}/{file_id}",
-            params={"uploadType": "media"},
+            params={"uploadType": "media", "fields": "*"},
             data=data,
         )
         return made
@@ -252,7 +252,7 @@ class GoogleAccount:
             **body (Any): the fields to change.
         """
         made: dict[str, Any] = await self.run.call(
-            "PATCH", f"{FILES}/{file_id}", json=body
+            "PATCH", f"{FILES}/{file_id}", params={"fields": "*"}, json=body
         )
         return made
 
@@ -275,25 +275,30 @@ class GoogleAccount:
         return str(made["id"])
 
     async def item(self, file_id: str) -> dict[str, Any]:
-        """An item as Drive answers a request for it.
+        """An item as Drive answers a request for all of it (``fields=*``).
 
         Args:
             file_id (str): the item.
         """
-        made: dict[str, Any] = await self.run.call("GET", f"{FILES}/{file_id}")
+        made: dict[str, Any] = await self.run.call(
+            "GET", f"{FILES}/{file_id}", params={"fields": "*"}
+        )
         return made
 
     async def listing(
         self, folder_id: str = "root", drive_id: str | None = None
     ) -> dict[str, Any]:
-        """What Drive answers for a listing of a folder's untrashed items,
-        every page of it as one answer.
+        """What Drive answers for a listing of all of each of a folder's
+        untrashed items (``fields=*``), every page of it as one answer.
 
         Args:
             folder_id (str): the folder.
             drive_id (str | None): its shared drive, None for My Drive.
         """
-        params = {"q": f"'{folder_id}' in parents and trashed=false"}
+        params = {
+            "q": f"'{folder_id}' in parents and trashed=false",
+            "fields": "*",
+        }
         if drive_id is not None:
             params |= {
                 "driveId": drive_id,
@@ -651,21 +656,23 @@ class GoogleAccount:
         return str(made["historyId"])
 
     async def find(self, name: str) -> dict[str, Any] | None:
-        """The untrashed item named ``name`` in My Drive, as Drive answers
-        it; None when there is none.
+        """All of the untrashed item named ``name`` in My Drive
+        (``fields=*``); None when there is none.
 
         Args:
             name (str): the item's name.
         """
         literal = name.replace("\\", "\\\\").replace("'", "\\'")
         q = f"name = '{literal}' and trashed = false"
-        made = await self.run.call("GET", FILES, params={"q": q})
+        made = await self.run.call(
+            "GET", FILES, params={"q": q, "fields": "files(*)"}
+        )
         return made["files"][0] if made["files"] else None
 
     async def items(self) -> list[dict[str, Any]]:
-        """Every untrashed item in My Drive, as Drive answers them."""
+        """All of every untrashed item in My Drive (``fields=*``)."""
         made = await self._every_page(
-            {"q": "trashed = false", "pageSize": "1000"}
+            {"q": "trashed = false", "pageSize": "1000", "fields": "*"}
         )
         return list(made["files"])
 

@@ -83,7 +83,7 @@ async function made(name: string, stamp: string): Promise<string> {
 async function answerListing(fieldsById: Record<string, Record<string, JsonValue>>): Promise<void> {
   const listing = await account.run.call<DriveListing>(
     'GET',
-    `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'` }).toString()}`,
+    `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'`, fields: '*' }).toString()}`,
   )
   const files = listing.files.map((row) => ({ ...row, ...(fieldsById[row.id] ?? {}) }))
   await account.run.answerNext('GET', FILES, 200, { ...listing, files })
@@ -171,7 +171,7 @@ describe('gdocs incomplete search', () => {
     await made('Doc', '2026-05-15T00:00:00.000Z')
     const listing = await account.run.call<DriveListing>(
       'GET',
-      `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'` }).toString()}`,
+      `${FILES}?${new URLSearchParams({ q: `mimeType = '${MIME}'`, fields: '*' }).toString()}`,
     )
     await account.run.answerNext('GET', FILES, 200, { ...listing, incompleteSearch: true }, 2)
     const ws = mounted()

@@ -19,8 +19,22 @@ import { FOLDER_MIME } from '../wire/mime.ts'
 import { driveError, fileNotFound } from '../wire/reply.ts'
 
 // My Drive's root under the alias every client spells. The fake keeps the
-// alias itself as the parent id instead of minting a root folder.
+// alias itself as the parent id instead of minting a root folder, and names
+// it by an id of the live shape wherever Drive reports one (a top item's
+// parents, files.get of `root`); either spelling is taken where Drive takes
+// the alias.
 export const ROOT = 'root'
+export const ROOT_ID = '0AAInteg-RootUk9PVA'
+
+/** The stored parent id `id` names: the root under either spelling. */
+export function storedParent(id: string): string {
+  return id === ROOT_ID ? ROOT : id
+}
+
+/** The id Drive reports for stored parent `id`. */
+export function reportedParent(id: string): string {
+  return id === ROOT ? ROOT_ID : id
+}
 
 // Every route that names a parent -- files.create, the multipart upload,
 // files.copy and files.update's addParents -- judges it here, so a parent is

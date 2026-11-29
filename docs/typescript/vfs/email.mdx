@@ -65,8 +65,11 @@ shape what `himalaya` does after a send or delete.
 <ResponseField name="username" type={"string"} required>
   Login for both IMAP and SMTP, usually the email address.
 </ResponseField>
-<ResponseField name="password" type={"string"} required post={["secret"]}>
-  Password or app password for `username`.
+<ResponseField name="password" type={"string"} post={["secret"]}>
+  Password or app password for `username`. Exactly one of `password` and `accessToken` is set.
+</ResponseField>
+<ResponseField name="accessToken" type={"string | function"} post={["secret"]}>
+  OAuth 2.0 access token for `username`, or a function (sync or async) that returns one, which IMAP and SMTP take through SASL XOAUTH2 in place of `password`, as upstream himalaya's `sasl.xoauth2` does: what Outlook and Gmail accounts sign in with. A function is called at each login, so a long-lived workspace logs in with a fresh token. Exactly one of `password` and `accessToken` is set.
 </ResponseField>
 <ResponseField name="useSsl" type={"boolean"} default={"true"}>
   Speak TLS from the first byte of the IMAP connection (IMAPS); off connects in plaintext. SMTP follows `smtpPort` instead.

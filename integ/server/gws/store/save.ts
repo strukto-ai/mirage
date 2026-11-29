@@ -321,7 +321,7 @@ function insertCells(rows: readonly Row[]): Statement[] {
 export interface Rows {
   meta: { tenant: string; epochMs: bigint; ticks: number }[]
   counters: { tenant: string; kind: string; n: number }[]
-  changes: { tenant: string; seq: number; fileId: string }[]
+  changes: { tenant: string; seq: number; fileId: string; time: string }[]
   gmailChanges: {
     tenant: string
     seq: number
@@ -338,8 +338,11 @@ export interface Rows {
     name: string
     mimeType: string
     trashed: boolean
+    starred: boolean
     createdTime: string
     modifiedTime: string
+    version: number
+    originalFilename: string
     content: Uint8Array<ArrayBuffer>
     driveId: string | null
     seq: number
@@ -537,7 +540,7 @@ export function buildRows(tenant: string, st: GwsState): Rows {
     formResponses: [],
   }
   for (const [kind, n] of st.counters) rows.counters.push({ tenant, kind, n })
-  for (const [seq, fileId] of st.changes) rows.changes.push({ tenant, seq, fileId })
+  for (const [seq, fileId, time] of st.changes) rows.changes.push({ tenant, seq, fileId, time })
   for (const c of st.gmailChanges) {
     rows.gmailChanges.push({
       tenant,
@@ -568,8 +571,11 @@ export function buildRows(tenant: string, st: GwsState): Rows {
       name: item.name,
       mimeType: item.mimeType,
       trashed: item.trashed,
+      starred: item.starred,
       createdTime: item.createdTime,
       modifiedTime: item.modifiedTime,
+      version: item.version,
+      originalFilename: item.originalFilename,
       content: blob(item.content),
       driveId: orNull(item.driveId),
       seq: (seq += 1),

@@ -53,7 +53,7 @@ async def test_a_corpus_lists_its_owners_files_through_the_apps_namer(
     # Every file the fake holds is the account's own; Drive names another
     # owner for one shared with it, and gives a native file's size.
     listing = await google_account.run.call(
-        "GET", FILES, params={"q": f"mimeType = '{MIME}'"}
+        "GET", FILES, params={"q": f"mimeType = '{MIME}'", "fields": "*"}
     )
     files = []
     for row in listing["files"]:

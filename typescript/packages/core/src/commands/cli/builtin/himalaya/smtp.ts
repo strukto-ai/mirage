@@ -17,10 +17,12 @@ import { judgeSocket } from '../../../../io/web/network.ts'
 import { missingPeer } from '../../../../utils/optional_peer.ts'
 import type * as Nodemailer from 'nodemailer'
 import { parseRfc822 } from '../../../../core/email/_parse.ts'
-import type { EmailConfig } from '../../../../core/email/config.ts'
+import { accessTokenOf, type EmailConfig } from '../../../../core/email/config.ts'
 
 const IMPLICIT_TLS_PORT = 465
 
+// A password account's transporter, kept per config; an account with an access
+// token takes a transporter per send, signed in with the token asked for then.
 const transporterCache = new WeakMap<EmailConfig, Nodemailer.Transporter>()
 
 /**
@@ -38,25 +40,30 @@ export async function sendRaw(
   // An edge isolate opens the socket past its fetch guard, so the network
   // rule is asked here; elsewhere this is a no-op.
   judgeSocket(config.smtpHost, config.smtpPort)
-  let transporter = transporterCache.get(config)
+  const accessToken = await accessTokenOf(config)
+  let transporter = accessToken === null ? transporterCache.get(config) : undefined
   if (transporter === undefined) {
     const mod = (await import('nodemailer').catch(
       missingPeer({ feature: 'himalaya message send', packageName: 'nodemailer' }),
     )) as unknown as typeof Nodemailer
     // Port 465 speaks TLS from its first byte (RFC 8314's implicit TLS);
     // with secure false nodemailer connects in plaintext and upgrades when
-    // the server advertises STARTTLS. Mirrors Python's send_raw.
+    // the server advertises STARTTLS. Mirrors Python's send_raw. An access
+    // token signs in with AUTH XOAUTH2.
     const timeoutMs = (config.timeout ?? DEFAULT_TIMEOUT) * 1000
     transporter = mod.createTransport({
       host: config.smtpHost,
       port: config.smtpPort,
       secure: config.smtpPort === IMPLICIT_TLS_PORT,
-      auth: { user: config.username, pass: config.password },
+      auth:
+        accessToken === null
+          ? { user: config.username, pass: config.password ?? '' }
+          : { type: 'OAuth2', user: config.username, accessToken },
       connectionTimeout: timeoutMs,
       greetingTimeout: timeoutMs,
       socketTimeout: timeoutMs,
     })
-    transporterCache.set(config, transporter)
+    if (accessToken === null) transporterCache.set(config, transporter)
   }
   const parsed = await parseRfc822(raw)
   const recipients = [

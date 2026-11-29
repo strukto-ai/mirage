@@ -139,7 +139,7 @@ export function parseRfc822(raw: Buffer): ParsedMessage {
 export function parseMultipartRelated(
   body: Buffer,
   contentType: string,
-): { metadata: string; media: Buffer } {
+): { metadata: string; media: Buffer; mediaType: string | null } {
   const m = /boundary=(?:"([^"]+)"|([^;]+))/.exec(contentType)
   if (m === null) throw new Error('missing multipart boundary')
   const boundary = Buffer.from('--' + ((m[1] ?? m[2]) as string).trim())
@@ -156,7 +156,17 @@ export function parseMultipartRelated(
   return {
     metadata: stripPartHead(parts[0] as Buffer).toString('utf-8'),
     media: stripPartHead(parts[1] as Buffer),
+    mediaType: partType(parts[1] as Buffer),
   }
+}
+
+// A part's own Content-Type, null when its head names none.
+function partType(part: Buffer): string | null {
+  let sep = part.indexOf('\r\n\r\n')
+  if (sep === -1) sep = part.indexOf('\n\n')
+  const head = part.subarray(0, sep === -1 ? 0 : sep).toString('utf-8')
+  const found = /^content-type:\s*([^;\r\n]+)/im.exec(head)
+  return found === null ? null : (found[1] as string).trim()
 }
 
 function stripPartHead(part: Buffer): Buffer {

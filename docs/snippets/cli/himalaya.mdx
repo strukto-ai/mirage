@@ -106,6 +106,17 @@ on a composer, it saves a draft and sends nothing.
 1 and says the message was already sent, so do not retry it. Saving a draft
 without sending fails normally if IMAP refuses it.
 
+### Outlook
+
+An Outlook (Microsoft 365) install signs in with `access_token`
+(`accessToken`) in place of `password`, as upstream's
+`imap.sasl.xoauth2` and `smtp.sasl.xoauth2` do; see
+[Email setup](/home/setup/email) for the hosts and scopes. Exchange files
+every message sent through its SMTP into Sent Items itself, so set
+`save_copy=False` (`saveCopy: false`) or each send leaves two copies. A
+message sent this way shows in an [Outlook mount](/home/setup/outlook)'s
+`Sent Items` folder.
+
 ## Behavior
 
 The optional [Email VFS](/home/setup/email) exposes the mailbox as files.

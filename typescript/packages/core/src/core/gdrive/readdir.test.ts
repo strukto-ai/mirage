@@ -29,11 +29,13 @@ import {
   type DriveListing,
 } from '../../../tests/core/google/account.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
-import { liveRow, readdir } from './readdir.ts'
+import { listedNames, liveRow, readdir, vfsName } from './readdir.ts'
 
 const DOC_MIME = 'application/vnd.google-apps.document'
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/', directory: '/' })
 const TIMEOUT = 0.2
+const EARLY = '2026-01-05T09:00:00.000Z'
+const LATE = '2026-01-06T09:00:00.000Z'
 
 let origin: string
 let account: GoogleAccount
@@ -261,22 +263,15 @@ describe('readdir rows', () => {
   it('keep Drive size for binaries and move google-apps source size to extra', async () => {
     await account.upload('report.pdf', 'p'.repeat(2048))
     await account.create('My Document', DOC_MIME)
-    // Drive counts a native file's quota in quotaBytesUsed; the fake keeps no
-    // quota, so its own listing is answered with that one field added.
-    await account.run.answerNext(
-      'GET',
-      FILES,
-      200,
-      withFields(await account.listing(), 'My Document', { quotaBytesUsed: '9999' }),
-    )
     const listed = rows(await readdir(account.driveAccessor(), ROOT))
     // Binary files download raw: Drive's size is the rendered byte length.
     expect(listed.get('report.pdf')?.size).toBe(2048)
     // Google-apps files render to JSON: Drive's source size must not become
     // the row's size, it lives in extra only.
+    // Drive sizes a settled Docs file at 1024 bytes.
     const doc = listed.get('My Document.gdoc.json')
     expect(doc?.size).toBeNull()
-    expect(doc?.extra.source_size).toBe(9999)
+    expect(doc?.extra.source_size).toBe(1024)
   })
 
   it.each([
@@ -316,20 +311,13 @@ describe('readdir rows', () => {
     const accessor = account.driveAccessor()
     const path = PathSpec.fromStrPath('/Team')
     const folder = await entryAt(readdir, accessor, path)
-    // The native file's quotaBytesUsed, which the fake keeps none of.
-    await account.run.answerNext(
-      'GET',
-      FILES,
-      200,
-      withFields(await account.listing(drive, drive), 'My Document', { quotaBytesUsed: '9999' }),
-    )
     const listed = rows(await readdir(accessor, path, folder))
     const binary = listed.get('report.pdf')
     expect(binary?.extra.drive_id).toBe(drive)
     expect(binary?.extra.md5_checksum).toBe(md5(data))
     const native = listed.get('My Document.gdoc.json')
     expect(native?.extra.drive_id).toBe(drive)
-    expect(native?.extra.source_size).toBe(9999)
+    expect(native?.extra.source_size).toBe(1024)
     expect('md5_checksum' in (native?.extra ?? {})).toBe(false)
     expect('head_revision_id' in (native?.extra ?? {})).toBe(false)
   })
@@ -373,5 +361,77 @@ describe('a listed file deleted since', () => {
     const raised = liveRow(accessor, path, listed)
     await expect(raised).rejects.toBeInstanceOf(GoogleApiError)
     await expect(raised).rejects.toMatchObject({ status: 403, message: 'Forbidden' })
+  })
+})
+
+describe('a name two items of a folder share', () => {
+  it('renders a native suffix in the vfs name', () => {
+    expect(vfsName({ id: 'd', name: 'Report', mimeType: DOC_MIME })).toBe('Report.gdoc.json')
+    expect(vfsName({ id: 'a', name: 'a.txt', mimeType: 'text/plain' })).toBe('a.txt')
+  })
+
+  it.each(['first', 'second'])('is kept by the newest, listed %s', async (newest) => {
+    // Two uploads of one name are two Drive files with ids of their own; the
+    // most recently modified lists under the name, whichever Drive answers
+    // first, and the other under the name with its id.
+    const first = await account.upload('report.xlsx', 'one')
+    const second = await account.upload('report.xlsx', 'two')
+    const [old, made] = newest === 'first' ? [second, first] : [first, second]
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    expect([...listed.keys()].sort()).toEqual(['report.xlsx', `report__${old}.xlsx`].sort())
+    expect(listed.get('report.xlsx')?.extra.file_id).toBe(made)
+    expect(listed.get(`report__${old}.xlsx`)?.extra.file_id).toBe(old)
+    expect(listed.get(`report__${old}.xlsx`)?.size).toBe(3)
+  })
+
+  it('takes the id before a native suffix, and on a folder', async () => {
+    const oldDoc = await account.create('Plan', DOC_MIME)
+    const newDoc = await account.create('Plan', DOC_MIME)
+    const oldDir = await account.folder('docs')
+    const newDir = await account.folder('docs')
+    for (const [made, when] of [
+      [oldDoc, EARLY],
+      [newDoc, LATE],
+      [oldDir, EARLY],
+      [newDir, LATE],
+    ] as const) {
+      await account.patch(made, { modifiedTime: when })
+    }
+    const listed = rows(await readdir(account.driveAccessor(), ROOT))
+    expect(listed.get('Plan.gdoc.json')?.extra.file_id).toBe(newDoc)
+    expect(listed.get(`Plan__${oldDoc}.gdoc.json`)?.extra.file_id).toBe(oldDoc)
+    expect(listed.get('docs')?.extra.file_id).toBe(newDir)
+    expect(listed.get(`docs__${oldDir}`)?.type).toBe(FileType.DIRECTORY)
+  })
+
+  it('still fits NAME_MAX with the id', () => {
+    const name = `${'x'.repeat(250)}.xlsx`
+    const listed = listedNames([
+      { id: 'old', name, modifiedTime: EARLY },
+      { id: 'new', name, modifiedTime: LATE },
+    ])
+    expect(listed[1]).toBe(name)
+    expect(listed[0]).toBe(`${'x'.repeat(245)}__old.xlsx`)
+    expect(new TextEncoder().encode(listed[0]).length).toBe(255)
+  })
+
+  it('confirms a listed older file under the name with its id', async () => {
+    // The id a row names is confirmed under the name the listing gave it, the
+    // id included, so a write to it goes to that file.
+    const folder = await account.folder('docs')
+    const old = await account.upload('a.txt', 'old', folder)
+    const made = await account.upload('a.txt', 'new', folder)
+    await account.patch(old, { modifiedTime: EARLY })
+    await account.patch(made, { modifiedTime: LATE })
+    const accessor = account.driveAccessor()
+    const path = PathSpec.fromStrPath(`/docs/a__${old}.txt`)
+    const listed = await entryAt(readdir, accessor, path)
+    await account.run.recordRequests()
+    const row = await liveRow(accessor, path, listed)
+    expect(row?.name).toBe(`a__${old}.txt`)
+    expect(row?.extra.file_id).toBe(old)
+    expect(await account.log()).toEqual([['get', old]])
   })
 })

@@ -187,3 +187,44 @@ async def test_a_write_whose_reply_is_empty_still_records_it(google_account):
     await google_account.run.answer_next("POST", UPLOAD, 200, b"")
     rows = await _write_recorded(google_account, "/f.txt", b"hello")
     assert rows == [("write", "/f.txt", 5, None, None)]
+
+
+@pytest.mark.asyncio
+async def test_a_write_to_an_older_file_of_a_shared_name_changes_it(
+    google_account,
+):
+    old = await google_account.upload("a.txt", b"old")
+    new = await google_account.upload("a.txt", b"new")
+    await google_account.patch(old, modifiedTime="2026-01-05T09:00:00.000Z")
+    await google_account.patch(new, modifiedTime="2026-01-06T09:00:00.000Z")
+    await call(
+        write,
+        readdir,
+        google_account.drive_accessor(),
+        spec(f"/a__{old}.txt"),
+        b"changed",
+    )
+    assert await google_account.content(old) == b"changed"
+    assert await google_account.content(new) == b"new"
+    assert len(await google_account.items()) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "mime"),
+    [
+        (
+            "model.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        ("notes.txt", "text/plain"),
+        ("blob.weird", "application/octet-stream"),
+    ],
+)
+async def test_an_upload_is_typed_by_its_extension(google_account, name, mime):
+    await call(
+        write, readdir, google_account.drive_accessor(), spec(f"/{name}"), b"x"
+    )
+    item = await google_account.find(name)
+    assert item is not None
+    assert item["mimeType"] == mime

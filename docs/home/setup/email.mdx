@@ -15,16 +15,15 @@ a folder of its attachments. Sending goes through SMTP with the `himalaya` CLI.
 
 ## Setup
 
-The mailbox needs password-authenticated IMAP (reading) and SMTP (sending).
-Most providers want an app password instead of the account password.
-
-<Warning>
-Microsoft 365 is unsupported: it requires OAuth for IMAP, and the Email VFS
-accepts only passwords.
-</Warning>
+The mailbox needs IMAP (reading) and SMTP (sending), signed in with a
+password or an OAuth 2.0 access token. Most password providers want an app
+password instead of the account password. Microsoft 365 refuses passwords, so
+an Outlook account sets `access_token` (`accessToken`) instead of `password`,
+which IMAP and SMTP take through SASL XOAUTH2.
 
 | Provider | IMAP host | IMAP port | SMTP host | SMTP port |
 | --- | --- | --- | --- | --- |
+| Microsoft 365 | `outlook.office365.com` | 993 | `smtp.office365.com` | 587 |
 | Yahoo | `imap.mail.yahoo.com` | 993 | `smtp.mail.yahoo.com` | 587 |
 | Fastmail | `imap.fastmail.com` | 993 | `smtp.fastmail.com` | 587 |
 | iCloud | `imap.mail.me.com` | 993 | `smtp.mail.me.com` | 587 |
@@ -52,6 +51,18 @@ accepts only passwords.
 
     **Self-hosted or other:** use the mail account's password, or whatever the
     server requires.
+  </Accordion>
+  <Accordion title="Sign in to Microsoft 365 with a token">
+    Get an access token for the mailbox's user with the
+    `https://outlook.office.com/IMAP.AccessAsUser.All` and
+    `https://outlook.office.com/SMTP.Send` scopes, and set it as
+    `access_token` in place of `password`. A token lasts about an hour; in
+    Python or TypeScript, pass a function that returns a fresh one, and
+    Mirage calls it at each login. Sending needs authenticated SMTP turned on
+    for the mailbox, which many tenants turn off.
+
+    To read the mailbox through Microsoft Graph instead of IMAP, mount it with
+    the [Outlook VFS](/home/setup/outlook).
   </Accordion>
 </AccordionGroup>
 
@@ -172,7 +183,9 @@ The mount is read-only. Send, reply and forward with the
 ## Troubleshooting
 
 - **Authentication failed:** check that the provider accepts passwords for
-  IMAP and SMTP, and whether it requires an app password.
+  IMAP and SMTP, and whether it requires an app password. A Microsoft 365
+  account takes only `access_token`, and sending also needs authenticated
+  SMTP turned on for the mailbox.
 - **Connection refused:** check the host and port; some networks block 993 or
   587. For ProtonMail, make sure Bridge is running.
 - **SSL handshake failed:** check the host and the implicit-TLS IMAP port

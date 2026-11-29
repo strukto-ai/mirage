@@ -61,7 +61,7 @@ describe('gdrive rename', () => {
     await renamed('/old.txt', '/new.txt')
     const item = await account.item(id)
     expect(item.name).toBe('new.txt')
-    expect(item.parents).toEqual(['root'])
+    expect(item.parents).toEqual([(await account.item('root')).id])
     // A rename is no change to the file's bytes: its time stays.
     expect(item.modifiedTime).toBe(before.modifiedTime)
   })

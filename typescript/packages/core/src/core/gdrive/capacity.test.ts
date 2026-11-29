@@ -43,7 +43,8 @@ afterEach(async () => {
 describe('gdrive capacity', () => {
   it("takes My Drive's quota as the capacity", async () => {
     await account.upload('a.bin', 'x'.repeat(400))
-    const quota = (await account.run.call<About>('GET', ABOUT)).storageQuota
+    const quota = (await account.run.call<About>('GET', `${ABOUT}?fields=storageQuota`))
+      .storageQuota
     const accessor = account.driveAccessor(undefined, { folderId: await account.folder('scope') })
     const total = Number(quota.limit)
     expect(await capacity(accessor)).toEqual({
@@ -57,7 +58,7 @@ describe('gdrive capacity', () => {
   it('is elastic for a drive with no limit', async () => {
     // An account with unlimited storage: Drive answers its usage and no
     // limit, which the fake's own quota is answered without.
-    const about = await account.run.call<About>('GET', ABOUT)
+    const about = await account.run.call<About>('GET', `${ABOUT}?fields=storageQuota`)
     delete about.storageQuota.limit
     await account.run.answerNext('GET', ABOUT, 200, about as never)
     const accessor = account.driveAccessor(undefined, { folderId: await account.folder('scope') })

@@ -1025,7 +1025,9 @@ class EmailService:
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
         # h1 and h2 are the same spec installed twice: two head words,
         # two accounts, and neither shares the mount's account, so a
-        # line's behavior proves which config it ran under.
+        # line's behavior proves which config it ran under. h2 signs in
+        # with an access token, SASL XOAUTH2 on both arms, which the fake
+        # reads where a password is, so the run is its token.
         integ: dict[str, JsonValue] = {
             "imap_host": self.host,
             "imap_port": EMAIL_IMAP_PORT,
@@ -1037,7 +1039,11 @@ class EmailService:
             "trash_folder": "Trash",
         }
         alpha = dict(integ, username=EMAIL_USERNAME_ALPHA)
-        beta = dict(integ, username=EMAIL_USERNAME_BETA)
+        beta = {
+            **{k: v for k, v in integ.items() if k != "password"},
+            "username": EMAIL_USERNAME_BETA,
+            "access_token": self.password,
+        }
         return {
             "himalaya": (cli_spec_for("himalaya"), integ),
             "h1": (cli_spec_for("himalaya"), alpha),
@@ -1089,6 +1095,13 @@ class OneDriveService:
 # The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
 # a target's `mail` names one of its fixtures.
 OUTLOOK_FIXTURES = "outlook"
+# The fake's IMAP and SMTP ports, which CI pins beside its Graph port, and
+# the instant its clock starts at, so a message himalaya sends lands on a day
+# a golden can name.
+OUTLOOK_IMAP_PORT = int(os.environ.get("OUTLOOK_IMAP_PORT", "3145"))
+OUTLOOK_SMTP_PORT = int(os.environ.get("OUTLOOK_SMTP_PORT", "3027"))
+OUTLOOK_EPOCH = "2026-01-09T09:00:00Z"
+OUTLOOK_USERNAME = "integ@contoso.com"
 
 
 class OutlookService:
@@ -1119,7 +1132,11 @@ class OutlookService:
             raise ValueError(
                 f"outlook target mail={mail!r} must live under {prefix}"
             )
-        body = {"tenants": [token], "fixture": mail[len(prefix) :]}
+        body = {
+            "tenants": [token],
+            "fixture": mail[len(prefix) :],
+            "epoch": OUTLOOK_EPOCH,
+        }
         async with aiohttp.ClientSession() as session:
             async with session.post(f"{url}/reset", json=body) as resp:
                 resp.raise_for_status()
@@ -1129,6 +1146,24 @@ class OutlookService:
         return OutlookVFS(
             OutlookConfig(access_token=self.token, graph_base_url=self.url)
         )
+
+    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+        # himalaya reaches the mailbox the mount reads over the fake's IMAP
+        # and SMTP, signed in with its token (XOAUTH2), as it reaches
+        # Outlook. Exchange files a sent message into Sent Items itself, so
+        # the install saves no copy of its own.
+        host = urlsplit(self.url).hostname or "127.0.0.1"
+        config: dict[str, JsonValue] = {
+            "imap_host": host,
+            "imap_port": OUTLOOK_IMAP_PORT,
+            "smtp_host": host,
+            "smtp_port": OUTLOOK_SMTP_PORT,
+            "username": OUTLOOK_USERNAME,
+            "access_token": self.token,
+            "use_ssl": False,
+            "save_copy": False,
+        }
+        return {"himalaya": (cli_spec_for("himalaya"), config)}
 
     async def teardown(self) -> None:
         return None
@@ -3484,6 +3519,7 @@ def cli_install(
             LinearService,
             MCPService,
             NotionService,
+            OutlookService,
             SlackService,
             TavilyService,
             TrelloService,

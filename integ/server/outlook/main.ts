@@ -12,7 +12,48 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { serve } from '../kit/typescript/index.ts'
+import {
+  announceFor,
+  checkArgv,
+  emit,
+  parseFixture,
+  parseFixtureRoot,
+  parseFlagPort,
+  parsePort,
+  start,
+} from '../kit/typescript/index.ts'
+import { startMailArms } from '../mail/arms.ts'
+import { IMAP_FLAG, SMTP_FLAG } from '../mail/config.ts'
 import { outlookFake } from './fake.ts'
+import { outlookBackend } from './imap.ts'
 
-await serve(outlookFake)
+// Graph over HTTP, and IMAP and SMTP over the same mailboxes, as Exchange
+// Online serves all three. The line-protocol ports default to ephemeral ones,
+// so two fakes started side by side never collide; a harness pins them with
+// --imap-port and --smtp-port. The HTTP endpoint is the first line announced,
+// the one the runners parse and /reset lives at.
+const argv = process.argv.slice(2)
+checkArgv(argv, [IMAP_FLAG, SMTP_FLAG])
+
+const http = await start(
+  outlookFake,
+  parsePort(argv, outlookFake.config.defaultPort),
+  parseFixture(argv),
+  parseFixtureRoot(argv),
+)
+const arms = await startMailArms(
+  outlookBackend(http.runtime),
+  parseFlagPort(IMAP_FLAG, argv),
+  parseFlagPort(SMTP_FLAG, argv),
+  'OUTLOOK',
+)
+emit(announceFor('outlook', http.port))
+for (const a of arms.announces) emit(a)
+
+const bye = (): void => {
+  void Promise.all([arms.close(), http.close()]).then(() => {
+    process.exit(0)
+  })
+}
+process.on('SIGINT', bye)
+process.on('SIGTERM', bye)

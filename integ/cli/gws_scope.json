@@ -39,8 +39,8 @@
       "id": "gws_scope_explicit_parent_still_wins",
       "seq": 563105,
       "targets": ["cli-gws-scoped"],
-      "command": "gws drive files create --json '{\"name\": \"elsewhere.txt\", \"parents\": [\"root\"]}' | jq -r '.parents[]'",
-      "expect": { "exit": 0, "stdout": "root\n", "stderr": "" }
+      "command": "R=$(gws drive files get --params '{\"fileId\": \"root\"}' | jq -r .id); gws drive files create --params '{\"fields\": \"parents\"}' --json '{\"name\": \"elsewhere.txt\", \"parents\": [\"root\"]}' | jq -c --arg r \"$R\" '.parents == [$r]'",
+      "expect": { "exit": 0, "stdout": "true\n", "stderr": "" }
     },
     {
       "id": "gws_scope_edit_warms_the_body_cache",

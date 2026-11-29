@@ -44,7 +44,7 @@ async def test_rename_in_place(google_account):
     )
     item = await google_account.item(file_id)
     assert item["name"] == "new.txt"
-    assert item["parents"] == ["root"]
+    assert item["parents"] == [(await google_account.item("root"))["id"]]
     # A rename is no change to the file's bytes: its time stays.
     assert item["modifiedTime"] == before["modifiedTime"]
 

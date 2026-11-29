@@ -165,7 +165,7 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
     meta?.ticks ?? 0,
   )
   for (const row of counters) st.counters.set(row.kind, row.n)
-  for (const row of changes) st.changes.push([row.seq, row.fileId])
+  for (const row of changes) st.changes.push([row.seq, row.fileId, row.time])
   for (const row of gmailChanges) {
     st.gmailChanges.push({
       seq: row.seq,
@@ -191,8 +191,11 @@ export async function loadState(db: Db, tenant: string, epochMs?: number): Promi
       mimeType: row.mimeType,
       parents: (parentsOf.get(row.id) ?? []).map((p) => p.parentId),
       trashed: row.trashed,
+      starred: row.starred,
       createdTime: row.createdTime,
       modifiedTime: row.modifiedTime,
+      version: row.version,
+      originalFilename: row.originalFilename,
       content: bytes(row.content),
       revisions: (revisionsOf.get(row.id) ?? []).map((r): Revision => ({
         id: r.id,

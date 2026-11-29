@@ -403,6 +403,9 @@ importers:
       lz4js:
         specifier: ^0.2.0
         version: 0.2.0
+      mailparser:
+        specifier: ^3.12.4
+        version: 3.12.4
       moment:
         specifier: 2.31.0
         version: 2.31.0

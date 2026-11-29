@@ -18,7 +18,8 @@ from email.policy import default as default_policy
 
 import aiosmtplib
 
-from mirage.core.email.config import EmailConfig
+from mirage.core.email.config import EmailConfig, access_token_of
+from mirage.vfs.secrets import reveal_secret
 
 IMPLICIT_TLS_PORT = 465
 
@@ -44,13 +45,20 @@ async def send_raw(config: EmailConfig, raw: bytes) -> Message:
     # upgrades it when the server advertises STARTTLS (and never on a
     # connection that is TLS already). That is nodemailer's
     # `secure: port === 465` in the TS backend, which upgrades the same way
-    # when secure is false.
+    # when secure is false. An account with an access token signs in with
+    # AUTH XOAUTH2 with the token asked for at this send.
+    token = access_token_of(config)
+
+    async def oauth_token() -> str:
+        return token or ""
+
     await aiosmtplib.send(
         message,
         hostname=config.smtp_host,
         port=config.smtp_port,
         username=config.username,
-        password=config.password.get_secret_value(),
+        password=None if token is not None else reveal_secret(config.password),
+        oauth_token_generator=None if token is None else oauth_token,
         use_tls=config.smtp_port == IMPLICIT_TLS_PORT,
         start_tls=None,
         timeout=config.timeout,

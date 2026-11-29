@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import pytest
@@ -294,3 +295,75 @@ async def test_an_abandoned_command_closes_the_connection():
     finally:
         server.close()
         await server.wait_closed()
+
+
+def _xoauth2_server(answer: str, got: list[bytes]) -> Callable:
+    """A server that asks for the XOAUTH2 response after a continuation
+    and takes the token, refuses it with the error continuation first (as
+    Gmail does), or refuses it at once (as Exchange does).
+
+    Args:
+        answer (str): ``taken``, ``challenged`` or ``refused``.
+        got (list[bytes]): every line the client sends, filled in.
+    """
+
+    async def serve(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        writer.write(b"* OK IMAP4rev1 ready\r\n")
+        line = await reader.readline()
+        got.append(line)
+        tag = line.split(b" ")[0]
+        writer.write(b"+ \r\n")
+        await writer.drain()
+        got.append(await reader.readline())
+        if answer == "challenged":
+            writer.write(b"+ eyJzdGF0dXMiOiI0MDEifQ==\r\n")
+            await writer.drain()
+            got.append(await reader.readline())
+        if answer == "taken":
+            writer.write(tag + b" OK AUTHENTICATE completed.\r\n")
+        else:
+            writer.write(tag + b" NO AUTHENTICATE failed.\r\n")
+        await writer.drain()
+        await reader.read()
+        writer.close()
+
+    return serve
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", ["taken", "challenged", "refused"])
+async def test_xoauth2_sends_its_response_after_the_continuation(answer):
+    got: list[bytes] = []
+    server = await asyncio.start_server(
+        _xoauth2_server(answer, got), "127.0.0.1", 0
+    )
+    port = server.sockets[0].getsockname()[1]
+    try:
+        client = await IMAPClient.connect("127.0.0.1", port, False, 30)
+        response = await client.xoauth2("u@example.com", "tok")
+        assert got[0] == b"M0001 AUTHENTICATE XOAUTH2\r\n"
+        assert base64.b64decode(got[1]) == (
+            b"user=u@example.com\x01auth=Bearer tok\x01\x01"
+        )
+        if answer == "taken":
+            assert response.result == "OK"
+        else:
+            assert got[2:] == ([b"\r\n"] if answer == "challenged" else [])
+            assert response.result == "NO"
+            assert response.lines == [b"AUTHENTICATE failed."]
+        await client.close()
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_an_xoauth2_field_that_would_end_the_line_is_never_sent(
+    imap_server,
+):
+    client, received = await imap_server(_answers)
+    with pytest.raises(ValueError, match="cannot hold a"):
+        await client.xoauth2("u", "tok\r\nA2 LOGOUT")
+    assert received == []

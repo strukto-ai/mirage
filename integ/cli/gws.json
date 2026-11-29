@@ -243,7 +243,7 @@
       "command": "F=$(gws drive files create --json '{\"name\": \"Perm List\", \"mimeType\": \"text/plain\"}' | jq -r .id) && gws drive permissions create --params \"{\\\"fileId\\\": \\\"$F\\\"}\" --json '{\"role\": \"reader\", \"type\": \"anyone\"}' > /dev/null && gws drive permissions list --params \"{\\\"fileId\\\": \\\"$F\\\"}\" | jq -c '.permissions | map({role, type})'",
       "expect": {
         "exit": 0,
-        "stdout": "[{\"role\":\"reader\",\"type\":\"anyone\"}]\n",
+        "stdout": "[{\"role\":\"owner\",\"type\":\"user\"},{\"role\":\"reader\",\"type\":\"anyone\"}]\n",
         "stderr": ""
       }
     },
@@ -253,10 +253,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\": \"Perm Delete\", \"mimeType\": \"text/plain\"}' | jq -r .id) && P=$(gws drive permissions create --params \"{\\\"fileId\\\": \\\"$F\\\"}\" --json '{\"role\": \"reader\", \"type\": \"anyone\"}' | jq -r .id) && gws drive permissions delete --params \"{\\\"fileId\\\": \\\"$F\\\", \\\"permissionId\\\": \\\"$P\\\"}\" && gws drive permissions list --params \"{\\\"fileId\\\": \\\"$F\\\"}\" | jq -r '.permissions | length'",
+      "command": "F=$(gws drive files create --json '{\"name\": \"Perm Delete\", \"mimeType\": \"text/plain\"}' | jq -r .id) && P=$(gws drive permissions create --params \"{\\\"fileId\\\": \\\"$F\\\"}\" --json '{\"role\": \"reader\", \"type\": \"anyone\"}' | jq -r .id) && gws drive permissions delete --params \"{\\\"fileId\\\": \\\"$F\\\", \\\"permissionId\\\": \\\"$P\\\"}\" && gws drive permissions list --params \"{\\\"fileId\\\": \\\"$F\\\"}\" | jq -c '.permissions | map(.role)'",
       "expect": {
         "exit": 0,
-        "stdout": "0\n",
+        "stdout": "[\"owner\"]\n",
         "stderr": ""
       }
     },
@@ -1138,10 +1138,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "F=$(gws drive files create --json '{\"name\":\"Stay Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"NHL-B2B-Analysis\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Renamed Probe\"}' > /dev/null 2>&1; gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\"}\" | jq -c '[.name, .parents]'",
+      "command": "R=$(gws drive files get --params '{\"fileId\": \"root\"}' | jq -r .id); F=$(gws drive files create --json '{\"name\":\"Stay Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"NHL-B2B-Analysis\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Renamed Probe\"}' > /dev/null 2>&1; gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"fields\\\":\\\"name,parents\\\"}\" | jq -c --arg r \"$R\" '[.name, .parents == [$r]]'",
       "expect": {
         "exit": 0,
-        "stdout": "[\"Stay Probe\",[\"root\"]]\n",
+        "stdout": "[\"Stay Probe\",true]\n",
         "stderr": ""
       }
     },
@@ -1164,7 +1164,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "D=$(gws drive files create --json '{\"name\":\"Move Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); F=$(gws drive files create --json '{\"name\":\"Move Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$D\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Move Probe\"}' > /dev/null; gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\"}\" | jq -c '.parents' | grep -c \"$D\"",
+      "command": "D=$(gws drive files create --json '{\"name\":\"Move Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); F=$(gws drive files create --json '{\"name\":\"Move Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$D\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Move Probe\"}' > /dev/null; gws drive files get --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"fields\\\":\\\"parents\\\"}\" | jq -c '.parents' | grep -c \"$D\"",
       "expect": {
         "exit": 0,
         "stdout": "1\n",
@@ -1177,7 +1177,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "D=$(gws drive files create --json '{\"name\":\"Replace Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); F=$(gws drive files create --json '{\"name\":\"Replace Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$D\\\"}\" --json '{\"name\":\"Replace Probe\"}' | jq -c --arg d \"$D\" '.parents == [$d]'",
+      "command": "D=$(gws drive files create --json '{\"name\":\"Replace Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); F=$(gws drive files create --json '{\"name\":\"Replace Probe\",\"mimeType\":\"text/plain\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$F\\\",\\\"addParents\\\":\\\"$D\\\",\\\"fields\\\":\\\"parents\\\"}\" --json '{\"name\":\"Replace Probe\"}' | jq -c --arg d \"$D\" '.parents == [$d]'",
       "expect": {
         "exit": 0,
         "stdout": "true\n",
@@ -1229,10 +1229,10 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "A=$(gws drive files create --json '{\"name\":\"Loop Outer\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json \"{\\\"name\\\":\\\"Loop Inner\\\",\\\"mimeType\\\":\\\"application/vnd.google-apps.folder\\\",\\\"parents\\\":[\\\"$A\\\"]}\" | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"addParents\\\":\\\"$B\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Loop Outer\"}' 2>&1 | grep -c 'Bad Request'; gws drive files get --params \"{\\\"fileId\\\":\\\"$A\\\"}\" | jq -c '.parents'",
+      "command": "R=$(gws drive files get --params '{\"fileId\": \"root\"}' | jq -r .id); A=$(gws drive files create --json '{\"name\":\"Loop Outer\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); B=$(gws drive files create --json \"{\\\"name\\\":\\\"Loop Inner\\\",\\\"mimeType\\\":\\\"application/vnd.google-apps.folder\\\",\\\"parents\\\":[\\\"$A\\\"]}\" | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"addParents\\\":\\\"$B\\\",\\\"removeParents\\\":\\\"root\\\"}\" --json '{\"name\":\"Loop Outer\"}' 2>&1 | grep -c 'Bad Request'; gws drive files get --params \"{\\\"fileId\\\":\\\"$A\\\",\\\"fields\\\":\\\"parents\\\"}\" | jq -c --arg r \"$R\" '.parents == [$r]'",
       "expect": {
         "exit": 0,
-        "stdout": "1\n[\"root\"]\n",
+        "stdout": "1\ntrue\n",
         "stderr": ""
       }
     },
@@ -1255,7 +1255,7 @@
       "targets": [
         "cli-gws"
       ],
-      "command": "T=$(gws drive files create --json '{\"name\":\"Trash Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$T\\\"}\" --json '{\"trashed\":true}' > /dev/null; gws drive files create --json \"{\\\"name\\\":\\\"In Trash\\\",\\\"mimeType\\\":\\\"text/plain\\\",\\\"parents\\\":[\\\"$T\\\"]}\" | jq -c --arg t \"$T\" '.parents == [$t]'",
+      "command": "T=$(gws drive files create --json '{\"name\":\"Trash Dest\",\"mimeType\":\"application/vnd.google-apps.folder\"}' | jq -r .id); gws drive files update --params \"{\\\"fileId\\\":\\\"$T\\\"}\" --json '{\"trashed\":true}' > /dev/null; gws drive files create --params '{\"fields\": \"parents\"}' --json \"{\\\"name\\\":\\\"In Trash\\\",\\\"mimeType\\\":\\\"text/plain\\\",\\\"parents\\\":[\\\"$T\\\"]}\" | jq -c --arg t \"$T\" '.parents == [$t]'",
       "expect": {
         "exit": 0,
         "stdout": "true\n",

@@ -177,7 +177,8 @@ def test_a_doc_is_stamped_by_its_modified_time():
 @pytest.mark.asyncio
 async def test_an_item_renders_every_kind_in_full(google_account):
     # Each kind's name suffix, size, token and extras, from the items as
-    # Drive answers them.
+    # Drive answers them; a top item's parent is My Drive's own id.
+    root = (await google_account.item("root"))["id"]
     doc = await google_account.item(
         await google_account.create("Report", DOC_MIME)
     )
@@ -195,7 +196,8 @@ async def test_an_item_renders_every_kind_in_full(google_account):
         extra={
             "file_id": doc["id"],
             "mime_type": DOC_MIME,
-            "parents": ["root"],
+            "parents": [root],
+            "source_size": 1024,
             "resource_type": "gdrive/gdoc",
         },
     )
@@ -206,7 +208,7 @@ async def test_an_item_renders_every_kind_in_full(google_account):
         extra={
             "file_id": folder["id"],
             "mime_type": "application/vnd.google-apps.folder",
-            "parents": ["root"],
+            "parents": [root],
         },
     )
     md5 = hashlib.md5(b"hello").hexdigest()
@@ -220,7 +222,7 @@ async def test_an_item_renders_every_kind_in_full(google_account):
         extra={
             "file_id": blob["id"],
             "mime_type": "application/octet-stream",
-            "parents": ["root"],
+            "parents": [root],
             "md5_checksum": md5,
             "head_revision_id": blob["headRevisionId"],
             "resource_type": "gdrive/file",
