@@ -14,6 +14,10 @@ use super::regex::Matching;
 use super::time::{self, Clock};
 use super::value::{Deferring, Dumping, Object, Parsing, Retirement, Value, deferring_into};
 
+/// The most entries an emptied run keeps room for in each list of dead
+/// values, which no charge covers.
+const KEPT_ENTRIES: usize = 1 << 10;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Target {
     Param(usize),
@@ -374,28 +378,32 @@ impl Vm {
         vm
     }
 
-    /// Start a run in the place of this one, which retired whole, keeping
-    /// the room its stack and its lists of dead values grew to.
-    pub(crate) fn restart(
-        &mut self,
-        program: Arc<Program>,
-        input: Value,
-        limits: Limits,
-        meter: Arc<Meter>,
-    ) {
-        let arena = std::mem::take(&mut self.arena);
-        let teardown = std::mem::take(&mut self.teardown);
-        let sink = std::mem::take(&mut self.sink);
-        let retired = std::mem::take(&mut self.retired);
-        *self = Self::retiring(program, limits, meter);
-        self.arena = arena;
+    /// Empty this run, which retired whole, for the next run to start in.
+    /// It gives back all it charged, its stack's room and the empty
+    /// environment a new host holds too, and keeps only the room its
+    /// emptied lists of dead values grew to, up to `KEPT_ENTRIES` each,
+    /// which no charge covers.
+    pub(crate) fn empty(&mut self) {
+        let mut teardown = std::mem::take(&mut self.teardown);
+        let mut sink = std::mem::take(&mut self.sink);
+        let mut retired = std::mem::take(&mut self.retired);
+        teardown.shrink_to(KEPT_ENTRIES);
+        sink.shrink_to(KEPT_ENTRIES);
+        retired.shrink_to(KEPT_ENTRIES);
+        *self = Self::retiring(
+            Arc::clone(&self.program),
+            self.limits,
+            Arc::clone(&self.meter),
+        );
+        self.host.env = Value::Null;
         self.teardown = teardown;
         self.sink = sink;
         self.retired = retired;
-        self.begin(input);
     }
 
-    fn begin(&mut self, input: Value) {
+    /// Start the run on `input`: in a run just made, or one `empty`
+    /// emptied.
+    pub(crate) fn begin(&mut self, input: Value) {
         let nlocals = self.program.bytecodes[0].nlocals;
         self.curr_frame = self.arena.push(
             0,

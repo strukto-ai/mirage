@@ -2909,6 +2909,11 @@ mod tests {
         assert_eq!(value.dump(), r#"{"a":[3],"b":2,"c":4}"#);
     }
 
+    /// The text of the key of an object's field `at`.
+    fn key_text(object: &Object, at: usize) -> Arc<Text> {
+        object.entry(at).expect("a field").0.text()
+    }
+
     #[test]
     fn documents_of_one_stream_share_short_keys_and_keep_short_strings_inline() {
         let long = "k".repeat(100);
@@ -2933,11 +2938,8 @@ mod tests {
         else {
             panic!("two objects");
         };
-        fn key(object: &Object, at: usize) -> Arc<Text> {
-            object.entry(at).expect("a field").0.text()
-        }
-        assert!(Arc::ptr_eq(&key(first, 0), &key(second, 0)));
-        assert!(!Arc::ptr_eq(&key(first, 1), &key(second, 1)));
+        assert!(Arc::ptr_eq(&key_text(first, 0), &key_text(second, 0)));
+        assert!(!Arc::ptr_eq(&key_text(first, 1), &key_text(second, 1)));
         let strings: Vec<bool> = first
             .iter()
             .map(|(_, value)| matches!(value, Value::String(Str::Inline(_))))

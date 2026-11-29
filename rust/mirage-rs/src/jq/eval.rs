@@ -338,9 +338,8 @@ pub(super) struct Eval {
     formatting: Option<Box<Formatting>>,
     /// The printer of the last output printed whole, which prints the next.
     printed: Option<Box<Formatting>>,
-    /// The last run, once it retired whole, which the next document's run
-    /// takes the place of. Its buffers count against the memory limit, so
-    /// input that fits only without them takes their place.
+    /// The last run, once it retired whole, emptied for the next
+    /// document's run to start in. It charges nothing, so no limit sees it.
     retired: Option<Box<Vm>>,
     state: State,
 }
@@ -489,12 +488,7 @@ impl Stream for Eval {
             .len()
             .saturating_add(input.len())
             .saturating_sub(self.pending.capacity());
-        let over = |eval: &Self| eval.meter.live().saturating_add(growth) > eval.limits.memory;
-        if !self.input_limited && self.retired.is_some() && over(self) {
-            self.retired = None;
-            self.meter.reset();
-        }
-        if self.input_limited || over(self) {
+        if self.input_limited || self.meter.live().saturating_add(growth) > self.limits.memory {
             self.input_limited = true;
             return Ok(());
         }
@@ -930,14 +924,17 @@ impl Eval {
     }
 
     fn start_vm(&mut self, input: Value) -> Box<Vm> {
-        let program = self.compiled();
-        let meter = Arc::clone(&self.meter);
         let mut vm = match self.retired.take() {
             Some(mut vm) => {
-                vm.restart(program, input, self.limits, meter);
+                vm.begin(input);
                 vm
             }
-            None => Box::new(Vm::start(program, input, self.limits, meter)),
+            None => Box::new(Vm::start(
+                self.compiled(),
+                input,
+                self.limits,
+                Arc::clone(&self.meter),
+            )),
         };
         vm.host.env = self.env.clone();
         vm.host.origin = self.origin.clone();
@@ -956,7 +953,8 @@ impl Eval {
         }
         if let State::Retiring(vm) = &mut self.state {
             if vm.retire(RETIRE) {
-                if let State::Retiring(vm) = std::mem::replace(&mut self.state, State::Ended) {
+                if let State::Retiring(mut vm) = std::mem::replace(&mut self.state, State::Ended) {
+                    vm.empty();
                     self.retired = Some(vm);
                 }
             }
@@ -969,32 +967,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn input_that_fits_only_without_the_kept_run_takes_its_place() {
-        let program = "if type == \"number\" then def f: if . > 0 then [. - 1 | f] else . end; f else length end";
-        let memory = 4_000_000;
-        let config = serde_json::json!({"program": program, "memory": memory});
+    fn a_run_kept_for_the_next_document_charges_nothing() {
+        let program = "def f: if . > 0 then [. - 1 | f] else . end; f";
+        let config = serde_json::json!({ "program": program });
         let mut eval = compile(config.to_string().as_bytes()).unwrap();
         let mut wire = Vec::new();
-        let mut run = |eval: &mut Eval| {
+        for _ in 0..2 {
+            eval.begin(b"{}").unwrap();
             eval.feed(b"3000", &mut wire).unwrap();
             eval.finish(&mut wire).unwrap();
             while eval.busy() {
                 eval.drain(&mut wire).unwrap();
             }
             assert!(eval.retired.is_some(), "the run is kept");
-            eval.meter.live()
-        };
-        let with = run(&mut eval);
+        }
+        let kept = eval.meter.live();
         eval.retired = None;
-        let without = eval.meter.live();
-        assert!(with > without, "the kept run holds its arena");
-        eval.begin(b"{}").unwrap();
-        assert_eq!(run(&mut eval), with);
-        eval.begin(b"{}").unwrap();
-        let fits = memory - without + eval.pending.capacity();
-        let input = format!("\"{}\"", "x".repeat(fits - 2));
-        eval.feed(input.as_bytes(), &mut wire).unwrap();
-        assert!(!eval.input_limited);
-        assert!(eval.retired.is_none());
+        assert_eq!(eval.meter.live(), kept);
     }
 }
