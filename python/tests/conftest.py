@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
+from sse_starlette.sse import AppStatus
 
 from mirage.core.api.client import SessionPool
 from mirage.types import MountMode
@@ -53,6 +54,22 @@ def pytest_configure(config: pytest.Config) -> None:
             "GIT_CONFIG_VALUE_0": "false",
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def _fresh_sse_exit_flag() -> None:
+    """Clear sse_starlette's process-wide "server is exiting" flag.
+
+    Its watcher polls, every half second, the uvicorn server that was
+    running when the first SSE answer began, and once that server's
+    ``should_exit`` is set it sets this class-wide flag for good. A test
+    that stops an in-process server (the MCP fixture, the server's own
+    tests) trips it whenever the shutdown outlasts one poll, as it does
+    on a busy runner under coverage, and from then on every later SSE
+    answer in the process is cancelled right after its headers, which
+    the client reads as "SSE stream ended without a response".
+    """
+    AppStatus.should_exit = False
 
 
 async def _close_pools(pools: list[SessionPool]) -> None:
