@@ -3349,22 +3349,24 @@ mod tests {
         };
     }
 
+    /// Where a shared string's text lives.
+    fn shared_text(text: &Str) -> *const Text {
+        let Str::Shared(text) = text else {
+            panic!("a shared text")
+        };
+        Arc::as_ptr(text)
+    }
+
     #[test]
     fn appending_grows_a_text_in_place_only_while_no_copy_holds_it() {
-        fn text_of(text: &Str) -> *const Text {
-            let Str::Shared(text) = text else {
-                panic!("a shared text")
-            };
-            Arc::as_ptr(text)
-        }
         let base = "x".repeat(20);
         let mut text = Str::from(base.as_str());
-        let before = text_of(&text);
+        let before = shared_text(&text);
         text.push_str("y");
-        assert_eq!(text_of(&text), before, "no copy holds it");
+        assert_eq!(shared_text(&text), before, "no copy holds it");
         let copy = text.clone();
         text.push_str("z");
-        assert_ne!(text_of(&text), before);
+        assert_ne!(shared_text(&text), before);
         assert_eq!(copy.as_str(), format!("{base}y"));
         assert_eq!(text.as_str(), format!("{base}yz"));
         let mut short = Str::parsed("ab");
