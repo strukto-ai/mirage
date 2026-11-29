@@ -398,7 +398,7 @@ beforeEach(() => {
 /**
  * A workspace's memory of the machines Mirage started, and of the starts
  * under way, in maps; `runs` answers whether a start's owner still runs
- * (null: this process cannot tell).
+ * (null: this process cannot tell, as for a start no process owns).
  */
 class MapMemory implements MachineMemory {
   readonly starts = new Map<string, MachineStart>()
@@ -424,12 +424,29 @@ class MapMemory implements MachineMemory {
   remembered(): Promise<Record<string, string>> {
     return Promise.resolve(Object.fromEntries(this.kept))
   }
+  machineStarts(): Promise<Record<string, MachineStart>> {
+    return Promise.resolve(Object.fromEntries(this.starts))
+  }
   startOf(name: string): Promise<MachineStart | null> {
     return Promise.resolve(this.starts.get(name) ?? null)
   }
-  beginStart(name: string, start: MachineStart): Promise<MachineStart> {
+  beginStart(name: string, start: MachineStart): Promise<MachineStart | null> {
+    if (this.kept.has(name)) return Promise.resolve(null)
     if (!this.starts.has(name)) this.starts.set(name, start)
     return Promise.resolve(this.starts.get(name) ?? start)
+  }
+  adopt(name: string, tag: string, instance: string): Promise<boolean> {
+    if (this.starts.get(name)?.tag !== tag) return Promise.resolve(this.kept.get(name) === instance)
+    this.kept.set(name, instance)
+    this.starts.delete(name)
+    return Promise.resolve(true)
+  }
+  releaseStart(name: string, tag: string): Promise<void> {
+    const start = this.starts.get(name)
+    if (start?.tag === tag) {
+      this.starts.set(name, { tag, owner: { host: '', pid: 0, started: 0 }, at: start.at })
+    }
+    return Promise.resolve()
   }
   endStart(name: string, tag: string): Promise<void> {
     if (this.starts.get(name)?.tag === tag) this.starts.delete(name)
@@ -438,8 +455,8 @@ class MapMemory implements MachineMemory {
   owner(): Promise<MachineOwner> {
     return Promise.resolve(this.me)
   }
-  ownerRuns(): Promise<boolean | null> {
-    return Promise.resolve(this.runs)
+  ownerRuns(owner: MachineOwner): Promise<boolean | null> {
+    return Promise.resolve(owner.host === '' ? null : this.runs)
   }
 }
 
@@ -456,6 +473,7 @@ function started(tag: string): Record<string, unknown> {
     timeoutMs: BUSY_TIMEOUT_SECONDS * 1000,
     lifecycle: { onTimeout: 'pause', autoResume: false },
     metadata: { mirage_machine: 'box', mirage_start: tag, mirage_workspace: 'w1' },
+    idempotencyKey: tag,
   }
 }
 
@@ -502,6 +520,37 @@ describe('E2BMachine started by Mirage', () => {
     await expect(startable(memory).connect()).rejects.toThrow('slow down')
     expect(memory.starts.size).toBe(0)
     FakeMachine.createRefusal = null
+    await startable(memory).connect()
+    expect([...memory.kept]).toEqual([['box', 'sb-new-2']])
+  })
+  it('keeps a start a gateway failed, owned by no process, for its hold alone', async () => {
+    // A 502 may come after E2B made the sandbox, so the tag stays for the
+    // next build to find it by; but this attempt is over, so the start no
+    // longer names this live process, and a build after the hold starts its
+    // own rather than waiting on it for good.
+    const memory = new MapMemory()
+    memory.runs = true
+    FakeMachine.createRefusal = Object.assign(new FakeSandboxError('502: bad gateway'), {
+      statusCode: 502,
+    })
+    await expect(startable(memory).connect()).rejects.toThrow('bad gateway')
+    const left = memory.starts.get('box')
+    expect(left?.owner).toEqual({ host: '', pid: 0, started: 0 })
+    FakeMachine.createRefusal = null
+    if (left !== undefined) memory.starts.set('box', { ...left, at: 0 })
+    await startable(memory).connect()
+    expect([[...memory.kept], memory.starts.size]).toEqual([[['box', 'sb-new-2']], 0])
+  })
+  it('ends the start of a sandbox it killed unkept, so the same process starts again', async () => {
+    const memory = new MapMemory()
+    memory.runs = true
+    const remember = memory.remember.bind(memory)
+    memory.remember = () => {
+      memory.remember = remember
+      return Promise.reject(new Error('record unwritable'))
+    }
+    await expect(startable(memory).connect()).rejects.toThrow('record unwritable')
+    expect([FakeMachine.killed, memory.starts.size]).toEqual([[['sb-new-1', { apiKey: 'k' }]], 0])
     await startable(memory).connect()
     expect([...memory.kept]).toEqual([['box', 'sb-new-2']])
   })

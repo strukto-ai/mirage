@@ -253,6 +253,17 @@ def test_a_joined_run_writes_stderr_into_stdout_in_order():
     )
 
 
+# The wrapper keeps its words positional, so a name the program's
+# environment carries, ``g`` among them, reaches the program as given.
+def test_the_wrapper_sets_no_name_the_program_inherits():
+    program = ("sh", "-c", 'printf "[%s]" "$g"')
+    argv = run_argv("w:7", "n1", program, cgroup="/no/such/group")
+    done = subprocess.run(
+        argv, capture_output=True, check=False, env={**os.environ, "g": "mine"}
+    )
+    assert done.stdout.startswith(b"[mine]")
+
+
 # A program a signal ended gets no line at the end of its stdout, which may
 # have no reader left; its status still comes on stderr.
 def test_a_run_a_signal_ended_ends_its_stdout_with_nothing():

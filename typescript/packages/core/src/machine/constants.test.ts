@@ -130,6 +130,15 @@ it('runs a program that cannot join its group anyway', () => {
   }
 })
 
+// The wrapper keeps its words positional, so a name the program's environment
+// carries, `g` among them, reaches the program as given.
+it('sets no name the program inherits', () => {
+  const program = ['sh', '-c', 'printf "[%s]" "$g"']
+  const argv = runArgv('w:7', 'n1', program, undefined, false, null, '/no/such/group')
+  const done = spawnSync(argv[0] ?? '', argv.slice(1), { env: { ...process.env, g: 'mine' } })
+  expect(done.stdout.toString().startsWith('[mine]')).toBe(true)
+})
+
 // A hangup reaches only the run's session (setsid leaves it, nohup ignores
 // it), so the stop line for one never ends a tag's groups whole.
 it("ends a tag's groups whole only for a stop", () => {

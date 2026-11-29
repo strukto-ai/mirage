@@ -179,6 +179,11 @@ class GroupedMachine extends RecordingMachine {
     if (next instanceof Error) return Promise.reject(next)
     return Promise.resolve(next ?? answer(EMPTY))
   }
+
+  /** Drops the connection, as a pause or a lost one does. */
+  drop(): void {
+    this.disconnected()
+  }
 }
 
 /**
@@ -213,6 +218,20 @@ class DoctoredMachine extends RecordingMachine {
 
 class StartingMachine extends DoctoredMachine {
   override readonly startsOnConnect = true
+}
+
+/**
+ * A machine that pauses itself once idle, as an E2B sandbox does: `asleep`
+ * marks it paused, and the next connect resumes it.
+ */
+class PausingMachine extends StartingMachine {
+  asleep = false
+
+  protected override stale(): boolean {
+    if (!this.asleep) return false
+    this.asleep = false
+    return true
+  }
 }
 
 // A box that keeps what each line it runs was fed, streamed or not.
@@ -871,6 +890,48 @@ describe('MachineHandle', () => {
     expect([first?.[0], second?.[0]]).toEqual(['', runCgroup(second?.[1] ?? '', second?.[2] ?? '')])
   })
 
+  // Whatever answers a connect after a disconnect may be another machine, a
+  // sandbox started anew, so its cgroups are asked again.
+  it('asks a machine connected anew its cgroups again', async () => {
+    const box = new GroupedMachine([answer(ENC.encode(`${CGROUP_MARK}\n`)), answer(EMPTY)])
+    const ctx = { stdin: null, flags: { c: 'yes' }, env: {}, cwd: PathSpec.fromStrPath('/') }
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    box.drop()
+    expect((await lineOn(box, ctx)).exitCode).toBe(0)
+    expect(box.probes).toBe(2)
+    expect(box.groups.map(([group]) => group === '')).toEqual([false, true])
+  })
+
+  // A run cancelled while its machine is asked of cgroups ran nothing, so it
+  // leaves the machine idle.
+  it('leaves a machine idle after a run cancelled during its cgroup probe', async () => {
+    class HeldProbe extends GroupedMachine {
+      override execLine(
+        line: string,
+        stdin: Uint8Array | null,
+        env: Record<string, string>,
+        cwd: string,
+      ): Promise<RunAnswer> {
+        if (line === CGROUP_LINE) return new Promise(() => undefined)
+        return super.execLine(line, stdin, env, cwd)
+      }
+    }
+    const box = new HeldProbe([])
+    const cancel = new AbortController()
+    const ctx = {
+      stdin: null,
+      flags: { c: 'yes' },
+      env: {},
+      cwd: PathSpec.fromStrPath('/'),
+      signal: cancel.signal,
+    }
+    const run = lineOn(box, ctx)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    cancel.abort()
+    await expect(run).rejects.toThrow()
+    expect(box.executing).toBe(false)
+  })
+
   // The doctor reads a machine and changes nothing: its own line alone, then
   // what that line found.
   it("reads a machine with the doctor's own line", async () => {
@@ -903,6 +964,19 @@ describe('MachineHandle', () => {
     expect([box.connectedCount, box.execs]).toEqual([0, []])
     await box.ensureConnected()
     expect((await box.doctor()).map((f) => f.state)).toEqual(['ok', 'missing'])
+  })
+
+  // A machine that paused itself since its last work is left alone, and the
+  // run after resumes it, as a connect does: the doctor does not take the
+  // pause for itself.
+  it('leaves a machine that paused itself to the next run', async () => {
+    const box = new PausingMachine('D cgroup ro\n')
+    await box.ensureConnected()
+    box.asleep = true
+    const found = await box.doctor()
+    expect(found.map((f) => [f.check, f.state])).toEqual([['reachable', 'not_checked']])
+    await box.ensureConnected()
+    expect([box.connectedCount, box.execs]).toEqual([2, []])
   })
 
   // A run in the box carries the id of the process it runs as, which a

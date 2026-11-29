@@ -713,6 +713,9 @@ class MachineHandle:
         except PipeClosed:
             await asyncio.shield(self.stop(tag, PIPE_SIGNAL, _root(reported)))
             raise
+        except MachineUnreachableError as exc:
+            # A provider that connects as it execs (msb) never sent it.
+            done = await self.unreached(argv, exc, errors)
         except ConnectionLostError:
             logger.debug("%s: connection lost", self.machine, exc_info=True)
             if runner is not None:
@@ -968,18 +971,28 @@ class MachineHandle:
         what serving the workspace there takes and whether its runs can
         join a cgroup (``doctor_findings``). A machine connecting would
         start or resume (``starts_on_connect``) is left alone unless this
-        handle is connected to it now. Connecting and the line take at
-        most ``DOCTOR_WAIT_SECONDS``."""
-        if self.starts_on_connect and (not self._connected or self._stale()):
-            return [
-                MachineFinding(
-                    self.machine,
-                    "reachable",
-                    FindingState.NOT_CHECKED,
-                    "not running for this workspace; reaching it would "
-                    "start it, so it is checked when a program first runs",
-                )
-            ]
+        handle is connected to it now; one that paused itself since its
+        last work is not, and the next run resumes it as any connect
+        does. Connecting and the line take at most
+        ``DOCTOR_WAIT_SECONDS``."""
+        if self.starts_on_connect:
+            if self._stale():
+                self._disconnected()
+            if not self._connected:
+                return [
+                    MachineFinding(
+                        self.machine,
+                        "reachable",
+                        FindingState.NOT_CHECKED,
+                        "not running for this workspace; reaching it would "
+                        "start it, so it is checked when a program first runs",
+                    )
+                ]
+        return await self._doctor_line()
+
+    async def _doctor_line(self) -> list[MachineFinding]:
+        """``doctor`` on a machine it may reach: the doctor's line, and
+        what it says."""
         started = monotonic()
         try:
             done = await self._connected_line(DOCTOR_LINE, DOCTOR_WAIT_SECONDS)
@@ -1386,6 +1399,9 @@ class MachineHandle:
         self._connected = False
         if self._mounts is not None:
             self._mounts.forget()
+        # What answers the next connect may be another machine (a sandbox
+        # started anew), so its cgroups are asked again.
+        self._cgroups_known = False
 
     async def close(self) -> None:
         """Unmount what the machine was served; the machine is the user's.

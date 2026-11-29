@@ -75,3 +75,57 @@ async def test_forgetting_a_machine_drops_its_start_and_spares_the_others(
     await meta.forget("box")
     assert await meta.start_of("box") is None
     assert await meta.remembered() == {"other": "sb-9"}
+
+
+@pytest.mark.asyncio
+async def test_no_start_is_kept_once_another_build_kept_its_machine(
+    tmp_path,
+):
+    # Another build kept its sandbox after this one found none: a start
+    # here would make a second sandbox and overwrite the first.
+    meta = _meta(str(tmp_path))
+    await meta.remember("box", "sb-theirs")
+    assert await meta.begin_start("box", _start("mine")) is None
+    assert await meta.start_of("box") is None
+
+
+@pytest.mark.asyncio
+async def test_a_found_machine_is_kept_only_while_its_start_stands(
+    tmp_path,
+):
+    meta = _meta(str(tmp_path))
+    await meta.begin_start("box", _start("theirs"))
+    assert await meta.adopt("box", "mine", "sb-mine") is False
+    assert (await meta.recall("box"), await meta.start_of("box")) == (
+        None,
+        _start("theirs"),
+    )
+    assert await meta.adopt("box", "theirs", "sb-theirs") is True
+    assert (await meta.recall("box"), await meta.start_of("box")) == (
+        "sb-theirs",
+        None,
+    )
+    assert await meta.adopt("box", "theirs", "sb-theirs") is True
+
+
+@pytest.mark.asyncio
+async def test_a_released_start_keeps_its_tag_and_time_but_no_owner(
+    tmp_path,
+):
+    meta = _meta(str(tmp_path))
+    await meta.begin_start("box", _start("mine"))
+    await meta.release_start("box", "other")
+    assert await meta.start_of("box") == _start("mine")
+    await meta.release_start("box", "mine")
+    assert await meta.start_of("box") == MachineStart(
+        "mine", MachineOwner("", 0, 0.0), 200.0
+    )
+
+
+@pytest.mark.asyncio
+async def test_every_start_under_way_is_listed_by_name(tmp_path):
+    meta = _meta(str(tmp_path))
+    await meta.begin_start("box", _start("a"))
+    await meta.begin_start("vm", _start("b"))
+    await meta.remember("vm", "sb-1")
+    assert await meta.machine_starts() == {"box": _start("a")}

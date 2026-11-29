@@ -12,8 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
+import { MachineUnreachableError } from '@struktoai/mirage-core/machine/errors'
+import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { MachinePipe } from '@struktoai/mirage-core/machine/types'
 import type { OutputFn, RunAnswer, RunResult } from '@struktoai/mirage-core/runtime/types'
@@ -98,14 +101,31 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
     }
   }
 
-  private async probe(signal?: AbortSignal): Promise<void> {
+  /**
+   * `connect` ahead of an exec: a guest that cannot be asked, or is not
+   * running, ran nothing (`MachineUnreachableError`). Mirrors Python's
+   * `_reach`.
+   */
+  private async reach(signal?: AbortSignal): Promise<void> {
+    try {
+      await this.connect(signal)
+    } catch (error) {
+      signal?.throwIfAborted()
+      throw new MachineUnreachableError(String(this.machine), error)
+    }
+  }
+
+  /** The guest's state, as `msb status` reports it; asking never resumes it. Mirrors Python's `_state`. */
+  private async state(signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
-    const sandbox = this.config.sandbox
     const deadline = AbortSignal.timeout(INSPECT_TIMEOUT_SECONDS * 1000)
     const probeSignal = signal === undefined ? deadline : AbortSignal.any([signal, deadline])
     let status: RunAnswer
     try {
-      status = await this.programAnswer(['status', sandbox, '--format', 'json'], probeSignal)
+      status = await this.programAnswer(
+        ['status', this.config.sandbox, '--format', 'json'],
+        probeSignal,
+      )
     } catch (error) {
       signal?.throwIfAborted()
       if (deadline.aborted)
@@ -114,7 +134,53 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
         })
       throw error
     }
-    const state = reportedState(status, 'msb status', ['status'])
+    return reportedState(status, 'msb status', ['status'])
+  }
+
+  /**
+   * `doctor` by the guest's state, which asking never changes: a running
+   * guest is checked as any machine is; a paused one is left alone, since
+   * reaching it would resume it; any other is not running, and says how to
+   * start it. Mirrors Python's `MicrosandboxMachine.doctor`.
+   */
+  override async doctor(): Promise<MachineFinding[]> {
+    const sandbox = this.config.sandbox
+    let state: string
+    try {
+      state = await this.state()
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: doctor: status unread: ${String(error)}`)
+      const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'
+      return [{ name: this.machine, check: 'reachable', state: 'failed', detail, fix: null }]
+    }
+    if (state === PAUSED_STATE) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'not_checked',
+          detail: 'paused; reaching it would resume it, so it is checked when a program first runs',
+          fix: null,
+        },
+      ]
+    }
+    if (state !== RUNNING_STATE) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'failed',
+          detail: notRunningHint('sandbox', sandbox, state, {}, 'start it with msb start'),
+          fix: null,
+        },
+      ]
+    }
+    return this.doctorLine()
+  }
+
+  private async probe(signal?: AbortSignal): Promise<void> {
+    const sandbox = this.config.sandbox
+    const state = await this.state(signal)
     if (state === PAUSED_STATE && !this.closing)
       await this.changeState(['resume', sandbox, '--quiet'], null, signal)
     else if (state !== RUNNING_STATE)
@@ -143,7 +209,7 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
   ): Promise<RunResult> {
     // Released msb can still auto-start a guest stopped after this probe.
     signal?.throwIfAborted()
-    await this.connect(signal)
+    await this.reach(signal)
     signal?.throwIfAborted()
     // Piped stdin skips --stream: msb fails more runs that close it early.
     // No stdin says --no-stdin, else msb's EOF to a finished guest fails it.
@@ -166,7 +232,7 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
   }
 
   override async openPipe(command: string): Promise<MachinePipe> {
-    await this.connect()
+    await this.reach()
     const [head, tail] = this.execWords()
     return openProgramPipe(
       this.program,

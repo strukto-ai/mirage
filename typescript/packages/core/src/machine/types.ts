@@ -86,12 +86,26 @@ export interface MachineMemory {
   remembered(): Promise<Record<string, string>>
   /** The start of `name` under way; null when none is. */
   startOf(name: string): Promise<MachineStart | null>
+  /** Every start under way, by the machine's name. */
+  machineStarts(): Promise<Record<string, MachineStart>>
   /**
    * Keep `start` as the start of `name` under way unless one already is,
    * answering the one kept: `start` itself, or the one another build began
-   * first.
+   * first; null, keeping nothing, when a machine is already kept for `name`.
    */
-  beginStart(name: string, start: MachineStart): Promise<MachineStart>
+  beginStart(name: string, start: MachineStart): Promise<MachineStart | null>
+  /**
+   * Keep `instance`, which the start tagged `tag` made, as the machine for
+   * `name`, ending that start; whether it is kept now. A start with another
+   * tag stays.
+   */
+  adopt(name: string, tag: string, instance: string): Promise<boolean>
+  /**
+   * Keep the start of `name` tagged `tag` for a later build to find its
+   * machine by, owned by no process: its attempt ended not knowing whether
+   * it made one.
+   */
+  releaseStart(name: string, tag: string): Promise<void>
   /** Drop the start of `name` tagged `tag`, which made no machine; one with another tag stays. */
   endStart(name: string, tag: string): Promise<void>
   /** This process, as a start it keeps names its owner. */

@@ -37,6 +37,7 @@ from mirage.execution.job import JobState
 from mirage.execution.ram import RAMExecutionStore
 from mirage.io import IOResult
 from mirage.machine.handle import MachineHandle
+from mirage.machine.types import MachineOwner, MachineStart
 from mirage.runtime.base import Runtime
 from mirage.runtime.python.host.fs import HostFs
 from mirage.runtime.python.host.open import make_open
@@ -1791,6 +1792,22 @@ async def test_a_machine_whose_removal_failed_is_kept_past_the_delete(caplog):
         await ws.delete()
     assert (await store.load_meta("w"))["machines"] == {"box": "sb-1"}
     assert "sb-1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_start_whose_cleanup_failed_is_kept_past_the_delete(caplog):
+    # Its tag is how a later delete finds the sandbox the start may have
+    # made; dropping it with the record would leave that sandbox unseen.
+    store = RAMWorkspaceStateStore()
+    box = _Unkillable("box")
+    ws = _built(box, store)
+    start = MachineStart("t1", MachineOwner("host:boot", 7, 1.0), 2.0)
+    await box.memory_given.begin_start("box", start)
+    with pytest.raises(RuntimeError, match="kill refused"):
+        await ws.delete()
+    record = await store.load_meta("w")
+    assert record["machine_starts"]["box"]["tag"] == "t1"
+    assert "t1" in caplog.text
 
 
 @pytest.mark.asyncio

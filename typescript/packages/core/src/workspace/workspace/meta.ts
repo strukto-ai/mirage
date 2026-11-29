@@ -164,13 +164,31 @@ export class WorkspaceMeta implements MachineMemory {
     return isRecord(starts) ? startFrom(starts[name]) : null
   }
 
+  /** Every start under way the record's `machine_starts` keeps, by name. */
+  async machineStarts(): Promise<Record<string, MachineStart>> {
+    const starts = (await this.store.loadMeta(this.wsId))?.machine_starts
+    if (!isRecord(starts)) return {}
+    const found: Record<string, MachineStart> = {}
+    for (const [name, value] of Object.entries(starts)) {
+      const start = startFrom(value)
+      if (start !== null) found[name] = start
+    }
+    return found
+  }
+
   /**
    * Keep `start` under the record's `machine_starts` unless a start of
-   * `name` already is, answering the one kept.
+   * `name` already is, answering the one kept; null, and nothing kept, when
+   * `machines` already keeps a machine for `name`, as another build may have
+   * kept since this one looked.
    */
-  async beginStart(name: string, start: MachineStart): Promise<MachineStart> {
-    let held = start
-    await this.write((_machines, starts) => {
+  async beginStart(name: string, start: MachineStart): Promise<MachineStart | null> {
+    let held: MachineStart | null = start
+    await this.write((machines, starts) => {
+      if (typeof machines.get(name) === 'string') {
+        held = null
+        return false
+      }
       const current = startFrom(starts.get(name))
       held = current ?? start
       if (current !== null) return false
@@ -178,6 +196,42 @@ export class WorkspaceMeta implements MachineMemory {
       return true
     })
     return held
+  }
+
+  /**
+   * Keep `instance`, the machine the start tagged `tag` made, under
+   * `machines`, ending that start; whether it is kept now. A start with
+   * another tag stays, and nothing is written for it.
+   */
+  async adopt(name: string, tag: string, instance: string): Promise<boolean> {
+    let kept = false
+    await this.write((machines, starts) => {
+      if (startFrom(starts.get(name))?.tag !== tag) {
+        kept = machines.get(name) === instance
+        return false
+      }
+      kept = true
+      machines.set(name, instance)
+      starts.delete(name)
+      return true
+    })
+    return kept
+  }
+
+  /**
+   * Keep the start of `name` tagged `tag` for a later build to find its
+   * machine by, but owned by no process: the attempt that kept it ended
+   * without knowing whether it made a machine, so a later build waits it out
+   * for `MACHINE_START_HOLD_SECONDS` from when it was kept, then starts its
+   * own. A start with another tag stays as it is.
+   */
+  releaseStart(name: string, tag: string): Promise<void> {
+    return this.write((_machines, starts) => {
+      const current = startFrom(starts.get(name))
+      if (current?.tag !== tag) return false
+      starts.set(name, startEntry({ tag, owner: { host: '', pid: 0, started: 0 }, at: current.at }))
+      return true
+    })
   }
 
   /** Drop the start of `name` tagged `tag`, which made no machine; a start with another tag stays. */

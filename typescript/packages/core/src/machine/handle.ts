@@ -548,7 +548,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     const ended = new Promise<number>((resolve) => {
       settle = resolve
     })
-    this.runs += 1
     const reported: RunStatus[] = []
     const found = (report: RunStatus): void => {
       if (reported.length > 0) return
@@ -577,6 +576,8 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     const watch = new OutputWatch()
     const mask = sessionUmask()
     const cgroup = (await this.joinsCgroups(ctx.signal)) ? runCgroup(tag, nonce) : ''
+    // Counted once the probe is past: a run cancelled during it ran nothing.
+    this.runs += 1
     const execution = this.execArgv(
       runArgv(
         tag,
@@ -607,16 +608,21 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         await this.stop(tag, PIPE_SIGNAL, root(reported))
         throw error
       }
-      if (!(error instanceof ConnectionLostError)) throw error
-      logger.debug?.(`${String(this.machine)}: connection lost: ${String(error)}`)
-      runner?.programSignaled(HANGUP_EXIT_CODE - 128)
-      for (const filter of filters) await filter.finish()
-      await errors(
-        new TextEncoder().encode(
-          `${saidBy(argv)} lost the connection to ${String(this.machine)}; it may still be running there\n`,
-        ),
-      )
-      done = { exitCode: HANGUP_EXIT_CODE }
+      if (error instanceof MachineUnreachableError) {
+        // A provider that connects as it execs (msb) never sent it.
+        done = await this.unreached(argv, error, errors)
+      } else {
+        if (!(error instanceof ConnectionLostError)) throw error
+        logger.debug?.(`${String(this.machine)}: connection lost: ${String(error)}`)
+        runner?.programSignaled(HANGUP_EXIT_CODE - 128)
+        for (const filter of filters) await filter.finish()
+        await errors(
+          new TextEncoder().encode(
+            `${saidBy(argv)} lost the connection to ${String(this.machine)}; it may still be running there\n`,
+          ),
+        )
+        done = { exitCode: HANGUP_EXIT_CODE }
+      }
     } finally {
       this.runs -= 1
     }
@@ -859,6 +865,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   protected disconnected(): void {
     this.connecting = null
     this.mounts?.forget()
+    // What answers the next connect may be another machine (a sandbox started
+    // anew), so its cgroups are asked again.
+    this.cgroups = null
   }
 
   /**
@@ -906,22 +915,31 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * workspace there takes and whether its runs can join a cgroup
    * (`doctorFindings`). A machine connecting would start or resume
    * (`startsOnConnect`) is left alone unless this handle is connected to it
-   * now. Connecting and the line take at most `DOCTOR_WAIT_SECONDS`. Mirrors
-   * Python's `MachineHandle.doctor`.
+   * now; one that paused itself since its last work is not, and the next run
+   * resumes it as any connect does. Connecting and the line take at most
+   * `DOCTOR_WAIT_SECONDS`. Mirrors Python's `MachineHandle.doctor`.
    */
   async doctor(): Promise<MachineFinding[]> {
-    if (this.startsOnConnect && (this.connecting === null || this.stale())) {
-      return [
-        {
-          name: this.machine,
-          check: 'reachable',
-          state: 'not_checked',
-          detail:
-            'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
-          fix: null,
-        },
-      ]
+    if (this.startsOnConnect) {
+      if (this.stale()) this.disconnected()
+      if (this.connecting === null) {
+        return [
+          {
+            name: this.machine,
+            check: 'reachable',
+            state: 'not_checked',
+            detail:
+              'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
+            fix: null,
+          },
+        ]
+      }
     }
+    return this.doctorLine()
+  }
+
+  /** `doctor` on a machine it may reach: the doctor's line, and what it says. */
+  protected async doctorLine(): Promise<MachineFinding[]> {
     const started = performance.now()
     let done: RunAnswer
     try {

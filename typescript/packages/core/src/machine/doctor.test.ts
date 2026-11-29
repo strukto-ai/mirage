@@ -111,20 +111,20 @@ describe('doctorFindings', () => {
 
   // A privileged container that holds every tool: each check is ok, and its
   // runs join a cgroup of their own.
+  // Under `both` the host serves what it serves through mirage-fuse, so
+  // sshfs is not asked for.
   it('finds a machine with every tool ok for both mount types', () => {
     const found = doctorFindings(
       BOX,
       said({
         fuse: 'yes',
         fusermount: '/usr/bin/fusermount3',
-        sshfs: '/usr/bin/sshfs',
         'mirage-fuse': '/usr/local/bin/mirage-fuse',
         cgroup: 'rw',
       }),
       'both',
     )
     expect(found.map((f) => [f.check, f.state])).toEqual([
-      ['sshfs', 'ok'],
       ['mirage-fuse', 'ok'],
       ['/dev/fuse', 'ok'],
       ['fusermount', 'ok'],
@@ -151,19 +151,37 @@ describe('doctorFindings', () => {
 
   // A Mac mounts through macFUSE and has no cgroups to ask of.
   it('asks a Mac for macFUSE and not for cgroups', () => {
-    const missing = doctorFindings(BOX, said({ system: 'Darwin' }), 'ssh')
+    const missing = doctorFindings(BOX, said({ system: 'Darwin', uv: 'uv' }), 'mirage')
     expect(shown(missing)).toEqual([
-      ['sshfs', 'missing', 'apt-get update && apt-get install sshfs'],
+      ['mirage-fuse', 'missing', null],
       ['macFUSE', 'missing', 'brew install --cask macfuse'],
     ])
     const held = doctorFindings(
       BOX,
+      said({ system: 'Darwin', macfuse: 'yes', 'mirage-fuse': '/opt/homebrew/bin/mirage-fuse' }),
+      'mirage',
+    )
+    expect(held.map((f) => [f.check, f.state])).toEqual([
+      ['mirage-fuse', 'ok'],
+      ['macFUSE', 'ok'],
+    ])
+  })
+
+  // A Mac refuses mount_type ssh whatever it holds, sshfs included: the
+  // doctor says to take mirage, and checks what that needs.
+  it('tells a Mac under ssh to take mirage', () => {
+    const found = doctorFindings(
+      BOX,
       said({ system: 'Darwin', macfuse: 'yes', sshfs: '/opt/homebrew/bin/sshfs' }),
       'ssh',
     )
-    expect(held.map((f) => [f.check, f.state])).toEqual([
-      ['sshfs', 'ok'],
-      ['macFUSE', 'ok'],
+    expect(shown(found)).toEqual([
+      ['mount_type', 'failed', 'set mount_type: mirage for this machine'],
+      ['mirage-fuse', 'missing', `uv tool install mirage-fuse==${MIRAGE_FUSE_VERSION}`],
+      ['macFUSE', 'ok', null],
     ])
+    expect(found[0]?.detail).toBe(
+      'mount_type ssh needs a Linux machine; a Mac takes mount_type mirage',
+    )
   })
 })

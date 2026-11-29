@@ -216,6 +216,23 @@ async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run():
     assert (first[0], second[0]) == ("", run_cgroup(second[1], second[2]))
 
 
+# Whatever answers a connect after a disconnect may be another machine,
+# a sandbox started anew, so its cgroups are asked again.
+@pytest.mark.asyncio
+async def test_a_machine_connected_anew_is_asked_its_cgroups_again():
+    box = GroupedMachine(
+        [
+            RunAnswer(0, f"{CGROUP_MARK}\n".encode(), b""),
+            RunAnswer(0, b"", b""),
+        ]
+    )
+    assert (await _line(box, _YES)).exit_code == 0
+    box._disconnected()
+    assert (await _line(box, _YES)).exit_code == 0
+    assert box.probes == 2
+    assert [group == "" for group, _, _ in box.groups] == [False, True]
+
+
 class DoctoredMachine(RecordingMachine):
     """A box whose doctor's line answers ``said`` with ``code``; connecting
     raises ``refusal`` when one is set."""
@@ -240,6 +257,19 @@ class DoctoredMachine(RecordingMachine):
 
 class StartingMachine(DoctoredMachine):
     starts_on_connect = True
+
+
+class PausingMachine(StartingMachine):
+    """A machine that pauses itself once idle, as an E2B sandbox does:
+    ``asleep`` marks it paused, and the next connect resumes it."""
+
+    asleep = False
+
+    def _stale(self) -> bool:
+        if not self.asleep:
+            return False
+        self.asleep = False
+        return True
 
 
 # The doctor reads a machine and changes nothing: its own line alone, then
@@ -284,6 +314,22 @@ async def test_the_doctor_starts_no_machine_the_workspace_is_not_on():
         FindingState.OK,
         FindingState.MISSING,
     ]
+
+
+# A machine that paused itself since its last work is left alone, and
+# the run after resumes it, as a connect does: the doctor does not take
+# the pause for itself.
+@pytest.mark.asyncio
+async def test_the_doctor_leaves_a_machine_that_paused_itself_to_the_next_run():
+    box = PausingMachine(b"D cgroup ro\n")
+    await box.ensure_connected()
+    box.asleep = True
+    found = await box.doctor()
+    assert [(f.check, f.state) for f in found] == [
+        ("reachable", FindingState.NOT_CHECKED)
+    ]
+    await box.ensure_connected()
+    assert (box.connected, box.execs) == (2, [])
 
 
 class FifoBox(RecordingMachine):

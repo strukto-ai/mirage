@@ -20,6 +20,8 @@ from mirage.machine.constants import (
     FUSERMOUNT_FIX,
     MACFUSE_FIX,
     MIRAGE_FUSE_FIX,
+    SSH_ON_MAC,
+    SSH_ON_MAC_FIX,
     SSHFS_FIX,
 )
 from mirage.machine.types import MountType
@@ -62,7 +64,10 @@ def doctor_findings(
     A tool Mirage installs at the first mount (sshfs, and the fusermount
     it brings, through a package manager with root or sudo; mirage-fuse
     with uv or npm) is missing with no fix; one it cannot install names
-    how to put it in the image.
+    how to put it in the image. The host serves through sshfs under
+    ``ssh`` and through mirage-fuse under ``mirage`` and ``both``; a Mac
+    refuses ``ssh`` outright, so it is told to take ``mirage``, and what
+    that needs is checked instead.
 
     Args:
         name (MachineName): the machine.
@@ -76,7 +81,7 @@ def doctor_findings(
     serves = {
         "ssh": ("sshfs",),
         "mirage": ("mirage-fuse",),
-        "both": ("sshfs", "mirage-fuse"),
+        "both": ("mirage-fuse",),
     }.get(mount_type or "own", ())
     found: list[MachineFinding] = []
 
@@ -84,6 +89,10 @@ def doctor_findings(
         check: str, state: FindingState, detail: str, fix: str | None = None
     ) -> None:
         found.append(MachineFinding(name, check, state, detail, fix))
+
+    if darwin and mount_type == "ssh":
+        finding("mount_type", FindingState.FAILED, SSH_ON_MAC, SSH_ON_MAC_FIX)
+        serves = ("mirage-fuse",)
 
     packages = rows.get("packages", "")
     installs_sshfs = (

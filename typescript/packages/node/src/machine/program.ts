@@ -16,7 +16,7 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { constants, hostname } from 'node:os'
 import { once } from 'node:events'
 import { constants as fsConstants, realpathSync } from 'node:fs'
-import { access, open, readFile, stat } from 'node:fs/promises'
+import { access, open, readFile, readlink, stat } from 'node:fs/promises'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { Readable, type Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -33,6 +33,7 @@ import {
   BOOT_ID_PATH,
   EXEC_PRELUDE,
   HOST_START_SLACK_SECONDS,
+  PID_NAMESPACE_PATH,
   PIPE_DIAGNOSTIC_BYTES,
   PIPE_DIAGNOSTIC_WAIT_SECONDS,
   RUN_DRAIN_SECONDS,
@@ -536,7 +537,8 @@ async function startedAt(pid: number): Promise<number | null> {
 
 /**
  * This host's name and the boot it is in, which a process's pid and start
- * name it within; empty on a host that cannot say its boot. Mirrors Python's
+ * name it within, and on Linux the PID namespace too, since containers on one
+ * kernel share a boot; empty on a host that cannot say them. Mirrors Python's
  * `_host_boot`.
  */
 async function hostBoot(): Promise<string> {
@@ -544,6 +546,8 @@ async function hostBoot(): Promise<string> {
   try {
     if (process.platform === 'linux') {
       boot = (await readFile(BOOT_ID_PATH, 'utf8')).trim()
+      const namespace = await readlink(PID_NAMESPACE_PATH)
+      boot = boot === '' ? '' : `${boot}:${namespace}`
     } else if (process.platform === 'darwin') {
       const { stdout } = await promisify(execFile)('sysctl', ['-n', 'kern.boottime'])
       boot = stdout.split(',')[0]?.trim() ?? ''

@@ -22,6 +22,7 @@ import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.config import Context
+from mirage.execution.machine.types import FindingState
 from mirage.machine.constants import (
     CGROUP_LINE,
     EXEC_PRELUDE,
@@ -72,6 +73,8 @@ def test_a_program_in_a_session_of_its_own_runs_as_given():
 async def test_refuses_unusable_status_before_exec(
     monkeypatch, status, message
 ):
+    # A guest that is not running, or whose status cannot be read, ran
+    # nothing: the run ends 126 and says so, as any machine not reached.
     calls = []
 
     async def invoke(executable, hint, args, stdin, output, errors, **_):
@@ -83,16 +86,19 @@ async def test_refuses_unusable_status_before_exec(
     runtime = build_machine(
         "box", {"provider": "microsandbox", **{"sandbox": "box"}}
     )
-    with pytest.raises(RuntimeError, match=message):
-        await machine_answer(
-            runtime,
-            [],
-            Context(
-                flags={"c": "touch /must-not-exist"},
-                cwd=PathSpec.from_str_path("/"),
-            ),
-            kind="line",
-        )
+    answer = await machine_answer(
+        runtime,
+        [],
+        Context(
+            flags={"c": "touch /must-not-exist"},
+            cwd=PathSpec.from_str_path("/"),
+        ),
+        kind="line",
+    )
+    said = answer.stderr.decode()
+    assert answer.exit_code == 126
+    assert "could not reach microsandbox:box, so it did not run" in said
+    assert message in said
     # The cgroup probe asks first, and is refused as the run is.
     assert calls == [["status", "box", "--format", "json"]] * 2
 
@@ -112,6 +118,37 @@ async def test_status_failure_preserves_cli_error(monkeypatch):
         await MicrosandboxMachine(
             "box", config={"sandbox": "missing"}
         ).connect()
+
+
+# The doctor asks the guest's state, which asking never changes: a
+# paused guest is left paused, one not running says how to start it, and
+# a running one gets the doctor's line.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "state", "execs"),
+    [
+        (b'{"status":"Paused"}', FindingState.NOT_CHECKED, 0),
+        (b'{"status":"Stopped"}', FindingState.FAILED, 0),
+        (b'{"status":"Running"}', FindingState.OK, 1),
+    ],
+)
+async def test_the_doctor_reads_the_guest_state_and_resumes_none(
+    monkeypatch, status, state, execs
+):
+    calls = []
+
+    async def invoke(executable, hint, args, stdin, output, errors, **_):
+        calls.append(args)
+        await output(status if args[0] == "status" else b"D cgroup ro\n")
+        return RunResult(exit_code=0)
+
+    monkeypatch.setattr("mirage.machine.transport.run_program", invoke)
+    found = await MicrosandboxMachine(
+        "box", config={"sandbox": "box"}
+    ).doctor()
+    assert (found[0].check, found[0].state) == ("reachable", state)
+    assert not any(args[0] == "resume" for args in calls)
+    assert sum(args[0] == "exec" for args in calls) == execs
 
 
 SANDBOX = os.environ.get("MIRAGE_INTEG_MICROSANDBOX_SANDBOX")

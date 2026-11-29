@@ -466,6 +466,10 @@ export const MACHINE_LINE: readonly string[] = ['/bin/sh', '-c']
 // name it within.
 export const BOOT_ID_PATH = '/proc/sys/kernel/random/boot_id'
 
+// Where Linux names the PID namespace a process is in: containers on one
+// kernel share a boot, and a pid names a process only within its namespace.
+export const PID_NAMESPACE_PATH = '/proc/self/ns/pid'
+
 // How long a machine start under way, kept before its provider is asked,
 // holds the machine for its owner when no build can tell whether the owner
 // still runs (another host, a Worker, or a host with no `ps`): past it the
@@ -541,6 +545,12 @@ export const FUSERMOUNT_FIX = 'apt-get install fuse3'
 
 // What the doctor names for a Mac without macFUSE.
 export const MACFUSE_FIX = 'brew install --cask macfuse'
+
+// Why a Mac cannot take `mountType: 'ssh'`, which the mounts refuse there
+// whatever it has installed, and what the doctor names for it. Mirrors
+// Python's `SSH_ON_MAC` and `SSH_ON_MAC_FIX`.
+export const SSH_ON_MAC = 'mount_type ssh needs a Linux machine; a Mac takes mount_type mirage'
+export const SSH_ON_MAC_FIX = 'set mount_type: mirage for this machine'
 
 // Output as base64 lines per read, status on fd 3, for an exec that returns text.
 // How often something waiting for a process a scan found looks at the
@@ -633,14 +643,14 @@ export function runCgroup(tag: string, nonce: string): string {
 // keeps its output open (E2B, msb). Its first word is the `umask` the
 // session set, empty for a session that set none: the wrapper takes it for
 // itself, so its program starts under it (`umask 077; python3 gen.py`), and
-// drops the word; the next is the group its program joins (`runCgroup`,
+// drops the word. `$1` is then the group its program joins (`runCgroup`,
 // `CGROUP_JOIN`), empty where runs join none, which it removes once the
 // program has exited, and the tag's folder with it, when nothing the program
-// started is left there. After that `$1` is the run's own word, which no
-// program's output can know to forge; `$2` to `$4` the words a program the
-// machine cannot run is reported in (`PROGRAM_CHECK`); `$5` the tag's
-// assignment, exported for the program alone so the wrapper shows in no scan
-// and takes no signal by tag; then the program. The wrapper keeps every word
+// started is left there; `$2` the run's own word, which no program's output
+// can know to forge; `$3` to `$5` the words a program the machine cannot run
+// is reported in (`PROGRAM_CHECK`); `$6` the tag's assignment, exported for
+// the program alone so the wrapper shows in no scan and takes no signal by
+// tag; then the program. The wrapper keeps every word
 // positional, so it sets no name the program's environment would carry. The
 // subshell execs the program, so the pid the wrapper writes is the program's,
 // with its start in clock ticks, on stderr behind `RUN_PID_MARK` ahead of
@@ -655,7 +665,7 @@ export function runCgroup(tag: string, nonce: string): string {
 // and the program gets the real one back. It needs only a POSIX shell at
 // `/bin/sh`. Mirrors Python's `RUN_WRAPPER`.
 export const RUN_WRAPPER =
-  '[ -z "$1" ] || umask "$1"; g=$2; shift 2; ' +
+  '[ -z "$1" ] || umask "$1"; shift; ' +
   'exec 6>&2 2>/dev/null; ' +
   "( /bin/sh -c '" +
   CGROUP_JOIN +
@@ -663,15 +673,15 @@ export const RUN_WRAPPER =
   'set -- ${s##*)}; t=${20}; else t=$(' +
   darwinStart('$PPID') +
   '); fi; ' +
-  'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' sh "$g" || exit $?; ' +
-  'export "$5"; exec 2>&6 6>&-; ' +
-  '( set -- "$2" "$3" "$4" "$6"; ' +
+  'printf "\\036mirage-pid %s %s\\n" "$PPID" "$t" >&6\' sh "$1" || exit $?; ' +
+  'export "$6"; exec 2>&6 6>&-; ' +
+  '( set -- "$3" "$4" "$5" "$7"; ' +
   PROGRAM_CHECK +
   ' ) || exit $?; ' +
-  'shift 5; exec "$@" ); ' +
-  `s=$?; [ -z "$g" ] || PATH=${TOOLS_PATH} rmdir "$g" "\${g%/*}"; ` +
-  '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$1" "$s"; ' +
-  'printf "\\036mirage-exit %s %s\\n" "$1" "$s" >&6; exit "$s"'
+  'shift 6; exec "$@" ); ' +
+  `s=$?; [ -z "$1" ] || PATH=${TOOLS_PATH} rmdir "$1" "\${1%/*}"; ` +
+  '[ "$s" -gt 128 ] || printf "\\036mirage-done %s %s\\n" "$2" "$s"; ' +
+  'printf "\\036mirage-exit %s %s\\n" "$2" "$s" >&6; exit "$s"'
 
 // `RUN_WRAPPER` for a program whose stderr goes where its stdout goes
 // (`2>&1`): the program, and the check that reports one the machine cannot
