@@ -12,7 +12,7 @@ use super::meter::{Charge, Meter};
 use super::parse::Decoding;
 use super::regex::Matching;
 use super::time::{self, Clock};
-use super::value::{Deferring, Dumping, Object, Parsing, Retirement, Value, deferring};
+use super::value::{Deferring, Dumping, Object, Parsing, Retirement, Value, deferring_into};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Target {
@@ -284,9 +284,9 @@ impl Pending {
             Cfunc::Format if format == Some("json") => dump(),
             Cfunc::Format if format == Some("text") && !matches!(input, Value::String(_)) => dump(),
             Cfunc::FromJson => match input {
-                Value::String(text) => Ok(Pending::Parse(Box::new(Decoding::from_text(
-                    Arc::clone(text),
-                )))),
+                Value::String(text) => {
+                    Ok(Pending::Parse(Box::new(Decoding::from_text(text.clone()))))
+                }
                 _ => return None,
             },
             Cfunc::Minus => Ok(Pending::Subtract(Box::new(Subtracting::begin(args)?))),
@@ -352,6 +352,8 @@ pub(crate) struct Vm {
     limits: Limits,
     meter: Arc<Meter>,
     teardown: Vec<Retirement>,
+    /// The emptied list `next` defers dropped containers into.
+    sink: Vec<Retirement>,
     clock: Clock,
     pub(crate) steps: u64,
     pub(crate) host: Host,
@@ -367,9 +369,35 @@ impl Vm {
         limits: Limits,
         meter: Arc<Meter>,
     ) -> Self {
-        let nlocals = program.bytecodes[0].nlocals;
         let mut vm = Self::retiring(program, limits, meter);
-        vm.curr_frame = vm.arena.push(
+        vm.begin(input);
+        vm
+    }
+
+    /// Start a run in the place of this one, which retired whole, keeping
+    /// the room its stack and its lists of dead values grew to.
+    pub(crate) fn restart(
+        &mut self,
+        program: Arc<Program>,
+        input: Value,
+        limits: Limits,
+        meter: Arc<Meter>,
+    ) {
+        let arena = std::mem::take(&mut self.arena);
+        let teardown = std::mem::take(&mut self.teardown);
+        let sink = std::mem::take(&mut self.sink);
+        let retired = std::mem::take(&mut self.retired);
+        *self = Self::retiring(program, limits, meter);
+        self.arena = arena;
+        self.teardown = teardown;
+        self.sink = sink;
+        self.retired = retired;
+        self.begin(input);
+    }
+
+    fn begin(&mut self, input: Value) {
+        let nlocals = self.program.bytecodes[0].nlocals;
+        self.curr_frame = self.arena.push(
             0,
             Block::Frame(Frame {
                 bc: 0,
@@ -381,9 +409,8 @@ impl Vm {
                 _charge: Charge::open(nlocals * std::mem::size_of::<Value>()),
             }),
         );
-        vm.push(input);
-        vm.save(0, (vm.stk_top, vm.curr_frame));
-        vm
+        self.push(input);
+        self.save(0, (self.stk_top, self.curr_frame));
     }
 
     pub(crate) fn retiring(program: Arc<Program>, limits: Limits, meter: Arc<Meter>) -> Self {
@@ -407,6 +434,7 @@ impl Vm {
             limits,
             meter,
             teardown: Vec::new(),
+            sink: Vec::new(),
             clock: Clock::default(),
             steps: 0,
             host: Host::default(),
@@ -437,32 +465,35 @@ impl Vm {
             }
             if let Some(task) = &mut self.pending {
                 match task.retire() {
-                    Some(value) => self.teardown.push(Retirement::values(vec![value])),
+                    Some(value) => self.teardown.push(Retirement::value(value)),
                     None => self.pending = None,
                 }
                 continue;
             }
-            let values = match self.arena.entries.pop() {
+            let retirement = match self.arena.entries.pop() {
                 Some(entry) => match entry.block {
-                    Block::Value(value) => vec![value],
-                    Block::Frame(frame) => frame.locals,
-                    Block::Fork(fork) => vec![fork.value_at_path],
+                    Block::Value(value) => Retirement::value(value),
+                    Block::Frame(frame) => Retirement::values(frame.locals),
+                    Block::Fork(fork) => Retirement::value(fork.value_at_path),
                 },
                 None if !self.retiring_roots => {
                     self.retiring_roots = true;
-                    vec![
+                    for root in [
                         std::mem::replace(&mut self.path, Value::Null),
                         std::mem::replace(&mut self.value_at_path, Value::Null),
                         std::mem::replace(&mut self.host.env, Value::Null),
                         std::mem::replace(&mut self.host.origin, Value::Null),
                         std::mem::replace(&mut self.host.filename, Value::Null),
-                    ]
+                    ] {
+                        self.teardown.push(Retirement::value(root));
+                    }
+                    continue;
                 }
                 None => {
                     if let Some(raise) = self.error.take() {
                         match raise {
                             Raise::Error(value) | Raise::Own(value) => {
-                                self.teardown.push(Retirement::values(vec![value]))
+                                self.teardown.push(Retirement::value(value))
                             }
                             Raise::Wrapped(inner) => self.error = Some(*inner),
                         }
@@ -470,13 +501,13 @@ impl Vm {
                     }
                     if let Some(halt) = self.halted.take() {
                         if let Some(value) = halt.message {
-                            self.teardown.push(Retirement::values(vec![value]));
+                            self.teardown.push(Retirement::value(value));
                         }
                         continue;
                     }
                     if let Some(reply) = self.host.reply.take() {
                         if let Reply::Value(value) = reply {
-                            self.teardown.push(Retirement::values(vec![value]));
+                            self.teardown.push(Retirement::value(value));
                         }
                         continue;
                     }
@@ -486,7 +517,7 @@ impl Vm {
                     break;
                 }
             };
-            self.teardown.push(Retirement::values(values));
+            self.teardown.push(retirement);
         }
         self.arena.entries.is_empty()
             && self.teardown.is_empty()
@@ -515,7 +546,7 @@ impl Vm {
         }
         if let Some(task) = self.retired.last_mut() {
             match task.retire() {
-                Some(value) => self.teardown.push(Retirement::values(vec![value])),
+                Some(value) => self.teardown.push(Retirement::value(value)),
                 None => {
                     self.retired.pop();
                 }
@@ -526,7 +557,7 @@ impl Vm {
     }
 
     pub(crate) fn retire_value(&mut self, value: Value) {
-        self.teardown.push(Retirement::values(vec![value]));
+        self.teardown.push(Retirement::value(value));
     }
 
     pub(crate) fn retire_reading(&mut self, parsing: Box<Parsing>) {
@@ -534,7 +565,11 @@ impl Vm {
     }
 
     pub(crate) fn retire_output(&mut self, dumping: Dumping) {
-        self.retired.push(Pending::Dump(Box::new(dumping)));
+        match dumping.into_retired() {
+            Ok(values) if values.is_empty() => {}
+            Ok(values) => self.teardown.push(Retirement::values(values)),
+            Err(dumping) => self.retired.push(Pending::Dump(Box::new(dumping))),
+        }
     }
 
     fn push(&mut self, value: Value) {
@@ -629,6 +664,17 @@ impl Vm {
         self.subexp_nest == 0 && matches!(self.path, Value::Array(_))
     }
 
+    /// A value a path expression reaches, given an identity of its own
+    /// while a path is tracked, so only the copies the expression passes on
+    /// are the value at the path.
+    fn tracked(&self, value: Value) -> Value {
+        if self.tracking() {
+            value.owned()
+        } else {
+            value
+        }
+    }
+
     fn path_intact(&self, curr: &Value) -> bool {
         !self.tracking() || curr.identical(&self.value_at_path)
     }
@@ -671,9 +717,11 @@ impl Vm {
     /// A container whose last reference drops meanwhile is freed with the
     /// run's other dead values, one node a step.
     pub(crate) fn next(&mut self, budget: &mut u64) -> Next {
-        let deferred = deferring();
+        let deferred = deferring_into(std::mem::take(&mut self.sink));
         let next = self.advance(budget, &deferred);
-        self.teardown.extend(deferred.finish());
+        let mut sink = deferred.finish();
+        self.teardown.append(&mut sink);
+        self.sink = sink;
         next
     }
 
@@ -905,6 +953,7 @@ impl Vm {
                 };
                 match found {
                     Ok(v) => {
+                        let v = self.tracked(v);
                         self.path_append(k, v.clone());
                         self.push(v);
                     }
@@ -1150,7 +1199,7 @@ impl Vm {
                 items.get(at).cloned(),
             ),
             Value::Object(fields) => match fields.entry(at) {
-                Some((k, v)) => (fields.len(), Value::String(k.text()), Some(v.clone())),
+                Some((k, v)) => (fields.len(), Value::string(k.text()), Some(v.clone())),
                 None => (fields.len(), Value::Null, None),
             },
             _ => unreachable!("EACH over a scalar"),
@@ -1164,6 +1213,7 @@ impl Vm {
             self.push(Value::number(at as f64));
             self.save(pc, spos);
         }
+        let item = self.tracked(item);
         self.path_append(key, item.clone());
         self.push(item);
         Flow::Go
@@ -1221,6 +1271,7 @@ impl Vm {
                 other => Arc::make_mut(items).push(other.clone()),
             }
         }
+        let found = found.owned();
         self.value_at_path = found.clone();
         Ok(found)
     }

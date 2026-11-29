@@ -7,8 +7,8 @@ use serde::Deserialize;
 use super::meter::{self, Charge};
 use super::unicode::{BLOCK, Bytes, DecodeCursor, JsonString, decode_slice};
 use super::value::{
-    Key, Keys, LITERAL, List, MAX_DEPTH, Number, NumberReading, Object, Retirement, Text, Value,
-    number_token,
+    Key, Keys, LITERAL, List, MAX_DEPTH, Number, NumberReading, Object, Retirement, Str, Text,
+    Value, number_token,
 };
 use crate::{Stream, StreamError, constants::WORK};
 use std::sync::Arc;
@@ -55,20 +55,18 @@ enum Container {
     Key,
 }
 
+/// The most entries an array or object being read keeps on the scanner's
+/// own stack, where it is built at its exact size when it closes.
+const SMALL: usize = 8;
+
 /// Under values, an array or object being read, and the key its next
-/// value goes under.
+/// value goes under: one of at most [`SMALL`] entries so far held on the
+/// scanner's stack from where it starts, or a larger one in its own.
 enum Open {
+    Items(usize),
+    Fields(usize, Option<Key>),
     Array(List),
     Object(Object, Option<Key>),
-}
-
-impl Open {
-    fn close(self) -> Value {
-        match self {
-            Self::Array(items) => Value::Array(Arc::new(items)),
-            Self::Object(fields, _) => Value::object(fields),
-        }
-    }
 }
 
 /// An object key on a `--stream` path: its bytes as read, or under
@@ -372,9 +370,18 @@ impl Token {
         }
     }
 
-    fn string(bytes: Bytes, streaming: bool, values: bool) -> Self {
+    /// A string token, decoded under values into `buffer` when one is
+    /// given, else a buffer of its own.
+    fn string(bytes: Bytes, streaming: bool, values: bool, buffer: Option<Vec<u8>>) -> Self {
         let decoded = if values {
-            let buffer = Vec::with_capacity(bytes.len());
+            let buffer = match buffer {
+                Some(mut buffer) => {
+                    buffer.clear();
+                    buffer.reserve(bytes.len());
+                    buffer
+                }
+                None => Vec::with_capacity(bytes.len()),
+            };
             let charge = Charge::open(buffer.capacity());
             Captured::Buffer(buffer, charge)
         } else {
@@ -863,7 +870,16 @@ pub(crate) struct Scanner {
     values: bool,
     /// Under values, the arrays and objects open around the next value.
     opened: Vec<Open>,
+    /// Under values, the items of the small arrays open, innermost last.
+    items: Vec<Value>,
+    /// Under values, the fields of the small objects open, innermost last.
+    fields: Vec<(Key, Value)>,
+    /// Under values, the keys read so far, which every later document of
+    /// the stream shares.
     keys: Keys,
+    /// Under values, the buffer the next string decodes into, given back
+    /// once its text is taken: a key found, a value copied.
+    text_buffer: Option<Vec<u8>>,
     /// Under values, what an abandoned document held, freed a node a
     /// step.
     retiring: Vec<Retirement>,
@@ -938,7 +954,10 @@ impl Scanner {
             old_paths: VecDeque::new(),
             values,
             opened: Vec::new(),
+            items: Vec::new(),
+            fields: Vec::new(),
             keys: Keys::default(),
+            text_buffer: None,
             retiring: Vec::new(),
             scanned: None,
             charge: Charge::open(0),
@@ -952,14 +971,59 @@ impl Scanner {
     }
 
     fn recharge(&mut self) {
-        self.charge
-            .set(self.opened.capacity() * std::mem::size_of::<Open>() + self.keys.bytes());
+        self.charge.set(
+            self.opened.capacity() * std::mem::size_of::<Open>()
+                + self.items.capacity() * std::mem::size_of::<Value>()
+                + self.fields.capacity() * std::mem::size_of::<(Key, Value)>()
+                + self.text_buffer.as_ref().map_or(0, Vec::capacity)
+                + self.keys.bytes(),
+        );
+    }
+
+    /// The value a leaf read under values is: a string copied out of the
+    /// buffer it decoded into, which the next string decodes into.
+    fn value_of(&mut self, leaf: Leaf) -> Value {
+        match leaf {
+            Leaf::Text(text) => {
+                let value = Value::parsed(&text);
+                self.give_back(text);
+                value
+            }
+            leaf => leaf.into_value(),
+        }
+    }
+
+    /// Keep the buffer a string's text decoded into for the next string,
+    /// unless it grew past a block.
+    fn give_back(&mut self, text: String) {
+        let buffer = text.into_bytes();
+        if buffer.capacity() <= BLOCK {
+            self.text_buffer = Some(buffer);
+        }
+    }
+
+    /// The value an array or object being read is once it closes: a small
+    /// one taken off the scanner's stack at its exact size.
+    fn close(&mut self, open: Open) -> Value {
+        match open {
+            Open::Items(start) => Value::array(self.items.drain(start..).collect()),
+            Open::Fields(start, _) => {
+                let fields = self.fields.drain(start..);
+                let mut object = Object::with_capacity(fields.len());
+                for (key, value) in fields {
+                    object.insert(key, value);
+                }
+                Value::object(object)
+            }
+            Open::Array(items) => Value::Array(Arc::new(items)),
+            Open::Object(fields, _) => Value::object(fields),
+        }
     }
 
     /// Leave a value given up to be freed a node a step.
     pub(crate) fn retire(&mut self, value: Value) {
         if matches!(value, Value::Array(_) | Value::Object(_)) {
-            self.retiring.push(Retirement::values(vec![value]));
+            self.retiring.push(Retirement::value(value));
         }
     }
 
@@ -1010,7 +1074,10 @@ impl Scanner {
             self.old_paths.push_back(std::mem::take(&mut self.path));
         }
         if !self.opened.is_empty() {
-            let opened = self.opened.drain(..).map(Open::close).collect();
+            let mut opened = Vec::with_capacity(self.opened.len());
+            while let Some(open) = self.opened.pop() {
+                opened.push(self.close(open));
+            }
             self.retiring.push(Retirement::values(opened));
         }
         self.keys.clear();
@@ -1130,9 +1197,8 @@ impl Scanner {
                 Mutation::None,
             )));
         } else if self.values {
-            self.keys.clear();
-            self.recharge();
-            self.emission = Some(Emission::Value(leaf.into_value()));
+            let value = self.value_of(leaf);
+            self.emission = Some(Emission::Value(value));
         } else {
             self.discard_leaf(leaf);
             let mut bytes = std::mem::take(&mut self.document);
@@ -1197,9 +1263,9 @@ impl Scanner {
                 });
                 if self.values {
                     self.opened.push(if ch == b'[' {
-                        Open::Array(List::default())
+                        Open::Items(self.items.len())
                     } else {
-                        Open::Object(Object::default(), None)
+                        Open::Fields(self.fields.len(), None)
                     });
                     self.recharge();
                 }
@@ -1216,8 +1282,11 @@ impl Scanner {
                 }
                 let leaf = self.next.take().unwrap();
                 if let Leaf::Text(text) = leaf {
-                    let key = self.keys.key(text);
-                    if let Some(Open::Object(_, slot)) = self.opened.last_mut() {
+                    let key = self.keys.key(&text);
+                    self.give_back(text);
+                    if let Some(Open::Object(_, slot) | Open::Fields(_, slot)) =
+                        self.opened.last_mut()
+                    {
                         *slot = Some(key);
                     }
                     self.recharge();
@@ -1291,13 +1360,40 @@ impl Scanner {
             self.discard_leaf(leaf);
             return;
         }
-        let value = leaf.into_value();
-        match self.opened.last_mut() {
-            Some(Open::Array(items)) => items.push(value),
-            Some(Open::Object(fields, key)) => {
+        let value = self.value_of(leaf);
+        let held = (self.items.capacity(), self.fields.capacity());
+        let open = self
+            .opened
+            .last_mut()
+            .expect("an element inside a container");
+        match open {
+            Open::Items(start) if self.items.len() - *start < SMALL => self.items.push(value),
+            Open::Items(start) => {
+                let mut items = Vec::with_capacity(2 * SMALL);
+                items.extend(self.items.drain(*start..));
+                items.push(value);
+                *open = Open::Array(List::new(items));
+            }
+            Open::Fields(start, key) => {
+                let key = key.take().expect("a key read before its value");
+                if self.fields.len() - *start < SMALL {
+                    self.fields.push((key, value));
+                } else {
+                    let mut object = Object::with_capacity(2 * SMALL);
+                    for (key, value) in self.fields.drain(*start..) {
+                        object.insert(key, value);
+                    }
+                    object.insert(key, value);
+                    *open = Open::Object(object, None);
+                }
+            }
+            Open::Array(items) => items.push(value),
+            Open::Object(fields, key) => {
                 fields.insert(key.take().expect("a key read before its value"), value);
             }
-            None => unreachable!("an element outside a container"),
+        }
+        if held != (self.items.capacity(), self.fields.capacity()) {
+            self.recharge();
         }
     }
 
@@ -1306,7 +1402,8 @@ impl Scanner {
         if !self.values {
             return leaf;
         }
-        let value = self.opened.pop().expect("an open container").close();
+        let open = self.opened.pop().expect("an open container");
+        let value = self.close(open);
         self.recharge();
         Leaf::Value(value)
     }
@@ -1677,10 +1774,16 @@ impl Scanner {
             }
             Lex::String if ch == b'"' => {
                 self.last_ws = false;
+                let buffer = if self.values && !self.config.streaming {
+                    self.text_buffer.take()
+                } else {
+                    None
+                };
                 self.task = Some(Token::string(
                     self.take_token(),
                     self.config.streaming,
                     self.values,
+                    buffer,
                 ));
             }
             Lex::String | Lex::Escape => {
@@ -1758,7 +1861,7 @@ impl Scanner {
             .map(
                 |at| match self.path.get(at).expect("a path as long as its event") {
                     Path::Index(index) => Value::Number(Number::literal(&index.to_string())),
-                    Path::Key(Some(Name::Text(text))) => Value::String(Arc::clone(text)),
+                    Path::Key(Some(Name::Text(text))) => Value::string(Arc::clone(text)),
                     Path::Key(None) => Value::Null,
                     Path::Key(Some(Name::Bytes(_))) => unreachable!("a name kept as text"),
                 },
@@ -2066,7 +2169,7 @@ impl Wrapping {
 }
 
 enum DecodeText {
-    Shared(Arc<Text>),
+    Shared(Str),
     Raw { bytes: Vec<u8>, _charge: Charge },
 }
 
@@ -2123,7 +2226,7 @@ impl Decoding {
         })
     }
 
-    pub(crate) fn from_text(text: Arc<Text>) -> Self {
+    pub(crate) fn from_text(text: Str) -> Self {
         Self::open(DecodeText::Shared(text))
     }
 
@@ -2699,9 +2802,68 @@ mod tests {
             }
             assert!(streaming || drains > 1, "{drains} drains");
             assert!(scanner.retiring.is_empty() && scanner.opened.is_empty());
+            assert!(scanner.items.is_empty() && scanner.fields.is_empty());
             drop(scanner);
             assert_eq!(meter.live(), 0);
         }
+    }
+
+    #[test]
+    fn small_and_spilled_containers_read_as_their_text() {
+        let mut data = String::new();
+        for len in [0, 1, SMALL - 1, SMALL, SMALL + 1, 3 * SMALL] {
+            let items: Vec<String> = (0..len)
+                .map(|n| format!("[{n},{{\"k{}\":{n},\"k0\":[]}}]", n % 3))
+                .collect();
+            data.push_str(&format!("[{}]\n", items.join(",")));
+            let fields: Vec<String> = (0..len)
+                .map(|n| format!("\"k{}\":[{n},{{\"x\":{n}}}]", n % (SMALL + 2)))
+                .collect();
+            data.push_str(&format!("{{{}}}\n", fields.join(",")));
+        }
+        for chunk in [1, 7, WORK] {
+            assert_eq!(
+                collect_values(data.as_bytes(), false, false, chunk),
+                reparsed(data.as_bytes(), false, false, chunk),
+                "chunk {chunk}"
+            );
+        }
+    }
+
+    #[test]
+    fn documents_of_one_stream_share_short_keys_and_keep_short_strings_inline() {
+        let long = "k".repeat(100);
+        let data = format!(
+            "{{\"name\":\"ab\",\"{long}\":\"{}\"}} {{\"name\":1,\"{long}\":2}}",
+            "x".repeat(15)
+        );
+        let mut scanner = Scanner::values(false, false);
+        let mut read = Vec::new();
+        scanner.feed(data.as_bytes(), &mut Vec::new()).unwrap();
+        read.extend(scanner.take());
+        scanner.finish(&mut Vec::new()).unwrap();
+        read.extend(scanner.take());
+        while scanner.busy() {
+            scanner.drain(&mut Vec::new()).unwrap();
+            read.extend(scanner.take());
+        }
+        let [
+            Scanned::Value(Value::Object(first)),
+            Scanned::Value(Value::Object(second)),
+        ] = read.as_slice()
+        else {
+            panic!("two objects");
+        };
+        fn key(object: &Object, at: usize) -> Arc<Text> {
+            object.entry(at).expect("a field").0.text()
+        }
+        assert!(Arc::ptr_eq(&key(first, 0), &key(second, 0)));
+        assert!(!Arc::ptr_eq(&key(first, 1), &key(second, 1)));
+        let strings: Vec<bool> = first
+            .iter()
+            .map(|(_, value)| matches!(value, Value::String(Str::Inline(_))))
+            .collect();
+        assert_eq!(strings, [true, false]);
     }
 
     /// How much of a long literal's text the scanner has gathered.

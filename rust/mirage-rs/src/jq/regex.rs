@@ -1,19 +1,17 @@
 // Adapted from jq 1.8.2 (MIT), src/builtin.c. See licenses/third_party/jq.txt.
 
-use std::sync::Arc;
-
 use super::fault::{Fault, array_limit, type_error};
 use super::meter::Limits;
 use super::meter::{self, Charge};
 use super::onig::{Options, Regex, Region, Search};
-use super::value::{Key, Object, Text, Value};
+use super::value::{Key, Object, Str, Value};
 use crate::regex::Step;
 
 /// One `_match_impl` call in progress: jq's f_match, whose search can stop
 /// when the step budget runs out and go on at the next drain.
 pub(crate) struct Matching {
     regex: Regex,
-    input: Arc<Text>,
+    input: Str,
     test: bool,
     global: bool,
     search: Search,
@@ -142,7 +140,7 @@ impl Matching {
         let charge = Charge::open(names.capacity() * std::mem::size_of::<Value>());
         Ok(Matching {
             regex,
-            input: Arc::clone(text),
+            input: text.clone(),
             test,
             global,
             search: Search::new(0),
@@ -156,7 +154,7 @@ impl Matching {
     /// Searches on, spending `budget`: None when it ran out before the
     /// answer.
     pub(crate) fn run(&mut self, budget: &mut u64, limits: Limits) -> Option<Result<Value, Fault>> {
-        let input = Arc::clone(&self.input);
+        let input = self.input.clone();
         let text = input.as_bytes();
         if *budget == 0 {
             *budget = 1;

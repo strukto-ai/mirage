@@ -410,6 +410,26 @@ const CASES: &[(&str, &str, &[&str])] = &[
     ),
     ("getpath([\"a\",\"b\"])", "null", &["null"]),
     (
+        r#"try path(.a | . + "") catch ."#,
+        r#"{"a":"x"}"#,
+        &[r#""Invalid path expression with result \"x\"""#],
+    ),
+    (
+        r#"try path(.a | "x") catch ."#,
+        r#"{"a":"x"}"#,
+        &[r#""Invalid path expression with result \"x\"""#],
+    ),
+    (
+        r#". as {b: $v} | try path(.a | $v) catch ."#,
+        r#"{"a":"x","b":"x"}"#,
+        &[r#""Invalid path expression with result \"x\"""#],
+    ),
+    (
+        r#"path(.a | if . == "x" then . else "y" end), path(getpath(["b"]))"#,
+        r#"{"a":"x","b":"x"}"#,
+        &[r#"["a"]"#, r#"["b"]"#],
+    ),
+    (
         "[tostream]",
         r#"{"a":[1]}"#,
         &[r#"[[["a",0],1],[["a",0]],[["a"]]]"#],
