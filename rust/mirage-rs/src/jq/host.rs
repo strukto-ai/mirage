@@ -168,6 +168,12 @@ impl Host {
         self.reply = Some(reply);
     }
 
+    /// The reply waiting, its charge released with it.
+    pub(crate) fn take_reply(&mut self) -> Option<Reply> {
+        self.reply_charge.set(0);
+        self.reply.take()
+    }
+
     pub(crate) fn queue(&mut self, message: Message) {
         let text = match &message {
             Message::Debug(text) | Message::Stderr(text) => text,

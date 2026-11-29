@@ -970,20 +970,25 @@ impl Scanner {
         self.scanned.take()
     }
 
+    /// The bytes the scanner itself holds under values.
+    fn held(&self) -> usize {
+        self.opened.capacity() * std::mem::size_of::<Open>()
+            + self.items.capacity() * std::mem::size_of::<Value>()
+            + self.fields.capacity() * std::mem::size_of::<(Key, Value)>()
+            + self.text_buffer.as_ref().map_or(0, Vec::capacity)
+            + self.keys.bytes()
+    }
+
     fn recharge(&mut self) {
-        self.charge.set(
-            self.opened.capacity() * std::mem::size_of::<Open>()
-                + self.items.capacity() * std::mem::size_of::<Value>()
-                + self.fields.capacity() * std::mem::size_of::<(Key, Value)>()
-                + self.text_buffer.as_ref().map_or(0, Vec::capacity)
-                + self.keys.bytes(),
-        );
+        self.charge.set(self.held());
     }
 
     /// The value a leaf read under values is: a string copied out of the
-    /// buffer it decoded into, which the next string decodes into.
+    /// buffer it decoded into, which the next string decodes into, or one
+    /// that grew past a block taking that buffer as its text.
     fn value_of(&mut self, leaf: Leaf) -> Value {
         match leaf {
+            Leaf::Text(text) if text.capacity() > BLOCK => Value::parsed_owned(text),
             Leaf::Text(text) => {
                 let value = Value::parsed(&text);
                 self.give_back(text);
@@ -994,11 +999,12 @@ impl Scanner {
     }
 
     /// Keep the buffer a string's text decoded into for the next string,
-    /// unless it grew past a block.
+    /// unless it grew past a block, and count it as the scanner's again.
     fn give_back(&mut self, text: String) {
         let buffer = text.into_bytes();
         if buffer.capacity() <= BLOCK {
             self.text_buffer = Some(buffer);
+            self.recharge();
         }
     }
 
@@ -1376,7 +1382,11 @@ impl Scanner {
             }
             Open::Fields(start, key) => {
                 let key = key.take().expect("a key read before its value");
-                if self.fields.len() - *start < SMALL {
+                let repeated = self.fields[*start..].iter_mut().find(|(at, _)| *at == key);
+                if let Some((_, slot)) = repeated {
+                    let replaced = std::mem::replace(slot, value);
+                    self.retire(replaced);
+                } else if self.fields.len() - *start < SMALL {
                     self.fields.push((key, value));
                 } else {
                     let mut object = Object::with_capacity(2 * SMALL);
@@ -1779,6 +1789,9 @@ impl Scanner {
                 } else {
                     None
                 };
+                if buffer.is_some() {
+                    self.recharge();
+                }
                 self.task = Some(Token::string(
                     self.take_token(),
                     self.config.streaming,
@@ -2828,6 +2841,72 @@ mod tests {
                 "chunk {chunk}"
             );
         }
+    }
+
+    #[test]
+    fn the_scanner_charges_what_it_holds_after_every_step() {
+        let meter = Arc::new(meter::Meter::default());
+        let _installed = meter::install(&meter);
+        let key = "k".repeat(4000);
+        let mut texts = Texts(0x2545_f491_4f6c_dd1d);
+        let mut cases = vec![
+            format!(
+                "{{\"{key}\":\"{}\",\"{key}\":[\"{}\"]}}",
+                "v".repeat(3000),
+                "w".repeat(20)
+            ),
+            format!("[\"{}\",\"ab\",{{\"{key}\":1}}]", "x".repeat(70_000)),
+        ];
+        cases.extend((0..300).map(|_| String::from_utf8_lossy(&texts.text(false)).into_owned()));
+        for data in &cases {
+            for chunk in [1, 7, WORK] {
+                let mut scanner = Scanner::values(false, false);
+                let check = |scanner: &Scanner| {
+                    assert_eq!(
+                        scanner.charge.bytes(),
+                        scanner.held(),
+                        "{data:?} chunk {chunk}"
+                    );
+                };
+                for input in data.as_bytes().chunks(chunk) {
+                    scanner.feed(input, &mut Vec::new()).unwrap();
+                    check(&scanner);
+                    scanner.take();
+                    while scanner.busy() {
+                        scanner.drain(&mut Vec::new()).unwrap();
+                        check(&scanner);
+                        scanner.take();
+                    }
+                }
+                scanner.finish(&mut Vec::new()).unwrap();
+                check(&scanner);
+            }
+        }
+    }
+
+    #[test]
+    fn a_repeated_key_in_a_small_object_keeps_only_its_last_value() {
+        let mut scanner = Scanner::values(false, false);
+        let data = format!(r#"{{"a":[1],"b":2,"a":["{}"],"a":[3],"#, "x".repeat(1000));
+        scanner.feed(data.as_bytes(), &mut Vec::new()).unwrap();
+        while scanner.busy() {
+            scanner.drain(&mut Vec::new()).unwrap();
+        }
+        let held: Vec<(&str, String)> = scanner
+            .fields
+            .iter()
+            .map(|(key, value)| (&**key, value.dump()))
+            .collect();
+        assert_eq!(held, [("a", "[3]".to_string()), ("b", "2".to_string())]);
+        scanner.feed(br#""c":4}"#, &mut Vec::new()).unwrap();
+        while scanner.busy() {
+            scanner.drain(&mut Vec::new()).unwrap();
+        }
+        scanner.finish(&mut Vec::new()).unwrap();
+        let Some(Scanned::Value(value)) = scanner.take() else {
+            panic!("one object");
+        };
+        assert_eq!(value.dump(), r#"{"a":[3],"b":2,"c":4}"#);
     }
 
     #[test]

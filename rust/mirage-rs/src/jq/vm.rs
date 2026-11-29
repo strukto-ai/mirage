@@ -505,13 +505,16 @@ impl Vm {
                         }
                         continue;
                     }
-                    if let Some(reply) = self.host.reply.take() {
+                    if let Some(reply) = self.host.take_reply() {
                         if let Reply::Value(value) = reply {
                             self.teardown.push(Retirement::value(value));
                         }
                         continue;
                     }
                     if self.host.messages.pop().is_some() {
+                        if self.host.messages.is_empty() {
+                            self.host.reset_messages();
+                        }
                         continue;
                     }
                     break;
@@ -662,17 +665,6 @@ impl Vm {
 
     fn tracking(&self) -> bool {
         self.subexp_nest == 0 && matches!(self.path, Value::Array(_))
-    }
-
-    /// A value a path expression reaches, given an identity of its own
-    /// while a path is tracked, so only the copies the expression passes on
-    /// are the value at the path.
-    fn tracked(&self, value: Value) -> Value {
-        if self.tracking() {
-            value.owned()
-        } else {
-            value
-        }
     }
 
     fn path_intact(&self, curr: &Value) -> bool {
@@ -953,7 +945,6 @@ impl Vm {
                 };
                 match found {
                     Ok(v) => {
-                        let v = self.tracked(v);
                         self.path_append(k, v.clone());
                         self.push(v);
                     }
@@ -1213,7 +1204,6 @@ impl Vm {
             self.push(Value::number(at as f64));
             self.save(pc, spos);
         }
-        let item = self.tracked(item);
         self.path_append(key, item.clone());
         self.push(item);
         Flow::Go
@@ -1271,7 +1261,6 @@ impl Vm {
                 other => Arc::make_mut(items).push(other.clone()),
             }
         }
-        let found = found.owned();
         self.value_at_path = found.clone();
         Ok(found)
     }

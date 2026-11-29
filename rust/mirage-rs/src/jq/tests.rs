@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use super::compile::compile;
 use super::eval::{DEBUG, ERROR, HALT, OUTPUT, PRINT, STDERR};
+use super::host::{Message, Reply};
 use super::meter::Limits;
 use super::meter::{self, Meter};
 use super::value::{Value, parse_json};
@@ -428,6 +429,15 @@ const CASES: &[(&str, &str, &[&str])] = &[
         r#"path(.a | if . == "x" then . else "y" end), path(getpath(["b"]))"#,
         r#"{"a":"x","b":"x"}"#,
         &[r#"["a"]"#, r#"["b"]"#],
+    ),
+    (
+        ".a as $v | path(.a | $v), path(.a as $v | .a | $v), (try path(.b as $v | .a | $v) catch .)",
+        r#"{"a":"x","b":"y"}"#,
+        &[
+            r#"["a"]"#,
+            r#"["a"]"#,
+            r#""Invalid path expression with result \"y\"""#,
+        ],
     ),
     (
         "[tostream]",
@@ -3939,6 +3949,33 @@ fn retirement_releases_cancelled_and_completed_pending_tasks() {
     while !vm.retire(1) {}
     drop(vm);
     assert_eq!(meter.live(), 0);
+}
+
+#[test]
+fn a_retired_run_kept_for_reuse_charges_nothing_it_freed() {
+    let program = Arc::new(compile(".", &HashMap::new()).unwrap());
+    let retired = |load: fn(&mut Vm)| {
+        let meter = Arc::new(Meter::default());
+        let _installed = meter::install(&meter);
+        let mut vm = Vm::start(
+            Arc::clone(&program),
+            Value::Null,
+            LIMITS,
+            Arc::clone(&meter),
+        );
+        load(&mut vm);
+        while !vm.retire(1) {}
+        meter.live() - vm.host.messages.capacity() * std::mem::size_of::<Message>()
+    };
+    let idle = retired(|_| {});
+    assert_eq!(
+        retired(|vm| vm.host.set_reply(Reply::Error("e".repeat(100_000)))),
+        idle
+    );
+    assert_eq!(
+        retired(|vm| vm.host.queue(Message::Debug("d".repeat(100_000)))),
+        idle
+    );
 }
 
 #[test]

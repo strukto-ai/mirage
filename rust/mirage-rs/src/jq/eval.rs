@@ -339,7 +339,8 @@ pub(super) struct Eval {
     /// The printer of the last output printed whole, which prints the next.
     printed: Option<Box<Formatting>>,
     /// The last run, once it retired whole, which the next document's run
-    /// takes the place of.
+    /// takes the place of. Its buffers count against the memory limit, so
+    /// input that fits only without them takes their place.
     retired: Option<Box<Vm>>,
     state: State,
 }
@@ -488,7 +489,12 @@ impl Stream for Eval {
             .len()
             .saturating_add(input.len())
             .saturating_sub(self.pending.capacity());
-        if self.input_limited || self.meter.live().saturating_add(growth) > self.limits.memory {
+        let over = |eval: &Self| eval.meter.live().saturating_add(growth) > eval.limits.memory;
+        if !self.input_limited && self.retired.is_some() && over(self) {
+            self.retired = None;
+            self.meter.reset();
+        }
+        if self.input_limited || over(self) {
             self.input_limited = true;
             return Ok(());
         }
@@ -955,5 +961,40 @@ impl Eval {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_that_fits_only_without_the_kept_run_takes_its_place() {
+        let program = "if type == \"number\" then def f: if . > 0 then [. - 1 | f] else . end; f else length end";
+        let memory = 4_000_000;
+        let config = serde_json::json!({"program": program, "memory": memory});
+        let mut eval = compile(config.to_string().as_bytes()).unwrap();
+        let mut wire = Vec::new();
+        let mut run = |eval: &mut Eval| {
+            eval.feed(b"3000", &mut wire).unwrap();
+            eval.finish(&mut wire).unwrap();
+            while eval.busy() {
+                eval.drain(&mut wire).unwrap();
+            }
+            assert!(eval.retired.is_some(), "the run is kept");
+            eval.meter.live()
+        };
+        let with = run(&mut eval);
+        eval.retired = None;
+        let without = eval.meter.live();
+        assert!(with > without, "the kept run holds its arena");
+        eval.begin(b"{}").unwrap();
+        assert_eq!(run(&mut eval), with);
+        eval.begin(b"{}").unwrap();
+        let fits = memory - without + eval.pending.capacity();
+        let input = format!("\"{}\"", "x".repeat(fits - 2));
+        eval.feed(input.as_bytes(), &mut wire).unwrap();
+        assert!(!eval.input_limited);
+        assert!(eval.retired.is_none());
     }
 }
