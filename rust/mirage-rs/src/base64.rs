@@ -159,56 +159,92 @@ struct Decoder {
     padding: bool,
 }
 
-fn digit_of(byte: u8) -> Option<u32> {
-    match byte {
-        b'A'..=b'Z' => Some(u32::from(byte - b'A')),
-        b'a'..=b'z' => Some(u32::from(byte - b'a') + 26),
-        b'0'..=b'9' => Some(u32::from(byte - b'0') + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
+/// Each byte's digit, or `NOT_A_DIGIT` for a byte outside the alphabet.
+const DIGITS: [u8; 256] = {
+    let mut digits = [NOT_A_DIGIT; 256];
+    let mut index = 0;
+    while index < ALPHABET.len() {
+        digits[ALPHABET[index] as usize] = index as u8;
+        index += 1;
     }
+    digits
+};
+const NOT_A_DIGIT: u8 = 0x80;
+
+fn digit_of(byte: u8) -> Option<u32> {
+    let digit = DIGITS[usize::from(byte)];
+    (digit != NOT_A_DIGIT).then_some(u32::from(digit))
+}
+
+/// Decode the whole groups of four digits at the start of `input`, up to
+/// the first group holding any other byte; returns the bytes decoded.
+fn whole_groups(input: &[u8], out: &mut Vec<u8>) -> usize {
+    let mut read = 0;
+    for group in input.chunks_exact(4) {
+        let [a, b, c, d] = [0, 1, 2, 3].map(|at| DIGITS[usize::from(group[at])]);
+        if (a | b | c | d) & NOT_A_DIGIT != 0 {
+            break;
+        }
+        let value =
+            (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+        out.extend_from_slice(&value.to_be_bytes()[1..]);
+        read += 4;
+    }
+    read
 }
 
 impl Decoder {
     fn stray_bits(&self) -> bool {
         self.digits != 0 && self.value & ((1 << (2 * (4 - self.digits))) - 1) != 0
     }
+
+    fn byte(&mut self, byte: u8, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        let digit = digit_of(byte);
+        if byte == b'\n' || (self.ignore_garbage && digit.is_none() && byte != b'=') {
+            return Ok(());
+        }
+        if self.padding {
+            if byte != b'=' {
+                return Err(StreamError::new(INVALID));
+            }
+            self.padding = false;
+        } else if let Some(digit) = digit {
+            self.value = (self.value << 6) | digit;
+            self.digits += 1;
+            if self.digits >= 2 {
+                out.push(((self.value >> (2 * (4 - self.digits))) & 255) as u8);
+            }
+            if self.digits == 4 {
+                self.digits = 0;
+                self.value = 0;
+            }
+        } else if byte == b'=' && (self.digits == 2 || self.digits == 3) {
+            if self.stray_bits() {
+                return Err(StreamError::new(INVALID));
+            }
+            self.padding = self.digits == 2;
+            self.digits = 0;
+            self.value = 0;
+        } else {
+            return Err(StreamError::new(INVALID));
+        }
+        Ok(())
+    }
 }
 
 impl Stream for Decoder {
-    fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+    fn feed(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
         out.reserve(input.len() / 4 * 3 + 3);
-        for &byte in input {
-            let digit = digit_of(byte);
-            if byte == b'\n' || (self.ignore_garbage && digit.is_none() && byte != b'=') {
-                continue;
+        while let Some((&byte, rest)) = input.split_first() {
+            if self.digits == 0 && !self.padding {
+                let read = whole_groups(input, out);
+                if read > 0 {
+                    input = &input[read..];
+                    continue;
+                }
             }
-            if self.padding {
-                if byte != b'=' {
-                    return Err(StreamError::new(INVALID));
-                }
-                self.padding = false;
-            } else if let Some(digit) = digit {
-                self.value = (self.value << 6) | digit;
-                self.digits += 1;
-                if self.digits >= 2 {
-                    out.push(((self.value >> (2 * (4 - self.digits))) & 255) as u8);
-                }
-                if self.digits == 4 {
-                    self.digits = 0;
-                    self.value = 0;
-                }
-            } else if byte == b'=' && (self.digits == 2 || self.digits == 3) {
-                if self.stray_bits() {
-                    return Err(StreamError::new(INVALID));
-                }
-                self.padding = self.digits == 2;
-                self.digits = 0;
-                self.value = 0;
-            } else {
-                return Err(StreamError::new(INVALID));
-            }
+            self.byte(byte, out)?;
+            input = rest;
         }
         Ok(())
     }
@@ -251,6 +287,36 @@ mod tests {
             b"aGVs\nbG8=\n"
         );
         assert_eq!(run("base64", ENCODE, &[b""]).0, b"");
+    }
+
+    #[test]
+    fn whole_groups_decode_as_one_byte_at_a_time_does() {
+        let data: Vec<u8> = (0u32..3000).map(|n| (n * 7 + n / 13) as u8).collect();
+        let (encoded, _) = run("base64", r#"{"mode":"encode","wrap":0}"#, &[&data]);
+        assert_eq!(run("base64", DECODE, &[&encoded]).0, data);
+        let mut garbage = encoded.clone();
+        garbage.insert(101, b'*');
+        let cases = [
+            encoded.clone(),
+            encoded.chunks(37).collect::<Vec<_>>().join(&b'\n'),
+            garbage,
+            [b"aGk=aGk=".as_slice(), &encoded[..400]].concat(),
+            [&encoded[..403], b"=".as_slice()].concat(),
+            [&encoded[..402], b"==".as_slice(), &encoded[..8]].concat(),
+        ];
+        for ignore in [false, true] {
+            let config = format!(r#"{{"mode":"decode","ignore_garbage":{ignore}}}"#);
+            for case in &cases {
+                let (whole, refused) = run("base64", &config, &[case]);
+                let bytes: Vec<&[u8]> = case.chunks(1).collect();
+                let (single, single_refused) = run("base64", &config, &bytes);
+                assert_eq!(whole, single);
+                assert_eq!(
+                    refused.map(|err| err.message),
+                    single_refused.map(|err| err.message)
+                );
+            }
+        }
     }
 
     #[test]

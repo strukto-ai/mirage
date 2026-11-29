@@ -1819,28 +1819,33 @@ impl Multi {
             return true;
         }
         if self.stage == 0 {
+            let terminator = config.terminator();
             while self.at < self.data.len() && *budget > 0 {
-                let at = self.at;
-                if self.data[at] == config.terminator()
-                    && (!self.growing_lines.reserve(1, budget) || *budget == 0)
-                {
+                let reach = self.data.len().min(self.at.saturating_add(*budget));
+                let Some(offset) = memchr::memchr(terminator, &self.data[self.at..reach]) else {
+                    *budget -= reach - self.at;
+                    self.at = reach;
+                    continue;
+                };
+                *budget -= offset;
+                self.at += offset;
+                if !self.growing_lines.reserve(1, budget) || *budget == 0 {
                     return false;
                 }
+                let at = self.at;
                 self.at += 1;
                 *budget -= 1;
-                if self.data[at] == config.terminator() {
-                    let cr = config.crlf
-                        && !config.null_data
-                        && at > self.line_start
-                        && self.data[at - 1] == b'\r';
-                    self.growing_lines.values.push(Line {
-                        start: self.line_start,
-                        end: at - usize::from(cr),
-                        full_end: at + 1,
-                        cr,
-                    });
-                    self.line_start = at + 1;
-                }
+                let cr = config.crlf
+                    && !config.null_data
+                    && at > self.line_start
+                    && self.data[at - 1] == b'\r';
+                self.growing_lines.values.push(Line {
+                    start: self.line_start,
+                    end: at - usize::from(cr),
+                    full_end: at + 1,
+                    cr,
+                });
+                self.line_start = at + 1;
             }
             if self.at < self.data.len() {
                 return false;
@@ -4459,6 +4464,77 @@ mod tests {
                 (region.first, region.last, region.from, region.to),
                 (at * 2, at * 2, at, at + 1)
             );
+        }
+    }
+
+    #[test]
+    fn a_whole_line_search_by_inner_literals_selects_the_lines_that_match() {
+        let lines: [&[u8]; 5] = [
+            b"ERROR user=alice",
+            b"ERROR user=bob",
+            b"user=alice ERROR",
+            b"INFO no literal at all",
+            b"x ERROR y user=alice z",
+        ];
+        let data: Vec<u8> = (0..400)
+            .flat_map(|n| [lines[n % 5], b"\n"].concat())
+            .collect();
+        let config = json!({
+            "pattern": ".*ERROR.*user=alice.*",
+            "line_regexp": true,
+            "line_numbers": true,
+        });
+        let expected: Vec<u8> = (0..400)
+            .filter(|n| n % 5 == 0 || n % 5 == 4)
+            .flat_map(|n| [format!("{}:", n + 1).as_bytes(), lines[n % 5], b"\n"].concat())
+            .collect();
+        assert_eq!(run(&data, config).0, expected);
+    }
+
+    #[test]
+    fn multiline_lines_are_the_same_whatever_the_budget() {
+        let program = super::Program::with_options(
+            &["b\\r?\\n".into()],
+            super::Options {
+                multiline: true,
+                crlf: true,
+                ..super::Options::default()
+            },
+        )
+        .unwrap();
+        let data = b"ab\r\n\n\r\nlonger line b\nb\r\ntail".repeat(64);
+        let config = super::Config {
+            multiline: true,
+            crlf: true,
+            ..super::Config::default()
+        };
+        let table = |budget: usize| {
+            let record = matched_record(data.clone(), &program);
+            let matches = std::sync::Arc::try_unwrap(record.matches).ok().unwrap();
+            let data = std::sync::Arc::try_unwrap(record.data).ok().unwrap();
+            let mut multi = super::Multi::new(data, matches);
+            while !multi.prepare(&config, &mut budget.clone()) {}
+            let lines: Vec<_> = multi
+                .lines
+                .iter()
+                .map(|line| (line.start, line.end, line.full_end, line.cr))
+                .collect();
+            let regions: Vec<_> = multi
+                .regions
+                .iter()
+                .map(|region| (region.first, region.last, region.from, region.to))
+                .collect();
+            (lines, regions)
+        };
+        let whole = table(usize::MAX / 2);
+        assert_eq!(whole.0.len(), 64 * 5 + 1);
+        assert_eq!(whole.0[0], (0, 2, 4, true));
+        assert_eq!(
+            *whole.0.last().unwrap(),
+            (data.len() - 4, data.len(), data.len(), false)
+        );
+        for budget in [1, 2, 3, 7, 64] {
+            assert_eq!(table(budget), whole, "budget {budget}");
         }
     }
 

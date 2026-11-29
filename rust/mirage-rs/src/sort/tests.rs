@@ -967,6 +967,47 @@ fn a_merge_takes_the_smallest_head_and_never_reorders_a_run() {
 }
 
 #[test]
+fn a_keyed_merge_of_sorted_pieces_sorts_the_whole() {
+    let long = "p".repeat(300);
+    let owned: Vec<String> = (0..240)
+        .map(|n: i32| {
+            let score = match n % 7 {
+                0 => format!("-{}", n % 5),
+                1 => format!("{}.{}", n % 4, n % 3),
+                2 => " 0".to_owned(),
+                _ => (n * 37 % 11).to_string(),
+            };
+            let tail = if n % 9 == 0 { long.as_str() } else { "" };
+            format!("r{},{score},{}{tail}", n % 13, n % 3)
+        })
+        .collect();
+    let all: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let sep = ("field_separator", ",");
+    for options in [
+        vec![("key", "2,2n"), sep],
+        vec![("key", "2,2n"), ("key", "1,1r"), sep],
+        vec![("key", "2,2n"), ("stable", ""), sep],
+        vec![("key", "2,2n"), ("unique", ""), sep],
+        vec![("key", "3,3"), ("key", "2,2nr"), ("unique", ""), sep],
+    ] {
+        let sorted_pieces: Vec<Vec<String>> = all
+            .chunks(70)
+            .map(|piece| sorted(&options, piece))
+            .collect();
+        let pieces: Vec<Vec<&str>> = sorted_pieces
+            .iter()
+            .map(|piece| piece.iter().map(String::as_str).collect())
+            .collect();
+        let runs: Vec<&[&str]> = pieces.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            merged(&options, &runs),
+            sorted(&options, &all),
+            "{options:?}"
+        );
+    }
+}
+
+#[test]
 fn a_unique_merge_keeps_the_first_of_a_key_equal_series() {
     let unique = [("unique", "")];
     assert_eq!(merged(&unique, &[&["a", "b", "a"]]), ["a", "b", "a"]);
@@ -989,10 +1030,12 @@ fn a_unique_merge_releases_a_giant_previous_record_after_small_records() {
         unreachable!();
     };
     let mut stream = super::Merger {
+        finds_keys: compare.finds_keys(),
         compare,
         separator: b'\n',
         inputs: vec![super::Input::default()],
         previous: None,
+        previous_keys: super::HeadKeys::default(),
         paused: false,
         selection: super::Selection::default(),
         writing: None,

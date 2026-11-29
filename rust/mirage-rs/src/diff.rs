@@ -860,15 +860,9 @@ impl Diff {
             return;
         }
         for (input, ends) in self.inputs.iter().zip(&mut self.records) {
-            ends.reserve_exact(input.iter().filter(|byte| **byte == b'\n').count() + 2);
+            ends.reserve_exact(memchr::memchr_iter(b'\n', input).count() + 2);
             ends.push(0);
-            ends.extend(
-                input
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, byte)| **byte == b'\n')
-                    .map(|(at, _)| at + 1),
-            );
+            ends.extend(memchr::memchr_iter(b'\n', input).map(|at| at + 1));
             if ends.last() != Some(&input.len()) {
                 ends.push(input.len());
             }

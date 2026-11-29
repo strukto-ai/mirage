@@ -80,10 +80,12 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             zero_terminated,
             inputs,
         } => Box::new(Merger {
+            finds_keys: compare.finds_keys(),
             compare,
             separator: separator(zero_terminated),
             inputs: (0..inputs).map(|_| Input::default()).collect(),
             previous: None,
+            previous_keys: HeadKeys::default(),
             paused: false,
             selection: Selection::default(),
             writing: None,
@@ -647,7 +649,9 @@ impl<S: Span> Stream for Sorter<S> {
 }
 
 /// One merge input: its bytes, where its next record starts and, once
-/// found, where it ends, so a long record is searched once.
+/// found, where it ends, so a long record is searched once, and the keys
+/// of that record, so a merge reads its fields once however many records
+/// it meets.
 #[derive(Default)]
 struct Input {
     buf: Vec<u8>,
@@ -655,6 +659,48 @@ struct Input {
     ended: bool,
     end: Option<usize>,
     searched: usize,
+    head_keys: HeadKeys,
+}
+
+/// Where the keys of a record of at most `COST_BYTES` are, found once,
+/// for a merge whose comparison `finds_keys`.
+#[derive(Default)]
+struct HeadKeys {
+    keys: Vec<Found>,
+    found: bool,
+}
+
+impl HeadKeys {
+    fn find(&mut self, compare: &Compare, record: &[u8]) {
+        if self.found || record.len() > COST_BYTES {
+            return;
+        }
+        self.keys.clear();
+        compare.find(record, &mut self.keys);
+        self.found = true;
+    }
+
+    fn forget(&mut self) {
+        self.found = false;
+    }
+
+    fn copy_from(&mut self, other: &HeadKeys) {
+        self.keys.clone_from(&other.keys);
+        self.found = other.found;
+    }
+}
+
+/// The order of two records from the keys found for them, or None when
+/// either has none.
+#[inline(never)]
+fn by_head_keys(
+    compare: &Compare,
+    a: &[u8],
+    keys_a: &HeadKeys,
+    b: &[u8],
+    keys_b: &HeadKeys,
+) -> Option<Ordering> {
+    (keys_a.found && keys_b.found).then(|| compare.found(a, &keys_a.keys, b, &keys_b.keys))
 }
 
 impl Input {
@@ -680,6 +726,7 @@ impl Input {
     fn consume(&mut self, hi: usize, separator: u8) {
         self.pos = (hi + 1).min(self.buf.len());
         self.end = None;
+        self.head_keys.forget();
         self.searched = self.pos;
         if self.pos * 2 > self.buf.len() {
             self.buf.drain(..self.pos);
@@ -697,9 +744,14 @@ impl Input {
 /// finish what the inputs hold.
 struct Merger {
     compare: Compare,
+    /// Whether the comparison gains by finding each short record's keys
+    /// once.
+    finds_keys: bool,
     separator: u8,
     inputs: Vec<Input>,
     previous: Option<Vec<u8>>,
+    /// The keys of `previous`, the last record written, for `-u`.
+    previous_keys: HeadKeys,
     paused: bool,
     selection: Selection,
     writing: Option<(usize, usize, usize)>,
@@ -752,18 +804,34 @@ impl Merger {
                     self.selection.next += 1;
                     continue;
                 };
+                if self.finds_keys {
+                    let input = &mut self.inputs[index];
+                    input.head_keys.find(&self.compare, &input.buf[lo..hi]);
+                }
                 let better = match self.selection.chosen {
                     None => true,
                     Some((best, b0, b1)) => {
-                        let Some(order) = self.comparison.step(
-                            &self.compare,
-                            &self.inputs[index].buf[lo..hi],
-                            &self.inputs[best].buf[b0..b1],
-                            &mut work,
-                            STEP,
-                        ) else {
-                            self.paused = true;
-                            return;
+                        let (head, chosen) = (&self.inputs[index], &self.inputs[best]);
+                        let (a, b) = (&head.buf[lo..hi], &chosen.buf[b0..b1]);
+                        let keyed = if self.finds_keys {
+                            by_head_keys(&self.compare, a, &head.head_keys, b, &chosen.head_keys)
+                        } else {
+                            None
+                        };
+                        let order = match keyed {
+                            Some(order) => {
+                                work += cost(a, b);
+                                order
+                            }
+                            None => {
+                                let Some(order) =
+                                    self.comparison.step(&self.compare, a, b, &mut work, STEP)
+                                else {
+                                    self.paused = true;
+                                    return;
+                                };
+                                order
+                            }
                         };
                         order == Ordering::Less
                     }
@@ -782,15 +850,37 @@ impl Merger {
             };
             if self.compare.unique {
                 if let Some(previous) = &self.previous {
-                    let Some(order) = self.comparison.step(
-                        &self.compare,
-                        previous,
-                        &self.inputs[index].buf[lo..hi],
-                        &mut work,
-                        STEP,
-                    ) else {
-                        self.paused = true;
-                        return;
+                    let head = &self.inputs[index];
+                    let record = &head.buf[lo..hi];
+                    let keyed = if self.finds_keys {
+                        by_head_keys(
+                            &self.compare,
+                            previous,
+                            &self.previous_keys,
+                            record,
+                            &head.head_keys,
+                        )
+                    } else {
+                        None
+                    };
+                    let order = match keyed {
+                        Some(order) => {
+                            work += cost(previous, record);
+                            order
+                        }
+                        None => {
+                            let Some(order) = self.comparison.step(
+                                &self.compare,
+                                previous,
+                                record,
+                                &mut work,
+                                STEP,
+                            ) else {
+                                self.paused = true;
+                                return;
+                            };
+                            order
+                        }
                     };
                     if order == Ordering::Equal {
                         self.inputs[index].consume(hi, self.separator);
@@ -803,6 +893,9 @@ impl Merger {
                 if previous.capacity() < hi - lo {
                     *previous = Vec::new();
                     previous.reserve_exact(hi - lo);
+                }
+                if self.finds_keys {
+                    self.previous_keys.copy_from(&self.inputs[index].head_keys);
                 }
             }
             self.selection = Selection::default();

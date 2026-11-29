@@ -48,6 +48,10 @@ impl Options {
         }
     }
 
+    /// Write one whole record's selection, or false, writing nothing, where
+    /// the record needs the decoding path. Fields stop at the last one
+    /// selected, as that path stops reading there; only the bytes read
+    /// must be UTF-8.
     fn fast_record(&self, bytes: &[u8], ranges: &[Interval], out: &mut Vec<u8>) -> bool {
         let mut selection = Selection::default();
         let mut emitted = false;
@@ -66,22 +70,35 @@ impl Options {
                 }
                 return true;
             }
-            if std::str::from_utf8(bytes).is_err() {
-                return false;
-            }
+            let written = out.len();
+            let last = if self.complement {
+                u64::MAX
+            } else {
+                ranges.last().map_or(0, |range| range.last)
+            };
             let mut start = 0;
+            let mut read = bytes.len();
             for (field, end) in memchr::memchr_iter(delimiter, bytes)
                 .chain(std::iter::once(bytes.len()))
                 .enumerate()
             {
-                if selection.contains(field as u64 + 1, ranges, self.complement) {
+                let position = field as u64 + 1;
+                if selection.contains(position, ranges, self.complement) {
                     if emitted {
                         out.extend_from_slice(&self.output_delimiter);
                     }
                     out.extend_from_slice(&bytes[start..end]);
                     emitted = true;
                 }
+                if position >= last {
+                    read = end;
+                    break;
+                }
                 start = end + 1;
+            }
+            if std::str::from_utf8(&bytes[..read]).is_err() {
+                out.truncate(written);
+                return false;
             }
         } else {
             if !(self.mode == Mode::Bytes && !self.no_partial || bytes.is_ascii()) {
