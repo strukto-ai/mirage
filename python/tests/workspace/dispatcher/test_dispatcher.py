@@ -242,6 +242,34 @@ async def test_an_op_of_an_aborted_line_does_not_begin():
 
 
 @pytest.mark.asyncio
+async def test_a_refused_write_closes_the_stream_it_was_handed():
+    # A write closes its payload when it ends, however it ends, so a
+    # caller hands a response body or an open file over and forgets it.
+    # The refusal comes before the write begins and closes it too.
+    dispatcher, _ = _dispatcher(Policies())
+    fired = asyncio.Event()
+    fired.set()
+    closed = []
+
+    async def body():
+        try:
+            yield b"late"
+        finally:
+            closed.append(True)
+
+    payload = body()
+    assert await anext(payload) == b"late"
+    with pytest.raises(MirageAbortError):
+        await dispatcher.dispatch(
+            "write",
+            _path("/data/open/a.txt"),
+            caller=Caller(aborts=(fired,)),
+            data=payload,
+        )
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
 async def test_setattr_classifies_as_a_write():
     # touch on an existing file mutates via setattr, which is absent
     # from the dispatcher's own invalidation set; the policy write

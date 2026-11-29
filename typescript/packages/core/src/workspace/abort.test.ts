@@ -52,6 +52,30 @@ describe('guardDispatch', () => {
     expect(seen).toEqual([])
   })
 
+  // A write closes its payload when it ends, however it ends, so a caller
+  // hands a response body or an open file over and forgets it. The refusal
+  // comes before the write begins and closes it too.
+  it('closes the stream a refused write was handed', async () => {
+    const seen: string[] = []
+    const controller = new AbortController()
+    const guarded = guardDispatch(recording(seen), controller.signal)
+    let closed = false
+    const payload: AsyncIterableIterator<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        return this
+      },
+      next: () => Promise.resolve({ done: true, value: undefined }),
+      return: () => {
+        closed = true
+        return Promise.resolve({ done: true, value: undefined })
+      },
+    }
+    controller.abort()
+    await expect(guarded('write', path, [payload])).rejects.toMatchObject({ name: 'AbortError' })
+    expect(closed).toBe(true)
+    expect(seen).toEqual([])
+  })
+
   it.each([
     ['comes due between them', 1],
     ['was due before them', YIELD_INTERVAL + 1],
