@@ -22,7 +22,8 @@ import type { AnyAuthMethod, ConnectConfig } from 'ssh2'
  * Shared SSH connection and authentication options for the VFS and runtime.
  * `privateKey` is a key's own text, offered after the one at
  * `identityFile`; either one given leaves the default keys untried, as
- * asyncssh's explicit `client_keys` does.
+ * asyncssh's explicit `client_keys` does. A `privateKey` also leaves the
+ * SSH agent untried.
  */
 export async function connectOptions(
   host: string,
@@ -44,7 +45,7 @@ export async function connectOptions(
   }
   const methods: AnyAuthMethod[] = [{ type: 'none', username: user }]
   const agent = process.env.SSH_AUTH_SOCK
-  if (agent) methods.push({ type: 'agent', username: user, agent })
+  if (agent && privateKey === undefined) methods.push({ type: 'agent', username: user, agent })
   const paths =
     identityFile === undefined
       ? privateKey === undefined

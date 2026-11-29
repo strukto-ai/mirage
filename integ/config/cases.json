@@ -33,6 +33,34 @@
       }
     },
     {
+      "id": "ssh_private_key_alone_without_the_config_file",
+      "vfs": "ssh",
+      "config": {
+        "host": "h",
+        "private_key": "k",
+        "ssh_config": false
+      },
+      "expect": {
+        "state": {
+          "host": "h",
+          "private_key": "<REDACTED>",
+          "ssh_config": false
+        }
+      }
+    },
+    {
+      "id": "dropbox_access_token_alone",
+      "vfs": "dropbox",
+      "config": {
+        "access_token": "t"
+      },
+      "expect": {
+        "state": {
+          "access_token": "<REDACTED>"
+        }
+      }
+    },
+    {
       "id": "nextcloud_password_is_a_credential",
       "vfs": "nextcloud",
       "config": {

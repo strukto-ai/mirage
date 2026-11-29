@@ -45,14 +45,17 @@ account.
 <ResponseField name="timeout" type={"float"} default={"30"}>
   Seconds a request may wait to connect, or between two reads of its answer, before it fails; a download that keeps flowing is never cut off.
 </ResponseField>
-<ResponseField name="client_id" type={"str"} required>
-  Dropbox app key.
+<ResponseField name="client_id" type={"str"}>
+  Dropbox app key; needed with `refresh_token`.
 </ResponseField>
-<ResponseField name="client_secret" type={"str"} required post={["secret"]}>
-  Dropbox app secret.
+<ResponseField name="client_secret" type={"str"} post={["secret"]}>
+  Dropbox app secret; needed with `refresh_token`.
 </ResponseField>
-<ResponseField name="refresh_token" type={"str"} required post={["secret"]}>
+<ResponseField name="refresh_token" type={"str"} post={["secret"]}>
   Long-lived OAuth refresh token; mirage mints short-lived access tokens from it.
+</ResponseField>
+<ResponseField name="access_token" type={"str"} post={["secret"]}>
+  Dropbox access token, used as is with no refresh; it expires after about four hours. It wins over the refresh token.
 </ResponseField>
 <ResponseField name="root_path" type={"str"} default={"'/'"}>
   Dropbox folder the mount uses as its root, such as `/Projects`; `/` is the account root. `..` segments are rejected.
@@ -69,6 +72,10 @@ Fields marked secret are redacted in snapshots.
 Mirage mints short-lived access tokens from the long-lived `refresh_token` and
 renews each one 5 minutes before it expires. The refresh token lasts until the
 user disconnects the app or the app is deleted.
+
+An `access_token` alone also works, with no app key or secret. Mirage uses it
+as is and never renews it, so the mount stops working once it expires, about
+four hours after it was issued.
 
 The app needs these scopes, checked on its **Permissions** tab:
 

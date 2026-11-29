@@ -17,41 +17,53 @@ import { secretSchema, secretStr, z } from '../secrets.ts'
 
 export interface DropboxConfig {
   timeout?: number
-  clientId: string
+  clientId?: string
   clientSecret?: string
-  refreshToken: string
+  refreshToken?: string
+  accessToken?: string
   rootPath?: string
   endpoint?: string
   refreshFn?: (refreshToken: string) => Promise<{ accessToken: string; expiresIn: number }>
 }
 
-export const DropboxConfig = z.object({
-  ...TimeoutConfig.shape,
-  clientId: z.string().describe('Dropbox app key.'),
-  clientSecret: secretStr()
-    .optional()
-    .describe('Dropbox app secret. Omit it for a PKCE client, as in the browser.'),
-  refreshToken: secretStr().describe(
-    'Long-lived OAuth refresh token; mirage mints short-lived access tokens from it.',
-  ),
-  rootPath: z
-    .string()
-    .optional()
-    .describe(
-      'Dropbox folder the mount uses as its root, such as `/Projects`; unset or `/` is the account root. `..` segments are rejected.',
-    ),
-  endpoint: z
-    .string()
-    .optional()
-    .describe(
-      "Base URL that replaces Dropbox's OAuth, API and content hosts, such as a test server. Unset uses Dropbox's hosts.",
-    ),
-  // Declared so parse keeps it, marked secret so no snapshot carries it.
-  refreshFn: secretSchema(
-    z.custom<NonNullable<DropboxConfig['refreshFn']>>((value) => typeof value === 'function'),
+export const DropboxConfig = z
+  .object({
+    ...TimeoutConfig.shape,
+    clientId: z.string().optional().describe('Dropbox app key; needed with `refreshToken`.'),
+    clientSecret: secretStr()
+      .optional()
+      .describe('Dropbox app secret. Omit it for a PKCE client, as in the browser.'),
+    refreshToken: secretStr()
+      .optional()
+      .describe('Long-lived OAuth refresh token; mirage mints short-lived access tokens from it.'),
+    accessToken: secretStr()
+      .optional()
+      .describe(
+        'Dropbox access token, used as is with no refresh; it expires after about four hours. It wins over the refresh token.',
+      ),
+    rootPath: z
+      .string()
+      .optional()
+      .describe(
+        'Dropbox folder the mount uses as its root, such as `/Projects`; unset or `/` is the account root. `..` segments are rejected.',
+      ),
+    endpoint: z
+      .string()
+      .optional()
+      .describe(
+        "Base URL that replaces Dropbox's OAuth, API and content hosts, such as a test server. Unset uses Dropbox's hosts.",
+      ),
+    // Declared so parse keeps it, marked secret so no snapshot carries it.
+    refreshFn: secretSchema(
+      z.custom<NonNullable<DropboxConfig['refreshFn']>>((value) => typeof value === 'function'),
+    )
+      .optional()
+      .describe(
+        "Function that takes the refresh token and returns `{ accessToken, expiresIn }` (seconds), called instead of Dropbox's token endpoint, for example so the app secret stays on a backend.",
+      ),
+  })
+  .refine(
+    ({ accessToken, clientId, refreshToken }) =>
+      accessToken !== undefined || (Boolean(clientId) && refreshToken !== undefined),
+    'DropboxConfig needs accessToken, or clientId and refreshToken',
   )
-    .optional()
-    .describe(
-      "Function that takes the refresh token and returns `{ accessToken, expiresIn }` (seconds), called instead of Dropbox's token endpoint, for example so the app secret stays on a backend.",
-    ),
-})

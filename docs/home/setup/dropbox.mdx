@@ -175,6 +175,9 @@ export DROPBOX_REFRESH_TOKEN=ghi789refresh
 - `root_path` (such as `/Team/data`) mounts one folder; an App folder app sees
   only its own folder.
 - Files keep their names and bytes.
+- `access_token` in place of the app key, secret and refresh token works
+  until that token expires, about four hours after it was issued; Mirage never
+  renews it.
 - `grep -rw` asks Dropbox search first; below the Professional plan it matches
   file names only.
 

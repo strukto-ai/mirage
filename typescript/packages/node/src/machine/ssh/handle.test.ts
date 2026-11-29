@@ -196,14 +196,19 @@ describe('SSHMachine', () => {
     }
   })
 
-  it('connect offers a private key given as its own text', async () => {
+  it('connect offers a private key given as its own text, and not the agent', async () => {
     const runtime = new SdkFakeRuntime('box', { host: 'box', privateKey: 'key-text' })
     await withAgentSock('/tmp/agent.sock', () => runtime.connect())
     expect(made[made.length - 1]?.opts?.authHandler).toEqual([
       { type: 'none', username: userInfo().username },
-      { type: 'agent', username: userInfo().username, agent: '/tmp/agent.sock' },
       { type: 'publickey', username: userInfo().username, key: 'key-text' },
     ])
+  })
+
+  it('sshConfig must be true or false', () => {
+    expect(() => new SSHMachine('box', { host: 'box', sshConfig: 'false' } as never)).toThrow(
+      'sshConfig must be true or false',
+    )
   })
 
   it('logs in to a real server with a private key given as its own text', async () => {

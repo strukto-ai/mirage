@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 from dataclasses import dataclass
 
 from mirage.machine.config import MachineConfig, require_id
@@ -37,7 +38,9 @@ class SSHMachineConfig(MachineConfig):
             None uses the running agent and default keys.
         private_key (str | None): a private key's own text, such as
             one a credential pointer reads from a secret store; offered
-            after ``identity_file``'s.
+            after ``identity_file``'s. When set, the SSH agent and
+            Kerberos are not tried.
+        ssh_config (bool): whether to read ``~/.ssh/config``.
         timeout (int): connect timeout in seconds.
     """
 
@@ -47,7 +50,13 @@ class SSHMachineConfig(MachineConfig):
     username: str | None = None
     identity_file: str | None = None
     private_key: str | None = None
+    ssh_config: bool = True
     timeout: int = 30
 
     def __post_init__(self) -> None:
         require_id("ssh", "host", self.host)
+        if not isinstance(self.ssh_config, bool):
+            raise ValueError(
+                "ssh ssh_config must be true or false, "
+                f"got {json.dumps(self.ssh_config)}"
+            )

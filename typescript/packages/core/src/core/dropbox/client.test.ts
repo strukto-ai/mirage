@@ -61,6 +61,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('DropboxTokenManager', () => {
+  it('uses an access token as is, with no refresh', async () => {
+    const refreshFn = vi.fn()
+    const tm = new DropboxTokenManager({ accessToken: 'tok', refreshFn })
+    await expect(tm.getToken()).resolves.toBe('tok')
+    expect(refreshFn).not.toHaveBeenCalled()
+    const expired = (tm as unknown as { refreshPair(): Promise<[string, number]> }).refreshPair()
+    await expect(expired).rejects.toThrow('access token expired')
+  })
+})
+
 describe('dropboxDownload', () => {
   it('sends the window as a Range header', async () => {
     const { sent } = await download(206, '234', { offset: 2, size: 3 })

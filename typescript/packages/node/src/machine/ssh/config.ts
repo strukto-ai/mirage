@@ -36,9 +36,12 @@ export interface SSHMachineConfig extends MachineConfig {
   identityFile?: string
   /**
    * A private key's own text, such as one a credential pointer reads from
-   * a secret store; offered after `identityFile`'s.
+   * a secret store; offered after `identityFile`'s. When set, the SSH
+   * agent is not tried.
    */
   privateKey?: string
+  /** Accepted but not applied: this machine never reads `~/.ssh/config`. */
+  sshConfig?: boolean
   /** Connect timeout in seconds; absent means 30. */
   timeout?: number
 }
@@ -51,5 +54,6 @@ export const SSHMachineConfig = {
   username: { type: 'string' },
   identityFile: { type: 'string' },
   privateKey: { type: 'string' },
+  sshConfig: { type: 'boolean', default: true },
   timeout: { type: 'number', default: 30 },
 } satisfies ConfigFields<SSHMachineConfig>

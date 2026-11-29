@@ -122,6 +122,21 @@ def test_a_private_key_is_offered_as_its_own_text_after_the_file():
     assert only._connect_kwargs()["client_keys"] == [b"key-text"]
 
 
+def test_a_private_key_alone_and_no_ssh_config_reach_the_client():
+    kwargs = SSHMachine(
+        "box",
+        config={"host": "box", "private_key": "key-text", "ssh_config": False},
+    )._connect_kwargs()
+    assert kwargs["agent_path"] is None
+    assert kwargs["gss_host"] is None
+    assert kwargs["config"] == []
+
+
+def test_ssh_config_must_be_true_or_false():
+    with pytest.raises(ValueError, match="ssh_config must be true or false"):
+        SSHMachine("box", config={"host": "box", "ssh_config": "false"})
+
+
 def test_connect_kwargs_defaults_stay_out():
     kwargs = SSHMachine("box", config={"host": "box"})._connect_kwargs()
     assert kwargs == {

@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from pydantic import ConfigDict, SecretStr
+from pydantic import ConfigDict, SecretStr, model_validator
 
 from mirage.core.api.config import TimeoutConfig
 
@@ -20,16 +20,32 @@ from mirage.core.api.config import TimeoutConfig
 class DropboxConfig(TimeoutConfig):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    client_id: str
-    """Dropbox app key."""
-    client_secret: SecretStr
-    """Dropbox app secret."""
-    refresh_token: SecretStr
+    client_id: str | None = None
+    """Dropbox app key; needed with `refresh_token`."""
+    client_secret: SecretStr | None = None
+    """Dropbox app secret; needed with `refresh_token`."""
+    refresh_token: SecretStr | None = None
     """Long-lived OAuth refresh token; mirage mints short-lived access
     tokens from it."""
+    access_token: SecretStr | None = None
+    """Dropbox access token, used as is with no refresh; it expires after
+    about four hours. It wins over the refresh token."""
     root_path: str = "/"
     """Dropbox folder the mount uses as its root, such as `/Projects`; `/`
     is the account root. `..` segments are rejected."""
     endpoint: str | None = None
     """Base URL that replaces Dropbox's OAuth, API and content hosts, such
     as a test server. Unset uses Dropbox's hosts."""
+
+    @model_validator(mode="after")
+    def _one_login(self) -> "DropboxConfig":
+        if self.access_token is None and (
+            not self.client_id
+            or self.client_secret is None
+            or self.refresh_token is None
+        ):
+            raise ValueError(
+                "DropboxConfig needs access_token, or client_id, "
+                "client_secret and refresh_token"
+            )
+        return self

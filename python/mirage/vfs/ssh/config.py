@@ -29,11 +29,13 @@ class SSHConfig(BaseModel):
     """Login user; unset uses the local user name unless `~/.ssh/config`
     sets one for the host."""
     identity_file: str | None = None
-    """Path to a private key; `~` is expanded. Unset tries the SSH agent
-    and the default keys in `~/.ssh`."""
+    """Path to a private key; `~` is expanded. With neither this nor
+    `private_key` set, the SSH agent and the default keys in `~/.ssh` are
+    tried."""
     private_key: SecretStr | None = None
     """A private key's own text, such as one a credential pointer reads
-    from a secret store; offered after `identity_file`'s."""
+    from a secret store; offered after `identity_file`'s. When set, the
+    SSH agent and Kerberos are not tried."""
     password: SecretStr | None = None
     """Password for password authentication; prefer `identity_file`."""
     passphrase: SecretStr | None = None
@@ -44,6 +46,9 @@ class SSHConfig(BaseModel):
     timeout: int = 30
     """Seconds to wait for the TCP connection, and again for
     authentication."""
+    ssh_config: bool = True
+    """Whether to read `~/.ssh/config`, whose entry for `host` can set the
+    address, port, user, keys and jump hosts; `false` leaves it unread."""
     known_hosts: str | None = None
     """Path to a `known_hosts` file the server's host key is checked
     against; unset disables host-key checking."""
