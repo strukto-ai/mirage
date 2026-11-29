@@ -43,6 +43,7 @@ import { idOf, peek } from './peek.ts'
 import type { WorkerPool } from './pool.ts'
 import type { Answer, Peeked } from './types.ts'
 import type { Worker } from './worker.ts'
+import { SERVER_FULL_FIX } from '../constants.ts'
 
 export interface WorkerProxyOptions {
   pool: WorkerPool
@@ -270,6 +271,7 @@ export class WorkerProxy {
           new HttpError(
             'server_full',
             `server is at max_workspaces (${String(this.options.maxWorkspaces)})`,
+            { fix: SERVER_FULL_FIX },
           ),
         )
         return

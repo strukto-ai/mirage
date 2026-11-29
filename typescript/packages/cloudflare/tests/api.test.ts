@@ -391,7 +391,8 @@ describe('the server API in workerd', () => {
       {
         error: {
           code: 'workspace_stopped',
-          message: "workspace 'keep' is stopped; start it first",
+          message: "workspace 'keep' is stopped",
+          fix: 'mirage workspace start keep',
         },
       },
     ])

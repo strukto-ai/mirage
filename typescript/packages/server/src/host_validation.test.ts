@@ -113,7 +113,10 @@ describe('refusal', () => {
   it('names the setting, not the host', () => {
     const refused = refusal('attacker.example', undefined, undefined, LOOPBACK)
     expect(refused?.code).toBe('host_not_allowed')
-    expect(refused?.message).toBe('host is not allowed; add it to MIRAGE_ALLOWED_HOSTS')
+    expect([refused?.message, refused?.fix]).toEqual([
+      'host is not allowed',
+      'add the host to MIRAGE_ALLOWED_HOSTS',
+    ])
   })
 
   it('checks the host before the origin', () => {
@@ -281,7 +284,8 @@ describe('buildApp host header enforcement', () => {
       expect(bad.json()).toEqual({
         error: {
           code: 'host_not_allowed',
-          message: 'host is not allowed; add it to MIRAGE_ALLOWED_HOSTS',
+          message: 'host is not allowed',
+          fix: 'add the host to MIRAGE_ALLOWED_HOSTS',
         },
       })
     } finally {

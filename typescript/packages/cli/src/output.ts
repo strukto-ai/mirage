@@ -75,7 +75,7 @@ export function exitCodeFromResponse(r: unknown): number {
  */
 export function errorOf(
   text: string,
-): { message: string; errno?: string; decision?: { reason: string } | null } | null {
+): { message: string; errno?: string; decision?: { reason: string } | null; fix?: string } | null {
   let body: unknown
   try {
     body = JSON.parse(text)
@@ -89,13 +89,24 @@ export function errorOf(
       : undefined
   if (error === null || typeof error !== 'object' || Array.isArray(error)) return null
   return typeof (error as { message?: unknown }).message === 'string'
-    ? (error as { message: string; errno?: string; decision?: { reason: string } | null })
+    ? (error as {
+        message: string
+        errno?: string
+        decision?: { reason: string } | null
+        fix?: string
+      })
     : null
 }
 
-/** The message of a daemon's error body, or the body as it came. Mirrors Python's `error_message`. */
+/**
+ * The message of a daemon's error body, with its fix on a line of its own
+ * (`fix: ...`) when it names one, or the body as it came. Mirrors Python's
+ * `error_message`.
+ */
 export function errorMessage(text: string): string {
-  return errorOf(text)?.message ?? text
+  const error = errorOf(text)
+  if (error === null) return text
+  return typeof error.fix === 'string' ? `${error.message}\nfix: ${error.fix}` : error.message
 }
 
 export async function handleResponse(r: Response): Promise<unknown> {

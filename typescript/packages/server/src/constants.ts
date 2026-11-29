@@ -39,3 +39,13 @@ export const RAW_BODIES = /^(multipart\/|application\/octet-stream)/i
 
 // The FileStat fields an answer reports as RFC 3339 instants.
 export const STAT_TIMES: ReadonlySet<string> = new Set(['modified', 'atime', 'ctime', 'birthtime'])
+
+// The fix a refusal for a missing SSH library names: ssh2, the optional peer
+// the TypeScript server loads for SSH. Mirrors Python's `SSH_FIX`.
+export const SSH_FIX = 'npm install ssh2'
+
+// The fix a server at its max_workspaces names.
+export const SERVER_FULL_FIX = 'stop a workspace, or raise max_workspaces'
+
+// The fix a workspace at its max_sessions names.
+export const SESSION_LIMIT_FIX = 'close a session, or raise max_sessions'

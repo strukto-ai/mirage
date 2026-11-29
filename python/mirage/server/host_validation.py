@@ -185,7 +185,8 @@ def refusal(
     if not is_host_allowed(raw_host, allowed):
         return HttpError(
             ErrorCode.HOST_NOT_ALLOWED,
-            f"host is not allowed; add it to {ENV_ALLOWED_HOSTS}",
+            "host is not allowed",
+            fix=f"add the host to {ENV_ALLOWED_HOSTS}",
         )
     if is_cross_origin(raw_host, origin, fetch_site):
         return HttpError(

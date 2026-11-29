@@ -117,7 +117,13 @@ describe('errors', () => {
     ])
     expect([missing.stopped().status, missing.stopped().body()]).toEqual([
       409,
-      { error: { code: 'workspace_stopped', message: "workspace 'w' is stopped; start it first" } },
+      {
+        error: {
+          code: 'workspace_stopped',
+          message: "workspace 'w' is stopped",
+          fix: 'mirage workspace start w',
+        },
+      },
     ])
   })
 

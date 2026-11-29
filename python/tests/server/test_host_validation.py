@@ -104,9 +104,9 @@ def test_refusal_names_the_setting_not_the_host():
     assert refused is not None
     assert refused.status == 403
     assert refused.code == "host_not_allowed"
-    assert (
-        refused.message
-        == "host is not allowed; add it to MIRAGE_ALLOWED_HOSTS"
+    assert (refused.message, refused.fix) == (
+        "host is not allowed",
+        "add the host to MIRAGE_ALLOWED_HOSTS",
     )
 
 
@@ -298,7 +298,8 @@ async def test_env_adds_to_the_loopback_names(monkeypatch):
         assert r.status_code == 403
         assert r.json()["error"] == {
             "code": "host_not_allowed",
-            "message": "host is not allowed; add it to MIRAGE_ALLOWED_HOSTS",
+            "message": "host is not allowed",
+            "fix": "add the host to MIRAGE_ALLOWED_HOSTS",
         }
 
 

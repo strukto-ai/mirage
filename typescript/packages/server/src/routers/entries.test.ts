@@ -200,8 +200,9 @@ describe('entries router', () => {
       body: {
         error: {
           code: 'invalid_request',
-          message: 'add aws under Secret stores first',
+          message: 'no such secret store: aws',
           missing: ['aws'],
+          fix: 'add aws under Secret stores',
         },
       },
     })

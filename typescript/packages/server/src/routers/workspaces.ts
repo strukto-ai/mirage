@@ -47,7 +47,7 @@ import { Buffer } from 'node:buffer'
 import { completedLogs, logAttachment, logLines, logPage, sessionFilter } from '../logs.ts'
 import { createHash } from 'node:crypto'
 import { buildOverrideMounts, cloneWorkspaceWithOverride } from '../clone.ts'
-import { MAX_SNAPSHOT_BYTES } from '../constants.ts'
+import { MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX } from '../constants.ts'
 import { explanationToDict, decisionToDict } from '../io_serde.ts'
 import { refused } from '../metrics.ts'
 import { MAX_REQUEST_PART, MAX_SNAPSHOT_PART, partEvents } from '../multipart.ts'
@@ -427,6 +427,7 @@ function requireBuildRoom(registry: WorkspaceRegistry): void {
     throw new HttpError(
       'server_full',
       `server is at max_workspaces (${String(registry.maxWorkspaces)})`,
+      { fix: SERVER_FULL_FIX },
     )
   }
 }

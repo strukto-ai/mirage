@@ -32,6 +32,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from websockets.asyncio.client import unix_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
+from mirage.server.constants import SERVER_FULL_FIX
 from mirage.server.errors import ErrorCode, HttpError
 from mirage.server.host_validation import HostHeaderMiddleware
 from mirage.server.multipart import MAX_REQUEST_PART
@@ -346,6 +347,7 @@ class WorkerProxy:
                     HttpError(
                         ErrorCode.SERVER_FULL,
                         f"server is at max_workspaces ({self.max_workspaces})",
+                        fix=SERVER_FULL_FIX,
                     ),
                 )
             building = pool.building(named) if named is not None else None

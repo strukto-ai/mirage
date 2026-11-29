@@ -115,13 +115,19 @@ def error_of(text: str) -> dict[str, Any] | None:
 
 
 def error_message(text: str) -> str:
-    """The message of a daemon's error body, or the body as it came.
+    """The message of a daemon's error body, with its fix on a line of
+    its own (``fix: ...``) when it names one, or the body as it came.
 
     Args:
         text (str): the body.
     """
     error = error_of(text)
-    return text if error is None else cast(str, error["message"])
+    if error is None:
+        return text
+    fix = error.get("fix")
+    if isinstance(fix, str):
+        return f"{error['message']}\nfix: {fix}"
+    return cast(str, error["message"])
 
 
 def handle_response(r: httpx.Response) -> dict[str, Any] | list[Any]:

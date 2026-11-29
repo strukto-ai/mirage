@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.version import __version__
+
 # The sessions each workspace holds when the host names no cap: with
 # each session's 128 processes, what a shared host can carry per
 # workspace.
@@ -40,3 +42,13 @@ RAW_BODIES = (b"multipart/", b"application/octet-stream")
 
 # The FileStat fields an answer reports as RFC 3339 instants.
 STAT_TIMES = frozenset({"modified", "atime", "ctime", "birthtime"})
+
+# The fix a refusal for a missing ssh extra names: this release's, so
+# installing it leaves the running mirage-ai as it is.
+SSH_FIX = f"pip install 'mirage-ai[ssh]=={__version__}'"
+
+# The fix a server at its max_workspaces names.
+SERVER_FULL_FIX = "stop a workspace, or raise max_workspaces"
+
+# The fix a workspace at its max_sessions names.
+SESSION_LIMIT_FIX = "close a session, or raise max_sessions"

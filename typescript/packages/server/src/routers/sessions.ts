@@ -20,6 +20,7 @@ import type { RouteApp, RouteRequest, RouteReply } from '../routes.ts'
 import { refused } from '../metrics.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
 import { HttpError, loaderError, validationError, WorkspaceMissing } from '../errors.ts'
+import { SESSION_LIMIT_FIX } from '../constants.ts'
 
 interface WsSessionParams {
   wsId: string
@@ -91,7 +92,9 @@ async function createSession(
   const cap = deps.registry.maxSessions
   if (cap !== null && held.length >= cap) {
     refused('max_sessions')
-    throw new HttpError('session_limit', `workspace is at max_sessions (${String(cap)})`)
+    throw new HttpError('session_limit', `workspace is at max_sessions (${String(cap)})`, {
+      fix: SESSION_LIMIT_FIX,
+    })
   }
   const mounts = parsed.data.mounts ?? null
   const profile = parsed.data.profile ?? null

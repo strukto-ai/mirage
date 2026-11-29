@@ -47,7 +47,7 @@ from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
 )
-from mirage.server.constants import MAX_SNAPSHOT_BYTES
+from mirage.server.constants import MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX
 from mirage.server.errors import (
     INTERNAL_MESSAGE,
     ErrorCode,
@@ -265,6 +265,7 @@ async def _claimed(
         raise HttpError(
             ErrorCode.SERVER_FULL,
             f"server is at max_workspaces ({registry.max_workspaces})",
+            fix=SERVER_FULL_FIX,
         )
     account = request.state.account
     if ephemeral:

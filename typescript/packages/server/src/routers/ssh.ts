@@ -18,6 +18,7 @@ import { errorResponse, HttpError } from '../errors.ts'
 import type { WorkspaceRegistry } from '../registry.ts'
 import { serveCodexSocket } from '../ssh/codex.ts'
 import type { SSHEndpoint } from '../ssh/types.ts'
+import { SSH_FIX } from '../constants.ts'
 
 const decoder = new TextDecoder()
 
@@ -63,10 +64,9 @@ export function router(
         } catch {
           return errorResponse(
             reply,
-            new HttpError(
-              'not_supported',
-              'SSH over HTTPS needs ssh2; install it next to the server (npm install ssh2)',
-            ),
+            new HttpError('not_supported', 'SSH over HTTPS needs ssh2 next to the server', {
+              fix: SSH_FIX,
+            }),
           )
         }
       },

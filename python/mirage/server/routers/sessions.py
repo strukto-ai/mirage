@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 from mirage.config import _load_profile_policy
 from mirage.policy.errors import PolicyError
 from mirage.policy.profile import SessionProfile
+from mirage.server.constants import SESSION_LIMIT_FIX
 from mirage.server.errors import ErrorCode, HttpError, loader_error
 from mirage.server.metrics import refused
 from mirage.server.routers.vfs import require_entry, session_of
@@ -75,6 +76,7 @@ async def create_session(
             raise HttpError(
                 ErrorCode.SESSION_LIMIT,
                 f"workspace is at max_sessions ({cap})",
+                fix=SESSION_LIMIT_FIX,
             )
         return ws.create_session(
             sid, mounts=req.mounts or None, profile=req.profile

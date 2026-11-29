@@ -146,6 +146,8 @@ export interface HttpErrorOptions {
   errno?: string | undefined
   decision?: Record<string, JsonValue> | null | undefined
   missing?: readonly string[] | undefined
+  // What to do about it, a command to run where one does it.
+  fix?: string | undefined
   headers?: Readonly<Record<string, string>> | undefined
   cause?: unknown
 }
@@ -161,6 +163,7 @@ export class HttpError extends Error {
   readonly errno: string | undefined
   readonly decision: Record<string, JsonValue> | null | undefined
   readonly missing: readonly string[] | undefined
+  readonly fix: string | undefined
   readonly headers: Readonly<Record<string, string>>
 
   constructor(
@@ -173,6 +176,7 @@ export class HttpError extends Error {
     this.errno = options.errno
     this.decision = options.decision
     this.missing = options.missing
+    this.fix = options.fix
     this.headers = options.headers ?? {}
   }
 
@@ -187,6 +191,7 @@ export class HttpError extends Error {
     if (this.errno !== undefined) error.errno = this.errno
     if (this.decision !== undefined && this.decision !== null) error.decision = this.decision
     if (this.missing !== undefined) error.missing = [...this.missing]
+    if (this.fix !== undefined) error.fix = this.fix
     return error
   }
 
@@ -208,10 +213,9 @@ export class WorkspaceMissing extends HttpError {
 
   /** The answer when the workspace is stopped. */
   stopped(): HttpError {
-    return new HttpError(
-      'workspace_stopped',
-      `workspace '${this.workspaceId}' is stopped; start it first`,
-    )
+    return new HttpError('workspace_stopped', `workspace '${this.workspaceId}' is stopped`, {
+      fix: `mirage workspace start ${this.workspaceId}`,
+    })
   }
 }
 
