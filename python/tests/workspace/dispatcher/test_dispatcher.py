@@ -79,6 +79,7 @@ from mirage.types import (
     SearchQuery,
     Visibility,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import ManualClock
 from mirage.utils.key_prefix import mounted_path
 from mirage.utils.ranges import slice_window
@@ -217,6 +218,26 @@ async def test_warm_cache_read_serves_when_no_policy_objects():
     dispatcher, cache = _dispatcher(policies)
     result, _ = await dispatcher.dispatch("read", _path("/data/open/a.txt"))
     assert result == b"warm"
+    cache.get_versioned.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_an_op_of_an_aborted_line_does_not_begin():
+    # TypeScript's guardDispatch refuses the op the same way
+    # (abort.test.ts): once an event the command's line answers fired,
+    # nothing of the op reaches the cache or the mount.
+    dispatcher, cache = _dispatcher(Policies())
+    quiet, fired = asyncio.Event(), asyncio.Event()
+    fired.set()
+    path = _path("/data/open/a.txt")
+    result, _ = await dispatcher.dispatch(
+        "read", path, caller=Caller(aborts=(quiet,))
+    )
+    assert result == b"warm"
+    with pytest.raises(MirageAbortError):
+        await dispatcher.dispatch(
+            "read", path, caller=Caller(aborts=(quiet, fired))
+        )
     cache.get_versioned.assert_awaited_once()
 
 

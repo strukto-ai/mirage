@@ -226,6 +226,28 @@ async def test_workspace_close_reaches_handle_before_first_pull():
 
 
 @pytest.mark.asyncio
+async def test_the_line_hears_its_callers_abort_in_the_turn_it_is_set():
+    # The watcher relays the caller's event a turn of the loop later, and
+    # a line that never waits gives it none: the event the line is handed
+    # reads the caller's, so what the line asks next is already answered.
+    external = asyncio.Event()
+    heard: list[bool] = []
+
+    async def run(output, cancel, scope):
+        heard.append(cancel.is_set())
+        external.set()
+        heard.append(cancel.is_set())
+        return IOResult()
+
+    execution = ShellExecution(
+        run, LineHandle(LineId("line"), "s", "c"), external
+    )
+    with pytest.raises(MirageAbortError):
+        await execution.wait()
+    assert heard == [False, True]
+
+
+@pytest.mark.asyncio
 async def test_pre_cancelled_handle_has_no_effects():
     ws = Workspace({})
     cancel = asyncio.Event()

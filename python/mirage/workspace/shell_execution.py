@@ -18,6 +18,32 @@ from mirage.utils.abort import MirageAbortError
 logger = logging.getLogger(__name__)
 
 
+class _ExecutionCancel(asyncio.Event):
+    """An execution's cancel event, which reads as set from the moment
+    the caller's own is.
+
+    The watcher that relays the caller's event sets this one a turn of
+    the loop later, and a busy line is back from its own turn by then:
+    what asks first (the dispatcher before an op, the shell before a
+    command) hears of the abort without the relay. A waiter still wakes
+    on the relay, as nothing listens to an ``asyncio.Event``; TypeScript
+    merges the caller's signal into the execution's, which fires at once.
+
+    Args:
+        external (asyncio.Event | None): the caller's event, None when
+            the caller passed none.
+    """
+
+    def __init__(self, external: asyncio.Event | None) -> None:
+        super().__init__()
+        self._external = external
+
+    def is_set(self) -> bool:
+        return super().is_set() or (
+            self._external is not None and self._external.is_set()
+        )
+
+
 class ShellOutput(JobConsole):
     def __init__(self, buffer_bytes: int) -> None:
         super().__init__()
@@ -95,7 +121,7 @@ class ShellExecution:
         *,
         buffer_bytes: int = CAPACITY,
     ) -> None:
-        self._cancel = asyncio.Event()
+        self._cancel = _ExecutionCancel(cancel)
         self._output = ShellOutput(buffer_bytes)
         self.events = ShellEvents(self, self._output)
         self._closing: asyncio.Task[None] | None = None

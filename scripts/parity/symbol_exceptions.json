@@ -1148,6 +1148,11 @@
     "withCaller": "The door to the private forCaller for the file tool and explain.vfs; Python's task context carries the caller instead, so it has no counterpart."
    }
   },
+  "workspace/shell_execution": {
+   "python_only": {
+    "_ExecutionCancel": "An asyncio.Event has no listener, so the execution's event reads the caller's to hear of an abort in the turn it is set; TypeScript merges the caller's signal into the execution's, which fires at once."
+   }
+  },
   "agents/openai_agents/sandbox": {
    "python_only": {
     "shell_line": "Python SDK accepts argv or a shell command; this converts that input to a line. The JavaScript SDK passes a command string directly."

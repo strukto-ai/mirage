@@ -861,12 +861,13 @@ async def handle_background(
         # parent's id, so without it a nested eval inside the job resolves
         # the outer session and escapes the fork. The job's session writes
         # are calls of the job's, spent at its end, not of the line it
-        # outlives.
+        # outlives, whose abort is none of the job's either.
         token = bind_caller(
             replace(
                 outer,
                 session=child_evaluation.session,
                 evaluation=child_evaluation,
+                aborts=(),
                 call=(
                     (decisions, job_handed, session.session_id)
                     if job_handed is not None and decisions is not None

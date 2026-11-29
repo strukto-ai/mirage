@@ -83,14 +83,16 @@ export function abortedLine(session: SessionState): AbortSignal | undefined {
 }
 
 /**
- * A dispatch that refuses to start an op once `signal` has fired. A
- * cancelled asyncio task unwinds at its next await, so a Python handler
- * that loops over operands (`rm link1 link2`, `chmod`, `touch`) never
- * reaches the next one. A JS handler resumes after the await that was in
- * flight when the caller was released and would begin the next write.
- * Refusing at the dispatcher, the one seam every handler's I/O goes through,
- * stops it there without threading the signal through each handler. An
- * op already in flight settles on its own.
+ * A dispatch that refuses to start an op once `signal` has fired. A handler
+ * that loops over operands (`rm link1 link2`, `chmod`, `touch`) resumes
+ * after the await that was in flight when the caller was released and would
+ * begin the next write. Refusing at the dispatcher, the one seam every
+ * handler's I/O goes through, stops it there without threading the signal
+ * through each handler. An op already in flight settles on its own. Python's
+ * dispatcher refuses the same way, by the events its caller carries
+ * (`Caller.aborts`): the cancel that ends an asyncio task lands turns of the
+ * loop after the event that asked for it, and an op that never waits gives
+ * the loop none.
  *
  * The command's ops also share one yield budget: a walk the index answers
  * resolves each op in a microtask, which no timer or abort ever runs between,
