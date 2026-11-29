@@ -30,6 +30,7 @@ with `Retry-After` ([rate limits](/home/access/http#rate-limits)).
 | `errno` | Failed file calls | The POSIX condition, such as `ENOENT` or `STALE_WRITE`. See [file call conditions](/home/access/errors#file-calls). |
 | `decision` | Policy refusals | The [decision record](/home/policy/policies): `kind`, `reason`, `policy` and `ask_id`. |
 | `missing` | Saved-config routes | Names that must exist first, such as the secret stores a config refers to. |
+| `fix` | Refusals with a remedy | What to do about it, a command to run where one does it: `mirage workspace start ID` for `workspace_stopped`, the setting to add a host to for `host_not_allowed`, the install for a missing extra (at the server's own version), what to stop or raise for `server_full` and `session_limit`, what to add for missing secret stores. Like `message`, show it and never parse it. The CLI prints it on a line of its own, `fix: ...`. |
 
 Detect an error by its HTTP status, never by the presence of an `error` key: a
 success body can carry an `error` field of its own, such as a finished line's

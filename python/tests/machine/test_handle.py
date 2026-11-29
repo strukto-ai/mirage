@@ -23,6 +23,7 @@ from mirage import RAMVFS, MountMode, Workspace
 from mirage.cache.index.config import LookupStatus
 from mirage.commands.config import Context
 from mirage.context.session_context import run_as_process
+from mirage.execution.machine.types import FindingState
 from mirage.execution.process.constants import FIRST_PID
 from mirage.execution.process.table import ProcessTable
 from mirage.io.errors import PipeClosed
@@ -31,6 +32,7 @@ from mirage.machine import MachineConfig, MachineHandle
 from mirage.machine.constants import (
     CGROUP_LINE,
     CGROUP_MARK,
+    DOCTOR_LINE,
     FIFO_NAME,
     NOT_RUNNING_STATUS,
     PIPE_SIGNAL,
@@ -212,6 +214,76 @@ async def test_a_failed_cgroup_probe_is_asked_again_by_the_next_run():
     assert box.probes == 2
     first, second = box.groups
     assert (first[0], second[0]) == ("", run_cgroup(second[1], second[2]))
+
+
+class DoctoredMachine(RecordingMachine):
+    """A box whose doctor's line answers ``said`` with ``code``; connecting
+    raises ``refusal`` when one is set."""
+
+    def __init__(self, said: bytes = b"", code: int = 0, refusal=None):
+        super().__init__()
+        self.said = said
+        self.code = code
+        self.refusal = refusal
+
+    async def connect(self) -> None:
+        await super().connect()
+        if self.refusal is not None:
+            raise self.refusal
+
+    async def exec_line(self, line, stdin, env, cwd):
+        if line != DOCTOR_LINE:
+            return await super().exec_line(line, stdin, env, cwd)
+        self.execs.append((line, stdin, cwd))
+        return RunAnswer(self.code, self.said, b"")
+
+
+class StartingMachine(DoctoredMachine):
+    starts_on_connect = True
+
+
+# The doctor reads a machine and changes nothing: its own line alone, then
+# what that line found.
+@pytest.mark.asyncio
+async def test_the_doctor_reads_a_machine_with_its_own_line():
+    box = DoctoredMachine(b"D system Linux\nD cgroup rw\nD sudo root\n")
+    found = await box.doctor()
+    assert [(f.check, f.state) for f in found] == [
+        ("reachable", FindingState.OK),
+        ("cgroup", FindingState.OK),
+    ]
+    assert found[0].detail.endswith(" s")
+    assert [line for line, _, _ in box.execs] == [DOCTOR_LINE]
+
+
+@pytest.mark.asyncio
+async def test_a_machine_the_doctor_cannot_reach_is_failed():
+    refused = await DoctoredMachine(refusal=OSError("no route")).doctor()
+    assert [(f.check, f.state) for f in refused] == [
+        ("reachable", FindingState.FAILED)
+    ]
+    assert "no route" in refused[0].detail
+    broken = await DoctoredMachine(code=127).doctor()
+    assert [(f.state, f.detail) for f in broken] == [
+        (FindingState.FAILED, "the doctor's line exited 127")
+    ]
+
+
+# A machine that connecting would start or resume is left alone until the
+# workspace is connected to it, and then read as any other.
+@pytest.mark.asyncio
+async def test_the_doctor_starts_no_machine_the_workspace_is_not_on():
+    box = StartingMachine(b"D cgroup ro\n")
+    found = await box.doctor()
+    assert [(f.check, f.state) for f in found] == [
+        ("reachable", FindingState.NOT_CHECKED)
+    ]
+    assert (box.connected, box.execs) == (0, [])
+    await box.ensure_connected()
+    assert [f.state for f in await box.doctor()] == [
+        FindingState.OK,
+        FindingState.MISSING,
+    ]
 
 
 class FifoBox(RecordingMachine):

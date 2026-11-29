@@ -39,6 +39,32 @@ export interface Machine {
 }
 
 /**
+ * What a doctor's check found on a machine. Mirrors Python's `FindingState`.
+ *
+ * - `ok`: what the check looks for is there.
+ * - `missing`: it is not, and `detail` says what that costs.
+ * - `failed`: the check could not run: the machine did not answer.
+ * - `not_checked`: the doctor left the machine alone, since reaching it
+ *   would start or resume it.
+ */
+export type FindingState = 'ok' | 'missing' | 'failed' | 'not_checked'
+
+/**
+ * One check a doctor ran on a machine: `check` names what it looks for
+ * (`reachable`, `sshfs`, `mirage-fuse`, `/dev/fuse`, `fusermount`, `macFUSE`,
+ * `cgroup`), `detail` what it found, and `fix` what to do about it, a command
+ * to run where one does it, null where nothing need be done or nothing can.
+ * Mirrors Python's `MachineFinding`.
+ */
+export interface MachineFinding {
+  readonly name: MachineName
+  readonly check: string
+  readonly state: FindingState
+  readonly detail: string
+  readonly fix: string | null
+}
+
+/**
  * One process a scan found that a workspace's run started: `tag` is the
  * Mirage process the run is, `pid` and `ppid` its own and its parent's pid
  * on the machine, `started` when it started (clock ticks after boot on a

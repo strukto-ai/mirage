@@ -72,7 +72,12 @@ from mirage.execution.line.handle import LineHandle
 from mirage.execution.line.table import LineTable
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.machine.table import MachineTable
-from mirage.execution.machine.types import Machine, MachineState
+from mirage.execution.machine.types import (
+    FindingState,
+    Machine,
+    MachineFinding,
+    MachineState,
+)
 from mirage.execution.process.child import ChildProcess
 from mirage.execution.process.config import ProcessPermissions
 from mirage.execution.process.session import SessionProcesses
@@ -3380,6 +3385,36 @@ class Workspace:
         ]
         return found + await self.machine_table.check(
             self._clock.now, None if machine is None else str(machine)
+        )
+
+    async def doctor(
+        self, machine: MachineName | None = None
+    ) -> list[MachineFinding]:
+        """What each machine the workspace runs programs on has of what
+        Mirage needs there, read and never changed: whether it answers,
+        what serving the workspace there takes, whether its runs join a
+        cgroup, each finding with what to do about it. A machine that
+        reaching would start or resume is left alone unless the workspace
+        is connected to it now. Its own host and each ``host`` machine
+        come first, which Mirage always reaches; then every other machine,
+        checked at once.
+
+        Args:
+            machine (MachineName | None): only this machine; None for every
+                one.
+        """
+        hosts = dict.fromkeys(
+            [self.process_table.machine, *self._host_entries()]
+        )
+        found = [
+            MachineFinding(
+                each, "reachable", FindingState.OK, "the workspace's own host"
+            )
+            for each in hosts
+            if machine is None or machine == each
+        ]
+        return found + await self.machine_table.doctor(
+            None if machine is None else str(machine)
         )
 
     async def ensure_sessions_loaded(self) -> None:

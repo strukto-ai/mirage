@@ -2010,6 +2010,69 @@ paths:
         - Machines
       x-hosts:
         - daemon
+  /v1/workspaces/{workspace_id}/doctor:
+    get:
+      summary: Check machine setup
+      operationId: doctor_v1_workspaces__workspace_id__doctor_get
+      parameters:
+        - $ref: '#/components/parameters/workspaceId'
+        - name: machine
+          in: query
+          required: false
+          description: Only this machine, in `provider:name` format.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MachineFindingList'
+              example:
+                items:
+                  - machine: host:my-laptop
+                    check: reachable
+                    state: ok
+                    detail: the workspace's own host
+                    fix: null
+                  - machine: docker:box
+                    check: reachable
+                    state: ok
+                    detail: 0.1 s
+                    fix: null
+                  - machine: docker:box
+                    check: mirage-fuse
+                    state: missing
+                    detail: none speaking fsproto 1, and no uv or npm to install one
+                    fix: uv tool install mirage-fuse==0.1.0
+                  - machine: docker:box
+                    check: cgroup
+                    state: missing
+                    detail: the cgroup tree is read-only, so a stop scans /proc
+                    fix: null
+                  - machine: e2b:sandbox
+                    check: reachable
+                    state: not_checked
+                    detail: not running for this workspace; reaching it would start it, so it is
+                      checked when a program first runs
+                    fix: null
+        '400':
+          $ref: '#/components/responses/400'
+        '401':
+          $ref: '#/components/responses/401'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+      description: |-
+        Check what each machine has of what Mirage needs there, and change nothing: whether it answers and how fast, what serving the workspace there takes for its `mount_type` (sshfs, mirage-fuse, the FUSE device, fusermount, or macFUSE on a Mac), and whether its runs join a cgroup of their own. Each finding has a `fix` where there is something to do.
+
+        A tool Mirage installs itself at the first mount is `missing` with no `fix`. A machine that reaching would start or resume, such as an E2B sandbox the workspace is not connected to, is `not_checked`. The `fix` for mirage-fuse names the version of the running Mirage.
+      tags:
+        - Machines
+      x-hosts:
+        - daemon
   /v1/workspaces/{workspace_id}/shell:
     post:
       summary: Run shell command
@@ -9006,6 +9069,58 @@ components:
         items:
           items:
             $ref: '#/components/schemas/MachineResponse'
+          type: array
+      required:
+        - items
+      type: object
+    FindingState:
+      type: string
+      enum:
+        - ok
+        - missing
+        - failed
+        - not_checked
+      title: FindingState
+      description: What a check found. `ok` when what it looks for is there; `missing` when it is
+        not, with what that costs in `detail`; `failed` when the machine did not answer;
+        `not_checked` when reaching the machine would start or resume it.
+    MachineFindingResponse:
+      properties:
+        machine:
+          type: string
+          title: Machine
+          description: The machine's full name, `type:name`.
+        check:
+          type: string
+          title: Check
+          description: What the check looks for, one of `reachable`, `sshfs`, `mirage-fuse`,
+            `/dev/fuse`, `fusermount`, `macFUSE` and `cgroup`.
+        state:
+          $ref: '#/components/schemas/FindingState'
+        detail:
+          type: string
+          title: Detail
+          description: What the check found, such as how long the machine took to answer or where
+            a tool is. Its wording can change; never parse it.
+        fix:
+          anyOf:
+            - type: string
+            - type: 'null'
+          title: Fix
+          description: What to do about it, a command to run where one does it; null where nothing
+            need be done or nothing can.
+      required:
+        - machine
+        - check
+        - state
+        - detail
+        - fix
+      type: object
+    MachineFindingList:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/MachineFindingResponse'
           type: array
       required:
         - items

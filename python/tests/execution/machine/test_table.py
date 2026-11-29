@@ -20,7 +20,11 @@ import pytest
 
 from mirage import Workspace
 from mirage.execution.machine.table import MachineTable
-from mirage.execution.machine.types import MachineProcess, MachineState
+from mirage.execution.machine.types import (
+    FindingState,
+    MachineProcess,
+    MachineState,
+)
 from mirage.execution.process.table import ProcessTable
 from mirage.execution.types import MachineName, MachinePid
 from mirage.machine.constants import (
@@ -78,6 +82,19 @@ async def test_a_check_tells_how_far_mirage_reaches_each_machine():
         ("box:d", MachineState.UNREACHABLE, 7.0),
     ]
     assert boxes["a"].lines == [CHECK_LINE]
+
+
+@pytest.mark.asyncio
+async def test_the_doctor_reads_every_machine_or_the_one_named():
+    table = MachineTable({"a": _Box("a", 0), "b": _Box("b", None)})
+    found = await table.doctor()
+    assert [(str(f.name), f.check, f.state) for f in found] == [
+        ("box:a", "reachable", FindingState.OK),
+        ("box:a", "cgroup", FindingState.MISSING),
+        ("box:b", "reachable", FindingState.FAILED),
+    ]
+    assert [str(f.name) for f in await table.doctor("box:b")] == ["box:b"]
+    assert await table.doctor("box:z") == []
 
 
 @pytest.mark.asyncio
@@ -456,6 +473,12 @@ async def test_a_host_scan_finds_what_an_ended_program_left_running():
         assert [str(m.name) for m in await ws.machines()] == [
             f"host:{socket.gethostname()}",
             "host:laptop",
+        ]
+        assert [
+            (str(f.name), f.check, f.state) for f in await ws.doctor()
+        ] == [
+            (f"host:{socket.gethostname()}", "reachable", FindingState.OK),
+            ("host:laptop", "reachable", FindingState.OK),
         ]
         assert (await ws.shell(f"kill -9 {held[0][1]}")).exit_code == 0
     finally:

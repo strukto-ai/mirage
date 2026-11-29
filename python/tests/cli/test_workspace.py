@@ -24,6 +24,7 @@ from typer.testing import CliRunner
 
 from mirage.cli import workspace as workspace_cli
 from mirage.cli.workspace import (
+    _format_findings,
     _format_jobs,
     _format_logs,
     _format_machines,
@@ -431,6 +432,12 @@ def test_close_cancel_and_kill_are_not_workspace_commands(fake, gone):
             {"session_id": "s1", "job_id": "j1", "machine": "docker:t"},
         ),
         (("list-machines", "-w", "w"), "/v1/workspaces/w/machines", {}),
+        (("doctor", "-w", "w"), "/v1/workspaces/w/doctor", {}),
+        (
+            ("doctor", "-w", "w", "--machine", "docker:t"),
+            "/v1/workspaces/w/doctor",
+            {"machine": "docker:t"},
+        ),
     ],
 )
 def test_a_record_list_asks_for_what_its_options_name(
@@ -538,6 +545,36 @@ def test_machines_read_with_their_name_and_their_providers_id():
         ["e2b:gpu", "i3k9x", "reachable"],
     ]
     assert _format_machines([]) == "No machines."
+
+
+# Each fix sits on a line of its own under the finding it is for.
+def test_the_doctor_s_findings_read_as_a_table_with_each_fix_under_its_row():
+    lines = _format_findings(
+        [
+            {
+                "machine": "docker:box",
+                "check": "reachable",
+                "state": "ok",
+                "detail": "0.1 s",
+                "fix": None,
+            },
+            {
+                "machine": "docker:box",
+                "check": "fusermount",
+                "state": "missing",
+                "detail": "a FUSE mount is unmounted with it",
+                "fix": "apt-get install fuse3",
+            },
+        ]
+    ).splitlines()
+    assert [line.split()[:3] for line in lines] == [
+        ["MACHINE", "CHECK", "STATE"],
+        ["docker:box", "reachable", "ok"],
+        ["docker:box", "fusermount", "missing"],
+        ["fix:", "apt-get", "install"],
+    ]
+    assert lines[-1] == "  fix: apt-get install fuse3"
+    assert _format_findings([]) == "No machines."
 
 
 def test_jobs_read_with_the_pid_each_runs_as():

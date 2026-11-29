@@ -51,6 +51,7 @@ export class SmolvmMachine extends ProgramMachine<SmolvmConfig> {
   static override readonly configFields: ConfigFields = SmolvmConfig
   static override readonly provider = 'smolvm'
   protected override readonly pauses = true
+  override readonly startsOnConnect = true
   protected readonly program = 'smolvm'
   protected readonly installHint = SMOLVM_HINT
 

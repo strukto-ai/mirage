@@ -58,6 +58,7 @@ describe('mirage CLI program', () => {
         'create',
         'delete',
         'deny',
+        'doctor',
         'get',
         'logs',
         'list',

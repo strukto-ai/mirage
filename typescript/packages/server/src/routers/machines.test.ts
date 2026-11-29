@@ -56,3 +56,47 @@ it('lists the host and reads it with its processes', async () => {
     await app.close()
   }
 })
+
+interface Finding {
+  machine: string
+  check: string
+  state: string
+  detail: string
+  fix: string | null
+}
+
+// The doctor reads each machine and changes nothing: the host is the
+// workspace's own, and a machine on a closed port did not answer. A machine
+// named alone narrows it; a name with no provider is refused.
+it('reads each machine with the doctor, or the one named', async () => {
+  const app = buildApp()
+  try {
+    const box = { provider: 'ssh', host: '127.0.0.1', port: 1, username: 'nobody', timeout: 5 }
+    const made = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'w', config: { mounts: { '/': { vfs: 'ram' } }, machines: { box } } },
+    })
+    expect(made.statusCode).toBe(201)
+    const read = await app.inject({ method: 'GET', url: '/v1/workspaces/w/doctor' })
+    expect(read.statusCode).toBe(200)
+    const found = read.json<{ items: Finding[] }>().items
+    expect(found.map((f) => [f.machine.split(':')[0], f.check, f.state])).toEqual([
+      ['host', 'reachable', 'ok'],
+      ['ssh', 'reachable', 'failed'],
+    ])
+    expect(found[0]).toEqual({
+      machine: found[0]?.machine,
+      check: 'reachable',
+      state: 'ok',
+      detail: "the workspace's own host",
+      fix: null,
+    })
+    const one = await app.inject({ method: 'GET', url: '/v1/workspaces/w/doctor?machine=ssh:box' })
+    expect(one.json<{ items: Finding[] }>().items.map((f) => f.machine)).toEqual(['ssh:box'])
+    const bad = await app.inject({ method: 'GET', url: '/v1/workspaces/w/doctor?machine=plain' })
+    expect(bad.statusCode).toBe(400)
+  } finally {
+    await app.close()
+  }
+})

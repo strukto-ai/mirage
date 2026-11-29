@@ -27,6 +27,7 @@ import type { Context } from '../commands/config.ts'
 import {
   CGROUP_LINE,
   CGROUP_MARK,
+  DOCTOR_LINE,
   PROCESS,
   FAKETIME_PROBE_SECONDS,
   FIFO_NAME,
@@ -178,6 +179,40 @@ class GroupedMachine extends RecordingMachine {
     if (next instanceof Error) return Promise.reject(next)
     return Promise.resolve(next ?? answer(EMPTY))
   }
+}
+
+/**
+ * A box whose doctor's line answers `said` with `code`; connecting rejects
+ * with `refusal` when one is set.
+ */
+class DoctoredMachine extends RecordingMachine {
+  constructor(
+    private readonly said = '',
+    private readonly code = 0,
+    private readonly refusal: Error | null = null,
+  ) {
+    super()
+  }
+
+  override connect(): Promise<void> {
+    this.connectedCount += 1
+    return this.refusal === null ? Promise.resolve() : Promise.reject(this.refusal)
+  }
+
+  override execLine(
+    line: string,
+    stdin: Uint8Array | null,
+    env: Record<string, string>,
+    cwd: string,
+  ): Promise<RunAnswer> {
+    if (line !== DOCTOR_LINE) return super.execLine(line, stdin, env, cwd)
+    this.execs.push([line, stdin, env, cwd])
+    return Promise.resolve(answer(ENC.encode(this.said), this.code))
+  }
+}
+
+class StartingMachine extends DoctoredMachine {
+  override readonly startsOnConnect = true
 }
 
 // A box that keeps what each line it runs was fed, streamed or not.
@@ -834,6 +869,40 @@ describe('MachineHandle', () => {
     expect(box.probes).toBe(2)
     const [first, second] = box.groups
     expect([first?.[0], second?.[0]]).toEqual(['', runCgroup(second?.[1] ?? '', second?.[2] ?? '')])
+  })
+
+  // The doctor reads a machine and changes nothing: its own line alone, then
+  // what that line found.
+  it("reads a machine with the doctor's own line", async () => {
+    const box = new DoctoredMachine('D system Linux\nD cgroup rw\nD sudo root\n')
+    const found = await box.doctor()
+    expect(found.map((f) => [f.check, f.state])).toEqual([
+      ['reachable', 'ok'],
+      ['cgroup', 'ok'],
+    ])
+    expect(found[0]?.detail.endsWith(' s')).toBe(true)
+    expect(box.execs.map(([line]) => line)).toEqual([DOCTOR_LINE])
+  })
+
+  it('finds a machine the doctor cannot reach failed', async () => {
+    const refused = await new DoctoredMachine('', 0, new Error('no route')).doctor()
+    expect(refused.map((f) => [f.check, f.state])).toEqual([['reachable', 'failed']])
+    expect(refused[0]?.detail).toContain('no route')
+    const broken = await new DoctoredMachine('', 127).doctor()
+    expect(broken.map((f) => [f.state, f.detail])).toEqual([
+      ['failed', "the doctor's line exited 127"],
+    ])
+  })
+
+  // A machine that connecting would start or resume is left alone until the
+  // workspace is connected to it, and then read as any other.
+  it('starts no machine the workspace is not on', async () => {
+    const box = new StartingMachine('D cgroup ro\n')
+    const found = await box.doctor()
+    expect(found.map((f) => [f.check, f.state])).toEqual([['reachable', 'not_checked']])
+    expect([box.connectedCount, box.execs]).toEqual([0, []])
+    await box.ensureConnected()
+    expect((await box.doctor()).map((f) => f.state)).toEqual(['ok', 'missing'])
   })
 
   // A run in the box carries the id of the process it runs as, which a

@@ -46,6 +46,38 @@ class Machine:
     checked_at: float
 
 
+class FindingState(str, Enum):
+    """What a doctor's check found on a machine.
+
+    ``ok``: what the check looks for is there.
+    ``missing``: it is not, and ``detail`` says what that costs.
+    ``failed``: the check could not run: the machine did not answer.
+    ``not_checked``: the doctor left the machine alone, since reaching it
+    would start or resume it.
+    """
+
+    OK = "ok"
+    MISSING = "missing"
+    FAILED = "failed"
+    NOT_CHECKED = "not_checked"
+
+
+@dataclass(frozen=True, slots=True)
+class MachineFinding:
+    """One check a doctor ran on a machine: ``check`` names what it looks
+    for (``reachable``, ``sshfs``, ``mirage-fuse``, ``/dev/fuse``,
+    ``fusermount``, ``macFUSE``, ``cgroup``), ``detail`` what it found,
+    and ``fix`` what to do about it, a command to run where one does it,
+    None where nothing need be done or nothing can.
+    """
+
+    name: MachineName
+    check: str
+    state: FindingState
+    detail: str
+    fix: str | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class MachineProcess:
     """One process a scan found that a workspace's run started: ``tag``

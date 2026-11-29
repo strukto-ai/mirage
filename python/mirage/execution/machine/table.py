@@ -21,6 +21,7 @@ from typing import Any
 
 from mirage.execution.machine.types import (
     Machine,
+    MachineFinding,
     MachineProcess,
     MachineState,
 )
@@ -230,6 +231,23 @@ class MachineTable:
             if machine is None or str(h.machine) == machine
         ]
         return list(await asyncio.gather(*(_check(h, now) for h in handles)))
+
+    async def doctor(self, machine: str | None = None) -> list[MachineFinding]:
+        """Run the doctor on every machine at once, or on the one
+        ``machine`` names, each machine's findings in turn
+        (``MachineHandle.doctor``).
+
+        Args:
+            machine (str | None): only the machine with this id, written
+                ``docker:tools``; None for every one.
+        """
+        handles = [
+            h
+            for h in self._handles.values()
+            if machine is None or str(h.machine) == machine
+        ]
+        found = await asyncio.gather(*(h.doctor() for h in handles))
+        return [each for findings in found for each in findings]
 
     async def scan(self, processes: ProcessTable, workspace: str) -> None:
         """Bring ``processes`` in step with what each machine runs now.

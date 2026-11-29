@@ -52,6 +52,7 @@ class MicrosandboxMachine(ProgramMachine):
 
     provider = "microsandbox"
     pauses = True
+    starts_on_connect = True
     config_cls = MicrosandboxConfig
     config: MicrosandboxConfig
     program = "msb"

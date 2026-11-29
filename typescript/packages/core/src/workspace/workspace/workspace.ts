@@ -102,7 +102,7 @@ import { PrefixResolver } from '../../runtime/resolver.ts'
 import { WorkspaceRuntime } from '../../runtime/workspace.ts'
 import { MachineTable } from '../../execution/machine/table.ts'
 import type { MachineProcess } from '../../execution/machine/types.ts'
-import type { Machine } from '../../execution/machine/types.ts'
+import type { Machine, MachineFinding } from '../../execution/machine/types.ts'
 import type { MachineOwner } from '../../machine/types.ts'
 import {
   programMachine,
@@ -1978,6 +1978,33 @@ export class Workspace {
       ...found,
       ...(await this.machineTable.check(() => this.clock.now(), machine?.toString())),
     ]
+  }
+
+  /**
+   * What each machine the workspace runs programs on has of what Mirage needs
+   * there, read and never changed: whether it answers, what serving the
+   * workspace there takes, whether its runs join a cgroup, each finding with
+   * what to do about it. A machine that reaching would start or resume is
+   * left alone unless the workspace is connected to it now. Its own host and
+   * each `host` machine come first, which Mirage always reaches; then every
+   * other machine, checked at once. Mirrors Python's `Workspace.doctor`.
+   *
+   * @param machine only this machine; null or undefined for every one.
+   */
+  async doctor(machine?: MachineName | null): Promise<MachineFinding[]> {
+    const host = this.processTable.machine
+    const hosts = new Map([[host.toString(), host]])
+    for (const named of this.hostEntries()) hosts.set(named.toString(), named)
+    const found: MachineFinding[] = [...hosts.values()]
+      .filter((each) => machine == null || machine.toString() === each.toString())
+      .map((each) => ({
+        name: each,
+        check: 'reachable',
+        state: 'ok',
+        detail: "the workspace's own host",
+        fix: null,
+      }))
+    return [...found, ...(await this.machineTable.doctor(machine?.toString()))]
   }
 
   async closeSession(sessionId: string): Promise<void> {

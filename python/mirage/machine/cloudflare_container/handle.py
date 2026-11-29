@@ -164,6 +164,7 @@ class ContainerMachine(MachineHandle, PipeTransportMixin):
 
     provider = "cloudflare_container"
     config_cls = ContainerConfig
+    starts_on_connect = True
     config: ContainerConfig
 
     def __init__(

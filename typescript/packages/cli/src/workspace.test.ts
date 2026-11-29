@@ -131,7 +131,7 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
       if (
         req.method === 'GET' &&
         (url === '/v1/workspaces' ||
-          /\/(sessions|asks|lines|jobs|processes|machines)(\?|$)/.test(url))
+          /\/(sessions|asks|lines|jobs|processes|machines|doctor)(\?|$)/.test(url))
       ) {
         res
           .writeHead(200, { 'content-type': 'application/json' })
@@ -411,6 +411,8 @@ describe('mirage workspace list-lines, list-jobs and list-processes', () => {
         ),
       ).toBe(0)
       expect(await mirage(url, dir, 'list-machines', '-w', 'w')).toBe(0)
+      expect(await mirage(url, dir, 'doctor', '-w', 'w')).toBe(0)
+      expect(await mirage(url, dir, 'doctor', '-w', 'w', '--machine', 'docker:t')).toBe(0)
       expect(seen.map((s) => [s.method, s.url])).toEqual([
         ['GET', '/v1/workspaces/w/lines?state=running'],
         ['GET', '/v1/workspaces/w/jobs?session_id=s1'],
@@ -418,6 +420,8 @@ describe('mirage workspace list-lines, list-jobs and list-processes', () => {
         ['GET', '/v1/workspaces/w/processes?state=exited&line_id=line_1'],
         ['GET', '/v1/workspaces/w/processes?session_id=s1&job_id=j1&machine=docker%3At'],
         ['GET', '/v1/workspaces/w/machines'],
+        ['GET', '/v1/workspaces/w/doctor'],
+        ['GET', '/v1/workspaces/w/doctor?machine=docker%3At'],
       ])
     } finally {
       server.close()

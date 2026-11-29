@@ -43,6 +43,7 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
   static override readonly configFields: ConfigFields = MicrosandboxConfig
   static override readonly provider = 'microsandbox'
   protected override readonly pauses = true
+  override readonly startsOnConnect = true
   protected readonly program = 'msb'
   protected readonly installHint = MICROSANDBOX_HINT
 

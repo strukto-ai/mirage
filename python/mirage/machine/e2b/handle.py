@@ -196,6 +196,7 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
 
     provider = "e2b"
     pauses = True
+    starts_on_connect = True
     config_cls = E2BConfig
     config: E2BConfig
 

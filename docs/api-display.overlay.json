@@ -2501,6 +2501,34 @@
       "remove": true
     },
     {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get",
+      "update": {
+        "x-mint": {
+          "content": "Check what each machine has of what Mirage needs there, and change nothing: whether it answers and how fast, what serving the workspace there takes for its `mount_type` (sshfs, mirage-fuse, the FUSE device, fusermount, or macFUSE on a Mac), and whether its runs join a cgroup of their own. Each finding has a `fix` where there is something to do.\n\nA tool Mirage installs itself at the first mount is `missing` with no `fix`. A machine that reaching would start or resume, such as an E2B sandbox the workspace is not connected to, is `not_checked`. The `fix` for mirage-fuse names the version of the running Mirage.\n\n<Accordion title=\"Errors\">\n\n| Status | Meaning |\n| --- | --- |\n| `400` | The request is malformed: the body is not JSON (`invalid_json`) or not a JSON object, a field is missing (`missing_field`), unknown (`unknown_field`) or has a wrong value (`invalid_value`), or the request is otherwise invalid (`invalid_request`). `param` names the field at fault. |\n| `401` | The token is missing or wrong (`unauthorized`). |\n| `404` | The workspace, session, job, file or route does not exist, or the caller may not see it (`not_found`). |\n| `429` | Past a rate limit (`rate_limited`), or a new session past max_sessions (`session_limit`). |\n\nSee [error examples and recovery steps](/api/errors). The [complete OpenAPI contract](https://github.com/strukto-ai/mirage/blob/main/docs/openapi.yaml) includes every response schema.\n\n</Accordion>"
+        }
+      }
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get.description",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get.responses[\"400\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get.responses[\"401\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get.responses[\"404\"]",
+      "remove": true
+    },
+    {
+      "target": "$.paths[\"/v1/workspaces/{workspace_id}/doctor\"].get.responses[\"429\"]",
+      "remove": true
+    },
+    {
       "target": "$.paths[\"/v1/workspaces/{workspace_id}/machines\"].get",
       "update": {
         "x-mint": {

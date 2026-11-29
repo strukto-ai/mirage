@@ -20,7 +20,7 @@ import {
   sessionUmask,
 } from '../context/session_context.ts'
 import { HANGUP_EXIT_CODE } from '../execution/job/constants.ts'
-import type { MachineProcess } from '../execution/machine/types.ts'
+import type { MachineFinding, MachineProcess } from '../execution/machine/types.ts'
 import type { ProcessUsage } from '../execution/process/types.ts'
 import { MachineName, type MachinePid, type MachineResources } from '../execution/types.ts'
 import { PipeClosed } from '../io/errors.ts'
@@ -41,6 +41,8 @@ import {
   MACHINE_LINE,
   CGROUP_LINE,
   CGROUP_MARK,
+  DOCTOR_LINE,
+  DOCTOR_WAIT_SECONDS,
   CGROUP_PROBE_SECONDS,
   CHECK_LINE,
   CHECK_MARK,
@@ -69,6 +71,7 @@ import {
   signalLine,
   stopLine,
 } from './constants.ts'
+import { doctorFindings } from './doctor.ts'
 import { parseMachineResources } from './resources.ts'
 import { ConnectionLostError, MachineUnreachableError } from './errors.ts'
 import { isPipeTransport } from './mixin.ts'
@@ -322,6 +325,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // Whether the machine's exec hands stderr back joined into stdout
   // (Daytona), so a run's pid and exit lines arrive on its stdout.
   readonly joinsStreams: boolean = false
+  // Whether connecting may start or resume the machine (a sandbox Mirage
+  // starts, one paused), which the doctor never does: it checks such a
+  // machine only while this handle is connected to it.
+  readonly startsOnConnect: boolean = false
   // Set by a provider's connect that reached the machine; close hands it to `pausable` for the pause after.
   protected reached = false
   // Where the workspace keeps the machines Mirage started for it; null for a handle no workspace bound.
@@ -891,6 +898,65 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       return {}
     }
     return library === null ? {} : faketimeEnv(library, env)
+  }
+
+  /**
+   * What the machine has of what Mirage needs there, read and never changed
+   * (`DOCTOR_LINE`): whether it answers and how fast, then what serving the
+   * workspace there takes and whether its runs can join a cgroup
+   * (`doctorFindings`). A machine connecting would start or resume
+   * (`startsOnConnect`) is left alone unless this handle is connected to it
+   * now. Connecting and the line take at most `DOCTOR_WAIT_SECONDS`. Mirrors
+   * Python's `MachineHandle.doctor`.
+   */
+  async doctor(): Promise<MachineFinding[]> {
+    if (this.startsOnConnect && (this.connecting === null || this.stale())) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'not_checked',
+          detail:
+            'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
+          fix: null,
+        },
+      ]
+    }
+    const started = performance.now()
+    let done: RunAnswer
+    try {
+      done = await this.connectedLine(DOCTOR_LINE, DOCTOR_WAIT_SECONDS)
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: doctor: not reached: ${String(error)}`)
+      const detail = error instanceof Error ? error.message || error.name : String(error) || 'Error'
+      return [{ name: this.machine, check: 'reachable', state: 'failed', detail, fix: null }]
+    }
+    if (done.exitCode !== 0) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'failed',
+          detail: `the doctor's line exited ${String(done.exitCode)}`,
+          fix: null,
+        },
+      ]
+    }
+    const took = (performance.now() - started) / 1000
+    return [
+      {
+        name: this.machine,
+        check: 'reachable',
+        state: 'ok',
+        detail: `${took.toFixed(1)} s`,
+        fix: null,
+      },
+      ...doctorFindings(
+        this.machine,
+        new TextDecoder().decode(done.stdout),
+        this.config.mountType ?? null,
+      ),
+    ]
   }
 
   /**

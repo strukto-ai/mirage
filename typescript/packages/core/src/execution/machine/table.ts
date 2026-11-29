@@ -22,7 +22,7 @@ import type { ProcessTable } from '../process/table.ts'
 import type { Process } from '../process/types.ts'
 import { ProcessId, type MachineName, type MachinePid, type MachineResources } from '../types.ts'
 import type { RecordFields } from '../../workspace/record/types.ts'
-import type { Machine, MachineProcess, MachineState } from './types.ts'
+import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
 
 /** Scans the host programs' process groups, given each program's pid and tag. */
 export type HostStatus = (
@@ -176,6 +176,21 @@ export class MachineTable {
       (h) => machine === undefined || h.machine.toString() === machine,
     )
     return Promise.all(handles.map((h) => check(h, now)))
+  }
+
+  /**
+   * Run the doctor on every machine at once, or on the one `machine` names,
+   * each machine's findings in turn (`MachineHandle.doctor`). Mirrors
+   * Python's `MachineTable.doctor`.
+   *
+   * @param machine only the machine with this id, written `docker:tools`;
+   *   undefined for every one.
+   */
+  async doctor(machine?: string): Promise<MachineFinding[]> {
+    const handles = this.handles().filter(
+      (h) => machine === undefined || h.machine.toString() === machine,
+    )
+    return (await Promise.all(handles.map((h) => h.doctor()))).flat()
   }
 
   /**
