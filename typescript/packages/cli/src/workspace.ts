@@ -545,7 +545,7 @@ async function createCmd(
   }
   const id = opts.workspace ?? opts.id
   if (id !== undefined) body.id = id
-  let named = id !== undefined || (body.config?.workspace_id ?? null) !== null
+  let named = id !== undefined || (body.config?.workspace_id ?? '') !== ''
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: true })
   // This CLI's own daemon may be sent the create twice, since it can exit

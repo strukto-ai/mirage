@@ -393,9 +393,7 @@ def create_cmd(
     )
     if workspace_id:
         body["id"] = workspace_id
-    named = "id" in body or (
-        body.get("config", {}).get("workspace_id") is not None
-    )
+    named = "id" in body or bool(body.get("config", {}).get("workspace_id"))
     with make_client() as client:
         client.ensure_running()
         # This CLI's own daemon may be sent the create twice, since it can

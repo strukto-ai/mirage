@@ -427,6 +427,26 @@ function shuttingDown(): HttpError {
   return new HttpError('shutting_down', 'server is shutting down')
 }
 
+/**
+ * Keep the config `id` is built from, for `start`. A server told to stop
+ * while the config is written refuses the create: the workspace it would
+ * register next goes down with it. The id keeps the config it had, or none,
+ * as if the create had not come.
+ */
+async function keepConfig(
+  deps: WorkspaceRoutesDeps,
+  account: string | null,
+  id: string,
+  config: Record<string, JsonValue>,
+): Promise<void> {
+  const before = await deps.registry.savedConfig(id, account)
+  await deps.registry.saveConfig(id, config)
+  if (!deps.registry.draining) return
+  if (before === null) await deps.registry.dropConfig(id)
+  else await deps.registry.saveConfig(id, before)
+  throw shuttingDown()
+}
+
 function requireBuildRoom(registry: WorkspaceRegistry): void {
   if (registry.draining) throw shuttingDown()
   if (!registry.hasRoom()) {
@@ -639,7 +659,7 @@ function openWorkspace<T>(
           await deps.host.mountKernel(ws, prefix, mountpoint, backend)
         }
         if (deps.registry.draining) throw shuttingDown()
-        if (!ephemeral) await deps.registry.saveConfig(wid, config)
+        if (!ephemeral) await keepConfig(deps, account, wid, config)
         entry = deps.registry.add(ws, wid, account, [], ephemeral)
         entry.configDigest = digest
       } catch (e) {

@@ -1396,15 +1396,77 @@ async def test_a_workspace_still_building_when_the_server_is_told_to_stop():
                     "/v1/workspaces", json=_slack_body("going-src", "late")
                 )
             )
-            assert await asyncio.to_thread(entered.wait, 5)
-            asked = await client.post("/v1/daemon/shutdown")
-            assert asked.status_code == 200
-            release.set()
+            try:
+                assert await asyncio.to_thread(entered.wait, 5)
+                asked = await client.post("/v1/daemon/shutdown")
+                assert asked.status_code == 200
+            finally:
+                release.set()
             late = await building
             listed = await client.get("/v1/workspaces")
     assert late.status_code == 503
     assert late.json()["error"]["code"] == "shutting_down"
     assert "late" not in [w["id"] for w in listed.json()["items"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("had", ["no config", "a config"])
+async def test_a_workspace_keeping_its_config_when_the_server_is_told_to_stop(
+    tmp_path, monkeypatch, had
+):
+    # Keeping the config is the last wait before a create registers its
+    # workspace: told to stop meanwhile, the server registered it and
+    # answered 201. The create is refused, and the id is left with what it
+    # had: nothing for a new one, its own config for a stopped workspace
+    # that was being started.
+    stopped = asyncio.Event()
+    app = build_app(
+        idle_grace_seconds=10.0,
+        on_idle_exit=stopped.set,
+        state_root=tmp_path / "state",
+    )
+    registry = app.state.registry
+    save = registry.save_config
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    held = False
+
+    async def held_save(workspace_id: str, config: dict) -> None:
+        nonlocal held
+        if held:
+            held = False
+            entered.set()
+            await release.wait()
+        await save(workspace_id, config)
+
+    monkeypatch.setattr(registry, "save_config", held_save)
+    body = {**_minimal_config(), "id": "late"}
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            if had == "a config":
+                made = await client.post("/v1/workspaces", json=body)
+                assert made.status_code == 201, made.text
+                await client.post("/v1/workspaces/late/stop")
+            held = True
+            building = asyncio.create_task(
+                client.post("/v1/workspaces/late/start")
+                if had == "a config"
+                else client.post("/v1/workspaces", json=body)
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                asked = await client.post("/v1/daemon/shutdown")
+                assert asked.status_code == 200
+            finally:
+                release.set()
+            late = await building
+            kept = await registry.saved_config("late", None)
+    assert late.status_code == 503
+    assert late.json()["error"]["code"] == "shutting_down"
+    assert "late" not in registry
+    assert (kept is not None) == (had == "a config")
 
 
 @pytest.mark.asyncio

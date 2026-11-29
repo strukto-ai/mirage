@@ -346,6 +346,19 @@ def test_create_leaves_the_id_to_a_config_that_names_it(fake, tmp_path):
     assert kwargs["idempotent"] is True
 
 
+def test_create_takes_an_empty_configured_id_for_no_name(fake, tmp_path):
+    # The server gives an empty id a fresh one on each attempt, so a
+    # create sent twice would make two workspaces: the CLI names it, as
+    # it does for a config that names none.
+    config = tmp_path / "c.yaml"
+    config.write_text("workspace_id: ''\nmounts: {/: {vfs: ram}}\n")
+    result = _invoke("create", str(config))
+    assert result.exit_code == 0, result.output
+    kwargs = fake.calls[0][2]
+    assert uuid.UUID(kwargs["json"]["id"]).version == 7
+    assert kwargs["idempotent"] is True
+
+
 def test_create_leaves_the_name_to_a_remote_server(fake, tmp_path):
     # A remote server is sent the create once, and the hosted API reads a
     # caller's id as the workspace's name.
