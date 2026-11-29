@@ -52,7 +52,7 @@ function sourceAliases(): Alias[] {
       } else {
         wildcard.push({
           find: new RegExp(`^${pattern(head ?? '')}(.+)${pattern(tail)}$`),
-          replacement: file.replace('*', '$1'),
+          replacement: file.replaceAll('*', '$1'),
         })
       }
     }
