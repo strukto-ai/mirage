@@ -99,6 +99,20 @@ def _build_notice(limit: Limit) -> bytes:
 async def _bounded_stream(
     src: ByteSource, io: IOResult, limit: Limit, command: str = ""
 ) -> AsyncIterator[bytes]:
+    """Pass ``src`` on up to ``limit``, noting on ``io`` where it cut.
+
+    A chunk is cut at the line limit by finding its lines one at a time
+    when fewer are left than one per 2 KiB of it, about what a find
+    costs against counting, and by counting them first
+    otherwise, so neither a short limit over a long chunk nor a long one
+    over many short lines reads much past what it keeps.
+
+    Args:
+        src (ByteSource): The output to pass on.
+        io (IOResult): Where the notice and the exit code go.
+        limit (Limit): The bytes and lines kept.
+        command (str): The command the notice names.
+    """
     total = lines = 0
     src_stream = ensure_stream(src)
     try:
@@ -110,11 +124,18 @@ async def _bounded_stream(
                 remaining = limit.max_lines - lines
                 if remaining <= 0:
                     end = 0
-                elif chunk.count(b"\n", 0, end) >= remaining:
+                elif (
+                    remaining * 2048 <= end
+                    or chunk.count(b"\n", 0, end) >= remaining
+                ):
                     at = 0
                     for _ in range(remaining):
-                        at = chunk.find(b"\n", at, end) + 1
-                    end = at
+                        newline = chunk.find(b"\n", at, end)
+                        if newline < 0:
+                            break
+                        at = newline + 1
+                    else:
+                        end = at
             kept = chunk[:end]
             total += end
             lines += kept.count(b"\n")

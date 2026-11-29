@@ -746,10 +746,10 @@ impl Template {
         })
     }
 
-    /// The parts read to replace `matches` matches, each a unit of work
-    /// whether it writes bytes or not.
+    /// The work replacing `matches` matches takes: a unit for each match,
+    /// and one for each part it reads, whether the part writes bytes or not.
     fn work(&self, matches: usize) -> Option<usize> {
-        matches.checked_mul(self.parts.len())
+        matches.checked_mul(self.parts.len() + 1)
     }
 
     /// Write what the match at `index` of `data` is replaced with.
@@ -2058,10 +2058,9 @@ struct Input {
 
 /// What a pass over the lines ahead did.
 enum Passed {
-    /// It passed lines that hold no match, or found the next that may.
+    /// It passed lines that hold no match, the ones it read before the
+    /// budget ran out among them, or found the next that may.
     Lines,
-    /// The budget ran out before it could tell.
-    Paused,
     /// No whole line is in reach; the next line is searched alone.
     Short,
 }
@@ -2156,7 +2155,9 @@ impl Input {
     /// Where it stops on the first line it reached and that line needs a
     /// search of its own, every whole line held is searched alone, as each
     /// line was before, so lines that match one after another are not each
-    /// read twice.
+    /// read twice. Where the budget runs out first, the lines it read clear
+    /// count as searched, and where it could not clear the first line, that
+    /// line is searched alone, so every pass moves on.
     #[inline(never)]
     fn pass_lines(
         &mut self,
@@ -2181,7 +2182,14 @@ impl Input {
         }
         let found = program.next_line(finder, &pending[..window], terminator, budget);
         let (clear, alone, known) = match found {
-            NextLine::Paused => return Passed::Paused,
+            NextLine::Paused(at) => match line_start(pending, at.min(window - 1), terminator) {
+                0 => (
+                    0,
+                    memchr::memchr(terminator, pending).map_or(pending.len(), |i| i + 1),
+                    false,
+                ),
+                start => (start, start, false),
+            },
             NextLine::None => (window, window, false),
             NextLine::Match(at) | NextLine::Candidate(at) => {
                 let start = line_start(pending, at, terminator);
@@ -2497,8 +2505,8 @@ impl Input {
 
     /// Whether `record` replaced as `template` replaces it, with the most
     /// its heads and endings can take, fits in `budget`, so it is written
-    /// whole: the line, or each -o piece. The template's parts read for
-    /// every match must fit too, as the writer charges them.
+    /// whole: the line, or each -o piece. The template's `work` for every
+    /// match must fit too, as the writer charges it.
     fn replaced_fits(
         &self,
         template: &Template,
@@ -3257,7 +3265,6 @@ impl Rg {
             }) {
                 match input.pass_lines(config, program, finder, &mut budget) {
                     Passed::Lines => continue,
-                    Passed::Paused => break,
                     Passed::Short => {}
                 }
             }
@@ -3481,6 +3488,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pass_of_lines_that_outlasts_the_budget_moves_on_from_the_lines_it_read() {
+        let mut short = b"a\n".repeat(40_000);
+        short.extend_from_slice(b"az\n");
+        short.extend_from_slice(&b"a\n".repeat(40_000));
+        for (pattern, config, printed) in [
+            ("a.*z", json!({"count_only": true}), "f:1\n"),
+            ("a.*z", json!({"line_numbers": true}), "f:40001:az\n"),
+            (
+                "a.*z",
+                json!({"context_before": 2, "line_numbers": true}),
+                "f-39999-a\nf-40000-a\nf:40001:az\n",
+            ),
+            ("a\\w*z", json!({"only_matching": true}), "f:az\n"),
+        ] {
+            let mut config = config;
+            config["pattern"] = json!(pattern);
+            let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            stream
+                .begin(br#"{"name":"f","label":"f","binary_mode":"text"}"#)
+                .unwrap();
+            let mut out = Vec::new();
+            let mut steps = 0;
+            for chunk in short.chunks(64 * 1024).map(Some).chain([None]) {
+                match chunk {
+                    Some(chunk) => stream.feed(chunk, &mut out).unwrap(),
+                    None => stream.finish(&mut out).unwrap(),
+                }
+                while stream.busy() {
+                    stream.drain(&mut out).unwrap();
+                    steps += 1;
+                    assert!(steps < 10_000, "{config} never finished");
+                }
+            }
+            assert_eq!(String::from_utf8_lossy(&out), printed, "{config}");
+        }
+    }
+
+    #[test]
     fn a_template_too_long_to_count_or_read_in_a_step_leaves_the_line_to_its_job() {
         let program =
             super::Program::with_options(&["a".into()], super::Options::default()).unwrap();
@@ -3500,8 +3545,10 @@ mod tests {
             0,
         );
         assert_eq!(template.len(&matches, 0), Some(0));
-        assert_eq!(template.work(3000), Some(120_000));
+        assert_eq!(template.work(3000), Some(123_000));
         assert_eq!(template.work(usize::MAX), None);
+        let empty = super::Template::new(std::sync::Arc::new(Vec::new()), &program, 0);
+        assert_eq!(empty.work(100_000), Some(100_000));
         let data = [b"a".repeat(3000), b"\n".to_vec()].concat();
         let config = json!({"pattern": "a", "replace": format!("b{absent}")});
         let printed = [b"f:".to_vec(), b"b".repeat(3000), b"\n".to_vec()].concat();
@@ -3509,6 +3556,9 @@ mod tests {
         let mut jobs = config.clone();
         jobs["max_columns"] = json!(1u64 << 40);
         assert!(run_lines(&data, &jobs, 4096, true).0 == printed);
+        let data = [b"a".repeat(100_000), b"\n".to_vec()].concat();
+        let config = json!({"pattern": "a", "replace": ""});
+        assert_eq!(run_lines(&data, &config, 4096, true).0, b"f:\n");
     }
 
     #[test]

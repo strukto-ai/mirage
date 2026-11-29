@@ -523,7 +523,8 @@ impl Program {
                         memchr::memchr(terminator, &lines[at..]).map_or(lines.len(), |i| at + i),
                     ),
                     Scan::Exhausted => return NextLine::None,
-                    Scan::Continue(_) | Scan::UseExact => return NextLine::Paused,
+                    Scan::Continue(at) => return NextLine::Paused(at),
+                    Scan::UseExact => return NextLine::Paused(cursor),
                 },
                 None => (cursor, lines.len()),
             };
@@ -543,7 +544,7 @@ impl Program {
                     cursor = to + 1;
                 }
                 Walked::Done(None) => return NextLine::None,
-                Walked::Paused | Walked::Idle(_) => return NextLine::Paused,
+                Walked::Paused | Walked::Idle(_) => return NextLine::Paused(at),
                 Walked::Quit => return NextLine::Candidate(at),
                 Walked::GaveUp => {
                     finder.forward = None;
@@ -609,8 +610,9 @@ pub(crate) enum NextLine {
     Candidate(usize),
     /// No line holds a match.
     None,
-    /// The budget ran out first; the search starts over in the next step.
-    Paused,
+    /// The budget ran out first, and no line before the one holding this
+    /// offset holds a match.
+    Paused(usize),
 }
 
 /// The forward automaton `Program::next_line` reads lines with, and the
