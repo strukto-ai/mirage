@@ -31,9 +31,12 @@ import { mirageHome } from '@struktoai/mirage-server/paths'
 
 import { ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT, ENV_IDLE_GRACE_SECONDS } from './env.ts'
 import { LoginError, freshToken, loginCommand, loginPath, readLogin } from './credentials.ts'
+import { errorOf } from './output.ts'
 import { isLocalUrl, loadDaemonSettings, type DaemonSettings } from './settings.ts'
 
 const REMOTE_PROBE_TIMEOUT_SECONDS = 10
+// The code of the error a server on its way out answers a request with.
+const SHUTTING_DOWN = 'shutting_down'
 
 const logger = { debug: debuglog('mirage') }
 
@@ -99,20 +102,33 @@ export class DaemonClient {
 
   /**
    * Send a request to the daemon. A daemon this client may start can exit
-   * idle between two of its requests. A connection it refused carried
-   * nothing, so the daemon is started again and a request whose body can be
-   * sent twice goes once more.
+   * idle between two of its requests, or as one reaches it. On its way out
+   * it builds nothing: it refuses the connection, drops it, or answers that
+   * it is shutting down, and the request did nothing. Once it is gone a
+   * daemon is started in its place, and a request whose body can be sent
+   * twice goes once more.
    */
   async request(
     method: string,
     path: string,
     init: RequestInit & { timeoutMs?: number | null } = {},
   ): Promise<Response> {
+    const resend = this.maySpawn && DaemonClient.resendable(init.body)
+    let answer: Response | undefined
     try {
-      return await this.send(method, path, init)
+      answer = await this.send(method, path, init)
     } catch (err) {
-      if (!this.maySpawn || !DaemonClient.resendable(init.body) || !DaemonClient.refused(err))
-        throw err
+      // A daemon that still answers is not going, and may have taken the
+      // request before the connection dropped.
+      const went =
+        DaemonClient.refused(err) || (DaemonClient.dropped(err) && !(await this.isReachable()))
+      if (!resend || !went) throw err
+    }
+    if (
+      answer !== undefined &&
+      !(resend && (await DaemonClient.shuttingDown(answer)) && (await this.gone()))
+    ) {
+      return answer
     }
     await this.ensureRunning()
     return this.send(method, path, init)
@@ -131,9 +147,40 @@ export class DaemonClient {
 
   /** Whether a fetch failed because nothing accepted its connection. */
   private static refused(err: unknown): boolean {
-    if (!(err instanceof TypeError)) return false
+    return DaemonClient.failed(err) === 'ECONNREFUSED'
+  }
+
+  /** Whether a fetch failed because its connection dropped before an answer. */
+  private static dropped(err: unknown): boolean {
+    const code = DaemonClient.failed(err)
+    return code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET'
+  }
+
+  /** The code of what failed a fetch, undefined when it names none. */
+  private static failed(err: unknown): string | undefined {
+    if (!(err instanceof TypeError)) return undefined
     const cause: unknown = err.cause
-    return cause instanceof Error && (cause as NodeJS.ErrnoException).code === 'ECONNREFUSED'
+    return cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined
+  }
+
+  /** Whether the daemon answered that it is shutting down. */
+  private static async shuttingDown(answer: Response): Promise<boolean> {
+    if (answer.status !== 503) return false
+    return errorOf(await answer.clone().text())?.code === SHUTTING_DOWN
+  }
+
+  /**
+   * Whether the daemon stops answering within `timeoutMs`. One that is
+   * shutting down answers `/v1/health` until it stops listening, and
+   * another started before then could not take its port.
+   */
+  private async gone(timeoutMs = 30_000): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (await this.isReachable()) {
+      if (Date.now() >= deadline) return false
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return true
   }
 
   private async send(

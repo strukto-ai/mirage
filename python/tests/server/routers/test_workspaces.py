@@ -1340,6 +1340,49 @@ async def test_idle_shutdown_event_fires_after_grace():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["idle", "asked"])
+async def test_no_workspace_is_built_once_the_server_is_told_to_stop(by):
+    # The daemon's hook stops its process, which answers until its server
+    # stops listening. A create that lands in between was answered 201 and
+    # the workspace went down with the daemon: it is refused instead.
+    stopped = asyncio.Event()
+    app = build_app(idle_grace_seconds=0.05, on_idle_exit=stopped.set)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            if by == "idle":
+                made = await client.post(
+                    "/v1/workspaces", json=_minimal_config()
+                )
+                await client.delete(f"/v1/workspaces/{made.json()['id']}")
+                await asyncio.wait_for(app.state.exit_event.wait(), 2.0)
+            else:
+                asked = await client.post("/v1/daemon/shutdown")
+                assert asked.status_code == 200
+            late = await client.post("/v1/workspaces", json=_minimal_config())
+            # The hook runs a turn of the loop after the event is set, and
+            # the refusal does not wait for it.
+            await asyncio.wait_for(stopped.wait(), 2.0)
+    assert late.status_code == 503
+    assert late.json()["error"]["code"] == "shutting_down"
+
+
+@pytest.mark.asyncio
+async def test_a_server_nothing_stops_builds_after_its_exit_event():
+    app, exit_event = _make_app_with_short_grace(grace=0.05)
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            asked = await client.post("/v1/daemon/shutdown")
+            assert asked.status_code == 200
+            assert exit_event.is_set()
+            late = await client.post("/v1/workspaces", json=_minimal_config())
+    assert late.status_code == 201
+
+
+@pytest.mark.asyncio
 async def test_idle_timer_canceled_when_new_workspace_created():
     app, exit_event = _make_app_with_short_grace(grace=0.5)
     transport = ASGITransport(app=app)

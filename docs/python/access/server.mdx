@@ -66,7 +66,7 @@ Arguments of `build_app`. The Default column names the environment variable or `
     | `ssh_config` | from the `ssh_*` settings | The SSH server, opened with the app; off unless a port is set. |
     | `snapshot_store` | `None` | An `S3Config`: the store a snapshot request may name a key in. Without one, a snapshot only goes back to the caller; the server never writes one to its own disk. |
     | `state_root` | under `$MIRAGE_HOME` | Where live state is kept. |
-    | `on_idle_exit` | `None` | Called when the last workspace has been gone `idle_grace_seconds` (30) and the requests in flight are answered, or on `POST /v1/daemon/shutdown`. `None` keeps serving. |
+    | `on_idle_exit` | `None` | Called when the last workspace has been gone `idle_grace_seconds` (30) and the requests in flight are answered, or on `POST /v1/daemon/shutdown`. The server builds no workspace from then on. `None` keeps serving. |
     | `pid_file` | `None` | A file that holds the process id while the app runs. |
   </Accordion>
 </AccordionGroup>

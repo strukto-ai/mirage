@@ -14,7 +14,7 @@
 
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -404,6 +404,152 @@ describe('DaemonClient after a daemon exited idle', () => {
     await expect(
       client.request('POST', '/v1/upload', { body, duplex: 'half' } as RequestInit),
     ).rejects.toThrow(TypeError)
+    expect(started).not.toHaveBeenCalled()
+  })
+
+  // A daemon that answers its first request as `first` does and every
+  // later one 201, and a client that may start it.
+  const answering = async (first: (req: IncomingMessage, res: ServerResponse) => void) => {
+    const bodies: string[] = []
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      req.on('end', () => {
+        bodies.push(body)
+        if (bodies.length === 1) first(req, res)
+        else res.writeHead(201).end()
+      })
+    })
+    await listen(server, 0)
+    const { port } = server.address() as AddressInfo
+    const client = new DaemonClient(settings(port))
+    const reachable = vi.spyOn(client, 'isReachable').mockResolvedValueOnce(true)
+    await client.ensureRunning()
+    return { server, client, bodies, reachable }
+  }
+  const refuse =
+    (code: string) =>
+    (_req: IncomingMessage, res: ServerResponse): void => {
+      res.writeHead(503, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: { code, message: 'no' } }))
+    }
+
+  // The idle exit came as the create reached the daemon, which builds
+  // nothing from then on: it answers that it is shutting down, and answers
+  // /v1/health until its server stops listening.
+  it('waits out a daemon that says it is shutting down, and starts one', async () => {
+    const { server, client, bodies, reachable } = await answering(refuse('shutting_down'))
+    reachable.mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    const probed: number[] = []
+    vi.spyOn(client, 'ensureRunning').mockImplementation(() => {
+      probed.push(reachable.mock.calls.length)
+      return Promise.resolve()
+    })
+    try {
+      const r = await client.request('POST', '/v1/workspaces', { body: '{}' })
+      expect(r.status).toBe(201)
+    } finally {
+      await close(server)
+    }
+    expect(bodies).toEqual(['{}', '{}'])
+    // One is started only after the old daemon stopped answering: a daemon
+    // started before then could not take its port.
+    expect(probed).toEqual([4])
+  })
+
+  // The idle exit closed the daemon's server as the create arrived: the
+  // connection drops with no answer, and nothing answers after it.
+  it.each(['reset', 'closed'])(
+    'starts the daemon again after it dropped the connection (%s)',
+    async (how) => {
+      const { server, client, bodies, reachable } = await answering((req) => {
+        if (how === 'reset') req.socket.resetAndDestroy()
+        else req.socket.end()
+      })
+      reachable.mockResolvedValue(false)
+      const started = vi.spyOn(client, 'ensureRunning').mockResolvedValue()
+      try {
+        const r = await client.request('POST', '/v1/workspaces', { body: '{}' })
+        expect(r.status).toBe(201)
+      } finally {
+        await close(server)
+      }
+      expect(bodies).toEqual(['{}', '{}'])
+      expect(started).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  // A daemon that still answers is not going, and may have taken the
+  // request before the connection dropped: it is not sent a second.
+  it('passes a dropped connection on while the daemon answers', async () => {
+    const { server, client, bodies, reachable } = await answering((req) => {
+      req.socket.resetAndDestroy()
+    })
+    reachable.mockResolvedValue(true)
+    const started = vi.spyOn(client, 'ensureRunning').mockResolvedValue()
+    try {
+      await expect(client.request('POST', '/v1/workspaces', { body: '{}' })).rejects.toThrow(
+        TypeError,
+      )
+    } finally {
+      await close(server)
+    }
+    expect(bodies).toEqual(['{}'])
+    expect(started).not.toHaveBeenCalled()
+  })
+
+  // A shutdown that drains long lines answers for longer than the wait:
+  // nothing is started beside it, and its answer is the caller's.
+  it('keeps the shutting down answer of a daemon that never goes', async () => {
+    const { server, client, bodies, reachable } = await answering(refuse('shutting_down'))
+    reachable.mockResolvedValue(true)
+    const waits = client as unknown as { gone: (timeoutMs?: number) => Promise<boolean> }
+    expect(await waits.gone(120)).toBe(false)
+    vi.spyOn(waits, 'gone').mockResolvedValue(false)
+    const started = vi.spyOn(client, 'ensureRunning').mockResolvedValue()
+    try {
+      const r = await client.request('POST', '/v1/workspaces', { body: '{}' })
+      expect(r.status).toBe(503)
+    } finally {
+      await close(server)
+    }
+    expect(bodies).toEqual(['{}'])
+    expect(started).not.toHaveBeenCalled()
+  })
+
+  it('does not take a full server for one shutting down', async () => {
+    const { server, client, bodies } = await answering(refuse('server_full'))
+    const started = vi.spyOn(client, 'ensureRunning').mockResolvedValue()
+    try {
+      const r = await client.request('POST', '/v1/workspaces', { body: '{}' })
+      expect(r.status).toBe(503)
+    } finally {
+      await close(server)
+    }
+    expect(bodies).toEqual(['{}'])
+    expect(started).not.toHaveBeenCalled()
+  })
+
+  it('passes shutting down on from a client that may not start the daemon', async () => {
+    let sent = 0
+    const server = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        sent += 1
+        refuse('shutting_down')(req, res)
+      })
+    })
+    await listen(server, 0)
+    const { port } = server.address() as AddressInfo
+    const client = new DaemonClient(settings(port))
+    const started = vi.spyOn(client, 'ensureRunning')
+    try {
+      const r = await client.request('POST', '/v1/workspaces/w/execute', { body: '{}' })
+      expect(r.status).toBe(503)
+    } finally {
+      await close(server)
+    }
+    expect(sent).toBe(1)
     expect(started).not.toHaveBeenCalled()
   })
 })

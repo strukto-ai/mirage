@@ -509,3 +509,16 @@ async def test_a_create_still_building_holds_the_idle_exit(ends):
     else:
         await building
     assert registry.exit_event.is_set() is (ends != "made")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("watched", [True, False])
+async def test_an_exit_something_acts_on_ends_building(watched):
+    # A server told to stop still answers until it stops listening: a
+    # workspace built in between would be answered as created and go down
+    # with it. An exit nothing acts on leaves the server as it was.
+    registry = WorkspaceRegistry(idle_grace_seconds=0)
+    registry.exit_watched = watched
+    await registry.remove(registry.add(_ws(), "w").id)
+    assert registry.exit_event.is_set()
+    assert registry.draining is watched

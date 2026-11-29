@@ -1314,6 +1314,32 @@ async def lifecycle(
     await cli("workspace", "delete", "d", use=idle)
     got["idle_exit"] = "exited" if await gone() else "still running"
 
+    # A create that reaches a daemon on its way out. A shutdown that lets a
+    # running line end keeps answering meanwhile, and says that it is
+    # shutting down: the CLI waits for it to go and starts another.
+    drains = {**env, "MIRAGE_GRACEFUL_TIMEOUT": "3"}
+    await cli("workspace", "create", str(config), "--id", "drains", use=drains)
+    busy = asyncio.create_task(
+        cli("shell", "-w", "drains", "-c", "sleep 30", use=drains)
+    )
+    token = (home / "auth_token").read_text().strip()
+    auth = {"Authorization": f"Bearer {token}"}
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        lines = httpx.get(f"{url}/v1/workspaces/drains/lines", headers=auth)
+        if any(line["ended_at"] is None for line in lines.json()["items"]):
+            break
+        await asyncio.sleep(0.2)
+    httpx.post(f"{url}/v1/daemon/shutdown", headers=auth)
+    code, _, err = await cli(
+        "workspace", "create", str(config), "--id", "after"
+    )
+    got["create_as_the_daemon_goes"] = (
+        f"{code} {' '.join(ids()) if alive() else err.strip()[-120:]}"
+    )
+    await busy
+    await cli("workspace", "delete", "after")
+
     await cli("workspace", "create", str(config), "--id", "e")
     unnamed = root / "unnamed.yaml"
     unnamed.write_text(RAM)

@@ -302,6 +302,29 @@ describe('WorkspaceRegistry', () => {
       vi.useRealTimers()
     }
   })
+
+  // A server told to stop still answers until it stops listening: a
+  // workspace built in between would be answered as created and go down
+  // with it. A server with no hook keeps serving.
+  it.each([true, false])('ends building at an exit something acts on (%s)', async (hooked) => {
+    let exits = 0
+    const r = new WorkspaceRegistry({
+      idleGraceSeconds: 0,
+      ...(hooked
+        ? {
+            onIdleExit: () => {
+              exits += 1
+            },
+          }
+        : {}),
+    })
+    await r.remove(r.add(ram()).id)
+    expect(exits).toBe(hooked ? 1 : 0)
+    expect(r.draining).toBe(hooked)
+    r.tripExit()
+    expect(exits).toBe(hooked ? 2 : 0)
+    expect(r.draining).toBe(hooked)
+  })
 })
 
 describe('WorkspaceRegistry accounts', () => {
