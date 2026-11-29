@@ -158,8 +158,10 @@ impl Input {
         &self.pending[self.start..]
     }
 
-    fn take(&mut self, size: usize) -> Vec<u8> {
-        let piece = self.pending[self.start..self.start + size].to_vec();
+    /// The next `size` bytes, read into `piece`.
+    fn take(&mut self, size: usize, mut piece: Vec<u8>) -> Vec<u8> {
+        piece.clear();
+        piece.extend_from_slice(&self.pending[self.start..self.start + size]);
         self.start += size;
         if self.start * 2 > self.pending.len() {
             self.pending.drain(..self.start);
@@ -203,10 +205,11 @@ impl Parser {
         }
     }
 
-    fn feed(&mut self, piece: Vec<u8>, partial: bool) {
-        self.input = piece;
+    /// Read `piece` next; the piece it read before comes back.
+    fn feed(&mut self, piece: Vec<u8>, partial: bool) -> Vec<u8> {
         self.fed = 0;
         self.last = !partial;
+        std::mem::replace(&mut self.input, piece)
     }
 
     fn next(&mut self) -> Result<Parsed, StreamError> {
@@ -288,9 +291,13 @@ struct Reader {
     opened: usize,
     input: Option<Input>,
     name: Option<String>,
+    /// The input's name as a value, made once for every document read of it.
+    filename: Value,
     line: u64,
     failures: usize,
     parser: Option<Parser>,
+    /// The buffer the next piece is read into, the last one read.
+    spare: Vec<u8>,
     json_eof: bool,
     slurp: Option<Slurp>,
     /// The bytes of raw text read into memory: a line the pieces read of
@@ -317,9 +324,11 @@ impl Reader {
             opened: 0,
             input: None,
             name: None,
+            filename: Value::Null,
             line: 0,
             failures: 0,
             parser,
+            spare: Vec::new(),
             json_eof: false,
             slurp,
             held: 0,
@@ -340,7 +349,7 @@ impl Reader {
     /// and the lines read of it.
     fn place(&self) -> Position {
         Position {
-            filename: self.name.clone(),
+            filename: self.filename.clone(),
             line: self.line as f64,
         }
     }
@@ -392,7 +401,8 @@ impl Reader {
             };
             self.json_eof = last;
             *budget = budget.saturating_sub(piece.len());
-            self.parser
+            self.spare = self
+                .parser
                 .as_mut()
                 .expect("a JSON reader")
                 .feed(piece, !last);
@@ -418,6 +428,7 @@ impl Reader {
                     self.held = 0;
                     let mut line = self.raw_line.take().unwrap_or_default();
                     line.push_str(&decode(&piece[..piece.len() - 1]));
+                    self.spare = piece;
                     return Ok(Read::Value(Value::string(line)));
                 } else {
                     self.raw_line
@@ -425,6 +436,7 @@ impl Reader {
                         .push_str(&decode(&piece));
                 }
             }
+            self.spare = piece;
             if last {
                 break;
             }
@@ -453,6 +465,7 @@ impl Reader {
             self.input = None;
             if self.opened < self.names.len() {
                 self.name = Some(self.names[self.opened].clone());
+                self.filename = Value::string(self.names[self.opened].as_str());
                 self.opened += 1;
                 self.line = 0;
                 self.input = Some(Input {
@@ -463,7 +476,7 @@ impl Reader {
         }
         let piece = match &mut self.input {
             None => Vec::new(),
-            Some(input) => match read_piece(input, &mut self.line) {
+            Some(input) => match read_piece(input, &mut self.line, &mut self.spare) {
                 Some(piece) => piece,
                 None => return Piece::Wait(self.opened - 1),
             },
@@ -545,12 +558,13 @@ impl Reader {
 /// One fgets of jq's reader: up to and including a newline, or
 /// READ_CHUNK bytes read on to the end of a character, or what is left
 /// once the input has ended; None while it waits on more bytes.
-fn read_piece(input: &mut Input, line: &mut u64) -> Option<Vec<u8>> {
+/// The next piece of `input`, read into `spare`.
+fn read_piece(input: &mut Input, line: &mut u64, spare: &mut Vec<u8>) -> Option<Vec<u8>> {
     let rest = input.rest();
     let window = &rest[..rest.len().min(READ_CHUNK)];
     if let Some(newline) = memchr::memchr(b'\n', window) {
         *line += 1;
-        return Some(input.take(newline + 1));
+        return Some(input.take(newline + 1, std::mem::take(spare)));
     }
     if rest.len() >= READ_CHUNK {
         let missing = utf8_missing(&rest[..READ_CHUNK]);
@@ -558,11 +572,11 @@ fn read_piece(input: &mut Input, line: &mut u64) -> Option<Vec<u8>> {
         if missing > more && !input.drained {
             return None;
         }
-        return Some(input.take(READ_CHUNK + missing.min(more)));
+        return Some(input.take(READ_CHUNK + missing.min(more), std::mem::take(spare)));
     }
     if input.drained {
         let size = rest.len();
-        let piece = input.take(size);
+        let piece = input.take(size, std::mem::take(spare));
         input.feof = true;
         return Some(if input.failed { Vec::new() } else { piece });
     }

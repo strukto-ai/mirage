@@ -111,11 +111,27 @@ enum Asking {
 /// opens one) and the lines read of it, which `input_filename` and
 /// `input_line_number` answer. `begin` carries it for the main loop's
 /// document, and each reply for the document `input` took.
-#[derive(Default, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Position {
-    pub(super) filename: Option<String>,
+    /// The input's name as `input_filename` gives it, null for none.
+    #[serde(deserialize_with = "filename")]
+    pub(super) filename: Value,
     pub(super) line: f64,
+}
+
+impl Default for Position {
+    fn default() -> Self {
+        Self {
+            filename: Value::Null,
+            line: 0.0,
+        }
+    }
+}
+
+fn filename<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
+    let name: Option<String> = serde::Deserialize::deserialize(deserializer)?;
+    Ok(name.map_or(Value::Null, Value::string))
 }
 
 /// The host's answer to `input`: `value` with the document's JSON text,
@@ -196,14 +212,12 @@ impl Printing {
     }
 }
 
-/// One output going through jq's printer a bounded slice at a time: its
-/// compact dump fed to the formatter a piece a slice, and what it printed
-/// since it last went out, after a byte that says whether the output was
-/// null or false, which `-e` reads.
+/// One output going through jq's printer a bounded slice at a time: the
+/// formatter holding its compact dump, and what it printed since it last
+/// went out, after a byte that says whether the output was null or false,
+/// which `-e` reads.
 pub(super) struct Formatting {
     formatter: Formatter,
-    text: String,
-    fed: usize,
     printed: Vec<u8>,
     finished: bool,
     refused: Option<StreamError>,
@@ -213,13 +227,21 @@ impl Formatting {
     pub(super) fn begin(options: &format::Config, text: String) -> Self {
         let printed = vec![u8::from(text == "null" || text == "false")];
         Self {
-            formatter: Formatter::new(options.clone()),
-            text,
-            fed: 0,
+            formatter: Formatter::printing(options.clone(), text),
             printed,
             finished: false,
             refused: None,
         }
+    }
+
+    /// Print `text` next, in the place of the output this printed whole.
+    fn restart(&mut self, options: &format::Config, text: String) {
+        self.printed.clear();
+        self.printed
+            .push(u8::from(text == "null" || text == "false"));
+        self.formatter = Formatter::printing(options.clone(), text);
+        self.finished = false;
+        self.refused = None;
     }
 
     /// Print on while the budget lasts: None until the output is printed,
@@ -229,18 +251,10 @@ impl Formatting {
             if *budget == 0 {
                 return None;
             }
-            let printed = if self.fed < self.text.len() {
-                let end = (self.fed + format::LIMIT).min(self.text.len());
-                self.formatter
-                    .feed(&self.text.as_bytes()[self.fed..end], &mut self.printed)
-                    .expect("a formatter takes a value's pieces");
-                self.fed = end;
-                Ok(())
-            } else if self.finished {
+            let printed = if self.finished {
                 self.formatter.drain(&mut self.printed)
             } else {
                 self.finished = true;
-                self.text = String::new();
                 self.formatter.finish(&mut self.printed)
             };
             self.refused = printed.err();
@@ -264,7 +278,6 @@ impl Formatting {
     /// Give it up: the formatter frees what it holds through its own
     /// bounded discard, which `discard` runs.
     fn cancel(&mut self) {
-        self.text = String::new();
         self.formatter
             .begin(br#"{"discard":true}"#)
             .expect("a formatter discards at any point");
@@ -323,6 +336,11 @@ pub(super) struct Eval {
     printing: Option<Printing>,
     print: Option<format::Config>,
     formatting: Option<Box<Formatting>>,
+    /// The printer of the last output printed whole, which prints the next.
+    printed: Option<Box<Formatting>>,
+    /// The last run, once it retired whole, which the next document's run
+    /// takes the place of.
+    retired: Option<Box<Vm>>,
     state: State,
 }
 
@@ -402,12 +420,14 @@ pub(super) fn compile(config: &[u8]) -> Result<Eval, StreamError> {
         printing: None,
         print: config.print,
         formatting: None,
+        printed: None,
+        retired: None,
         state: State::Feeding,
     })
 }
 
 fn place(host: &mut Host, position: Position) {
-    host.filename = position.filename.map_or(Value::Null, Value::string);
+    host.filename = position.filename;
     host.line = position.line;
 }
 
@@ -600,6 +620,7 @@ impl Stream for Eval {
                             break;
                         }
                         formatting.flush(out);
+                        self.printed = Some(formatting);
                         if budget == 0 || out.len() - start >= crate::PIECE {
                             return Ok(());
                         }
@@ -617,8 +638,13 @@ impl Stream for Eval {
                             PrintKind::Output => match &self.print {
                                 None => frame(OUTPUT, text.as_bytes(), out),
                                 Some(options) => {
-                                    self.formatting =
-                                        Some(Box::new(Formatting::begin(options, text)));
+                                    self.formatting = Some(match self.printed.take() {
+                                        Some(mut formatting) => {
+                                            formatting.restart(options, text);
+                                            formatting
+                                        }
+                                        None => Box::new(Formatting::begin(options, text)),
+                                    });
                                     continue;
                                 }
                             },
@@ -790,7 +816,7 @@ impl Stream for Eval {
                 place(
                     &mut vm.host,
                     Position {
-                        filename: reply.filename,
+                        filename: reply.filename.map_or(Value::Null, Value::string),
                         line: reply.line,
                     },
                 );
@@ -807,7 +833,7 @@ impl Stream for Eval {
         place(
             &mut vm.host,
             Position {
-                filename: reply.filename,
+                filename: reply.filename.map_or(Value::Null, Value::string),
                 line: reply.line,
             },
         );
@@ -898,13 +924,21 @@ impl Eval {
     }
 
     fn start_vm(&mut self, input: Value) -> Box<Vm> {
-        let mut vm = Vm::start(self.compiled(), input, self.limits, Arc::clone(&self.meter));
+        let program = self.compiled();
+        let meter = Arc::clone(&self.meter);
+        let mut vm = match self.retired.take() {
+            Some(mut vm) => {
+                vm.restart(program, input, self.limits, meter);
+                vm
+            }
+            None => Box::new(Vm::start(program, input, self.limits, meter)),
+        };
         vm.host.env = self.env.clone();
         vm.host.origin = self.origin.clone();
         vm.host.search_list = self.search_list.clone();
         place(&mut vm.host, std::mem::take(&mut self.position));
         vm.set_clock(self.clock.clone());
-        Box::new(vm)
+        vm
     }
 
     fn retire(&mut self) {
@@ -916,7 +950,9 @@ impl Eval {
         }
         if let State::Retiring(vm) = &mut self.state {
             if vm.retire(RETIRE) {
-                self.state = State::Ended;
+                if let State::Retiring(vm) = std::mem::replace(&mut self.state, State::Ended) {
+                    self.retired = Some(vm);
+                }
             }
         }
     }

@@ -13,7 +13,7 @@ use super::meter::{self, Charge};
 use super::parse::parse_value;
 use super::value::StringBuffer;
 use super::value::{
-    Comparing, Key, List, MAX_DEPTH, Number, Object, Text, TooDeep, Value, try_compare,
+    Comparing, Key, List, MAX_DEPTH, Number, Object, Str, TooDeep, Value, try_compare,
 };
 
 const PATH_DEPTH: usize = 10000;
@@ -880,12 +880,12 @@ pub(crate) fn call(f: Cfunc, args: &mut [Value], limits: Limits) -> Answer {
                 let keys = if f == Cfunc::Keys {
                     let keys = fields.sorted_keys();
                     let _charge = Charge::open(keys.capacity() * std::mem::size_of::<&Key>());
-                    Value::array(keys.iter().map(|&k| Value::String(k.text())).collect())
+                    Value::array(keys.iter().map(|&k| Value::string(k.text())).collect())
                 } else {
                     Value::array(
                         fields
                             .iter()
-                            .map(|(k, _)| Value::String(k.text()))
+                            .map(|(k, _)| Value::string(k.text()))
                             .collect(),
                     )
                 };
@@ -1240,14 +1240,8 @@ fn plus(a: Value, b: Value, limits: Limits) -> Answer {
             if x.len() + y.len() > limits.bytes {
                 return Err(string_too_long(limits));
             }
-            if let Some(text) = Arc::get_mut(&mut x) {
-                text.push_str(&y);
-                return Ok(Value::String(x));
-            }
-            let mut text = String::with_capacity(x.len() + y.len());
-            text.push_str(&x);
-            text.push_str(&y);
-            string_limit(text, limits)
+            x.push_str(&y);
+            Ok(Value::String(x))
         }
         (Value::Array(mut x), Value::Array(y)) => {
             if x.len() + y.len() > limits.items {
@@ -1372,7 +1366,7 @@ impl Subtracting {
 /// of a string, one a step, so a long string pauses between drains and
 /// stops at the array limit before it builds past it.
 pub(crate) struct Splitting {
-    text: Arc<Text>,
+    text: Str,
     piece: Piece,
     at: usize,
     ended: bool,
@@ -1409,7 +1403,7 @@ impl Splitting {
     }
 
     /// `text` split on `sep`.
-    fn on(text: &Arc<Text>, sep: &Text) -> Splitting {
+    fn on(text: &Str, sep: &str) -> Splitting {
         let piece = if sep.is_empty() {
             Piece::Char
         } else {
@@ -1422,9 +1416,9 @@ impl Splitting {
         Self::new(text, piece)
     }
 
-    fn new(text: &Arc<Text>, piece: Piece) -> Splitting {
+    fn new(text: &Str, piece: Piece) -> Splitting {
         Splitting {
-            text: Arc::clone(text),
+            text: text.clone(),
             piece,
             at: 0,
             ended: text.is_empty(),
@@ -1509,7 +1503,7 @@ enum Within {
     /// The byte the search goes on from, and the characters before it; the
     /// finder's copy of the needle stays charged while it searches.
     Text {
-        text: Arc<Text>,
+        text: Str,
         finder: Box<Finder<'static>>,
         at: usize,
         chars: usize,
@@ -1542,7 +1536,7 @@ impl Indexing {
         Some(Indexing {
             ended: needle.is_empty(),
             within: Within::Text {
-                text: Arc::clone(text),
+                text: text.clone(),
                 finder: Box::new(Finder::new(needle.as_bytes()).into_owned()),
                 at: 0,
                 chars: 0,

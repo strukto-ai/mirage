@@ -1,5 +1,4 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, LinkedList};
 
 use serde::Deserialize;
 
@@ -7,7 +6,9 @@ use crate::{Stream, StreamError};
 
 pub(super) const LIMIT: usize = 16 * 1024;
 const STEP: usize = 64;
-const BLOCK: usize = 4096;
+/// The most bytes one printing step copies at once: with an escaped
+/// surrogate pair after it, a step prints less than [`STEP`].
+const RUN: usize = STEP / 2;
 const NUL_REFUSAL: &str = "Cannot dump a string containing NUL with --raw-output0 option";
 
 #[derive(Clone, Deserialize)]
@@ -49,23 +50,24 @@ fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     Ok(Box::new(Formatter::new(crate::parse_config(config)?)))
 }
 
+/// The compact text being printed.
 #[derive(Default)]
 struct Source {
-    chunks: BTreeMap<usize, Box<[u8]>>,
-    len: usize,
+    bytes: Vec<u8>,
 }
 
 impl Source {
-    fn append(&mut self, input: &[u8]) {
-        for bytes in input.chunks(BLOCK) {
-            self.chunks.insert(self.len, bytes.into());
-            self.len += bytes.len();
-        }
+    fn len(&self) -> usize {
+        self.bytes.len()
     }
 
     fn byte(&self, at: usize) -> u8 {
-        let (start, bytes) = self.chunks.range(..=at).next_back().expect("source span");
-        bytes[at - start]
+        self.bytes[at]
+    }
+
+    /// The bytes from `at`, at most a [`RUN`] and none from `end` on.
+    fn run(&self, at: usize, end: usize) -> &[u8] {
+        &self.bytes[at..end.min(at + RUN)]
     }
 }
 
@@ -100,31 +102,25 @@ struct Children {
 
 #[derive(Default)]
 struct Arena {
-    nodes: BTreeMap<Id, Node>,
-    count: usize,
+    nodes: Vec<Node>,
 }
 
 impl Arena {
     fn add(&mut self, span: Span, kind: Kind) -> Id {
-        let id = self.count;
-        self.count += 1;
-        self.nodes.insert(
-            id,
-            Node {
-                span,
-                next: None,
-                kind,
-            },
-        );
-        id
+        self.nodes.push(Node {
+            span,
+            next: None,
+            kind,
+        });
+        self.nodes.len() - 1
     }
 
     fn node(&self, id: Id) -> &Node {
-        self.nodes.get(&id).expect("node id")
+        &self.nodes[id]
     }
 
     fn node_mut(&mut self, id: Id) -> &mut Node {
-        self.nodes.get_mut(&id).expect("node id")
+        &mut self.nodes[id]
     }
 
     fn children(&self, id: Id) -> &Children {
@@ -173,7 +169,7 @@ enum Token {
 #[derive(Default)]
 struct Indexer {
     at: usize,
-    stack: LinkedList<BuildFrame>,
+    stack: Vec<BuildFrame>,
     token: Option<Token>,
     root: Option<Id>,
 }
@@ -181,7 +177,7 @@ struct Indexer {
 impl Indexer {
     fn attach(&mut self, arena: &mut Arena, span: Span, kind: Kind) -> Id {
         let id = arena.add(span, kind);
-        if let Some(parent) = self.stack.back_mut() {
+        if let Some(parent) = self.stack.last_mut() {
             let child = match &arena.node(parent.id).kind {
                 Kind::Object(_) => {
                     let key = parent.key.take().expect("trusted object key");
@@ -197,7 +193,7 @@ impl Indexer {
     }
 
     fn string(&mut self, arena: &mut Arena, span: Span) {
-        match self.stack.back_mut() {
+        match self.stack.last_mut() {
             Some(parent)
                 if matches!(arena.node(parent.id).kind, Kind::Object(_))
                     && parent.key.is_none() =>
@@ -211,7 +207,7 @@ impl Indexer {
     }
 
     fn step(&mut self, source: &Source, arena: &mut Arena) -> bool {
-        if self.at == source.len {
+        if self.at == source.len() {
             if let Some(Token::Literal { start }) = self.token.take() {
                 self.attach(
                     arena,
@@ -278,10 +274,10 @@ impl Indexer {
                             Kind::Object(Children::default())
                         };
                         let id = self.attach(arena, Span { start, end: 0 }, kind);
-                        self.stack.push_back(BuildFrame { id, key: None });
+                        self.stack.push(BuildFrame { id, key: None });
                     }
                     b']' | b'}' => {
-                        let frame = self.stack.pop_back().expect("trusted container close");
+                        let frame = self.stack.pop().expect("trusted container close");
                         arena.node_mut(frame.id).span.end = self.at;
                     }
                     b',' | b':' | b' ' | b'\n' | b'\r' | b'\t' => {}
@@ -528,7 +524,7 @@ impl Sorter {
                 self.active = None;
                 self.next += 1;
             }
-        } else if self.next == arena.count {
+        } else if self.next == arena.nodes.len() {
             return true;
         } else if matches!(&arena.node(self.next).kind, Kind::Object(children) if children.len > 1)
         {
@@ -567,14 +563,15 @@ enum Action {
     Byte(u8),
 }
 
+/// What is left to print, the next action last.
 #[derive(Default)]
 struct Renderer {
-    actions: LinkedList<Action>,
+    actions: Vec<Action>,
 }
 
 impl Renderer {
     fn byte(&mut self, byte: u8) {
-        self.actions.push_front(Action::Byte(byte));
+        self.actions.push(Action::Byte(byte));
     }
 
     fn line(&mut self, options: &Config, depth: usize) {
@@ -583,7 +580,7 @@ impl Renderer {
         } else {
             (b' ', usize::from(options.indent))
         };
-        self.actions.push_front(Action::Repeat {
+        self.actions.push(Action::Repeat {
             byte,
             remaining: depth.saturating_mul(width),
         });
@@ -597,31 +594,41 @@ impl Renderer {
         arena: &Arena,
         out: &mut Vec<u8>,
     ) -> bool {
-        let Some(action) = self.actions.pop_front() else {
+        let Some(action) = self.actions.pop() else {
             return true;
         };
         match action {
             Action::Byte(byte) => out.push(byte),
             Action::Repeat { byte, remaining } => {
-                if remaining != 0 {
-                    out.push(byte);
-                    self.actions.push_front(Action::Repeat {
+                let now = remaining.min(RUN);
+                out.resize(out.len() + now, byte);
+                if remaining > now {
+                    self.actions.push(Action::Repeat {
                         byte,
-                        remaining: remaining - 1,
+                        remaining: remaining - now,
                     });
                 }
             }
             Action::Raw(mut span) => {
                 if span.start != span.end {
-                    let value = point(source, &mut span.start);
-                    let mut buffer = [0; 4];
-                    out.extend_from_slice(
-                        char::from_u32(value)
-                            .expect("trusted scalar")
-                            .encode_utf8(&mut buffer)
-                            .as_bytes(),
-                    );
-                    self.actions.push_front(Action::Raw(span));
+                    if source.byte(span.start) == b'\\' {
+                        let value = point(source, &mut span.start);
+                        let mut buffer = [0; 4];
+                        out.extend_from_slice(
+                            char::from_u32(value)
+                                .expect("trusted scalar")
+                                .encode_utf8(&mut buffer)
+                                .as_bytes(),
+                        );
+                    } else {
+                        let run = source.run(span.start, span.end);
+                        let plain = memchr::memchr(b'\\', run).unwrap_or(run.len());
+                        out.extend_from_slice(&run[..plain]);
+                        span.start += plain;
+                    }
+                    if span.start != span.end {
+                        self.actions.push(Action::Raw(span));
+                    }
                 }
             }
             Action::Copy { mut span, ascii } => {
@@ -637,28 +644,36 @@ impl Renderer {
                             escape(out, 0xdc00 | (value & 0x3ff) as u16);
                         }
                     } else {
-                        out.push(byte);
-                        span.start += 1;
+                        let run = source.run(span.start, span.end);
+                        let plain = if ascii {
+                            run.iter().take_while(|byte| **byte < 0x80).count()
+                        } else {
+                            run.len()
+                        };
+                        out.extend_from_slice(&run[..plain]);
+                        span.start += plain;
                     }
-                    self.actions.push_front(Action::Copy { span, ascii });
+                    if span.start != span.end {
+                        self.actions.push(Action::Copy { span, ascii });
+                    }
                 }
             }
             Action::Node { id, depth } => {
                 let node = arena.node(id);
                 match &node.kind {
-                    Kind::Literal | Kind::String => self.actions.push_front(Action::Copy {
+                    Kind::Literal | Kind::String => self.actions.push(Action::Copy {
                         span: node.span,
                         ascii: options.ascii_output,
                     }),
                     Kind::Array(children) | Kind::Object(children) => {
                         let object = matches!(node.kind, Kind::Object(_));
-                        self.actions.push_front(Action::Close {
+                        self.actions.push(Action::Close {
                             byte: if object { b'}' } else { b']' },
                             depth,
                             nonempty: children.head.is_some(),
                         });
                         if let Some(at) = children.head {
-                            self.actions.push_front(Action::Items {
+                            self.actions.push(Action::Items {
                                 at,
                                 depth: depth + 1,
                                 first: true,
@@ -672,7 +687,7 @@ impl Renderer {
             Action::Items { at, depth, first } => {
                 let node = arena.node(at);
                 if let Some(next) = node.next {
-                    self.actions.push_front(Action::Items {
+                    self.actions.push(Action::Items {
                         at: next,
                         depth,
                         first: false,
@@ -680,17 +695,17 @@ impl Renderer {
                 }
                 match node.kind {
                     Kind::Member { key, value } => {
-                        self.actions.push_front(Action::Node { id: value, depth });
+                        self.actions.push(Action::Node { id: value, depth });
                         if !options.compact {
                             self.byte(b' ');
                         }
                         self.byte(b':');
-                        self.actions.push_front(Action::Copy {
+                        self.actions.push(Action::Copy {
                             span: key,
                             ascii: options.ascii_output,
                         });
                     }
-                    _ => self.actions.push_front(Action::Node { id: at, depth }),
+                    _ => self.actions.push(Action::Node { id: at, depth }),
                 }
                 if !options.compact {
                     self.line(options, depth);
@@ -732,14 +747,23 @@ struct Lexical {
 }
 
 impl Lexical {
+    /// Print up to a step's worth of the text, or what a byte left pending.
     fn step(&mut self, options: &Config, source: &Source, out: &mut Vec<u8>) -> bool {
         if !self.pending.actions.is_empty() {
             self.pending.step(options, source, &Arena::default(), out);
             return false;
         }
-        if self.at == source.len {
+        if self.at == source.len() {
             return true;
         }
+        let start = out.len();
+        while self.at < source.len() && self.pending.actions.is_empty() && out.len() - start < RUN {
+            self.byte(options, source, out);
+        }
+        false
+    }
+
+    fn byte(&mut self, options: &Config, source: &Source, out: &mut Vec<u8>) {
         let byte = source.byte(self.at);
         self.at += 1;
         if self.string {
@@ -769,7 +793,7 @@ impl Lexical {
             match byte {
                 b'[' | b'{' => {
                     out.push(byte);
-                    if self.at < source.len && !matches!(source.byte(self.at), b']' | b'}') {
+                    if self.at < source.len() && !matches!(source.byte(self.at), b']' | b'}') {
                         self.depth += 1;
                         self.pending.line(options, self.depth);
                     }
@@ -793,7 +817,6 @@ impl Lexical {
                 _ => out.push(byte),
             }
         }
-        false
     }
 }
 
@@ -826,6 +849,14 @@ impl Formatter {
         }
     }
 
+    /// A formatter that prints `text`, one compact value, once it is
+    /// finished: the text it would be fed whole.
+    pub(super) fn printing(options: Config, text: String) -> Self {
+        let mut formatter = Self::new(options);
+        formatter.source.bytes = text.into_bytes();
+        formatter
+    }
+
     fn render(&mut self, out: &mut Vec<u8>) {
         if self.options.check_only {
             self.state = State::Cleanup { refused: false };
@@ -838,9 +869,9 @@ impl Formatter {
         }
         if raw && !self.options.ascii_output {
             let mut renderer = Renderer::default();
-            renderer.actions.push_front(Action::Raw(Span {
+            renderer.actions.push(Action::Raw(Span {
                 start: 1,
-                end: self.source.len - 1,
+                end: self.source.len() - 1,
             }));
             self.state = State::Rendering(renderer);
         } else if self.options.sort_keys && !raw {
@@ -891,9 +922,7 @@ impl Formatter {
                 State::Sorting { root, mut sorter } => {
                     if sorter.step(&self.source, &mut self.arena) {
                         let mut renderer = Renderer::default();
-                        renderer
-                            .actions
-                            .push_front(Action::Node { id: root, depth: 0 });
+                        renderer.actions.push(Action::Node { id: root, depth: 0 });
                         self.state = State::Rendering(renderer);
                     } else {
                         self.state = State::Sorting { root, sorter };
@@ -915,8 +944,8 @@ impl Formatter {
                 }
                 State::Discarding(mut previous) => {
                     let more = match previous.as_mut() {
-                        State::Indexing(indexer) => indexer.stack.pop_front().is_some(),
-                        State::Rendering(renderer) => renderer.actions.pop_front().is_some(),
+                        State::Indexing(indexer) => indexer.stack.pop().is_some(),
+                        State::Rendering(renderer) => renderer.actions.pop().is_some(),
                         _ => false,
                     };
                     self.state = if more {
@@ -926,18 +955,12 @@ impl Formatter {
                     };
                 }
                 State::Cleanup { refused } => {
-                    if self.arena.nodes.pop_first().is_some()
-                        || self.source.chunks.pop_first().is_some()
-                    {
-                        self.state = State::Cleanup { refused };
-                    } else {
-                        self.source.len = 0;
-                        self.arena.count = 0;
-                        if refused {
-                            return Err(StreamError::new(NUL_REFUSAL));
-                        }
-                        break;
+                    self.arena.nodes = Vec::new();
+                    self.source.bytes = Vec::new();
+                    if refused {
+                        return Err(StreamError::new(NUL_REFUSAL));
                     }
+                    break;
                 }
             }
         }
@@ -955,13 +978,13 @@ impl Stream for Formatter {
                 "jq formatter input chunk exceeds 16384 bytes",
             ));
         }
-        self.source.append(input);
+        self.source.bytes.extend_from_slice(input);
         Ok(())
     }
 
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         if matches!(self.state, State::Reading) {
-            if self.source.len == 0 {
+            if self.source.len() == 0 {
                 return Err(StreamError::new("jq formatter requires one compact value"));
             }
             if (self.options.separator || self.options.check_only)
@@ -971,7 +994,7 @@ impl Stream for Formatter {
             {
                 self.state = State::Checking {
                     at: 1,
-                    end: self.source.len - 1,
+                    end: self.source.len() - 1,
                 };
             } else {
                 self.render(out);

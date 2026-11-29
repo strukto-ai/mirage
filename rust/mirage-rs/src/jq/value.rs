@@ -1,7 +1,7 @@
 // Adapted from jq 1.8.2 (MIT), src/builtin.c, src/jv.c, src/jv_aux.c and src/jv_print.c. See licenses/third_party/jq.txt.
 
 use std::borrow::Borrow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
@@ -302,6 +302,9 @@ const BASE: usize = 16;
 const SCAN: usize = 8;
 /// The most distinct keys a parse shares between the objects it builds.
 const SHARED_KEYS: usize = 4096;
+/// The longest key a parse shares, so the keys it keeps hold at most
+/// [`SHARED_KEYS`] times this many bytes.
+const SHARED_KEY_BYTES: usize = 64;
 const INDEX: usize = 32;
 /// The longest number literal read whole; a longer one is read a byte a
 /// step.
@@ -437,13 +440,13 @@ pub(crate) struct Keys(HashSet<Key>);
 
 impl Keys {
     /// The key spelled `text`: the one made before, else a new one, kept
-    /// while there is room.
-    pub(crate) fn key(&mut self, text: String) -> Key {
-        if let Some(key) = self.0.get(text.as_str()) {
+    /// while there is room and it is short.
+    pub(crate) fn key(&mut self, text: &str) -> Key {
+        if let Some(key) = self.0.get(text) {
             return key.clone();
         }
         let key = Key::from(text);
-        if self.0.len() < SHARED_KEYS {
+        if self.0.len() < SHARED_KEYS && key.len() <= SHARED_KEY_BYTES {
             self.0.insert(key.clone());
         }
         key
@@ -469,7 +472,7 @@ pub(crate) struct List {
 }
 
 impl List {
-    fn new(items: Vec<Value>) -> Self {
+    pub(crate) fn new(items: Vec<Value>) -> Self {
         let charge = Charge::open(list_bytes(items.capacity()));
         Self { items, charge }
     }
@@ -534,7 +537,7 @@ impl Drop for List {
             return;
         }
         let items = std::mem::take(&mut self.items);
-        if let Some(items) = defer(items, &mut self.charge) {
+        if let Some(items) = defer(items, &mut self.charge).and_then(shallow) {
             teardown(items);
         }
     }
@@ -544,17 +547,16 @@ impl Drop for List {
 /// charged like a list plus its index slots. Keys share their text's charge.
 pub(crate) struct Object {
     entries: Vec<(Key, Value)>,
-    index: HashMap<Key, usize>,
+    /// Where each key is, once the object holds more than [`SCAN`] fields;
+    /// boxed, so an object without one holds a pointer, not a table.
+    #[allow(clippy::box_collection)]
+    index: Option<Box<HashMap<Key, usize>>>,
     charge: Charge,
 }
 
 impl Default for Object {
     fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            index: HashMap::new(),
-            charge: Charge::open(BASE),
-        }
+        Self::with_capacity(0)
     }
 }
 
@@ -588,14 +590,16 @@ impl Drop for Object {
             };
             sink.push(Retirement::Object {
                 entries: std::mem::take(&mut self.entries).into_iter(),
-                index: std::mem::take(&mut self.index).into_iter(),
+                index: self.index.take().map(|index| index.into_iter()),
                 _charge: std::mem::replace(&mut self.charge, Charge::open(0)),
             });
             true
         });
         if !deferred {
-            self.index.clear();
-            teardown(self.entries.drain(..).map(|(_, v)| v).collect());
+            self.index = None;
+            if let Some(entries) = shallow(std::mem::take(&mut self.entries)) {
+                teardown(entries.into_iter().map(|(_, v)| v).collect());
+            }
         }
     }
 }
@@ -604,6 +608,28 @@ thread_local! {
     /// While a run defers them, the children a container's last reference
     /// held, which its run frees a bounded number of nodes at a time.
     static DEFERRED: RefCell<Option<Vec<Retirement>>> = const { RefCell::new(None) };
+    /// How many containers this thread is dropping inside one another.
+    static DROPPING: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How many containers a drop frees inside one another before a deeper
+/// one is torn down with a loop.
+const DROP_DEPTH: usize = 32;
+
+/// Drop a container's children in place while few containers are being
+/// dropped around it, so a shallow value frees without a stack of its own;
+/// the children back when the drop is already that deep.
+fn shallow<T>(children: Vec<T>) -> Option<Vec<T>> {
+    DROPPING.with(|depth| {
+        let at = depth.get();
+        if at >= DROP_DEPTH {
+            return Some(children);
+        }
+        depth.set(at + 1);
+        drop(children);
+        depth.set(at);
+        None
+    })
 }
 
 /// A list's items for the run deferring them, with the charge they keep;
@@ -630,9 +656,10 @@ pub(crate) struct Deferring {
     restored: bool,
 }
 
-pub(crate) fn deferring() -> Deferring {
+/// Defer into `sink`, an emptied list kept from an earlier deferral.
+pub(crate) fn deferring_into(sink: Vec<Retirement>) -> Deferring {
     Deferring {
-        previous: DEFERRED.with(|cell| cell.borrow_mut().replace(Vec::new())),
+        previous: DEFERRED.with(|cell| cell.borrow_mut().replace(sink)),
         restored: false,
     }
 }
@@ -671,18 +698,24 @@ impl Drop for Deferring {
 /// so a caller can free a deep or wide value a bounded number of nodes at
 /// a time.
 pub(crate) enum Retirement {
+    /// One value, held without a list of its own.
+    Value(Option<Value>),
     Values {
         values: Vec<Value>,
         _charge: Charge,
     },
     Object {
         entries: std::vec::IntoIter<(Key, Value)>,
-        index: std::collections::hash_map::IntoIter<Key, usize>,
+        index: Option<std::collections::hash_map::IntoIter<Key, usize>>,
         _charge: Charge,
     },
 }
 
 impl Retirement {
+    pub(crate) fn value(value: Value) -> Self {
+        Self::Value(Some(value))
+    }
+
     pub(crate) fn values(values: Vec<Value>) -> Self {
         let charge = Charge::open(values.capacity() * std::mem::size_of::<Value>());
         Self::Values {
@@ -693,11 +726,12 @@ impl Retirement {
 
     pub(crate) fn next(&mut self) -> Option<Value> {
         match self {
+            Self::Value(value) => value.take(),
             Self::Values { values, .. } => values.pop(),
             Self::Object { entries, index, .. } => entries
                 .next_back()
                 .map(|(_, value)| value)
-                .or_else(|| index.next().map(|_| Value::Null)),
+                .or_else(|| index.as_mut()?.next().map(|_| Value::Null)),
         }
     }
 
@@ -709,7 +743,7 @@ impl Retirement {
             }),
             Value::Object(fields) => Arc::try_unwrap(fields).ok().map(|mut fields| Self::Object {
                 entries: std::mem::take(&mut fields.entries).into_iter(),
-                index: std::mem::take(&mut fields.index).into_iter(),
+                index: fields.index.take().map(|index| index.into_iter()),
                 _charge: std::mem::replace(&mut fields.charge, Charge::open(0)),
             }),
             _ => None,
@@ -727,7 +761,7 @@ fn teardown(mut stack: Vec<Value>) {
             }
             Value::Object(fields) => {
                 if let Ok(mut object) = Arc::try_unwrap(fields) {
-                    object.index.clear();
+                    object.index = None;
                     stack.extend(object.entries.drain(..).map(|(_, v)| v));
                 }
             }
@@ -737,11 +771,30 @@ fn teardown(mut stack: Vec<Value>) {
 }
 
 impl Object {
+    /// An empty object with room for `capacity` fields.
+    pub(crate) fn with_capacity(capacity: usize) -> Self {
+        let entries = Vec::with_capacity(capacity);
+        let charge = Charge::open(Self::bytes(&entries, None));
+        Self {
+            entries,
+            index: None,
+            charge,
+        }
+    }
+
+    fn bytes(entries: &Vec<(Key, Value)>, index: Option<&HashMap<Key, usize>>) -> usize {
+        BASE + entries.capacity() * std::mem::size_of::<(Key, Value)>()
+            + index.map_or(0, |index| index.capacity() * INDEX)
+    }
+
     fn recharge(&mut self) {
-        self.charge.set(
-            BASE + self.entries.capacity() * std::mem::size_of::<(Key, Value)>()
-                + self.index.capacity() * INDEX,
-        );
+        self.charge
+            .set(Self::bytes(&self.entries, self.index.as_deref()));
+    }
+
+    /// Its index, while it holds one.
+    fn index(&self) -> Option<&HashMap<Key, usize>> {
+        self.index.as_deref().filter(|index| !index.is_empty())
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -750,10 +803,9 @@ impl Object {
 
     /// Where `key` is: found by a scan while the object has no index.
     fn position(&self, key: &str) -> Option<usize> {
-        if self.index.is_empty() {
-            self.entries.iter().position(|(k, _)| &**k == key)
-        } else {
-            self.index.get(key).copied()
+        match self.index() {
+            None => self.entries.iter().position(|(k, _)| &**k == key),
+            Some(index) => index.get(key).copied(),
         }
     }
 
@@ -767,15 +819,16 @@ impl Object {
             return;
         }
         if self.entries.len() == SCAN {
-            self.index = self
-                .entries
-                .iter()
-                .enumerate()
-                .map(|(at, (k, _))| (k.clone(), at))
-                .collect();
+            self.index = Some(Box::new(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (k, _))| (k.clone(), at))
+                    .collect(),
+            ));
         }
-        if !self.index.is_empty() {
-            self.index.insert(key.clone(), self.entries.len());
+        if let Some(index) = self.index.as_mut().filter(|index| !index.is_empty()) {
+            index.insert(key.clone(), self.entries.len());
         }
         self.entries.push((key, value));
         self.recharge();
@@ -783,14 +836,15 @@ impl Object {
 
     /// Drop each of `keys`, in one pass over the fields however many go.
     pub(crate) fn remove_all<'a>(&mut self, keys: impl IntoIterator<Item = &'a str>) {
-        let mut gone: Vec<usize> = if self.index.is_empty() {
-            keys.into_iter()
-                .filter_map(|key| self.position(key))
-                .collect()
-        } else {
-            keys.into_iter()
-                .filter_map(|key| self.index.remove(key))
-                .collect()
+        let mut gone: Vec<usize> = match self.index.as_mut().filter(|index| !index.is_empty()) {
+            None => keys
+                .into_iter()
+                .filter_map(|key| self.entries.iter().position(|(k, _)| &**k == key))
+                .collect(),
+            Some(index) => keys
+                .into_iter()
+                .filter_map(|key| index.remove(key))
+                .collect(),
         };
         if gone.is_empty() {
             return;
@@ -804,7 +858,7 @@ impl Object {
             at += 1;
             keep
         });
-        for slot in self.index.values_mut() {
+        for slot in self.index.iter_mut().flat_map(|index| index.values_mut()) {
             *slot -= gone.partition_point(|&g| g < *slot);
         }
         self.recharge();
@@ -825,24 +879,202 @@ impl Object {
     }
 }
 
+/// The most bytes a string keeps in its value, with no text of its own.
+const INLINE: usize = 14;
+
+/// A string short enough to keep in its value.
+#[derive(Clone, Copy)]
+pub(crate) struct Inline {
+    len: u8,
+    bytes: [u8; INLINE],
+}
+
+/// A jq string. One read from text and at most [`INLINE`] bytes long is
+/// kept in the value itself; any other, and every string an operation
+/// makes, holds a [`Text`] its copies share, so a string made anew is never
+/// identical to another, as jq compares strings by pointer.
+#[derive(Clone)]
+pub(crate) enum Str {
+    Inline(Inline),
+    Shared(Arc<Text>),
+}
+
+impl Str {
+    /// A string read from text: kept in its value when it is short.
+    pub(crate) fn parsed(text: &str) -> Self {
+        if text.len() > INLINE {
+            return Self::from(text);
+        }
+        let mut bytes = [0; INLINE];
+        bytes[..text.len()].copy_from_slice(text.as_bytes());
+        Self::Inline(Inline {
+            len: text.len() as u8,
+            bytes,
+        })
+    }
+
+    /// The string with an identity of its own: a short one read from text
+    /// moved into a text, which only its copies share from then on.
+    pub(crate) fn owned(self) -> Self {
+        match self {
+            Self::Inline(_) => Self::Shared(self.text()),
+            shared => shared,
+        }
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        match self {
+            Self::Inline(inline) => std::str::from_utf8(&inline.bytes[..usize::from(inline.len)])
+                .expect("an inline string holds UTF-8"),
+            Self::Shared(text) => text.as_str(),
+        }
+    }
+
+    /// Its text as a [`Text`], made for a string kept in its value.
+    pub(crate) fn text(&self) -> Arc<Text> {
+        match self {
+            Self::Inline(_) => Arc::new(Text::new(self.as_str().into())),
+            Self::Shared(text) => Arc::clone(text),
+        }
+    }
+
+    /// jv_identical: the same text. Two short strings read from text have
+    /// no identity apart from their spelling, so they compare by it, as
+    /// numbers compare by value.
+    fn identical(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Inline(_), Self::Inline(_)) => self.as_str() == other.as_str(),
+            (Self::Shared(a), Self::Shared(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// Append `more`: in place while its text has no other holder, else in
+    /// a joined copy.
+    pub(crate) fn push_str(&mut self, more: &str) {
+        match self {
+            Self::Shared(text) => match Arc::get_mut(text) {
+                Some(text) => text.push_str(more),
+                None => self.join(more),
+            },
+            Self::Inline(_) => self.join(more),
+        }
+    }
+
+    fn join(&mut self, more: &str) {
+        let mut joined = String::with_capacity(self.len() + more.len());
+        joined.push_str(self);
+        joined.push_str(more);
+        *self = joined.into();
+    }
+}
+
+impl From<&str> for Str {
+    fn from(text: &str) -> Self {
+        Self::Shared(Arc::new(Text::new(text.into())))
+    }
+}
+
+impl From<Box<str>> for Str {
+    fn from(text: Box<str>) -> Self {
+        Self::Shared(Arc::new(Text::new(text)))
+    }
+}
+
+impl From<String> for Str {
+    fn from(text: String) -> Self {
+        Self::Shared(Arc::new(Text::new(text.into_boxed_str())))
+    }
+}
+
+impl From<Arc<Text>> for Str {
+    fn from(text: Arc<Text>) -> Self {
+        Self::Shared(text)
+    }
+}
+
+impl From<std::borrow::Cow<'_, str>> for Str {
+    fn from(text: std::borrow::Cow<'_, str>) -> Self {
+        match text {
+            std::borrow::Cow::Borrowed(text) => Self::from(text),
+            std::borrow::Cow::Owned(text) => Self::from(text),
+        }
+    }
+}
+
+impl From<Str> for Key {
+    fn from(text: Str) -> Self {
+        Self(text.text())
+    }
+}
+
+impl Deref for Str {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl fmt::Display for Str {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self)
+    }
+}
+
+impl fmt::Debug for Str {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl PartialEq for Str {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for Str {}
+
+impl PartialEq<str> for Str {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Value {
     Null,
     False,
     True,
     Number(Number),
-    String(Arc<Text>),
+    String(Str),
     Array(Arc<List>),
     Object(Arc<Object>),
 }
+
+/// A string kept in its value leaves a value the size of a number's.
+const _: () = assert!(std::mem::size_of::<Value>() == 24);
 
 impl Value {
     pub(crate) fn number(value: f64) -> Self {
         Self::Number(Number::new(value))
     }
 
-    pub(crate) fn string(text: impl Into<Box<str>>) -> Self {
-        Self::String(Arc::new(Text::new(text.into())))
+    pub(crate) fn string(text: impl Into<Str>) -> Self {
+        Self::String(text.into())
+    }
+
+    /// A string read from text, kept in the value when it is short.
+    pub(crate) fn parsed(text: &str) -> Self {
+        Self::String(Str::parsed(text))
+    }
+
+    /// The value with an identity of its own, as path tracking takes it.
+    pub(crate) fn owned(self) -> Self {
+        match self {
+            Self::String(text) => Self::String(text.owned()),
+            value => value,
+        }
     }
 
     pub(crate) fn array(items: Vec<Value>) -> Self {
@@ -898,7 +1130,7 @@ impl Value {
                 true
             }
             (Self::Number(a), Self::Number(b)) => a.value().to_bits() == b.value().to_bits(),
-            (Self::String(a), Self::String(b)) => Arc::ptr_eq(a, b),
+            (Self::String(a), Self::String(b)) => a.identical(b),
             (Self::Array(a), Self::Array(b)) => Arc::ptr_eq(a, b),
             (Self::Object(a), Self::Object(b)) => Arc::ptr_eq(a, b),
             _ => false,
@@ -989,8 +1221,8 @@ enum Piece {
     Value(Value, usize),
     Array(Arc<List>, usize, usize),
     Object(Arc<Object>, usize, usize),
-    String(Arc<Text>, usize),
-    Raw(Arc<Text>, usize),
+    String(Str, usize),
+    Raw(Str, usize),
     Key(Key, usize),
     Static(&'static str),
 }
@@ -1016,7 +1248,7 @@ impl Dumping {
         }
     }
 
-    pub(crate) fn raw(text: Arc<Text>) -> Self {
+    pub(crate) fn raw(text: Str) -> Self {
         let mut dumping = Self::begin(Value::Null);
         dumping.stack[0] = Piece::Raw(text, 0);
         dumping
@@ -1052,6 +1284,16 @@ impl Dumping {
 
     pub(crate) fn written(&self) -> usize {
         self.out.len()
+    }
+
+    /// The values a finished dump walked, left for the run to free; the
+    /// dump back while it has more to write.
+    pub(crate) fn into_retired(mut self) -> Result<Vec<Value>, Self> {
+        if self.stack.is_empty() {
+            Ok(std::mem::take(&mut self.retired))
+        } else {
+            Err(self)
+        }
     }
 
     pub(crate) fn retire(&mut self) -> Option<Value> {
@@ -1178,7 +1420,7 @@ impl Dumping {
                 Value::False => self.out.push_str("false"),
                 Value::True => self.out.push_str("true"),
                 Value::Number(n) => match n.literal {
-                    Some(text) if !text.is_empty() => self.stack.push(Piece::Raw(text, 0)),
+                    Some(text) if !text.is_empty() => self.stack.push(Piece::Raw(text.into(), 0)),
                     _ => format_double(n.value, &mut self.out),
                 },
                 Value::String(text) => {
@@ -1480,7 +1722,7 @@ struct ObjectComparing {
 enum ComparePiece {
     Value(Value, Value, usize),
     Array(Arc<List>, Arc<List>, usize, usize),
-    String(Arc<Text>, Arc<Text>, usize),
+    String(Str, Str, usize),
     Number(Box<DecimalComparing>),
     Object(Box<ObjectComparing>),
 }
@@ -1514,7 +1756,7 @@ impl Comparing {
             ComparePiece::Array(a, b, ..) => Value::array(vec![Value::Array(a), Value::Array(b)]),
             ComparePiece::String(a, b, _) => Value::array(vec![Value::String(a), Value::String(b)]),
             ComparePiece::Number(n) => {
-                Value::array(vec![Value::String(n.a.text), Value::String(n.b.text)])
+                Value::array(vec![Value::string(n.a.text), Value::string(n.b.text)])
             }
             ComparePiece::Object(o) => {
                 Value::array(vec![Value::Object(o.a.fields), Value::Object(o.b.fields)])
@@ -2059,14 +2301,14 @@ impl Parsing {
             if self.string_step(&mut string)? {
                 if string.key {
                     self.recharge();
-                    let key = self.keys.key(string.out);
+                    let key = self.keys.key(&string.out);
                     if let Some(Open::Object(_, slot)) = self.stack.last_mut() {
                         *slot = Some(key);
                     }
                     self.phase = ReadPhase::Colon;
                 } else {
                     self.recharge();
-                    self.phase = ReadPhase::Close(Value::string(string.out));
+                    self.phase = ReadPhase::Close(Value::parsed(&string.out));
                 }
             } else {
                 self.string = Some(string);
@@ -2828,7 +3070,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(entries.len(), 9999);
-        assert_eq!(index.len(), 10000);
+        assert_eq!(index.as_ref().map(ExactSizeIterator::len), Some(10000));
         drop(retirement);
         assert_eq!(meter.live(), 0);
         let array = Value::array(vec![Value::Null; 10000]);
@@ -2853,7 +3095,7 @@ mod tests {
         fields.insert("a".into(), child.clone());
         let list = Value::array(vec![child.clone(), Value::object(fields)]);
         let before = meter.live();
-        let deferred = deferring();
+        let deferred = deferring_into(Vec::new());
         drop(list);
         let mut retired = deferred.finish();
         assert_eq!(Arc::strong_count(held), 3);
@@ -2993,6 +3235,131 @@ mod tests {
         drop(number);
         assert_eq!(meter.live(), input);
         drop(shared);
+        assert_eq!(meter.live(), 0);
+    }
+
+    #[test]
+    fn a_short_parsed_string_is_kept_in_its_value_uncharged() {
+        let meter = Arc::new(Meter::default());
+        let _installed = meter::install(&meter);
+        let cases = [
+            (String::new(), true),
+            ("x".repeat(INLINE), true),
+            ("x".repeat(INLINE + 1), false),
+            ("é".repeat(INLINE / 2), true),
+            (format!("{}é", "x".repeat(INLINE - 1)), false),
+            (format!("{}😀", "x".repeat(INLINE - 4)), true),
+            (format!("{}😀", "x".repeat(INLINE - 3)), false),
+        ];
+        for (text, inline) in cases {
+            let value = Str::parsed(&text);
+            assert_eq!(matches!(value, Str::Inline(_)), inline, "{text:?}");
+            assert_eq!(value.as_str(), text);
+            assert_eq!(meter.live() == 0, inline, "{text:?}");
+            drop(value);
+            assert_eq!(meter.live(), 0);
+        }
+    }
+
+    #[test]
+    fn strings_are_identical_as_jq_compares_them() {
+        for made in [
+            Str::from("x"),
+            Str::from(String::from("x")),
+            Str::from(Box::<str>::from("x")),
+            Str::from(std::borrow::Cow::Borrowed("x")),
+        ] {
+            assert!(matches!(made, Str::Shared(_)), "an operation's string");
+        }
+        let made = Value::string("x");
+        assert!(made.identical(&made.clone()), "a copy is the same string");
+        assert!(
+            !made.identical(&Value::string("x")),
+            "a new string is another"
+        );
+        let parsed = Value::parsed("x");
+        assert!(
+            parsed.identical(&Value::parsed("x")),
+            "compared by spelling"
+        );
+        assert!(!parsed.identical(&made));
+        let owned = parsed.clone().owned();
+        assert!(matches!(&owned, Value::String(Str::Shared(_))));
+        assert!(owned.identical(&owned.clone()));
+        assert!(!owned.identical(&parsed));
+        assert!(
+            !owned.identical(&parsed.clone().owned()),
+            "each owns its own"
+        );
+        let long = "x".repeat(INLINE + 1);
+        assert!(!Value::parsed(&long).identical(&Value::parsed(&long)));
+    }
+
+    #[test]
+    fn appending_grows_a_text_in_place_only_while_no_copy_holds_it() {
+        fn text_of(text: &Str) -> *const Text {
+            let Str::Shared(text) = text else {
+                panic!("a shared text")
+            };
+            Arc::as_ptr(text)
+        }
+        let base = "x".repeat(20);
+        let mut text = Str::from(base.as_str());
+        let before = text_of(&text);
+        text.push_str("y");
+        assert_eq!(text_of(&text), before, "no copy holds it");
+        let copy = text.clone();
+        text.push_str("z");
+        assert_ne!(text_of(&text), before);
+        assert_eq!(copy.as_str(), format!("{base}y"));
+        assert_eq!(text.as_str(), format!("{base}yz"));
+        let mut short = Str::parsed("ab");
+        short.push_str("c");
+        assert!(matches!(short, Str::Shared(_)), "an operation's string");
+        assert_eq!(short.as_str(), "abc");
+    }
+
+    #[test]
+    fn a_parse_shares_its_short_keys_while_there_is_room() {
+        let mut keys = Keys::default();
+        let short = "k".repeat(SHARED_KEY_BYTES);
+        let long = "k".repeat(SHARED_KEY_BYTES + 1);
+        assert!(Arc::ptr_eq(
+            &keys.key(&short).text(),
+            &keys.key(&short).text()
+        ));
+        assert!(!Arc::ptr_eq(
+            &keys.key(&long).text(),
+            &keys.key(&long).text()
+        ));
+        while keys.0.len() < SHARED_KEYS {
+            let spelling = keys.0.len().to_string();
+            keys.key(&spelling);
+        }
+        assert!(Arc::ptr_eq(
+            &keys.key(&short).text(),
+            &keys.key(&short).text()
+        ));
+        assert!(!Arc::ptr_eq(
+            &keys.key("past").text(),
+            &keys.key("past").text()
+        ));
+    }
+
+    #[test]
+    fn deep_values_dropped_outside_a_run_free_without_recursion() {
+        let meter = Arc::new(Meter::default());
+        let _installed = meter::install(&meter);
+        let mut array = Value::Null;
+        let mut object = Value::Null;
+        for _ in 0..100_000 {
+            array = Value::array(vec![array]);
+            let mut fields = Object::default();
+            fields.insert("a".into(), object);
+            object = Value::object(fields);
+        }
+        drop(array);
+        drop(object);
         assert_eq!(meter.live(), 0);
     }
 }
