@@ -168,13 +168,13 @@ export function processResponse(
       if (refused === undefined) yield* last.frames
       else yield endStream(connectCode(refused.status), refused.message)
     } finally {
-      disarm?.()
       await ended(
         last?.end ??
           (exitCode !== undefined
             ? { kind: 'exited', exitCode }
             : { kind: deadline.signal.aborted ? 'deadline' : 'canceled' }),
       )
+      disarm?.()
     }
   }
 
