@@ -114,7 +114,8 @@ describe('evalFlat', () => {
   // bash 5.2 beside a file named `1_0`: an integer is decimal digits with a
   // sign perhaps, any whitespace ahead of it and only spaces or tabs after,
   // within 64 bits. A glob's match is read by the same rule, so the name
-  // `1_0` is no integer.
+  // `1_0` is no integer. Leading zeros are free, so 5000 digits that come to
+  // 10 are an integer and 5000 nines are not.
   it.each([
     ["[ ' 10 ' -eq 10 ]", 0, ''],
     ["[ $'\\n10\\t' -eq 10 ]", 0, ''],
@@ -130,6 +131,8 @@ describe('evalFlat', () => {
     ],
     ['[ [0-9]* -eq 10 ]', 2, 'bash: line 1: [: 1_0: integer expression expected\n'],
     ['test 10 -ge [0-9]_0', 2, 'bash: line 1: test: 1_0: integer expression expected\n'],
+    ['z=$(printf \'%05000d\' 10); [ "-$z" -eq -10 ]', 0, ''],
+    ['n=$(printf \'9%.0s\' $(seq 5000)); [ "$n" -eq 0 ] 2>/dev/null', 2, ''],
   ] as const)('reads integers as bash does: %s', async (line, code, err) => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
     try {

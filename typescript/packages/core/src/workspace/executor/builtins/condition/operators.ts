@@ -38,6 +38,7 @@ import {
   FILE_PAIR_BINARY,
   FILE_UNARY,
   INT_COMPARATORS,
+  INTEGER_DIGITS,
   INTEGER_MAX,
   INTEGER_MIN,
   INTEGER_RE,
@@ -238,11 +239,14 @@ function writable(ctx: CondContext, val: string | PathSpec): boolean {
 
 function toInt(ctx: CondContext, text: string): bigint {
   const read = INTEGER_RE.exec(text)
-  const value = read?.[1] === undefined ? null : BigInt(read[1])
-  if (value === null || value < INTEGER_MIN || value > INTEGER_MAX) {
-    throw new CondError(`${ctx.name}: ${text}: integer expression expected`)
+  const [sign, digits] = [read?.[1] ?? '', read?.[2] ?? '']
+  // The leading zeros are off the digits, so a run too long for 64 bits is
+  // refused without converting it, however long the operand is.
+  if (read !== null && digits.length <= INTEGER_DIGITS) {
+    const value = BigInt(`${sign}${digits === '' ? '0' : digits}`)
+    if (value >= INTEGER_MIN && value <= INTEGER_MAX) return value
   }
-  return value
+  throw new CondError(`${ctx.name}: ${text}: integer expression expected`)
 }
 
 /** Evaluate a test/[ binary operator. Strings and integers compare the

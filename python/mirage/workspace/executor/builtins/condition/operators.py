@@ -35,6 +35,7 @@ from mirage.workspace.executor.builtins.condition.constants import (
     FILE_PAIR_BINARY,
     FILE_UNARY,
     INT_COMPARATORS,
+    INTEGER_DIGITS,
     INTEGER_MAX,
     INTEGER_MIN,
     INTEGER_RE,
@@ -296,10 +297,13 @@ def to_int(ctx: CondContext, text: str) -> int:
         text (str): operand text.
     """
     read = INTEGER_RE.fullmatch(text)
-    value = None if read is None else int(read[1])
-    if value is None or not INTEGER_MIN <= value <= INTEGER_MAX:
-        raise CondError(f"{ctx.name}: {text}: integer expression expected")
-    return value
+    # The leading zeros are off the digits, so a run too long for 64 bits
+    # is refused without converting it, however long the operand is.
+    if read is not None and len(read[2]) <= INTEGER_DIGITS:
+        value = int(f"{read[1]}{read[2] or '0'}")
+        if INTEGER_MIN <= value <= INTEGER_MAX:
+            return value
+    raise CondError(f"{ctx.name}: {text}: integer expression expected")
 
 
 async def apply_binary(
