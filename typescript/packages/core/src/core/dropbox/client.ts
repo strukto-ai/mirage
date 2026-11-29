@@ -85,8 +85,8 @@ function tokenUrlOf(config: DropboxConfig): string {
 async function refreshAccessToken(config: DropboxConfig): Promise<[string, number]> {
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
-    refresh_token: config.refreshToken,
-    client_id: config.clientId,
+    refresh_token: config.refreshToken ?? '',
+    client_id: config.clientId ?? '',
   })
   if (config.clientSecret !== undefined && config.clientSecret !== '') {
     body.set('client_secret', config.clientSecret)
@@ -117,11 +117,15 @@ export class DropboxTokenManager extends OAuthTokenManager {
       this.apiBase = DROPBOX_API_BASE
       this.contentBase = DROPBOX_CONTENT_BASE
     }
+    if (config.accessToken !== undefined) this.seed(config.accessToken, Number.POSITIVE_INFINITY)
   }
 
   protected async refreshPair(): Promise<[string, number]> {
+    if (this.config.accessToken !== undefined) {
+      throw new DropboxApiError('Dropbox access token expired; mirage cannot refresh it', 401)
+    }
     if (this.config.refreshFn !== undefined) {
-      const result = await this.config.refreshFn(this.config.refreshToken)
+      const result = await this.config.refreshFn(this.config.refreshToken ?? '')
       return [result.accessToken, result.expiresIn]
     }
     return refreshAccessToken(this.config)

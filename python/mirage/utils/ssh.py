@@ -24,6 +24,7 @@ def connect_options(
     identity_file: str | None,
     timeout: int,
     private_key: str | None = None,
+    ssh_config: bool = True,
 ) -> dict[str, Any]:
     """Shared SSH connection and authentication options.
 
@@ -35,7 +36,9 @@ def connect_options(
         identity_file (str | None): explicit private key path.
         timeout (int): bound on TCP connection and authentication in seconds.
         private_key (str | None): a private key's own text, offered
-            after the one at ``identity_file``.
+            after the one at ``identity_file``; with it set, the SSH
+            agent and Kerberos are not tried.
+        ssh_config (bool): whether to read ``~/.ssh/config``.
     """
     options: dict[str, Any] = {
         "host": hostname or host,
@@ -51,6 +54,10 @@ def connect_options(
         keys.append(str(Path(identity_file).expanduser()))
     if private_key is not None:
         keys.append(private_key.encode())
+        options["agent_path"] = None
+        options["gss_host"] = None
     if keys:
         options["client_keys"] = keys
+    if not ssh_config:
+        options["config"] = []
     return options

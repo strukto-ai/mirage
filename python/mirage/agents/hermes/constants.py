@@ -18,11 +18,7 @@ SETTING = "config"
 SOURCE = "hermes"
 ROUTED_SOURCES = frozenset({"env", SOURCE})
 
-AMBIENT_VFS = {
-    "ssh": "asyncssh reads ~/.ssh/config and the ssh-agent",
-}
 AMBIENT_MACHINES = {
-    "ssh": "asyncssh reads ~/.ssh/config, the ssh-agent and default keys",
     "kubernetes": "kubectl reads ~/.kube/config",
 }
 KEYED_MACHINES = frozenset({"e2b", "daytona", "boxd"})

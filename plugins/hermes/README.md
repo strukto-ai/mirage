@@ -59,27 +59,27 @@ The plugin refuses a workspace YAML that would reach a key any other way, and th
 
 A Hermes plugin may take keys only from the Hermes profile, so the plugin refuses a workspace YAML that would reach one any other way. These work once the YAML holds the key:
 
-| In the YAML                                     | Needs                            | Otherwise it reads             |
-| ----------------------------------------------- | -------------------------------- | ------------------------------ |
-| An S3 or S3-compatible mount or `store:` group  | a key pair, and no `aws_profile` | `~/.aws`                       |
-| An `e2b`, `daytona` or `boxd` machine           | `api_key`                        | its SDK's environment variable |
-| A `postgres` dsn                                | a password                       | `PGPASSWORD` or `~/.pgpass`    |
-| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri         | `~/.aws`                       |
-| A `lancedb` `db://` uri                         | `api_key`                        | `LANCEDB_API_KEY`              |
-| A `lancedb` `s3://` uri                         | a key pair in `storage_options`  | `~/.aws`                       |
-| A policy program's `env`                        | `${NAME}`, not a key pointer     | the process environment        |
+| In the YAML                                     | Needs                                                         | Otherwise it reads                                      |
+| ----------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------- |
+| An S3 or S3-compatible mount or `store:` group  | a key pair, and no `aws_profile`                              | `~/.aws`                                                |
+| An `e2b`, `daytona` or `boxd` machine           | `api_key`                                                     | its SDK's environment variable                          |
+| An `ssh` mount or machine                       | `private_key` and `ssh_config: false`, and no `identity_file` | the ssh-agent, `~/.ssh/config` and the keys in `~/.ssh` |
+| A `postgres` dsn                                | a password                                                    | `PGPASSWORD` or `~/.pgpass`                             |
+| A `mongodb` or `gridfs` uri using `MONGODB-AWS` | an access key in the uri                                      | `~/.aws`                                                |
+| A `lancedb` `db://` uri                         | `api_key`                                                     | `LANCEDB_API_KEY`                                       |
+| A `lancedb` `s3://` uri                         | a key pair in `storage_options`                               | `~/.aws`                                                |
+| A policy program's `env`                        | `${NAME}`, not a key pointer                                  | the process environment                                 |
 
 These are not available:
 
-| Not available                                                                                                                                           | Because                                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| An `ssh` mount or machine                                                                                                                               | the ssh library reads `~/.ssh/config` and the ssh-agent, even with a key in the YAML |
-| A `kubernetes` machine                                                                                                                                  | `kubectl` signs in from `~/.kube/config`                                             |
-| A `lancedb` uri on another cloud, such as `gs://` or `az://`                                                                                            | it signs in with that cloud's own login                                              |
-| A mount with a `refresh_token` or `client_secret`: Google (`gdrive`, `gmail`, `gcal`, `gdocs`, `gsheets`, `gslides` and the `gws` CLI), Box and Dropbox | Mirage would renew the OAuth token itself, which a Hermes plugin may not             |
-| A `secrets:` block, or a key from `dotenv`, `1password` or `aws-sm`, in any `env:` block, including a session profile's                                 | it is a key store other than Hermes                                                  |
-| A backend, CLI or runtime named by a `module:Class` reference, or one outside Mirage's own list                                                         | the plugin cannot vouch for what that code reads                                     |
+| Not available                                                                                                                                           | Because                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| A `kubernetes` machine                                                                                                                                  | `kubectl` signs in from `~/.kube/config`                                 |
+| A `lancedb` uri on another cloud, such as `gs://` or `az://`                                                                                            | it signs in with that cloud's own login                                  |
+| A mount with a `refresh_token` or `client_secret`: Google (`gdrive`, `gmail`, `gcal`, `gdocs`, `gsheets`, `gslides` and the `gws` CLI), Box and Dropbox | Mirage would renew the OAuth token itself, which a Hermes plugin may not |
+| A `secrets:` block, or a key from `dotenv`, `1password` or `aws-sm`, in any `env:` block, including a session profile's                                 | it is a key store other than Hermes                                      |
+| A backend, CLI or runtime named by a `module:Class` reference, or one outside Mirage's own list                                                         | the plugin cannot vouch for what that code reads                         |
 
-A Google or Box mount works with a short-lived `access_token` until it expires. Dropbox, which takes only a refresh token, is not available.
+A Google, Box or Dropbox mount works with a short-lived `access_token` until it expires.
 
 Full guide: [docs.mirage.strukto.ai/home/agents/hermes](https://docs.mirage.strukto.ai/home/agents/hermes)

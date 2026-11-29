@@ -34,6 +34,7 @@ def test_connect_kwargs_overrides():
     assert kw["host"] == "10.0.0.1"
     assert kw["port"] == 2222
     assert kw["username"] == "admin"
+    assert "agent_path" not in kw
 
 
 def test_connect_kwargs_defaults():
@@ -43,6 +44,7 @@ def test_connect_kwargs_defaults():
     assert "username" not in kw
     assert kw["known_hosts"] is None
     assert kw["login_timeout"] == 30
+    assert not {"agent_path", "gss_host", "config"} & kw.keys()
 
 
 def test_connect_kwargs_password_and_passphrase():
@@ -60,6 +62,20 @@ def test_connect_kwargs_take_a_private_key_as_its_text():
     )
     assert kw["client_keys"] == [b"key-text"]
     assert kw["passphrase"] == "pp"
+
+
+def test_connect_kwargs_offer_a_private_key_with_no_agent_or_kerberos():
+    kw = _connect_kwargs(SSHConfig(host="dev", private_key="key-text"))
+    assert kw["agent_path"] is None
+    assert kw["gss_host"] is None
+    assert "config" not in kw
+
+
+def test_connect_kwargs_leave_out_the_ssh_config_file():
+    assert (
+        _connect_kwargs(SSHConfig(host="dev", ssh_config=False))["config"]
+        == []
+    )
 
 
 def test_connect_kwargs_passphrase_rides_the_identity_file():

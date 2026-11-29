@@ -18,7 +18,6 @@ import pytest
 
 from mirage.agents.hermes.constants import (
     AMBIENT_MACHINES,
-    AMBIENT_VFS,
     KEYED_MACHINES,
     MONGO_VFS,
     OAUTH_VFS,
@@ -111,6 +110,20 @@ REFUSED = {
     "ssh": (
         "  /h: {vfs: ssh, config: {host: h}}\n",
         "ssh-agent",
+    ),
+    "ssh with a key file": (
+        "  /h: {vfs: ssh, config: {host: h, private_key: '${KEY}', "
+        "identity_file: '', ssh_config: false}}\n",
+        "identity_file",
+    ),
+    "ssh reading its config file": (
+        "  /h: {vfs: ssh, config: {host: h, private_key: '${KEY}'}}\n",
+        "ssh_config",
+    ),
+    "dropbox with an app secret": (
+        "  /d: {vfs: dropbox, config: "
+        "{access_token: '${TOKEN}', client_secret: '${SECRET}'}}\n",
+        "refresh the OAuth token",
     ),
     "a google refresh token": (
         "  /g: {vfs: gdrive, config: {refresh_token: '${TOKEN}'}}\n",
@@ -219,6 +232,12 @@ ALLOWED = {
     "a built-in CLI": "clis:\n  gh: {cli: gh, machine: in_process, "
     "config: {token: '${TOKEN}'}}\n",
     "a docker machine": "machines:\n  d: {provider: docker, container: c}\n",
+    "ssh with a key alone": "  /h: {vfs: ssh, config: "
+    "{host: h, private_key: '${KEY}', ssh_config: false}}\n",
+    "an ssh machine with a key alone": "machines:\n  box: {provider: ssh, "
+    "host: h, private_key: '${KEY}', ssh_config: false}\n",
+    "a dropbox access token": "  /d: {vfs: dropbox, config: "
+    "{access_token: '${TOKEN}'}}\n",
 }
 
 
@@ -274,11 +293,11 @@ UNJUDGED = (
 
 @NEEDS_S3
 def test_every_backend_has_been_judged():
-    judged = {*AMBIENT_VFS, *OAUTH_VFS, *MONGO_VFS, "postgres", "lancedb"}
+    judged = {*OAUTH_VFS, *MONGO_VFS, "ssh", "postgres", "lancedb"}
     judged |= {name for name in REGISTRY if _s3_shaped(name)}
     assert set(REGISTRY) - judged == UNCHECKED_VFS, UNJUDGED
 
 
 def test_every_machine_provider_has_been_judged():
-    judged = {*AMBIENT_MACHINES, *KEYED_MACHINES}
+    judged = {*AMBIENT_MACHINES, *KEYED_MACHINES, "ssh"}
     assert set(MACHINE_MODULES) - judged == UNCHECKED_MACHINES, UNJUDGED

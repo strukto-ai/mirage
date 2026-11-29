@@ -68,6 +68,19 @@ def test_token_url_defaults_to_production():
 
 
 @pytest.mark.asyncio
+async def test_an_access_token_is_used_as_is_with_no_refresh():
+    tm = DropboxTokenManager(DropboxConfig(access_token="tok"))
+    with patch(
+        "mirage.core.dropbox.client.refresh_access_token",
+        new_callable=AsyncMock,
+    ) as refresh:
+        assert await tm.get_token() == "tok"
+    refresh.assert_not_awaited()
+    with pytest.raises(DropboxApiError, match="access token expired"):
+        await tm.refresh_pair()
+
+
+@pytest.mark.asyncio
 async def test_get_token_caches_until_expiry():
     tm = DropboxTokenManager(make_config())
     with patch(

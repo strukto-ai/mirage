@@ -83,6 +83,7 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
             config.identity_file,
             config.timeout,
             config.private_key,
+            config.ssh_config,
         )
         kwargs["known_hosts"] = None
         return kwargs

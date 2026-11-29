@@ -28,7 +28,8 @@ sftp -i ~/.ssh/id_ed25519 deploy@server.example.com
   so a [credential pointer](/home/service-credentials#pointer-fields) can read
   it from a secret store.
 - Without `identity_file` or `private_key`, the SSH agent and the default keys
-  in `~/.ssh` are tried. `password` works too, but a key is preferred.
+  in `~/.ssh` are tried. With `private_key` set, the SSH agent is not tried,
+  nor, in Python, Kerberos. `password` works too, but a key is preferred.
 
 ## Connect
 
@@ -102,7 +103,7 @@ sftp -i ~/.ssh/id_ed25519 deploy@server.example.com
 
 - `/remote/logs/app.log` is `/srv/data/logs/app.log` on the server.
 - In Python, `host` also matches a `~/.ssh/config` alias, and its settings
-  apply.
+  apply; `ssh_config: false` leaves the file unread.
 - Host keys are checked only in Python with `known_hosts` set; the TypeScript
   VFS does not verify them.
 

@@ -27,12 +27,12 @@ export const SSHConfig = z.object({
     .string()
     .optional()
     .describe(
-      'Path to a private key; `~` is expanded. Unset tries the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`).',
+      'Path to a private key; `~` is expanded. With neither this nor `privateKey` set, the SSH agent and the default keys in `~/.ssh` (`id_ed25519`, `id_ecdsa`, `id_rsa`, `id_dsa`) are tried.',
     ),
   privateKey: secretStr()
     .optional()
     .describe(
-      "A private key's own text, such as one a credential pointer reads from a secret store; offered after `identityFile`'s.",
+      "A private key's own text, such as one a credential pointer reads from a secret store; offered after `identityFile`'s. When set, the SSH agent is not tried.",
     ),
   passphrase: secretStr()
     .optional()
@@ -46,6 +46,10 @@ export const SSHConfig = z.object({
   timeout: z.number().optional().meta({
     description: 'Seconds to wait for the connection to be ready, authentication included.',
     default: 30,
+  }),
+  sshConfig: z.boolean().optional().meta({
+    description: 'Accepted but not applied: this backend never reads `~/.ssh/config`.',
+    default: true,
   }),
   knownHosts: z
     .string()

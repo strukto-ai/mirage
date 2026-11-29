@@ -61,6 +61,10 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
   constructor(name: string, config?: SSHMachineConfig) {
     super(name, config, SSHMachine.configFields)
     requireId('ssh', 'host', this.config.host)
+    const sshConfig: unknown = this.config.sshConfig
+    if (sshConfig !== undefined && typeof sshConfig !== 'boolean') {
+      throw new Error(`ssh sshConfig must be true or false, got ${JSON.stringify(sshConfig)}`)
+    }
   }
 
   /** The host ssh reaches. */

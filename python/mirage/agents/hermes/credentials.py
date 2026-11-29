@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict
 
 from mirage.agents.hermes.constants import (
     AMBIENT_MACHINES,
-    AMBIENT_VFS,
     AWS_MECHANISM,
     KEYED_MACHINES,
     LANCE_S3_KEYS,
@@ -328,12 +327,25 @@ def _s3_refusal(label: str, config: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _ssh_refusal(label: str, config: Mapping[str, Any]) -> str:
+    if not config.get("private_key"):
+        return (
+            f"{label}: with no private_key, asyncssh tries the ssh-agent "
+            "and the default keys"
+        )
+    if config.get("identity_file") is not None:
+        return f"{label}: `identity_file` reads a key from disk"
+    if config.get("ssh_config") is not False:
+        return f"{label}: without `ssh_config: false` it reads ~/.ssh/config"
+    return ""
+
+
 def _mount_refusal(prefix: str, vfs: str, config: Mapping[str, Any]) -> str:
     label = f"mounts.{prefix} ({vfs})"
     if vfs not in REGISTRY:
         return f"{label}: {OUTSIDE}"
-    if vfs in AMBIENT_VFS:
-        return f"{label}: {AMBIENT_VFS[vfs]}"
+    if vfs == "ssh":
+        return _ssh_refusal(label, config)
     if config.get("aws_profile"):
         return f"{label}: `aws_profile` reads ~/.aws"
     if vfs in OAUTH_VFS and any(config.get(f) for f in REFRESH_FIELDS):
@@ -374,6 +386,8 @@ def _machine_refusal(name: str, machine: Mapping[str, Any]) -> str:
         return f"{label}: {AMBIENT_MACHINES[provider]}"
     if ":" in str(machine.get("runtime", "")):
         return f"{label}: {OUTSIDE}"
+    if provider == "ssh":
+        return _ssh_refusal(label, machine)
     if provider in KEYED_MACHINES and not machine.get("api_key"):
         return (
             f"{label}: no api_key, so its SDK reads one from the environment"

@@ -154,6 +154,7 @@ SAMPLES: dict[str, dict[str, JsonValue]] = {
         "volume": "files",
     },
     "disk": {"root": "/"},
+    "dropbox": {"access_token": "token"},
     "email": {
         "imap_host": "imap.example.com",
         "smtp_host": "smtp.example.com",
