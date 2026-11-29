@@ -16,6 +16,7 @@ import asyncio
 import errno
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from functools import partial
 from unittest.mock import AsyncMock
 
@@ -33,7 +34,7 @@ from mirage.policy.builtin import output_cap as sg
 from mirage.runtime.python import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.shell.console import Channel
-from mirage.types import Limit, OnExceed
+from mirage.types import FileStat, Limit, OnExceed, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace.executor.redirect import PipeRecorder
@@ -608,6 +609,100 @@ async def test_every_program_settles_soon_after_a_cancel():
                 )
     await ws.close()
     assert late == []
+
+
+class _AbortedRAM(RAMVFS):
+    """A RAM VFS whose first unlink has its line aborted while it is in
+    flight."""
+
+    abort: Callable[[], Awaitable[None]] | None = None
+
+    async def unlink(self, path: PathSpec) -> None:
+        abort, self.abort = self.abort, None
+        if abort is not None:
+            await abort()
+        await super().unlink(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way", ["cancel", "stop"])
+async def test_an_aborted_line_starts_no_further_op(way):
+    # A RAM op never waits, and the cancel that ends an aborted line's
+    # task is turns of the loop away, so `rm` would reach its last operand
+    # before it lands. The dispatcher refuses the op after the abort, as
+    # TypeScript's guardDispatch does; the one in flight settles.
+
+    ram = _AbortedRAM()
+    names = [f"/f{n}" for n in range(8)]
+    ram.accessor.store.files.update(dict.fromkeys(names, b"x"))
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+    cancel = asyncio.Event()
+
+    async def by_cancel() -> None:
+        cancel.set()
+
+    async def by_stop() -> None:
+        await ws.cancel()
+
+    ram.abort = by_cancel if way == "cancel" else by_stop
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(f"rm {' '.join(names)}", cancel=cancel)
+        assert sorted(ram.accessor.store.files) == names[1:]
+    finally:
+        await ws.close()
+
+
+class _GatedRAM(RAMVFS):
+    """A RAM VFS that holds whoever asks for ``/gate`` until it is
+    opened."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reached = asyncio.Event()
+        self.opened = asyncio.Event()
+
+    async def stat(self, path: PathSpec) -> FileStat:
+        if path.virtual == "/gate":
+            self.reached.set()
+            await self.opened.wait()
+        return await super().stat(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line",
+    [
+        "{ cat /gate; rm /f1 /f2; } & sleep 30",
+        "eval '{ cat /gate; rm /f1 /f2; } &'; sleep 30",
+    ],
+)
+async def test_a_job_goes_on_after_its_line_was_aborted(line):
+    # A job is not the caller's to abort, as bash leaves a background job
+    # alone on SIGINT: no event of the line it outlives refuses its ops,
+    # whether the shell forked it or a command the line ran did.
+
+    ram = _GatedRAM()
+    ram.accessor.store.files.update(
+        dict.fromkeys(["/f1", "/f2", "/f3", "/gate"], b"x")
+    )
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+    cancel = asyncio.Event()
+
+    async def abort_once_the_job_waits() -> None:
+        await ram.reached.wait()
+        cancel.set()
+
+    aborting = asyncio.create_task(abort_once_the_job_waits())
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(line, cancel=cancel)
+        ram.opened.set()
+        assert (await ws.shell("wait")).exit_code == 0
+        assert sorted(ram.accessor.store.files) == ["/f3", "/gate"]
+    finally:
+        aborting.cancel()
+        await ws.close()
 
 
 @pytest.mark.asyncio

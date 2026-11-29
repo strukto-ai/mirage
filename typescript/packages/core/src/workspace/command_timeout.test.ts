@@ -21,7 +21,7 @@ import type { Runtime } from '../runtime/base.ts'
 import { buildRuntime } from '../runtime/table.ts'
 import { ScriptSource, type Program, type RunResult } from '../runtime/types.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
-import { Limit, MountMode } from '../types.ts'
+import { type FileStat, Limit, MountMode, type PathSpec } from '../types.ts'
 import { Workspace } from './workspace/workspace.ts'
 import { programs } from './lookup/lookup.ts'
 import { CLI } from '../commands/cli/types.ts'
@@ -568,6 +568,91 @@ it('every program settles soon after an abort', async () => {
   }
   expect(late).toEqual([])
 }, 300_000)
+
+class AbortedRAM extends RAMVFS {
+  abort: (() => Promise<void>) | null = null
+
+  override async unlink(path: PathSpec): Promise<void> {
+    const abort = this.abort
+    this.abort = null
+    if (abort !== null) await abort()
+    await super.unlink(path)
+  }
+}
+
+// A RAM op never waits, so nothing would stop an aborted line's `rm` before
+// its last operand. The command's dispatch refuses the op after the abort
+// (`guardDispatch`), as Python's dispatcher does; the one in flight settles.
+it.each(['signal', 'stop'])('an aborted line starts no further op: by its %s', async (way) => {
+  const ram = new AbortedRAM()
+  const names = Array.from({ length: 8 }, (_, n) => `/f${String(n)}`)
+  for (const name of names) ram.store.files.set(name, new Uint8Array([120]))
+  const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+  const controller = new AbortController()
+  ram.abort =
+    way === 'signal'
+      ? () => {
+          controller.abort()
+          return Promise.resolve()
+        }
+      : async () => {
+          await ws.cancel()
+        }
+  try {
+    await expect(
+      ws.shell(`rm ${names.join(' ')}`, { signal: controller.signal }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect([...ram.store.files.keys()].sort()).toEqual(names.slice(1))
+  } finally {
+    await ws.close()
+  }
+})
+
+class GatedRAM extends RAMVFS {
+  reach: () => void = () => undefined
+  open: () => void = () => undefined
+  readonly reached = new Promise<void>((resolve) => {
+    this.reach = resolve
+  })
+  readonly opened = new Promise<void>((resolve) => {
+    this.open = resolve
+  })
+
+  override async stat(path: PathSpec): Promise<FileStat> {
+    if (path.virtual === '/gate') {
+      this.reach()
+      await this.opened
+    }
+    return super.stat(path)
+  }
+}
+
+// A job is not the caller's to abort, as bash leaves a background job alone
+// on SIGINT: no signal of the line it outlives refuses its ops, whether the
+// shell forked it or a command the line ran did.
+it.each(['{ cat /gate; rm /f1 /f2; } & sleep 30', "eval '{ cat /gate; rm /f1 /f2; } &'; sleep 30"])(
+  'a job goes on after its line was aborted: %s',
+  async (line) => {
+    const ram = new GatedRAM()
+    for (const name of ['/f1', '/f2', '/f3', '/gate'])
+      ram.store.files.set(name, new Uint8Array([120]))
+    const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+    const controller = new AbortController()
+    void ram.reached.then(() => {
+      controller.abort()
+    })
+    try {
+      await expect(ws.shell(line, { signal: controller.signal })).rejects.toMatchObject({
+        name: 'AbortError',
+      })
+      ram.open()
+      expect((await ws.shell('wait')).exitCode).toBe(0)
+      expect([...ram.store.files.keys()].sort()).toEqual(['/f3', '/gate'])
+    } finally {
+      await ws.close()
+    }
+  },
+)
 
 it('keeps already produced redirect output after killing its job', async () => {
   let entered = (): void => undefined

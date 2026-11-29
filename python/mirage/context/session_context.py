@@ -155,6 +155,11 @@ class Caller:
         policy_read (bool): whether the call is a policy program's own
             read.
         stop (asyncio.Event | None): the running line's stop signal.
+        aborts (tuple[asyncio.Event, ...]): the events that abort the
+            line the running command belongs to, its caller's cancel
+            and its stop, which the dispatcher starts no op of the
+            command after; none for a call no line's caller waits on
+            (the shell's own I/O around a command, a background job).
         write_held (bool): whether the call already holds the
             workspace's write admission.
         line_writer (StatusWriter | None): the identity of the line
@@ -237,6 +242,7 @@ class Caller:
     policy_read: bool = False
     version_reads: bool = True
     stop: asyncio.Event | None = None
+    aborts: tuple[asyncio.Event, ...] = ()
     write_held: bool = False
     line_writer: StatusWriter | None = None
     recorder: Recorder | None = None

@@ -113,6 +113,7 @@ from mirage.types import (
     Visibility,
     WritePolicy,
 )
+from mirage.utils.abort import MirageAbortError
 from mirage.utils.clock import run_with_system_clock, system_now
 from mirage.utils.dates import now_iso
 from mirage.utils.filetype import get_extension
@@ -1003,6 +1004,15 @@ class Dispatcher:
         under the workspace's ``max_memory``, which FUSE and ``ws.vfs``
         writes reach only here.
 
+        An op of a command whose line was aborted does not begin. The
+        cancel that ends the command's task is turns of the loop away
+        from the event that asked for it (the line's waiter, then each
+        shell waiting on the child that runs the command), and a busy
+        command is back from its own turn sooner: it would start its
+        next op, a whole tree's listing as soon as a ``stat``, before
+        the cancel lands. The refusal is the one the shell makes between
+        two commands, and TypeScript's ``guardDispatch`` makes for an op.
+
         Args:
             name (str): the op.
             path (PathSpec): the path it names.
@@ -1010,16 +1020,23 @@ class Dispatcher:
                 bound here, as a host call outside any line is.
             report (OpReport | None): the caller's report.
             **kwargs (Any): the op's own arguments.
+
+        Raises:
+            MirageAbortError: the caller's line was aborted before the
+                op began.
         """
+        if caller is None:
+            caller = current_caller()
         await task_turn()
         await while_paused(caller)
+        for event in caller.aborts:
+            if event.is_set():
+                raise MirageAbortError()
         memory = self._namespace.registry.memory
         network = self._namespace.registry.network
         system_clock = self._namespace.registry.system_clock
         policies = self._namespace.registry.policies
         try:
-            if caller is None:
-                caller = current_caller()
             moved = None
             if caller.streamed:
                 await self._hand_over(caller.streamed, name, path, kwargs)

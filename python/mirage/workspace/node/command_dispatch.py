@@ -1043,12 +1043,24 @@ async def _run_argv(
         watched = judging or await policies.wants_for("post_execute", sid)
         # The command's own layer of the caller: once admitted, its gate,
         # and no declared limit until its mount binds its own, so a
-        # command a registered one runs keeps none of that one's.
+        # command a registered one runs keeps none of that one's. Its ops
+        # answer the event its subtree runs under and its line's stop; a
+        # subtree that runs under none (a line a command runs) keeps what
+        # the command above it answers.
         outer = current_caller()
         token = bind_caller(
             outer.changed(
                 {
                     "gate": admitted if admitted is not None else outer.gate,
+                    "aborts": (
+                        outer.aborts
+                        if deps.cancel is None
+                        else tuple(
+                            event
+                            for event in (deps.cancel, outer.stop)
+                            if event is not None
+                        )
+                    ),
                     "command": argv.name,
                     "invocation": (
                         admitted.ctx if admitted is not None else None
