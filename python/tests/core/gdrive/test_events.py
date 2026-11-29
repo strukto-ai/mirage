@@ -259,3 +259,49 @@ async def test_an_older_folder_given_the_name_back_carries_its_children(
         (FileChangeKind.UNKNOWN, "/drive"),
     ]
     assert _kinds(third) == [(FileChangeKind.UPDATE, "/drive/twin/f.txt")]
+
+
+@pytest.mark.asyncio
+async def test_a_child_beside_a_twin_follows_its_folder_renamed_in_one_read(
+    google_account,
+):
+    # One read trashes the newer twin folder, which hands the older one
+    # its name, and changes the newer of two g.txt inside the older twin:
+    # the older g.txt, which the feed does not name, is carried below the
+    # folder's new name, where a later trash finds it.
+    old = await google_account.folder("twin")
+    await google_account.patch(old, modifiedTime="2020-01-01T00:00:00.000Z")
+    new = await google_account.folder("twin")
+    first_g = await google_account.upload("g.txt", b"1", old)
+    await google_account.patch(
+        first_g, modifiedTime="2020-01-01T00:00:00.000Z"
+    )
+    second_g = await google_account.upload("g.txt", b"2", old)
+    hook = build_delta_hook(google_account.drive_accessor())
+    baseline = await hook.pull(ROOT, None)
+    await google_account.patch(old, modifiedTime="2020-01-02T00:00:00.000Z")
+    await google_account.patch(
+        first_g, modifiedTime="2020-01-02T00:00:00.000Z"
+    )
+    first = await hook.pull(ROOT, baseline.checkpoint)
+    await google_account.patch(new, trashed=True)
+    await google_account.patch(second_g, modifiedTime=EDITED)
+    second = await hook.pull(ROOT, first.checkpoint)
+    await google_account.patch(first_g, trashed=True)
+    third = await hook.pull(ROOT, second.checkpoint)
+    assert _kinds(first) == [
+        (FileChangeKind.UPDATE, f"/drive/twin__{old}"),
+        (FileChangeKind.UPDATE, f"/drive/twin__{old}/g__{first_g}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+        (FileChangeKind.UNKNOWN, f"/drive/twin__{old}"),
+    ]
+    assert _kinds(second) == [
+        (FileChangeKind.DELETE, "/drive/twin"),
+        (FileChangeKind.UPDATE, "/drive/twin/g.txt"),
+        (FileChangeKind.UNKNOWN, "/drive"),
+        (FileChangeKind.UNKNOWN, "/drive/twin"),
+    ]
+    assert _kinds(third) == [
+        (FileChangeKind.DELETE, f"/drive/twin/g__{first_g}.txt"),
+        (FileChangeKind.UNKNOWN, "/drive/twin"),
+    ]

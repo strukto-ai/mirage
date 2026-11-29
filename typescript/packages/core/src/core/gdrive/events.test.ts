@@ -250,4 +250,44 @@ describe('GDriveDeltaHook', () => {
     ])
     expect(kinds(third)).toEqual([['update', '/drive/twin/f.txt']])
   })
+
+  // Twin of test_a_child_beside_a_twin_follows_its_folder_renamed_in_one_read:
+  // one read trashes the newer twin folder, which hands the older one its
+  // name, and changes the newer of two g.txt inside the older twin; the older
+  // g.txt, which the feed does not name, is carried below the folder's new
+  // name, where a later trash finds it.
+  it('carries a child beside a twin below its folder renamed in one read', async () => {
+    const old = await account.folder('twin')
+    await account.patch(old, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const made = await account.folder('twin')
+    const firstG = await account.upload('g.txt', '1', old)
+    await account.patch(firstG, { modifiedTime: '2020-01-01T00:00:00.000Z' })
+    const secondG = await account.upload('g.txt', '2', old)
+    const hook = buildDeltaHook(account.driveAccessor())
+    const baseline = await hook.pull(ROOT, null)
+    await account.patch(old, { modifiedTime: '2020-01-02T00:00:00.000Z' })
+    await account.patch(firstG, { modifiedTime: '2020-01-02T00:00:00.000Z' })
+    const first = await hook.pull(ROOT, baseline.checkpoint)
+    await account.patch(made, { trashed: true })
+    await account.patch(secondG, { modifiedTime: EDITED })
+    const second = await hook.pull(ROOT, first.checkpoint)
+    await account.patch(firstG, { trashed: true })
+    const third = await hook.pull(ROOT, second.checkpoint)
+    expect(kinds(first)).toEqual([
+      ['update', `/drive/twin__${old}`],
+      ['update', `/drive/twin__${old}/g__${firstG}.txt`],
+      ['unknown', '/drive'],
+      ['unknown', `/drive/twin__${old}`],
+    ])
+    expect(kinds(second)).toEqual([
+      ['delete', '/drive/twin'],
+      ['update', '/drive/twin/g.txt'],
+      ['unknown', '/drive'],
+      ['unknown', '/drive/twin'],
+    ])
+    expect(kinds(third)).toEqual([
+      ['delete', `/drive/twin/g__${firstG}.txt`],
+      ['unknown', '/drive/twin'],
+    ])
+  })
 })

@@ -29,7 +29,7 @@ import { GoogleApiError } from '../google/client.ts'
 import { FOLDER_MIME, MIME_TO_EXT, type DriveFile } from '../google/drive.ts'
 import type { DriveApi } from './api.ts'
 import { feedCheckpoint, feedState } from '../google/events.ts'
-import { listedNames, namedSiblings, uniqueSharedDriveName, vfsName } from './readdir.ts'
+import { itemsNaming, listedNames, uniqueSharedDriveName, vfsName } from './readdir.ts'
 import { rootContext } from './resolve.ts'
 
 /**
@@ -117,7 +117,7 @@ class Places {
    * newer item beside it shares it.
    */
   async listed(item: DriveFile, parent: string): Promise<string> {
-    const siblings = await namedSiblings(
+    const [siblings] = await itemsNaming(
       this.drive,
       parent,
       item.driveId ?? null,
@@ -255,7 +255,7 @@ export class GDriveDeltaHook implements DeltaHook {
       const listed = shares.listed.get(itemId)
       if (folder !== undefined && listed !== undefined) folder[0] = listed
     }
-    shares.follow(places, root, seen, moves)
+    await shares.follow(places, root, seen, moves)
     for (const [itemId, item, gone] of entries) {
       let where: string | null = null
       if (item !== null) {
@@ -309,7 +309,7 @@ async function folderWas(
  * it and each older one by its id (`listedNames`), so a change to one of them
  * moves the others' paths: a newer one filed takes the name, the newest
  * leaving gives it back. Each folder an item of the read is in, or left, is
- * asked once for the items of those names (`namedSiblings`). A folder where an
+ * asked once for the items that decide those names (`itemsNaming`). A folder where an
  * item the feed did not name holds a name beside another, or one the read's
  * newest left, is crowded: names moved there past what the feed says, so it is
  * reported UNKNOWN for a fresh inventory. Mirrors Python's `_Shares`.
@@ -318,7 +318,8 @@ class Shares {
   readonly listed = new Map<string, string>()
   readonly crowded = new Set<string>()
   readonly placed = new Set<string>()
-  private readonly siblings: [string, string, DriveFile][] = []
+  private readonly crowdedFolders = new Set<string>()
+  private readonly siblings: [string, DriveFile][] = []
 
   /** Ask each touched folder for the items of the touched names. */
   static async read(
@@ -332,7 +333,6 @@ class Shares {
     const changed = new Set(entries.map(([itemId]) => itemId))
     const wanted = new Map<string, Set<string>>()
     const left = new Map<string, Set<string>>()
-    const paths = new Map<string, string>()
     const corpus = new Map<string, string | null>()
     const want = (into: Map<string, Set<string>>, folder: string, name: string): void => {
       const names = into.get(folder) ?? new Set<string>()
@@ -348,7 +348,6 @@ class Shares {
           slot = [parent, filenameOf(item)]
           want(wanted, parent, slot[1])
           if (gone) want(left, parent, slot[1])
-          paths.set(parent, base)
           corpus.set(parent, item.driveId ?? null)
         }
       }
@@ -367,12 +366,11 @@ class Shares {
       if (gone || slot?.[0] !== folder || slot[1] !== oldName) {
         want(wanted, folder, oldName)
         want(left, folder, oldName)
-        paths.set(folder, base)
         if (!corpus.has(folder)) corpus.set(folder, item?.driveId ?? null)
       }
     }
     for (const [folder, names] of wanted) {
-      const siblings = await namedSiblings(drive, folder, corpus.get(folder) ?? null, names)
+      const [siblings] = await itemsNaming(drive, folder, corpus.get(folder) ?? null, names)
       const held = new Map<string, number>()
       const kept = new Set<string>()
       for (const sibling of siblings) {
@@ -380,17 +378,16 @@ class Shares {
         held.set(name, (held.get(name) ?? 0) + 1)
         if (!changed.has(sibling.id)) kept.add(name)
       }
-      const path = paths.get(folder) ?? ''
       for (const name of names) {
         if (!kept.has(name)) continue
         if ((held.get(name) ?? 0) > 1 || left.get(folder)?.has(name) === true) {
-          shares.crowded.add(path)
+          shares.crowdedFolders.add(folder)
         }
       }
       const listed = listedNames(siblings)
       siblings.forEach((sibling, at) => {
         shares.listed.set(sibling.id, listed[at] ?? vfsName(sibling))
-        if (!changed.has(sibling.id)) shares.siblings.push([folder, path, sibling])
+        if (!changed.has(sibling.id)) shares.siblings.push([folder, sibling])
       })
     }
     return shares
@@ -400,19 +397,29 @@ class Shares {
    * Carry what the read did not name to the names it lists under now: a kept
    * folder's name, and a placed item's path, a folder's new path among `moves`
    * so what it holds follows. Each path it writes is where the item is now, so
-   * it joins `placed`, which the read's folder moves leave as it is.
+   * it joins `placed`, which the read's folder moves leave as it is. Every kept
+   * folder's name is settled before any path is read, so a path below a folder
+   * the read renamed is the folder's new one, and so is a crowded folder's.
    */
-  follow(
+  async follow(
     places: Places,
     root: PathSpec,
     seen: Record<string, string>,
     moves: Map<string, string | null>,
-  ): void {
-    for (const [folder, base, sibling] of this.siblings) {
+  ): Promise<void> {
+    for (const [folder, sibling] of this.siblings) {
       const name = this.listed.get(sibling.id) ?? vfsName(sibling)
       if (Object.hasOwn(places.folders, sibling.id)) places.folders[sibling.id] = [name, folder]
+    }
+    for (const folder of this.crowdedFolders) {
+      const path = await places.under([folder])
+      if (path !== null) this.crowded.add(path)
+    }
+    for (const [folder, sibling] of this.siblings) {
+      const name = this.listed.get(sibling.id) ?? vfsName(sibling)
       const was = seen[sibling.id]
-      if (was === undefined) continue
+      const base = await places.under([folder])
+      if (was === undefined || base === null) continue
       const now = virtualOf(root, `${base}/${name}`)
       this.placed.add(sibling.id)
       if (was === now) continue
