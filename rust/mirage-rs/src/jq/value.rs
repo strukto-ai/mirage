@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
+use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
 use super::meter::{self, Charge};
@@ -882,17 +883,47 @@ impl Object {
 /// The most bytes a string keeps in its value, with no text of its own.
 const INLINE: usize = 14;
 
-/// A string short enough to keep in its value.
+/// The identities [`identity`] hands each thread at a time.
+const IDENTITY_BLOCK: u64 = 1 << 16;
+
+/// The first identity no thread holds yet.
+static IDENTITIES: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// This thread's next identity and the end of its block.
+    static NEXT_IDENTITY: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// An identity no other string has: what jq's pointer is to a string kept
+/// in its value. A thread takes a block of them at once, so it numbers its
+/// strings without contention and no two threads hand out the same one.
+fn identity() -> [u8; 8] {
+    NEXT_IDENTITY.with(|next| {
+        let (mut at, mut end) = next.get();
+        if at == end {
+            at = IDENTITIES.fetch_add(IDENTITY_BLOCK, atomic::Ordering::Relaxed);
+            end = at + IDENTITY_BLOCK;
+        }
+        next.set((at + 1, end));
+        at.to_ne_bytes()
+    })
+}
+
+/// A string short enough to keep in its value, with the identity its
+/// copies share. The identity is bytes, so the string packs into one
+/// [`Value`] with its length and text.
 #[derive(Clone, Copy)]
 pub(crate) struct Inline {
+    identity: [u8; 8],
     len: u8,
     bytes: [u8; INLINE],
 }
 
 /// A jq string. One read from text and at most [`INLINE`] bytes long is
-/// kept in the value itself; any other, and every string an operation
-/// makes, holds a [`Text`] its copies share, so a string made anew is never
-/// identical to another, as jq compares strings by pointer.
+/// kept in the value itself with an identity of its own; any other, and
+/// every string an operation makes, holds a [`Text`] its copies share. jq
+/// compares strings by pointer, so a copy is identical to its string and a
+/// string read or made anew is identical to no other.
 #[derive(Clone)]
 pub(crate) enum Str {
     Inline(Inline),
@@ -908,17 +939,19 @@ impl Str {
         let mut bytes = [0; INLINE];
         bytes[..text.len()].copy_from_slice(text.as_bytes());
         Self::Inline(Inline {
+            identity: identity(),
             len: text.len() as u8,
             bytes,
         })
     }
 
-    /// The string with an identity of its own: a short one read from text
-    /// moved into a text, which only its copies share from then on.
-    pub(crate) fn owned(self) -> Self {
-        match self {
-            Self::Inline(_) => Self::Shared(self.text()),
-            shared => shared,
+    /// A string read from text whose buffer it may take: kept in its value
+    /// when it is short, else its text without a copy.
+    pub(crate) fn parsed_owned(text: String) -> Self {
+        if text.len() > INLINE {
+            Self::from(text)
+        } else {
+            Self::parsed(&text)
         }
     }
 
@@ -938,12 +971,10 @@ impl Str {
         }
     }
 
-    /// jv_identical: the same text. Two short strings read from text have
-    /// no identity apart from their spelling, so they compare by it, as
-    /// numbers compare by value.
+    /// jv_identical: the same text, or the same string kept in its value.
     fn identical(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Inline(_), Self::Inline(_)) => self.as_str() == other.as_str(),
+            (Self::Inline(a), Self::Inline(b)) => a.identity == b.identity,
             (Self::Shared(a), Self::Shared(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
@@ -1069,12 +1100,10 @@ impl Value {
         Self::String(Str::parsed(text))
     }
 
-    /// The value with an identity of its own, as path tracking takes it.
-    pub(crate) fn owned(self) -> Self {
-        match self {
-            Self::String(text) => Self::String(text.owned()),
-            value => value,
-        }
+    /// A string read from text whose buffer it may take, kept in the value
+    /// when it is short.
+    pub(crate) fn parsed_owned(text: String) -> Self {
+        Self::String(Str::parsed_owned(text))
     }
 
     pub(crate) fn array(items: Vec<Value>) -> Self {
@@ -2308,7 +2337,7 @@ impl Parsing {
                     self.phase = ReadPhase::Colon;
                 } else {
                     self.recharge();
-                    self.phase = ReadPhase::Close(Value::parsed(&string.out));
+                    self.phase = ReadPhase::Close(Value::parsed_owned(string.out));
                 }
             } else {
                 self.string = Some(string);
@@ -3278,21 +3307,46 @@ mod tests {
             "a new string is another"
         );
         let parsed = Value::parsed("x");
+        assert!(matches!(&parsed, Value::String(Str::Inline(_))));
         assert!(
-            parsed.identical(&Value::parsed("x")),
-            "compared by spelling"
+            parsed.identical(&parsed.clone()),
+            "a copy is the same string"
+        );
+        assert!(
+            !parsed.identical(&Value::parsed("x")),
+            "a string read again is another"
         );
         assert!(!parsed.identical(&made));
-        let owned = parsed.clone().owned();
-        assert!(matches!(&owned, Value::String(Str::Shared(_))));
-        assert!(owned.identical(&owned.clone()));
-        assert!(!owned.identical(&parsed));
-        assert!(
-            !owned.identical(&parsed.clone().owned()),
-            "each owns its own"
-        );
         let long = "x".repeat(INLINE + 1);
         assert!(!Value::parsed(&long).identical(&Value::parsed(&long)));
+        let owned = Value::parsed_owned(long.clone());
+        assert!(owned.identical(&owned.clone()));
+        assert!(!owned.identical(&Value::parsed_owned(long)));
+    }
+
+    #[test]
+    fn identities_are_unique_across_threads() {
+        let identities = |count: usize| (0..count).map(|_| identity()).collect::<Vec<_>>();
+        let mut all = identities(3 * IDENTITY_BLOCK as usize / 2);
+        let other = std::thread::spawn(move || identities(3 * IDENTITY_BLOCK as usize / 2));
+        all.extend(other.join().unwrap());
+        let count = all.len();
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), count);
+    }
+
+    #[test]
+    fn a_long_string_read_from_its_own_buffer_takes_it() {
+        let text = "x".repeat(INLINE + 100);
+        let at = text.as_ptr();
+        let Value::String(Str::Shared(shared)) = Value::parsed_owned(text) else {
+            panic!("a long string holds a text")
+        };
+        assert_eq!(shared.as_str().as_ptr(), at, "the buffer, not a copy");
+        let Value::String(Str::Inline(_)) = Value::parsed_owned("short".to_string()) else {
+            panic!("a short string is kept in its value")
+        };
     }
 
     #[test]

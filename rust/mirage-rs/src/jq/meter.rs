@@ -133,6 +133,12 @@ impl Charge {
         }
         self.bytes = bytes;
     }
+
+    /// The bytes it charges now.
+    #[cfg(test)]
+    pub(crate) fn bytes(&self) -> usize {
+        self.bytes
+    }
 }
 
 impl Drop for Charge {
