@@ -54,15 +54,17 @@ class KubernetesConfig(MachineConfig):
 
     def __post_init__(self) -> None:
         require_id("kubernetes", "pod", self.pod)
+        if self.pod.startswith("-"):
+            raise ValueError(
+                "kubernetes pod must not start with '-', which kubectl reads "
+                "as an option"
+            )
         if (not self.server) != (not self.token):
             raise ValueError("kubernetes needs server and token together")
         if not self.server:
             return
         if not self.server.startswith("https://"):
-            raise ValueError(
-                "kubernetes server must be an https:// URL; kubectl sends "
-                "no token over http"
-            )
+            raise ValueError("kubernetes server must be an https:// URL")
         if self.context is not None:
             raise ValueError(
                 "kubernetes context picks a ~/.kube/config entry, which "

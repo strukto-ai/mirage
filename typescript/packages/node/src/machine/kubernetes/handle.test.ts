@@ -362,6 +362,12 @@ class AskingKubernetesMachine extends KubernetesMachine {
 }
 
 describe('KubernetesMachine server login', () => {
+  it('refuses a pod kubectl would read as an option', () => {
+    expect(() => new KubernetesMachine('box', { pod: '--kubeconfig=/elsewhere' })).toThrow(
+      "start with '-'",
+    )
+  })
+
   it.each([
     [{ server: 'https://k' }, 'server and token'],
     [{ token: 't' }, 'server and token'],

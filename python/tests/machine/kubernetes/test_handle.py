@@ -395,6 +395,11 @@ def test_a_server_login_is_checked_whole(extra, refusal):
         KubernetesMachine("box", config={"pod": "p", **extra})
 
 
+def test_a_pod_kubectl_would_read_as_an_option_is_refused():
+    with pytest.raises(ValueError, match="start with '-'"):
+        KubernetesMachine("box", config={"pod": "--kubeconfig=/elsewhere"})
+
+
 def test_the_token_stays_out_of_the_printed_config():
     assert "the-token" not in repr(
         KubernetesMachine("box", config=KEYED).config
