@@ -25,7 +25,7 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "cat <({ echo out; echo err >&2; }); : <(sleep .05; echo late >&2) | cat; sleep .3; x=$( { : <(sleep .05; echo cap >&2); } 2>&1 ); echo \"[$x]\"; { : <(sleep .05; echo piped >&2); } 2>&1 | cat; echo end; ( : <(sleep .05; echo kept >&2); exec 2>/dev/null; sleep .2 ); rm -f {mount}/procsub-go {mount}/procsub-held; y=$( { : <(exec 2>/dev/null; n=0; until [ -e {mount}/procsub-go ] || [ $n -ge 200 ]; do sleep .05; n=$((n+1)); done; touch {mount}/procsub-held); } 2>&1 ); [ -e {mount}/procsub-held ] && echo waited || echo closed; touch {mount}/procsub-go; n=0; until [ -e {mount}/procsub-held ] || [ $n -ge 200 ]; do sleep .05; n=$((n+1)); done; rm -f {mount}/procsub-go {mount}/procsub-held",
+      "command": "cat <({ echo out; echo err >&2; }); : <(sleep .05; echo late >&2) | cat; sleep .3; x=$( { : <(sleep .05; echo cap >&2); } 2>&1 ); echo \"[$x]\"; { : <(sleep .05; echo piped >&2); } 2>&1 | cat; echo end; ( : <(sleep .05; echo kept >&2); exec 2>/dev/null; sleep .2 ); rm -f {mount}/procsub-go {mount}/procsub-held; y=$( { : <(exec 2>/dev/null; n=0; until [ -e {mount}/procsub-go ] || [ $n -ge 200 ]; do sleep .05; n=$((n+1)); done; touch {mount}/procsub-held); } 2>&1 ); [ -e {mount}/procsub-held ] && echo waited || echo closed; touch {mount}/procsub-go; n=0; until [ -e {mount}/procsub-held ] || [ $n -ge 200 ]; do sleep .05; n=$((n+1)); done; [ -e {mount}/procsub-held ] || echo lost; rm -f {mount}/procsub-go {mount}/procsub-held",
       "expect": {
         "exit": 0,
         "stdout": "out\n[cap]\npiped\nend\nclosed\n",
