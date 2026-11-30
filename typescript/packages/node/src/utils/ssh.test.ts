@@ -253,3 +253,7 @@ it("words ssh2's host-key refusal as asyncssh does and passes any other error th
   const other = new Error('All configured authentication methods failed')
   expect(hostKeyError(other, 'h')).toBe(other)
 })
+it('does not offer the type of a revoked key, so the server presents another listed one', async () => {
+  const { keyTypes } = await checks(`host ${ED}\nhost ${RSA}\n@revoked * ${ED}\n`)
+  expect(keyTypes).toEqual(['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'])
+})

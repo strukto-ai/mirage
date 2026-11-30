@@ -79,10 +79,12 @@ export async function connectOptions(
     options.hostVerifier = (key: Buffer) =>
       trusted.some((known) => known.equals(key)) && !revoked.some((known) => known.equals(key))
     const types = new Set(
-      trusted.flatMap((key) => {
-        const type = key.subarray(4, 4 + key.readUInt32BE(0)).toString()
-        return type === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'] : [type]
-      }),
+      trusted
+        .filter((key) => !revoked.some((known) => known.equals(key)))
+        .flatMap((key) => {
+          const type = key.subarray(4, 4 + key.readUInt32BE(0)).toString()
+          return type === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'] : [type]
+        }),
     )
     const offered = HOST_KEY_ALGORITHMS.filter((type) => types.has(type))
     if (offered.length > 0) options.algorithms = { serverHostKey: offered }
