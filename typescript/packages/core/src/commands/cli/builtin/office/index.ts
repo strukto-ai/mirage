@@ -43,6 +43,8 @@ export const OFFICECLI = new CLI({
     subcommands: [
       new CommandSpec({
         name: 'help',
+        allowAbbrev: false,
+        allowDashedOperands: true,
         description: 'Show the OfficeCLI schema reference for docx, xlsx and pptx',
         arguments: [
           new Argument('FORMAT', {

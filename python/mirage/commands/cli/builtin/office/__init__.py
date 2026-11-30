@@ -77,6 +77,8 @@ OFFICECLI = CLI(
         subcommands=(
             CommandSpec(
                 name="help",
+                allow_abbrev=False,
+                allow_dashed_operands=True,
                 description=(
                     "Show the OfficeCLI schema reference for "
                     "docx, xlsx and pptx"

@@ -813,6 +813,32 @@
         "stdout": "",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_help_command_flag_as_topic",
+      "seq": 13600062,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create --help --force",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: error: unknown format 'create'.\nUse: officecli help\n"
+      }
+    },
+    {
+      "id": "office_help_dashed_argument_with_value",
+      "seq": 13600063,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli move --help --to here > /scratch/move-dashed && officecli help move > /scratch/move-usage && cmp /scratch/move-dashed /scratch/move-usage",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }
