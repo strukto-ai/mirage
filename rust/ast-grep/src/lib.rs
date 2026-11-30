@@ -1,10 +1,11 @@
-// Outline text rendering adapted from ast-grep 0.51.3 (MIT). See licenses/third_party/ast-grep.txt.
-use std::{cell::RefCell, fmt::Write};
+// Outline text rendering and the --debug-query dumps adapted from ast-grep 0.51.3 (MIT). See licenses/third_party/ast-grep.txt.
+use std::{borrow::Cow, cell::RefCell, fmt::Write};
 
 use ast_grep_config::{
     CombinedScan, GlobalRules, LabelStyle, Rule, RuleCollection, RuleConfig,
     SerializableRuleConfig, Severity, from_multiple, parse_selector,
 };
+use ast_grep_core::matcher::DumpPattern;
 use ast_grep_core::source::Edit;
 use ast_grep_core::{AstGrep, Pattern, tree_sitter::StrDoc};
 use ast_grep_language::{LanguageExt, SupportLang};
@@ -195,6 +196,97 @@ fn groups<'a>(
     Ok(())
 }
 
+/// What `--debug-query=FORMAT` prints of a pattern before the search, on
+/// stderr: the pattern's own nodes, or the tree tree-sitter parses it into.
+/// Empty for a pattern that does not compile, which the search then reports.
+fn debug_query(source: &str, language: SupportLang, format: &str) -> Result<String> {
+    let mut out = String::new();
+    match format {
+        "pattern" => {
+            let Ok(pattern) = Pattern::try_new(source, language) else {
+                return Ok(out);
+            };
+            let ts = language.get_ts_language();
+            let kinds = |id: u16| ts.node_kind_for_id(id).map(|k| Cow::Owned(k.to_owned()));
+            match pattern.dump(&kinds) {
+                Some(node) => {
+                    out.push_str("Debug Pattern:\n");
+                    dump_pattern(&mut out, &node, 0)?;
+                    out.push('\n');
+                }
+                None => out.push_str("Pattern has no root node\n"),
+            }
+        }
+        "sexp" => {
+            let doc = language.ast_grep(source);
+            writeln!(
+                out,
+                "Debug Sexp:\n{}",
+                doc.root().get_inner_node().to_sexp()
+            )?;
+        }
+        "ast" | "cst" => {
+            let doc = language.ast_grep(source);
+            let mut cursor = doc.root().get_inner_node().walk();
+            writeln!(out, "Debug {}:", format.to_ascii_uppercase())?;
+            dump_tree(&mut out, &mut cursor, format == "ast", 0)?;
+            out.push('\n');
+        }
+        other => return Err(format!("invalid debug format: {other}").into()),
+    }
+    Ok(out)
+}
+
+fn dump_pattern(out: &mut String, node: &DumpPattern, depth: usize) -> Result<()> {
+    let indent = "  ".repeat(depth);
+    match (&node.kind, node.is_meta_var) {
+        (_, true) => writeln!(out, "{indent}MetaVar {}", node.text)?,
+        (Some(kind), _) if node.text.is_empty() => writeln!(out, "{indent}{kind}")?,
+        (Some(kind), _) => writeln!(out, "{indent}{kind} {}", node.text)?,
+        (None, _) => writeln!(out, "{indent}{}", node.text)?,
+    }
+    for child in &node.children {
+        dump_pattern(out, child, depth + 1)?;
+    }
+    Ok(())
+}
+
+fn dump_tree(
+    out: &mut String,
+    cursor: &mut tree_sitter::TreeCursor,
+    named_only: bool,
+    depth: usize,
+) -> Result<()> {
+    loop {
+        let node = cursor.node();
+        let shown = !named_only || node.is_named();
+        if shown {
+            write!(out, "{}", "  ".repeat(depth))?;
+            if let Some(field) = cursor.field_name() {
+                write!(out, "{field}: ")?;
+            }
+            let (start, end) = (node.start_position(), node.end_position());
+            writeln!(
+                out,
+                "{}{} ({},{})-({},{})",
+                if node.is_missing() { "MISSING " } else { "" },
+                node.kind(),
+                start.row,
+                start.column,
+                end.row,
+                end.column
+            )?;
+            if cursor.goto_first_child() {
+                dump_tree(out, cursor, named_only, depth + 1)?;
+                cursor.goto_parent();
+            }
+        }
+        if depth == 0 || !cursor.goto_next_sibling() {
+            return Ok(());
+        }
+    }
+}
+
 fn preview(out: &mut String, original: &str, updated: &str) -> Result<()> {
     let diff = TextDiff::from_lines(original, updated);
     for group in diff.grouped_ops(3) {
@@ -254,7 +346,8 @@ fn scan_rules(yaml: &str) -> Result<RuleCollection<SupportLang>> {
     for rule in from_multiple::<SerializableRuleConfig<SupportLang>>(yaml)? {
         if !matches!(
             rule.language,
-            SupportLang::Python
+            SupportLang::Markdown
+                | SupportLang::Python
                 | SupportLang::Rust
                 | SupportLang::TypeScript
                 | SupportLang::Tsx
@@ -313,6 +406,15 @@ fn dispatch(options: &[u8], data: &[u8]) -> Result<Value> {
             let pattern = Pattern::try_new(source, language)?;
             Ok(json!({"values":[pattern.fixed_string()]}))
         }
+        "debug" => {
+            #[derive(Deserialize)]
+            struct Debug {
+                language: SupportLang,
+                format: String,
+            }
+            let debug = serde_json::from_slice::<Debug>(options)?;
+            Ok(json!({"values":[debug_query(source, debug.language, &debug.format)?]}))
+        }
         _ => execute(serde_json::from_slice(options)?, source),
     }
 }
@@ -356,7 +458,17 @@ fn execute(req: Request, source: &str) -> Result<Value> {
                         break;
                     }
                     let first = found.start_pos().line().max(next);
-                    let end = found.end_pos().line();
+                    let mut end = found.end_pos().line();
+                    // A match ending with its newline (a Markdown heading)
+                    // ends at the start of the next line, which ast-grep
+                    // prints only when that line holds text.
+                    let stop = found.range().end;
+                    if end > first
+                        && source.as_bytes()[..stop].ends_with(b"\n")
+                        && lines.get(end).is_some_and(|line| line.is_empty())
+                    {
+                        end -= 1;
+                    }
                     for (line, text) in lines.iter().enumerate().take(end + 1).skip(first) {
                         writeln!(output, "{}:{}:{text}", req.path, line + 1)?;
                     }

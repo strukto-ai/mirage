@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { parseLimit } from '../../../../utils/size.ts'
 
 export const PAGE = 65536
-export const INITIAL = 96
+export const INITIAL = 100
 
 /** Memory available to the Rust engine on this CLI installation. */
 export const AstGrepConfig = z.object({

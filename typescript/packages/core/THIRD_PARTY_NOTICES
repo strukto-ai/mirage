@@ -8177,6 +8177,7 @@ MIT License, used by:
 - ast-grep-core 0.51.3 (https://github.com/ast-grep/ast-grep)
 - ast-grep-language 0.51.3 (https://github.com/ast-grep/ast-grep)
 - ast-grep-outline 0.51.3 (https://github.com/ast-grep/ast-grep)
+- tree-sitter-md 0.5.4 (https://github.com/tree-sitter-grammars/tree-sitter-markdown)
 - tree-sitter-typescript 0.23.2 (https://github.com/tree-sitter/tree-sitter-typescript)
 
 MIT License

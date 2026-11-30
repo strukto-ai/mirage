@@ -32,12 +32,13 @@ import {
 import { commandFiles, dispatchedReadTree } from '../../../builtin/generic_bind/files.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
-import { type IgnoreReader, dirRules, rootStack } from '../../../builtin/rg_scan.ts'
+import { type IgnoreReader, dirRules, osErrorText, rootStack } from '../../../builtin/rg_scan.ts'
 import { dispatchOf, linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
 import { WalkBudget, beforeFullWalk, treeWalk, type WalkCall } from '../../../builtin/utils/tree.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { usageLine } from '../../../spec/help.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, DefaultCommandRoot } from '../../types.ts'
 import { AstGrepConfig } from './config.ts'
@@ -50,6 +51,8 @@ const LANGUAGES = new Map([
   ['js', 'JavaScript'],
   ['jsx', 'JavaScript'],
   ['javascript', 'JavaScript'],
+  ['markdown', 'Markdown'],
+  ['md', 'Markdown'],
   ['py', 'Python'],
   ['python', 'Python'],
   ['rs', 'Rust'],
@@ -63,6 +66,8 @@ const EXTENSIONS = new Map([
   ['jsx', 'JavaScript'],
   ['mjs', 'JavaScript'],
   ['cjs', 'JavaScript'],
+  ['markdown', 'Markdown'],
+  ['md', 'Markdown'],
   ['py', 'Python'],
   ['py3', 'Python'],
   ['pyi', 'Python'],
@@ -74,18 +79,8 @@ const EXTENSIONS = new Map([
   ['cts', 'TypeScript'],
   ['tsx', 'Tsx'],
 ])
+// Languages ast-grep outlines that this build has no grammar for.
 const UNBUNDLED_EXTENSIONS = new Set([
-  'bash',
-  'bats',
-  'cgi',
-  'command',
-  'env',
-  'fcgi',
-  'ksh',
-  'sh',
-  'tmux',
-  'tool',
-  'zsh',
   'c',
   'h',
   'cc',
@@ -97,12 +92,36 @@ const UNBUNDLED_EXTENSIONS = new Set([
   'cu',
   'ino',
   'cs',
+  'go',
+  'java',
+  'kt',
+  'ktm',
+  'kts',
+  'php',
+  'rb',
+  'rbw',
+  'gemspec',
+  'swift',
+])
+// Languages ast-grep parses and ships no outline rules for: a file of one
+// named on the line is outlined as nothing found, a grammar or not.
+const UNOUTLINED_EXTENSIONS = new Set([
+  'bash',
+  'bats',
+  'cgi',
+  'command',
+  'env',
+  'fcgi',
+  'ksh',
+  'sh',
+  'tmux',
+  'tool',
+  'zsh',
   'css',
   'scss',
   'dart',
   'ex',
   'exs',
-  'go',
   'hs',
   'hcl',
   'nomad',
@@ -112,28 +131,23 @@ const UNBUNDLED_EXTENSIONS = new Set([
   'html',
   'htm',
   'xhtml',
-  'java',
   'json',
-  'kt',
-  'ktm',
-  'kts',
   'lua',
-  'markdown',
-  'md',
   'nix',
-  'php',
-  'rb',
-  'rbw',
-  'gemspec',
   'scala',
   'sc',
   'sbt',
   'sol',
-  'swift',
   'yaml',
   'yml',
   'zig',
 ])
+
+// The format --debug-query names; the bare option is clap's default, pattern.
+function debugFormat(value: unknown): string | null {
+  if (value === true) return 'pattern'
+  return typeof value === 'string' && value !== '' ? value : null
+}
 
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)
@@ -150,8 +164,9 @@ const PATHS = new Argument('paths', {
   help: 'Files or directories in the workspace',
 })
 const LANG = new Argument(['-l', '--lang'], {
-  help: 'JavaScript, Python, Rust, TypeScript or TSX',
+  help: 'JavaScript, Markdown, Python, Rust, TypeScript or TSX',
 })
+const DEBUG_FORMATS = ['pattern', 'ast', 'cst', 'sexp']
 const STDIN = new Argument('--stdin', {
   action: 'store_true',
   help: 'Read source from standard input',
@@ -427,22 +442,56 @@ async function execute(
     if (filesOnly && rewrite !== null)
       throw new UsageError('ast-grep: --files-with-matches conflicts with --rewrite')
   }
+  // --debug-query prints once, before the search, and names no language of
+  // its own: clap requires --lang beside it.
+  const debug = verb === 'run' ? debugFormat(fl.raw('debug_query')) : null
+  if (debug !== null && !selected)
+    throw new UsageError(
+      'error: the following required arguments were not provided:\n  --lang <LANG>\n\n' +
+        `${usageLine(`ast-grep ${verb}`, ctx.spec, [], UsageStyle.CLAP)}\n\n` +
+        "For more information, try '--help'.",
+    )
+  let stderr = ''
+  if (debug !== null && pattern !== null && language) {
+    const dumped = await process(
+      { verb: 'debug', language, format: debug },
+      new TextEncoder().encode(pattern),
+      memoryRoom() ?? Number.MAX_SAFE_INTEGER,
+    )
+    stderr += dumped.values[0] ?? ''
+  }
   const globs = new Overrides(fl.asList('globs'), [], false)
   const walk = walkOf(new Set(fl.asList('no_ignore')), vfs, maxMemory)
-  const roots = paths.length ? paths : [ctx.cwd]
+  const roots: PathSpec[] = []
   let directory = false
   const lone = new Set<string>()
-  if (!stdin)
-    for (const root of roots) {
-      if ((await vfs.stat(root)).type === FileType.DIRECTORY) {
-        directory = true
-        await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep')
-        continue
-      }
-      lone.add(root.virtual)
-      if (!language && UNBUNDLED_EXTENSIONS.has(extensionOf(root.virtual)))
-        throw new UsageError(`ast-grep: unsupported language: ${extensionOf(root.virtual)}`)
+  // A path that is not there is reported and the rest searched, as
+  // ast-grep's walker goes on past it; the exit status stays the search's.
+  for (const root of paths.length ? paths : [ctx.cwd]) {
+    if (stdin) break
+    let stat: FileStat
+    try {
+      stat = await vfs.stat(root)
+    } catch (error) {
+      if (!isFsError(error)) throw error
+      stderr += `ERROR: ${root.rawPath || root.virtual}: ${osErrorText(error)}\n`
+      continue
     }
+    roots.push(root)
+    if (stat.type === FileType.DIRECTORY) {
+      directory = true
+      await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep')
+      continue
+    }
+    lone.add(root.virtual)
+    const extension = extensionOf(root.virtual)
+    if (
+      !language &&
+      (UNBUNDLED_EXTENSIONS.has(extension) ||
+        (verb !== 'outline' && UNOUTLINED_EXTENSIONS.has(extension)))
+    )
+      throw new UsageError(`ast-grep: unsupported language: ${extension}`)
+  }
   const options = {
     verb,
     pattern,
@@ -544,6 +593,15 @@ async function execute(
       )) {
         const lang =
           path === root && language ? language : EXTENSIONS.get(extensionOf(path.virtual))
+        if (
+          verb === 'outline' &&
+          !lang &&
+          path === root &&
+          UNOUTLINED_EXTENSIONS.has(extensionOf(path.virtual))
+        ) {
+          if (size) append(Uint8Array.of(10))
+          append(new TextEncoder().encode(`${display}\nnothing found\n`))
+        }
         if (!lang || (language && lang !== language)) continue
         if (await misses(lang, path)) continue
         const data = await read(vfs, path, maxMemory)
@@ -557,7 +615,7 @@ async function execute(
       }
     }
   if (verb === 'outline' && !size) append(new TextEncoder().encode('nothing found\n'))
-  let stderr = applied ? `Applied ${String(applied)} changes\n` : ''
+  if (applied) stderr += `Applied ${String(applied)} changes\n`
   if (errors)
     stderr += `Error: ${String(errors)} error(s) found in code.\nHelp: Scan succeeded and found error level diagnostics in the codebase.\n\n`
   checkMemory(2 * size)
@@ -592,6 +650,13 @@ export const AST_GREP = new CLI({
           new Argument(['-r', '--rewrite'], { help: 'Replacement pattern' }),
           UPDATE,
           new Argument('--files-with-matches', { action: 'store_true' }),
+          new Argument('--debug-query', {
+            nargs: '?',
+            attachedOnly: true,
+            choices: DEBUG_FORMATS,
+            metavar: 'format',
+            help: "Print the pattern's nodes, or its tree as ast, cst or sexp",
+          }),
           LANG,
           STDIN,
           NO_IGNORE,
