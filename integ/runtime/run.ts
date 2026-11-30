@@ -1305,20 +1305,23 @@ async function runStep(
   sessionId?: string,
   handles?: RetainedHandles,
 ): Promise<string[]> {
-  const step =
-    given.same_as_bash === true && typeof given.command === 'string'
-      ? { ...given, expect: await bashAnswer(given.command, given.stdin) }
-      : given
-  const before = backendReads(ws)
-  const nativeBefore = nativeCalls(ws).length
   const stuck = setTimeout(() => {
     sayWhereStuck(ws, `${caseId} ${label}`).catch((error: unknown) => {
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
     })
   }, STUCK_STEP_MS)
   stuck.unref()
+  let step: Step
+  let before: string[]
+  let nativeBefore: number
   let problems: string[]
   try {
+    step =
+      given.same_as_bash === true && typeof given.command === 'string'
+        ? { ...given, expect: await bashAnswer(given.command, given.stdin) }
+        : given
+    before = backendReads(ws)
+    nativeBefore = nativeCalls(ws).length
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
     clearTimeout(stuck)
