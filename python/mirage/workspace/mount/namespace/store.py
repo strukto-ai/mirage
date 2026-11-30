@@ -16,6 +16,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 
+from mirage.concurrency.limiter import settle
 from mirage.workspace.record.types import (
     RecordBulkReader,
     RecordBulkWriter,
@@ -157,9 +158,7 @@ class RecordNamespaceStore(NamespaceStore):
         if isinstance(self._records, RecordBulkWriter):
             await self._records.put_many(entries)
             return
-        await asyncio.gather(
-            *(self.set(key, fields) for key, fields in entries.items())
-        )
+        await super().set_many(entries)
 
     async def cas_set(
         self, key: str, fields: RecordFields, expected_generation: int
@@ -172,7 +171,24 @@ class RecordNamespaceStore(NamespaceStore):
     async def replace_all(self, entries: dict[str, RecordFields]) -> None:
         stale = set(await self._records.list_names()) - set(entries)
         await self._records.delete(stale)
-        await self.set_many(entries)
+        if isinstance(self._records, RecordBulkWriter):
+            await self.set_many(entries)
+            return
+        writes = asyncio.gather(
+            *(
+                self._records.put(key, fields)
+                for key, fields in entries.items()
+            ),
+            return_exceptions=True,
+        )
+        try:
+            results = await asyncio.shield(writes)
+        except asyncio.CancelledError:
+            await settle(writes)
+            raise
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     async def clear(self) -> None:
         await self._records.clear()

@@ -94,7 +94,7 @@ export class RecordNamespaceStore extends NamespaceStore {
       await this.records.putMany(entries)
       return
     }
-    await Promise.all([...entries].map(([key, fields]) => this.set(key, fields)))
+    await super.setMany(entries)
   }
 
   async casSet(key: string, fields: RecordFields, expectedGeneration: number): Promise<boolean> {
@@ -108,7 +108,16 @@ export class RecordNamespaceStore extends NamespaceStore {
   async replaceAll(entries: Map<string, RecordFields>): Promise<void> {
     const stale = (await this.records.listNames()).filter((name) => !entries.has(name))
     await this.records.delete(stale)
-    await this.setMany(entries)
+    if (this.records.putMany !== undefined) {
+      await this.setMany(entries)
+      return
+    }
+    const results = await Promise.allSettled(
+      [...entries].map(async ([key, fields]) => this.records.put(key, fields)),
+    )
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+    }
   }
 
   async clear(): Promise<void> {

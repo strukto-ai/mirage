@@ -152,6 +152,33 @@ async def test_a_line_appends_its_ops_and_result_together():
 
 
 @pytest.mark.asyncio
+async def test_a_failed_output_stream_keeps_the_ops():
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    await obs.log_command("cat /a /b", "s", line="L")
+    store.appends.clear()
+    stamp = int(NEW_YEAR * 1000)
+    records = [
+        OpRecord("read", "/a", "ram", 1, stamp, 1),
+        OpRecord("read", "/b", "ram", 1, stamp, 1),
+    ]
+    failure = OSError("failed to read output")
+
+    async def stdout():
+        yield b"a"
+        raise failure
+
+    with pytest.raises(OSError) as error:
+        await obs.log_result(IOResult(stdout=stdout()), records, "s", line="L")
+
+    assert error.value is failure
+    assert len(store.appends) == 1
+    events = await obs.events("s")
+    assert [event["type"] for event in events] == ["command", "vfs", "vfs"]
+    assert [event["path"] for event in events[1:]] == ["/a", "/b"]
+
+
+@pytest.mark.asyncio
 async def test_a_line_batches_entries_by_their_stamped_utc_day(monkeypatch):
     store = RecordingObserverStore()
     obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR - 1))

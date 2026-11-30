@@ -37,9 +37,9 @@ vi.mock('../../../core/s3/client.ts', async (importOriginal) => {
 const BUCKET = 'state-bucket'
 const PREFIX = 'mirage/ws1/sessions/'
 
-it('uses single-record methods when bulk is absent', async () => {
+function makeMinimalClient(): RecordClient {
   const entries = new Map<string, RecordFields>([['stale', { mode: 1 }]])
-  const client: RecordClient = {
+  return {
     get: (name) => Promise.resolve([entries.get(name) ?? null, '']),
     put: (name, fields) => {
       entries.set(name, fields)
@@ -57,7 +57,10 @@ it('uses single-record methods when bulk is absent', async () => {
     },
     close: () => Promise.resolve(),
   }
-  const store = new RecordNamespaceStore(client)
+}
+
+it('uses single-record methods when bulk is absent', async () => {
+  const store = new RecordNamespaceStore(makeMinimalClient())
   expect(await store.load()).toEqual(new Map([['stale', { mode: 1 }]]))
   await store.replaceAll(
     new Map([
@@ -78,6 +81,77 @@ it('uses single-record methods when bulk is absent', async () => {
       ['c', { mode: 5 }],
     ]),
   )
+})
+
+it('stops single-record writes after a failure', async () => {
+  const client = makeMinimalClient()
+  const store = new RecordNamespaceStore(client)
+  const put = client.put.bind(client)
+  const error = new Error('cannot write b')
+  const writes = vi.spyOn(client, 'put').mockImplementation((name, fields) => {
+    if (name === 'b') return Promise.reject(error)
+    return put(name, fields)
+  })
+  await expect(
+    store.setMany(
+      new Map([
+        ['a', { mode: 2 }],
+        ['b', {}],
+        ['c', {}],
+      ]),
+    ),
+  ).rejects.toBe(error)
+  expect(writes.mock.calls.map(([name]) => name)).toEqual(['a', 'b'])
+  expect(await store.load()).toEqual(
+    new Map([
+      ['stale', { mode: 1 }],
+      ['a', { mode: 2 }],
+    ]),
+  )
+})
+
+it('drains parallel restore writes before reporting failure', async () => {
+  const client = makeMinimalClient()
+  const store = new RecordNamespaceStore(client)
+  const put = client.put.bind(client)
+  const error = new Error('cannot write a')
+  let enter: () => void = () => undefined
+  let release: () => void = () => undefined
+  const started = new Promise<void>((resolve) => {
+    enter = resolve
+  })
+  const resume = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  vi.spyOn(client, 'put').mockImplementation(async (name, fields) => {
+    if (name === 'a') {
+      await started
+      throw error
+    }
+    enter()
+    await resume
+    await put(name, fields)
+  })
+  const restore = store.replaceAll(
+    new Map([
+      ['a', {}],
+      ['b', { mode: 2 }],
+    ]),
+  )
+  const settled = restore.then(
+    () => 'finished',
+    () => 'failed',
+  )
+  try {
+    expect(
+      await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 0, 'pending'))]),
+    ).toBe('pending')
+  } finally {
+    release()
+    await settled
+  }
+  await expect(restore).rejects.toBe(error)
+  expect((await store.load()).get('b')).toEqual({ mode: 2 })
 })
 
 function makeStore(): RecordNamespaceStore {

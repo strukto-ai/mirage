@@ -487,10 +487,6 @@ class Observer:
         started = self._started.pop(line, None) if line is not None else None
         if line is not None and started is None:
             return
-        stdout = await io.materialize_stdout()
-        stderr = await io.materialize_stderr()
-        out = stdout.decode(errors="replace")[:STDOUT_TRUNCATE]
-        err = stderr.decode(errors="replace")[:STDOUT_TRUNCATE]
         file = _session_file(session)
         await self._load_floor(session, file)
         day = ""
@@ -532,6 +528,15 @@ class Observer:
                 LogEntry.from_op_record(rec, session, cwd, line),
                 rec if line is None else None,
             )
+        try:
+            stdout = await io.materialize_stdout()
+            stderr = await io.materialize_stderr()
+        except Exception:
+            if lines:
+                await flush()
+            raise
+        out = stdout.decode(errors="replace")[:STDOUT_TRUNCATE]
+        err = stderr.decode(errors="replace")[:STDOUT_TRUNCATE]
         now = self._now_ms()
         took = (
             None

@@ -271,7 +271,7 @@ class DiskRecordClient:
                 os.fsync(fd)
 
             await run_blocking(sync)
-        await aiofiles.os.replace(tmp, path)
+        await run_blocking(os.replace, tmp, path)
 
     async def list_names(self) -> list[str]:
         if not await aiofiles.os.path.isdir(self._dir):

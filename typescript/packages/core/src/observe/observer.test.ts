@@ -246,6 +246,30 @@ describe('Observer', () => {
     expect(events.at(-1)?.stdout).toBe('ab')
   })
 
+  it('keeps the ops when an output stream fails', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommand('cat /a /b', 's', undefined, 'L')
+    const append = vi.spyOn(store, 'append')
+    const stamp = NEW_YEAR * 1000
+    const records = [readOp('/a', stamp), readOp('/b', stamp)]
+    const failure = new Error('failed to read output')
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    await expect(
+      o.logResult(new IOResult({ stdout: stdout() }), records, 's', undefined, 'L'),
+    ).rejects.toBe(failure)
+
+    expect(append).toHaveBeenCalledTimes(1)
+    const events = await o.events('s')
+    expect(events.map((event) => event.type)).toEqual(['command', 'vfs', 'vfs'])
+    expect(events.slice(1).map((event) => event.path)).toEqual(['/a', '/b'])
+  })
+
   it('batches entries by their stamped UTC day', async () => {
     const store = new RAMObserverStore()
     const o = new Observer(store, new ManualClock(NEW_YEAR - 1))

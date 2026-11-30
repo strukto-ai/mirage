@@ -658,11 +658,6 @@ export class Observer {
       if (started === undefined) return
       this.started.delete(line)
     }
-    const out = await io.materializeStdout()
-    const err = await io.materializeStderr()
-    const decoder = new TextDecoder('utf-8', { fatal: false })
-    const stdout = decoder.decode(out).slice(0, STDOUT_TRUNCATE)
-    const stderr = decoder.decode(err).slice(0, STDOUT_TRUNCATE)
     const file = await sessionFile(session)
     await this.loadFloor(session, file)
     const encoder = new TextEncoder()
@@ -706,6 +701,18 @@ export class Observer {
       )
       if (write !== undefined) await write
     }
+    let out: Uint8Array
+    let err: Uint8Array
+    try {
+      out = await io.materializeStdout()
+      err = await io.materializeStderr()
+    } catch (error) {
+      if (lines.length > 0) await flush()
+      throw error
+    }
+    const decoder = new TextDecoder('utf-8', { fatal: false })
+    const stdout = decoder.decode(out).slice(0, STDOUT_TRUNCATE)
+    const stderr = decoder.decode(err).slice(0, STDOUT_TRUNCATE)
     const now = this.nowMs()
     const took =
       started === undefined ? undefined : Math.round((this.clock.monotonic() - started[1]) * 1000)

@@ -23,7 +23,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 
-import aiofiles.os
 import pytest
 
 import mirage.workspace.record.disk as disk
@@ -268,7 +267,7 @@ async def test_a_record_reaches_the_disk_before_it_is_renamed_in(
 ):
     steps: list[tuple[str, int, int]] = []
     real_fsync = os.fsync
-    real_replace = aiofiles.os.replace
+    real_replace = os.replace
 
     def synced(fd: int, how: str) -> None:
         held = os.fstat(fd)
@@ -281,17 +280,17 @@ async def test_a_record_reaches_the_disk_before_it_is_renamed_in(
         synced(fd, "fsync")
         real_fsync(fd)
 
-    async def replace(src: str, dst: str) -> None:
+    def replace(src: str, dst: str) -> None:
         moved = os.stat(src)
         steps.append(("replace", moved.st_size, moved.st_ino))
-        await real_replace(src, dst)
+        real_replace(src, dst)
 
     sync = _refuse_full_sync if refused else full_sync
     fake = SimpleNamespace(F_FULLFSYNC=51, fcntl=sync)
     monkeypatch.setattr(disk.sys, "platform", platform)
     monkeypatch.setattr(disk, "fcntl", fake, raising=False)
     monkeypatch.setattr(os, "fsync", fsync)
-    monkeypatch.setattr(aiofiles.os, "replace", replace)
+    monkeypatch.setattr(os, "replace", replace)
     client = DiskRecordClient(str(tmp_path), "")
     await client.put("k", {"generation": 0})
     body = len(json.dumps({"generation": 0}))

@@ -322,6 +322,48 @@ async def test_rename_under_moves_every_link_a_read_between_writes_sees(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_update", [False, True])
+async def test_rename_under_preserves_concurrent_destination_attrs(
+    registry, cancel_update: bool
+):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    class PausedStore(RAMNamespaceStore):
+        async def set(self, path: str, fields: NodeFields) -> None:
+            if path == "/data/dst/a":
+                started.set()
+                await resume.wait()
+            await super().set(path, fields)
+
+    store = PausedStore()
+    namespace = Namespace(registry, store=store)
+    await namespace.set_attrs("/data/src/a", mode=0o600)
+    await namespace.set_attrs("/data/src/b", mode=0o600)
+    rename = asyncio.create_task(
+        namespace.rename_under("/data/src", "/data/dst")
+    )
+    await started.wait()
+    update = asyncio.create_task(
+        namespace.set_attrs("/data/dst/b", mode=0o644)
+    )
+    try:
+        await asyncio.sleep(0)
+        if cancel_update:
+            update.cancel()
+        await asyncio.wait_for(namespace.set_attrs("/other", mode=0o640), 5)
+    finally:
+        resume.set()
+        await rename
+        if cancel_update:
+            with pytest.raises(asyncio.CancelledError):
+                await update
+        else:
+            await update
+    assert (await store.load())["/data/dst/b"] == {"mode": 0o644}
+
+
+@pytest.mark.asyncio
 async def test_ensure_loaded_hydrates_from_store(registry):
     store = RAMNamespaceStore()
     await store.set("/data/link", {"target": "/t1", "mtime": 1.0})

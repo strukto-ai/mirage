@@ -145,6 +145,7 @@ export class Namespace {
   private readonly resolveFn: ResolveFn
   private readonly store: NamespaceStore
   private nodeTable = new Map<string, NodeMeta>()
+  private readonly nodeWrites = new Map<string | null, Promise<void>>()
   // Every link and its target, kept until the table next changes.
   private links: Map<string, string> | null = null
   private loaded = false
@@ -187,7 +188,48 @@ export class Namespace {
     this.loaded = true
     const out = new Map<string, NodeFields>()
     for (const [path, meta] of entries) out.set(path, metaToFields(meta))
-    await this.store.replaceAll(out)
+    await this.writeNodes(null, () => this.store.replaceAll(out))
+  }
+
+  /** Persist overlapping mutations in working-table order. Null covers a whole-table restore. */
+  private async writeNodes(
+    paths: readonly string[] | null,
+    write: () => Promise<void>,
+  ): Promise<void> {
+    const writes = this.nodeWrites
+    const keys = paths ?? [null]
+    const pending = new Set<Promise<void>>()
+    if (paths === null) {
+      for (const write of writes.values()) pending.add(write)
+    } else {
+      for (const key of [null, ...keys]) {
+        const previous = writes.get(key)
+        if (previous !== undefined) pending.add(previous)
+      }
+    }
+    let finish: () => void = () => undefined
+    const done = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    for (const key of keys) writes.set(key, done)
+    try {
+      if (pending.size > 0) await Promise.all(pending)
+      await write()
+    } finally {
+      finish()
+      for (const key of keys) {
+        if (writes.get(key) === done) writes.delete(key)
+      }
+    }
+  }
+
+  private writeNode(path: string, meta: NodeMeta): Promise<void> {
+    const fields = metaToFields(meta)
+    return this.writeNodes([path], () => this.store.set(path, fields))
+  }
+
+  private deleteNodes(paths: readonly string[]): Promise<void> {
+    return this.writeNodes(paths, () => this.store.delete(paths))
   }
 
   async close(): Promise<void> {
@@ -221,7 +263,7 @@ export class Namespace {
     meta.mtime = mtime
     this.nodeTable.set(link, meta)
     this.links = null
-    await this.store.set(link, metaToFields(meta))
+    await this.writeNode(link, meta)
   }
 
   metaFor(path: string): NodeMeta | null {
@@ -242,7 +284,7 @@ export class Namespace {
     if (fields.atime !== undefined) meta.atime = fields.atime
     if (fields.mtime !== undefined) meta.mtime = fields.mtime
     this.nodeTable.set(path, meta)
-    await this.store.set(path, metaToFields(meta))
+    await this.writeNode(path, meta)
   }
 
   // The extended attributes a caller set on a path, by name.
@@ -261,7 +303,7 @@ export class Namespace {
     meta.xattrs ??= new Map()
     meta.xattrs.set(name, Uint8Array.from(value))
     this.nodeTable.set(path, meta)
-    await this.store.set(path, metaToFields(meta))
+    await this.writeNode(path, meta)
   }
 
   // Drop one extended attribute, and the node once it holds nothing.
@@ -271,10 +313,10 @@ export class Namespace {
     if (meta.xattrs.size === 0) delete meta.xattrs
     if (Object.keys(meta).length === 0) {
       this.nodeTable.delete(path)
-      await this.store.delete([path])
+      await this.deleteNodes([path])
       return
     }
-    await this.store.set(path, metaToFields(meta))
+    await this.writeNode(path, meta)
   }
 
   // Drop overlay fields that a backend has applied natively. A
@@ -293,10 +335,10 @@ export class Namespace {
     }
     if (Object.keys(meta).length === 0) {
       this.nodeTable.delete(path)
-      await this.store.delete([path])
+      await this.deleteNodes([path])
       return
     }
-    await this.store.set(path, metaToFields(meta))
+    await this.writeNode(path, meta)
   }
 
   // Drop a metadata overlay whose backend file is gone (orphan GC). When a
@@ -308,7 +350,7 @@ export class Namespace {
     const meta = this.nodeTable.get(path)
     if (meta === undefined || meta.target !== undefined) return false
     this.nodeTable.delete(path)
-    await this.store.delete([path])
+    await this.deleteNodes([path])
     return true
   }
 
@@ -330,7 +372,7 @@ export class Namespace {
       }
     }
     for (const key of doomed) this.nodeTable.delete(key)
-    if (doomed.length > 0) await this.store.delete(doomed)
+    if (doomed.length > 0) await this.deleteNodes(doomed)
     return doomed.length
   }
 
@@ -355,17 +397,17 @@ export class Namespace {
     else meta.observedMtime = observed
     if (Object.keys(meta).length === 0) {
       this.nodeTable.delete(path)
-      await this.store.delete([path])
+      await this.deleteNodes([path])
       return
     }
-    await this.store.set(path, metaToFields(meta))
+    await this.writeNode(path, meta)
   }
 
   async unlink(path: string): Promise<boolean> {
     const removed = this.nodeTable.delete(path)
     if (removed) {
       this.links = null
-      await this.store.delete([path])
+      await this.deleteNodes([path])
     }
     return removed
   }
@@ -382,7 +424,7 @@ export class Namespace {
     for (const path of doomed) this.nodeTable.delete(path)
     if (doomed.length > 0) {
       this.links = null
-      await this.store.delete(doomed)
+      await this.deleteNodes(doomed)
     }
     return doomed.length
   }
@@ -393,8 +435,11 @@ export class Namespace {
     this.nodeTable.delete(src)
     this.nodeTable.set(dst, meta)
     this.links = null
-    await this.store.set(dst, metaToFields(meta))
-    await this.store.delete([src])
+    const fields = metaToFields(meta)
+    await this.writeNodes([src, dst], async () => {
+      await this.store.set(dst, fields)
+      await this.store.delete([src])
+    })
     return true
   }
 
@@ -506,8 +551,12 @@ export class Namespace {
     for (const [path] of moved) this.nodeTable.delete(path)
     for (const [path, meta] of landed) this.nodeTable.set(path, meta)
     this.links = null
-    await this.store.setMany(new Map(landed.map(([path, meta]) => [path, metaToFields(meta)])))
-    await this.store.delete(moved.map(([path]) => path))
+    const sources = moved.map(([path]) => path)
+    const fields = new Map(landed.map(([path, meta]) => [path, metaToFields(meta)]))
+    await this.writeNodes([...sources, ...fields.keys()], async () => {
+      await this.store.setMany(fields)
+      await this.store.delete(sources)
+    })
     return moved.length
   }
 
@@ -530,7 +579,7 @@ export class Namespace {
     for (const path of doomed) this.nodeTable.delete(path)
     if (doomed.length > 0) {
       this.links = null
-      await this.store.delete(doomed)
+      await this.deleteNodes(doomed)
     }
     return doomed.length
   }

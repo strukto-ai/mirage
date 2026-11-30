@@ -191,6 +191,72 @@ async def test_record_store_uses_single_record_methods_when_bulk_is_absent():
 
 
 @pytest.mark.asyncio
+async def test_record_store_stops_single_record_writes_after_failure():
+    client = MinimalRecordClient()
+    store = RecordNamespaceStore(client)
+    put = client.put
+
+    async def fail_on_b(name: str, fields: RecordFields) -> None:
+        if name == "b":
+            raise OSError("cannot write b")
+        await put(name, fields)
+
+    with patch.object(client, "put", side_effect=fail_on_b) as writes:
+        with pytest.raises(OSError, match="cannot write b"):
+            await store.set_many({"a": {"mode": 2}, "b": {}, "c": {}})
+    assert [call.args[0] for call in writes.await_args_list] == ["a", "b"]
+    assert await store.load() == {"stale": {"mode": 1}, "a": {"mode": 2}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True], ids=["failure", "cancel"])
+async def test_record_store_drains_parallel_restore_writes(cancel: bool):
+    client = MinimalRecordClient()
+    store = RecordNamespaceStore(client)
+    put = client.put
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def put_during_restore(name: str, fields: RecordFields) -> None:
+        if name == "a" and not cancel:
+            await started.wait()
+            raise OSError("cannot write a")
+        if name == "b":
+            started.set()
+            try:
+                await resume.wait()
+                await put(name, fields)
+            finally:
+                finished.set()
+            return
+        await put(name, fields)
+
+    with patch.object(client, "put", side_effect=put_during_restore):
+        restore = asyncio.create_task(
+            store.replace_all({"a": {}, "b": {"mode": 2}})
+        )
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            if cancel:
+                restore.cancel()
+            done, _ = await asyncio.wait([restore], timeout=0.01)
+            assert not done
+        finally:
+            started.set()
+            resume.set()
+            if cancel:
+                with pytest.raises(asyncio.CancelledError):
+                    await restore
+            else:
+                with pytest.raises(OSError, match="cannot write a"):
+                    await restore
+            await asyncio.wait_for(finished.wait(), 1)
+
+    assert (await store.load())["b"] == {"mode": 2}
+
+
+@pytest.mark.asyncio
 async def test_redis_rename_under_sends_one_hset_before_hdel(registry):
     client = FakeAsyncRedis()
     with patch(
