@@ -7,7 +7,7 @@ description: Run gh, git, Slack, Linear, Office, PDF and other command-line prog
 
 A CLI is a program an agent runs in the workspace shell, such as
 `gh issue list` or `pdftotext report.pdf -`. Account CLIs carry their own
-credentials and need no mount; `git`, `office`, `pdfinfo` and `pdftotext`
+credentials and need no mount; `git`, `officecli`, `pdfinfo` and `pdftotext`
 work on the files in the workspace's mounts. The
 [host `mirage` CLI](/home/access/cli) is a different program: it connects to
 a workspace from outside.
@@ -91,7 +91,7 @@ a workspace from outside.
 
 | CLI | Supported operations | Commands | Python | Node.js | Browser | Cloudflare |
 | --- | --- | :-: | :-: | :-: | :-: | :-: |
-| <Icon icon="file-lines" size={14} /> [office](/home/setup/cli/office) | Create and edit Excel workbooks, Word documents and PowerPoint decks with OfficeCLI paths | 10 | ✓ | ✓ | ✓ | ✓ |
+| <Icon icon="file-lines" size={14} /> [officecli](/home/setup/cli/officecli) | Create and edit Excel workbooks, Word documents and PowerPoint decks with OfficeCLI paths | 10 | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="file-pdf" size={14} /> [pdftotext](/home/setup/cli/pdftotext) | Extract a PDF's text in reading order, by layout or in drawing order, page by page | 1 | ✓ | ✓ | ✓ | ✓ |
 | <Icon icon="file-pdf" size={14} /> [pdfinfo](/home/setup/cli/pdfinfo) | Print a PDF's metadata, page count, page sizes, encryption and version | 1 | ✓ | ✓ | ✓ | ✓ |
 

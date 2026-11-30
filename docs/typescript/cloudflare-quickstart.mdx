@@ -201,7 +201,7 @@ The [supported VFS](/home/setup/vfs#supported-vfs) and [supported CLIs](/home/se
 `search` CLIs also run.
 
 A Worker carries a CLI only when it imports its entry, so its 64 MiB holds
-only the CLIs it runs. `ast-grep`, `gh`, `office`, `pdfinfo` and `pdftotext`
+only the CLIs it runs. `ast-grep`, `gh`, `officecli`, `pdfinfo` and `pdftotext`
 each carry an engine and weigh the most:
 
 ```ts src/worker.ts

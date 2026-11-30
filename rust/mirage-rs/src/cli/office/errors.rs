@@ -55,7 +55,7 @@ impl Fail {
                 "Check the file path. Use an absolute path or a path relative to the current directory."
                     .to_string(),
             ),
-            help: Some("office create <path> --type docx|xlsx|pptx".to_string()),
+            help: Some("officecli create <path> --type docx|xlsx|pptx".to_string()),
             valid: None,
         }
     }

@@ -172,7 +172,7 @@ pub(super) fn unsupported_warnings(keys: &[String], element: &str, valid: &[&str
 
 pub(super) fn unsupported_text(keys: &[String], element: &str, valid: &[&str]) -> String {
     format!(
-        "UNSUPPORTED props: {} (valid {element} props: {}). Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.",
+        "UNSUPPORTED props: {} (valid {element} props: {}). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.",
         keys.join(", "),
         valid.join(", ")
     )

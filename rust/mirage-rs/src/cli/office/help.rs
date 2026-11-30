@@ -178,7 +178,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         && let Some((command, usage)) = commands.get_key_value(&command.to_lowercase())
     {
         if let Some(fmt) = format {
-            host.print(format!("'{command}' is a command, not a {fmt} element — showing command help. Element reference: office help {fmt} <element>\n\n").as_bytes());
+            host.print(format!("'{command}' is a command, not a {fmt} element — showing command help. Element reference: officecli help {fmt} <element>\n\n").as_bytes());
         }
         host.print(usage.as_bytes());
         return 0;
@@ -189,7 +189,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             .map(|name| format!(" Did you mean: {name}?"))
             .unwrap_or_default();
         return out.fail(&Fail::of(format!(
-            "error: unknown format '{raw_format}'.{hint}\nUse: office help"
+            "error: unknown format '{raw_format}'.{hint}\nUse: officecli help"
         )));
     };
     let element = if verb.is_some() { third } else { second };
@@ -233,7 +233,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             element.to_owned()
         };
         return out.fail(&Fail::of(format!(
-            "error: unknown element '{shown}' for format '{fmt}'.{hint}\nUse: office help {fmt}"
+            "error: unknown element '{shown}' for format '{fmt}'.{hint}\nUse: officecli help {fmt}"
         )));
     };
     let views: BTreeMap<String, String> =

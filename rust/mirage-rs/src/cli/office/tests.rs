@@ -1260,7 +1260,7 @@ fn word_adds_keep_order_lists_and_formatting_where_they_land() {
         cmd(&mut host, "d.docx", partial),
         (
             "Updated /body/p[1]: bold=true\n".to_string(),
-            "UNSUPPORTED props: bogus (valid paragraph props: text, style, alignment, bold, italic, font, size, color, spaceBefore, spaceAfter, spaceBeforeLines, spaceAfterLines, lineSpacing, indent, liststyle, formula, direction, bidi). Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.\n".to_string(),
+            "UNSUPPORTED props: bogus (valid paragraph props: text, style, alignment, bold, italic, font, size, color, spaceBefore, spaceAfter, spaceBeforeLines, spaceAfterLines, lineSpacing, indent, liststyle, formula, direction, bidi). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n".to_string(),
             2
         )
     );

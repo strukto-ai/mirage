@@ -58,12 +58,6 @@ function resolveBinary(): string | null {
   return found.status === 0 ? found.stdout.trim() : null
 }
 
-/** What the real tool printed, with `home` gone and its hints naming the
- * command as mirage installs it, `office`. */
-function asOffice(text: string, home: string): string {
-  return text.replaceAll(home, '').replaceAll(/\bofficecli(?= )/g, 'office')
-}
-
 function main(): void {
   const binary = resolveBinary()
   if (binary === null) {
@@ -93,7 +87,7 @@ function main(): void {
     mkdirSync(shims)
     mkdirSync(join(home, 'scratch'))
     cpSync(FIXTURES, join(home, 'docs'), { recursive: true })
-    const shim = join(shims, 'office')
+    const shim = join(shims, 'officecli')
     writeFileSync(shim, `#!/bin/sh\nexec "${binary}" "$@"\n`)
     chmodSync(shim, 0o755)
     const command = one.command
@@ -107,8 +101,8 @@ function main(): void {
     })
     rmSync(home, { recursive: true, force: true })
     const exit = got.status ?? -1
-    const out = asOffice(got.stdout, home)
-    const err = asOffice(got.stderr, home)
+    const out = got.stdout.replaceAll(home, '')
+    const err = got.stderr.replaceAll(home, '')
     const diffs: string[] = []
     if (exit !== one.expect.exit) {
       diffs.push(`  exit: want ${String(one.expect.exit)}, got ${String(exit)}`)

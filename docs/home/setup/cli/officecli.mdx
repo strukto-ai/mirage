@@ -1,11 +1,11 @@
 ---
-title: office CLI
-sidebarTitle: office
+title: officecli CLI
+sidebarTitle: officecli
 icon: file-lines
-description: Set up the credential-free office CLI for Excel, Word and PowerPoint files.
+description: Set up the credential-free officecli CLI for Excel, Word and PowerPoint files.
 ---
 
-import License from '/snippets/cli/license/office.mdx'
+import License from '/snippets/cli/license/officecli.mdx'
 
 <div className="not-prose flex flex-wrap gap-2 my-4">
   <span title="Python" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/python-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
@@ -21,30 +21,30 @@ paths, selectors, `--prop` values and `--json` output. An edit
 rewrites only what it changes; charts, styles, named ranges and validations stay
 as they were.
 
-`office` needs no account config and reads workbooks through existing mounts.
+`officecli` needs no account config and reads workbooks through existing mounts.
 Register it on `ws`.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">
     ```yaml workspace.yaml
     clis:
-      office:
-        cli: office
+      officecli:
+        cli: officecli
         machine: in_process
     ```
   </Tab>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    from mirage.commands.cli.builtin.office import OFFICE
+    from mirage.commands.cli.builtin.office import OFFICECLI
 
-    ws.register_cli("office", OFFICE)
+    ws.register_cli("officecli", OFFICECLI)
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
     ```typescript
-    import { OFFICE } from '@struktoai/mirage-node'
+    import { OFFICECLI } from '@struktoai/mirage-node'
 
-    ws.registerCli('office', OFFICE)
+    ws.registerCli('officecli', OFFICECLI)
     ```
   </Tab>
 </Tabs>
@@ -52,10 +52,10 @@ Register it on `ws`.
 ## SDK guides
 
 <CardGroup cols={2}>
-  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/office">
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/officecli">
     Every command, its flags and behavior.
   </Card>
-  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/office">
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/officecli">
     Every command, its flags and behavior.
   </Card>
 </CardGroup>

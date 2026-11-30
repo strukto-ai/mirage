@@ -378,7 +378,7 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
                         if results.is_empty() {
                             host.warn(
                                 format!(
-                                    "No matches. Run 'office help {} query' for selector syntax.\n",
+                                    "No matches. Run 'officecli help {} query' for selector syntax.\n",
                                     kind.ext()
                                 )
                                 .as_bytes(),
@@ -694,7 +694,7 @@ fn run_item(
                             .join(", ")
                     ),
                     Kind::Slides => format!(
-                        "\nWARNING: UNSUPPORTED props: {}. Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.",
+                        "\nWARNING: UNSUPPORTED props: {}. Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.",
                         unread.join(", ")
                     ),
                 });

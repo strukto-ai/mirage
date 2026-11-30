@@ -1,21 +1,21 @@
 {/* BEGIN GENERATED CLI COMMANDS */}
 ## Supported commands
 
-Run `office <command> --help` for the supported flags and operands.
+Run `officecli <command> --help` for the supported flags and operands.
 This list is generated from Mirage's registered command tree.
 
 | Command | Description |
 | --- | --- |
-| `office help` | Show the OfficeCLI schema reference for docx, xlsx and pptx |
-| `office create` | Create a blank Office document |
-| `office get` | Get a document node by path |
-| `office query` | Query document elements with CSS-like selectors |
-| `office set` | Modify a document node's properties |
-| `office add` | Add a new element to the document |
-| `office remove` | Remove an element from the document |
-| `office move` | Move an element to a new position or parent |
-| `office swap` | Swap two elements in the document |
-| `office batch` | Execute multiple commands from a JSON array in a single pass |
+| `officecli help` | Show the OfficeCLI schema reference for docx, xlsx and pptx |
+| `officecli create` | Create a blank Office document |
+| `officecli get` | Get a document node by path |
+| `officecli query` | Query document elements with CSS-like selectors |
+| `officecli set` | Modify a document node's properties |
+| `officecli add` | Add a new element to the document |
+| `officecli remove` | Remove an element from the document |
+| `officecli move` | Move an element to a new position or parent |
+| `officecli swap` | Swap two elements in the document |
+| `officecli batch` | Execute multiple commands from a JSON array in a single pass |
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
@@ -25,25 +25,25 @@ This list is generated from Mirage's registered command tree.
 An empty query prints a help command for that document format. Follow it to
 list queryable elements, then pass an element name to inspect its selectors,
 properties and examples. A leading help flag accepts the same topics, for
-example `office --help docx query`. These pages describe OfficeCLI 1.0.161. The editing
-operations implemented in Mirage are listed below.
+example `officecli --help docx query`. The schema pages come from OfficeCLI 1.0.161. The workspace’s generated
+`SKILL.md` lists the commands Mirage implements.
 
 ```bash
-office help docx query
-office help docx query paragraph
-office help excel set cell --json
-office help pptx all --jsonl | head -n 2
+officecli help docx query
+officecli help docx query paragraph
+officecli help excel set cell --json
+officecli help pptx all --jsonl | head -n 2
 ```
 
 ### Edit a workbook
 
 ```bash
-office create /data/report.xlsx
-office set /data/report.xlsx /Sheet1/A1 --prop value=Revenue
-office set /data/report.xlsx /Sheet1/B1 --prop value=1250.5
-office set /data/report.xlsx Sheet1!C1 --prop value=2024-03-15
-office get /data/report.xlsx /Sheet1
-office get /data/report.xlsx /Sheet1/A1 --json
+officecli create /data/report.xlsx
+officecli set /data/report.xlsx /Sheet1/A1 --prop value=Revenue
+officecli set /data/report.xlsx /Sheet1/B1 --prop value=1250.5
+officecli set /data/report.xlsx Sheet1!C1 --prop value=2024-03-15
+officecli get /data/report.xlsx /Sheet1
+officecli get /data/report.xlsx /Sheet1/A1 --json
 ```
 
 A path names the workbook (`/`), a sheet (`/Sheet1`), a cell (`/Sheet1/A1` or
@@ -65,8 +65,8 @@ that points at it.
 ### Batch
 
 ```bash
-office create /data/sales.xlsx
-office batch /data/sales.xlsx --commands '[
+officecli create /data/sales.xlsx
+officecli batch /data/sales.xlsx --commands '[
   {"command":"set","path":"/Sheet1/A1","props":{"value":"Region"}},
   {"command":"set","path":"/Sheet1/B1","props":{"value":"Revenue"}},
   {"command":"set","path":"/Sheet1/A2","props":{"value":"North"}},
@@ -84,10 +84,10 @@ the workbook as it was, unless `--best-effort` keeps what succeeded;
 ### Query
 
 ```bash
-office query /data/sales.xlsx 'row[Revenue>1000]'
-office query /data/sales.xlsx 'B[value>500]'
-office query /data/sales.xlsx 'Sheet1!cell:contains(South)'
-office query /data/sales.xlsx 'cell[type=Number], comment' --json
+officecli query /data/sales.xlsx 'row[Revenue>1000]'
+officecli query /data/sales.xlsx 'B[value>500]'
+officecli query /data/sales.xlsx 'Sheet1!cell:contains(South)'
+officecli query /data/sales.xlsx 'cell[type=Number], comment' --json
 ```
 
 A selector names cells (`cell` or a column letter such as `B`), rows, comments
@@ -101,11 +101,11 @@ sheet's table, defined or found from its header row.
 ### Read a document or deck
 
 ```bash
-office get /data/memo.docx /body --depth 2
-office get /data/memo.docx /body/p[1]/r[1] --json
-office query /data/memo.docx 'p[style=Heading1]'
-office get /data/deck.pptx /slide[1] --depth 3
-office query /data/deck.pptx 'shape:contains(Revenue)'
+officecli get /data/memo.docx /body --depth 2
+officecli get /data/memo.docx /body/p[1]/r[1] --json
+officecli query /data/memo.docx 'p[style=Heading1]'
+officecli get /data/deck.pptx /slide[1] --depth 3
+officecli query /data/deck.pptx 'shape:contains(Revenue)'
 ```
 
 A Word path names the body (`/body`), a paragraph (`/body/p[2]` or
@@ -123,18 +123,18 @@ with the same predicates, `:contains(text)` and `:empty`.
 ### Edit a document
 
 ```bash
-office create /data/memo.docx
-office add /data/memo.docx /body --type paragraph --prop text="Quarterly review" --prop style=Heading1
-office add /data/memo.docx /body --type paragraph --prop text="Revenue grew." --prop bold=true
-office add /data/memo.docx /body --type paragraph --prop text="North led" --prop listStyle=bullet
-office add /data/memo.docx '/body/p[2]' --type hyperlink --prop url=https://example.com --prop text=details
-office add /data/memo.docx /body --type table --prop data="Region,Revenue;North,1250"
-office add /data/memo.docx '/body/tbl[1]' --type row --prop c1=South --prop c2=830
-office add /data/memo.docx /body --type picture --prop src=/data/chart.png --prop width=12cm --prop alt="Revenue by region"
-office set /data/memo.docx '/body/tbl[1]/tr[1]/tc[1]' --prop shading=FFC000
-office move /data/memo.docx '/body/p[2]' --index 0
-office swap /data/memo.docx '/body/p[1]' '/body/p[2]'
-office remove /data/memo.docx '/body/p[2]'
+officecli create /data/memo.docx
+officecli add /data/memo.docx /body --type paragraph --prop text="Quarterly review" --prop style=Heading1
+officecli add /data/memo.docx /body --type paragraph --prop text="Revenue grew." --prop bold=true
+officecli add /data/memo.docx /body --type paragraph --prop text="North led" --prop listStyle=bullet
+officecli add /data/memo.docx '/body/p[2]' --type hyperlink --prop url=https://example.com --prop text=details
+officecli add /data/memo.docx /body --type table --prop data="Region,Revenue;North,1250"
+officecli add /data/memo.docx '/body/tbl[1]' --type row --prop c1=South --prop c2=830
+officecli add /data/memo.docx /body --type picture --prop src=/data/chart.png --prop width=12cm --prop alt="Revenue by region"
+officecli set /data/memo.docx '/body/tbl[1]/tr[1]/tc[1]' --prop shading=FFC000
+officecli move /data/memo.docx '/body/p[2]' --index 0
+officecli swap /data/memo.docx '/body/p[1]' '/body/p[2]'
+officecli remove /data/memo.docx '/body/p[2]'
 ```
 
 `add` makes a paragraph, a run or a hyperlink in a paragraph, a table, a
@@ -162,18 +162,18 @@ run; anywhere else it gets a paragraph of its own.
 ### Edit a deck
 
 ```bash
-office create /data/deck.pptx
-office add /data/deck.pptx / --type slide --prop layout=title --prop title=Results
-office add /data/deck.pptx '/slide[1]' --type textbox --prop text="Up 12%" --prop x=2cm --prop y=12cm --prop size=24
-office add /data/deck.pptx '/slide[1]' --type table --prop data="Q1,Q2;10,12"
-office set /data/deck.pptx '/slide[1]/shape[2]' --prop fill=FFC000 --prop bold=true
-office set /data/deck.pptx '/slide[1]/table[1]/tr[1]/tc[1]' --prop text=Quarter --prop bold=true
-office add /data/deck.pptx '/slide[1]/table[1]' --type row
-office add /data/deck.pptx '/slide[1]' --type picture --prop src=/data/logo.png --prop width=4cm --prop x=1cm --prop y=1cm
-office add /data/deck.pptx '/slide[1]' --type notes --prop text="Mention the Q2 launch"
-office add /data/deck.pptx / --type slide --prop layout="Title and Content" --prop title=Next --prop text="One\nTwo"
-office move /data/deck.pptx '/slide[2]' --index 0
-office remove /data/deck.pptx '/slide[2]'
+officecli create /data/deck.pptx
+officecli add /data/deck.pptx / --type slide --prop layout=title --prop title=Results
+officecli add /data/deck.pptx '/slide[1]' --type textbox --prop text="Up 12%" --prop x=2cm --prop y=12cm --prop size=24
+officecli add /data/deck.pptx '/slide[1]' --type table --prop data="Q1,Q2;10,12"
+officecli set /data/deck.pptx '/slide[1]/shape[2]' --prop fill=FFC000 --prop bold=true
+officecli set /data/deck.pptx '/slide[1]/table[1]/tr[1]/tc[1]' --prop text=Quarter --prop bold=true
+officecli add /data/deck.pptx '/slide[1]/table[1]' --type row
+officecli add /data/deck.pptx '/slide[1]' --type picture --prop src=/data/logo.png --prop width=4cm --prop x=1cm --prop y=1cm
+officecli add /data/deck.pptx '/slide[1]' --type notes --prop text="Mention the Q2 launch"
+officecli add /data/deck.pptx / --type slide --prop layout="Title and Content" --prop title=Next --prop text="One\nTwo"
+officecli move /data/deck.pptx '/slide[2]' --index 0
+officecli remove /data/deck.pptx '/slide[2]'
 ```
 
 `add` makes a slide from a layout, chosen by name, type or number, with its
@@ -220,4 +220,4 @@ position, and a warning when another shape starts at the same spot.
   items.
 - A save does not stamp the `OfficeCLI.LastModified` custom property.
 - Usage errors and `--help` use Mirage's wording. Messages that name the command
-  say `office`.
+  say `officecli`.

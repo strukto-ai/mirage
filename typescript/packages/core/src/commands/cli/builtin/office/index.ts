@@ -35,11 +35,11 @@ export const JSON_FLAG = new Argument('--json', {
   help: 'Output as JSON (AI-friendly)',
 })
 
-export const OFFICE = new CLI({
+export const OFFICECLI = new CLI({
   spec: new HelpCommandRoot({
-    name: 'office',
-    description: 'office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)',
-    epilog: 'Schema reference: office help <format> [verb] [element] [--json]',
+    name: 'officecli',
+    description: 'officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)',
+    epilog: 'Schema reference: officecli help <format> [verb] [element] [--json]',
     subcommands: [
       new CommandSpec({
         name: 'help',
@@ -273,15 +273,17 @@ function runHelp(
   const jsonl = flags.asBool('jsonl')
   if (texts.length === 0 && !(json && jsonl)) {
     return Promise.resolve([
-      new TextEncoder().encode(nodeHelp('office', OFFICE.spec)),
+      new TextEncoder().encode(nodeHelp('officecli', OFFICECLI.spec)),
       new IOResult(),
     ])
   }
   const commands: Record<string, string> = {}
   for (const word of texts.slice(0, 2)) {
-    const child = findChild(OFFICE.spec, word.toLowerCase())
+    const child = findChild(OFFICECLI.spec, word.toLowerCase())
     if (child && child.name !== 'help')
-      commands[child.name] = nodeHelp(`office ${child.name}`, child)
+      commands[child.name] = nodeHelp(`officecli ${child.name}`, child)
   }
   return officeStream('office-help', { topics: texts, json, jsonl, commands }, [], ctx)
 }
+
+export const OFFICE = OFFICECLI

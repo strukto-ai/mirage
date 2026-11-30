@@ -224,7 +224,7 @@ LICENSES = {
             ),
         ),
     ),
-    "office": Licensing(
+    "officecli": Licensing(
         "Apache-2.0",
         (
             Project(
@@ -294,7 +294,7 @@ SUMMARIES = {
     "himalaya": "List and search mail; read, compose, reply, forward and send messages",
     "linear": "Query teams, issues, projects and documents; update issues and comments",
     "ntn": "Read and edit Markdown pages, query data sources and call Notion APIs",
-    "office": (
+    "officecli": (
         "Create and edit Excel workbooks, Word documents and PowerPoint "
         "decks with OfficeCLI paths"
     ),
@@ -325,7 +325,7 @@ SUMMARIES = {
 }
 UNLISTED = frozenset({"search"})
 GROUPS = (
-    ("Files", ("office", "pdftotext", "pdfinfo")),
+    ("Files", ("officecli", "pdftotext", "pdfinfo")),
     ("Developer", ("ast-grep", "gh", "git", "hf")),
     ("Chat", ("slack", "discord", "himalaya")),
     ("Productivity", ("gws", "ntn", "linear", "trello", "airtable")),

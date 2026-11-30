@@ -12,11 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { OFFICE } from '../commands/cli/builtin/office/index.ts'
+import { OFFICE, OFFICECLI } from '../commands/cli/builtin/office/index.ts'
 import { registerCliSpec } from '../commands/cli/specs.ts'
 
-// Importing this installs office: its engine joins the bundle, and a
-// config's `cli: office` resolves to it.
-registerCliSpec(OFFICE)
+// Importing this installs officecli: its engine joins the bundle, and a
+// config's `cli: officecli` resolves to it.
+registerCliSpec(OFFICECLI)
 
-export { OFFICE }
+export { OFFICE, OFFICECLI }

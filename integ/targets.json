@@ -2827,7 +2827,7 @@
         "typescript-node"
       ],
       "clis": [
-        "office"
+        "officecli"
       ],
       "mounts": [
         {
@@ -2875,7 +2875,7 @@
         "typescript-node"
       ],
       "clis": [
-        "office"
+        "officecli"
       ],
       "mounts": [
         {

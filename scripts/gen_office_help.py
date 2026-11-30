@@ -20,7 +20,6 @@ import argparse
 import concurrent.futures
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -54,7 +53,7 @@ def generate(binary: Path) -> None:
         raise ValueError(f"expected OfficeCLI {VERSION}")
 
     def help_text(*topics: str) -> str:
-        return re.sub(r"\bofficecli(?= )", "office", run("help", *topics))
+        return run("help", *topics)
 
     pages: dict[str, bytes] = {}
     elements: dict[str, dict[str, str]] = {}

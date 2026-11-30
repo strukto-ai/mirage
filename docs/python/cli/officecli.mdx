@@ -1,12 +1,12 @@
 ---
-title: office CLI in TypeScript
-sidebarTitle: office
+title: officecli CLI in Python
+sidebarTitle: officecli
 description: "Supported OfficeCLI commands for Excel workbooks, Word documents and PowerPoint decks."
 icon: file-lines
 ---
 
-import Reference from '/snippets/cli/office.mdx'
-import License from '/snippets/cli/license/office.mdx'
+import Reference from '/snippets/cli/officecli.mdx'
+import License from '/snippets/cli/license/officecli.mdx'
 
 Create, read and edit `.xlsx` workbooks, `.docx` documents and `.pptx`
 decks on any mount. Mirage implements the commands below with
@@ -15,23 +15,25 @@ messages.
 
 ## Setup
 
-`office` has no account config. It reads and writes files through
+`officecli` has no account config. It reads and writes files through
 existing mounts.
 
-```typescript
-import { MountMode, OFFICE, RAMVFS, Workspace } from '@struktoai/mirage-node'
+```python
+from mirage import MountMode, Workspace
+from mirage.commands.cli.builtin.office import OFFICECLI
+from mirage.vfs.ram import RAMVFS
 
-const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
-ws.registerCli('office', OFFICE)
+ws = Workspace({"/data/": RAMVFS()}, mode=MountMode.WRITE)
+ws.register_cli("officecli", OFFICECLI)
 ```
 
-For YAML registration, see the [CLI overview](/typescript/cli/index#register-a-cli).
+For YAML registration, see the [CLI overview](/python/cli/index#register-a-cli).
 
 ## SKILL.md
 
-The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
+The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `officecli` installed.
 
-{/* generated: skill-md office start */}
+{/* generated: skill-md officecli start */}
 <div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
 <Tabs>
   <Tab title="Rendered">
@@ -39,12 +41,12 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
 
     These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    **`office`**
+    **`officecli`**
 
     ```text
-    usage: office [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
+    usage: officecli [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
 
-    office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
+    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
 
     commands:
       help    Show the OfficeCLI schema reference for docx, xlsx and pptx
@@ -61,7 +63,7 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
     options:
       -h, --help  Show this help and exit
 
-    Schema reference: office help <format> [verb] [element] [--json]
+    Schema reference: officecli help <format> [verb] [element] [--json]
     ```
   </Tab>
   <Tab title="Raw">
@@ -75,12 +77,12 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
 
     These commands are registered with this shell; `--help` after a command or subcommand shows its usage.
 
-    ## `office`
+    ## `officecli`
 
     ```text
-    usage: office [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
+    usage: officecli [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
 
-    office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
+    officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
 
     commands:
       help    Show the OfficeCLI schema reference for docx, xlsx and pptx
@@ -97,13 +99,13 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
     options:
       -h, --help  Show this help and exit
 
-    Schema reference: office help <format> [verb] [element] [--json]
+    Schema reference: officecli help <format> [verb] [element] [--json]
     ```
     ````
   </Tab>
 </Tabs>
 </div>
-{/* generated: skill-md office end */}
+{/* generated: skill-md officecli end */}
 
 <Reference />
 

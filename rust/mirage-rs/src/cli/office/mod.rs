@@ -219,7 +219,7 @@ async fn run(host: Host, config: Config) -> i32 {
                             let ext = file
                                 .rsplit_once('.')
                                 .map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
-                            host.warn(format!("No matches. Run 'office help {ext} query' for selector syntax.\n").as_bytes());
+                            host.warn(format!("No matches. Run 'officecli help {ext} query' for selector syntax.\n").as_bytes());
                         }
                     }
                     0
@@ -333,7 +333,8 @@ fn add_usage(config: &Config) -> Option<Fail> {
             "Use --type to specify element type, or --from to copy an existing element."
                 .to_string(),
         );
-        fail.help = Some("office add <file> <parent> --type <type> --prop src=<file>".to_string());
+        fail.help =
+            Some("officecli add <file> <parent> --type <type> --prop src=<file>".to_string());
         return Some(fail);
     }
     if !from.is_empty() && !config.props.is_empty() {
@@ -407,7 +408,7 @@ fn added(
         if !unread.is_empty() {
             out.host.warn(
                 format!(
-                    "UNSUPPORTED props: {}. Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.\n",
+                    "UNSUPPORTED props: {}. Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n",
                     unread.join(", ")
                 )
                 .as_bytes(),
@@ -1250,7 +1251,7 @@ async fn run_item(
             let mut message = format!("Added {kind} at {at}");
             if !unread.is_empty() {
                 message.push_str(&format!(
-                    "\nWARNING: UNSUPPORTED props: {}. Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.",
+                    "\nWARNING: UNSUPPORTED props: {}. Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.",
                     unread.join(", ")
                 ));
             }

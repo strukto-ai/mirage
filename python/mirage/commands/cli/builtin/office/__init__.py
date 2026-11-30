@@ -47,12 +47,12 @@ async def run_help(
     json = flags.as_bool("json")
     jsonl = flags.as_bool("jsonl")
     if not texts and not (json and jsonl):
-        return node_help("office", OFFICE.spec).encode(), IOResult()
+        return node_help("officecli", OFFICECLI.spec).encode(), IOResult()
     commands: dict[str, JsonValue] = {}
     for word in texts[:2]:
-        child = find_child(OFFICE.spec, word.lower())
+        child = find_child(OFFICECLI.spec, word.lower())
         if child and child.name != "help":
-            commands[child.name] = node_help(f"office {child.name}", child)
+            commands[child.name] = node_help(f"officecli {child.name}", child)
     config: dict[str, JsonValue] = {
         "topics": list(texts),
         "json": json,
@@ -62,14 +62,14 @@ async def run_help(
     return office_stream("office-help", config, [], ctx)
 
 
-OFFICE = CLI(
+OFFICECLI = CLI(
     spec=HelpCommandRoot(
-        name="office",
+        name="officecli",
         description=(
-            "office: AI-friendly CLI for Office documents "
+            "officecli: AI-friendly CLI for Office documents "
             "(.docx, .xlsx, .pptx)"
         ),
-        epilog="Schema reference: office help <format> [verb] [element] [--json]",
+        epilog="Schema reference: officecli help <format> [verb] [element] [--json]",
         subcommands=(
             CommandSpec(
                 name="help",
@@ -421,3 +421,5 @@ OFFICE = CLI(
         "batch": CLIHandler(fn=run_command, write=True),
     },
 )
+
+OFFICE = OFFICECLI

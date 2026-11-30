@@ -309,7 +309,7 @@
                 "group": "Files",
                 "icon": "folder-open",
                 "pages": [
-                  "home/setup/cli/office",
+                  "home/setup/cli/officecli",
                   "home/setup/cli/pdftotext",
                   "home/setup/cli/pdfinfo"
                 ]
@@ -668,7 +668,7 @@
                 "group": "Files",
                 "icon": "folder-open",
                 "pages": [
-                  "python/cli/office",
+                  "python/cli/officecli",
                   "python/cli/pdftotext",
                   "python/cli/pdfinfo"
                 ]
@@ -949,7 +949,7 @@
                 "group": "Files",
                 "icon": "folder-open",
                 "pages": [
-                  "typescript/cli/office",
+                  "typescript/cli/officecli",
                   "typescript/cli/pdftotext",
                   "typescript/cli/pdfinfo"
                 ]
@@ -1257,6 +1257,18 @@
     ]
   },
   "redirects": [
+    {
+      "source": "/home/setup/cli/office",
+      "destination": "/home/setup/cli/officecli"
+    },
+    {
+      "source": "/typescript/cli/office",
+      "destination": "/typescript/cli/officecli"
+    },
+    {
+      "source": "/python/cli/office",
+      "destination": "/python/cli/officecli"
+    },
     {
       "source": "/home/notifications/support",
       "destination": "/home/notifications"

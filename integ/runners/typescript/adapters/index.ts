@@ -86,7 +86,7 @@ import {
   NotionVFS,
   NTN,
   OCIVFS,
-  OFFICE,
+  OFFICECLI,
   OneDriveVFS,
   OneNoteVFS,
   OutlookVFS,
@@ -315,7 +315,7 @@ function installLocalClis(
   if (target.clis?.includes('ast-grep') === true) ws.registerCli('ast-grep', AST_GREP)
   if (target.clis?.includes('git') === true) ws.registerCli('git', GIT)
   if (target.clis?.includes('search') === true) ws.registerCli('search', SEARCH)
-  if (target.clis?.includes('office') === true) ws.registerCli('office', OFFICE)
+  if (target.clis?.includes('officecli') === true) ws.registerCli('officecli', OFFICECLI)
   if (target.clis?.includes('pdftotext') === true) ws.registerCli('pdftotext', PDFTOTEXT)
   if (target.clis?.includes('pdfinfo') === true) ws.registerCli('pdfinfo', PDFINFO)
   if (target.clis?.includes('scope-probe') === true) ws.registerCli('scope-probe', COMMAND_CLI)

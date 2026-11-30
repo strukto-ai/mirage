@@ -3014,7 +3014,7 @@ fn parent_fault(t: &Tree, parent: Id, at: &str, kind: &str) -> Option<String> {
     let w = &*t.nodes[parent].ns == W;
     if w && name == "sectPr" && k != "header" && k != "footer" {
         return Some(format!(
-            "Cannot add '{kind}' under {at}. SectionProperties only holds layout metadata; use 'office set' to modify pgSz, pgMar, cols, etc."
+            "Cannot add '{kind}' under {at}. SectionProperties only holds layout metadata; use 'officecli set' to modify pgSz, pgMar, cols, etc."
         ));
     }
     if w && name == "p" {
@@ -3038,7 +3038,7 @@ fn parent_fault(t: &Tree, parent: Id, at: &str, kind: &str) -> Option<String> {
             "row" | "tr" => Some("rows must be added under a table (/body/tbl[N]).".to_string()),
             "cell" | "tc" => Some("cells must be added under a row (/body/tbl[N]/tr[M]).".to_string()),
             "run" | "r" | "hyperlink" | "link" => Some("inline-level elements must live inside a paragraph (/body/p[N]).".to_string()),
-            "sectpr" => Some("body-level <w:sectPr> is a singleton. Use 'office set /body/sectPr' to modify it, or add a section break via `--type section` (which creates a paragraph-level break).".to_string()),
+            "sectpr" => Some("body-level <w:sectPr> is a singleton. Use 'officecli set /body/sectPr' to modify it, or add a section break via `--type section` (which creates a paragraph-level break).".to_string()),
             "style" => return Some(format!("Cannot add 'style' under {at}: styles belong under /styles, not /body.")),
             _ => None,
         };

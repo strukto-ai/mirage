@@ -25,6 +25,7 @@ export {
   LINEAR,
   NTN,
   OFFICE,
+  OFFICECLI,
   PDFINFO,
   PDFTOTEXT,
   SEARCH,

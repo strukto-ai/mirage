@@ -40,7 +40,7 @@ BUILTIN_CLI_SPECS: dict[str, str] = {
     "himalaya": "mirage.commands.cli.builtin.himalaya:HIMALAYA",
     "linear": "mirage.commands.cli.builtin.linear:LINEAR",
     "ntn": "mirage.commands.cli.builtin.ntn:NTN",
-    "office": "mirage.commands.cli.builtin.office:OFFICE",
+    "officecli": "mirage.commands.cli.builtin.office:OFFICECLI",
     "pdfinfo": "mirage.commands.cli.builtin.pdf:PDFINFO",
     "pdftotext": "mirage.commands.cli.builtin.pdf:PDFTOTEXT",
     "search": "mirage.commands.cli.builtin.search:SEARCH",
@@ -140,6 +140,8 @@ def cli_spec_for(name: str) -> CLI:
         )
     if name in CLI_SPECS:
         return CLI_SPECS[name]
+    if name == "office":
+        name = "officecli"
     if name in BUILTIN_CLI_SPECS:
         return _load_ref(BUILTIN_CLI_SPECS[name])
     if ":" in name:
