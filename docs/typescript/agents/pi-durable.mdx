@@ -2,7 +2,14 @@
 title: Pi Durable
 description: Run Pi Durable agents with their file tools and bash on a Mirage workspace.
 icon: /images/pi-logo.svg
+"og:image": "https://docs.mirage.strukto.ai/images/pi-durable-og.png"
+"og:image:alt": "Mirage and Pi Durable"
+"twitter:image": "https://docs.mirage.strukto.ai/images/pi-durable-og.png"
+"twitter:image:alt": "Mirage and Pi Durable"
 ---
+
+<img noZoom src="/images/pi-durable-banner-light.svg" alt="Mirage and Pi Durable" className="block dark:hidden w-full rounded-xl" />
+<img noZoom src="/images/pi-durable-banner-dark.svg" alt="Mirage and Pi Durable" className="hidden dark:block w-full rounded-xl" />
 
 [Pi Durable](https://github.com/earendil-works/pi/tree/main/packages/durable) is Pi's durable agent harness: conversations, turns and tool calls are stored before anything is shown, so a restarted process picks a run up where it stopped. Its built-in tools (`read`, `write`, `edit`, `bash`, code mode) reach files and commands only through an `ExecutionEnv`. `@struktoai/mirage-pi-durable` provides one over a Mirage `Workspace`, so the tools work on whatever the workspace mounts.
 
