@@ -25,7 +25,7 @@ a workspace shell. Mirage implements them itself; no binary is installed. The
 | <Icon icon="envelope" size={14} /> [himalaya](/typescript/cli/himalaya) | List and search mail; read, compose, reply, forward and send messages | 17 | [MIT or Apache-2.0](/typescript/cli/himalaya#license) |
 | <img noZoom src="/images/linear-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[linear](/typescript/cli/linear) | Query teams, issues, projects and documents; update issues and comments | 30 | [ISC](/typescript/cli/linear#license) |
 | <img noZoom src="/images/notion-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[ntn](/typescript/cli/ntn) | Read and edit Markdown pages, query data sources and call Notion APIs | 12 | [MIT](/typescript/cli/ntn#license) |
-| <Icon icon="file-lines" size={14} /> [office](/typescript/cli/office) | Create and edit Excel workbooks, Word documents and PowerPoint decks with OfficeCLI paths | 9 | [Apache-2.0](/typescript/cli/office#license) |
+| <Icon icon="file-lines" size={14} /> [officecli](/typescript/cli/officecli) | Create and edit Excel workbooks, Word documents and PowerPoint decks with OfficeCLI paths | 10 | [Apache-2.0](/typescript/cli/officecli#license) |
 | <Icon icon="file-pdf" size={14} /> [pdfinfo](/typescript/cli/pdfinfo) | Print a PDF's metadata, page count, page sizes, encryption and version | 1 | [GPL, behavior reference only](/typescript/cli/pdfinfo#license) |
 | <Icon icon="file-pdf" size={14} /> [pdftotext](/typescript/cli/pdftotext) | Extract a PDF's text in reading order, by layout or in drawing order, page by page | 1 | [GPL, behavior reference only](/typescript/cli/pdftotext#license) |
 | <img noZoom src="/images/slack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[slack](/typescript/cli/slack) | Read and send messages; manage reactions and pins; find members and search | 14 | [MIT (OpenClaw)](/typescript/cli/slack#license) |
@@ -51,7 +51,7 @@ await ws.shell('slack --help')
 ```
 
 - `registerCli(name, spec, config)` validates the config object with the
-  spec's schema. `git`, `office`, `pdfinfo` and `pdftotext` take no config;
+  spec's schema. `git`, `officecli`, `pdfinfo` and `pdftotext` take no config;
   register them without the third argument.
 - Register the same CLI twice under different names for two accounts.
 - Only your code can register a CLI. An agent cannot install one from the

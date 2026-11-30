@@ -18,6 +18,7 @@ mod blank;
 mod book;
 mod document;
 mod errors;
+pub(crate) mod help;
 mod media;
 mod node;
 mod package;
@@ -177,6 +178,7 @@ async fn open_book<'h>(host: &'h Host, config: &Config) -> Result<(Book<'h>, Doc
 
 async fn run(host: Host, config: Config) -> i32 {
     let out = Out {
+        program: &config.name,
         host: &host,
         json: config.json,
     };
@@ -218,7 +220,13 @@ async fn run(host: Host, config: Config) -> i32 {
                             let ext = file
                                 .rsplit_once('.')
                                 .map_or(String::new(), |(_, e)| e.to_ascii_lowercase());
-                            host.warn(format!("No matches. Run 'office help {ext} query' for selector syntax.\n").as_bytes());
+                            host.warn(
+                                format!(
+                                    "No matches. Run '{} help {ext} query' for selector syntax.\n",
+                                    config.name
+                                )
+                                .as_bytes(),
+                            );
                         }
                     }
                     0
@@ -332,7 +340,7 @@ fn add_usage(config: &Config) -> Option<Fail> {
             "Use --type to specify element type, or --from to copy an existing element."
                 .to_string(),
         );
-        fail.help = Some("office add <file> <parent> --type <type> --prop src=<file>".to_string());
+        fail.help = Some("add <file> <parent> --type <type> --prop src=<file>".into());
         return Some(fail);
     }
     if !from.is_empty() && !config.props.is_empty() {
@@ -406,8 +414,8 @@ fn added(
         if !unread.is_empty() {
             out.host.warn(
                 format!(
-                    "UNSUPPORTED props: {}. Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.\n",
-                    unread.join(", ")
+                    "UNSUPPORTED props: {}. Run '{} help <format> <element>' to see valid props, or raw-set for raw XML.\n",
+                    unread.join(", "), out.program
                 )
                 .as_bytes(),
             );
@@ -1138,7 +1146,7 @@ const VERBS: [&str; 14] = [
 async fn run_item(
     book: &mut Book<'_>,
     item: &Item,
-    json: bool,
+    out: &Out<'_>,
     notes: &mut Vec<String>,
 ) -> Result<Output, (String, Option<&'static str>)> {
     let fail = |f: Fail| (f.message, f.code);
@@ -1152,7 +1160,7 @@ async fn run_item(
             let path = item.path.clone().unwrap_or_else(|| "/".to_string());
             let depth = item.depth.unwrap_or(1).max(0) as usize;
             let node = fetch(book, &doc, &path, depth).await.map_err(fail)?;
-            Ok(if json {
+            Ok(if out.json {
                 Output::Data(matches(&[node]))
             } else {
                 Output::Text(node.tree())
@@ -1172,7 +1180,7 @@ async fn run_item(
                 search(&scope, &selector, item.text.as_deref()).map_err(fail)?;
             notes.extend(scope.notes.borrow().iter().cloned());
             notes.extend(warnings.into_iter().map(|w| w.message));
-            Ok(if json {
+            Ok(if out.json {
                 Output::Data(matches(&results))
             } else {
                 Output::Text(lines(&results))
@@ -1202,14 +1210,14 @@ async fn run_item(
                     ..
                 }) => Ok(Output::Text(format!(
                     "{message}\n{}",
-                    unsupported_text(&keys, element, valid)
+                    unsupported_text(&keys, element, valid, out.program)
                 ))),
                 Err(SetFail::Fail(f)) => Err(fail(f)),
                 Err(SetFail::Unsupported {
                     keys,
                     element,
                     valid,
-                }) => Err((unsupported_text(&keys, element, valid), None)),
+                }) => Err((unsupported_text(&keys, element, valid, out.program), None)),
             }
         }
         "remove" => {
@@ -1249,8 +1257,8 @@ async fn run_item(
             let mut message = format!("Added {kind} at {at}");
             if !unread.is_empty() {
                 message.push_str(&format!(
-                    "\nWARNING: UNSUPPORTED props: {}. Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.",
-                    unread.join(", ")
+                    "\nWARNING: UNSUPPORTED props: {}. Run '{} help <format> <element>' to see valid props, or raw-set for raw XML.",
+                    unread.join(", "), out.program
                 ));
             }
             Ok(Output::Text(message))
@@ -1397,7 +1405,7 @@ async fn run_batch(out: &Out<'_>, config: &Config) -> i32 {
         let warnings = item_warnings(item);
         let mark = book.mark();
         let mut notes = Vec::new();
-        let result = run_item(&mut book, item, config.json, &mut notes).await;
+        let result = run_item(&mut book, item, out, &mut notes).await;
         if result.is_err() {
             book.restore(mark);
         }

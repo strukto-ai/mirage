@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { AST_GREP } from '@struktoai/mirage-browser/clis/ast_grep'
-import { OFFICE } from '@struktoai/mirage-browser/clis/office'
+import { OFFICECLI } from '@struktoai/mirage-browser/clis/office'
 import { PDFINFO, PDFTOTEXT } from '@struktoai/mirage-browser/clis/pdf'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { Channel } from '@struktoai/mirage-core/shell/console/index'
@@ -195,7 +195,7 @@ function officeBattery(): [string, Check][] {
         },
       )
       try {
-        ws.registerCli('office', OFFICE)
+        ws.registerCli(OFFICECLI.spec.name, OFFICECLI)
         for (const name of docs.files) {
           const response = await fetch(`/${docs.fixture}/${name}`)
           if (!response.ok)

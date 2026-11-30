@@ -651,9 +651,6 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.17
-      binaryen:
-        specifier: 132.0.0
-        version: 132.0.0
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2
@@ -736,6 +733,9 @@ importers:
       '@types/pg':
         specifier: ^8.11.0
         version: 8.20.0
+      binaryen:
+        specifier: 132.0.0
+        version: 132.0.0
       chromadb:
         specifier: ^3.4.3
         version: 3.4.3

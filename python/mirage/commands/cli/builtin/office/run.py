@@ -51,6 +51,7 @@ async def run_command(
     workbook = paths[0]
     operands = [workbook]
     config: dict[str, JsonValue] = {
+        "name": ctx.cli_name or "officecli",
         "command": name,
         "file": byte_view(workbook.raw_path),
         "absolute": byte_view(workbook.virtual),
@@ -87,6 +88,15 @@ async def run_command(
             config["input_absolute"] = byte_view(source.virtual)
         elif source is not None:
             config["input"] = "-"
+    return office_stream("office", config, operands, ctx)
+
+
+def office_stream(
+    kind: str,
+    config: dict[str, JsonValue],
+    operands: list[PathSpec],
+    ctx: Context,
+) -> tuple[ByteSource, IOResult]:
     files = command_files(ctx, operands)
     host = StreamHost(
         operands,
@@ -97,4 +107,4 @@ async def run_command(
         dash=False,
     )
     io = IOResult()
-    return hosted_stream("office", config, host, io), io
+    return hosted_stream(kind, config, host, io), io

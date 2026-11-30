@@ -35,6 +35,9 @@ export type CLIVerbFn<A extends Accessor = Accessor> = (
 /** The accessor a CLI that reaches no service keeps, one `NOOPAccessor` per install. */
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)
 
+/** A CLI where leading help flags dispatch to the help command with its topics. */
+export class HelpCommandRoot extends CommandSpec {}
+
 /** A CLI whose first subcommand handles options supplied at the root. */
 export class DefaultCommandRoot extends CommandSpec {}
 

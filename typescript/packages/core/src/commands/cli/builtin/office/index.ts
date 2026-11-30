@@ -13,8 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { Argument, CommandSpec } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
-import { runCommand } from './run.ts'
+import { CLI, CLIHandler, HelpCommandRoot } from '../../types.ts'
+import type { PathSpec } from '../../../../types.ts'
+import { IOResult } from '../../../../io/types.ts'
+import type { CommandFnResult, Context } from '../../../config.ts'
+import { FlagView } from '../../../spec/flag_view.ts'
+import { findChild, nodeHelp } from '../../walk.ts'
+import { officeStream, runCommand } from './run.ts'
 
 // Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 // Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -30,11 +35,40 @@ export const JSON_FLAG = new Argument('--json', {
   help: 'Output as JSON (AI-friendly)',
 })
 
-export const OFFICE = new CLI({
-  spec: new CommandSpec({
-    name: 'office',
-    description: 'office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)',
+export const OFFICECLI = new CLI({
+  spec: new HelpCommandRoot({
+    name: 'officecli',
+    description: 'officecli: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)',
+    epilog: 'Schema reference: officecli help <format> [verb] [element] [--json]',
     subcommands: [
+      new CommandSpec({
+        name: 'help',
+        allowAbbrev: false,
+        allowDashedOperands: true,
+        description: 'Show the OfficeCLI schema reference for docx, xlsx and pptx',
+        arguments: [
+          new Argument('FORMAT', {
+            nargs: '?',
+            metavar: 'format',
+            help: 'docx, xlsx, pptx, a command, or all',
+          }),
+          new Argument('TOPIC', {
+            nargs: '?',
+            metavar: 'verb-or-element',
+            help: 'add, set, get, query, remove, or an element name',
+          }),
+          new Argument('ELEMENT', {
+            nargs: '?',
+            metavar: 'element',
+            help: 'Element to inspect for the given verb',
+          }),
+          JSON_FLAG,
+          new Argument('--jsonl', {
+            action: 'store_true',
+            help: 'Emit one JSON object per line for help all',
+          }),
+        ],
+      }),
       new CommandSpec({
         name: 'create',
         description: 'Create a blank Office document',
@@ -216,6 +250,7 @@ export const OFFICE = new CLI({
     ],
   }),
   handlers: {
+    help: new CLIHandler({ fn: runHelp }),
     create: new CLIHandler({ fn: runCommand, write: true }),
     get: new CLIHandler({ fn: runCommand }),
     query: new CLIHandler({ fn: runCommand }),
@@ -227,3 +262,31 @@ export const OFFICE = new CLI({
     batch: new CLIHandler({ fn: runCommand, write: true }),
   },
 })
+
+/** Resolve command usage from the installed grammar and schemas from OfficeCLI. */
+function runHelp(
+  _accessor: unknown,
+  _paths: PathSpec[],
+  texts: string[],
+  ctx: Context,
+): Promise<CommandFnResult> {
+  const flags = new FlagView(ctx.flags, ctx.spec ?? new CommandSpec())
+  const json = flags.asBool('json')
+  const jsonl = flags.asBool('jsonl')
+  const root = OFFICECLI.spec
+  const name = ctx.cliName ?? root.name
+  if (texts.length === 0 && !(json && jsonl)) {
+    const usage = nodeHelp(root.name, root).replaceAll(root.name, () => name)
+    return Promise.resolve([new TextEncoder().encode(usage), new IOResult()])
+  }
+  const commands: Record<string, string> = {}
+  for (const word of texts.slice(0, 2)) {
+    const child = findChild(root, word.toLowerCase())
+    if (child && child.name !== 'help')
+      commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
+  }
+  return officeStream('office-help', { name, topics: texts, json, jsonl, commands }, [], ctx)
+}
+
+/** @alias OFFICECLI for callers using the original export. */
+export const OFFICE = OFFICECLI

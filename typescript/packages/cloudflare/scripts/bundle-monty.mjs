@@ -1,7 +1,7 @@
 import { build } from 'esbuild'
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { optimizeWasm } from './optimize-wasm.mjs'
+import { optimizeWasm } from '../../core/scripts/optimize-wasm.mjs'
 
 const monty = fileURLToPath(new URL('../node_modules/@pydantic/monty/', import.meta.url))
 const output = new URL('../src/generated/', import.meta.url)

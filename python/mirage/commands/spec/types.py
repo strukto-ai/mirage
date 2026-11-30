@@ -234,3 +234,5 @@ class CommandSpec:
     # `--pcre2-unicode`.
     allow_abbrev: bool = True
     add_help: bool = True
+    # Some CLI grammars accept undeclared dashed words in fixed operand slots.
+    allow_dashed_operands: bool = False

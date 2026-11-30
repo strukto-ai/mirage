@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
-import { optimizeWasm } from './optimize-wasm.mjs'
+import { optimizeWasm } from '../../core/scripts/optimize-wasm.mjs'
 
 // 1Password's SDK core as a Worker can load it. The published core is
 // wasm-bindgen's node build: its glue reads core_bg.wasm off disk and

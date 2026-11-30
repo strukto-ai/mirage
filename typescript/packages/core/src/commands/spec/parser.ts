@@ -653,8 +653,8 @@ export function parseCommand(
     // and could not answer it for a GNU command: a CLI node's textual rest IS
     // the pass-through slot, while basename's is a list of names, and eleven
     // GNU specs share basename's shape.
-    lenientDashOperands = cs.restKind !== null && cs.restKind !== 'path' && !cs.remainder
-    noLongOptionParser = lenientDashOperands
+    noLongOptionParser = cs.restKind !== null && cs.restKind !== 'path' && !cs.remainder
+    lenientDashOperands = noLongOptionParser || spec.allowDashedOperands
     outsideSoleArgument = false
     digitOptions = false
     equalsValues = false

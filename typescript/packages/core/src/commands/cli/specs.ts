@@ -54,7 +54,7 @@ export function cliSpecFor(name: string): CLI {
   if (name === MCP_CLI) {
     throw new Error(`cli '${MCP_CLI}' is built from its server: await mcpCli(config)`)
   }
-  const spec = CLI_SPECS.get(name)
+  const spec = CLI_SPECS.get(name) ?? (name === 'office' ? CLI_SPECS.get('officecli') : undefined)
   if (spec === undefined) {
     const known = [...CLI_SPECS.keys()].sort(compareCodePoints).join(', ') || 'none registered'
     // A host installs every built-in CLI by importing its `clis/` entry,
@@ -71,6 +71,7 @@ export function cliSpecFor(name: string): CLI {
       linear: 'linear',
       ntn: 'ntn',
       office: 'office',
+      officecli: 'office',
       pdfinfo: 'pdf',
       pdftotext: 'pdf',
       search: 'search',

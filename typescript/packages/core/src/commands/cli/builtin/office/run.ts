@@ -40,6 +40,7 @@ export function runCommand(
   if (workbook === undefined) throw new Error('office: the workbook operand is missing')
   const operands = [workbook]
   const config: Record<string, util.JSONType> = {
+    name: ctx.cliName ?? 'officecli',
     command: name,
     file: byteView(workbook.rawPath),
     absolute: byteView(workbook.virtual),
@@ -75,8 +76,17 @@ export function runCommand(
       config.input = '-'
     }
   }
+  return officeStream('office', config, operands, ctx)
+}
+
+export function officeStream(
+  kind: string,
+  config: Record<string, util.JSONType>,
+  operands: PathSpec[],
+  ctx: Context,
+): Promise<CommandFnResult> {
   const files = commandFiles(ctx, operands)
   const host = new StreamHost(operands, files.read, ctx, false)
   const io = new IOResult()
-  return Promise.resolve([hostedStream('office', config, host, io, ctx.signal), io])
+  return Promise.resolve([hostedStream(kind, config, host, io, ctx.signal), io])
 }

@@ -11,6 +11,7 @@ pub(crate) struct Fail {
     pub(super) message: String,
     pub(super) code: Option<&'static str>,
     pub(super) suggestion: Option<String>,
+    /// A recovery command, relative to the name used to invoke this CLI.
     pub(super) help: Option<String>,
     pub(super) valid: Option<Vec<String>>,
 }
@@ -55,12 +56,12 @@ impl Fail {
                 "Check the file path. Use an absolute path or a path relative to the current directory."
                     .to_string(),
             ),
-            help: Some("office create <path> --type docx|xlsx|pptx".to_string()),
+            help: Some("create <path> --type docx|xlsx|pptx".into()),
             valid: None,
         }
     }
 
-    pub(super) fn envelope(&self) -> Json {
+    pub(super) fn envelope(&self, program: &str) -> Json {
         let mut error = vec![
             ("error", Json::Str(self.message.clone())),
             (
@@ -72,7 +73,7 @@ impl Fail {
             error.push(("suggestion", Json::Str(suggestion.clone())));
         }
         if let Some(help) = &self.help {
-            error.push(("help", Json::Str(help.clone())));
+            error.push(("help", Json::Str(format!("{program} {help}"))));
         }
         if let Some(valid) = &self.valid {
             error.push((

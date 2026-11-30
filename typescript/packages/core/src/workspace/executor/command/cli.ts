@@ -250,6 +250,8 @@ export async function handleCli(
  * run. Mirrors Python's `LeafCall`.
  */
 export interface LeafCall {
+  /** The installed CLI name. */
+  head: string
   /** The line's words as typed, for the record. */
   cmdStr: string
   /** The words after the head as typed. */
@@ -405,6 +407,7 @@ export async function walkLeaf(
   // itself is handed the value it asked for.
   if (mirageHelp) delete flags.help
   return {
+    head: name,
     cmdStr,
     argv,
     prog,
@@ -600,6 +603,7 @@ export async function runWalked(
     cwd: PathSpec.fromStrPath(session.cwd),
     env: envSnapshot(session),
     argv: walked.argv,
+    cliName: walked.head,
     spec: walked.path.length > 0 ? walked.leaf : new CommandSpec({ ...leaf, name: walked.prog }),
     ...(context.signal !== undefined ? { signal: context.signal } : {}),
     ...(context.vfs !== undefined ? { vfs: context.vfs } : {}),

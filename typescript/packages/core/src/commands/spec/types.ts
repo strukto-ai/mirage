@@ -195,6 +195,8 @@ export interface CommandSpecInit {
   oldOptionStyle?: boolean
   operandBase?: string | null
   allowAbbrev?: boolean
+  /** Accept undeclared dashed words in fixed CLI operand slots. */
+  allowDashedOperands?: boolean
 }
 
 /** A command grammar, including optional subcommands, independent of execution. */
@@ -211,6 +213,7 @@ export class CommandSpec {
   readonly oldOptionStyle: boolean
   readonly operandBase: string | null
   readonly allowAbbrev: boolean
+  readonly allowDashedOperands: boolean
 
   constructor(init: CommandSpecInit = {}) {
     this.name = init.name ?? ''
@@ -225,6 +228,7 @@ export class CommandSpec {
     this.oldOptionStyle = init.oldOptionStyle ?? false
     this.operandBase = init.operandBase ?? null
     this.allowAbbrev = init.allowAbbrev ?? true
+    this.allowDashedOperands = init.allowDashedOperands ?? false
     Object.freeze(this)
   }
 }

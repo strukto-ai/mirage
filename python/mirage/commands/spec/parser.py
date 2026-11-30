@@ -692,12 +692,14 @@ def parse_command(
         # not answer it for a GNU command: a CLI node's textual rest IS
         # the pass-through slot, while basename's is a list of names,
         # and eleven GNU specs share basename's shape.
-        lenient_dash_operands = (
+        no_long_option_parser = (
             cs.rest_kind is not None
             and cs.rest_kind != "path"
             and not cs.remainder
         )
-        no_long_option_parser = lenient_dash_operands
+        lenient_dash_operands = (
+            no_long_option_parser or spec.allow_dashed_operands
+        )
         outside_sole_argument = False
         digit_options = False
         equals_values = False

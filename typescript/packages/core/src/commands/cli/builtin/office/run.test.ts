@@ -82,12 +82,17 @@ const CASES: [string, number, string, string][] = [
     '/Sheet1/A1 (cell) "42" type=String value=42\n/Sheet1/A3 (cell) "2024-03-15" type=Number numFmtId=164 numberformat=yyyy-mm-dd value=45366\n',
     "Warning: non-numeric 'true' for 'value' at /Sheet1/C1\n",
   ],
-  ['query /w/t.xlsx zzz', 0, '', "No matches. Run 'office help xlsx query' for selector syntax.\n"],
+  [
+    'query /w/t.xlsx zzz',
+    0,
+    '',
+    "No matches. Run 'officecli help xlsx query' for selector syntax.\n",
+  ],
   [
     "query /w/t.xlsx 'cell[valu=1]'",
     0,
     '',
-    "Warning: unknown key 'valu'. Available: evaluated, formula, numberformat, numFmtId, text, type, value (did you mean 'value'?)\nNo matches. Run 'office help xlsx query' for selector syntax.\n",
+    "Warning: unknown key 'valu'. Available: evaluated, formula, numberformat, numFmtId, text, type, value (did you mean 'value'?)\nNo matches. Run 'officecli help xlsx query' for selector syntax.\n",
   ],
   [
     "query /w/t.xlsx 'cell[type=Number'",
@@ -130,7 +135,7 @@ const CASES: [string, number, string, string][] = [
     'set /w/t.xlsx /Sheet1/A1 --prop bogus=1',
     2,
     'Error: No properties applied to /Sheet1/A1\n',
-    "UNSUPPORTED props: bogus (valid cell props: value, formula, type). Run 'office help <format> <element>' to see valid props, or raw-set for raw XML.\n",
+    "UNSUPPORTED props: bogus (valid cell props: value, formula, type). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n",
   ],
   [
     'set /w/t.xlsx /Sheet1/A1',
@@ -162,7 +167,7 @@ const CASES: [string, number, string, string][] = [
 
 function workspace(): Workspace {
   const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
-  ws.registerCli('office', OFFICE)
+  ws.registerCli('officecli', OFFICE)
   return ws
 }
 
@@ -171,7 +176,7 @@ describe('office', () => {
     const ws = workspace()
     try {
       for (const [line, code, out, err] of CASES) {
-        const result = await ws.shell(`office ${line}`)
+        const result = await ws.shell(`officecli ${line}`)
         expect(
           [result.exitCode, DEC.decode(result.stdout), DEC.decode(result.stderr)],
           line,
@@ -182,13 +187,44 @@ describe('office', () => {
     }
   })
 
+  it('uses the registered CLI name in help and recovery commands', async () => {
+    const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      for (const name of ['docs', 'office']) ws.registerCli(name, OFFICE)
+      for (const name of ['docs', 'office']) {
+        for (const [args, usage] of [
+          ['--help', `usage: ${name} `],
+          ['help', `Schema reference: ${name} help `],
+          ['help query', `usage: ${name} query `],
+          ['query -h', `usage: ${name} query `],
+          ['help docx move', `Element reference: ${name} help docx `],
+          ['help docx query', `Run '${name} help docx query <element>'`],
+          ['help xlsx cell', `${name} set `],
+        ] as const) {
+          const result = await ws.shell(`${name} ${args}`)
+          expect(result.exitCode).toBe(0)
+          const page = DEC.decode(result.stdout)
+          expect(page).toContain(usage)
+          expect(page).not.toContain('officecli ')
+        }
+        await ws.shell(`${name} create /w/${name}.xlsx`)
+        const query = await ws.shell(`${name} query /w/${name}.xlsx 'cell[value=absent]'`)
+        expect(DEC.decode(query.stderr)).toContain(`${name} help xlsx query`)
+        const missing = await ws.shell(`${name} get /w/missing.xlsx / --json`)
+        expect(DEC.decode(missing.stdout)).toContain(`${name} create <path>`)
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('replaces the workbook under create --force', async () => {
     const ws = workspace()
     try {
-      await ws.shell('office create /w/t.xlsx')
-      await ws.shell('office set /w/t.xlsx /Sheet1/A1 --prop value=1')
-      expect((await ws.shell('office create /w/t.xlsx --force')).exitCode).toBe(0)
-      const cell = await ws.shell('office get /w/t.xlsx /Sheet1/A1')
+      await ws.shell('officecli create /w/t.xlsx')
+      await ws.shell('officecli set /w/t.xlsx /Sheet1/A1 --prop value=1')
+      expect((await ws.shell('officecli create /w/t.xlsx --force')).exitCode).toBe(0)
+      const cell = await ws.shell('officecli get /w/t.xlsx /Sheet1/A1')
       expect(DEC.decode(cell.stdout)).toBe('/Sheet1/A1 (cell) "(empty)"\n')
     } finally {
       await ws.close()
@@ -198,19 +234,19 @@ describe('office', () => {
   it('reads batch items from an input file and from stdin', async () => {
     const ws = workspace()
     try {
-      await ws.shell('office create /w/t.xlsx')
+      await ws.shell('officecli create /w/t.xlsx')
       const item = '[{"command":"set","path":"/Sheet1/A1","props":{"value":"5"}}]'
       await ws.shell(`echo '${item}' > /w/in.json`)
-      const fromFile = await ws.shell('office batch /w/t.xlsx --input /w/in.json')
+      const fromFile = await ws.shell('officecli batch /w/t.xlsx --input /w/in.json')
       expect(fromFile.exitCode).toBe(0)
       expect(DEC.decode(fromFile.stdout).startsWith('[1] Updated /Sheet1/A1: value=5\n')).toBe(true)
       const piped = await ws.shell(
-        `echo '[{"command":"get","path":"/Sheet1/A1"}]' | office batch /w/t.xlsx`,
+        `echo '[{"command":"get","path":"/Sheet1/A1"}]' | officecli batch /w/t.xlsx`,
       )
       expect(DEC.decode(piped.stdout).startsWith('[1] /Sheet1/A1 (cell) "5" type=Number\n')).toBe(
         true,
       )
-      const missing = await ws.shell('office batch /w/t.xlsx --input /w/missing.json')
+      const missing = await ws.shell('officecli batch /w/t.xlsx --input /w/missing.json')
       expect([missing.exitCode, DEC.decode(missing.stderr)]).toEqual([
         1,
         'Error: Input file not found: /w/missing.json\n',
@@ -302,7 +338,7 @@ type Ran = [number, Uint8Array, string]
 async function officeUnderCap(document: Uint8Array, ...lines: string[]): Promise<Ran[]> {
   const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE, maxMemory: '16MB' })
   try {
-    ws.registerCli('office', OFFICE)
+    ws.registerCli('officecli', OFFICE)
     await ws.shell('tee /w/d.docx > /dev/null', { stdin: document })
     const results: [number, Uint8Array, string][] = []
     for (const line of lines) {
@@ -317,8 +353,8 @@ async function officeUnderCap(document: Uint8Array, ...lines: string[]): Promise
 
 describe('office under max_memory', () => {
   it('refuses a document that parses past max_memory', async () => {
-    const got = await officeUnderCap(word('<w:p/>'.repeat(100_000)), 'office get /w/d.docx')
-    expect(got).toEqual([[1, new Uint8Array(), 'office get: memory exhausted\n']])
+    const got = await officeUnderCap(word('<w:p/>'.repeat(100_000)), 'officecli get /w/d.docx')
+    expect(got).toEqual([[1, new Uint8Array(), 'officecli get: memory exhausted\n']])
   })
 
   it('refuses parts that fit one at a time together', async () => {
@@ -332,15 +368,15 @@ describe('office under max_memory', () => {
         ['word/_rels/document.xml.rels', ENC.encode(rels)],
         ['word/styles.xml', ENC.encode(styles)],
       ]),
-      'office get /w/d.docx',
+      'officecli get /w/d.docx',
     )
-    expect(got).toEqual([[1, new Uint8Array(), 'office get: memory exhausted\n']])
+    expect(got).toEqual([[1, new Uint8Array(), 'officecli get: memory exhausted\n']])
   })
 
   it('reads a document that fits', async () => {
     const got = await officeUnderCap(
       word('<w:p/>'.repeat(1_000)),
-      'office get /w/d.docx /body/p[1000]',
+      'officecli get /w/d.docx /body/p[1000]',
     )
     expect(got[0]?.[0]).toBe(0)
   })
@@ -349,9 +385,9 @@ describe('office under max_memory', () => {
     const junk = ENC.encode('<a>' + ' '.repeat(40 << 20) + '</a>')
     const [got, changed, saved, raw] = (await officeUnderCap(
       word('<w:p><w:r><w:t>hi</w:t></w:r></w:p>', [['word/junk.xml', junk]]),
-      'office get /w/d.docx /body/p[1]',
-      'office set /w/d.docx /body/p[1] --prop text=bye',
-      'office get /w/d.docx /body/p[1]',
+      'officecli get /w/d.docx /body/p[1]',
+      'officecli set /w/d.docx /body/p[1] --prop text=bye',
+      'officecli get /w/d.docx /body/p[1]',
       'cat /w/d.docx',
     )) as [Ran, Ran, Ran, Ran]
     expect([got[0], changed[0], saved[0]]).toEqual([0, 0, 0])

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { optimizeWasm } from './optimize-wasm.mjs'
 import { stripCustomSections } from './strip-custom-sections.mjs'
 
 const workspace = fileURLToPath(new URL('../../../../rust/', import.meta.url))
@@ -77,7 +78,11 @@ function compile(crate, build, small) {
     .flatMap((message) => message.filenames)
     .find((file) => file.endsWith(artifact))
   if (path === undefined) throw new Error(`cargo reported no ${artifact}`)
-  return stripCustomSections(readFileSync(path))
+  // The shared streams module also carries the Office schema reference.
+  // Run Binaryen after linking to keep Workers importing the full CLI set within 64 MiB.
+  return crate === 'mirage-rs-wasm'
+    ? optimizeWasm(path, ['-Os', '--enable-simd'])
+    : stripCustomSections(readFileSync(path))
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.

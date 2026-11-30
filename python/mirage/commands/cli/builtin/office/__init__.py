@@ -12,9 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.cli.builtin.office.run import run_command
-from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.accessor.base import Accessor
+from mirage.commands.cli.builtin.office.run import office_stream, run_command
+from mirage.commands.cli.types import CLI, CLIHandler, HelpCommandRoot
+from mirage.commands.cli.walk import find_child, node_help
+from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.io.types import ByteSource, IOResult
+from mirage.types import JsonValue, PathSpec
 
 # Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 # Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -32,14 +38,78 @@ JSON_FLAG = Argument(
     help="Output as JSON (AI-friendly)",
 )
 
-OFFICE = CLI(
-    spec=CommandSpec(
-        name="office",
+
+async def run_help(
+    accessor: Accessor, paths: list[PathSpec], texts: list[str], ctx: Context
+) -> tuple[ByteSource | None, IOResult]:
+    """Resolve command usage from the installed grammar and schemas from OfficeCLI."""
+    flags = FlagView(ctx.flags, spec=ctx.spec or CommandSpec())
+    json = flags.as_bool("json")
+    jsonl = flags.as_bool("jsonl")
+    root = OFFICECLI.spec
+    name = ctx.cli_name or root.name
+    if not texts and not (json and jsonl):
+        usage = node_help(root.name, root).replace(root.name, name)
+        return usage.encode(), IOResult()
+    commands: dict[str, JsonValue] = {}
+    for word in texts[:2]:
+        child = find_child(root, word.lower())
+        if child and child.name != "help":
+            commands[child.name] = node_help(f"{name} {child.name}", child)
+    config: dict[str, JsonValue] = {
+        "name": name,
+        "topics": list(texts),
+        "json": json,
+        "jsonl": jsonl,
+        "commands": commands,
+    }
+    return office_stream("office-help", config, [], ctx)
+
+
+OFFICECLI = CLI(
+    spec=HelpCommandRoot(
+        name="officecli",
         description=(
-            "office: AI-friendly CLI for Office documents "
+            "officecli: AI-friendly CLI for Office documents "
             "(.docx, .xlsx, .pptx)"
         ),
+        epilog="Schema reference: officecli help <format> [verb] [element] [--json]",
         subcommands=(
+            CommandSpec(
+                name="help",
+                allow_abbrev=False,
+                allow_dashed_operands=True,
+                description=(
+                    "Show the OfficeCLI schema reference for "
+                    "docx, xlsx and pptx"
+                ),
+                arguments=(
+                    Argument(
+                        "FORMAT",
+                        nargs="?",
+                        metavar="format",
+                        help="docx, xlsx, pptx, a command, or all",
+                    ),
+                    Argument(
+                        "TOPIC",
+                        nargs="?",
+                        metavar="verb-or-element",
+                        help="add, set, get, query, remove, or an element name",
+                    ),
+                    Argument(
+                        "ELEMENT",
+                        nargs="?",
+                        metavar="element",
+                        help="Element to inspect for the given verb",
+                    ),
+                    JSON_FLAG,
+                    Argument(
+                        "--jsonl",
+                        action="store_true",
+                        help="Emit one JSON object per line for help all",
+                    ),
+                ),
+            ),
             CommandSpec(
                 name="create",
                 description="Create a blank Office document",
@@ -345,6 +415,7 @@ OFFICE = CLI(
         ),
     ),
     handlers={
+        "help": CLIHandler(fn=run_help),
         "create": CLIHandler(fn=run_command, write=True),
         "get": CLIHandler(fn=run_command),
         "query": CLIHandler(fn=run_command),
@@ -356,3 +427,5 @@ OFFICE = CLI(
         "batch": CLIHandler(fn=run_command, write=True),
     },
 )
+
+OFFICE = OFFICECLI

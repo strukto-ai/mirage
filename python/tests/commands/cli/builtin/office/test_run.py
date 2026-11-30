@@ -37,7 +37,9 @@ SHEET_NOT_FOUND = (
     'Sheet not found: "Nope". Available sheets: [Sheet1]. Use DOM path '
     '"/Sheet1/A1" or Excel notation "Sheet1!A1".'
 )
-NO_MATCHES = "No matches. Run 'office help xlsx query' for selector syntax.\n"
+NO_MATCHES = (
+    "No matches. Run 'officecli help xlsx query' for selector syntax.\n"
+)
 CASES = [
     ("create /w/t.xlsx", 0, "Created: /w/t.xlsx\n", ""),
     (
@@ -208,7 +210,7 @@ CASES = [
         2,
         "Error: No properties applied to /Sheet1/A1\n",
         "UNSUPPORTED props: bogus (valid cell props: value, formula, type). "
-        "Run 'office help <format> <element>' to see valid props, or "
+        "Run 'officecli help <format> <element>' to see valid props, or "
         "raw-set for raw XML.\n",
     ),
     (
@@ -260,9 +262,9 @@ CASES = [
 @pytest.mark.asyncio
 async def test_lines_answer_as_officecli_does():
     with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("office", OFFICE)
+        ws.register_cli("officecli", OFFICE)
         for line, code, out, err in CASES:
-            result = await ws.shell(f"office {line}")
+            result = await ws.shell(f"officecli {line}")
             got = (
                 result.exit_code,
                 (result.stdout or b"").decode(),
@@ -272,38 +274,69 @@ async def test_lines_answer_as_officecli_does():
 
 
 @pytest.mark.asyncio
+async def test_help_uses_the_registered_cli_name():
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        for name in ("docs", "office"):
+            ws.register_cli(name, OFFICE)
+        for name in ("docs", "office"):
+            for args, usage in (
+                ("--help", f"usage: {name} "),
+                ("help", f"Schema reference: {name} help "),
+                ("help query", f"usage: {name} query "),
+                ("query -h", f"usage: {name} query "),
+                ("help docx move", f"Element reference: {name} help docx "),
+                ("help docx query", f"Run '{name} help docx query <element>'"),
+                ("help xlsx cell", f"{name} set "),
+            ):
+                result = await ws.shell(f"{name} {args}")
+                assert result.exit_code == 0
+                page = await result.stdout_str()
+                assert usage in page
+                assert "officecli " not in page
+            await ws.shell(f"{name} create /w/{name}.xlsx")
+            result = await ws.shell(
+                f"{name} query /w/{name}.xlsx 'cell[value=absent]'"
+            )
+            assert f"{name} help xlsx query" in await result.stderr_str()
+            result = await ws.shell(f"{name} get /w/missing.xlsx / --json")
+            assert f"{name} create <path>" in await result.stdout_str()
+
+
+@pytest.mark.asyncio
 async def test_create_force_replaces_the_workbook():
     with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("office", OFFICE)
-        await ws.shell("office create /w/t.xlsx")
-        await ws.shell("office set /w/t.xlsx /Sheet1/A1 --prop value=1")
-        result = await ws.shell("office create /w/t.xlsx --force")
+        ws.register_cli("officecli", OFFICE)
+        await ws.shell("officecli create /w/t.xlsx")
+        await ws.shell("officecli set /w/t.xlsx /Sheet1/A1 --prop value=1")
+        result = await ws.shell("officecli create /w/t.xlsx --force")
         assert result.exit_code == 0
-        cell = await ws.shell("office get /w/t.xlsx /Sheet1/A1")
+        cell = await ws.shell("officecli get /w/t.xlsx /Sheet1/A1")
         assert cell.stdout == b'/Sheet1/A1 (cell) "(empty)"\n'
 
 
 @pytest.mark.asyncio
 async def test_batch_reads_input_files_and_stdin():
     with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
-        ws.register_cli("office", OFFICE)
-        await ws.shell("office create /w/t.xlsx")
+        ws.register_cli("officecli", OFFICE)
+        await ws.shell("officecli create /w/t.xlsx")
         item = '[{"command":"set","path":"/Sheet1/A1","props":{"value":"5"}}]'
         await ws.shell(f"echo '{item}' > /w/in.json")
-        from_file = await ws.shell("office batch /w/t.xlsx --input /w/in.json")
+        from_file = await ws.shell(
+            "officecli batch /w/t.xlsx --input /w/in.json"
+        )
         assert from_file.exit_code == 0
         assert from_file.stdout.startswith(
             b"[1] Updated /Sheet1/A1: value=5\n"
         )
         piped = await ws.shell(
             'echo \'[{"command":"get","path":"/Sheet1/A1"}]\' '
-            "| office batch /w/t.xlsx"
+            "| officecli batch /w/t.xlsx"
         )
         assert piped.stdout.startswith(
             b'[1] /Sheet1/A1 (cell) "5" type=Number\n'
         )
         missing = await ws.shell(
-            "office batch /w/t.xlsx --input /w/missing.json"
+            "officecli batch /w/t.xlsx --input /w/missing.json"
         )
         assert (missing.exit_code, missing.stderr) == (
             1,
@@ -360,7 +393,7 @@ async def office_under_cap(
     with Workspace(
         {"/w/": RAMVFS()}, mode=MountMode.WRITE, max_memory="16MB"
     ) as ws:
-        ws.register_cli("office", OFFICE)
+        ws.register_cli("officecli", OFFICE)
         await ws.shell("tee /w/d.docx > /dev/null", stdin=document)
         results = []
         for line in lines:
@@ -372,9 +405,9 @@ async def office_under_cap(
 @pytest.mark.asyncio
 async def test_a_document_that_parses_past_max_memory_is_refused():
     [got] = await office_under_cap(
-        word(b"<w:p/>" * 100_000), "office get /w/d.docx"
+        word(b"<w:p/>" * 100_000), "officecli get /w/d.docx"
     )
-    assert got == (1, b"", b"office get: memory exhausted\n")
+    assert got == (1, b"", b"officecli get: memory exhausted\n")
 
 
 @pytest.mark.asyncio
@@ -394,14 +427,14 @@ async def test_parts_that_fit_one_at_a_time_are_refused_together():
         b"<w:p/>" + pad,
         {"word/_rels/document.xml.rels": rels, "word/styles.xml": styles},
     )
-    [got] = await office_under_cap(document, "office get /w/d.docx")
-    assert got == (1, b"", b"office get: memory exhausted\n")
+    [got] = await office_under_cap(document, "officecli get /w/d.docx")
+    assert got == (1, b"", b"officecli get: memory exhausted\n")
 
 
 @pytest.mark.asyncio
 async def test_a_document_that_fits_max_memory_reads():
     [got] = await office_under_cap(
-        word(b"<w:p/>" * 1_000), "office get /w/d.docx /body/p[1000]"
+        word(b"<w:p/>" * 1_000), "officecli get /w/d.docx /body/p[1000]"
     )
     assert got[0] == 0, got
 
@@ -414,9 +447,9 @@ async def test_a_part_nothing_links_to_is_never_inflated_and_kept():
     )
     got, changed, saved, raw = await office_under_cap(
         document,
-        "office get /w/d.docx /body/p[1]",
-        "office set /w/d.docx /body/p[1] --prop text=bye",
-        "office get /w/d.docx /body/p[1]",
+        "officecli get /w/d.docx /body/p[1]",
+        "officecli set /w/d.docx /body/p[1] --prop text=bye",
+        "officecli get /w/d.docx /body/p[1]",
         "cat /w/d.docx",
     )
     assert (got[0], changed[0]) == (0, 0), (got, changed)

@@ -94,9 +94,9 @@ runs:
         key: node-gyp-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}
 
     # Compiling the three wasm modules was four and a half of the five minutes
-    # a full `pnpm install` took, in each of some twenty jobs a run. Only rust/
-    # and the core build scripts decide their bytes, so the key is both as git holds
-    # them, which a fresh checkout is. embed-rs reads a module found in the
+    # a full `pnpm install` took, in each of some twenty jobs a run. Rust
+    # sources, core build scripts and the pinned Binaryen version determine
+    # their bytes. embed-rs reads a module found in the
     # directory and writes one it compiled there; a job that never builds them
     # leaves it absent, and the cache saves nothing for that job.
     - name: Name the wasm modules' cache
@@ -106,7 +106,8 @@ runs:
       run: |
         rust=$(git rev-parse HEAD:rust)
         scripts=$(git rev-parse HEAD:typescript/packages/core/scripts)
-        echo "key=embed-rs-${{ runner.os }}-$rust-$scripts" >> "$GITHUB_OUTPUT"
+        binaryen=$(node -p "require('./typescript/packages/core/package.json').devDependencies.binaryen")
+        echo "key=embed-rs-${{ runner.os }}-$rust-$scripts-$binaryen" >> "$GITHUB_OUTPUT"
         echo "MIRAGE_WASM_CACHE=$RUNNER_TEMP/embed-rs" >> "$GITHUB_ENV"
         echo "MIRAGE_WASM_OPT_CACHE=$RUNNER_TEMP/wasm-opt" >> "$GITHUB_ENV"
 
@@ -142,6 +143,6 @@ runs:
       uses: actions/cache@v6
       with:
         path: ${{ runner.temp }}/wasm-opt
-        key: wasm-opt-${{ runner.os }}-${{ hashFiles('typescript/pnpm-lock.yaml', 'typescript/packages/cloudflare/scripts/optimize-wasm.mjs', 'typescript/packages/core/scripts/strip-custom-sections.mjs') }}
+        key: wasm-opt-${{ runner.os }}-${{ hashFiles('typescript/pnpm-lock.yaml', 'typescript/packages/core/scripts/optimize-wasm.mjs', 'typescript/packages/core/scripts/strip-custom-sections.mjs') }}
         restore-keys: |
           wasm-opt-${{ runner.os }}-
