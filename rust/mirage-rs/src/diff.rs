@@ -1,6 +1,8 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
-use std::hash::{BuildHasher, RandomState};
+use std::hash::BuildHasher;
+
+use foldhash::fast::RandomState;
 use std::ops::{Index, Range};
 
 use crate::cmp::indexed;
@@ -369,7 +371,7 @@ fn numbered<'a>(
     let mut table = vec![0u32; slots];
     let mut numbers = vec![0u32; total];
     let mut held: Vec<[u8; 2]> = Vec::new();
-    let state = RandomState::new();
+    let state = RandomState::default();
     for at in 0..total {
         let line = text(at);
         let mut slot = state.hash_one(line) as usize & (slots - 1);
@@ -883,16 +885,9 @@ impl Diff {
             || self.config.mode == Mode::Ed;
         let filters = self.config.ignore_blank_lines || !self.config.ignore_lines.is_empty();
         let anchored = (ANCHORED_LINES..u32::MAX as usize).contains(&(old.len() + new.len()));
-        let ops = if normalize {
-            let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
-            if anchored {
-                let numbers = numbered(
-                    (old_keys.len(), |at| old_keys[at].as_ref()),
-                    (new_keys.len(), |at| new_keys[at].as_ref()),
-                );
-                drop((old_keys, new_keys));
-                anchored_ops(&numbers)
-            } else {
+        let ops = if old.len() + new.len() >= u32::MAX as usize {
+            if normalize {
+                let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
                 capture_diff(
                     Algorithm::Myers,
                     &old_keys,
@@ -900,14 +895,34 @@ impl Diff {
                     &new_keys,
                     0..new_keys.len(),
                 )
+            } else {
+                capture_diff(Algorithm::Myers, &old, 0..old.len(), &new, 0..new.len())
             }
-        } else if anchored {
-            anchored_ops(&numbered(
-                (old.len(), |at| old.line(at)),
-                (new.len(), |at| new.line(at)),
-            ))
         } else {
-            capture_diff(Algorithm::Myers, &old, 0..old.len(), &new, 0..new.len())
+            let numbers = if normalize {
+                let (old_keys, new_keys) = (old.keys(&self.config), new.keys(&self.config));
+                numbered(
+                    (old_keys.len(), |at| old_keys[at].as_ref()),
+                    (new_keys.len(), |at| new_keys[at].as_ref()),
+                )
+            } else {
+                numbered(
+                    (old.len(), |at| old.line(at)),
+                    (new.len(), |at| new.line(at)),
+                )
+            };
+            if anchored {
+                anchored_ops(&numbers)
+            } else {
+                let (old_numbers, new_numbers) = numbers.sides();
+                capture_diff(
+                    Algorithm::Myers,
+                    old_numbers,
+                    0..old_numbers.len(),
+                    new_numbers,
+                    0..new_numbers.len(),
+                )
+            }
         };
         if filters {
             self.marking = Some(Marking {

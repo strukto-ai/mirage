@@ -23,6 +23,7 @@ bzip2 = "0.6.1"
 encoding_rs = "0.8.35"
 fancy-regex = { version = "0.20.0", default-features = false, features = ["std", "unicode", "perf", "variable-lookbehinds"] }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+foldhash = "0.1.5"
 grep-regex.workspace = true
 imara-diff = { version = "0.2.0", default-features = false }
 jiff-tzdb = "0.1.9"
