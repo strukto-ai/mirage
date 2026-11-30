@@ -44,15 +44,16 @@ semantics.
   (the venv binary, so `examples/` is included). Most Gates scripts are
   not hooks; CI runs them.
 - Examples run from the repo root with the venv interpreter:
-  `./python/.venv/bin/python examples/python/vfs/s3/s3.py`. CI checks
-  their output against the `integ/truth/` files, so a change to what an
-  example prints updates its truth file.
+  `./python/.venv/bin/python examples/python/vfs/s3/s3.py`. For examples
+  listed in the test workflows, CI checks output against `integ/truth/`;
+  update the matching truth file when changing their output.
 
 ### Gates
 
 CI runs all of these (coverage, knip and integ in the test workflows, the
 rest in its Pre-commit job). Run the gates a change touches before
-pushing.
+pushing, as CI does: Python scripts with `./python/.venv/bin/python`,
+TypeScript ones with `node --experimental-strip-types`.
 
 - `scripts/check_layout_parity.py --strict`: module sets of `mirage/<pkg>/`
   against the TypeScript twin; the count must equal the committed baseline.
@@ -107,8 +108,10 @@ pushing.
   `refactor`, `docs`, `ci`).
 - Labels: one `type:*` (only `feat`, `fix`, `refactor` and `docs`
   exist) and a `module:*` per area touched.
-- Test workflows run for pull requests into `main`, so a pull request
-  stacked on another branch gets no CI until it targets `main`.
+- Most test workflows run only for pull requests into `main`, so a pull
+  request stacked on another branch skips them until it targets `main`.
+  `Nextcloud full` also runs on other target branches when its workflow
+  or `.github/actions/nextcloud-tune/action.yml` changes.
 
 ### Licensing
 
