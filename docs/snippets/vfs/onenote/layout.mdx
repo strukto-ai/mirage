@@ -1,0 +1,26 @@
+## Layout
+
+```text
+/onenote/
+  Research Desk/
+    Standards/
+      Build_Conventions__0-9f6d26e0e2b14271!1-816F7725BFE7F3F8!1124.html
+      Naming__0-9f6d26e0e2b14271!1-816F7725BFE7F3F8!1131.html
+    Archive/
+      Q4/
+        Close/
+          Close_checklist__0-4ab0a1c3d2e94f10!1-816F7725BFE7F3F8!1210.html
+  Project Falcon/
+    Open Items/
+      Open_items__0-6c1e5d7b8a2f4c03!1-816F7725BFE7F3F8!1302.html
+```
+
+- A notebook, a section group and a section are each a folder named by its
+  display name, with `/` shown as `∕`. A section group nests inside its
+  notebook or another group, to any depth.
+- A name two siblings share (a section and a section group may) carries the
+  later one's `__<id>`, and so does a folder named like a page file.
+- A page file is named `<title>__<page-id>.html`, the title sanitized and cut
+  short when needed, and `Untitled_Page` when it has none. `ls` the section
+  rather than build the name.
+- A section lists its pages flat: a subpage sits beside its parent.

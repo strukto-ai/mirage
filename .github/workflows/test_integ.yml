@@ -378,7 +378,7 @@ jobs:
               - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{airtable,aliyun,backblaze,box,ceph,chroma,databricks_volume,dify,digitalocean,discord,dropbox,email,gcs}{.py,/**}'
               - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{gh,github,gridfs,gws,hf,hf_buckets,hf_datasets}{.py,/**}'
               - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{hf_hub,hf_models,hf_spaces,himalaya,jaeger,lancedb,langfuse,linear,mem0,minio,msgraph,nextcloud,notion,ntn}{.py,/**}'
-              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
+              - '!python/mirage/{accessor,core,ops,vfs,commands/builtin,commands/cli/builtin}/{oci,onedrive,onenote,outlook,postgres,qdrant,qingstor,r2,scaleway,seaweedfs,sharepoint,slack,supabase,tavily,tencent,tidb_filesystem,trello,tvly,wandb,wasabi}{.py,/**}'
             # Shared backends full: the six SaaS targets with every case on
             # both hosts. A pull request that sets it runs that workflow, and
             # the shared shards leave those six targets to it.
@@ -2953,6 +2953,17 @@ jobs:
           cat /tmp/airtable.log
           grep -q "AIRTABLE_URL=" /tmp/airtable.log
           echo "AIRTABLE_URL=http://127.0.0.1:5101" >> "$GITHUB_ENV"
+
+      # The onenote mount runs in the project facet. The fake keeps one
+      # account per bearer token, so both hosts share it.
+      - name: Start fake OneNote (Microsoft Graph) API
+        working-directory: integ
+        run: |
+          nohup ./node_modules/.bin/tsx server/onenote/main.ts --port 5105 > /tmp/onenote.log 2>&1 &
+          for i in $(seq 1 30); do grep -q "ONENOTE_URL=" /tmp/onenote.log && break; sleep 1; done
+          cat /tmp/onenote.log
+          grep -q "ONENOTE_URL=" /tmp/onenote.log
+          echo "ONENOTE_URL=http://127.0.0.1:5105" >> "$GITHUB_ENV"
 
       # The cli facet drives the builtin CLIs (himalaya, gws, slack, discord,
       # ntn, linear, airtable, trello) end to end against the same mocks the

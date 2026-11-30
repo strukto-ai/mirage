@@ -336,6 +336,31 @@
       }
     },
     {
+      "id": "onenote_token_is_redacted_and_the_user_kept",
+      "vfs": "onenote",
+      "config": {
+        "access_token": "t",
+        "user_id": "ann@contoso.com"
+      },
+      "expect": {
+        "state": {
+          "access_token": "<REDACTED>",
+          "user_id": "ann@contoso.com"
+        }
+      }
+    },
+    {
+      "id": "onenote_refuses_a_mailbox_field",
+      "vfs": "onenote",
+      "config": {
+        "access_token": "t",
+        "max_messages": 5
+      },
+      "expect": {
+        "refused": "onenote: max_messages"
+      }
+    },
+    {
       "id": "email_access_token_signs_in_in_place_of_a_password",
       "vfs": "email",
       "config": {

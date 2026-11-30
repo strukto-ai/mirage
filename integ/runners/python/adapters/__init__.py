@@ -48,6 +48,7 @@ from mirage import MountMode, Workspace
 from mirage.accessor.github import GitHubAccessor
 from mirage.accessor.hf_hub import HfHubAccessor
 from mirage.accessor.onedrive import OneDriveConfig
+from mirage.accessor.onenote import OneNoteConfig
 from mirage.accessor.outlook import OutlookConfig
 from mirage.accessor.sharepoint import SharePointConfig
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
@@ -111,6 +112,7 @@ from mirage.vfs.nextcloud import NextcloudConfig, NextcloudVFS
 from mirage.vfs.notion import NotionConfig, NotionVFS
 from mirage.vfs.oci import OCIVFS, OCIConfig
 from mirage.vfs.onedrive.onedrive import OneDriveVFS
+from mirage.vfs.onenote.onenote import OneNoteVFS
 from mirage.vfs.outlook.outlook import OutlookVFS
 from mirage.vfs.postgres import PostgresConfig, PostgresVFS
 from mirage.vfs.qdrant import QdrantConfig, QdrantVFS
@@ -1086,6 +1088,43 @@ class OneDriveService:
                 graph_base_url=self.url,
                 key_prefix=mount.get("prefix"),
             )
+        )
+
+    async def teardown(self) -> None:
+        return None
+
+
+class OneNoteService:
+    """Points onenote mounts at the shared fake Microsoft Graph OneNote server.
+
+    The server (integ/server/onenote/) is external, Prisma-backed and shared
+    across both hosts. Each target takes its own account, read off the
+    bearer token the Graph client sends on every call, and a /reset naming
+    that token seeds it with integ/fixtures/onenote/v1.json: the notebooks,
+    section groups, sections and pages.
+
+    Args:
+        token (str): this target's account, sent as the bearer token.
+        url (str): ONENOTE_URL origin, used as the Graph service root.
+    """
+
+    def __init__(self, token: str, url: str) -> None:
+        self.token = token
+        self.url = url
+
+    @classmethod
+    async def create(cls, run_id: str, target: dict) -> "OneNoteService":
+        url = os.environ["ONENOTE_URL"].rstrip("/")
+        token = f"{run_id}-{target['id']}"
+        body = {"tenants": [token], "fixture": "v1"}
+        async with aiohttp.ClientSession() as session:
+            async with session.post(f"{url}/reset", json=body) as resp:
+                resp.raise_for_status()
+        return cls(token, url)
+
+    def vfs(self, mount: dict) -> OneNoteVFS:
+        return OneNoteVFS(
+            OneNoteConfig(access_token=self.token, graph_base_url=self.url)
         )
 
     async def teardown(self) -> None:
@@ -2829,6 +2868,7 @@ Service = (
     | S3Service
     | S3DeniedService
     | OneDriveService
+    | OneNoteService
     | OutlookService
     | SharePointService
     | Mem0Service
@@ -3018,6 +3058,13 @@ def build_onedrive(
     mount: dict, run_id: str, service: Service | None
 ) -> tuple[object, Callable[[], Awaitable[None]]]:
     assert isinstance(service, OneDriveService)
+    return service.vfs(mount), _noop
+
+
+def build_onenote(
+    mount: dict, run_id: str, service: Service | None
+) -> tuple[OneNoteVFS, Callable[[], Awaitable[None]]]:
+    assert isinstance(service, OneNoteService)
     return service.vfs(mount), _noop
 
 
@@ -3335,6 +3382,7 @@ BUILDERS = {
     "databricks_volume": build_databricks_volume,
     "tidb_filesystem": build_tidb_filesystem,
     "onedrive": build_onedrive,
+    "onenote": build_onenote,
     "outlook": build_outlook,
     "sharepoint": build_sharepoint,
     "mem0": build_mem0,
@@ -3385,6 +3433,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DatabricksVolumeService.create(run_id)
     if target.get("service") == "onedrive":
         return await OneDriveService.create(run_id, target)
+    if target.get("service") == "onenote":
+        return await OneNoteService.create(run_id, target)
     if target.get("service") == "outlook":
         return await OutlookService.create(run_id, target)
     if target.get("service") == "sharepoint":

@@ -94,6 +94,7 @@
       "delete"
     ],
     "onedrive": [],
+    "onenote": [],
     "opfs": [],
     "outlook": [],
     "postgres": [],
@@ -292,6 +293,7 @@
         ]
       },
       "onedrive": {},
+      "onenote": {},
       "opfs": {},
       "outlook": {},
       "postgres": {},

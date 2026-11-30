@@ -1,0 +1,210 @@
+---
+title: OneNote in TypeScript
+sidebarTitle: OneNote
+description: Virtualize OneNote notebooks from Node or the browser.
+icon: /images/onenote-logo.svg
+---
+
+import Layout from '/snippets/vfs/onenote/layout.mdx'
+
+`OneNoteVFS` mounts OneNote notebooks read only through Microsoft Graph:
+each notebook, section group and section becomes a folder, and each page
+the HTML OneNote renders for it. Set up a token as in
+[OneNote setup](/home/setup/onenote).
+
+## Install
+
+```bash
+npm install @struktoai/mirage-node
+```
+
+## Configure
+
+```ts
+import { MountMode, OneNoteVFS, Workspace } from '@struktoai/mirage-node'
+
+const onenote = new OneNoteVFS({ accessToken: process.env.MS_GRAPH_NOTES_TOKEN! })
+const ws = new Workspace({ '/onenote': onenote }, { mode: MountMode.READ })
+
+const result = await ws.shell("ls /onenote && grep -rl 'checks row' /onenote")
+console.log(result.stdoutText)
+await ws.close()
+```
+
+With no `userId`, the mount is the signed-in user's notebooks (`/me`).
+
+### Fields
+
+{/* generated: config-table onenote omit=tenantHost start */}
+<ResponseField name="accessToken" type={"string | function"} required post={["secret"]}>
+  Microsoft Graph bearer token, or a function (sync or async) that returns one; it is called for each request and again after a `401`.
+</ResponseField>
+<ResponseField name="graphBaseUrl" type={"string"}>
+  Full Graph service root, version segment included, for any deployment but the worldwide one: a sovereign cloud, a private endpoint or a test server. Unset uses `https://graph.microsoft.com/v1.0`.
+</ResponseField>
+<ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
+  Seconds a Graph request may wait to connect, or between two reads of its answer, before it fails; also how long a server-side copy is polled before it fails as unconfirmed.
+</ResponseField>
+<ResponseField name="maxRetries" type={"number"} default={"5"}>
+  Times a request is retried after a `429`, `503` or `504` response. Each retry waits what `Retry-After` asks or an exponential backoff, at most 30 seconds.
+</ResponseField>
+<ResponseField name="userId" type={"string"}>
+  User ID or UPN whose notebooks the mount reads, ones the signed-in user may open; unset reads the signed-in user's.
+</ResponseField>
+
+Fields marked secret are redacted in snapshots.
+{/* generated: config-table onenote end */}
+
+## Authentication
+
+`accessToken` is a Microsoft Graph bearer token, or a function (sync or
+async) that returns one. A function is called for each request and again
+after a `401`, so a long-running mount outlives one token; a plain string
+lasts about an hour.
+
+The token is delegated: OneNote's Graph API refuses app-only tokens since
+March 31, 2025. With `Notes.Read` it reads the signed-in user's notebooks.
+`userId` names another user, by id or UPN, whose notebooks the signed-in
+user may open, which takes `Notes.Read.All`.
+
+<Layout />
+
+## Behavior
+
+- **Read only:** no command changes a notebook.
+- **OneNote's HTML:** a page file is the page as Microsoft Graph renders it
+  (`GET /pages/{id}/content`): a `<title>`, the creation time in
+  `<meta name="created">`, then the page's paragraphs, headings, lists,
+  tables and links. A to-do item carries `data-tag="to-do"`, and
+  `data-tag="to-do:completed"` once ticked. An image points at Graph's
+  resource URL, which needs the token to open.
+- **Listings:** the root asks for every notebook with the sections and
+  section groups directly inside it, so entering a notebook costs no request;
+  a section group asks for its own the same way, and a section lists its
+  pages a hundred at a time.
+- **Sizes and dates:** a page is listed with no size, since Graph names one
+  only once the HTML is fetched; `cat` and `wc` read it. A page is dated when
+  last modified, a folder likewise.
+- **Service root:** mounts address `https://graph.microsoft.com/v1.0` unless
+  `graphBaseUrl` names another root, given in full with its version segment.
+
+## VFS.md
+
+The [VFS.md](/home/setup/vfs-md) an agent reads with OneNote mounted at
+`/<path>`.
+
+{/* generated: vfs-md onenote start */}
+<div className="rounded-xl border border-gray-200 dark:border-gray-800 px-5 my-4">
+<Tabs>
+  <Tab title="Rendered">
+    **Virtual Filesystem**
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `onenote`, read |
+
+    **VFS Layout**
+
+    **`/<path>`**
+
+    ```text
+    /<path>
+      <notebook>/                    # a notebook, by its name
+        <section>/
+          <title>__<page-id>.html    # a page, as OneNote renders it
+        <section group>/             # nested to any depth
+          <section>/
+            <title>__<page-id>.html
+    ```
+
+    - `<notebook>`, `<section group>` and `<section>` are display names; a
+      name two siblings share, or one ending in `.html`, carries
+      `__<id>`.
+    - A page file is the HTML OneNote answers for the page: its `<title>`,
+      its creation time in `<meta name="created">`, then its paragraphs,
+      headings, lists, tables and links. A to-do item carries
+      `data-tag="to-do"`, and `data-tag="to-do:completed"` once ticked.
+    - A section lists its pages flat, subpages beside their parent.
+    - `ls` a section for the names rather than building `<title>`; `grep -r`
+      reads every page below a directory.
+    - The mount is read-only.
+
+    **Supported Unix Commands for VFS**
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+
+    **Limitations of Unix Commands for VFS**
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+  </Tab>
+  <Tab title="Raw">
+    ````markdown
+    ---
+    name: workspace-filesystem
+    description: The virtual filesystem layout of this workspace.
+    ---
+
+    # Virtual Filesystem
+
+    | Path | Description |
+    | --- | --- |
+    | `/<path>` | `onenote`, read |
+
+    ## VFS Layout
+
+    ### `/<path>`
+
+    ```text
+    /<path>
+      <notebook>/                    # a notebook, by its name
+        <section>/
+          <title>__<page-id>.html    # a page, as OneNote renders it
+        <section group>/             # nested to any depth
+          <section>/
+            <title>__<page-id>.html
+    ```
+
+    - `<notebook>`, `<section group>` and `<section>` are display names; a
+      name two siblings share, or one ending in `.html`, carries
+      `__<id>`.
+    - A page file is the HTML OneNote answers for the page: its `<title>`,
+      its creation time in `<meta name="created">`, then its paragraphs,
+      headings, lists, tables and links. A to-do item carries
+      `data-tag="to-do"`, and `data-tag="to-do:completed"` once ticked.
+    - A section lists its pages flat, subpages beside their parent.
+    - `ls` a section for the names rather than building `<title>`; `grep -r`
+      reads every page below a directory.
+    - The mount is read-only.
+
+    ## Supported Unix Commands for VFS
+
+    Unix commands work on each path as on a local filesystem, as far as the path supports them:
+
+    | Path | Supported |
+    | --- | --- |
+    | `/<path>` | Commands that read files (`ls`, `cat`, `grep`, `find`, `jq` and the rest). |
+
+    ## Limitations of Unix Commands for VFS
+
+    Where a path differs from a local filesystem:
+
+    | Path | Limitations |
+    | --- | --- |
+    | `/<path>` | Read only: no command changes files. `grep -r`, `find` and `du` stop after 1000 files; a glob matching more, `tar -c`, `cp -r` and `rm -r` are refused. |
+
+    Run `man <cmd>` or `<cmd> --help` for one command's usage.
+    ````
+  </Tab>
+</Tabs>
+</div>
+{/* generated: vfs-md onenote end */}

@@ -123,6 +123,11 @@ export const REGISTRY: Readonly<Record<string, VFSFactory>> = {
     const { OneDriveVFS } = await import('./onedrive/onedrive.ts')
     return new OneDriveVFS(parseConfigWithSchema(OneDriveConfig, config))
   },
+  onenote: async (config) => {
+    const { OneNoteConfig } = await import('../accessor/onenote.ts')
+    const { OneNoteVFS } = await import('./onenote/onenote.ts')
+    return new OneNoteVFS(parseConfigWithSchema(OneNoteConfig, config))
+  },
   outlook: async (config) => {
     const { OutlookConfig } = await import('../accessor/outlook.ts')
     const { OutlookVFS } = await import('./outlook/outlook.ts')
@@ -326,6 +331,7 @@ export const CONFIG_SCHEMAS: Readonly<Record<string, ConfigSchemaLoader>> = {
   gslides: async () => (await import('./gslides/config.ts')).GSlidesConfig,
   gdrive: async () => (await import('./gdrive/config.ts')).GoogleDriveConfig,
   onedrive: async () => (await import('../accessor/onedrive.ts')).OneDriveConfig,
+  onenote: async () => (await import('../accessor/onenote.ts')).OneNoteConfig,
   outlook: async () => (await import('../accessor/outlook.ts')).OutlookConfig,
   sharepoint: async () => (await import('../accessor/sharepoint.ts')).SharePointConfig,
   airtable: async () => (await import('../core/airtable/config.ts')).AirtableConfig,

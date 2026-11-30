@@ -170,6 +170,7 @@ export { WasabiVFS } from '@struktoai/mirage-core/vfs/wasabi/wasabi'
 // it, but core's entry point carries no config type of theirs, so dropping
 // these lines would take them out of this package's API too.
 export type { OneDriveConfig } from '@struktoai/mirage-core/accessor/onedrive'
+export type { OneNoteConfig } from '@struktoai/mirage-core/accessor/onenote'
 export type { OutlookConfig } from '@struktoai/mirage-core/accessor/outlook'
 export type { SharePointConfig } from '@struktoai/mirage-core/accessor/sharepoint'
 export type { AirtableConfig } from '@struktoai/mirage-core/core/airtable/config'

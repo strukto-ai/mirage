@@ -1,0 +1,330 @@
+{
+  "cases": [
+    {
+      "id": "onenote_root_lists_notebooks",
+      "seq": 536000,
+      "targets": [
+        "onenote"
+      ],
+      "clear_cache": true,
+      "command": "ls /notes",
+      "expect": {
+        "exit": 0,
+        "stdout": "Personal\nProject Falcon\nResearch Desk\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_notebook_lists_sections_and_groups",
+      "seq": 536001,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Research Desk'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive\nMeetings\nMeetings__1-group-meetings-old\nStandards\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_section_lists_pages",
+      "seq": 536002,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Research Desk/Standards'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Build_Conventions__0-std-conventions!1-01.html\nNaming_Files__0-std-naming-files!1-03.html\nNaming__0-std-naming!1-02.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_group_lists_sections_and_groups",
+      "seq": 536003,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Research Desk/Archive'",
+      "expect": {
+        "exit": 0,
+        "stdout": "2025\nQ4\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_nested_group_section",
+      "seq": 536004,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Research Desk/Archive/Q4/Close'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Close_checklist__0-close-q4!1-07.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_shared_name_takes_its_id",
+      "seq": 536005,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Research Desk/Meetings__1-group-meetings-old/2024'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Old_notes__0-old-notes!1-08.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_page_shaped_section_takes_its_id",
+      "seq": 536006,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Project Falcon'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Drafts__v2.html__1-section-drafts\nOpen Items\nScratch\nSource Index\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_untitled_and_repeated_titles",
+      "seq": 536007,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Project Falcon/Source Index'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Sources__0-falcon-src-a!1-11.html\nSources__0-falcon-src-b!1-12.html\nUntitled_Page__0-falcon-src!1-10.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_empty_section",
+      "seq": 536008,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls '/notes/Project Falcon/Scratch'",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_empty_notebook",
+      "seq": 536009,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls /notes/Personal",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_cat_is_page_html",
+      "seq": 536010,
+      "targets": [
+        "onenote"
+      ],
+      "command": "cat '/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html'",
+      "expect": {
+        "exit": 0,
+        "stdout": "<html lang=\"en-US\">\n\t<head>\n\t\t<title>Build Conventions</title>\n\t\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n\t\t<meta name=\"created\" content=\"2025-09-02T09:00:00.0000000\" />\n\t</head>\n\t<body data-absolute-enabled=\"true\" style=\"font-family:Calibri;font-size:11pt\">\n\t\t<div id=\"div:{0}{1}\" data-id=\"_default\" style=\"position:absolute;left:48px;top:120px;width:624px\">\n\t\t\t<h1>Build Conventions</h1>\n\t\t\t<p>Every model tab ends with a checks row that sums to zero.</p>\n\t\t\t<h2>Formatting</h2>\n\t\t\t<ul>\n\t\t\t<li>Inputs in blue, formulas in black</li>\n\t\t\t<li>Units in the row label, never in the cell</li>\n\t\t\t</ul>\n\t\t\t<p data-tag=\"to-do\">Review the scenario switch before sending</p>\n\t\t\t<p data-tag=\"to-do:completed\">Link the cover page to the summary tab</p>\n\t\t\t<table border=\"1\">\n\t\t\t<tr><td>Tab</td><td>Owner</td></tr>\n\t\t\t<tr><td>Summary</td><td>Lila Chen</td></tr>\n\t\t\t<tr><td>Debt schedule</td><td>Marcus Webb</td></tr>\n\t\t\t</table>\n\t\t\t<p><a href=\"https://intranet.contoso.com/models\">Model library</a></p>\n\t\t</div>\n\t</body>\n</html>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_head_names_the_page",
+      "seq": 536011,
+      "targets": [
+        "onenote"
+      ],
+      "command": "head -5 '/notes/Research Desk/Standards/Naming_Files__0-std-naming-files!1-03.html'",
+      "expect": {
+        "exit": 0,
+        "stdout": "<html lang=\"en-US\">\n\t<head>\n\t\t<title>Naming / Files</title>\n\t\t<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\" />\n\t\t<meta name=\"created\" content=\"2025-09-02T09:45:00.0000000\" />\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_size_is_the_html_length",
+      "seq": 536012,
+      "targets": [
+        "onenote"
+      ],
+      "command": "wc -c < '/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1047\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_id_with_double_underscore",
+      "seq": 536013,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -o 'Confirm the revolver[^<]*' '/notes/Project Falcon/Open Items/Open_items__0-falcon__open!1-09.html'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Confirm the revolver size with the lender\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_escaped_text",
+      "seq": 536014,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -c '&amp;' '/notes/Project Falcon/Drafts__v2.html__1-section-drafts/Teaser_draft__0-falcon-draft!1-13.html'",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_grep_finds_a_page",
+      "seq": 536015,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -rl 'checks row' /notes",
+      "expect": {
+        "exit": 0,
+        "stdout": "/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_grep_ignores_case_across_notebooks",
+      "seq": 536016,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -rli 'budget' /notes | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/notes/Research Desk/Meetings/Weekly_sync_2026-01-05__0-meet-0105!1-04.html\n/notes/Research Desk/Meetings/Weekly_sync_2026-01-12__0-meet-0112!1-05.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_grep_counts_open_todos",
+      "seq": 536017,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -rc 'data-tag=\"to-do\"' /notes | grep -v ':0$' | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/notes/Project Falcon/Open Items/Open_items__0-falcon__open!1-09.html:2\n/notes/Research Desk/Archive/Q4/Close/Close_checklist__0-close-q4!1-07.html:1\n/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html:1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_grep_finds_completed_todos",
+      "seq": 536018,
+      "targets": [
+        "onenote"
+      ],
+      "command": "grep -rho 'to-do:completed\">[^<]*' '/notes/Research Desk' | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "to-do:completed\">Link the cover page to the summary tab\nto-do:completed\">Reconcile the cash tab\nto-do:completed\">Roll the debt schedule\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_find_every_page",
+      "seq": 536019,
+      "targets": [
+        "onenote"
+      ],
+      "command": "find /notes -name '*.html' | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/notes/Project Falcon/Drafts__v2.html__1-section-drafts/Teaser_draft__0-falcon-draft!1-13.html\n/notes/Project Falcon/Open Items/Open_items__0-falcon__open!1-09.html\n/notes/Project Falcon/Source Index/Sources__0-falcon-src-a!1-11.html\n/notes/Project Falcon/Source Index/Sources__0-falcon-src-b!1-12.html\n/notes/Project Falcon/Source Index/Untitled_Page__0-falcon-src!1-10.html\n/notes/Research Desk/Archive/2025/Year_in_review__0-review-2025!1-06.html\n/notes/Research Desk/Archive/Q4/Close/Close_checklist__0-close-q4!1-07.html\n/notes/Research Desk/Meetings/Weekly_sync_2026-01-05__0-meet-0105!1-04.html\n/notes/Research Desk/Meetings/Weekly_sync_2026-01-12__0-meet-0112!1-05.html\n/notes/Research Desk/Meetings__1-group-meetings-old/2024/Old_notes__0-old-notes!1-08.html\n/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html\n/notes/Research Desk/Standards/Naming_Files__0-std-naming-files!1-03.html\n/notes/Research Desk/Standards/Naming__0-std-naming!1-02.html\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_find_counts_sections",
+      "seq": 536020,
+      "targets": [
+        "onenote"
+      ],
+      "command": "find '/notes/Research Desk' -mindepth 1 -type d | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "/notes/Research Desk/Archive\n/notes/Research Desk/Archive/2025\n/notes/Research Desk/Archive/Q4\n/notes/Research Desk/Archive/Q4/Close\n/notes/Research Desk/Meetings\n/notes/Research Desk/Meetings__1-group-meetings-old\n/notes/Research Desk/Meetings__1-group-meetings-old/2024\n/notes/Research Desk/Standards\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_cp_page_to_scratch",
+      "seq": 536021,
+      "targets": [
+        "onenote"
+      ],
+      "command": "cp '/notes/Research Desk/Standards/Build_Conventions__0-std-conventions!1-01.html' /scratch/c.html && grep -c '<li>' /scratch/c.html",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "onenote_missing_page",
+      "seq": 536022,
+      "targets": [
+        "onenote"
+      ],
+      "command": "cat '/notes/Research Desk/Standards/Gone__0-gone!1-99.html'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "cat: '/notes/Research Desk/Standards/Gone__0-gone!1-99.html': No such file or directory\n"
+      }
+    },
+    {
+      "id": "onenote_missing_notebook",
+      "seq": 536023,
+      "targets": [
+        "onenote"
+      ],
+      "command": "ls /notes/Nowhere",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "ls: cannot access '/notes/Nowhere': No such file or directory\n"
+      }
+    },
+    {
+      "id": "onenote_is_read_only",
+      "seq": 536024,
+      "targets": [
+        "onenote"
+      ],
+      "command": "touch '/notes/Research Desk/Standards/note.html'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "touch: cannot touch '/notes/Research Desk/Standards/note.html': Read-only file system\n"
+      }
+    }
+  ]
+}

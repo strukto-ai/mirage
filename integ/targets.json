@@ -177,6 +177,14 @@
         "ONEDRIVE_URL"
       ]
     },
+    "onenote": {
+      "python": [
+        "ONENOTE_URL"
+      ],
+      "typescript": [
+        "ONENOTE_URL"
+      ]
+    },
     "outlook": {
       "python": [
         "OUTLOOK_URL"
@@ -2425,6 +2433,27 @@
           "path": "/mail",
           "vfs": "outlook",
           "backend": "outlook"
+        },
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "ram"
+        }
+      ]
+    },
+    {
+      "id": "onenote",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "onenote",
+      "facet": "project",
+      "mounts": [
+        {
+          "path": "/notes",
+          "vfs": "onenote",
+          "backend": "onenote"
         },
         {
           "path": "/scratch",

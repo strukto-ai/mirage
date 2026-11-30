@@ -1,0 +1,173 @@
+---
+title: OneNote
+icon: /images/onenote-logo.svg
+description: Virtualize OneNote notebooks through Microsoft Graph.
+---
+
+<div className="not-prose flex flex-wrap gap-2 my-4">
+  <span title="Python" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/python-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+  <span title="Node.js" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="node-js" size={14} /></span>
+  <span title="Browser" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><Icon icon="globe" size={14} /></span>
+  <span title="Cloudflare" className="inline-flex items-center justify-center rounded-full border border-gray-200 dark:border-gray-700 w-8 h-8"><img noZoom src="/images/cloudflare-logo.svg" alt="" className="w-4 h-4 m-0" /></span>
+</div>
+
+OneNote notebooks become a folder tree, read only: each notebook, section
+group and section a folder, and each page the HTML OneNote renders for it.
+
+## Setup
+
+The mount needs a delegated Microsoft Graph access token with `Notes.Read`,
+which reads the signed-in user's notebooks. OneNote's Graph API refuses
+app-only tokens since March 31, 2025.
+
+<AccordionGroup>
+  <Accordion title="Quick token (Graph Explorer)">
+    The fastest way to try it. The token lasts about an hour.
+
+    1. Open [Graph Explorer](https://developer.microsoft.com/graph/graph-explorer)
+       and sign in.
+    1. Run `GET /me/onenote/notebooks` and consent to `Notes.Read` when asked.
+    1. Open the **Access token** tab and copy the token.
+  </Accordion>
+  <Accordion title="Device-code token (own app registration)">
+    A delegated token from an app registration. The first sign-in is
+    interactive, so this is a development bootstrap, not an unattended
+    credential.
+
+    1. In the [Microsoft Entra admin center](https://entra.microsoft.com), go
+       to **Entra ID** > **App registrations** > **New registration**.
+    1. Under **Authentication**, set **Allow public client flows** to **Yes**.
+    1. Under **API permissions** > **Microsoft Graph** > **Delegated
+       permissions**, add `Notes.Read`.
+    1. Request a device code with the **Application (client) ID** and the
+       **Directory (tenant) ID** from the registration's **Overview**, open
+       `https://microsoft.com/devicelogin` and enter the `user_code` it
+       prints. A registration that accepts accounts in any tenant can use
+       `common` for the tenant:
+
+       ```bash
+       curl -s -X POST "https://login.microsoftonline.com/$TENANT_ID/oauth2/v2.0/devicecode" \
+         -d "client_id=$CLIENT_ID" \
+         -d "scope=Notes.Read offline_access"
+       ```
+
+    1. After signing in, exchange the `device_code` for tokens:
+
+       ```bash
+       curl -s -X POST "https://login.microsoftonline.com/$TENANT_ID/oauth2/v2.0/token" \
+         -d "grant_type=urn:ietf:params:oauth:grant-type:device_code" \
+         -d "client_id=$CLIENT_ID" \
+         -d "device_code=$DEVICE_CODE"
+       ```
+
+    Mirage does not refresh Microsoft tokens itself: a long-running program
+    passes a callable as `access_token` that returns a fresh token.
+  </Accordion>
+</AccordionGroup>
+
+```bash
+export MS_GRAPH_NOTES_TOKEN=eyJ0eXAi...
+```
+
+## Connect
+
+<Tabs>
+  <Tab title="YAML" icon="file-code">
+    ```yaml workspace.yaml
+    mounts:
+      /onenote:
+        vfs: onenote
+        mode: read
+        config:
+          access_token: ${MS_GRAPH_NOTES_TOKEN}
+    ```
+
+    ```bash
+    mirage workspace create workspace.yaml --id notes
+    mirage shell -w notes -c 'ls /onenote'
+    ```
+  </Tab>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    import os
+
+    from mirage import MountMode, Workspace
+    from mirage.vfs.onenote import OneNoteConfig, OneNoteVFS
+
+    config = OneNoteConfig(access_token=os.environ["MS_GRAPH_NOTES_TOKEN"])
+    ws = Workspace({"/onenote": OneNoteVFS(config)}, mode=MountMode.READ)
+    result = await ws.shell("ls /onenote")
+    print(await result.stdout_str())
+    await ws.close()
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { MountMode, OneNoteVFS, Workspace } from '@struktoai/mirage-node'
+
+    const ws = new Workspace(
+      {
+        '/onenote': new OneNoteVFS({
+          accessToken: process.env.MS_GRAPH_NOTES_TOKEN!,
+        }),
+      },
+      { mode: MountMode.READ },
+    )
+    const result = await ws.shell('ls /onenote')
+    console.log(result.stdoutText)
+    await ws.close()
+    ```
+  </Tab>
+</Tabs>
+
+## Layout
+
+```text
+/onenote/
+  Research Desk/
+    Standards/
+      Build_Conventions__0-9f6d26e0e2b14271!1-816F7725BFE7F3F8!1124.html
+    Archive/
+      Q4/
+        Close/
+          Close_checklist__0-4ab0a1c3d2e94f10!1-816F7725BFE7F3F8!1210.html
+  Project Falcon/
+    Open Items/
+      Open_items__0-6c1e5d7b8a2f4c03!1-816F7725BFE7F3F8!1302.html
+```
+
+- A notebook, a section group and a section are each a folder named by its
+  display name; section groups nest to any depth.
+- A page file is the HTML OneNote answers for the page.
+- The part after `__` is the page's Graph id.
+
+## Sample runs
+
+```bash
+$ ls /onenote
+Project Falcon
+Research Desk
+```
+
+```bash
+$ grep -rl 'checks row' /onenote
+/onenote/Research Desk/Standards/Build_Conventions__0-9f6d26e0e2b14271!1-816F7725BFE7F3F8!1124.html
+```
+
+```bash
+$ grep -rh 'data-tag="to-do"' '/onenote/Project Falcon'
+			<p data-tag="to-do">Confirm the revolver size with the lender</p>
+```
+
+The mount is read-only.
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/vfs/onenote">
+    Every config field, the layout and the VFS.md.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/vfs/onenote">
+    Every config field, the layout and the VFS.md.
+  </Card>
+</CardGroup>

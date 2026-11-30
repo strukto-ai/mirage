@@ -15,6 +15,7 @@
     "discord:server": "tsx server/discord/main.ts",
     "dropbox:server": "tsx server/dropbox/main.ts",
     "onedrive:server": "tsx server/onedrive/main.ts",
+    "onenote:server": "tsx server/onenote/main.ts",
     "outlook:server": "tsx server/outlook/main.ts",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
