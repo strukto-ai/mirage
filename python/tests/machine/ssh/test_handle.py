@@ -140,6 +140,13 @@ def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
     assert kwargs["agent_identities"] == [str(tmp_path / "id.pub")]
 
 
+def test_known_hosts_reaches_the_client():
+    kwargs = SSHMachine(
+        "box", config={"host": "box", "known_hosts": "~/.ssh/known_hosts"}
+    )._connect_kwargs()
+    assert kwargs["known_hosts"] == "~/.ssh/known_hosts"
+
+
 def test_ssh_config_must_be_true_or_false():
     with pytest.raises(ValueError, match="ssh_config must be true or false"):
         SSHMachine("box", config={"host": "box", "ssh_config": "false"})
@@ -321,6 +328,55 @@ async def test_real_ssh_logs_in_with_a_private_key_given_as_its_text(
                 await asyncio.wait_for(keyless.connect(), 5)
         finally:
             await keyless.close()
+
+
+@pytest.mark.asyncio
+async def test_real_ssh_checks_the_host_key_against_known_hosts(tmp_path):
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    async with asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[host_key],
+        authorized_client_keys=asyncssh.import_authorized_keys(
+            client_key.export_public_key().decode()
+        ),
+        process_factory=echo_input,
+        encoding=None,
+    ) as server:
+        port = server.get_port()
+
+        def machine(key: asyncssh.SSHKey) -> SSHMachine:
+            known = tmp_path / "known_hosts"
+            known.write_bytes(
+                f"[127.0.0.1]:{port} ".encode() + key.export_public_key()
+            )
+            return SSHMachine(
+                "box",
+                config={
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "username": "test",
+                    "private_key": client_key.export_private_key().decode(),
+                    "known_hosts": str(known),
+                },
+            )
+
+        trusted = machine(host_key)
+        try:
+            await asyncio.wait_for(trusted.connect(), 5)
+        finally:
+            await trusted.close()
+        impostor = machine(other)
+        try:
+            with pytest.raises(
+                asyncssh.HostKeyNotVerifiable,
+                match="Host key is not trusted for host 127.0.0.1",
+            ):
+                await asyncio.wait_for(impostor.connect(), 5)
+        finally:
+            await impostor.close()
 
 
 class HungOutput:

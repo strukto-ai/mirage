@@ -49,6 +49,20 @@
       }
     },
     {
+      "id": "ssh_known_hosts_names_the_file_host_keys_are_checked_against",
+      "vfs": "ssh",
+      "config": {
+        "host": "h",
+        "known_hosts": "~/.ssh/known_hosts"
+      },
+      "expect": {
+        "state": {
+          "host": "h",
+          "known_hosts": "~/.ssh/known_hosts"
+        }
+      }
+    },
+    {
       "id": "dropbox_access_token_alone",
       "vfs": "dropbox",
       "config": {

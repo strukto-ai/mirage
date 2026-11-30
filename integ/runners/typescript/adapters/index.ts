@@ -2043,8 +2043,9 @@ async function openSsh(target: Target, options?: OpenOptions): Promise<Open> {
   const host = process.env.SSH_HOST
   if (!host) throw new Error('ssh target requires SSH_HOST')
   const port = Number(process.env.SSH_PORT ?? '22')
+  const knownHosts = process.env.SSH_KNOWN_HOSTS
   const base = `mirage-integ-${runId()}`
-  const adminVfs = new SSHVFS({ host, port, username: 'integ' })
+  const adminVfs = new SSHVFS({ host, port, username: 'integ', knownHosts })
   const admin = new Workspace({ '/admin': adminVfs }, { mode: MountMode.WRITE })
   const paths = target.mounts.map((m) => `/admin/${base}/${String(m.root)}`).join(' ')
   await adminExec(admin, `mkdir -p ${paths}`)
@@ -2070,6 +2071,7 @@ async function openSsh(target: Target, options?: OpenOptions): Promise<Open> {
         port,
         username: 'integ',
         root: `/${base}/${String(m.root)}`,
+        knownHosts,
       })
     }
     return mounts

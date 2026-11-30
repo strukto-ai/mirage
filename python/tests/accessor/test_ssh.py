@@ -47,6 +47,11 @@ def test_connect_kwargs_defaults():
     assert not {"agent_path", "gss_host", "config"} & kw.keys()
 
 
+def test_connect_kwargs_check_host_keys_against_known_hosts():
+    kw = _connect_kwargs(SSHConfig(host="dev", known_hosts="~/.ssh/kh"))
+    assert kw["known_hosts"] == "~/.ssh/kh"
+
+
 def test_connect_kwargs_password_and_passphrase():
     cfg = SSHConfig(
         host="dev", password="pw", identity_file="~/k", passphrase="pp"

@@ -45,6 +45,11 @@ export interface SSHMachineConfig extends MachineConfig {
   privateKey?: string
   /** Accepted but not applied: this machine never reads `~/.ssh/config`. */
   sshConfig?: boolean
+  /**
+   * Path to a `known_hosts` file (`~` expands) the server's host key is
+   * checked against; absent checks no host key.
+   */
+  knownHosts?: string
   /** Connect timeout in seconds; absent means 30. */
   timeout?: number
 }
@@ -58,5 +63,6 @@ export const SSHMachineConfig = {
   identityFile: { type: 'string' },
   privateKey: { type: 'string' },
   sshConfig: { type: 'boolean', default: true },
+  knownHosts: { type: 'string' },
   timeout: { type: 'number', default: 30 },
 } satisfies ConfigFields<SSHMachineConfig>

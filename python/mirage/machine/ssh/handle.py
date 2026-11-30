@@ -75,7 +75,7 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
 
     def _connect_kwargs(self) -> dict[str, Any]:
         config = self.config
-        kwargs = connect_options(
+        return connect_options(
             config.host,
             config.hostname,
             config.port,
@@ -84,9 +84,8 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
             config.timeout,
             config.private_key,
             config.ssh_config,
+            config.known_hosts,
         )
-        kwargs["known_hosts"] = None
-        return kwargs
 
     async def _ensure_connected(self) -> None:
         async with self._connect_lock:

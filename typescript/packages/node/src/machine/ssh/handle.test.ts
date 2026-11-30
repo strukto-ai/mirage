@@ -265,6 +265,49 @@ describe('SSHMachine', () => {
     }
   })
 
+  it('checks the host key against known_hosts and refuses an impostor', async () => {
+    const { Server, utils } = ssh2
+    const hostKey = utils.generateKeyPairSync('ed25519')
+    const rsaKey = utils.generateKeyPairSync('rsa', { bits: 2048 })
+    const other = utils.generateKeyPairSync('ed25519')
+    const server = new Server({ hostKeys: [hostKey.private, rsaKey.private] }, (conn) => {
+      conn.on('authentication', (ctx) => {
+        ctx.accept()
+      })
+      conn.on('error', () => undefined)
+    })
+    await new Promise<void>((resolveFn) => server.listen(0, '127.0.0.1', resolveFn))
+    const { port } = server.address() as AddressInfo
+    const dir = await mkdtemp(join(tmpdir(), 'known-hosts-'))
+    const reach = async (known: string): Promise<void> => {
+      const knownHosts = join(dir, 'known_hosts')
+      await writeFile(knownHosts, `[127.0.0.1]:${String(port)} ${known}\n`)
+      const runtime = new SSHMachine('box', {
+        host: '127.0.0.1',
+        port,
+        username: 'test',
+        privateKey: utils.generateKeyPairSync('ed25519').private,
+        knownHosts,
+      })
+      try {
+        await withAgentSock(undefined, () => runtime.connect())
+      } finally {
+        await runtime.close()
+      }
+    }
+    try {
+      await reach(hostKey.public)
+      // The server offers ed25519 first; listing only its RSA key still connects.
+      await reach(rsaKey.public)
+      await expect(reach(other.public)).rejects.toThrow(
+        'Host key is not trusted for host 127.0.0.1',
+      )
+    } finally {
+      server.close()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it("registers under the config name 'ssh'", () => {
     const machine = buildMachine('box', { provider: 'ssh', host: 'box' })
     expect(machine).toBeInstanceOf(SSHMachine)

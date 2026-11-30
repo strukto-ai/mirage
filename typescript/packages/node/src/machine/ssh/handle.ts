@@ -15,7 +15,7 @@
 import { constants } from 'node:os'
 import { Readable } from 'node:stream'
 import { once } from 'node:events'
-import { connectOptions } from '../../utils/ssh.ts'
+import { connectOptions, hostKeyError } from '../../utils/ssh.ts'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
 import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { currentCaller } from '@struktoai/mirage-core/context/session_context'
@@ -90,6 +90,7 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
       undefined,
       undefined,
       this.config.privateKey,
+      this.config.knownHosts,
     )
     await new Promise<void>((resolveFn, rejectFn) => {
       client.on('ready', () => {
@@ -98,7 +99,9 @@ export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeT
         client.setNoDelay(true)
         resolveFn()
       })
-      client.on('error', rejectFn)
+      client.on('error', (error) => {
+        rejectFn(hostKeyError(error, opts.host ?? this.config.host))
+      })
       client.on('close', () => {
         if (this.client === client) {
           this.client = null

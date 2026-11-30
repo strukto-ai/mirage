@@ -25,6 +25,7 @@ def connect_options(
     timeout: int,
     private_key: str | None = None,
     ssh_config: bool = True,
+    known_hosts: str | None = None,
 ) -> dict[str, Any]:
     """Shared SSH connection and authentication options.
 
@@ -41,9 +42,12 @@ def connect_options(
             after the one at ``identity_file``; with it set, the SSH
             agent and Kerberos are not tried.
         ssh_config (bool): whether to read ``~/.ssh/config``.
+        known_hosts (str | None): path to a ``known_hosts`` file the
+            server's host key must be listed in; None checks no host key.
     """
     options: dict[str, Any] = {
         "host": hostname or host,
+        "known_hosts": known_hosts,
         "connect_timeout": timeout,
         "login_timeout": timeout,
     }

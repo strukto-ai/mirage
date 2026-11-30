@@ -134,7 +134,8 @@ and permissions.
 ## Notes
 
 - `host` is also the address unless `hostname` overrides it; `port`,
-  `username`, `identity_file`, `private_key` and `timeout` are optional.
+  `username`, `identity_file`, `private_key`, `known_hosts` and `timeout` are
+  optional.
   Authentication is a key or an agent, never a password.
 - `private_key` takes the key's own text rather than a path, so a
   [credential pointer](/home/service-credentials#pointer-fields) can read it
@@ -142,10 +143,12 @@ and permissions.
   Kerberos.
 - In Python, `host` also matches a `~/.ssh/config` alias; `ssh_config: false`
   leaves the file unread.
+- `known_hosts` names a `known_hosts` file the machine's host key is
+  checked against; an unknown or changed key refuses the connection.
 - The machine's login shell must be POSIX-compatible. Commands use the
   session's working directory and environment.
 
 <Warning>
-  Host keys are not verified, so treat the network path to the machine as
-  trusted.
+  Without `known_hosts`, host keys are not verified, so treat the network path
+  to the machine as trusted.
 </Warning>

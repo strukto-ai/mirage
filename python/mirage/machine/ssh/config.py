@@ -41,6 +41,9 @@ class SSHMachineConfig(MachineConfig):
             after ``identity_file``'s. When set, the SSH agent and
             Kerberos are not tried.
         ssh_config (bool): whether to read ``~/.ssh/config``.
+        known_hosts (str | None): path to a ``known_hosts`` file (``~``
+            expands) the machine's host key is checked against; None
+            checks no host key.
         timeout (int): connect timeout in seconds.
     """
 
@@ -51,6 +54,7 @@ class SSHMachineConfig(MachineConfig):
     identity_file: str | None = None
     private_key: str | None = None
     ssh_config: bool = True
+    known_hosts: str | None = None
     timeout: int = 30
 
     def __post_init__(self) -> None:
