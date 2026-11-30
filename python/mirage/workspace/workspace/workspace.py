@@ -42,6 +42,7 @@ from mirage.bridge.sync import SyncBridge, handed
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
+from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import owns_argv
@@ -489,6 +490,8 @@ class Workspace:
         self._close_lock = asyncio.Lock()
         self._meta_lock = asyncio.Lock()
         self._meta_loop: asyncio.AbstractEventLoop | None = None
+        self._landings_lock = asyncio.Lock()
+        self._landings_finished = False
         self._sync_bridge = SyncBridge()
         # mounts reused from another live workspace (copy() / load
         # VFS overrides) stay open here; their origin closes them.
@@ -632,6 +635,7 @@ class Workspace:
         self._registry.set_reconciler(self._dispatcher.reconciler)
         self._registry.set_dispatch(self._dispatcher.dispatch)
         self._registry.set_write_out(self._dispatcher.write_out)
+        self._dispatcher.set_landings(self._meta)
         self._events = EventManager(self._registry)
 
         # The machines come first: a workspace with machines mounts their
@@ -3431,9 +3435,9 @@ class Workspace:
         The discovery record resolves first so a minted default session
         id can adopt the stored pointer before hydration keys off it. The
         first call also starts stopping what lapsed instances of the
-        workspace left running (``JobTable.stop_lapsed``). Closing waits
-        for the record's write in flight, so it never races the state's
-        drop.
+        workspace left running (``JobTable.stop_lapsed``) and finishes
+        the staged landings a crash cut off in them. Closing waits for
+        the record's write in flight, so it never races the state's drop.
         """
         self._sync_bridge.observe()
         self.job_table.stop_lapsed()
@@ -3444,6 +3448,67 @@ class Workspace:
             finally:
                 self._meta_loop = None
         await self._session_mgr.ensure_loaded()
+        await self._finish_landings()
+
+    async def _finish_landings(self) -> None:
+        """Finish, once per process, the staged landings a crash cut off
+        in lapsed instances of the workspace, as the default session, and
+        warn of the files no restart can finish. One that fails stays
+        recorded for the next start."""
+        async with self._landings_lock:
+            if self._landings_finished:
+                return
+            self._landings_finished = True
+            if not self._meta.keeps_landings:
+                return
+            try:
+                landings = await self._meta.lapsed_landings()
+            except Exception as exc:
+                logger.warning(
+                    "could not read the staged writes a crash cut off: %s",
+                    exc,
+                )
+                return
+            if not landings:
+                return
+            token = set_current_session(
+                self._session_mgr.get(self._session_mgr.default_id),
+                owner=self._session_mgr,
+            )
+            try:
+                for landing in landings:
+                    try:
+                        await self._finish_landing(landing)
+                    except Exception as exc:
+                        logger.warning(
+                            "could not finish the staged writes a crash cut "
+                            "off; the next start tries again: %s",
+                            exc,
+                        )
+            finally:
+                reset_caller(token)
+
+    async def _finish_landing(self, landing: StagedLanding) -> None:
+        """Finish one landing a crash cut off, warn of the files it could
+        not, and forget it.
+
+        Args:
+            landing (StagedLanding): the landing the record kept.
+        """
+        unfinished = await self._dispatcher.finish_landing(
+            landing, current_caller()
+        )
+        if unfinished:
+            logger.warning(
+                "a crash cut off staged writes; these files may hold their "
+                "old content or part of the new: %s%s",
+                ", ".join(unfinished),
+                ""
+                if self._cache.outlives_process
+                else " (a Redis cache keeps staged writes, so a restart can "
+                "finish them)",
+            )
+        await self._meta.end_landing(landing.unit)
 
     async def _meta_settled(self) -> None:
         """Wait out a metadata record write in flight."""

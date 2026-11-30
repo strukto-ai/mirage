@@ -12,10 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { CacheConfig } from '@struktoai/mirage-core/cache/file/config'
+import type { CacheConfig, CacheType } from '@struktoai/mirage-core/cache/file/config'
+import { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
+import type { StagedFile, StagedLanding } from '@struktoai/mirage-core/cache/staged/types'
 import { MountMode, ReadPolicy, type ReadSpec, WritePolicy } from '@struktoai/mirage-core/types'
+import { Dispatcher } from '@struktoai/mirage-core/workspace/dispatcher/dispatcher'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { SessionManager } from '@struktoai/mirage-core/workspace/session/manager'
+import { RAMWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/ram'
+import { registerFileCacheStore } from '@struktoai/mirage-core/workspace/workspace/cache'
+import { WorkspaceMeta } from '@struktoai/mirage-core/workspace/workspace/meta'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installS3Mock, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
 import { s3Vfs } from '../../../tests/test-utils.ts'
 import { Workspace } from '../../workspace.ts'
@@ -171,5 +178,148 @@ describe('staged writes on an S3 mount', () => {
     )
     expect([code, err]).toEqual([1, 'bash: line 1: /s3/b: Disk quota exceeded\n'])
     expect([stored('a'), stored('b')]).toEqual(['1234', null])
+  })
+
+  describe('after a crash', () => {
+    class LastingStore extends RAMWorkspaceStateStore {
+      override readonly outlivesProcess: boolean = true
+    }
+    interface Landing {
+      land: (
+        this: unknown,
+        mount: unknown,
+        files: readonly StagedFile[],
+        caller: unknown,
+      ) => Promise<void>
+      uncommit: (landing: unknown) => Promise<void>
+    }
+    const landing = Dispatcher.prototype as unknown as Landing
+    let shared: RAMFileCacheStore
+    registerFileCacheStore('staged-crash' as CacheType, () => shared)
+
+    const lapsed = (store: RAMWorkspaceStateStore): Promise<StagedLanding[]> =>
+      new WorkspaceMeta('w', store, new SessionManager('default'), false, {
+        owner: () => Promise.resolve({ host: '', pid: 0, started: 0 }),
+        ownerRuns: () => Promise.resolve(false),
+      }).lapsedLandings()
+
+    const restarted = (store: RAMWorkspaceStateStore): Workspace =>
+      new Workspace(
+        { '/s3': new Mount(s3Vfs(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }) },
+        {
+          mode: MountMode.WRITE,
+          store,
+          workspaceId: 'w',
+          cache: { type: 'staged-crash' as CacheType, limit: 0 },
+        },
+      )
+
+    // Land /s3/f of a two-file landing, then stop as a crash would: nothing
+    // after it runs, so its record stays, and the workspace's close leaves
+    // the cache as a crash leaves it.
+    const crashAfterOneFile = async (store: RAMWorkspaceStateStore): Promise<void> => {
+      const land = landing.land
+      const cut = vi.spyOn(landing, 'land').mockImplementation(async function (
+        this: unknown,
+        mount,
+        files,
+        caller,
+      ) {
+        const first = files.filter((held) => held.path.virtual === '/s3/f')
+        await land.call(this, mount, first, caller)
+        throw new Error('crash')
+      })
+      const kept = vi.spyOn(landing, 'uncommit').mockResolvedValue(undefined)
+      const ws = restarted(store)
+      await expect(
+        ws.vfs.batchWrite([
+          ['/s3/f', ENC.encode('mine\n')],
+          ['/s3/n', ENC.encode('new\n')],
+        ]),
+      ).rejects.toThrow('crash')
+      cut.mockRestore()
+      kept.mockRestore()
+      const clear = vi.spyOn(shared, 'clear').mockResolvedValue(undefined)
+      const close = vi.spyOn(shared, 'close').mockResolvedValue(undefined)
+      await ws.close()
+      clear.mockRestore()
+      close.mockRestore()
+    }
+
+    it.each([
+      ['redis', true],
+      ['ram', false],
+    ] as const)('lets a restart finish a landing a crash cut off (%s)', async (_, outlives) => {
+      // The first file landed before the crash and moved, so the restart
+      // leaves it; the second is still missing as it was, so the restart
+      // writes it from the bytes the cache kept. A cache that does not
+      // outlive the process kept none, so the restart can only name the file.
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = outlives
+      const store = new LastingStore()
+      await crashAfterOneFile(store)
+      expect([stored('f'), stored('n')]).toEqual(['mine\n', null])
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        const ws = restarted(store)
+        built.push(ws)
+        const kept = (await lapsed(store)).flatMap((each) =>
+          each.files.flatMap((file) => file.kept ?? []),
+        )
+        expect(kept).toHaveLength(outlives ? 2 : 0)
+        expect((await run(ws, 'cat /s3/f'))[1]).toBe('mine\n')
+        expect(stored('n')).toBe(outlives ? 'new\n' : null)
+        const warned = warn.mock.calls.some(
+          ([message]) =>
+            String(message).includes('/s3/n') && String(message).includes('Redis cache'),
+        )
+        expect(warned).toBe(!outlives)
+        expect(await lapsed(store)).toEqual([])
+        expect(await Promise.all(kept.map((key) => shared.get(key)))).toEqual(kept.map(() => null))
+      } finally {
+        stopped.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('lands without a record when the record cannot be written', async () => {
+      shared = new RAMFileCacheStore()
+      const refused = vi
+        .spyOn(WorkspaceMeta.prototype, 'beginLanding')
+        .mockRejectedValue(new Error('store down'))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        const ws = restarted(new LastingStore())
+        built.push(ws)
+        expect(
+          await ws.vfs.batchWrite([
+            ['/s3/f', ENC.encode('mine\n')],
+            ['/s3/n', ENC.encode('new\n')],
+          ]),
+        ).toEqual([null, null])
+        expect([stored('f'), stored('n')]).toEqual(['mine\n', 'new\n'])
+        expect(
+          warn.mock.calls.some(([message]) => String(message).includes('without a record')),
+        ).toBe(true)
+      } finally {
+        refused.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('leaves no record once a landing finishes', async () => {
+      shared = new RAMFileCacheStore()
+      const store = new LastingStore()
+      const ws = restarted(store)
+      built.push(ws)
+      expect(
+        await ws.vfs.batchWrite([
+          ['/s3/f', ENC.encode('mine\n')],
+          ['/s3/n', ENC.encode('new\n')],
+        ]),
+      ).toEqual([null, null])
+      expect(await lapsed(store)).toEqual([])
+    })
   })
 })

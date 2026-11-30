@@ -16,3 +16,12 @@
 # to a staged mount fails with EDQUOT: ``staged_limit`` in the ``cache:``
 # block overrides it.
 STAGED_LIMIT = "64MB"
+
+# Where a landing keeps a file's bytes in a cache that outlives the process,
+# so a restart after a crash can finish writing it; the landing's id and the
+# file's place in it follow.
+KEPT_KEY = "staged:"
+
+# How long, in seconds, kept bytes outlive a landing that no restart
+# finished.
+KEPT_TTL = 7 * 24 * 3600

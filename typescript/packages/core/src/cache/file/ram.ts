@@ -25,6 +25,7 @@ import { type FileCacheMixin, validateMaxDrainBytes } from './mixin.ts'
 import { tokenOrNull } from './utils.ts'
 
 export class RAMFileCacheStore extends RAMVFS implements FileCacheMixin {
+  outlivesProcess = false
   private readonly entries = new Map<string, CacheEntry>()
   private readonly lock = new KeyLock()
   private readonly limit: number

@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import type { StagedLanding } from '../../cache/staged/types.ts'
+import { OwnRead } from '../../cache/types.ts'
 import type { MachineOwner, MachineStart } from '../../machine/types.ts'
 import { SessionManager } from '../session/manager.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
@@ -110,5 +112,54 @@ describe('WorkspaceMeta machine starts', () => {
     const starts = await record.machineStarts()
     expect(Object.keys(starts)).toEqual(['__proto__'])
     expect(Object.getPrototypeOf(starts)).toBe(Object.prototype)
+  })
+})
+
+const LANDING: StagedLanding = {
+  unit: 'u1',
+  files: [
+    { path: '/s3/a', prefix: '/s3/', before: 'etag-a', appended: false, kept: 'staged:u1/0' },
+    { path: '/s3/b', prefix: '/s3/', before: OwnRead.ABSENT, appended: false, kept: 'staged:u1/1' },
+    { path: '/s3/log', prefix: '/s3/', before: null, appended: true, kept: null },
+  ],
+}
+
+function stopped(store: RAMWorkspaceStateStore, runs: boolean | null): WorkspaceMeta {
+  return new WorkspaceMeta('ws1', store, new SessionManager('default'), false, {
+    owner: () => Promise.resolve(NOBODY),
+    ownerRuns: () => Promise.resolve(runs),
+  })
+}
+
+class LastingStore extends RAMWorkspaceStateStore {
+  override readonly outlivesProcess: boolean = true
+}
+
+describe('WorkspaceMeta staged landings', () => {
+  it('counts a landing lapsed only once its owner stops', async () => {
+    const store = new RAMWorkspaceStateStore()
+    await meta(store).beginLanding(LANDING)
+    expect(await stopped(store, true).lapsedLandings()).toEqual([])
+    expect(await stopped(store, null).lapsedLandings()).toEqual([])
+    expect(await stopped(store, false).lapsedLandings()).toEqual([LANDING])
+  })
+
+  it('forgets an ended landing and spares the machine starts', async () => {
+    const store = new RAMWorkspaceStateStore()
+    const record = stopped(store, false)
+    await record.beginLanding(LANDING)
+    await record.beginStart('box', start('mine'))
+    await record.endLanding('u1')
+    await record.endLanding('u1')
+    expect(await record.lapsedLandings()).toEqual([])
+    expect(await record.startOf('box')).toEqual(start('mine'))
+  })
+
+  it('keeps landings only where the sessions group outlives the process', () => {
+    expect([
+      meta(new RAMWorkspaceStateStore()).keepsLandings,
+      meta(new LastingStore()).keepsLandings,
+      meta(new RAMWorkspaceStateStore({ sessions: new LastingStore() })).keepsLandings,
+    ]).toEqual([false, true, true])
   })
 })

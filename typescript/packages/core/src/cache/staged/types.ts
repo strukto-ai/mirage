@@ -35,3 +35,41 @@ export interface StagedFile {
   readonly vis: Visibility | null
   readonly appended: boolean
 }
+
+/**
+ * One file of a landing the workspace records until every file of it is
+ * written, so a restart after a crash can finish it. `before` is the
+ * version the store held when the landing began: ABSENT for no file, null
+ * for a store that keeps none, so a restart cannot tell whether it landed.
+ * `kept` is the cache key its bytes are kept under, null when they are not
+ * kept: the cache does not outlive the process, or `before` is null.
+ * Mirrors Python's `LandedFile`.
+ */
+export interface LandedFile {
+  readonly path: string
+  readonly prefix: string
+  readonly before: Measured | null
+  readonly appended: boolean
+  readonly kept: string | null
+}
+
+/**
+ * A landing under way: the files of one unit that passed its check and are
+ * being written. Mirrors Python's `StagedLanding`.
+ */
+export interface StagedLanding {
+  readonly unit: string
+  readonly files: readonly LandedFile[]
+}
+
+/**
+ * Where the workspace records the landings under way, so a restart after a
+ * crash finds the ones it cut off. `keepsLandings` is whether a record
+ * outlives the process, so one is worth writing. Mirrors Python's
+ * `LandingMemory`.
+ */
+export interface LandingMemory {
+  readonly keepsLandings: boolean
+  beginLanding(landing: StagedLanding): Promise<void>
+  endLanding(unit: string): Promise<void>
+}

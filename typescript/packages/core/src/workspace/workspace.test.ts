@@ -510,6 +510,7 @@ describe('Workspace custom cache option', () => {
     }
     readonly cacheSize = 0
     readonly cacheLimit = 1 << 20
+    readonly outlivesProcess = false
     get(key: string): Promise<Uint8Array | null> {
       this.getCalls++
       return Promise.resolve(this.store.get(key) ?? null)

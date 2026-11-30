@@ -256,6 +256,13 @@ way. Any writable mount takes it.
   own writes. Other commands and sessions see the files once they land.
 - SQL, Redis and RAM mounts take a command's files in one request, so they
   land all together or not at all. Other stores take them in parallel.
+- A crash while another store takes the files can leave some written. When
+  the [sessions store](/home/infrastructure/sessions) is not `ram`, the
+  workspace's next start finishes them: with the
+  [file cache](/home/infrastructure/file-cache#on-redis) on Redis, it writes
+  each file the crash left as it was from the bytes the cache kept, and
+  leaves any file changed since. Without a Redis cache, it logs the files it
+  could not finish.
 - A file that changed since the session read it is checked as under
   `write: conditional`, on the stores that version files: the S3 family, Box,
   Dropbox, Google Drive, GitHub, GridFS and Hugging Face. None of the

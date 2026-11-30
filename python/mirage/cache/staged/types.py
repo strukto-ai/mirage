@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import dataclass
+from typing import Protocol
 
 from mirage.cache.types import Measured
 from mirage.types import PathSpec, Visibility
@@ -47,3 +48,68 @@ class StagedFile:
     base: Measured | None
     vis: Visibility | None = None
     appended: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class LandedFile:
+    """One file of a landing the workspace records until every file of it
+    is written, so a restart after a crash can finish it.
+
+    Args:
+        path (str): the file's virtual path.
+        prefix (str): the prefix of the mount it lands on.
+        before (Measured | None): the version the store held when the
+            landing began: ABSENT for no file, None for a store that
+            keeps none, so a restart cannot tell whether it landed.
+        appended (bool): the file lands as an append of its bytes.
+        kept (str | None): the cache key its bytes are kept under, None
+            when they are not kept: the cache does not outlive the
+            process, or ``before`` is None.
+    """
+
+    path: str
+    prefix: str
+    before: Measured | None
+    appended: bool
+    kept: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class StagedLanding:
+    """A landing under way: the files of one unit that passed its check
+    and are being written.
+
+    Args:
+        unit (str): the landing's id.
+        files (tuple[LandedFile, ...]): its files.
+    """
+
+    unit: str
+    files: tuple[LandedFile, ...]
+
+
+class LandingMemory(Protocol):
+    """Where the workspace records the landings under way, so a restart
+    after a crash finds the ones it cut off."""
+
+    @property
+    def keeps_landings(self) -> bool:
+        """Whether a record outlives the process, so one is worth
+        writing."""
+        ...
+
+    async def begin_landing(self, landing: StagedLanding) -> None:
+        """Record ``landing`` as under way.
+
+        Args:
+            landing (StagedLanding): the landing.
+        """
+        ...
+
+    async def end_landing(self, unit: str) -> None:
+        """Forget the landing ``unit``, done or given up.
+
+        Args:
+            unit (str): the landing's id.
+        """
+        ...

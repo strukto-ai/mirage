@@ -14,9 +14,12 @@
 
 import pytest
 
+from mirage.cache.staged.types import LandedFile, StagedLanding
+from mirage.cache.types import OwnRead
 from mirage.machine.types import MachineOwner, MachineStart
 from mirage.workspace.session import SessionManager
 from mirage.workspace.store.disk import DiskWorkspaceStateStore
+from mirage.workspace.store.ram import RAMWorkspaceStateStore
 from mirage.workspace.workspace.meta import WorkspaceMeta
 
 
@@ -136,3 +139,57 @@ async def test_a_machine_named_proto_lists_its_start(tmp_path):
     meta = _meta(str(tmp_path))
     await meta.begin_start("__proto__", _start("a"))
     assert await meta.machine_starts() == {"__proto__": _start("a")}
+
+
+LANDING = StagedLanding(
+    "u1",
+    (
+        LandedFile("/s3/a", "/s3/", "etag-a", False, "staged:u1/0"),
+        LandedFile("/s3/b", "/s3/", OwnRead.ABSENT, False, "staged:u1/1"),
+        LandedFile("/s3/log", "/s3/", None, True, None),
+    ),
+)
+
+
+@pytest.mark.asyncio
+async def test_a_landing_is_lapsed_only_once_its_owner_stops(tmp_path):
+    meta = _meta(str(tmp_path))
+    await meta.begin_landing(LANDING)
+    assert await _meta(str(tmp_path)).lapsed_landings() == []
+    stopped = _meta(str(tmp_path))
+
+    async def gone(owner: MachineOwner) -> bool:
+        return False
+
+    stopped.owner_runs = gone  # type: ignore[method-assign]
+    assert await stopped.lapsed_landings() == [LANDING]
+
+
+@pytest.mark.asyncio
+async def test_an_ended_landing_is_forgotten(tmp_path):
+    meta = _meta(str(tmp_path))
+
+    async def gone(owner: MachineOwner) -> bool:
+        return False
+
+    meta.owner_runs = gone  # type: ignore[method-assign]
+    await meta.begin_landing(LANDING)
+    await meta.begin_start("box", _start("mine"))
+    await meta.end_landing("u1")
+    await meta.end_landing("u1")
+    assert await meta.lapsed_landings() == []
+    assert await meta.start_of("box") == _start("mine")
+
+
+def test_only_a_store_that_outlives_the_process_keeps_landings(tmp_path):
+    ram = WorkspaceMeta(
+        "ws1",
+        RAMWorkspaceStateStore(),
+        SessionManager("default"),
+        "default",
+        False,
+    )
+    assert (ram.keeps_landings, _meta(str(tmp_path)).keeps_landings) == (
+        False,
+        True,
+    )

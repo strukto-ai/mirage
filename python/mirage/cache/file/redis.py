@@ -60,6 +60,8 @@ def _text(value: bytes | str | None) -> str | None:
 
 
 class RedisFileCacheStore(RedisVFS, FileCacheMixin):
+    outlives_process = True
+
     def __init__(
         self,
         cache_limit: str | int = "512MB",

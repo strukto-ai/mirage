@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import AsyncIterator, Callable
 
 import pytest
@@ -19,8 +20,13 @@ import pytest_asyncio
 
 from mirage import Mount, MountMode, Workspace, WritePolicy
 from mirage.cache.file.config import CacheConfig
+from mirage.cache.file.ram import RAMFileCacheStore
+from mirage.machine.types import MachineOwner
 from mirage.types import ReadPolicy, ReadSpec
 from mirage.vfs.s3 import S3VFS, S3Config
+from mirage.workspace.dispatcher.dispatcher import Dispatcher
+from mirage.workspace.store.disk import DiskWorkspaceStateStore
+from mirage.workspace.workspace.meta import WorkspaceMeta
 from tests.e2e.s3_mock import (
     MultiBucketS3Client,
     MultiBucketSession,
@@ -197,3 +203,127 @@ async def test_a_write_past_the_staged_limit_is_edquot(fake, workspaces):
     assert err == "bash: line 1: /s3/b: Disk quota exceeded\n"
     assert fake.buckets["b"]["a"] == b"1234"
     assert "b" not in fake.buckets["b"]
+
+
+class _Crash(Exception):
+    pass
+
+
+def _restarted(root: str) -> Workspace:
+    return Workspace(
+        {
+            "/s3": Mount(
+                S3VFS(S3Config(bucket="b", region="us-east-1")),
+                mode=MountMode.WRITE,
+                write=WritePolicy.STAGED,
+            )
+        },
+        mode=MountMode.WRITE,
+        store=DiskWorkspaceStateStore(root),
+        workspace_id="w",
+    )
+
+
+async def _crash_after_one_file(
+    monkeypatch: pytest.MonkeyPatch, root: str, cache: RAMFileCacheStore
+) -> None:
+    """Land /s3/f of a two-file landing, then stop as a crash would:
+    nothing after it runs, so its record stays, and the workspace's close
+    leaves the cache as a crash leaves it."""
+    land = Dispatcher._land
+
+    async def first_only(self, mount, files, caller):
+        await land(
+            self,
+            mount,
+            [held for held in files if held.path.virtual == "/s3/f"],
+            caller,
+        )
+        raise _Crash()
+
+    async def kept(*args) -> None:
+        return None
+
+    ws = _restarted(root)
+    with monkeypatch.context() as m:
+        m.setattr(Dispatcher, "_land", first_only)
+        m.setattr(Dispatcher, "_uncommit", kept)
+        with pytest.raises(_Crash):
+            await ws.vfs.batch_write(
+                [("/s3/f", b"mine\n"), ("/s3/n", b"new\n")]
+            )
+        m.setattr(cache, "clear", kept)
+        await ws.close()
+
+
+async def _stopped(self, owner: MachineOwner) -> bool:
+    return False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outlives", [True, False], ids=["redis", "ram"])
+async def test_a_restart_finishes_a_landing_a_crash_cut_off(
+    fake, monkeypatch, tmp_path, caplog, outlives
+):
+    """The first file landed before the crash and moved, so the restart
+    leaves it; the second is still missing as it was, so the restart
+    writes it from the bytes the cache kept. A cache that does not outlive
+    the process kept none, so the restart can only name the file."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = outlives
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    assert (fake.buckets["b"]["f"], "n" in fake.buckets["b"]) == (
+        b"mine\n",
+        False,
+    )
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    ws = _restarted(str(tmp_path))
+    (landing,) = await ws._meta.lapsed_landings()
+    kept = [file.kept for file in landing.files if file.kept is not None]
+    assert len(kept) == (2 if outlives else 0)
+    with caplog.at_level(logging.WARNING):
+        assert (await _run(ws, "cat /s3/f"))[1] == "mine\n"
+    assert fake.buckets["b"].get("n") == (b"new\n" if outlives else None)
+    warned = "/s3/n" in caplog.text and "Redis cache" in caplog.text
+    assert warned is not outlives
+    assert await ws._meta.lapsed_landings() == []
+    assert [await cache.get(key) for key in kept] == [None] * len(kept)
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_landing_that_finishes_leaves_no_record(
+    fake, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    ws = _restarted(str(tmp_path))
+    assert await ws.vfs.batch_write(
+        [("/s3/f", b"mine\n"), ("/s3/n", b"new\n")]
+    ) == [None, None]
+    assert await ws._meta.lapsed_landings() == []
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_landing_whose_record_fails_still_lands(
+    fake, monkeypatch, tmp_path, caplog
+):
+    async def refused(self, landing):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr(WorkspaceMeta, "begin_landing", refused)
+    ws = _restarted(str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        assert await ws.vfs.batch_write(
+            [("/s3/f", b"mine\n"), ("/s3/n", b"new\n")]
+        ) == [None, None]
+    assert (fake.buckets["b"]["f"], fake.buckets["b"]["n"]) == (
+        b"mine\n",
+        b"new\n",
+    )
+    assert "without a record" in caplog.text
+    await ws.close()

@@ -14,6 +14,7 @@
 
 import { FileStat, FileType, type PathSpec } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
+import { KEPT_KEY } from './constants.ts'
 
 /**
  * The whole content a write leaves a file holding `current`, as the
@@ -57,4 +58,9 @@ export function heldStat(
     return new FileStat({ name, size, modified, type: FileType.FILE })
   }
   return stat.with({ size, modified, fingerprint: null, revision: null })
+}
+
+/** The cache key a landing keeps one file's bytes under. Mirrors Python's `kept_key`. */
+export function keptKey(unit: string, at: number): string {
+  return `${KEPT_KEY}${unit}/${String(at)}`
 }

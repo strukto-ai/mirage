@@ -65,6 +65,7 @@ export interface RedisFileCacheOptions extends RedisVFSOptions {
 }
 
 export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
+  readonly outlivesProcess = true
   // Advisory only: unlike the RAM store there is no client-side LRU, so
   // nothing evicts on overflow. Cap memory on the Redis server instead
   // (maxmemory + maxmemory-policy allkeys-lru) to approximate the RAM

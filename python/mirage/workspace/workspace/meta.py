@@ -15,6 +15,8 @@
 import time
 from collections.abc import Callable
 
+from mirage.cache.staged.types import LandedFile, StagedLanding
+from mirage.cache.types import OwnRead
 from mirage.machine.program import host_owner, owner_runs
 from mirage.machine.types import MachineOwner, MachineStart
 from mirage.types import JsonValue
@@ -27,6 +29,32 @@ from mirage.workspace.store import WorkspaceStateStore
 MachineChange = Callable[[dict[str, JsonValue], dict[str, JsonValue]], bool]
 
 
+def _owner_from(value: JsonValue) -> MachineOwner | None:
+    """The process a record entry names; None for a value that is not
+    one.
+
+    Args:
+        value (JsonValue): the entry's ``owner``.
+    """
+    if not isinstance(value, dict):
+        return None
+    host, pid, started = (value.get(k) for k in ("host", "pid", "started"))
+    if not isinstance(host, str) or not isinstance(pid, int):
+        return None
+    if not isinstance(started, (int, float)):
+        return None
+    return MachineOwner(host, pid, float(started))
+
+
+def _owner_entry(owner: MachineOwner) -> dict[str, JsonValue]:
+    """``owner`` as the record keeps it.
+
+    Args:
+        owner (MachineOwner): the process.
+    """
+    return {"host": owner.host, "pid": owner.pid, "started": owner.started}
+
+
 def _start_from(value: JsonValue) -> MachineStart | None:
     """The start a record entry keeps; None for an entry that is not one.
 
@@ -35,19 +63,13 @@ def _start_from(value: JsonValue) -> MachineStart | None:
     """
     if not isinstance(value, dict):
         return None
-    tag, owner, at = value.get("tag"), value.get("owner"), value.get("at")
+    tag, at = value.get("tag"), value.get("at")
     if not isinstance(tag, str) or not isinstance(at, (int, float)):
         return None
-    if not isinstance(owner, dict):
+    owner = _owner_from(value.get("owner"))
+    if owner is None:
         return None
-    host, pid, started = (owner.get(k) for k in ("host", "pid", "started"))
-    if not isinstance(host, str) or not isinstance(pid, int):
-        return None
-    if not isinstance(started, (int, float)):
-        return None
-    return MachineStart(
-        tag, MachineOwner(host, pid, float(started)), float(at)
-    )
+    return MachineStart(tag, owner, float(at))
 
 
 def _start_entry(start: MachineStart) -> dict[str, JsonValue]:
@@ -56,12 +78,71 @@ def _start_entry(start: MachineStart) -> dict[str, JsonValue]:
     Args:
         start (MachineStart): the start under way.
     """
-    owner: dict[str, JsonValue] = {
-        "host": start.owner.host,
-        "pid": start.owner.pid,
-        "started": start.owner.started,
+    return {
+        "tag": start.tag,
+        "owner": _owner_entry(start.owner),
+        "at": start.at,
     }
-    return {"tag": start.tag, "owner": owner, "at": start.at}
+
+
+def _landed_entry(file: LandedFile) -> dict[str, JsonValue]:
+    """One file of a landing as the record keeps it.
+
+    Args:
+        file (LandedFile): the file.
+    """
+    before = file.before
+    return {
+        "path": file.path,
+        "prefix": file.prefix,
+        "before": before if isinstance(before, str) else None,
+        "absent": before is OwnRead.ABSENT,
+        "appended": file.appended,
+        "kept": file.kept,
+    }
+
+
+def _landed_from(value: JsonValue) -> LandedFile | None:
+    """The landing file a record entry keeps; None for one that is not.
+
+    Args:
+        value (JsonValue): one of the entry's ``files``.
+    """
+    if not isinstance(value, dict):
+        return None
+    path, prefix = value.get("path"), value.get("prefix")
+    before, kept = value.get("before"), value.get("kept")
+    if not isinstance(path, str) or not isinstance(prefix, str):
+        return None
+    if before is not None and not isinstance(before, str):
+        return None
+    if kept is not None and not isinstance(kept, str):
+        return None
+    return LandedFile(
+        path,
+        prefix,
+        OwnRead.ABSENT if value.get("absent") is True else before,
+        value.get("appended") is True,
+        kept,
+    )
+
+
+def _landing_from(unit: str, value: JsonValue) -> StagedLanding | None:
+    """The landing a record entry keeps; None for one that is not.
+
+    Args:
+        unit (str): the landing's id.
+        value (JsonValue): the entry under ``staged_landings``.
+    """
+    if not isinstance(value, dict):
+        return None
+    listed = value.get("files")
+    if not isinstance(listed, list):
+        return None
+    files = [_landed_from(each) for each in listed]
+    if any(file is None for file in files):
+        return None
+    return StagedLanding(unit, tuple(f for f in files if f is not None))
 
 
 class WorkspaceMeta:
@@ -315,19 +396,112 @@ class WorkspaceMeta:
         """
         return await owner_runs(owner)
 
+    @property
+    def keeps_landings(self) -> bool:
+        """Whether the record outlives the process, so a landing recorded
+        in it is found again after a crash."""
+        return self._store.meta_outlives_process
+
+    async def begin_landing(self, landing: StagedLanding) -> None:
+        """Record ``landing`` under the record's ``staged_landings``, with
+        this process as its owner, until ``end_landing`` forgets it.
+
+        Args:
+            landing (StagedLanding): the landing under way.
+        """
+        entry: dict[str, JsonValue] = {
+            "owner": _owner_entry(await self.owner()),
+            "at": time.time(),
+            "files": [_landed_entry(file) for file in landing.files],
+        }
+
+        def change(fields: dict[str, JsonValue]) -> bool:
+            kept = fields.get("staged_landings")
+            landings = dict(kept) if isinstance(kept, dict) else {}
+            landings[landing.unit] = entry
+            fields["staged_landings"] = landings
+            return True
+
+        await self._update(change)
+
+    async def end_landing(self, unit: str) -> None:
+        """Forget the landing ``unit``; nothing is written when the record
+        does not keep it.
+
+        Args:
+            unit (str): the landing's id.
+        """
+
+        def change(fields: dict[str, JsonValue]) -> bool:
+            kept = fields.get("staged_landings")
+            if not isinstance(kept, dict) or unit not in kept:
+                return False
+            landings = dict(kept)
+            del landings[unit]
+            fields["staged_landings"] = landings
+            return True
+
+        await self._update(change)
+
+    async def lapsed_landings(self) -> list[StagedLanding]:
+        """The landings the record keeps whose owner no longer runs: those
+        a crash cut off. One whose owner this host cannot see (another
+        host's process) is left to that host."""
+        record = await self._store.load_meta(self._workspace_id)
+        kept = record.get("staged_landings") if record is not None else None
+        if not isinstance(kept, dict):
+            return []
+        lapsed: list[StagedLanding] = []
+        for unit, value in kept.items():
+            landing = _landing_from(unit, value)
+            owner = (
+                _owner_from(value.get("owner"))
+                if isinstance(value, dict)
+                else None
+            )
+            if landing is None or owner is None:
+                continue
+            if await self.owner_runs(owner) is False:
+                lapsed.append(landing)
+        return lapsed
+
     async def _write(self, change: MachineChange) -> None:
         """Apply ``change`` to the record's ``machines`` and
         ``machine_starts`` as they are now, compare-and-set, so machines
-        started at once each land. Writes the record, as ``ensure`` would,
-        when there is none yet; a change that needs no write writes none.
+        started at once each land.
 
         Args:
             change (MachineChange): the change, asked again on a conflict.
         """
+
+        def on_record(fields: dict[str, JsonValue]) -> bool:
+            kept, began = fields.get("machines"), fields.get("machine_starts")
+            machines = dict(kept) if isinstance(kept, dict) else {}
+            starts = dict(began) if isinstance(began, dict) else {}
+            if not change(machines, starts):
+                return False
+            fields["machines"] = machines
+            fields["machine_starts"] = starts
+            return True
+
+        await self._update(on_record)
+
+    async def _update(
+        self, change: Callable[[dict[str, JsonValue]], bool]
+    ) -> None:
+        """Apply ``change`` to the record's fields as they are now,
+        compare-and-set. Writes the record, as ``ensure`` would, when there
+        is none yet; a change that needs no write writes none.
+
+        Args:
+            change (Callable[[dict[str, JsonValue]], bool]): changes a
+                copy of the fields in place, answering whether they need
+                writing; asked again on a conflict.
+        """
         for _ in range(CAS_MAX_RETRIES):
             existing = await self._store.load_meta(self._workspace_id)
-            stored = (
-                existing
+            fields: dict[str, JsonValue] = (
+                dict(existing)
                 if existing is not None
                 else {
                     "workspace_id": self._workspace_id,
@@ -335,18 +509,10 @@ class WorkspaceMeta:
                     "created_at": time.time(),
                 }
             )
-            kept, began = stored.get("machines"), stored.get("machine_starts")
-            machines = dict(kept) if isinstance(kept, dict) else {}
-            starts = dict(began) if isinstance(began, dict) else {}
-            if not change(machines, starts):
+            if not change(fields):
                 return
             expected = generation_of(existing)
-            fields = {
-                **stored,
-                "machines": machines,
-                "machine_starts": starts,
-                "generation": expected + 1,
-            }
+            fields["generation"] = expected + 1
             if await self._store.cas_set_meta(
                 self._workspace_id, fields, expected
             ):

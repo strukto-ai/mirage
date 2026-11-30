@@ -18,6 +18,7 @@ import errno
 import functools
 import logging
 import posixpath
+import uuid
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -36,9 +37,15 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.cache.lock import KeyLock
 from mirage.cache.manager import CacheManager
+from mirage.cache.staged.constants import KEPT_TTL
 from mirage.cache.staged.stage import Stage
-from mirage.cache.staged.types import StagedFile
-from mirage.cache.staged.utils import held_stat, rewritten
+from mirage.cache.staged.types import (
+    LandedFile,
+    LandingMemory,
+    StagedFile,
+    StagedLanding,
+)
+from mirage.cache.staged.utils import held_stat, kept_key, rewritten
 from mirage.cache.types import Measured, OwnRead
 from mirage.cache.write_batch import WriteBatch, WriteSeat
 from mirage.commands.builtin.utils.paths import (
@@ -618,6 +625,23 @@ def _seen_held(stage: Stage | None, call: "_Call", result: Any) -> Any:
     return held_stat(call.path, size, row, now_iso())
 
 
+def _cut_short(files: list[StagedFile], mounts: dict[str, MountEntry]) -> bool:
+    """Whether a crash could cut a landing off with some of its files
+    written: it takes more than one request. One file takes one, and so
+    does one mount whose store writes every file in one batch.
+
+    Args:
+        files (list[StagedFile]): the files about to land.
+        mounts (dict[str, MountEntry]): their mounts, by prefix.
+    """
+    if len(files) == 1:
+        return False
+    if len(mounts) > 1:
+        return True
+    mount = next(iter(mounts.values()))
+    return not mount.batches_write() or any(held.appended for held in files)
+
+
 def _session_id(caller: Caller) -> str:
     """The id of the session a call acts as, empty for the unbound host
     view; the same session the hides and modes above read.
@@ -990,6 +1014,17 @@ class Dispatcher:
         self._admit_write = admit_write
         self._writers = KeyLock()
         self._made = now_iso()
+        self._landings: LandingMemory | None = None
+
+    def set_landings(self, memory: LandingMemory | None) -> None:
+        """Where landings under way are recorded, so a restart after a
+        crash finishes the ones it cut off.
+
+        Args:
+            memory (LandingMemory | None): the workspace's record; None
+                records none.
+        """
+        self._landings = memory
 
     def _boundary(self, mount: MountEntry | None, caller: Caller) -> Boundary:
         """The policy boundary for an op on a path ``mount`` owns.
@@ -3647,9 +3682,10 @@ class Dispatcher:
         and a file that moved since refuses them all with STALE_WRITE,
         before any lands. Then each mount takes its files at once: the
         whole ones together, in one request where its store writes a
-        batch, and the appended ones as appends. The stage gives the
-        files up whatever happens, so a unit that cannot land leaves
-        nothing held.
+        batch, and the appended ones as appends. A landing that takes more
+        than one request is recorded while it runs (``_commit``), so a
+        restart after a crash can finish it. The stage gives the files up
+        whatever happens, so a unit that cannot land leaves nothing held.
 
         Args:
             stage (Stage): the unit's stage.
@@ -3673,32 +3709,232 @@ class Dispatcher:
                 if mount is None or mount.prefix != held.prefix:
                     raise enoent(held.path)
                 mounts[held.prefix] = mount
-            keys = sorted(
-                {
-                    f"{id(mounts[held.prefix].vfs)}:"
-                    f"{mount_key(held.path.virtual, held.prefix.rstrip('/'))}"
-                    for held in landing
-                }
-            )
             async with AsyncExitStack() as names:
-                for key in keys:
-                    await names.enter_async_context(
-                        self._writers.with_lock(key)
-                    )
+                await self._hold_names(
+                    names,
+                    [(h.path.virtual, mounts[h.prefix]) for h in landing],
+                )
                 await self._unchanged(landing, mounts)
+                recorded = await self._commit(landing, mounts)
+                try:
+                    await asyncio.gather(
+                        *(
+                            self._land(
+                                mount,
+                                [h for h in landing if h.prefix == prefix],
+                                caller,
+                            )
+                            for prefix, mount in mounts.items()
+                        )
+                    )
+                finally:
+                    if recorded is not None:
+                        await self._uncommit(recorded)
+        finally:
+            reset_caller(token)
+            stage.release(landing)
+
+    async def _hold_names(
+        self, names: AsyncExitStack, paths: list[tuple[str, MountEntry]]
+    ) -> None:
+        """Take the name of every file a landing writes, in one order, so
+        two landings never each wait on a name the other holds.
+
+        Args:
+            names (AsyncExitStack): holds the names until it closes.
+            paths (list[tuple[str, MountEntry]]): each virtual path with
+                its mount.
+        """
+        keys = sorted(
+            {
+                f"{id(mount.vfs)}:{mount_key(path, mount.prefix.rstrip('/'))}"
+                for path, mount in paths
+            }
+        )
+        for key in keys:
+            await names.enter_async_context(self._writers.with_lock(key))
+
+    async def _commit(
+        self, files: list[StagedFile], mounts: dict[str, MountEntry]
+    ) -> StagedLanding | None:
+        """Record a landing that passed its check, when a crash could cut
+        it off with some files written: it takes more than one request,
+        and the workspace's record outlives the process. Each file is
+        recorded with the version the store holds of it now, and where
+        the cache outlives the process too, its bytes are kept there, so
+        a restart writes the files the store still holds as they were. A
+        record that cannot be written leaves the landing to go on without
+        one, as it would on a store that keeps no record.
+
+        Args:
+            files (list[StagedFile]): the files about to land.
+            mounts (dict[str, MountEntry]): their mounts, by prefix.
+
+        Returns:
+            StagedLanding | None: the landing recorded; None when none
+            is.
+        """
+        memory = self._landings
+        if memory is None or not memory.keeps_landings:
+            return None
+        if not _cut_short(files, mounts):
+            return None
+        unit = uuid.uuid4().hex
+        befores = [held.base for held in files]
+        unread = [at for at, before in enumerate(befores) if before is None]
+        nows = await asyncio.gather(
+            *(
+                self._version_now(mounts[files[at].prefix], files[at].path)
+                for at in unread
+            )
+        )
+        for at, now in zip(unread, nows, strict=True):
+            befores[at] = now
+        keeps = self._cache.outlives_process
+        landed = tuple(
+            LandedFile(
+                held.path.virtual,
+                held.prefix,
+                before,
+                held.appended,
+                kept_key(unit, at) if keeps and before is not None else None,
+            )
+            for at, (held, before) in enumerate(
+                zip(files, befores, strict=True)
+            )
+        )
+        recorded = StagedLanding(unit, landed)
+        try:
+            await asyncio.gather(
+                *(
+                    self._cache.set(file.kept, held.data, ttl=KEPT_TTL)
+                    for file, held in zip(landed, files, strict=True)
+                    if file.kept is not None
+                )
+            )
+            await memory.begin_landing(recorded)
+        except Exception as exc:
+            logger.warning(
+                "staged files land without a record a restart could "
+                "finish: %s",
+                exc,
+            )
+            await self._drop_kept(recorded)
+            return None
+        return recorded
+
+    async def _uncommit(self, landing: StagedLanding) -> None:
+        """Forget a landing once its writes are done or failed, with the
+        bytes it kept. A record its store fails to forget stays harmless:
+        a restart writes only the files the store still holds as they
+        were before the landing.
+
+        Args:
+            landing (StagedLanding): the landing recorded.
+        """
+        if self._landings is not None:
+            try:
+                await self._landings.end_landing(landing.unit)
+            except Exception as exc:
+                logger.debug(
+                    "landing %s stays recorded: %s", landing.unit, exc
+                )
+        await self._drop_kept(landing)
+
+    async def _drop_kept(self, landing: StagedLanding) -> None:
+        """Drop the bytes a landing kept in the cache; ones the cache fails
+        to drop expire on their own.
+
+        Args:
+            landing (StagedLanding): the landing.
+        """
+        try:
+            await asyncio.gather(
+                *(
+                    self._cache.remove(file.kept)
+                    for file in landing.files
+                    if file.kept is not None
+                )
+            )
+        except Exception as exc:
+            logger.debug(
+                "landing %s keeps its bytes until they expire: %s",
+                landing.unit,
+                exc,
+            )
+
+    async def finish_landing(
+        self, landing: StagedLanding, caller: Caller
+    ) -> list[str]:
+        """Finish a landing a crash cut off. A file the store still holds
+        as it was when the landing began is written from the bytes the
+        cache kept; one that moved since was written by the landing, or
+        by someone after it, and stays as it is.
+
+        Args:
+            landing (StagedLanding): the landing the record kept.
+            caller (Caller): the caller the writes run under.
+
+        Returns:
+            list[str]: the files it could neither write nor find written:
+            their bytes were not kept, the store keeps no versions, or
+            their mount is gone.
+        """
+        caller = caller.changed({"stage": None})
+        token = bind_caller(caller)
+        unfinished: list[str] = []
+        try:
+            placed: list[tuple[LandedFile, MountEntry]] = []
+            for file in landing.files:
+                mount = self._namespace.try_mount_for(file.path)
+                if mount is None or mount.prefix != file.prefix:
+                    unfinished.append(file.path)
+                else:
+                    placed.append((file, mount))
+            async with AsyncExitStack() as names:
+                await self._hold_names(
+                    names, [(file.path, mount) for file, mount in placed]
+                )
+                nows = await asyncio.gather(
+                    *(
+                        self._version_now(
+                            mount, PathSpec.from_str_path(file.path)
+                        )
+                        for file, mount in placed
+                    )
+                )
+                redo: dict[str, list[StagedFile]] = {}
+                for (file, _), now in zip(placed, nows, strict=True):
+                    if file.before is not None and now != file.before:
+                        continue
+                    data = (
+                        await self._cache.get(file.kept)
+                        if file.kept is not None and file.before is not None
+                        else None
+                    )
+                    if data is None:
+                        unfinished.append(file.path)
+                        continue
+                    redo.setdefault(file.prefix, []).append(
+                        StagedFile(
+                            PathSpec.from_str_path(file.path),
+                            file.prefix,
+                            data,
+                            None,
+                            appended=file.appended,
+                        )
+                    )
+                mounts = {mount.prefix: mount for _, mount in placed}
                 await asyncio.gather(
                     *(
-                        self._land(
-                            mount,
-                            [h for h in landing if h.prefix == prefix],
-                            caller,
-                        )
-                        for prefix, mount in mounts.items()
+                        self._land(mounts[prefix], held, caller)
+                        for prefix, held in redo.items()
                     )
                 )
         finally:
             reset_caller(token)
-            stage.release(landing)
+        await self._drop_kept(landing)
+        return unfinished
 
     async def _unchanged(
         self, files: list[StagedFile], mounts: dict[str, MountEntry]

@@ -55,6 +55,8 @@ export interface WorkspaceStateStoreOverrides {
  * table it points into.
  */
 export abstract class WorkspaceStateStore {
+  /** Whether what the store holds outlives the process, so a restart after a crash still finds it. */
+  readonly outlivesProcess: boolean = true
   private readonly namespaceOverride: WorkspaceStateStore | null
   private readonly logsOverride: WorkspaceStateStore | null
   private readonly sessionsOverride: WorkspaceStateStore | null
@@ -88,6 +90,14 @@ export abstract class WorkspaceStateStore {
    */
   execution(workspaceId: string): ExecutionStore {
     return (this.executionOverride ?? this).makeExecution(workspaceId)
+  }
+
+  /**
+   * Whether the metadata record outlives the process: the store the
+   * sessions group lives on decides.
+   */
+  get metaOutlivesProcess(): boolean {
+    return (this.sessionsOverride ?? this).outlivesProcess
   }
 
   /** Read one workspace's metadata record; null when never written. */

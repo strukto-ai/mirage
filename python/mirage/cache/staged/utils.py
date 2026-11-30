@@ -14,6 +14,7 @@
 
 import dataclasses
 
+from mirage.cache.staged.constants import KEPT_KEY
 from mirage.types import FileStat, FileType, PathSpec
 
 
@@ -66,3 +67,13 @@ def held_stat(
     return dataclasses.replace(
         stat, size=size, modified=modified, fingerprint=None, revision=None
     )
+
+
+def kept_key(unit: str, at: int) -> str:
+    """The cache key a landing keeps one file's bytes under.
+
+    Args:
+        unit (str): the landing's id.
+        at (int): the file's place in the landing.
+    """
+    return f"{KEPT_KEY}{unit}/{at}"
