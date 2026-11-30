@@ -50,9 +50,11 @@ def connect_options(
         known_hosts (str | None): path to a ``known_hosts`` file the
             server's host key must be listed in; None checks no host key.
         match_known_hosts (Callable[[str, str, str, int | None],
-            Sequence[Sequence[Any]]]): asyncssh's ``match_known_hosts``;
-            the server is asked only for the types of keys it lists for
-            the host and does not revoke, as OpenSSH does.
+            Sequence[Sequence[Any]]]): asyncssh's ``match_known_hosts``.
+            asyncssh calls the matcher handed to it with the host, address
+            and port it resolved, and asks the server only for the types
+            of the keys it trusts, so a revoked key leaves the trusted
+            ones, as OpenSSH asks for none of its types.
     """
     options: dict[str, Any] = {
         "host": hostname or host,
@@ -81,15 +83,15 @@ def connect_options(
     if ssh_config is False:
         options["config"] = []
     if known_hosts is not None:
-        trusted, _, revoked, *_ = match_known_hosts(
-            known_hosts, options["host"], "", port
-        )
-        algs = [
-            alg.decode()
-            for key in trusted
-            if key not in revoked
-            for alg in key.sig_algorithms
-        ]
-        if algs:
-            options["server_host_key_algs"] = algs
+
+        def unrevoked(
+            host: str, addr: str, port: int | None
+        ) -> Sequence[Sequence[Any]]:
+            keys, ca_keys, revoked, *rest = match_known_hosts(
+                known_hosts, host, addr, port
+            )
+            trusted = [key for key in keys if key not in revoked]
+            return (trusted, ca_keys, revoked, *rest)
+
+        options["known_hosts"] = unrevoked
     return options

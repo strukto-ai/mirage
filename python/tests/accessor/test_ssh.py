@@ -47,13 +47,26 @@ def test_connect_kwargs_defaults():
     assert not {"agent_path", "gss_host", "config"} & kw.keys()
 
 
-def test_connect_kwargs_check_host_keys_against_known_hosts(tmp_path):
-    key = asyncssh.generate_private_key("ssh-ed25519")
+def test_connect_kwargs_trust_the_unrevoked_keys_known_hosts_lists(tmp_path):
+    kept = asyncssh.generate_private_key("ssh-ed25519")
+    revoked = asyncssh.generate_private_key("ssh-ed25519")
+    ca = asyncssh.generate_private_key("ssh-ed25519")
     known = tmp_path / "known_hosts"
-    known.write_bytes(b"dev " + key.export_public_key())
+    known.write_bytes(
+        b"dev "
+        + kept.export_public_key()
+        + b"dev "
+        + revoked.export_public_key()
+        + b"@revoked * "
+        + revoked.export_public_key()
+        + b"@cert-authority dev "
+        + ca.export_public_key()
+    )
     kw = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))
-    assert kw["known_hosts"] == str(known)
-    assert kw["server_host_key_algs"] == ["ssh-ed25519"]
+    trusted, ca_keys, revoked_keys, *_ = kw["known_hosts"]("dev", "", None)
+    assert [k.public_data for k in trusted] == [kept.public_data]
+    assert [k.public_data for k in ca_keys] == [ca.public_data]
+    assert [k.public_data for k in revoked_keys] == [revoked.public_data]
 
 
 def test_connect_kwargs_password_and_passphrase():

@@ -73,7 +73,10 @@ class FakeClient extends EventEmitter {
   }
 }
 
-vi.mock('ssh2', () => ({ Client: FakeClient, default: { Client: FakeClient } }))
+vi.mock('ssh2', async (importOriginal) => {
+  const real = (await importOriginal<{ default: typeof import('ssh2') }>()).default
+  return { ...real, Client: FakeClient, default: { ...real, Client: FakeClient } }
+})
 
 function last<T>(items: T[]): T {
   const item = items.at(-1)

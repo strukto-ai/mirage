@@ -257,3 +257,9 @@ it('does not offer the type of a revoked key, so the server presents another lis
   const { keyTypes } = await checks(`host ${ED}\nhost ${RSA}\n@revoked * ${ED}\n`)
   expect(keyTypes).toEqual(['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'])
 })
+it('skips a port entry whose key has a type and no key bytes, so the bare name still answers', async () => {
+  const type = Buffer.from('ssh-ed25519')
+  const typeOnly = Buffer.concat([Buffer.from([0, 0, 0, type.length]), type]).toString('base64')
+  const { trusts } = await checks(`[host]:2222 ssh-ed25519 ${typeOnly}\nhost ${ED}\n`, 'host', 2222)
+  expect(trusts(ED)).toBe(true)
+})

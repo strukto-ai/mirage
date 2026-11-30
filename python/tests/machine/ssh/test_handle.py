@@ -140,11 +140,15 @@ def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
     assert kwargs["agent_identities"] == [str(tmp_path / "id.pub")]
 
 
-def test_known_hosts_reaches_the_client():
+def test_known_hosts_reaches_the_client(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(b"box " + key.export_public_key())
     kwargs = SSHMachine(
-        "box", config={"host": "box", "known_hosts": "~/.ssh/known_hosts"}
+        "box", config={"host": "box", "known_hosts": str(known)}
     )._connect_kwargs()
-    assert kwargs["known_hosts"] == "~/.ssh/known_hosts"
+    trusted, *_ = kwargs["known_hosts"]("box", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]
 
 
 def test_ssh_config_must_be_true_or_false():

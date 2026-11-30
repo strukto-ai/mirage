@@ -153,6 +153,8 @@ async function knownHostKeys(
   name: string,
   port: number,
 ): Promise<{ trusted: Buffer[]; revoked: Buffer[] }> {
+  const ssh2 = await import('ssh2')
+  const { utils } = 'default' in ssh2 ? (ssh2.default as typeof ssh2) : ssh2
   const entries = (await readFile(path))
     .toString()
     .split(/\r?\n/)
@@ -160,10 +162,10 @@ async function knownHostKeys(
       const fields = line.trim().split(/\s+/)
       if (fields[0] === undefined || fields[0] === '' || fields[0].startsWith('#')) return []
       const marker = fields[0].startsWith('@') ? fields.shift() : undefined
-      const [patterns = '', , text = ''] = fields
-      const key = Buffer.from(text, 'base64')
-      if (key.length < 4 || key.length < 4 + key.readUInt32BE(0)) return []
-      return [{ marker, patterns, key }]
+      const [patterns = '', type = '', text = ''] = fields
+      const parsed = utils.parseKey(`${type} ${text}`)
+      if (parsed instanceof Error || Array.isArray(parsed)) return []
+      return [{ marker, patterns, key: parsed.getPublicSSH() }]
     })
   const lookup = (value: string): { trusted: Buffer[]; revoked: Buffer[]; found: boolean } => {
     const hits = entries.filter((entry) => hostMatches(entry.patterns, value))

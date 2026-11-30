@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -20,8 +20,8 @@ from typing import Any, Protocol, runtime_checkable
 class SshSdk(Protocol):
     def connect(self, **kwargs: Any) -> Awaitable[Any]: ...
 
-    def match_known_hosts(
-        self, known_hosts: str, host: str, addr: str, port: int | None
-    ) -> Sequence[Sequence[Any]]: ...
+    match_known_hosts: Callable[
+        [str, str, str, int | None], Sequence[Sequence[Any]]
+    ]
 
     DisconnectError: type[Exception]
