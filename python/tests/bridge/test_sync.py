@@ -265,16 +265,19 @@ def test_a_teardown_another_caller_queued_ends_before_the_owner_stops(
 
     async def both() -> list[BaseException | None]:
         slow = asyncio.create_task(close(second))
-        assert await asyncio.to_thread(running.wait, 30)
-        if first_closes == "on the owner":
-            quick = asyncio.wrap_future(
-                asyncio.run_coroutine_threadsafe(close(first), owner)
-            )
-            await asyncio.wait([quick], timeout=30)
-        else:
-            quick = asyncio.ensure_future(close(first))
-            assert await asyncio.to_thread(stopping.wait, 30)
-        release.set()
+        try:
+            assert await asyncio.to_thread(running.wait, 30)
+            if first_closes == "on the owner":
+                quick = asyncio.wrap_future(
+                    asyncio.run_coroutine_threadsafe(close(first), owner)
+                )
+                settled, _ = await asyncio.wait([quick], timeout=30)
+                assert settled
+            else:
+                quick = asyncio.ensure_future(close(first))
+                assert await asyncio.to_thread(stopping.wait, 30)
+        finally:
+            release.set()
         return await asyncio.gather(quick, slow, return_exceptions=True)
 
     assert asyncio.run(both()) == [None, None]
