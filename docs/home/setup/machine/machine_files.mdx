@@ -150,19 +150,24 @@ flowchart LR
     M["Mirage runs it: each file read or written on its machine"]
 ```
 
-A restricted or read-only mount, a coded file policy and a program the
-machine lacks keep a command in Mirage too. `/dev` is Mirage's (`/dev/null`,
-`/dev/stdin`); only `/dev/shm` is the machine's.
+A restricted or read-only mount, a [VFS policy](/home/policy/vfs) (`pre_vfs` or
+`post_vfs`), or a program not installed on the machine (such as `jq` or `rg`)
+also keeps a command in Mirage. `/dev` is Mirage's (`/dev/null`, `/dev/stdin`);
+only `/dev/shm` is the machine's.
 
-The command runs from the current folder when that folder is the machine's.
-When the folder is Mirage's, `ls`, `stat`, `readlink`, `cat`, `head`, `tail`
-and `grep` still run on the machine, from `/`, if every path they name is
-absolute: `cd /data && ls -l /tmp` lists the machine's `/tmp` with the
-machine's own `ls`. With the machine's disk at `/`, `ls -ld /bin` shows its
-link and `ls /proc/self/fd` its descriptors from any folder the same way. A
-relative path, no path at all (`ls`), or a command that can use the folder
-without naming it (`tar -x`, `find -exec`, `sed`) needs the folder on the
-machine.
+How the current working directory affects where a command runs:
+
+- **Working directory is on the machine:** the command runs there directly.
+- **Working directory is on a non-machine mount (such as `/data`):** `ls`,
+  `stat`, `readlink`, `cat`, `head`, `tail`, and `grep` still run on the
+  machine (from `/`) if every path they name is absolute — for example,
+  `cd /data && ls -l /tmp` runs the machine's `ls`. With the machine's disk
+  mounted at `/`, commands like `ls -ld /bin` or `ls /proc/self/fd` work from
+  any directory the same way.
+- **Needs the working directory on the machine:** commands with a relative
+  path, no path at all (`ls`), or implicit use of the current directory
+  (`tar -x`, `find -exec`, `sed`) only run on the machine when the working
+  directory is on the machine.
 
 A program's `2>&1` is applied on its machine, so its errors land among its
 output in the order the program wrote them, as in bash.
@@ -175,15 +180,20 @@ machine `gpu`'s only.
 
 ```mermaid
 flowchart LR
-    subgraph a["machine a"]
+    subgraph a["machine a (/tmp)"]
       A1["out.csv"]
       A2["data.json"]
     end
-    subgraph b["machine b"]
+    subgraph b["machine b (/tmp)"]
       B1["model.bin"]
     end
-    a --> L["ls /tmp<br/>data.json<br/>model.bin<br/>out.csv"]
-    b --> L
+    subgraph m["Mirage workspace<br/>$ ls /tmp"]
+      M1["data.json"]
+      M2["model.bin"]
+      M3["out.csv"]
+    end
+    a --> m
+    b --> m
 ```
 
 | Operation | Acts on |
@@ -191,18 +201,21 @@ flowchart LR
 | Read, `stat`, `chmod`, append to an existing name | The machine holding it; of several, the copy written last |
 | `rm` | Every machine holding the name |
 | `mv` | The machine holding the name, and the old name goes from every machine. A folder is renamed on every machine holding it |
-| `cp` | The source's machine, so no bytes cross; the folder is made there when only another machine holds it. Another machine's copy of the new name is removed |
-| Write a new name | The machine the command is about when it holds the folder, else the machine that holds the folder |
-| A program's `>` (`python3 gen.py > /tmp/out`) | The program's machine, as `cp` lands: the folder is made there when only another machine holds it, and another machine's copy of the name is removed |
+| `cp` | The source file's machine (so no bytes cross machines). If the destination folder only exists on another machine, Mirage creates it on the source's machine too, and deletes any existing copy at that path on other machines |
+| Write a new name | The command's target machine if it holds the folder; otherwise whichever machine holds the folder |
+| A program's `>` (`python3 gen.py > /tmp/out`) | The program's machine. If the destination folder only exists on another machine, Mirage creates it on the program's machine too, and deletes any existing copy at that path on other machines |
 | `ln`, `ln -s` | The machine holding the link's target, so the link leads somewhere there; a link to a name no machine holds lands like a new name |
 | `ls`, `find`, `grep -r` | Every machine, each name once, by the copy written last |
 | A name that is a file on one machine and a folder on another | The copy written last: a file shown there has no entries |
-| `/proc`, `/sys` | The machine the command is about: a kernel's view of its own machine is never merged |
+| `/proc`, `/sys` | The command's target machine: a kernel's view of its own machine is never merged |
 
-The machine a command is about is the one its program runs on. For a command
-Mirage runs itself it is the machine the line names, else the one whose
-program writes its pipe, else the one its folder is on, else
-`default_machine`.
+A command's **target machine** is the machine its program runs on. When Mirage
+runs the command itself, Mirage picks the first match in order:
+
+1. The machine explicitly named on the line.
+2. The machine whose program feeds the command's pipe.
+3. The machine holding the current working directory.
+4. `default_machine`.
 
 Mirage copies nothing between machines to keep them alike. A program opens
 its own machine's disk, so it reads that machine's copy whatever another
@@ -211,7 +224,9 @@ report, each by its own clock.
 
 ## Bytes Between Machines
 
-Bytes go between a machine and a store, never from one machine to another.
+Bytes can move between a machine and a regular, non-machine mount (such as `ram`, `s3`, or `disk`), never directly from one machine to another.
+
+With machine `a` mounted at `/srv/a`, machine `b` at `/srv/b`, and a `ram` mount at `/data`:
 
 | Line | Answer |
 | --- | --- |
@@ -219,19 +234,17 @@ Bytes go between a machine and a store, never from one machine to another.
 | `cp /data/in.bin /srv/b/in.bin`, `prog < /data/in.bin` | Streamed through Mirage, at any size |
 | `cp /srv/a/out.bin /tmp/out.bin`, `/tmp` shared by both machines | Made on `a`, the source's machine; no bytes pass through Mirage |
 | `gen \| prog`, `prog` on both machines | `prog` runs where `gen` runs |
-| `gen \| prog`, `gen` and `prog` each in a machine's `captures` | Streamed through Mirage: the config placed them on two machines |
+| `gen \| prog`, where config explicitly routes `gen` and `prog` to different machines via `captures` | Streamed through Mirage: the config explicitly placed them on two machines |
 | `cp /srv/a/out.bin /srv/b/out.bin`, `mv` | `cp: cannot create regular file '/srv/b/out.bin': Permission denied`, exit 1 |
-| `gen > /srv/b/out` with `gen` on `a`, a command Mirage hands to `a` (`cat /srv/a/x > /srv/b/x`) | `bash: line 1: /srv/b/out: Permission denied`, exit 1 |
+| `gen > /srv/b/out` (with `gen` on `a`), or a command Mirage runs on `a` (`cat /srv/a/x > /srv/b/x`) | `bash: line 1: /srv/b/out: Permission denied`, exit 1 |
 | `prog < /srv/a/in` with `prog` on `b` | `bash: line 1: /srv/a/in: Permission denied`, exit 1 |
-| `gen \| prog` with `prog` on `b` alone, either one placed by search order or by where its file is | `prog: Permission denied`, exit 126 |
+| `gen \| prog`, where `prog` only exists on `b` and routing was implicit (by search order or file path, not `captures`) | `prog: Permission denied`, exit 126 |
 
 Each refusal puts its reason on the line's decision record. To use one
-machine's file on another, copy it through a store: `cp /srv/a/out.bin
-/data/ && cp /data/out.bin /srv/b/`. A Daytona machine's exec merges a
-line's output and its errors, so its files are still read whole, up to
-[`max_memory`](/home/limits#memory). Mirage does not judge a redirect around
-a group or a subshell (`{ gen; } > /srv/b/out`), or bytes that pass
-through one of its own commands (`gen | tee /srv/b/log`).
+machine's file on another, copy it through a non-machine mount such as `/data`:
+`cp /srv/a/out.bin /data/ && cp /data/out.bin /srv/b/`. Mirage does not block a
+redirect around a group or subshell (`{ gen; } > /srv/b/out`), or bytes that
+pass through one of its own commands (`gen | tee /srv/b/log`).
 
 ## Behavior
 
@@ -248,7 +261,8 @@ through one of its own commands (`gen | tee /srv/b/log`).
   `tail`, `dd` and the coreutils sums; a stock Debian or Ubuntu image has them.
 - **Daytona:** its exec takes no input, so a write to its files is refused
   (`Operation not supported`), and a command that needs piped input stays
-  with Mirage.
+  with Mirage. Its exec also merges stdout and stderr, so its files are read
+  whole rather than streamed, up to [`max_memory`](/home/limits#memory).
 - **Serving:** with `mount_type: ssh`, a path the machine holds itself is
   never served back to it; any other machine mount is served like any mount.
 
