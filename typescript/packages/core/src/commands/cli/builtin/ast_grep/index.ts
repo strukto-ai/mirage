@@ -508,6 +508,14 @@ async function execute(
     items: verb === 'outline' ? (fl.asStr('items') ?? null) : null,
     pub_members: verb === 'outline' && fl.asBool('pub_members'),
   }
+  // ast-grep reads --match and --type before any file, so a file outlined as
+  // nothing found refuses a bad one as a parsed file does.
+  if (verb === 'outline' && (options.filter !== null || options.symbol !== null))
+    await process(
+      { ...options, language: language ?? 'Python', path: '', rule_path: '' },
+      new Uint8Array(),
+      memoryRoom() ?? Number.MAX_SAFE_INTEGER,
+    )
   // The files of each language no match of a `run` pattern can be in: the
   // text ast-grep itself rules a file out by before it parses it (the
   // pattern's longest fixed token), asked of the mount's search. A file

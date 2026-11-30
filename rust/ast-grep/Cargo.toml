@@ -26,6 +26,39 @@ tree-sitter = "=0.27.2"
 
 [profile.release]
 opt-level = "s"
+codegen-units = 1
 lto = true
 panic = "abort"
 strip = true
+
+# Built for size: the crates no match loop waits on, which read a rule's
+# YAML, compile its regexes, diff a rewrite and render errors.
+[profile.release.package.serde-saphyr]
+opt-level = "z"
+
+[profile.release.package.granit-parser]
+opt-level = "z"
+
+[profile.release.package.serde-value]
+opt-level = "z"
+
+[profile.release.package.serde_core]
+opt-level = "z"
+
+[profile.release.package.serde]
+opt-level = "z"
+
+[profile.release.package.serde_json]
+opt-level = "z"
+
+[profile.release.package.regex-syntax]
+opt-level = "z"
+
+[profile.release.package.similar]
+opt-level = "z"
+
+[profile.release.package.annotate-snippets]
+opt-level = "z"
+
+[profile.release.package.codespan-reporting]
+opt-level = "z"

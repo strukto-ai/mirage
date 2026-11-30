@@ -88,9 +88,23 @@ def test_a_markdown_file_is_outlined_by_its_headings() -> None:
     )
 
 
-def test_a_match_ending_with_its_newline_prints_no_empty_line() -> None:
-    # A heading's node ends after its newline, at the start of the next
-    # line; ast-grep 0.51.3 prints that line only when it holds text.
+@pytest.mark.parametrize(
+    "source,output",
+    [
+        (b"# Title\n\ntext\n", "b.md:1:# Title\n"),
+        (b"# Title\r\n\r\ntext\r\n", "b.md:1:# Title\r\n"),
+        (b"# Title\ntext\n", "b.md:1:# Titletext\n"),
+        (b"# A\n# B\n", "b.md:1:# A# B\n"),
+        (b"# A\n\n# B\n\n# C\n", "b.md:1:# A\nb.md:2:# B\nb.md:5:# C\n"),
+    ],
+)
+def test_run_prints_a_match_ending_with_its_newline_as_ast_grep_does(
+    source: bytes, output: str
+) -> None:
+    # Pinned against ast-grep 0.51.3: a heading's node ends after its
+    # newline, which the match's lines drop, and the rest of the line it
+    # ends on follows; a match starting by the line the block's first ends
+    # on joins that block.
     options: dict[str, str | bool | None] = {
         "verb": "run",
         "language": "Markdown",
@@ -103,10 +117,7 @@ def test_a_match_ending_with_its_newline_prints_no_empty_line() -> None:
         "update": False,
     }
     ceiling = 32 * 1024**2
-    assert (
-        process(options, b"# Title\n\ntext\n", ceiling, ceiling)["output"]
-        == "b.md:1:# Title\n"
-    )
+    assert process(options, source, ceiling, ceiling)["output"] == output
 
 
 def test_debug_query_dumps_the_pattern_and_its_tree() -> None:

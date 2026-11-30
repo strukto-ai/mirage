@@ -85,9 +85,16 @@ it('outlines a Markdown file by its headings', async () => {
   )
 })
 
-// A heading's node ends after its newline, at the start of the next line;
-// ast-grep 0.51.3 prints that line only when it holds text.
-it('prints a match that ends with its newline without the empty line after it', async () => {
+// Pinned against ast-grep 0.51.3: a heading's node ends after its newline,
+// which the match's lines drop, and the rest of the line it ends on follows;
+// a match starting by the line the block's first ends on joins that block.
+it.each([
+  ['# Title\n\ntext\n', 'b.md:1:# Title\n'],
+  ['# Title\r\n\r\ntext\r\n', 'b.md:1:# Title\r\n'],
+  ['# Title\ntext\n', 'b.md:1:# Titletext\n'],
+  ['# A\n# B\n', 'b.md:1:# A# B\n'],
+  ['# A\n\n# B\n\n# C\n', 'b.md:1:# A\nb.md:2:# B\nb.md:5:# C\n'],
+])('prints a match ending with its newline as ast-grep does: %j', async (text, output) => {
   const ceiling = 32 * 1024 ** 2
   const process = processor(ceiling)
   const options = {
@@ -101,8 +108,8 @@ it('prints a match that ends with its newline without the empty line after it', 
     files_only: false,
     update: false,
   }
-  const source = new TextEncoder().encode('# Title\n\ntext\n')
-  expect((await process(options, source, ceiling)).output).toBe('b.md:1:# Title\n')
+  const source = new TextEncoder().encode(text)
+  expect((await process(options, source, ceiling)).output).toBe(output)
 })
 
 // Pinned against ast-grep 0.51.3's `run --debug-query`, which prints these on

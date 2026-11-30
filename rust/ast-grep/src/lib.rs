@@ -1,4 +1,4 @@
-// Outline text rendering and the --debug-query dumps adapted from ast-grep 0.51.3 (MIT). See licenses/third_party/ast-grep.txt.
+// Outline text rendering, the run printer and the --debug-query dumps adapted from ast-grep 0.51.3 (MIT). See licenses/third_party/ast-grep.txt.
 use std::{borrow::Cow, cell::RefCell, fmt::Write};
 
 use ast_grep_config::{
@@ -419,6 +419,48 @@ fn dispatch(options: &[u8], data: &[u8]) -> Result<Value> {
     }
 }
 
+/// The lines `run` prints for a match and the ones it took in: from the
+/// first one's line start through the last one's text, as ast-grep merges a
+/// match that starts by the line where the block's first ends.
+struct Block {
+    first_line: usize,
+    end_line: usize,
+    end: usize,
+    text: String,
+}
+
+impl Block {
+    /// Print the block with the rest of its last line, one `path:line:`
+    /// row per line.
+    fn print(mut self, output: &mut String, path: &str, source: &str) -> Result<()> {
+        self.text
+            .push_str(&source[self.end..line_end(source, self.end)]);
+        for (n, line) in self.text.lines().enumerate() {
+            writeln!(output, "{path}:{}:{line}", self.first_line + n)?;
+        }
+        Ok(())
+    }
+}
+
+/// A match's own lines joined back with `\n`, its last line ending dropped.
+fn push_matched(text: &mut String, matched: &str) {
+    for (n, line) in matched.lines().enumerate() {
+        if n > 0 {
+            text.push('\n');
+        }
+        text.push_str(line);
+    }
+}
+
+fn line_start(source: &str, at: usize) -> usize {
+    source[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+fn line_end(source: &str, at: usize) -> usize {
+    let at = at.min(source.len());
+    source[at..].find('\n').map_or(source.len(), |i| at + i)
+}
+
 fn execute(req: Request, source: &str) -> Result<Value> {
     let doc = req.language.ast_grep(source);
     let root = doc.root();
@@ -449,30 +491,40 @@ fn execute(req: Request, source: &str) -> Result<Value> {
                     }
                 }
             } else {
-                let lines: Vec<_> = source.split('\n').collect();
-                let mut next = 0;
+                let mut block: Option<Block> = None;
                 for found in root.find_all(&matcher) {
                     count += 1;
                     if req.files_only {
                         writeln!(output, "{}", req.path)?;
                         break;
                     }
-                    let first = found.start_pos().line().max(next);
-                    let mut end = found.end_pos().line();
-                    // A match ending with its newline (a Markdown heading)
-                    // ends at the start of the next line, which ast-grep
-                    // prints only when that line holds text.
-                    let stop = found.range().end;
-                    if end > first
-                        && source.as_bytes()[..stop].ends_with(b"\n")
-                        && lines.get(end).is_some_and(|line| line.is_empty())
-                    {
-                        end -= 1;
+                    let range = found.range();
+                    let start_line = found.start_pos().line();
+                    if let Some(open) = block.as_mut() {
+                        if range.start < open.end {
+                            continue;
+                        }
+                        if start_line <= open.end_line {
+                            open.text.push_str(&source[open.end..range.start]);
+                            push_matched(&mut open.text, &found.text());
+                            open.end = range.end;
+                            continue;
+                        }
                     }
-                    for (line, text) in lines.iter().enumerate().take(end + 1).skip(first) {
-                        writeln!(output, "{}:{}:{text}", req.path, line + 1)?;
+                    if let Some(done) = block.take() {
+                        done.print(&mut output, &req.path, source)?;
                     }
-                    next = next.max(end + 1);
+                    let mut text = source[line_start(source, range.start)..range.start].to_string();
+                    push_matched(&mut text, &found.text());
+                    block = Some(Block {
+                        first_line: start_line + 1,
+                        end_line: found.end_pos().line() + 1,
+                        end: range.end,
+                        text,
+                    });
+                }
+                if let Some(done) = block {
+                    done.print(&mut output, &req.path, source)?;
                 }
             }
         }

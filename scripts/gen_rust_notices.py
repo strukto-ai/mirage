@@ -29,6 +29,12 @@ ADAPTED = [
     ROOT / "licenses/third_party/xxd.txt",
     ROOT / "licenses/third_party/tree-sitter-bash-parser.txt",
 ]
+# The grammars ast-grep compiles in, whose crates ship no license file, so
+# cargo about prints only the MIT template for them.
+GRAMMARS = [
+    ROOT / "licenses/third_party/tree-sitter-markdown.txt",
+    ROOT / "licenses/third_party/tree-sitter-typescript.txt",
+]
 CORE_LEAD = (
     "The WebAssembly modules shipped in this package (dist/generated/"
     "mirage_rs.wasm,\nmirage_shell.wasm, mirage_gh.wasm, mirage_pdf.wasm and "
@@ -91,6 +97,7 @@ def bundled(ast_grep: list[str]) -> list[str]:
         "uses\nast-grep under the MIT license, reproduced below. Its Rust "
         "dependencies\nare listed under their respective licenses.",
         (ROOT / "licenses/third_party/ast-grep.txt").read_text().strip(),
+        *(path.read_text().strip() for path in GRAMMARS),
     ]
     sections.extend(ast_grep)
     sections.extend(path.read_text().strip() for path in ADAPTED)

@@ -656,6 +656,24 @@ async def execute(
         items=fl.as_str("items") if verb == "outline" else None,
         pub_members=verb == "outline" and fl.as_bool("pub_members"),
     )
+    # ast-grep reads --match and --type before any file, so a file outlined
+    # as nothing found refuses a bad one as a parsed file does.
+    if verb == "outline" and (
+        options["filter"] is not None or options["symbol"] is not None
+    ):
+        room = memory_room()
+        await asyncio.to_thread(
+            process,
+            {
+                **options,
+                "language": language or "Python",
+                "path": "",
+                "rule_path": "",
+            },
+            b"",
+            room if room is not None else 2**53 - 1,
+            max_memory,
+        )
     out = bytearray()
     matched = errors = applied = 0
 
