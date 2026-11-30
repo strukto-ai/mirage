@@ -98,6 +98,41 @@ async def test_quit_in_a_file_leaves_the_files_after_it_unread():
 
 
 @pytest.mark.asyncio
+async def test_a_directory_operand_ends_the_run_there_exit_1():
+    # GNU bc opens a directory and fails reading it: the files after it and
+    # standard input never run.
+    touched: list[tuple[str, str]] = []
+
+    async def dispatch(name: str, path: PathSpec, /, **_kw):
+        touched.append((name, path.virtual))
+        if name == "stat":
+            kind = (
+                FileType.DIRECTORY if path.virtual == "/dir" else FileType.FILE
+            )
+            return FileStat(name=path.virtual[1:], type=kind), IOResult()
+        return b"1\n", IOResult()
+
+    output, io = await bc.__wrapped__(
+        NOOPAccessor(),
+        [
+            PathSpec.from_str_path("/a.bc"),
+            PathSpec.from_str_path("/dir"),
+            PathSpec.from_str_path("/later.bc"),
+        ],
+        [],
+        Context(stdin=b"8\n", vfs=Files(dispatch, log_ops=False)),
+    )
+    assert output is not None and not isinstance(output, bytes)
+    assert await materialize(output) == b"1\n"
+    assert touched == [("stat", "/a.bc"), ("read", "/a.bc"), ("stat", "/dir")]
+    assert (
+        await materialize(io.stderr)
+        == b"/dir 1: read() in flex scanner failed\n"
+    )
+    assert io.exit_code == 1
+
+
+@pytest.mark.asyncio
 async def test_diagnostics_are_recorded_before_the_consumer_stops():
     closed = False
 

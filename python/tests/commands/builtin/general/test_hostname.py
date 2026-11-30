@@ -24,3 +24,18 @@ async def test_a_display_option_with_a_name_is_the_usage_block():
         result = await ws.shell("hostname -s box")
         assert (result.exit_code, result.stdout) == (255, b"")
         assert await result.stderr_str() == USAGE
+
+
+# Setting the name, from an operand or from -F, is the refusal an
+# unprivileged user gets.
+@pytest.mark.asyncio
+async def test_setting_the_name_is_refused_as_for_an_unprivileged_user():
+    with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        result = await ws.shell(
+            "hostname box; echo rc=$?; hostname -F /etc/hostname; echo rc=$?"
+        )
+        assert (result.exit_code, result.stdout) == (0, b"rc=1\nrc=1\n")
+        assert (
+            await result.stderr_str()
+            == "hostname: you must be root to change the host name\n" * 2
+        )

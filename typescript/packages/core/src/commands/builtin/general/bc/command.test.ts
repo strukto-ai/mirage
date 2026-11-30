@@ -73,6 +73,43 @@ describe('bc stream lifecycle', () => {
     expect(io.exitCode).toBe(0)
   })
 
+  it('ends the run at a directory operand, exit 1', async () => {
+    // GNU bc opens a directory and fails reading it: the files after it and
+    // standard input never run.
+    const touched: [string, string][] = []
+    const vfs = answeringFiles({
+      stat: (path) => {
+        touched.push(['stat', path.virtual])
+        const type = path.virtual === '/dir' ? FileType.DIRECTORY : FileType.FILE
+        return new FileStat({ name: path.virtual.slice(1), type })
+      },
+      read: (path) => {
+        touched.push(['read', path.virtual])
+        return encoder.encode('1\n')
+      },
+    })
+    const result = await bc(
+      new NOOPAccessor(),
+      [
+        PathSpec.fromStrPath('/a.bc'),
+        PathSpec.fromStrPath('/dir'),
+        PathSpec.fromStrPath('/later.bc'),
+      ],
+      [],
+      { stdin: encoder.encode('8\n'), flags: {}, cwd: PathSpec.fromStrPath('/'), vfs },
+    )
+    if (result === null) throw new Error('bc did not return a result')
+    const [output, io] = result
+    expect(decoder.decode(await materialize(output))).toBe('1\n')
+    expect(touched).toEqual([
+      ['stat', '/a.bc'],
+      ['read', '/a.bc'],
+      ['stat', '/dir'],
+    ])
+    expect(await io.stderrStr()).toBe('/dir 1: read() in flex scanner failed\n')
+    expect(io.exitCode).toBe(1)
+  })
+
   for (const size of [1, 7, 16384]) {
     it(`preserves UTF-8 and state with ${String(size)}-byte chunks`, async () => {
       const program = encoder.encode('x=5/* comment */;print "中",x,"\\n"\nx+=2\nx\n')

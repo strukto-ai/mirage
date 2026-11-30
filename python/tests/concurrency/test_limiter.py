@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import asyncio
 import contextvars
+import inspect
 import sys
 import threading
 from dataclasses import dataclass
@@ -313,6 +314,38 @@ async def test_on_loop_runs_the_work_there_and_cancels_it_there():
     finally:
         other.call_soon_threadsafe(other.stop)
         await asyncio.to_thread(thread.join, 5)
+        other.close()
+
+
+# A caller cancelled before its work starts on the other loop: the work is
+# closed there without running, and the caller returns only once that loop
+# has seen the cancel. The other loop starts only after the cancel is queued
+# behind the work, so every run takes this path, not just a lost race.
+@pytest.mark.asyncio
+async def test_on_loop_closes_work_cancelled_before_it_starts():
+    other = asyncio.new_event_loop()
+    thread = threading.Thread(target=other.run_forever, daemon=True)
+    ran = False
+
+    async def work() -> None:
+        nonlocal ran
+        ran = True
+
+    unstarted = work()
+    try:
+        call = asyncio.create_task(on_loop(unstarted, other))
+        await asyncio.sleep(0)
+        call.cancel()
+        await asyncio.sleep(0)
+        thread.start()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        assert not ran
+        assert inspect.getcoroutinestate(unstarted) == inspect.CORO_CLOSED
+    finally:
+        if thread.is_alive():
+            other.call_soon_threadsafe(other.stop)
+            await asyncio.to_thread(thread.join, 5)
         other.close()
 
 
