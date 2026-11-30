@@ -1185,3 +1185,80 @@ async def test_a_handed_reader_s_redirect_lands_on_its_writer_s_machine():
     assert (a.ran, b.ran) == ([], ["gen", "uname -s"])
     assert b.files["/srv/b/out"] == b"ran\n"
     await ws.close()
+
+
+def _staged_landings(ws: Workspace) -> list[tuple[list[str], bool]]:
+    """Each landing of a command's stage, as the files it held and
+    whether the store already had any of them when it began."""
+    landings: list[tuple[list[str], bool]] = []
+    write_out = ws._registry.write_out
+
+    async def noted(stage, caller):  # type: ignore[no-untyped-def]
+        held = [f.path.virtual for f in stage.files()]
+        early = [await ws.vfs.exists(virtual) for virtual in held]
+        landings.append((held, any(early)))
+        await write_out(stage, caller)
+
+    ws._registry.write_out = noted  # type: ignore[method-assign]
+    return landings
+
+
+@pytest.mark.asyncio
+async def test_a_command_on_a_staged_mount_lands_its_writes_once_it_ends():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write="staged")
+    landings = _staged_landings(ws)
+    try:
+        await ws.shell("mkdir /data/src && touch /data/src/a /data/src/b")
+        landings.clear()
+        done = await ws.shell("cp -r /data/src /data/dst")
+        assert done.exit_code == 0
+        held = [h for h, _ in landings if h]
+        assert held == [["/data/dst/a", "/data/dst/b"]]
+        assert not any(early for _, early in landings)
+        assert sorted(await ws.vfs.readdir("/data/dst")) == [
+            "/data/dst/a",
+            "/data/dst/b",
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_command_reads_back_what_it_holds_while_it_runs():
+    # One Monty script is one command: it reads and lists its own write
+    # before the write lands.
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.EXEC,
+        write="staged",
+        machines=[MontyRuntime()],
+    )
+    script = (
+        "import os\n"
+        "open('/data/n.txt', 'w').write('mine')\n"
+        "print(open('/data/n.txt').read(), os.listdir('/data'))\n"
+    )
+    try:
+        await ws.vfs.write("/data/gen.py", script.encode())
+        done = await ws.shell("python3 /data/gen.py")
+        assert (done.exit_code, await done.stdout_str()) == (
+            0,
+            "mine ['gen.py', 'n.txt']\n",
+        )
+        assert await ws.vfs.read("/data/n.txt") == b"mine"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_each_command_in_a_loop_is_a_unit_of_its_own():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write="staged")
+    landings = _staged_landings(ws)
+    try:
+        done = await ws.shell(
+            "for i in 1 2; do printf $i | tee /data/$i > /dev/null; done"
+        )
+        assert done.exit_code == 0
+        assert [h for h, _ in landings if h] == [["/data/1"], ["/data/2"]]
+    finally:
+        await ws.close()

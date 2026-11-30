@@ -27,11 +27,15 @@ from mirage.cache.index import NULL_INDEX, IndexCacheStore, IndexConfig
 from mirage.cache.index.config import Evicted
 from mirage.cache.index.factory import build_index
 from mirage.cache.manager import CacheManager
+from mirage.cache.staged.constants import STAGED_LIMIT
+from mirage.cache.staged.stage import Stage, StagedRoom
+from mirage.cache.staged.types import StagedFile
 from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
 from mirage.commands.cli.walk import leaf_options, walk
 from mirage.commands.spec import parse_command
 from mirage.context import (
+    Caller,
     effective_path_mode,
     session_visibility,
     strongest_mode_under,
@@ -71,6 +75,7 @@ from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
 from mirage.utils.path import norm_dir, owner_prefix
+from mirage.utils.size import parse_limit
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
@@ -83,6 +88,7 @@ from mirage.workspace.mount.errors import (
     SharedStorageError,
 )
 from mirage.workspace.mount.mount import MountEntry
+from mirage.workspace.mount.write_policy import keeps_versions
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.types import MountRow
 
@@ -236,6 +242,15 @@ class MountRegistry:
         self._file_cache: FileCacheMixin | None = None
         self._reconciler: ReadReconciler | None = None
         self._dispatch: DispatchFn | None = None
+        # The room every unit's stage holds its files in, and the
+        # dispatcher's landing of a stage, wired in by the workspace.
+        self.staged_room = StagedRoom(
+            parse_limit(STAGED_LIMIT, "staged_limit")
+        )
+        self._write_out: (
+            Callable[[Stage, Caller, list[StagedFile] | None], Awaitable[None]]
+            | None
+        ) = None
         # Explicit at the construction site: /dev does not cache reads,
         # so its policy can only ever be bounded, and it keeps no index,
         # since a path-only index would expose one session's descriptors
@@ -373,6 +388,42 @@ class MountRegistry:
         """
         self._dispatch = dispatch
 
+    def set_write_out(
+        self,
+        write_out: Callable[
+            [Stage, Caller, list[StagedFile] | None], Awaitable[None]
+        ],
+    ) -> None:
+        """Wire in the dispatcher's landing of a unit's stage.
+
+        Args:
+            write_out (Callable): the dispatcher's ``write_out``.
+        """
+        self._write_out = write_out
+
+    def open_stage(self) -> Stage | None:
+        """The stage for a unit about to run, None when no mount holds
+        writes, so the unit's writes land at once."""
+        if not any(m.write is WritePolicy.STAGED for m in self._mounts):
+            return None
+        return Stage(self.staged_room)
+
+    async def write_out(self, stage: Stage, caller: Caller) -> None:
+        """End a unit and land every file its stage holds.
+
+        Args:
+            stage (Stage): the unit's stage.
+            caller (Caller): the unit's caller.
+
+        Raises:
+            StaleWriteError: a file changed since the session read it.
+        """
+        stage.close()
+        if self._write_out is None:
+            stage.drop()
+            return
+        await self._write_out(stage, caller, None)
+
     def attach_file_cache(self, cache: FileCacheMixin | None) -> None:
         """Attach the workspace file cache and build per-mount
         CacheManagers.
@@ -440,7 +491,7 @@ class MountRegistry:
             and self._file_cache.cache_limit > 0,
             lambda path: not m.retiring and self.try_mount_for(path) is m,
             read_ttl=m.read.ttl,
-            conditional=m.write is WritePolicy.CONDITIONAL,
+            conditional=keeps_versions(m.write),
             on_gone=cleanup,
             may_serve_listing=listing_gate,
             excluded_prefixes=lambda: tuple(

@@ -28,6 +28,7 @@ from collections.abc import (
 from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum
 from typing import Any, Literal, cast, overload
 
 from mirage.cache.file import io as cache_io
@@ -35,7 +36,11 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.cache.lock import KeyLock
 from mirage.cache.manager import CacheManager
-from mirage.cache.write_batch import WriteSeat
+from mirage.cache.staged.stage import Stage
+from mirage.cache.staged.types import StagedFile
+from mirage.cache.staged.utils import held_stat, rewritten
+from mirage.cache.types import Measured, OwnRead
+from mirage.cache.write_batch import WriteBatch, WriteSeat
 from mirage.commands.builtin.utils.paths import (
     dot_refusal,
     hidden_walk,
@@ -59,6 +64,7 @@ from mirage.errors.constants import FS_ERRORS, MISS_ERRORS
 from mirage.errors.fs import (
     eacces,
     ebusy,
+    edquot,
     eexist,
     einval,
     eisdir,
@@ -71,6 +77,7 @@ from mirage.errors.fs import (
     exdev,
     no_mount,
     no_xattr,
+    stale_write,
     walk_declined,
     walk_refusal,
 )
@@ -78,7 +85,7 @@ from mirage.io import IOResult, OpReport
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.stream import close_quietly, ensure_stream
-from mirage.io.types import ByteSource, PipeStream
+from mirage.io.types import ByteSource, PipeStream, materialize
 from mirage.io.yield_budget import task_turn
 from mirage.observe.context import (
     RecordingScope,
@@ -159,6 +166,8 @@ from mirage.workspace.dispatcher.constants import (
     DISPATCH_WRITE_OPS,
     ENTRY_CREATE_OPS,
     FILE_CREATE_OPS,
+    HELD_DECLINED_OPS,
+    HELD_WRITE_OPS,
     HIDDEN_CREATE_OPS,
     HIDE_FILTERED_OPS,
     LINK_ENTRY_OPS,
@@ -191,6 +200,7 @@ from mirage.workspace.dispatcher.stream import (
 from mirage.workspace.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.namespace.overlay import merge_overlay_stat
+from mirage.workspace.mount.write_policy import keeps_versions
 from mirage.workspace.reconcile import Reconciler
 from mirage.workspace.snapshot.drift import DriftQueue
 
@@ -542,6 +552,71 @@ def _lists(listing: list[str], virtual: str) -> bool:
     )
 
 
+class _Unheld(Enum):
+    """A call a staged unit's stage leaves to the store."""
+
+    UNHELD = "unheld"
+
+
+_UNHELD = _Unheld.UNHELD
+
+
+async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
+    """A streamed write's bytes, whole, for a unit to hold: a stream
+    longer than every unit may hold together refuses the write with
+    EDQUOT before the rest is read.
+
+    Args:
+        data (ByteSource): the write's bytes.
+        limit (int): the workspace's ``staged_limit``.
+        path (PathSpec): the file written, for the refusal.
+    """
+    if isinstance(data, bytes):
+        return data
+    chunks: list[bytes] = []
+    size = 0
+    try:
+        async for chunk in data:
+            size += len(chunk)
+            if size > limit:
+                raise edquot(path)
+            chunks.append(chunk)
+    finally:
+        await close_quietly(data)
+    return b"".join(chunks)
+
+
+def _seen_held(stage: Stage | None, call: "_Call", result: Any) -> Any:
+    """``result`` as the unit that holds files on its mount sees it: a
+    listing names the files it holds there, and the stat of one of them
+    has the size it holds.
+
+    Args:
+        stage (Stage | None): the unit's stage, None for a call that
+            lands at once.
+        call (_Call): the call answered.
+        result (Any): the store's answer, None for a held file the store
+            has no row for.
+    """
+    if not stage:
+        return result
+    if call.name == "readdir" and isinstance(result, list):
+        names = [
+            virtual
+            for virtual in stage.names_in(call.path.virtual)
+            if not _lists(result, virtual)
+        ]
+        return [*result, *names] if names else result
+    held = stage.held(call.path.virtual)
+    if call.name != "stat" or held is None:
+        return result
+    row = result if isinstance(result, FileStat) else None
+    size = len(held.data)
+    if held.appended and row is not None:
+        size += row.size or 0
+    return held_stat(call.path, size, row, now_iso())
+
+
 def _session_id(caller: Caller) -> str:
     """The id of the session a call acts as, empty for the unbound host
     view; the same session the hides and modes above read.
@@ -653,7 +728,7 @@ def _facts_of(mount: MountEntry | None) -> CacheFacts:
     return CacheFacts(
         cacheable=True,
         ttl=mount.read.ttl,
-        keeps_versions=mount.write is WritePolicy.CONDITIONAL,
+        keeps_versions=keeps_versions(mount.write),
     )
 
 
@@ -794,6 +869,8 @@ class _Call:
             its result gate.
         seat (WriteSeat | None): a write's seat in the batch of writes
             its caller makes together, None for a write on its own.
+        names_held (bool): whether the names the write holds are held
+            already, by the landing of a staged unit that runs it.
     """
 
     name: str
@@ -814,6 +891,7 @@ class _Call:
     walked: PathSpec | None = None
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
     seat: WriteSeat | None = None
+    names_held: bool = False
 
     @property
     def window(self) -> tuple[int, int | None]:
@@ -1625,15 +1703,31 @@ class Dispatcher:
             await boundary.complete(mark, call.path, call.write, None)
             return None, IOResult()
         await mount.ensure_ready()
-        served = await self._serve_cached(call, mount, boundary, mark)
-        if served is not None:
-            return served, IOResult()
-        result = await self._perform(
-            name, kwargs, caller, call, mount, boundary, mark
+        stage = (
+            caller.stage
+            if mount.write is WritePolicy.STAGED
+            and caller.stage is not None
+            and caller.stage.open
+            else None
         )
+        if stage is not None:
+            held = await self._staged(call, mount, stage, boundary, mark)
+            if held is not _UNHELD:
+                return held, IOResult()
+        try:
+            served = await self._serve_cached(call, mount, boundary, mark)
+            if served is not None:
+                return _seen_held(stage, call, served), IOResult()
+            result = await self._perform(
+                name, kwargs, caller, call, mount, boundary, mark
+            )
+        except FileNotFoundError:
+            if stage is None or not stage.held(call.path.virtual):
+                raise
+            result = None
         if prune and result is None:
             raise walk_declined(str(mount.vfs.name), name, call.path)
-        return result, IOResult()
+        return _seen_held(stage, call, result), IOResult()
 
     async def _perform(
         self,
@@ -1705,7 +1799,7 @@ class Dispatcher:
             if (
                 name in DISPATCH_READ_OPS
                 and call.stream
-                and mount.write is WritePolicy.CONDITIONAL
+                and keeps_versions(mount.write)
                 and isinstance(result, bytes)
             ):
                 result = ensure_stream(result)
@@ -2720,10 +2814,7 @@ class Dispatcher:
         # traffic that never happened.
         _memory_answered(call.report, len(served))
         result = await boundary.complete(mark, call.path, call.write, served)
-        if (
-            mount.write is WritePolicy.CONDITIONAL
-            and mount.cache_manager is not None
-        ):
+        if keeps_versions(mount.write) and mount.cache_manager is not None:
             call.read_records = [
                 finish_record(
                     "read",
@@ -3186,10 +3277,16 @@ class Dispatcher:
         keys = {f"{id(mount.vfs)}:{mount_key(name, prefix)}" for name in names}
         joins = self._joins_batch(call, mount, keys)
         async with AsyncExitStack() as held:
-            holds = [
-                await held.enter_async_context(self._writers.with_lock(key))
-                for key in sorted(keys)
-            ]
+            holds = (
+                []
+                if call.names_held
+                else [
+                    await held.enter_async_context(
+                        self._writers.with_lock(key)
+                    )
+                    for key in sorted(keys)
+                ]
+            )
             before = await self._cached_before(call, mount)
             payload = (
                 _LentPayload(
@@ -3270,7 +3367,8 @@ class Dispatcher:
         It joins when its bytes are whole, its mount writes a batch
         (``MountEntry.batches_write``) and no other write holds its name:
         a write that would wait for a name leaves first, so a batch never
-        waits on a write that waits on the batch.
+        waits on a write that waits on the batch. A staged unit's landing
+        holds every name of its batch itself, so its writes wait on none.
 
         Args:
             call (_Call): the write about to run.
@@ -3283,7 +3381,10 @@ class Dispatcher:
         if (
             isinstance(call.kwargs.get("data"), bytes)
             and mount.batches_write()
-            and not any(self._writers.held(key) for key in keys)
+            and (
+                call.names_held
+                or not any(self._writers.held(key) for key in keys)
+            )
         ):
             return True
         seat.leave()
@@ -3316,6 +3417,373 @@ class Dispatcher:
         for rec in own.sink:
             recorded.setdefault(rec.path, []).append(rec)
         return recorded
+
+    async def _staged(
+        self,
+        call: _Call,
+        mount: MountEntry,
+        stage: Stage,
+        boundary: Boundary,
+        mark: VfsCall,
+    ) -> Any:
+        """Serve an admitted call on a staged mount from its unit's stage
+        where the stage answers it, ``_UNHELD`` where the store does.
+
+        A write of a file's bytes is held (``_hold``). Any other change
+        lands at once, but only once the held files it touches have
+        landed, so it finds them as the unit left them. A read of a held
+        file is the bytes the unit holds, and a read the store answers in
+        a way of its own gives way to anything held under its path, so
+        its caller reads plainly. A listing or a stat goes on to the store
+        and takes in what the unit holds after (``_seen_held``).
+
+        Args:
+            call (_Call): the admitted call.
+            mount (MountEntry): the staged mount serving it.
+            stage (Stage): the unit's stage.
+            boundary (Boundary): the admission to complete.
+            mark (VfsCall): the op's declaration.
+        """
+        if call.name in HELD_WRITE_OPS:
+            return await self._hold(call, mount, stage, boundary, mark)
+        if call.write:
+            touched = [call.path, call.dst, call.kwargs.get("dst")]
+            files = {
+                held.path.virtual: held
+                for path in touched
+                if isinstance(path, PathSpec)
+                for held in stage.under(path.virtual)
+            }
+            if files:
+                await self.write_out(stage, call.caller, list(files.values()))
+            return _UNHELD
+        if not stage.under(call.path.virtual):
+            return _UNHELD
+        held = stage.held(call.path.virtual)
+        if call.name in DISPATCH_READ_OPS and held is not None:
+            offset, size = call.window
+            served = slice_window(
+                await self._held_bytes(held, mount), offset, size
+            )
+            _memory_answered(call.report, len(served))
+            result = await boundary.complete(
+                mark, call.path, call.write, served
+            )
+            return ensure_stream(result) if call.stream else result
+        if call.name in HELD_DECLINED_OPS:
+            _memory_answered(call.report)
+            return None
+        return _UNHELD
+
+    async def _hold(
+        self,
+        call: _Call,
+        mount: MountEntry,
+        stage: Stage,
+        boundary: Boundary,
+        mark: VfsCall,
+    ) -> Any:
+        """Hold a write of a file's bytes in its unit's stage.
+
+        The file is checked as the write would be: a folder there, or no
+        folder to make it in, refuses it now. An append to a file the
+        unit has not otherwise written holds only what it adds, so it
+        lands as an append; any other write holds the whole content, made
+        from what the unit holds or the store has, with the version the
+        session had seen of it. A copy holds its source's bytes at its
+        destination, and a create of a file that is there changes
+        nothing.
+
+        Args:
+            call (_Call): the admitted write.
+            mount (MountEntry): the staged mount serving it.
+            stage (Stage): the unit's stage.
+            boundary (Boundary): the admission to complete.
+            mark (VfsCall): the op's declaration.
+        """
+        name, kwargs = call.name, call.kwargs
+        path = call.path
+        data = kwargs.get("data", b"")
+        if name == "copy":
+            source = stage.held(path.virtual)
+            copied = (
+                await self._stored_bytes(mount, path)
+                if source is None
+                else await self._held_bytes(source, mount)
+            )
+            if copied is None:
+                raise enoent(path)
+            dst = call.dst if call.dst is not None else kwargs["dst"]
+            name, path, data = "write", dst, copied
+        held = stage.held(path.virtual)
+        row = None if held is not None else await self._holdable(call, path)
+        if name == "create" and (held is not None or row is not None):
+            _memory_answered(call.report)
+            return await boundary.complete(mark, call.path, call.write, None)
+        if not isinstance(data, bytes):
+            data = await _collected(data, stage.limit, path)
+        if name == "append" and (held is None or held.appended):
+            stage.hold(
+                path,
+                mount.prefix,
+                (b"" if held is None else held.data) + data,
+                None,
+                call.vis,
+                appended=True,
+            )
+        else:
+            if name != "write":
+                if (
+                    name == "truncate"
+                    and held is None
+                    and row is None
+                    and kwargs.get("no_create")
+                ):
+                    raise enoent(path)
+                current = (
+                    await self._held_bytes(held, mount)
+                    if held is not None
+                    else b""
+                    if row is None
+                    else await self._stored_bytes(mount, path)
+                )
+                at = kwargs.get("offset" if name == "pwrite" else "length", 0)
+                data = rewritten(name, current or b"", data, int(at))
+            stage.hold(
+                path,
+                mount.prefix,
+                data,
+                await self._read_base(mount, path),
+                call.vis,
+            )
+        _memory_answered(call.report)
+        return await boundary.complete(mark, call.path, call.write, None)
+
+    async def _holdable(self, call: _Call, path: PathSpec) -> FileStat | None:
+        """What the store holds at a path a unit is about to hold a file
+        at, None for nothing: refused as its write would be, EISDIR for a
+        folder there and ENOENT or ENOTDIR for no folder to make it in.
+
+        Args:
+            call (_Call): the write, whose caller stats.
+            path (PathSpec): the file it writes.
+        """
+        try:
+            row = await self._walk_stat(call.caller, path)
+        except FileNotFoundError:
+            row = None
+        if row is not None:
+            if row.type is FileType.DIRECTORY:
+                raise eisdir(path)
+            return row
+        folder = posixpath.dirname(path.virtual.rstrip("/")) or "/"
+        try:
+            above = await self._walk_stat(
+                call.caller, PathSpec.from_str_path(folder)
+            )
+        except FileNotFoundError:
+            raise enoent(path) from None
+        if above.type is not FileType.DIRECTORY:
+            raise enotdir(path)
+        return None
+
+    async def _read_base(
+        self, mount: MountEntry, path: PathSpec
+    ) -> Measured | None:
+        """The version the session has seen of a file a unit holds, which
+        its landing is checked against.
+
+        Args:
+            mount (MountEntry): the staged mount.
+            path (PathSpec): the file.
+        """
+        manager = mount.cache_manager
+        return None if manager is None else await manager.read_version(path)
+
+    async def _stored_bytes(
+        self, mount: MountEntry, path: PathSpec
+    ) -> bytes | None:
+        """What the store holds at ``path`` now, None for no file: the
+        bytes a held write changes.
+
+        Args:
+            mount (MountEntry): the staged mount.
+            path (PathSpec): the file.
+        """
+        try:
+            data = await mount.call("read", path.virtual, filetype=None)
+        except FileNotFoundError:
+            return None
+        return await materialize(data)
+
+    async def _held_bytes(self, held: StagedFile, mount: MountEntry) -> bytes:
+        """The whole content of a file a unit holds, as the unit reads it:
+        what the store has, then what the unit appended, for a file it
+        only appended to.
+
+        Args:
+            held (StagedFile): the held file.
+            mount (MountEntry): the staged mount.
+        """
+        if not held.appended:
+            return held.data
+        stored = await self._stored_bytes(mount, held.path)
+        return (stored or b"") + held.data
+
+    async def write_out(
+        self,
+        stage: Stage,
+        caller: Caller,
+        files: list[StagedFile] | None = None,
+    ) -> None:
+        """Land what a unit holds: every file of its stage, or ``files``.
+
+        Each file's name is held for the whole landing. The files are
+        checked first against the versions their writes were based on,
+        and a file that moved since refuses them all with STALE_WRITE,
+        before any lands. Then each mount takes its files at once: the
+        whole ones together, in one request where its store writes a
+        batch, and the appended ones as appends. The stage gives the
+        files up whatever happens, so a unit that cannot land leaves
+        nothing held.
+
+        Args:
+            stage (Stage): the unit's stage.
+            caller (Caller): the unit's caller, whose session and records
+                the landing runs under.
+            files (list[StagedFile] | None): the files to land, None for
+                all of them.
+
+        Raises:
+            StaleWriteError: a file changed since the session read it.
+        """
+        landing = stage.files() if files is None else files
+        if not landing:
+            return
+        caller = caller.changed({"stage": None})
+        token = bind_caller(caller)
+        try:
+            mounts: dict[str, MountEntry] = {}
+            for held in landing:
+                mount = self._namespace.try_mount_for(held.path.virtual)
+                if mount is None or mount.prefix != held.prefix:
+                    raise enoent(held.path)
+                mounts[held.prefix] = mount
+            keys = sorted(
+                {
+                    f"{id(mounts[held.prefix].vfs)}:"
+                    f"{mount_key(held.path.virtual, held.prefix.rstrip('/'))}"
+                    for held in landing
+                }
+            )
+            async with AsyncExitStack() as names:
+                for key in keys:
+                    await names.enter_async_context(
+                        self._writers.with_lock(key)
+                    )
+                await self._unchanged(landing, mounts)
+                await asyncio.gather(
+                    *(
+                        self._land(
+                            mount,
+                            [h for h in landing if h.prefix == prefix],
+                            caller,
+                        )
+                        for prefix, mount in mounts.items()
+                    )
+                )
+        finally:
+            reset_caller(token)
+            stage.release(landing)
+
+    async def _unchanged(
+        self, files: list[StagedFile], mounts: dict[str, MountEntry]
+    ) -> None:
+        """Refuse a unit's landing when a file it holds changed since the
+        session read it, as a conditional write is refused: where it saw
+        no file, one must still not be there, and where it saw a version,
+        the store must still have that one. A file never read, or only
+        appended to, is checked against nothing.
+
+        Args:
+            files (list[StagedFile]): the files about to land.
+            mounts (dict[str, MountEntry]): their mounts, by prefix.
+
+        Raises:
+            StaleWriteError: naming the first file that moved.
+        """
+        checked = [held for held in files if held.base is not None]
+        nows = await asyncio.gather(
+            *(
+                self._version_now(mounts[held.prefix], held.path)
+                for held in checked
+            )
+        )
+        for held, now in zip(checked, nows, strict=True):
+            if now != held.base:
+                raise stale_write(held.path)
+
+    async def _version_now(
+        self, mount: MountEntry, path: PathSpec
+    ) -> Measured | None:
+        """The version the store has of a file now, past the mount's
+        index: ABSENT for no file, None for one whose store keeps none.
+
+        Args:
+            mount (MountEntry): the file's mount.
+            path (PathSpec): the file.
+        """
+        try:
+            row = await mount.call(
+                "stat",
+                path.virtual,
+                index=ListingCheckStore(hints=mount.index),
+            )
+        except FileNotFoundError:
+            return OwnRead.ABSENT
+        return row.fingerprint or None if isinstance(row, FileStat) else None
+
+    async def _land(
+        self, mount: MountEntry, files: list[StagedFile], caller: Caller
+    ) -> None:
+        """Write a unit's files to their mount, as one batch where the
+        store writes one, each as the dispatcher's own write would land
+        it: its caches, node and records settled under the name the
+        landing holds.
+
+        Args:
+            mount (MountEntry): the mount the files land on.
+            files (list[StagedFile]): its files.
+            caller (Caller): the unit's caller.
+        """
+        whole = [held for held in files if not held.appended]
+        batch = WriteBatch(len(whole)) if len(whole) > 1 else None
+
+        async def one(held: StagedFile) -> None:
+            call = _Call(
+                name="append" if held.appended else "write",
+                path=held.path,
+                typed=held.path,
+                dst=None,
+                kwargs={"data": held.data},
+                vis=held.vis,
+                caller=caller,
+                rule_gate=None,
+                report=None,
+                no_follow=False,
+                write=True,
+                seat=(
+                    None if batch is None or held.appended else batch.seat()
+                ),
+                names_held=True,
+            )
+            try:
+                await self._serial_write(call, mount)
+            finally:
+                if call.seat is not None:
+                    call.seat.leave()
+
+        await asyncio.gather(*(one(held) for held in files))
 
     async def _invalidate_stream(
         self, mount: MountEntry, path: PathSpec

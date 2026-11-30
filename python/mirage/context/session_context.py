@@ -28,6 +28,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
+from mirage.cache.staged.stage import Stage
 from mirage.cache.types import CacheInvalidator, WriteContext
 from mirage.errors.fs import eacces, enoent, erofs
 from mirage.execution.process.handle import ProcessHandle
@@ -177,6 +178,9 @@ class Caller:
         read_facts (tuple | None): the tokens a fetch's bytes carried.
         write_context (WriteContext | None): what a conditional write is
             checked against.
+        stage (Stage | None): the writes the running unit (a command, a
+            tool call) holds on its staged mounts until it ends; None
+            outside one, where a write lands at once.
         command_started (int | None): when the running command started.
         command (str | None): the running command's name, which its walks
             resolve their ``walk_limit`` by.
@@ -253,6 +257,7 @@ class Caller:
     cache_manager: CacheInvalidator | None = None
     read_facts: tuple[str, list[tuple[bytes, str | None]]] | None = None
     write_context: WriteContext | None = None
+    stage: Stage | None = None
     command_started: int | None = None
     command: str | None = None
     declared: Limit | None = None

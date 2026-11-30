@@ -627,6 +627,7 @@ class Workspace:
         )
         self._registry.set_reconciler(self._dispatcher.reconciler)
         self._registry.set_dispatch(self._dispatcher.dispatch)
+        self._registry.set_write_out(self._dispatcher.write_out)
         self._events = EventManager(self._registry)
 
         # The machines come first: a workspace with machines mounts their

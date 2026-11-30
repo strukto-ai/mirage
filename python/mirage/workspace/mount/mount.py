@@ -157,7 +157,11 @@ from mirage.workspace.executor.command.handler import (
     run_handler,
 )
 from mirage.workspace.lookup.constants import INTERPRETER_NAMES
-from mirage.workspace.mount.constants import HANDED, STORED_OPS
+from mirage.workspace.mount.constants import (
+    HANDED,
+    STAGED_COPIES,
+    STORED_OPS,
+)
 from mirage.workspace.mount.listing import (
     beyond_window,
     entry_at,
@@ -637,7 +641,6 @@ class MountEntry:
         # The backend's own walk_limit, kept from before the mount
         # settles the VFS's.
         self.backend_walk_limit = vfs.walk_limit
-        self.calls = self.answered_calls()
         self.mode = mode
         # How this mount's cached bytes are revalidated. Read by the
         # gate (Reconciler.may_serve_cached) and by the cache write path
@@ -662,6 +665,7 @@ class MountEntry:
         vfs.accessor.govern(self.read)
         # Coerced so an embedder's bare string still matches `is`.
         self.write = coerce_write_policy(write)
+        self.calls = self.answered_calls()
         # The store this mount runs its driver under, built by the
         # registry when the driver is placed; a bare entry gets a RAM
         # store at the driver's TTL. ``index`` is the same store scoped by
@@ -713,12 +717,17 @@ class MountEntry:
         ``files_containing`` only under a cap): each dispatcher call it
         defines, its own ``@vfs_call`` functions among them, and
         ``read_range`` when a read fetches only the range asked for. A
-        command asks its mount's row (``MountView.answers``)."""
+        staged mount answers no copy of its store's own: a copy is its
+        destination's bytes, which the mount holds, so ``cp`` reads and
+        writes. A command asks its mount's row (``MountView.answers``)."""
         vfs = self.vfs
+        held = (
+            STAGED_COPIES if self.write is WritePolicy.STAGED else frozenset()
+        )
         return frozenset(
             name
             for name in {*CALLS, *declared_calls(type(vfs))}
-            if vfs.supports(name)
+            if vfs.supports(name) and name not in held
         ) | ({"read_range"} if vfs.reads_ranges else set())
 
     @property
@@ -2889,7 +2898,10 @@ class MountEntry:
         manager = source.cache_manager
         return not (
             not self.vfs.supports("copy_from")
-            or WritePolicy.CONDITIONAL in (self.write, source.write)
+            or any(
+                policy is not WritePolicy.UNCONDITIONAL
+                for policy in (self.write, source.write)
+            )
             or src in source.revisions
             or source.renders(get_extension(src))
             or (

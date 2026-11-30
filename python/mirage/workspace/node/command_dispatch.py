@@ -14,6 +14,7 @@
 
 import asyncio
 import dataclasses
+import logging
 from collections.abc import (
     AsyncIterator,
     Awaitable,
@@ -26,10 +27,12 @@ from functools import partial
 from itertools import accumulate
 from typing import Any, TypeVar, assert_never
 
+from mirage.cache.staged.stage import Stage
 from mirage.commands.builtin.utils.limit import (
     guard_io,
 )
 from mirage.context import (
+    Caller,
     RedirectRunner,
     bind_caller,
     current_caller,
@@ -47,6 +50,8 @@ from mirage.context.session_context import (
     syntax_head,
 )
 from mirage.core.machine.place import crossing_reason
+from mirage.errors.constants import FS_ERRORS
+from mirage.errors.fs import strerror_of
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
 from mirage.io.types import ByteSource, OutputState, materialize
@@ -240,6 +245,8 @@ from mirage.workspace.session.state import (
 from mirage.workspace.types import ExecutionNode
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 async def _own_words(node: TSNodeLike, pending: Awaitable[T]) -> T:
@@ -688,6 +695,90 @@ async def execute_command(
             restore(saved)
 
 
+def _unlanded_line(exc: OSError) -> bytes:
+    """The shell's line for a unit whose held writes could not land,
+    naming the file at fault as a redirect's failure names its target.
+
+    Args:
+        exc (OSError): why they could not land.
+    """
+    where = f"{exc.filename}: " if exc.filename else ""
+    return encode_text(f"{shell_voice()}{where}{strerror_of(exc)}\n")
+
+
+async def _landed(
+    registry: MountRegistry,
+    stage: Stage,
+    unit: Caller,
+    result: RedirectResult,
+) -> RedirectResult:
+    """A command's result once the writes it held have landed: at once
+    for output already whole, else as its output drains or its reader
+    stops. Writes that cannot land (a file changed since the session read
+    it) land none, and the command exits 1 with the shell's line for it;
+    a command cancelled first lands nothing.
+
+    Args:
+        registry (MountRegistry): the workspace's mounts.
+        stage (Stage): the command's stage.
+        unit (Caller): the command's caller.
+        result (RedirectResult): the command's result.
+    """
+    stdout, io, node = result
+
+    async def land() -> None:
+        try:
+            await registry.write_out(stage, unit)
+        except FS_ERRORS as exc:
+            line = _unlanded_line(exc)
+            io.stderr = (await materialize(io.stderr)) + line
+            node.stderr = node.stderr + line
+            if io.exit_code == 0:
+                io.exit_code = 1
+            if node.exit_code == 0:
+                node.exit_code = 1
+
+    if stdout is None or isinstance(stdout, bytes):
+        await land()
+        return result
+    pulled = aiter(stdout)
+
+    async def drained() -> AsyncIterator[bytes]:
+        try:
+            async for chunk in pulled:
+                yield chunk
+        except asyncio.CancelledError:
+            stage.drop()
+            raise
+        except BaseException:
+            close = getattr(pulled, "aclose", None)
+            if close is not None:
+                await close()
+            await land()
+            raise
+        await land()
+
+    return drained(), io, node
+
+
+async def _land_failed(
+    registry: MountRegistry, stage: Stage, unit: Caller
+) -> None:
+    """Land what a command that raised had held, as the writes it made
+    before it failed stay made; the failure it raised is the one the
+    line reports, so one of landing is only logged.
+
+    Args:
+        registry (MountRegistry): the workspace's mounts.
+        stage (Stage): the command's stage.
+        unit (Caller): the command's caller.
+    """
+    try:
+        await registry.write_out(stage, unit)
+    except FS_ERRORS as exc:
+        logger.debug("a failed command's held writes did not land: %s", exc)
+
+
 def _unmet(
     namespace: Namespace, session: SessionState, pattern: str
 ) -> frozenset[str]:
@@ -1047,33 +1138,34 @@ async def _run_argv(
         # answer the event its subtree runs under and its line's stop; a
         # subtree that runs under none keeps what is above it: a command's
         # events (a line a command runs), a job's none.
+        # The command is one unit: what it writes on a staged mount is
+        # held until its result settles, then lands together.
+        stage = registry.open_stage()
         outer = current_caller()
-        token = bind_caller(
-            outer.changed(
-                {
-                    "gate": admitted if admitted is not None else outer.gate,
-                    "aborts": (
-                        outer.aborts
-                        if deps.cancel is None and outer.aborts is not None
-                        else tuple(
-                            event
-                            for event in (deps.cancel, outer.stop)
-                            if event is not None
-                        )
-                    ),
-                    "command": argv.name,
-                    "invocation": (
-                        admitted.ctx if admitted is not None else None
-                    ),
-                    "declared": None,
-                    "output_file": (
-                        output_target(diverted_file(context.session, output))
-                        if isinstance(output, Recorder)
-                        else None
-                    ),
-                }
-            )
+        unit = outer.changed(
+            {
+                "stage": stage,
+                "gate": admitted if admitted is not None else outer.gate,
+                "aborts": (
+                    outer.aborts
+                    if deps.cancel is None and outer.aborts is not None
+                    else tuple(
+                        event
+                        for event in (deps.cancel, outer.stop)
+                        if event is not None
+                    )
+                ),
+                "command": argv.name,
+                "invocation": (admitted.ctx if admitted is not None else None),
+                "declared": None,
+                "output_file": (
+                    output_target(diverted_file(context.session, output))
+                    if isinstance(output, Recorder)
+                    else None
+                ),
+            }
         )
+        token = bind_caller(unit)
         # A pre_command route places this command, and what it runs, over
         # the line's placement for its run alone: the lines it runs
         # (`eval`) keep the command's placement, not the line's.
@@ -1164,9 +1256,19 @@ async def _run_argv(
                     call_stack,
                     row,
                 )
+        except asyncio.CancelledError:
+            if stage is not None:
+                stage.drop()
+            raise
+        except Exception:
+            if stage is not None:
+                await _land_failed(registry, stage, unit)
+            raise
         finally:
             context.frame.routing = line_routing
             reset_caller(token)
+        if stage is not None:
+            result = await _landed(registry, stage, unit, result)
         if not watched:
             return result
         stdout, io, node = result

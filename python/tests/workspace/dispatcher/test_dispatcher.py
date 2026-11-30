@@ -28,6 +28,7 @@ from aiohttp.test_utils import TestServer
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.scope import command_scope
+from mirage.cache.staged.stage import Stage
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import (
@@ -4715,3 +4716,209 @@ async def test_a_link_made_removed_or_renamed_moves_its_folders_time():
         assert "2000\n" not in out
     finally:
         await ws.close()
+
+
+def _staged() -> tuple[Workspace, RAMVFS]:
+    ram = RAMVFS()
+    return (
+        Workspace({"/data": ram}, mode=MountMode.WRITE, write="staged"),
+        ram,
+    )
+
+
+def _unit(ws: Workspace) -> tuple[Stage, Caller]:
+    stage = ws._registry.open_stage()
+    assert stage is not None
+    return stage, current_caller().changed({"stage": stage})
+
+
+@pytest.mark.asyncio
+async def test_a_staged_unit_holds_its_writes_and_alone_reads_them():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    outside = current_caller()
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
+        with pytest.raises(FileNotFoundError):
+            await dispatch("read", _path("/data/a"), caller=outside)
+        listing, _ = await dispatch("readdir", _path("/data"), caller=outside)
+        assert listing == []
+        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
+        listing, _ = await dispatch("readdir", _path("/data"), caller=unit)
+        row, _ = await dispatch("stat", _path("/data/a"), caller=unit)
+        assert (got, listing, row.size) == (b"held", ["/data/a"], 4)
+        await ws._registry.write_out(stage, unit)
+        got, _ = await dispatch("read", _path("/data/a"), caller=outside)
+        assert got == b"held"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_two_units_appending_to_one_file_both_keep_their_bytes():
+    # An append holds only what it adds, so it lands as an append: the
+    # later landing keeps the earlier one's line instead of writing back
+    # the file as it read it.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/log", b"0\n")
+    first, one = _unit(ws)
+    second, two = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/log"), caller=one, data=b"1\n")
+        await dispatch("append", _path("/data/log"), caller=two, data=b"2\n")
+        seen, _ = await dispatch("read", _path("/data/log"), caller=one)
+        row, _ = await dispatch("stat", _path("/data/log"), caller=one)
+        assert (seen, row.size) == (b"0\n1\n", 4)
+        await ws._registry.write_out(second, two)
+        await ws._registry.write_out(first, one)
+        assert await ws.vfs.read("/data/log") == b"0\n2\n1\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_change_lands_the_held_files_it_touches_first():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/d")
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/d/f"), caller=unit, data=b"x")
+        await dispatch("write", _path("/data/g"), caller=unit, data=b"y")
+        await dispatch(
+            "rename", _path("/data/d"), caller=unit, dst=_path("/data/e")
+        )
+        assert [held.path.virtual for held in stage.files()] == ["/data/g"]
+        assert await ws.vfs.read("/data/e/f") == b"x"
+        assert not await ws.vfs.exists("/data/g")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_write_is_refused_as_the_store_would_refuse_it():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/d")
+    await ws.vfs.write("/data/f", b"file")
+    stage, unit = _unit(ws)
+    try:
+        with pytest.raises(IsADirectoryError):
+            await dispatch("write", _path("/data/d"), caller=unit, data=b"x")
+        with pytest.raises(FileNotFoundError):
+            await dispatch(
+                "write", _path("/data/none/f"), caller=unit, data=b"x"
+            )
+        with pytest.raises(NotADirectoryError):
+            await dispatch(
+                "write", _path("/data/f/g"), caller=unit, data=b"x"
+            )
+        with pytest.raises(FileNotFoundError):
+            await dispatch(
+                "truncate",
+                _path("/data/gone"),
+                caller=unit,
+                length=0,
+                no_create=True,
+            )
+        assert not stage
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_rewrites_what_the_store_holds_as_the_syscall_would():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abcdef")
+    stage, unit = _unit(ws)
+    try:
+        await dispatch(
+            "pwrite", _path("/data/f"), caller=unit, data=b"XY", offset=2
+        )
+        await dispatch("truncate", _path("/data/f"), caller=unit, length=5)
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"!")
+        await dispatch("create", _path("/data/f"), caller=unit)
+        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
+        assert got == b"abXYe!"
+        assert await ws.vfs.read("/data/f") == b"abcdef"
+        await ws._registry.write_out(stage, unit)
+        assert await ws.vfs.read("/data/f") == b"abXYe!"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_store_shortcut_read_gives_way_to_what_a_unit_holds():
+    # The store's own first_lines would answer from the bytes it has, not
+    # the ones the unit holds, so it answers None and the caller reads.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/a", b"old\n")
+    _, unit = _unit(ws)
+    try:
+        await dispatch(
+            "write", _path("/data/a"), caller=unit, data=b"1\n2\n"
+        )
+        first, _ = await dispatch(
+            "first_lines", _path("/data/a"), caller=unit, n=1
+        )
+        assert first is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_lands_its_files_in_one_batch_on_a_store_that_takes_one():
+    ws, ram = _staged()
+    dispatch = ws._dispatcher.dispatch
+    requests: list[list[str]] = []
+    batch_write = ram.batch_write
+
+    async def counted(files: list[tuple[PathSpec, bytes]]) -> None:
+        requests.append([p.virtual for p, _ in files])
+        await batch_write(files)
+
+    ram.batch_write = counted  # type: ignore[method-assign]
+    stage, unit = _unit(ws)
+    try:
+        for name in ("a", "b", "c"):
+            await dispatch(
+                "write", _path(f"/data/{name}"), caller=unit, data=b"x"
+            )
+        await ws._registry.write_out(stage, unit)
+        assert [sorted(r) for r in requests] == [
+            ["/data/a", "/data/b", "/data/c"]
+        ]
+        assert sorted(await ws.vfs.readdir("/data")) == [
+            "/data/a",
+            "/data/b",
+            "/data/c",
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_write_made_after_its_unit_ended_lands_at_once():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        stage.close()
+        await dispatch("write", _path("/data/late"), caller=unit, data=b"z")
+        assert not stage
+        assert await ws.vfs.read("/data/late") == b"z"
+    finally:
+        await ws.close()
+
+
+def test_a_staged_mount_answers_no_copy_of_its_store():
+    # cp then reads and writes, and the write is held like any other.
+    ws, _ = _staged()
+    mount = ws._registry.try_mount_for("/data/x")
+    assert mount is not None
+    assert {"copy", "dir_copy"}.isdisjoint(mount.calls)
+    assert "write" in mount.calls

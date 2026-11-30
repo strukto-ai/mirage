@@ -48,6 +48,17 @@ def coerce_write_policy(value: str | WritePolicy | None) -> WritePolicy:
         ) from None
 
 
+def keeps_versions(policy: WritePolicy) -> bool:
+    """Whether a mount under ``policy`` keeps the versions its sessions
+    read, which its writes are checked against: a conditional write sends
+    one, a staged unit's landing compares its files with them.
+
+    Args:
+        policy (WritePolicy): the mount's write policy.
+    """
+    return policy is not WritePolicy.UNCONDITIONAL
+
+
 def write_conditions(vfs: BaseVFS) -> frozenset[WriteKind]:
     """The operations whose writes this mount's backend can condition.
 
@@ -98,18 +109,15 @@ def check_write_capability(
     Raises:
         WritePolicyError: the mount cannot honour the declared policy.
     """
-    if policy is WritePolicy.STAGED:
-        raise WritePolicyError(
-            f"mount {prefix!r}: write: staged needs a staging layer, and "
-            "mirage has none; use conditional or unconditional"
-        )
-    if policy is not WritePolicy.CONDITIONAL:
+    if policy is WritePolicy.UNCONDITIONAL:
         return
     if mode is MountMode.READ:
         raise WritePolicyError(
-            f"mount {prefix!r}: write: conditional needs a writable mount; "
-            "this one is read"
+            f"mount {prefix!r}: write: {policy.value} needs a writable "
+            "mount; this one is read"
         )
+    if policy is not WritePolicy.CONDITIONAL:
+        return
     if not write_conditions(vfs):
         raise WritePolicyError(
             f"mount {prefix!r}: write: conditional needs a backend that "

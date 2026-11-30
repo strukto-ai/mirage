@@ -542,8 +542,10 @@ class WritePolicy(str, Enum):
     CONDITIONAL writes send the version the mount last saw for the path
     (the backend's native precondition, If-Match on the S3 family), so a
     write based on a stale read is refused instead of overwriting the newer
-    bytes. STAGED names a staging layer mirage does not have; a mount declaring it is
-    refused at mount time, as ``read: pinned`` is.
+    bytes. STAGED holds what a unit (one command, one tool call) writes
+    into the mount's files until it ends, then lands it all together,
+    checked as CONDITIONAL checks a write; names and folders still change
+    at once.
     """
 
     UNCONDITIONAL = "unconditional"
