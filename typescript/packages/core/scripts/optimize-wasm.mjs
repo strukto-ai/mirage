@@ -4,13 +4,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { stripCustomSections } from '../../core/scripts/strip-custom-sections.mjs'
+import { stripCustomSections } from './strip-custom-sections.mjs'
 
 const require = createRequire(import.meta.url)
 const tool = require.resolve('binaryen/bin/wasm-opt')
 const version = require('binaryen/package.json').version
-const options = [
-  '-Oz',
+const features = [
   '--enable-bulk-memory',
   '--enable-nontrapping-float-to-int',
   '--enable-sign-ext',
@@ -20,12 +19,14 @@ const options = [
 const cache = join(
   process.env.MIRAGE_WASM_OPT_CACHE ??
     fileURLToPath(new URL('../node_modules/.cache/', import.meta.url)),
+  // Preserve the cache entries for the Monty and 1Password Worker modules.
   'cloudflare',
 )
 
-/** Shrink the two largest SDK modules before Wrangler counts their uncompressed bytes. */
-export function optimizeWasm(path) {
+/** Cache the post-link pass by its input, Binaryen version and exact flags. */
+export function optimizeWasm(path, flags = ['-Oz']) {
   const input = stripCustomSections(readFileSync(path))
+  const options = [...flags, ...features]
   const key = createHash('sha256')
     .update(JSON.stringify([version, options]))
     .update(input)

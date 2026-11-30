@@ -131,6 +131,7 @@
     "@types/nodemailer": "^8.0.0",
     "@types/pako": "^1.0.7",
     "@types/pg": "^8.11.0",
+    "binaryen": "132.0.0",
     "chromadb": "^3.4.3",
     "e2b": "^2.62.0",
     "esbuild": "^0.28.2",
