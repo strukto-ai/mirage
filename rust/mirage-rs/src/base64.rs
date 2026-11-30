@@ -8,6 +8,14 @@ use crate::{Stream, StreamError, parse_config, quoted};
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const INVALID: &str = "base64: invalid input";
+/// The input bytes a stack block of encoded digits stands for. Encoding
+/// and decoding append a block or a window of groups at a time, never a
+/// group. Each append stores the vector's length, and that store stalls
+/// behind the group's own when the buffer sits in a transparent huge page,
+/// where glibc 2.42 and later leave it once the heap has grown.
+const BLOCK: usize = 3 * 1024;
+/// The digits one decoded window covers.
+const WINDOW: usize = 256;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "mode")]
@@ -85,14 +93,24 @@ impl Encoder {
             out.extend_from_slice(encoded);
             return;
         }
+        let start = out.len();
+        let first = self.width - self.column;
+        let breaks = match encoded.len().checked_sub(first) {
+            Some(past) => 1 + past / self.width,
+            None => 0,
+        };
+        out.resize(start + encoded.len() + breaks, b'\n');
+        let room = &mut out[start..];
+        let mut at = 0;
         let mut rest = encoded;
         while !rest.is_empty() {
             let take = rest.len().min(self.width - self.column);
-            out.extend_from_slice(&rest[..take]);
+            room[at..at + take].copy_from_slice(&rest[..take]);
+            at += take;
             rest = &rest[take..];
             self.column += take;
             if self.column == self.width {
-                out.push(b'\n');
+                at += 1;
                 self.column = 0;
             }
         }
@@ -116,18 +134,21 @@ impl Stream for Encoder {
             self.group(&group, out);
         }
         let whole = input.len() / 3 * 3;
-        let mut encoded = Vec::with_capacity(whole / 3 * 4);
-        for group in input[..whole].chunks_exact(3) {
-            let value =
-                (u32::from(group[0]) << 16) | (u32::from(group[1]) << 8) | u32::from(group[2]);
-            encoded.extend_from_slice(&[
-                ALPHABET[(value >> 18) as usize],
-                ALPHABET[((value >> 12) & 63) as usize],
-                ALPHABET[((value >> 6) & 63) as usize],
-                ALPHABET[(value & 63) as usize],
-            ]);
+        let mut block = [0; BLOCK / 3 * 4];
+        for groups in input[..whole].chunks(BLOCK) {
+            let encoded = &mut block[..groups.len() / 3 * 4];
+            for (digits, group) in encoded.chunks_exact_mut(4).zip(groups.chunks_exact(3)) {
+                let value =
+                    (u32::from(group[0]) << 16) | (u32::from(group[1]) << 8) | u32::from(group[2]);
+                digits.copy_from_slice(&[
+                    ALPHABET[(value >> 18) as usize],
+                    ALPHABET[((value >> 12) & 63) as usize],
+                    ALPHABET[((value >> 6) & 63) as usize],
+                    ALPHABET[(value & 63) as usize],
+                ]);
+            }
+            self.emit(encoded, out);
         }
-        self.emit(&encoded, out);
         let tail = &input[whole..];
         self.pending[..tail.len()].copy_from_slice(tail);
         self.held = tail.len();
@@ -178,17 +199,25 @@ fn digit_of(byte: u8) -> Option<u32> {
 
 /// Decode the whole groups of four digits at the start of `input`, up to
 /// the first group holding any other byte; returns the bytes decoded.
-fn whole_groups(input: &[u8], out: &mut Vec<u8>) -> usize {
+fn whole_groups(input: &[u8], block: &mut [u8; WINDOW / 4 * 3], out: &mut Vec<u8>) -> usize {
     let mut read = 0;
-    for group in input.chunks_exact(4) {
-        let [a, b, c, d] = [0, 1, 2, 3].map(|at| DIGITS[usize::from(group[at])]);
-        if (a | b | c | d) & NOT_A_DIGIT != 0 {
+    for window in input.chunks(WINDOW) {
+        let mut groups = 0;
+        for (group, bytes) in window.chunks_exact(4).zip(block.chunks_exact_mut(3)) {
+            let [a, b, c, d] = [0, 1, 2, 3].map(|at| DIGITS[usize::from(group[at])]);
+            if (a | b | c | d) & NOT_A_DIGIT != 0 {
+                break;
+            }
+            let value =
+                (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
+            bytes.copy_from_slice(&value.to_be_bytes()[1..]);
+            groups += 1;
+        }
+        out.extend_from_slice(&block[..groups * 3]);
+        read += groups * 4;
+        if groups < window.len() / 4 {
             break;
         }
-        let value =
-            (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
-        out.extend_from_slice(&value.to_be_bytes()[1..]);
-        read += 4;
     }
     read
 }
@@ -235,9 +264,10 @@ impl Decoder {
 impl Stream for Decoder {
     fn feed(&mut self, mut input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
         out.reserve(input.len() / 4 * 3 + 3);
+        let mut block = [0; WINDOW / 4 * 3];
         while let Some((&byte, rest)) = input.split_first() {
             if self.digits == 0 && !self.padding {
-                let read = whole_groups(input, out);
+                let read = whole_groups(input, &mut block, out);
                 if read > 0 {
                     input = &input[read..];
                     continue;
@@ -273,6 +303,63 @@ mod tests {
         assert_eq!(whole, split);
         assert!(whole.ends_with(b"\n"));
         assert!(whole.split(|&b| b == b'\n').all(|line| line.len() <= 76));
+    }
+
+    // Encoding goes a block of 3 KiB of input at a time and decoding a
+    // window of 256 digits, so an input several blocks long, fed whole and
+    // in pieces that cut groups and lines, must encode as group-by-group
+    // encoding does and decode back to itself.
+    #[test]
+    fn encodes_and_decodes_across_its_blocks() {
+        let data: Vec<u8> = (0u32..7000).map(|n| (n * 31 + n / 7) as u8).collect();
+        let digits: Vec<u8> = data
+            .chunks(3)
+            .flat_map(|group| {
+                let value = group
+                    .iter()
+                    .chain([0, 0].iter())
+                    .take(3)
+                    .fold(0u32, |acc, &byte| acc << 8 | u32::from(byte));
+                (0..4).map(move |slot| {
+                    if slot <= group.len() {
+                        super::ALPHABET[(value >> (18 - 6 * slot) & 63) as usize]
+                    } else {
+                        b'='
+                    }
+                })
+            })
+            .collect();
+        let wrapped: Vec<u8> = digits
+            .chunks(76)
+            .flat_map(|line| line.iter().copied().chain(*b"\n"))
+            .collect();
+        let pieces: Vec<&[u8]> = data.chunks(1001).collect();
+        assert_eq!(run("base64", ENCODE, &[&data]).0, wrapped);
+        assert_eq!(run("base64", ENCODE, &pieces).0, wrapped);
+        let unwrapped = r#"{"mode":"encode","wrap":0}"#;
+        assert_eq!(run("base64", unwrapped, &pieces).0, digits);
+        for encoded in [&wrapped, &digits] {
+            let pieces: Vec<&[u8]> = encoded.chunks(333).collect();
+            assert_eq!(run("base64", DECODE, &[encoded]), (data.clone(), None));
+            assert_eq!(run("base64", DECODE, &pieces), (data.clone(), None));
+        }
+    }
+
+    // A wrap width as large as the address space (`-w` past it saturates)
+    // leaves the column and a block's length summing past `usize` on
+    // wasm32, so the line breaks a block needs are counted without adding
+    // them: ten digits finish the line, and the rest start the next.
+    #[test]
+    fn a_line_near_the_widest_wrap_breaks_once() {
+        let mut encoder = super::Encoder {
+            width: usize::MAX,
+            pending: [0; 2],
+            held: 0,
+            column: usize::MAX - 10,
+        };
+        let mut out = Vec::new();
+        crate::Stream::feed(&mut encoder, &[0; 30], &mut out).unwrap();
+        assert_eq!(out, [&[b'A'; 10][..], b"\n", &[b'A'; 30]].concat());
     }
 
     #[test]

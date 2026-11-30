@@ -270,6 +270,11 @@ struct Expand {
 }
 
 impl Expand {
+    /// Up to a window of output, a run of bytes that are no TAB, newline or
+    /// backspace copied at once. A push per byte stores the vector's length
+    /// each time, and that store stalls behind the byte's own when the
+    /// buffer sits in a transparent huge page, where glibc 2.42 and later
+    /// leave it once the heap has grown.
     fn step(&mut self, out: &mut Vec<u8>) {
         let limit = out.len() + OUTPUT;
         loop {
@@ -283,6 +288,19 @@ impl Expand {
             }
             if out.len() >= limit {
                 return;
+            }
+            let rest = &self.input[self.at..];
+            let window = &rest[..rest.len().min(limit - out.len())];
+            let plain = memchr::memchr3(b'\t', b'\n', b'\x08', window).unwrap_or(window.len());
+            if plain > 0 {
+                let run = &window[..plain];
+                out.extend_from_slice(run);
+                self.column = self.column.saturating_add(plain as u64);
+                if self.leading {
+                    self.leading = run.iter().all(|&byte| byte == b' ');
+                }
+                self.at += plain;
+                continue;
             }
             let Some(&byte) = self.input.get(self.at) else {
                 self.input.clear();
@@ -378,9 +396,38 @@ impl Stream for Unexpand {
     fn metadata(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&serde_json::to_vec(&self.tabs).expect("tab configuration"));
     }
+    /// With nothing held, a run of bytes that change nothing but the column
+    /// is copied at once, for the reason `Expand::step` gives. While
+    /// converting the run ends at a blank, newline or backspace; past the
+    /// converting part of a line it is the rest of the line, since the
+    /// column and the runs are read only while converting and the newline
+    /// starts both over.
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
         out.reserve(input.len());
-        for &byte in input {
+        let mut at = 0;
+        while let Some(&byte) = input.get(at) {
+            if self.lone.is_none() && self.blanks.is_empty() {
+                let rest = &input[at..];
+                let plain = if self.converting {
+                    rest.iter()
+                        .position(|&byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\x08'))
+                } else {
+                    memchr::memchr(b'\n', rest)
+                }
+                .unwrap_or(rest.len());
+                if plain > 0 {
+                    out.extend_from_slice(&rest[..plain]);
+                    if self.converting {
+                        self.column = self.column.saturating_add(plain as u64);
+                        self.run = 0;
+                        self.converting = self.all;
+                        self.leading = false;
+                    }
+                    at += plain;
+                    continue;
+                }
+            }
+            at += 1;
             let blank = byte == b' ' || byte == b'\t';
             let converting = self.converting && blank && self.tabs.ahead(self.column);
             if let Some(tab) = self.lone.take() {
@@ -510,6 +557,28 @@ mod tests {
             out.extend(window);
         }
         assert_eq!(out.len(), (1 << 20) + 1);
+    }
+
+    // A run of plain bytes is copied at once but still stops at the
+    // window, so one call over a long line writes at most a window and the
+    // rest drains; the run's letters end the leading blanks, so `-i` keeps
+    // the TAB after them.
+    #[test]
+    fn a_long_run_copies_a_window_per_call() {
+        let config = json!({"tabs": tabs(&[], 0, 0), "initial_only": true}).to_string();
+        let line: Vec<u8> = [b"  ".as_slice(), &b"word ".repeat(40_000), b"\tx\n"].concat();
+        let mut stream = open("expand", config.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        stream.feed(&line, &mut out).unwrap();
+        assert!(out.len() <= 64 * 1024 && stream.busy());
+        while stream.busy() {
+            let mut window = Vec::new();
+            stream.drain(&mut window).unwrap();
+            assert!(window.len() <= 64 * 1024);
+            out.extend(window);
+        }
+        stream.finish(&mut out).unwrap();
+        assert_eq!(out, line);
     }
 
     #[test]
