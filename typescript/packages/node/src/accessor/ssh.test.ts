@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type * as Ssh2 from 'ssh2'
 import { describe, expect, it, vi } from 'vitest'
 import { SSHAccessor } from './ssh.ts'
 
@@ -74,7 +75,7 @@ class FakeClient extends EventEmitter {
 }
 
 vi.mock('ssh2', async (importOriginal) => {
-  const real = (await importOriginal<{ default: typeof import('ssh2') }>()).default
+  const real = (await importOriginal<{ default: typeof Ssh2 }>()).default
   return { ...real, Client: FakeClient, default: { ...real, Client: FakeClient } }
 })
 
