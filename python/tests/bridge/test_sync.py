@@ -10,6 +10,7 @@ import pytest
 
 from mirage.bridge.sync import (
     BLOCKED,
+    SERVING,
     SyncBridge,
     blocking,
     handed,
@@ -142,6 +143,43 @@ finally:
 """
 
 
+NESTED_CALL_REPRO = """
+import asyncio
+
+from mirage.bridge.sync import run_async_from_sync
+
+
+async def nested():
+    return "served"
+
+
+async def lent(owner):
+    return run_async_from_sync(nested(), owner)
+
+
+async def main():
+    owner = asyncio.get_running_loop()
+    print(run_async_from_sync(lent(owner), owner))
+
+
+asyncio.run(main())
+"""
+
+
+def test_a_call_from_a_thread_its_loop_waits_on_in_bounded_process():
+    # A loop lends a synchronous call a thread and waits for it. What that
+    # thread asks of the loop meanwhile it cannot serve, and waiting on it
+    # never ended: the call gets a loop of its own.
+    result = subprocess.run(
+        [sys.executable, "-Werror::RuntimeWarning", "-c", NESTED_CALL_REPRO],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "served\n"
+
+
 def test_cross_loop_cancellation_before_start_in_bounded_process():
     result = subprocess.run(
         [
@@ -181,6 +219,67 @@ async def fail_with_runtime_error() -> int:
 
 def test_run_async_from_sync_without_running_loop():
     assert run_async_from_sync(value()) == 7
+
+
+@pytest.mark.parametrize("first_closes", ["off the owner", "on the owner"])
+def test_a_teardown_another_caller_queued_ends_before_the_owner_stops(
+    first_closes,
+):
+    # Two closes overlap: the first teardown ends at once, and its caller
+    # stops the owner while the second caller's teardown is still queued
+    # there. The owner's runner cancels the tasks left on it, so the second
+    # caller took a cancellation for its teardown's answer, and the
+    # teardown never ended.
+    bridge = SyncBridge()
+    bridge.run(value, "value")
+    owner = bridge.loop
+    assert owner is not None
+    order: list[str] = []
+
+    async def first() -> None:
+        order.append("first")
+
+    async def second() -> None:
+        await asyncio.sleep(0.2)
+        order.append("second")
+
+    async def close(factory) -> None:
+        try:
+            await bridge.close(factory)
+        finally:
+            await bridge.ashutdown()
+
+    async def both() -> list[BaseException | None]:
+        slow = asyncio.create_task(close(second))
+        await asyncio.sleep(0.05)
+        quick = (
+            asyncio.wrap_future(
+                asyncio.run_coroutine_threadsafe(close(first), owner)
+            )
+            if first_closes == "on the owner"
+            else close(first)
+        )
+        return await asyncio.gather(quick, slow, return_exceptions=True)
+
+    assert asyncio.run(both()) == [None, None]
+    assert order == ["first", "second"]
+    bridge.shutdown()
+
+
+async def serving() -> bool:
+    return SERVING.get()
+
+
+def test_what_runs_for_a_synchronous_caller_is_marked_as_serving():
+    # The mark tells the workspace's own code from its caller's, whichever
+    # loop and thread run the call; the caller is unmarked once it returns.
+    bridge = SyncBridge()
+    try:
+        assert bridge.run(serving, "serving") is True
+        assert run_async_from_sync(serving()) is True
+        assert SERVING.get() is False
+    finally:
+        bridge.shutdown()
 
 
 @pytest.mark.asyncio

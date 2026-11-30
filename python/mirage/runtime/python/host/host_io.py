@@ -17,6 +17,8 @@ from contextlib import contextmanager
 from threading import Lock
 from typing import TypeVar
 
+from mirage.bridge.sync import SERVING
+
 T = TypeVar("T")
 
 # Whether a backend is serving an op, in which case the patched `open`
@@ -44,13 +46,25 @@ T = TypeVar("T")
 # narrower failure: it needs a second thread touching a mount at the
 # same moment, where routing a backend's physical path back into itself
 # hangs the process every time.
+#
+# The workspace's code around the backend is not the embedding program's
+# either. While it serves a call an entry point made, anything it runs on
+# the way can reach for the host: a tracer that resolves a source file the
+# first time one of its lines runs (coverage does), a traceback that reads
+# the lines it prints. Under a mount at `/` each of those is a mounted
+# path, and routing it sends the loop that serves the call back into the
+# workspace to wait on itself. That code runs in the coroutine the bridge
+# started for the call (`SERVING`), which is a context it keeps wherever
+# it is run, so no other thread's call is let through for it.
 _lock = Lock()
 _depth = 0
 
 
 def in_host_io() -> bool:
-    """Whether a backend is serving an op, so the entry points stay shut."""
-    return _depth > 0
+    """Whether the call is the workspace's own, so the entry points stay
+    shut: a backend is serving an op, or the workspace is serving a call
+    a synchronous caller made."""
+    return _depth > 0 or SERVING.get()
 
 
 @contextmanager
