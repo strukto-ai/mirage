@@ -129,11 +129,14 @@ export class KubernetesMachine extends ProgramMachine<KubernetesConfig> {
   constructor(name: string, config?: KubernetesConfig) {
     super(name, config, KubernetesMachine.configFields)
     requireId('kubernetes', 'pod', this.config.pod)
+    if (this.config.pod.startsWith('-')) {
+      throw new Error("kubernetes pod must not start with '-', which kubectl reads as an option")
+    }
     const { server, token, context } = this.config
     if (!server !== !token) throw new Error('kubernetes needs server and token together')
     if (!server) return
     if (!server.startsWith('https://')) {
-      throw new Error('kubernetes server must be an https:// URL; kubectl sends no token over http')
+      throw new Error('kubernetes server must be an https:// URL')
     }
     if (context !== undefined) {
       throw new Error(

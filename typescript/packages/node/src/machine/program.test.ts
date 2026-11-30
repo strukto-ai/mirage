@@ -1035,6 +1035,24 @@ describe.skipIf(process.platform === 'win32')('extraInput', () => {
     await expect(run).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it("finds the program on the child's PATH, as a direct spawn does", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-child-path-'))
+    writeFileSync(join(dir, 'mirage-only-here'), '#!/bin/sh\nexec cat "$1"\n', { mode: 0o755 })
+    try {
+      const answer = await answerOf((output, errors) =>
+        runProgram('mirage-only-here', null, [], null, {
+          output,
+          errors,
+          env: { PATH: `${dir}:/usr/bin:/bin` },
+          extraInput: ['', new TextEncoder().encode('found')],
+        }),
+      )
+      expect(new TextDecoder().decode(answer.stdout)).toBe('found')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('a missing program still answers with its hint', async () => {
     await expect(
       runProgram('mirage-no-such-program', 'install it', [], null, {
