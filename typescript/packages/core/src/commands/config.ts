@@ -63,6 +63,8 @@ export interface Context {
    * operand or per mount.
    */
   argv?: readonly string[]
+  /** The installed CLI head word for a CLI handler. */
+  cliName?: string
   /** The resolved grammar; its `name` is the command's. */
   spec?: CommandSpec
   /** The session's files, run as the line's session. */

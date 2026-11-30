@@ -82,7 +82,12 @@ const CASES: [string, number, string, string][] = [
     '/Sheet1/A1 (cell) "42" type=String value=42\n/Sheet1/A3 (cell) "2024-03-15" type=Number numFmtId=164 numberformat=yyyy-mm-dd value=45366\n',
     "Warning: non-numeric 'true' for 'value' at /Sheet1/C1\n",
   ],
-  ['query /w/t.xlsx zzz', 0, '', "No matches. Run 'officecli help xlsx query' for selector syntax.\n"],
+  [
+    'query /w/t.xlsx zzz',
+    0,
+    '',
+    "No matches. Run 'officecli help xlsx query' for selector syntax.\n",
+  ],
   [
     "query /w/t.xlsx 'cell[valu=1]'",
     0,
@@ -176,6 +181,30 @@ describe('office', () => {
           [result.exitCode, DEC.decode(result.stdout), DEC.decode(result.stderr)],
           line,
         ).toEqual([code, out, err])
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('uses the registered CLI name in root and command help', async () => {
+    const ws = new Workspace({})
+    try {
+      for (const name of ['docs', 'office']) ws.registerCli(name, OFFICE)
+      for (const name of ['docs', 'office']) {
+        for (const [args, usage] of [
+          ['--help', `usage: ${name} `],
+          ['help', `Schema reference: ${name} help `],
+          ['help query', `usage: ${name} query `],
+          ['query -h', `usage: ${name} query `],
+          ['help docx move', `Element reference: ${name} help docx `],
+        ] as const) {
+          const result = await ws.shell(`${name} ${args}`)
+          expect(result.exitCode).toBe(0)
+          const page = DEC.decode(result.stdout)
+          expect(page).toContain(usage)
+          expect(page).not.toContain('officecli ')
+        }
       }
     } finally {
       await ws.close()

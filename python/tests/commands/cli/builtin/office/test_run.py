@@ -37,7 +37,9 @@ SHEET_NOT_FOUND = (
     'Sheet not found: "Nope". Available sheets: [Sheet1]. Use DOM path '
     '"/Sheet1/A1" or Excel notation "Sheet1!A1".'
 )
-NO_MATCHES = "No matches. Run 'officecli help xlsx query' for selector syntax.\n"
+NO_MATCHES = (
+    "No matches. Run 'officecli help xlsx query' for selector syntax.\n"
+)
 CASES = [
     ("create /w/t.xlsx", 0, "Created: /w/t.xlsx\n", ""),
     (
@@ -272,6 +274,26 @@ async def test_lines_answer_as_officecli_does():
 
 
 @pytest.mark.asyncio
+async def test_help_uses_the_registered_cli_name():
+    with Workspace({}) as ws:
+        for name in ("docs", "office"):
+            ws.register_cli(name, OFFICE)
+        for name in ("docs", "office"):
+            for args, usage in (
+                ("--help", f"usage: {name} "),
+                ("help", f"Schema reference: {name} help "),
+                ("help query", f"usage: {name} query "),
+                ("query -h", f"usage: {name} query "),
+                ("help docx move", f"Element reference: {name} help docx "),
+            ):
+                result = await ws.shell(f"{name} {args}")
+                assert result.exit_code == 0
+                page = await result.stdout_str()
+                assert usage in page
+                assert "officecli " not in page
+
+
+@pytest.mark.asyncio
 async def test_create_force_replaces_the_workbook():
     with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
         ws.register_cli("officecli", OFFICE)
@@ -290,7 +312,9 @@ async def test_batch_reads_input_files_and_stdin():
         await ws.shell("officecli create /w/t.xlsx")
         item = '[{"command":"set","path":"/Sheet1/A1","props":{"value":"5"}}]'
         await ws.shell(f"echo '{item}' > /w/in.json")
-        from_file = await ws.shell("officecli batch /w/t.xlsx --input /w/in.json")
+        from_file = await ws.shell(
+            "officecli batch /w/t.xlsx --input /w/in.json"
+        )
         assert from_file.exit_code == 0
         assert from_file.stdout.startswith(
             b"[1] Updated /Sheet1/A1: value=5\n"

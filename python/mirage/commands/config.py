@@ -63,6 +63,7 @@ class Context:
             mount.
         spec (CommandSpec | None): The resolved grammar; its ``name`` is
             the command's.
+        cli_name (str | None): The installed CLI head word for a CLI handler.
         vfs (Files | None): The session's files, run as the line's
             session: reads, writes, links, and where the mounts are.
         session (SessionView | None): The live session, with policy
@@ -94,6 +95,7 @@ class Context:
     diff: DiffComputer | None = None
     ids: IdSource = field(default_factory=SystemIdSource)
     find: FindExpr | None = None
+    cli_name: str | None = None
 
 
 CommandFnResult = CommandOutput | None

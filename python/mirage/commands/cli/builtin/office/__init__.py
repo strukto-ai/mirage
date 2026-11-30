@@ -46,14 +46,18 @@ async def run_help(
     flags = FlagView(ctx.flags, spec=ctx.spec or CommandSpec())
     json = flags.as_bool("json")
     jsonl = flags.as_bool("jsonl")
+    root = OFFICECLI.spec
+    name = ctx.cli_name or root.name
     if not texts and not (json and jsonl):
-        return node_help("officecli", OFFICECLI.spec).encode(), IOResult()
+        usage = node_help(root.name, root).replace(root.name, name)
+        return usage.encode(), IOResult()
     commands: dict[str, JsonValue] = {}
     for word in texts[:2]:
-        child = find_child(OFFICECLI.spec, word.lower())
+        child = find_child(root, word.lower())
         if child and child.name != "help":
-            commands[child.name] = node_help(f"officecli {child.name}", child)
+            commands[child.name] = node_help(f"{name} {child.name}", child)
     config: dict[str, JsonValue] = {
+        "name": name,
         "topics": list(texts),
         "json": json,
         "jsonl": jsonl,

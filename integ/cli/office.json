@@ -774,6 +774,32 @@
         "stdout": "docx query paragraph\ncell\nElements for pptx:\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_help_repeated_long",
+      "seq": 13600059,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli help --help",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: error: unknown format 'help'.\nUse: officecli help\n"
+      }
+    },
+    {
+      "id": "office_help_repeated_short",
+      "seq": 13600060,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli help -h",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: error: unknown format 'help'.\nUse: officecli help\n"
+      }
     }
   ]
 }

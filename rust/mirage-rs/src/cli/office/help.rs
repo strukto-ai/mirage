@@ -25,6 +25,7 @@ const VERBS: &[&str] = &["add", "set", "get", "query", "remove"];
 
 #[derive(Deserialize)]
 struct Config {
+    name: Option<String>,
     topics: Vec<String>,
     json: bool,
     jsonl: bool,
@@ -123,11 +124,13 @@ fn suggestion<'a>(input: &str, choices: impl Iterator<Item = &'a str>) -> Option
 
 async fn run(host: &task::Host, config: Config) -> i32 {
     let Config {
+        name,
         topics,
         json,
         jsonl,
         commands,
     } = config;
+    let program = name.as_deref().unwrap_or("officecli");
     let mut words = topics.iter().map(String::as_str);
     let raw_format = words.next().unwrap_or_default();
     let second = words.next();
@@ -178,7 +181,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         && let Some((command, usage)) = commands.get_key_value(&command.to_lowercase())
     {
         if let Some(fmt) = format {
-            host.print(format!("'{command}' is a command, not a {fmt} element — showing command help. Element reference: officecli help {fmt} <element>\n\n").as_bytes());
+            host.print(format!("'{command}' is a command, not a {fmt} element — showing command help. Element reference: {program} help {fmt} <element>\n\n").as_bytes());
         }
         host.print(usage.as_bytes());
         return 0;
@@ -189,7 +192,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             .map(|name| format!(" Did you mean: {name}?"))
             .unwrap_or_default();
         return out.fail(&Fail::of(format!(
-            "error: unknown format '{raw_format}'.{hint}\nUse: officecli help"
+            "error: unknown format '{raw_format}'.{hint}\nUse: {program} help"
         )));
     };
     let element = if verb.is_some() { third } else { second };
@@ -233,7 +236,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             element.to_owned()
         };
         return out.fail(&Fail::of(format!(
-            "error: unknown element '{shown}' for format '{fmt}'.{hint}\nUse: officecli help {fmt}"
+            "error: unknown element '{shown}' for format '{fmt}'.{hint}\nUse: {program} help {fmt}"
         )));
     };
     let views: BTreeMap<String, String> =

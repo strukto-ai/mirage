@@ -271,19 +271,20 @@ function runHelp(
   const flags = new FlagView(ctx.flags, ctx.spec ?? new CommandSpec())
   const json = flags.asBool('json')
   const jsonl = flags.asBool('jsonl')
+  const root = OFFICECLI.spec
+  const name = ctx.cliName ?? root.name
   if (texts.length === 0 && !(json && jsonl)) {
-    return Promise.resolve([
-      new TextEncoder().encode(nodeHelp('officecli', OFFICECLI.spec)),
-      new IOResult(),
-    ])
+    const usage = nodeHelp(root.name, root).replaceAll(root.name, () => name)
+    return Promise.resolve([new TextEncoder().encode(usage), new IOResult()])
   }
   const commands: Record<string, string> = {}
   for (const word of texts.slice(0, 2)) {
-    const child = findChild(OFFICECLI.spec, word.toLowerCase())
+    const child = findChild(root, word.toLowerCase())
     if (child && child.name !== 'help')
-      commands[child.name] = nodeHelp(`officecli ${child.name}`, child)
+      commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
   }
-  return officeStream('office-help', { topics: texts, json, jsonl, commands }, [], ctx)
+  return officeStream('office-help', { name, topics: texts, json, jsonl, commands }, [], ctx)
 }
 
+/** @alias OFFICECLI for callers using the original export. */
 export const OFFICE = OFFICECLI

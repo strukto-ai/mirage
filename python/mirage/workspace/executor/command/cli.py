@@ -300,6 +300,7 @@ class LeafCall:
     ready to run.
 
     Args:
+        head (str): the installed CLI name.
         cmd_str (str): the line's words as typed, for the record.
         argv (tuple[str, ...]): the words after the head as typed.
         prog (str): the head and the verb path, the name a message, a
@@ -317,6 +318,7 @@ class LeafCall:
             environment, which the handler's ``write_when`` reads.
     """
 
+    head: str
     cmd_str: str
     argv: tuple[str, ...]
     prog: str
@@ -500,6 +502,7 @@ async def walk_leaf(
         # --help itself is handed the value it asked for.
         kw.pop("help", None)
     return LeafCall(
+        head=name,
         cmd_str=cmd_str,
         argv=tuple(argv),
         prog=prog,
@@ -745,6 +748,7 @@ async def run_walked(
         cwd=PathSpec.from_str_path(session.cwd),
         env=env_snapshot(session),
         argv=walked.argv,
+        cli_name=walked.head,
         spec=(
             walked.leaf
             if walked.path
