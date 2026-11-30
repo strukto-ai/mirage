@@ -25,6 +25,7 @@ from urllib.parse import quote
 from opentelemetry import context as context_api
 from opentelemetry import trace
 
+from mirage.concurrency.limiter import owned_task
 from mirage.execution.constants import HISTORY_MAX_RECORDS
 from mirage.execution.job.types import Job
 from mirage.execution.process.types import Process, ProcessState
@@ -495,18 +496,46 @@ class Observer:
         lines: list[bytes] = []
         size = 0
         standalone: list[OpRecord] = []
+        caller = asyncio.current_task()
 
-        async def flush() -> None:
+        async def flush(*, recovering: bool = False) -> None:
             nonlocal lines, size, standalone
+            path = f"/{day}/{file}"
             data = b"".join(lines)
             records = standalone
             # An interrupted append may already have committed this chunk.
             lines = []
             standalone = []
             size = 0
-            await self._store.append(f"/{day}/{file}", data)
-            for rec in records:
-                _call_span(self._workspace_id, self._machine, rec, session)
+
+            async def append() -> None:
+                await self._store.append(path, data)
+                for rec in records:
+                    _call_span(self._workspace_id, self._machine, rec, session)
+
+            if recovering:
+                async with asyncio.timeout(ABORT_JOIN_SECONDS):
+                    await append()
+                return
+
+            pending = owned_task(append())
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                # A second cancellation ends the line's epilogue grace.
+                grace = (
+                    0
+                    if caller is not None and caller.cancelling() > 1
+                    else ABORT_JOIN_SECONDS
+                )
+                try:
+                    async with asyncio.timeout(grace):
+                        await pending
+                except Exception:
+                    logger.debug(
+                        "failed to settle the observer append", exc_info=True
+                    )
+                raise
 
         async def stage(entry: LogEntry, rec: OpRecord | None = None) -> None:
             nonlocal day, size
@@ -536,16 +565,10 @@ class Observer:
                 )
             stdout = await io.materialize_stdout()
             stderr = await io.materialize_stderr()
-        except (asyncio.CancelledError, Exception) as error:
-            if lines:
+        except (asyncio.CancelledError, Exception):
+            if lines and (caller is None or caller.cancelling() < 2):
                 try:
-                    grace = (
-                        ABORT_JOIN_SECONDS
-                        if isinstance(error, asyncio.CancelledError)
-                        else None
-                    )
-                    async with asyncio.timeout(grace):
-                        await flush()
+                    await flush(recovering=True)
                 except Exception:
                     logger.debug(
                         "failed to flush staged operations", exc_info=True

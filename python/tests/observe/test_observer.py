@@ -227,7 +227,13 @@ async def test_cancellation_keeps_completed_ops(during, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_cancelled_append_is_not_replayed(monkeypatch):
+@pytest.mark.parametrize(
+    ("boundary", "already_committed"),
+    [(True, True), (True, False), (False, False)],
+)
+async def test_a_cancelled_append_gets_grace_without_replay(
+    boundary, already_committed, monkeypatch
+):
     store = RecordingObserverStore()
     obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
     stamp = int(NEW_YEAR * 1000)
@@ -236,29 +242,45 @@ async def test_a_cancelled_append_is_not_replayed(monkeypatch):
         OpRecord("read", "/b", "ram", 1, stamp, 1),
     ]
     entered = asyncio.Event()
+    finish = asyncio.Event()
     persist = store.append
+    attempts = 0
 
     async def append(path: str, data: bytes) -> None:
-        await persist(path, data)
-        if len(store.appends) == 1:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            if already_committed:
+                await persist(path, data)
             entered.set()
-            await asyncio.Future()
+            await finish.wait()
+            if already_committed:
+                return
+        await persist(path, data)
 
-    monkeypatch.setattr(observer_module, "_APPEND_BYTES", 1)
+    if boundary:
+        monkeypatch.setattr(observer_module, "_APPEND_BYTES", 1)
+    if already_committed:
+        monkeypatch.setattr(observer_module, "ABORT_JOIN_SECONDS", 0.01)
     monkeypatch.setattr(store, "append", append)
     task = asyncio.create_task(obs.log_result(IOResult(), records, "s"))
     await asyncio.wait_for(entered.wait(), 5)
     task.cancel()
+    if not already_committed:
+        finish.set()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asyncio.wait_for(asyncio.shield(task), 5)
 
+    assert attempts == 1
     assert len(store.appends) == 1
-    assert [event["path"] for event in await obs.events("s")] == ["/a"]
+    paths = ["/a"] if boundary else ["/a", "/b", None]
+    assert [event.get("path") for event in await obs.events("s")] == paths
 
 
 @pytest.mark.asyncio
-async def test_cancelled_output_does_not_wait_for_a_stalled_append(
-    monkeypatch,
+@pytest.mark.parametrize("failure", [None, OSError("failed to read output")])
+async def test_failed_output_does_not_wait_for_a_stalled_append(
+    failure, monkeypatch
 ):
     store = RecordingObserverStore()
     obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
@@ -269,6 +291,8 @@ async def test_cancelled_output_does_not_wait_for_a_stalled_append(
     async def stream():
         yield b"a"
         reading.set()
+        if failure is not None:
+            raise failure
         await asyncio.Future()
 
     async def append(_path: str, _data: bytes) -> None:
@@ -281,11 +305,59 @@ async def test_cancelled_output_does_not_wait_for_a_stalled_append(
         obs.log_result(IOResult(stdout=stream()), [record], "s")
     )
     await asyncio.wait_for(reading.wait(), 5)
+    if failure is None:
+        task.cancel()
+    expected = asyncio.CancelledError if failure is None else OSError
+    with pytest.raises(expected) as error:
+        await asyncio.wait_for(asyncio.shield(task), 5)
+
+    assert appending.is_set()
+    if failure is not None:
+        assert error.value is failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reading_output", [False, True])
+async def test_observer_honors_cancellation_after_the_line_grace(
+    reading_output, monkeypatch
+):
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    record = OpRecord("read", "/a", "ram", 1, int(NEW_YEAR * 1000), 1)
+    running = asyncio.Event()
+    logging = asyncio.Event()
+    appends = 0
+
+    async def stream():
+        if reading_output:
+            logging.set()
+            await asyncio.Future()
+        yield b"a"
+
+    async def append(_path: str, _data: bytes) -> None:
+        nonlocal appends
+        appends += 1
+        logging.set()
+        await asyncio.Future()
+
+    async def line():
+        try:
+            running.set()
+            await asyncio.Future()
+        finally:
+            await obs.log_result(IOResult(stdout=stream()), [record], "s")
+
+    monkeypatch.setattr(observer_module, "ABORT_JOIN_SECONDS", 30)
+    monkeypatch.setattr(store, "append", append)
+    task = asyncio.create_task(line())
+    await asyncio.wait_for(running.wait(), 5)
+    task.cancel()
+    await asyncio.wait_for(logging.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(asyncio.shield(task), 5)
 
-    assert appending.is_set()
+    assert appends == (0 if reading_output else 1)
 
 
 @pytest.mark.asyncio

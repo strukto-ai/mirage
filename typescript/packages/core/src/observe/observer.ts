@@ -30,6 +30,7 @@ import { CHUNK_SIZE } from '../io/cooperative.ts'
 import type { IOResult } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import type { JsonObject } from '../types.ts'
+import { ABORT_JOIN_MS, settledWithin } from '../utils/abort.ts'
 import { concat } from '../utils/bytes.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { utcDateFolder } from '../utils/dates.ts'
@@ -707,7 +708,14 @@ export class Observer {
       out = await io.materializeStdout()
       err = await io.materializeStderr()
     } catch (error) {
-      if (lines.length > 0) await flush()
+      if (lines.length > 0) {
+        const append = flush().catch((failure: unknown) => {
+          logger.debug?.(`failed to flush staged operations: ${String(failure)}`)
+        })
+        if (!(await settledWithin(append, ABORT_JOIN_MS / 1000))) {
+          logger.debug?.('timed out flushing staged operations')
+        }
+      }
       throw error
     }
     const decoder = new TextDecoder('utf-8', { fatal: false })

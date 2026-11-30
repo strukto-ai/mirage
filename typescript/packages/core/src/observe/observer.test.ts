@@ -31,6 +31,7 @@ import type { Policy } from '../policy/base.ts'
 import { MountMode, PathSpec } from '../types.ts'
 import type { Process } from '../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../execution/types.ts'
+import { ABORT_JOIN_MS } from '../utils/abort.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { EVENT_COMMAND, LogEntry } from './log_entry.ts'
 import {
@@ -268,6 +269,47 @@ describe('Observer', () => {
     const events = await o.events('s')
     expect(events.map((event) => event.type)).toEqual(['command', 'vfs', 'vfs'])
     expect(events.slice(1).map((event) => event.path)).toEqual(['/a', '/b'])
+  })
+
+  it('reports the stream error when appending its operations stalls', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    const failure = new Error('failed to read output')
+    const appendFailure = new Error('failed to append operations')
+    const append = vi.spyOn(store, 'append').mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          setTimeout(() => {
+            reject(appendFailure)
+          }, ABORT_JOIN_MS * 2)
+        }),
+    )
+    const debug = vi.fn()
+    const rejected = vi.fn<(error: unknown) => void>()
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    logger.debug = debug
+    try {
+      void o
+        .logResult(new IOResult({ stdout: stdout() }), [readOp('/a', NEW_YEAR * 1000)], 's')
+        .catch(rejected)
+
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      expect(append).toHaveBeenCalledTimes(1)
+      expect(rejected.mock.calls[0]?.[0]).toBe(failure)
+
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining(appendFailure.message))
+      expect(append).toHaveBeenCalledTimes(1)
+    } finally {
+      delete logger.debug
+      vi.useRealTimers()
+    }
   })
 
   it('batches entries by their stamped UTC day', async () => {
