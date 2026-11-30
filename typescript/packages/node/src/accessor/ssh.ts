@@ -15,7 +15,7 @@
 import type * as Ssh2Mod from 'ssh2'
 import type { Client, ClientChannel, SFTPWrapper } from 'ssh2'
 import { Accessor } from '@struktoai/mirage-core/accessor/index'
-import { connectOptions } from '../utils/ssh.ts'
+import { connectOptions, hostKeyError } from '../utils/ssh.ts'
 import type { SSHConfig } from '../vfs/ssh/config.ts'
 
 export class SSHAccessor extends Accessor {
@@ -58,6 +58,7 @@ export class SSHAccessor extends Accessor {
       this.config.password,
       this.config.passphrase,
       this.config.privateKey,
+      this.config.knownHosts,
     )
     return new Promise<SFTPWrapper>((resolveFn, rejectFn) => {
       c.on('ready', () => {
@@ -79,7 +80,9 @@ export class SSHAccessor extends Accessor {
           resolveFn(sftp)
         })
       })
-      c.on('error', rejectFn)
+      c.on('error', (error) => {
+        rejectFn(hostKeyError(error, opts.host ?? this.config.host))
+      })
       // A connection the server or the network ends leaves its SFTP channel
       // dead, so it is dropped and the next call connects afresh.
       c.on('close', () => {

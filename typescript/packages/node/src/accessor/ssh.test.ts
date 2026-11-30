@@ -13,6 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { EventEmitter } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type * as Ssh2 from 'ssh2'
 import { describe, expect, it, vi } from 'vitest'
 import { SSHAccessor } from './ssh.ts'
 
@@ -53,8 +57,13 @@ class FakeClient extends EventEmitter {
       done(undefined, channel)
     })
   }
-  connect(): void {
-    setImmediate(() => this.emit('ready'))
+  // As ssh2 does, a verifier that refuses the server's key fails the handshake.
+  connect(options: { hostVerifier?: (key: Buffer) => boolean }): void {
+    setImmediate(() => {
+      if (options.hostVerifier?.(Buffer.from('server-key')) === false)
+        this.emit('error', new Error('Host denied (verification failed)'))
+      else this.emit('ready')
+    })
   }
   setNoDelay = vi.fn()
   sftp(done: (err: Error | undefined, sftp: object) => void): void {
@@ -65,7 +74,10 @@ class FakeClient extends EventEmitter {
   }
 }
 
-vi.mock('ssh2', () => ({ Client: FakeClient, default: { Client: FakeClient } }))
+vi.mock('ssh2', async (importOriginal) => {
+  const real = (await importOriginal<{ default: typeof Ssh2 }>()).default
+  return { ...real, Client: FakeClient, default: { ...real, Client: FakeClient } }
+})
 
 function last<T>(items: T[]): T {
   const item = items.at(-1)
@@ -156,5 +168,22 @@ describe('SSHAccessor', () => {
     expect((await pending).done).toBe(true)
     expect(client.channels.at(-1)?.close).toHaveBeenCalledTimes(1)
     await accessor.close()
+  })
+
+  it('refuses a server whose key known_hosts does not list', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'known-hosts-'))
+    const knownHosts = join(dir, 'known_hosts')
+    const type = Buffer.from('ssh-ed25519')
+    const blob = Buffer.alloc(4 + type.length + 4 + 32)
+    blob.writeUInt32BE(type.length, 0)
+    type.copy(blob, 4)
+    blob.writeUInt32BE(32, 4 + type.length)
+    await writeFile(knownHosts, `h ssh-ed25519 ${blob.toString('base64')}\n`)
+    try {
+      const accessor = new SSHAccessor({ host: 'h', privateKey: 'k', knownHosts })
+      await expect(accessor.sftp()).rejects.toThrow('Host key is not trusted for host h')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

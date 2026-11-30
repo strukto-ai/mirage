@@ -13,9 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { beforeEach, expect, it, vi } from 'vitest'
+import { createHmac } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import ssh2 from 'ssh2'
 import type { AnyAuthMethod, BaseAgent, ParsedKey } from 'ssh2'
-import { connectOptions } from './ssh.ts'
+import { connectOptions, hostKeyError } from './ssh.ts'
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
 vi.mock('node:os', () => ({ homedir: () => '/test-home', userInfo: () => ({ username: 'agent' }) }))
@@ -154,4 +156,115 @@ it('fails on a public key beside the identity file that does not parse', async (
   } finally {
     vi.unstubAllEnvs()
   }
+})
+
+const ED = ssh2.utils.generateKeyPairSync('ed25519').public
+const OTHER = ssh2.utils.generateKeyPairSync('ed25519').public
+const RSA = ssh2.utils.generateKeyPairSync('rsa', { bits: 1024 }).public
+const blob = (line: string): Buffer => Buffer.from(line.split(' ')[1] ?? '', 'base64')
+const hashed = (name: string): string => {
+  const salt = Buffer.from('0123456789abcdef0123')
+  const hash = createHmac('sha1', salt).update(name).digest('base64')
+  return `|1|${salt.toString('base64')}|${hash}`
+}
+async function checks(
+  knownHosts: string,
+  host = 'host',
+  port?: number,
+): Promise<{ trusts: (line: string) => boolean; keyTypes: unknown }> {
+  read.mockImplementation(((path: string) =>
+    path === '/test-home/.ssh/known_hosts'
+      ? Promise.resolve(Buffer.from(knownHosts))
+      : Promise.reject(Object.assign(new Error('missing'), { code: 'ENOENT' }))) as never)
+  const options = await connectOptions(
+    'alias',
+    host,
+    port,
+    undefined,
+    undefined,
+    2,
+    undefined,
+    undefined,
+    'key-text',
+    '~/.ssh/known_hosts',
+  )
+  const verify = options.hostVerifier as (key: Buffer) => boolean
+  return {
+    trusts: (line) => verify(blob(line)),
+    keyTypes: options.algorithms?.serverHostKey,
+  }
+}
+
+it('trusts only the keys known_hosts lists for the host it reaches', async () => {
+  const { trusts } = await checks(
+    `# a comment\n\nother ${OTHER}\nalias ${OTHER}\nhost,peer ${ED}\n`,
+  )
+  expect(read).toHaveBeenCalledWith('/test-home/.ssh/known_hosts')
+  expect(trusts(ED)).toBe(true)
+  expect(trusts(OTHER)).toBe(false)
+})
+it('refuses every key of a host known_hosts does not list', async () => {
+  const { trusts, keyTypes } = await checks(`other ${ED}\n`)
+  expect(trusts(ED)).toBe(false)
+  expect(keyTypes).toBeUndefined()
+})
+it('matches wildcards and honours a negated pattern', async () => {
+  expect((await checks(`*.example.com ${ED}\n`, 'a.example.com')).trusts(ED)).toBe(true)
+  expect((await checks(`?.example.com ${ED}\n`, 'ab.example.com')).trusts(ED)).toBe(false)
+  const negated = await checks(`!bad.example.com,*.example.com ${ED}\n`, 'bad.example.com')
+  expect(negated.trusts(ED)).toBe(false)
+})
+it('matches [host]:port on that port, falling back to the bare name', async () => {
+  const both = `[host]:2222 ${ED}\nhost ${OTHER}\n`
+  expect((await checks(both, 'host', 2222)).trusts(ED)).toBe(true)
+  expect((await checks(both, 'host', 2222)).trusts(OTHER)).toBe(false)
+  expect((await checks(both, 'host')).trusts(ED)).toBe(false)
+  expect((await checks(`host ${OTHER}\n`, 'host', 2222)).trusts(OTHER)).toBe(true)
+})
+it('matches hashed host names', async () => {
+  expect((await checks(`${hashed('host')} ${ED}\n`)).trusts(ED)).toBe(true)
+  expect((await checks(`${hashed('[host]:2222')} ${ED}\n`, 'host', 2222)).trusts(ED)).toBe(true)
+  expect((await checks(`${hashed('peer')} ${ED}\n`)).trusts(ED)).toBe(false)
+})
+it('refuses a revoked key and does not trust a certificate authority as a host key', async () => {
+  expect((await checks(`host ${ED}\n@revoked * ${ED}\n`)).trusts(ED)).toBe(false)
+  expect((await checks(`@cert-authority host ${ED}\n`)).trusts(ED)).toBe(false)
+})
+it('offers the server only the key types known_hosts lists for the host', async () => {
+  expect((await checks(`host ${RSA}\nother ${ED}\n`)).keyTypes).toEqual([
+    'rsa-sha2-512',
+    'rsa-sha2-256',
+    'ssh-rsa',
+  ])
+  expect((await checks(`host ${ED}\n`)).keyTypes).toEqual(['ssh-ed25519'])
+})
+it('checks no host key without known_hosts', async () => {
+  const options = await connectOptions('host', undefined, undefined, undefined, undefined, 2)
+  expect(options.hostVerifier).toBeUndefined()
+})
+it('skips a line whose key does not parse, as asyncssh does', async () => {
+  const { trusts } = await checks(`host ssh-ed25519\nhost ssh-ed25519 AAAA\nhost ${ED}\n`)
+  expect(trusts(ED)).toBe(true)
+})
+it("words ssh2's host-key refusal as asyncssh does and passes any other error through", () => {
+  expect(hostKeyError(new Error('Host denied (verification failed)'), 'h').message).toBe(
+    'Host key is not trusted for host h',
+  )
+  const other = new Error('All configured authentication methods failed')
+  expect(hostKeyError(other, 'h')).toBe(other)
+})
+it('does not offer the type of a revoked key, so the server presents another listed one', async () => {
+  const { keyTypes } = await checks(`host ${ED}\nhost ${RSA}\n@revoked * ${ED}\n`)
+  expect(keyTypes).toEqual(['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'])
+})
+it('skips a port entry whose key has a type and no key bytes, so the bare name still answers', async () => {
+  const type = Buffer.from('ssh-ed25519')
+  const typeOnly = Buffer.concat([Buffer.from([0, 0, 0, type.length]), type]).toString('base64')
+  const { trusts } = await checks(`[host]:2222 ssh-ed25519 ${typeOnly}\nhost ${ED}\n`, 'host', 2222)
+  expect(trusts(ED)).toBe(true)
+})
+it('keeps a key revoked for a port revoked when the bare name answers', async () => {
+  const file = `host ${ED}\n@revoked [host]:2222 ${ED}\n`
+  expect((await checks(file, 'host', 2222)).trusts(ED)).toBe(false)
+  expect((await checks(file, 'host')).trusts(ED)).toBe(true)
 })

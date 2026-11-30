@@ -37,13 +37,14 @@ def _connect_kwargs(config: SSHConfig) -> dict[str, Any]:
         if config.private_key is None
         else reveal_secret(config.private_key),
         config.ssh_config,
+        config.known_hosts,
+        match_known_hosts=asyncssh.match_known_hosts,
     )
     if config.password is not None:
         kwargs["password"] = reveal_secret(config.password)
     if config.identity_file or config.private_key is not None:
         if config.passphrase is not None:
             kwargs["passphrase"] = reveal_secret(config.passphrase)
-    kwargs["known_hosts"] = config.known_hosts
     return kwargs
 
 

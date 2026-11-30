@@ -54,7 +54,9 @@ export const SSHConfig = z.object({
   knownHosts: z
     .string()
     .optional()
-    .describe('Accepted but not applied: this backend does not verify host keys.'),
+    .describe(
+      "Path to a `known_hosts` file the server's host key is checked against; `~` is expanded. Unset checks no host key.",
+    ),
 })
 
 export type SSHConfig = ConfigOf<typeof SSHConfig>

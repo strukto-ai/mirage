@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createHmac } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { resolve } from 'node:path'
@@ -23,8 +24,20 @@ import type {
   IdentityCallback,
   ParsedKey,
   SignCallback,
+  ServerHostKeyAlgorithm,
   SigningRequestOptions,
 } from 'ssh2'
+
+const HOST_KEY_ALGORITHMS: ServerHostKeyAlgorithm[] = [
+  'ssh-ed25519',
+  'ecdsa-sha2-nistp256',
+  'ecdsa-sha2-nistp384',
+  'ecdsa-sha2-nistp521',
+  'rsa-sha2-512',
+  'rsa-sha2-256',
+  'ssh-rsa',
+  'ssh-dss',
+]
 
 /**
  * Shared SSH connection and authentication options for the VFS and runtime.
@@ -33,7 +46,8 @@ import type {
  * asyncssh's explicit `client_keys` does. A `privateKey` also leaves the
  * SSH agent untried; an `identityFile` with its public key beside it
  * (`<path>.pub`) has the agent offer only that key, as OpenSSH's
- * `IdentitiesOnly` does.
+ * `IdentitiesOnly` does. With `knownHosts`, the server's host key must be
+ * one that file lists for `hostname ?? host`.
  */
 export async function connectOptions(
   host: string,
@@ -45,6 +59,7 @@ export async function connectOptions(
   password?: string,
   passphrase?: string,
   privateKey?: string,
+  knownHosts?: string,
 ): Promise<ConnectConfig> {
   const user = username ?? userInfo().username
   const options: ConnectConfig = {
@@ -54,14 +69,26 @@ export async function connectOptions(
     readyTimeout: timeout * 1000,
   }
   const methods: AnyAuthMethod[] = [{ type: 'none', username: user }]
-  const named =
-    identityFile === undefined
-      ? undefined
-      : identityFile === '~'
-        ? homedir()
-        : identityFile.startsWith('~/')
-          ? resolve(homedir(), identityFile.slice(2))
-          : identityFile
+  const named = identityFile === undefined ? undefined : expandHome(identityFile)
+  if (knownHosts !== undefined) {
+    const { trusted, revoked } = await knownHostKeys(
+      expandHome(knownHosts),
+      hostname ?? host,
+      port ?? 22,
+    )
+    options.hostVerifier = (key: Buffer) =>
+      trusted.some((known) => known.equals(key)) && !revoked.some((known) => known.equals(key))
+    const types = new Set(
+      trusted
+        .filter((key) => !revoked.some((known) => known.equals(key)))
+        .flatMap((key) => {
+          const type = key.subarray(4, 4 + key.readUInt32BE(0)).toString()
+          return type === 'ssh-rsa' ? ['rsa-sha2-512', 'rsa-sha2-256', 'ssh-rsa'] : [type]
+        }),
+    )
+    const offered = HOST_KEY_ALGORITHMS.filter((type) => types.has(type))
+    if (offered.length > 0) options.algorithms = { serverHostKey: offered }
+  }
   const agent = process.env.SSH_AUTH_SOCK
   if (agent && privateKey === undefined) {
     methods.push({
@@ -105,6 +132,88 @@ export async function connectOptions(
   if (password !== undefined) methods.push({ type: 'password', username: user, password })
   options.authHandler = methods
   return options
+}
+
+function expandHome(path: string): string {
+  if (path === '~') return homedir()
+  return path.startsWith('~/') ? resolve(homedir(), path.slice(2)) : path
+}
+
+/**
+ * The host keys an OpenSSH `known_hosts` file at `path` lists for `name` on
+ * `port`, as asyncssh matches them: `[name]:port` off port 22, then the bare
+ * name when that finds none, keeping what `[name]:port` revokes; comma-separated `*`/`?` patterns, where a match
+ * of a `!` pattern leaves the line out; `|1|` hashed names. Only names
+ * match, not the server's address. `@cert-authority` lines count as found
+ * but trust no key, as ssh2 checks no host certificate; a line whose key
+ * does not parse is skipped.
+ */
+async function knownHostKeys(
+  path: string,
+  name: string,
+  port: number,
+): Promise<{ trusted: Buffer[]; revoked: Buffer[] }> {
+  const ssh2 = await import('ssh2')
+  const { utils } = 'default' in ssh2 ? (ssh2.default as typeof ssh2) : ssh2
+  const entries = (await readFile(path))
+    .toString()
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const fields = line.trim().split(/\s+/)
+      if (fields[0] === undefined || fields[0] === '' || fields[0].startsWith('#')) return []
+      const marker = fields[0].startsWith('@') ? fields.shift() : undefined
+      const [patterns = '', type = '', text = ''] = fields
+      const parsed = utils.parseKey(`${type} ${text}`)
+      if (parsed instanceof Error || Array.isArray(parsed)) return []
+      return [{ marker, patterns, key: parsed.getPublicSSH() }]
+    })
+  const lookup = (value: string): { trusted: Buffer[]; revoked: Buffer[]; found: boolean } => {
+    const hits = entries.filter((entry) => hostMatches(entry.patterns, value))
+    return {
+      trusted: hits.filter((entry) => entry.marker === undefined).map((entry) => entry.key),
+      revoked: hits.filter((entry) => entry.marker === '@revoked').map((entry) => entry.key),
+      found: hits.some((entry) => entry.marker !== '@revoked'),
+    }
+  }
+  const withPort = port === 22 ? undefined : lookup(`[${name}]:${String(port)}`)
+  const { trusted, revoked } = withPort?.found === true ? withPort : lookup(name)
+  return { trusted, revoked: [...(withPort?.revoked ?? []), ...revoked] }
+}
+
+/**
+ * Whether a `known_hosts` host field matches `value`: a `|1|` hashed name,
+ * or comma-separated `*`/`?` patterns of which one matches and no `!` one.
+ */
+function hostMatches(patterns: string, value: string): boolean {
+  if (patterns.startsWith('|1|')) {
+    const [salt = '', hash = ''] = patterns.slice(3).split('|')
+    return createHmac('sha1', Buffer.from(salt, 'base64')).update(value).digest('base64') === hash
+  }
+  let positive = false
+  for (const pattern of patterns.split(',')) {
+    const negated = pattern.startsWith('!')
+    const glob = negated ? pattern.slice(1) : pattern
+    const regex = new RegExp(
+      `^${glob
+        .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*')
+        .replace(/\?/g, '.')}$`,
+    )
+    if (!regex.test(value)) continue
+    if (negated) return false
+    positive = true
+  }
+  return positive
+}
+
+/**
+ * The error a refused connection rejects with: ssh2's refusal of the host
+ * key worded as asyncssh words it, any other error as it came.
+ */
+export function hostKeyError(error: Error, host: string): Error {
+  return error.message === 'Host denied (verification failed)'
+    ? new Error(`Host key is not trusted for host ${host}`)
+    : error
 }
 
 /**

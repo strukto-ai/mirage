@@ -1975,7 +1975,12 @@
   },
   "utils/ssh": {
    "typescript_only": {
-    "agentFor": "Wraps ssh2's agent to offer only the identity file's key, as OpenSSH's IdentitiesOnly does; asyncssh takes agent_identities instead."
+    "HOST_KEY_ALGORITHMS": "ssh2 negotiates host-key types in its own order; asyncssh offers only the types known_hosts lists for the host.",
+    "agentFor": "Wraps ssh2's agent to offer only the identity file's key, as OpenSSH's IdentitiesOnly does; asyncssh takes agent_identities instead.",
+    "expandHome": "ssh2 opens paths as given; asyncssh expands `~` in identity and known_hosts paths itself.",
+    "hostKeyError": "Words ssh2's host-key refusal as asyncssh's HostKeyNotVerifiable does.",
+    "hostMatches": "ssh2 has no known_hosts reader; asyncssh matches host patterns itself.",
+    "knownHostKeys": "ssh2 has no known_hosts reader; asyncssh reads the file from its known_hosts argument."
    }
   }
  }

@@ -501,9 +501,11 @@ class SSHService:
         admin: SSHVFS,
         admin_ws: Workspace,
         base: str,
+        known_hosts: str | None,
     ) -> None:
         self.host = host
         self.port = port
+        self.known_hosts = known_hosts
         self.server = server
         self.root_dir = root_dir
         self.admin = admin
@@ -514,6 +516,7 @@ class SSHService:
     @classmethod
     async def create(cls, run_id: str, target: dict) -> "SSHService":
         host = os.environ.get("SSH_HOST")
+        known_hosts = os.environ.get("SSH_KNOWN_HOSTS")
         server = None
         root_dir = None
         if host:
@@ -521,11 +524,19 @@ class SSHService:
         else:
             module = _load_ssh_server()
             root_dir = tempfile.mkdtemp(prefix="mirage-integ-ssh-")
-            server = await module.start_server(root_dir)
+            known_hosts = os.path.join(
+                tempfile.mkdtemp(prefix="mirage-integ-ssh-keys-"),
+                "known_hosts",
+            )
+            server = await module.start_server(root_dir, 0, known_hosts)
             host = "127.0.0.1"
             port = server.get_port()
         base = f"mirage-integ-{run_id}"
-        admin = SSHVFS(SSHConfig(host=host, port=port, username="integ"))
+        admin = SSHVFS(
+            SSHConfig(
+                host=host, port=port, username="integ", known_hosts=known_hosts
+            )
+        )
         admin_ws = Workspace({"/admin": admin}, mode=MountMode.WRITE)
         paths = " ".join(
             f"/admin/{base}/{m['root']}" for m in target["mounts"]
@@ -541,7 +552,9 @@ class SSHService:
                 await sftp.symlink(
                     "../data/poem.txt", f"/{base}/{m['root']}/poem_link.txt"
                 )
-        return cls(host, port, server, root_dir, admin, admin_ws, base)
+        return cls(
+            host, port, server, root_dir, admin, admin_ws, base, known_hosts
+        )
 
     def vfs(self, mount: dict) -> SSHVFS:
         res = SSHVFS(
@@ -550,6 +563,7 @@ class SSHService:
                 port=self.port,
                 username="integ",
                 root=f"/{self.base}/{mount['root']}",
+                known_hosts=self.known_hosts,
             )
         )
         self.mounts.append(res)
@@ -568,6 +582,10 @@ class SSHService:
             await self.server.wait_closed()
         if self.root_dir is not None:
             shutil.rmtree(self.root_dir, ignore_errors=True)
+            if self.known_hosts is not None:
+                shutil.rmtree(
+                    os.path.dirname(self.known_hosts), ignore_errors=True
+                )
 
 
 class NextcloudService:

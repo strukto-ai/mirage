@@ -79,7 +79,7 @@ mount.
   Accepted but not applied: this backend never reads `~/.ssh/config`.
 </ResponseField>
 <ResponseField name="knownHosts" type={"string"}>
-  Accepted but not applied: this backend does not verify host keys.
+  Path to a `known_hosts` file the server's host key is checked against; `~` is expanded. Unset checks no host key.
 </ResponseField>
 
 Fields marked secret are redacted in snapshots.
@@ -102,8 +102,10 @@ account's own file permissions allow.
 
 ## Behavior
 
-- **Host keys:** not verified. `knownHosts` is accepted but not applied, so
-  any host key is accepted.
+- **Host keys:** checked only when `knownHosts` names a file; unset, any
+  host key is accepted. Entries match the name the mount connects to
+  (`hostname`, else `host`), not the IP address it resolves to, and
+  `@cert-authority` lines are not used.
 - **Caching:** listings are cached for 60 seconds by default. File bytes are
   served from cache without a check until the mount's `ttl:`; an SSH mount
   does not accept `read: fresh`.

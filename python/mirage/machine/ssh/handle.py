@@ -49,8 +49,8 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
     mount the same host's directory over the ssh VFS at a prefix
     equal to its remote absolute path, and captured lines read and
     write those files natively, with no FUSE and no mirage installed
-    remotely. Host keys are not verified (the TypeScript twin's ssh2
-    transport never does), so treat the network path as trusted.
+    remotely. Host keys are checked only when ``known_hosts`` names a
+    file; without it, treat the network path as trusted.
 
     Args:
         name (str): the machine's name, its key under ``machines:``.
@@ -75,7 +75,7 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
 
     def _connect_kwargs(self) -> dict[str, Any]:
         config = self.config
-        kwargs = connect_options(
+        return connect_options(
             config.host,
             config.hostname,
             config.port,
@@ -84,9 +84,9 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
             config.timeout,
             config.private_key,
             config.ssh_config,
+            config.known_hosts,
+            match_known_hosts=self._sdk.match_known_hosts,
         )
-        kwargs["known_hosts"] = None
-        return kwargs
 
     async def _ensure_connected(self) -> None:
         async with self._connect_lock:

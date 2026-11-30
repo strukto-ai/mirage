@@ -12,12 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
 class SshSdk(Protocol):
     def connect(self, **kwargs: Any) -> Awaitable[Any]: ...
+
+    match_known_hosts: Callable[
+        [str, str, str, int | None], Sequence[Sequence[Any]]
+    ]
 
     DisconnectError: type[Exception]

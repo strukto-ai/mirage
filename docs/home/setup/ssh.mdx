@@ -107,8 +107,11 @@ sftp -i ~/.ssh/id_ed25519 deploy@server.example.com
 - `/remote/logs/app.log` is `/srv/data/logs/app.log` on the server.
 - In Python, `host` also matches a `~/.ssh/config` alias, and its settings
   apply; `ssh_config: false` leaves the file unread.
-- Host keys are checked only in Python with `known_hosts` set; the TypeScript
-  VFS does not verify them.
+- Host keys are checked only with `known_hosts` set, against the keys that
+  `known_hosts` file lists for the server; an unknown or changed key refuses
+  the connection. `ssh-keyscan -p <port> <host> >> <file>` adds a server's
+  keys to a file; it trusts whatever key answers, so run it over a network
+  you trust or compare the fingerprint with `ssh-keygen -lf` on the server.
 
 ## Sample runs
 

@@ -24,6 +24,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import asyncssh
 
@@ -558,16 +559,20 @@ async def run_command(root: str, process: asyncssh.SSHServerProcess) -> None:
     process.exit(status)
 
 
-async def start_server(root: str, port: int = 0) -> asyncssh.SSHAcceptor:
+async def start_server(
+    root: str, port: int = 0, known_hosts: str | None = None
+) -> asyncssh.SSHAcceptor:
     """Start a no-auth SFTP server chrooted to root, which runs no command
     but the mount's grep, find, wc, sums, cp and tail.
 
     Args:
         root (str): Local directory served as the SFTP root.
         port (int): Port to listen on; 0 picks a free port.
+        known_hosts (str | None): a file to write the server's host key
+            to, in `known_hosts` form, for clients to check it against.
     """
     host_key = asyncssh.generate_private_key("ssh-ed25519")
-    return await asyncssh.listen(
+    server = await asyncssh.listen(
         BIND_HOST,
         port,
         server_host_keys=[host_key],
@@ -576,15 +581,23 @@ async def start_server(root: str, port: int = 0) -> asyncssh.SSHAcceptor:
         process_factory=functools.partial(run_command, root),
         encoding=None,
     )
+    if known_hosts is not None:
+        bound = server.get_port()
+        name = "127.0.0.1" if bound == 22 else f"[127.0.0.1]:{bound}"
+        Path(known_hosts).write_bytes(
+            f"{name} ".encode() + host_key.export_public_key()
+        )
+    return server
 
 
 async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--root", default=None)
+    parser.add_argument("--known-hosts", default=None)
     args = parser.parse_args()
     root = args.root or tempfile.mkdtemp(prefix="mirage-integ-ssh-")
-    server = await start_server(root, args.port)
+    server = await start_server(root, args.port, args.known_hosts)
     print(
         f"SSH_HOST=127.0.0.1 SSH_PORT={server.get_port()} ROOT={root}",
         flush=True,

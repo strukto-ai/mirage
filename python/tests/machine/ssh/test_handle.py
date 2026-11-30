@@ -140,6 +140,17 @@ def test_an_identity_file_limits_the_agent_to_its_own_key(tmp_path):
     assert kwargs["agent_identities"] == [str(tmp_path / "id.pub")]
 
 
+def test_known_hosts_reaches_the_client(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(b"box " + key.export_public_key())
+    kwargs = SSHMachine(
+        "box", config={"host": "box", "known_hosts": str(known)}
+    )._connect_kwargs()
+    trusted, *_ = kwargs["known_hosts"]("box", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]
+
+
 def test_ssh_config_must_be_true_or_false():
     with pytest.raises(ValueError, match="ssh_config must be true or false"):
         SSHMachine("box", config={"host": "box", "ssh_config": "false"})
@@ -321,6 +332,96 @@ async def test_real_ssh_logs_in_with_a_private_key_given_as_its_text(
                 await asyncio.wait_for(keyless.connect(), 5)
         finally:
             await keyless.close()
+
+
+@pytest.mark.asyncio
+async def test_real_ssh_checks_the_host_key_against_known_hosts(tmp_path):
+    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    other = asyncssh.generate_private_key("ssh-ed25519")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    async with asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[host_key],
+        authorized_client_keys=asyncssh.import_authorized_keys(
+            client_key.export_public_key().decode()
+        ),
+        process_factory=echo_input,
+        encoding=None,
+    ) as server:
+        port = server.get_port()
+
+        def machine(key: asyncssh.SSHKey) -> SSHMachine:
+            known = tmp_path / "known_hosts"
+            known.write_bytes(
+                f"[127.0.0.1]:{port} ".encode() + key.export_public_key()
+            )
+            return SSHMachine(
+                "box",
+                config={
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "username": "test",
+                    "private_key": client_key.export_private_key().decode(),
+                    "known_hosts": str(known),
+                },
+            )
+
+        trusted = machine(host_key)
+        try:
+            await asyncio.wait_for(trusted.connect(), 5)
+        finally:
+            await trusted.close()
+        impostor = machine(other)
+        try:
+            with pytest.raises(
+                asyncssh.HostKeyNotVerifiable,
+                match="Host key is not trusted for host 127.0.0.1",
+            ):
+                await asyncio.wait_for(impostor.connect(), 5)
+        finally:
+            await impostor.close()
+
+
+@pytest.mark.asyncio
+async def test_real_ssh_asks_for_a_listed_key_that_is_not_revoked(tmp_path):
+    revoked = asyncssh.generate_private_key("ssh-ed25519")
+    kept = asyncssh.generate_private_key("ecdsa-sha2-nistp256")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    async with asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[revoked, kept],
+        authorized_client_keys=asyncssh.import_authorized_keys(
+            client_key.export_public_key().decode()
+        ),
+        process_factory=echo_input,
+        encoding=None,
+    ) as server:
+        entry = f"[127.0.0.1]:{server.get_port()} ".encode()
+        known = tmp_path / "known_hosts"
+        known.write_bytes(
+            entry
+            + revoked.export_public_key()
+            + entry
+            + kept.export_public_key()
+            + b"@revoked * "
+            + revoked.export_public_key()
+        )
+        box = SSHMachine(
+            "box",
+            config={
+                "host": "127.0.0.1",
+                "port": server.get_port(),
+                "username": "test",
+                "private_key": client_key.export_private_key().decode(),
+                "known_hosts": str(known),
+            },
+        )
+        try:
+            await asyncio.wait_for(box.connect(), 5)
+        finally:
+            await box.close()
 
 
 class HungOutput:

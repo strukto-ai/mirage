@@ -47,6 +47,28 @@ def test_connect_kwargs_defaults():
     assert not {"agent_path", "gss_host", "config"} & kw.keys()
 
 
+def test_connect_kwargs_trust_the_unrevoked_keys_known_hosts_lists(tmp_path):
+    kept = asyncssh.generate_private_key("ssh-ed25519")
+    revoked = asyncssh.generate_private_key("ssh-ed25519")
+    ca = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"dev "
+        + kept.export_public_key()
+        + b"dev "
+        + revoked.export_public_key()
+        + b"@revoked * "
+        + revoked.export_public_key()
+        + b"@cert-authority dev "
+        + ca.export_public_key()
+    )
+    kw = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))
+    trusted, ca_keys, revoked_keys, *_ = kw["known_hosts"]("dev", "", None)
+    assert [k.public_data for k in trusted] == [kept.public_data]
+    assert [k.public_data for k in ca_keys] == [ca.public_data]
+    assert [k.public_data for k in revoked_keys] == [revoked.public_data]
+
+
 def test_connect_kwargs_password_and_passphrase():
     cfg = SSHConfig(
         host="dev", password="pw", identity_file="~/k", passphrase="pp"
@@ -256,3 +278,60 @@ async def test_run_stream_closes_when_a_waiting_read_is_cancelled(
         await task
     process.close.assert_called_once()
     process.wait_closed.assert_awaited_once()
+
+
+def test_a_key_revoked_for_a_port_stays_revoked_on_the_bare_name_fallback(
+    tmp_path,
+):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"dev "
+        + key.export_public_key()
+        + b"@revoked [dev]:2222 "
+        + key.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, _, revoked, *_ = match("dev", "", 2222)
+    assert trusted == []
+    assert [k.public_data for k in revoked] == [key.public_data]
+    trusted, *_ = match("dev", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]
+
+
+def test_a_port_revocation_the_host_name_excludes_does_not_apply(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"[dev]:2222 "
+        + key.export_public_key()
+        + b"@revoked *,![dev]:2222 "
+        + key.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, *_ = match("dev", "192.0.2.1", 2222)
+    assert [k.public_data for k in trusted] == [key.public_data]
+
+
+def test_a_revoked_certificate_authority_is_not_trusted(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    ca = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"dev "
+        + key.export_public_key()
+        + b"@cert-authority dev "
+        + ca.export_public_key()
+        + b"@revoked * "
+        + ca.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, ca_keys, *_ = match("dev", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]
+    assert ca_keys == []
