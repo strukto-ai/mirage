@@ -161,9 +161,14 @@ function served(path: string): boolean {
  * entry is the current directory, as for the shell. A name with a slash is
  * taken as given, and one the PATH lacks too, so spawn reports it missing.
  * On Windows a name without one of `PATHEXT`'s suffixes is tried with each.
- * `path` searches another PATH instead, as `shutil.which`'s does.
+ * `path` searches another PATH instead, as `shutil.which`'s does, and `cwd`
+ * is the directory its relative and empty entries are read against.
  */
-export async function onHostPath(name: string, path = process.env.PATH): Promise<string> {
+export async function onHostPath(
+  name: string,
+  path = process.env.PATH,
+  cwd = '.',
+): Promise<string> {
   if (name.includes('/')) return name
   const suffixes =
     process.platform === 'win32'
@@ -176,7 +181,7 @@ export async function onHostPath(name: string, path = process.env.PATH): Promise
   // The PATH and the directory as they are at the call.
   const candidates = (path ?? '')
     .split(delimiter)
-    .flatMap((dir) => names.map((each) => resolve(dir, each)))
+    .flatMap((dir) => names.map((each) => resolve(cwd, dir, each)))
   for (const candidate of candidates) {
     try {
       if (!(await stat(candidate)).isFile()) continue
@@ -1130,10 +1135,12 @@ async function spawnWithInput(
   options: Omit<SpawnOptions, 'stdio'>,
   signal?: AbortSignal,
 ): Promise<ChildProcessByStdio<Writable, Readable, Readable>> {
-  // As spawn looks a command up: on the child's PATH when it has an env.
+  // As spawn looks a command up: on the child's PATH when it has an env, its
+  // relative entries read against the child's directory.
   const found = await onHostPath(
     command,
     options.env === undefined ? process.env.PATH : (options.env.PATH ?? '/usr/bin:/bin'),
+    typeof options.cwd === 'string' ? options.cwd : '.',
   )
   if (!found.includes('/')) {
     throw hint !== null

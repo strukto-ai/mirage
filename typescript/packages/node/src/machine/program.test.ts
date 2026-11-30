@@ -1083,6 +1083,28 @@ describe.skipIf(process.platform === 'win32')('extraInput', () => {
     await expect(run).rejects.toMatchObject({ name: 'AbortError' })
   })
 
+  it("reads a relative PATH entry against the child's directory, as spawn does", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-child-cwd-'))
+    mkdirSync(join(dir, 'bin'))
+    writeFileSync(join(dir, 'bin', 'mirage-relative'), '#!/bin/sh\nexec cat "$1"\n', {
+      mode: 0o755,
+    })
+    try {
+      const answer = await answerOf((output, errors) =>
+        runProgram('mirage-relative', null, [], null, {
+          output,
+          errors,
+          cwd: dir,
+          env: { PATH: 'bin:/usr/bin:/bin' },
+          extraInput: ['', new TextEncoder().encode('relative')],
+        }),
+      )
+      expect(new TextDecoder().decode(answer.stdout)).toBe('relative')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('a missing program still answers with its hint', async () => {
     await expect(
       runProgram('mirage-no-such-program', 'install it', [], null, {
