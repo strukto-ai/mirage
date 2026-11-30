@@ -15,7 +15,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { CapacityState, PathSpec } from '../types.ts'
-import { StorageUsage, charge, storageUsage } from './capacity.ts'
+import { StorageUsage, charge, chargeBatch, storageUsage } from './capacity.ts'
 import { VFSConfigError } from './errors.ts'
 
 const F = PathSpec.fromStrPath('/data/f')
@@ -167,5 +167,80 @@ describe('charge', () => {
       expect(usage.pending).toBe(3)
     })
     expect(usage.dirty).toBe(true)
+  })
+})
+
+const A = PathSpec.fromStrPath('/data/a')
+const B = PathSpec.fromStrPath('/data/b')
+
+describe('chargeBatch', () => {
+  it('credits a shrinking file to a growing one', async () => {
+    // The store is full: emptying /a makes room for /b, wherever /a sits in
+    // the batch, and the change lands once, as measured.
+    const sizes = new Map([['/data/a', 10]])
+    const sizeOf = (path: PathSpec): Promise<number> =>
+      Promise.resolve(sizes.get(path.virtual) ?? 0)
+    const usage = new StorageUsage(10)
+    await chargeBatch(
+      usage,
+      [
+        [B, 10],
+        [A, 0],
+      ],
+      sizeOf,
+      () => Promise.resolve(10),
+      () => {
+        expect(usage.pending).toBe(0)
+        sizes.set('/data/a', 0).set('/data/b', 10)
+        return Promise.resolve()
+      },
+    )
+    expect([usage.used, usage.pending]).toEqual([10, 0])
+  })
+
+  it('refuses a batch past the cap naming the file that passes it', async () => {
+    const usage = new StorageUsage(10)
+    await expect(
+      chargeBatch(
+        usage,
+        [
+          [A, 4],
+          [B, 5],
+        ],
+        (path) => Promise.resolve(path.virtual === F.virtual ? 2 : 0),
+        () => Promise.resolve(2),
+        () => Promise.reject(new Error('ran past the cap')),
+      ),
+    ).rejects.toMatchObject({ code: 'EDQUOT', virtualPath: '/data/b' })
+    expect([usage.used, usage.pending, usage.active]).toEqual([2, 0, []])
+  })
+
+  it('lands what the files of a failed batch hold, measured again', async () => {
+    const sizes = new Map<string, number>()
+    const sizeOf = (path: PathSpec): Promise<number> =>
+      Promise.resolve(sizes.get(path.virtual) ?? 0)
+    const zero = (): Promise<number> => Promise.resolve(0)
+    const usage = new StorageUsage(10)
+    await expect(
+      chargeBatch(
+        usage,
+        [
+          [A, 4],
+          [B, 4],
+        ],
+        sizeOf,
+        zero,
+        (held) => {
+          for (const one of held) one.after = 4
+          sizes.set('/data/a', 4)
+          return Promise.reject(new Error('the store refused /data/b'))
+        },
+      ),
+    ).rejects.toThrow('the store refused /data/b')
+    expect([usage.used, usage.pending]).toEqual([4, 0])
+    await chargeBatch(null, [[A, 9]], sizeOf, zero, (held) => {
+      expect(held.map((one) => one.usage)).toEqual([null])
+      return Promise.resolve()
+    })
   })
 })

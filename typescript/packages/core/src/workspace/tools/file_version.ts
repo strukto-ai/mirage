@@ -18,6 +18,8 @@ import { type Files, readerOf } from '../files.ts'
 import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Version stamp for one file's stored bytes.
  *
@@ -164,7 +166,9 @@ export class FileVersionTracker {
    * it was read: every stamp is checked before any file is written. The
    * files then go through `Files.batchWrite`, so a store that writes a batch
    * lands them together, and each file written is stamped as `write` stamps
-   * one. `edits` checks each file against its edit stamp, as `writeEdit`
+   * one. A file whose stamp cannot be read back is still answered as written;
+   * it keeps the stamps it had, so the next write or edit of it asks for a
+   * fresh read. `edits` checks each file against its edit stamp, as `writeEdit`
    * does, rather than its read stamp. Resolves one answer per file, in order:
    * null for a file written, else why it was not. Mirrors Python's
    * `batch_write`.
@@ -187,7 +191,12 @@ export class FileVersionTracker {
     )
     for (const [[path, key], failure] of keyed.map((one, i) => [one, failures[i]] as const)) {
       if (failure !== null) continue
-      await this.recordWrite(path, key)
+      try {
+        await this.recordWrite(path, key)
+      } catch (err) {
+        logger.debug?.(`stamping ${path} after its write failed: ${String(err)}`)
+        continue
+      }
       if (this.enabled && !edits) this.seen.add(key)
     }
     return failures

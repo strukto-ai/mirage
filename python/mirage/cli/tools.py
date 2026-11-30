@@ -70,7 +70,11 @@ def json_list(source: str, option: str) -> list[Any]:
     Returns:
         list[Any]: the list.
     """
-    text = sys.stdin.read() if source == "-" else Path(source).read_text()
+    text = (
+        sys.stdin.read()
+        if source == "-"
+        else Path(source).read_text(encoding="utf-8")
+    )
     try:
         value = json.loads(text)
     except json.JSONDecodeError as exc:

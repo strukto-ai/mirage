@@ -113,6 +113,36 @@ async def test_a_write_cancelled_while_it_waits_strands_no_other():
 
 
 @pytest.mark.asyncio
+async def test_a_write_cancelled_after_its_request_took_it_waits_for_it():
+    # Its bytes are in the request, so it goes only once the request
+    # settles, however often it is cancelled: its caller never lets the
+    # file's name go before they land.
+    gate = asyncio.Event()
+    started = asyncio.Event()
+    landed: list[str] = []
+
+    async def flush(
+        files: list[tuple[str, bytes]],
+    ) -> Mapping[str, list[OpRecord]]:
+        started.set()
+        await gate.wait()
+        landed.extend(path for path, _ in files)
+        return {path: [_record(path)] for path, _ in files}
+
+    batch = WriteBatch(1)
+    write = asyncio.ensure_future(batch.seat().join("a", flush, "/x", b"x"))
+    await started.wait()
+    for _ in range(2):
+        write.cancel()
+        await asyncio.sleep(0)
+        assert not write.done()
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+    assert landed == ["/x"]
+
+
+@pytest.mark.asyncio
 async def test_a_seat_joins_or_leaves_once():
     batch = WriteBatch(1)
     seat = batch.seat()

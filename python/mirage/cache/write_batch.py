@@ -27,6 +27,7 @@ class _Joined:
     virtual: str
     data: bytes
     answer: "asyncio.Future[list[OpRecord]]"
+    sent: bool = False
 
 
 class WriteBatch:
@@ -39,7 +40,10 @@ class WriteBatch:
     Once every seat has joined or left, each store is handed what joined
     on it in one ``batch_write``, and each joined write goes on with its
     own share of the answer. The handing runs as a task of its own, so a
-    write cancelled while it waits never strands the others.
+    write cancelled while it waits never strands the others: one cancelled
+    before its store's request took its bytes is left out of it, and one
+    cancelled after waits for that request to settle before it goes, so
+    its bytes never land after its caller let the file go.
 
     Args:
         size (int): the number of writes, one seat each.
@@ -60,11 +64,23 @@ class WriteBatch:
         answer: asyncio.Future[list[OpRecord]] = (
             asyncio.get_running_loop().create_future()
         )
-        self._groups.setdefault(group, (flush, []))[1].append(
-            _Joined(virtual, data, answer)
-        )
+        joined = _Joined(virtual, data, answer)
+        self._groups.setdefault(group, (flush, []))[1].append(joined)
         self._arrive()
-        return await answer
+        try:
+            return await asyncio.shield(answer)
+        except asyncio.CancelledError:
+            if not joined.sent:
+                answer.cancel()
+                raise
+            while not answer.done():
+                try:
+                    await asyncio.shield(answer)
+                except asyncio.CancelledError:
+                    logger.debug("a cancelled write waits for its request")
+                except Exception as exc:
+                    logger.debug("a cancelled write's request failed: %s", exc)
+            raise
 
     def _arrive(self) -> None:
         self._waiting -= 1
@@ -93,6 +109,8 @@ async def _flush_group(flush: BatchFlush, joined: list[_Joined]) -> None:
     live = [one for one in joined if not one.answer.done()]
     if not live:
         return
+    for one in live:
+        one.sent = True
     try:
         records = await flush([(one.virtual, one.data) for one in live])
     except Exception as exc:

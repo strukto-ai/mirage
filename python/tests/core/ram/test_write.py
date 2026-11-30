@@ -533,8 +533,52 @@ async def test_a_batch_write_checks_its_files_growth_together():
 
 
 @pytest.mark.asyncio
+async def test_a_batch_write_counts_a_shrinking_file_whatever_its_place():
+    # The store is full; one file grows by what the other gives back, so
+    # the batch adds nothing, in either order.
+    accessor, usage = capped(10, {"/f": b"1234567890"})
+    await batch_write(
+        accessor, [(ram_path("/b"), b"1234567890"), (ram_path("/f"), b"")]
+    )
+    assert accessor.store.files["/b"] == b"1234567890"
+    assert usage.used == table_bytes(accessor) == 10
+
+
+@pytest.mark.asyncio
 async def test_a_batch_write_to_a_discarding_device_keeps_nothing():
     store = DevStore(DevFiles("owner"))
     null = PathSpec(vfs_path="null", virtual="/dev/null", directory="/dev/")
     await batch_write(RAMAccessor(store), [(null, b"gone")])
     assert store.files["/null"] == b""
+
+
+def _dev(path: str) -> PathSpec:
+    return PathSpec(
+        vfs_path=path.lstrip("/"), virtual=f"/dev{path}", directory="/dev/"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_beside_a_device_checks_every_file_first():
+    # A device's bytes go nowhere, but a file the batch cannot write still
+    # refuses it before any file lands, a terminal's included.
+    accessor = RAMAccessor(DevStore(DevFiles("owner")))
+    await write(accessor, _dev("/x"), b"kept")
+    with pytest.raises(FileNotFoundError):
+        await batch_write(
+            accessor,
+            [
+                (_dev("/x"), b"lost"),
+                (_dev("/null"), b"gone"),
+                (_dev("/gone/y"), b"y"),
+            ],
+        )
+    with pytest.raises(OSError) as err:
+        await batch_write(
+            accessor, [(_dev("/x"), b"lost"), (_dev("/tty"), b"gone")]
+        )
+    assert err.value.errno == errno.ENXIO
+    assert accessor.store.files["/x"] == b"kept"
+    await batch_write(accessor, [(_dev("/x"), b"new"), (_dev("/null"), b"x")])
+    assert accessor.store.files["/x"] == b"new"
+    assert accessor.store.files["/null"] == b""

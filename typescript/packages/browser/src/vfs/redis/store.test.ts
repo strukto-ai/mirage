@@ -255,6 +255,23 @@ describe('UpstashRedisStore', () => {
     expect(fake.keys().filter((key) => key.includes(':tmp:'))).toEqual([])
   })
 
+  it('setFiles sends an empty file in the JSON form', async () => {
+    // The path form cannot carry an empty body: the service reads it as a
+    // missing argument, as the fake does.
+    const { store } = make()
+    await store.setFile('/a', ENC.encode('old'))
+    await store.setFiles(
+      [
+        ['/a', new Uint8Array(0)],
+        ['/b', ENC.encode('b')],
+      ],
+      '2026-11-30T00:00:00Z',
+    )
+    expect(await store.hasFile('/a')).toBe(true)
+    expect(await store.fileLen('/a')).toBe(0)
+    expect(await store.getFile('/b')).toEqual(ENC.encode('b'))
+  })
+
   it('setFiles that fails to send a file leaves every file and no staging key', async () => {
     const fake = createFakeUpstash()
     let sets = 0

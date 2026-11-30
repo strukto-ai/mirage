@@ -39,7 +39,7 @@ import type { CapacityResult, FileStat, PathSpec, SetAttrFields } from '../../ty
 import { VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
-import { charge, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
+import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { REDACTED_SECRET } from '../secrets.ts'
 import type { Handed } from '../types.ts'
 import { type VFSStateBase } from '../types.ts'
@@ -171,15 +171,16 @@ export class RedisVFS extends BaseVFS {
   }
 
   override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
-    const held = (i: number): Promise<void> => {
-      const one = files[i]
-      if (one === undefined) return redisBatchWrite(this.accessor, files)
-      return this.charge(one[0], (charge) => {
-        charge.stream(one[1])
-        return held(i + 1)
-      })
-    }
-    return held(0)
+    return chargeBatch(
+      this.usage,
+      files.map(([spec, data]) => [spec, data.byteLength] as const),
+      (path) => redisSizeOf(this.accessor, path),
+      () => redisCount(this.accessor),
+      async (held) => {
+        await redisBatchWrite(this.accessor, files)
+        for (const [i, one] of held.entries()) one.after = files[i]?.[1].byteLength ?? null
+      },
+    )
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {

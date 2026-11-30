@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any, cast
 from urllib.parse import quote
@@ -44,7 +44,7 @@ from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.capacity import Charge, charge, storage_usage
+from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
 from mirage.vfs.redis.store import RedisStore, escape_glob
 from mirage.vfs.secrets import REDACTED_SECRET
@@ -133,11 +133,15 @@ class RedisVFS(BaseVFS):
             await _write(self.accessor, path, held.stream(data), atomic=atomic)
 
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
-        async with AsyncExitStack() as stack:
-            for spec, data in files:
-                held = await stack.enter_async_context(self._charge(spec))
-                held.stream(data)
+        async with charge_batch(
+            self.usage,
+            [(spec, len(data)) for spec, data in files],
+            partial(_size_of, self.accessor),
+            partial(_count, self.accessor),
+        ) as held:
             await _batch_write(self.accessor, files)
+            for one, (_, data) in zip(held, files, strict=True):
+                one.after = len(data)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:

@@ -145,6 +145,36 @@ describe('FileVersionTracker', () => {
     await expect(tracker.write('/a.txt', 'two')).rejects.toMatchObject({ code: 'STALE_WRITE' })
   })
 
+  it('answers each file of a batch when a stamp cannot be read back', async () => {
+    // Both files land; the one whose stamp cannot be read back keeps the
+    // stamp it had, so its next write is refused until a fresh read.
+    // A read of /b.txt that finds `landed` fails.
+    let landed: string | null = null
+    const vfs = Object.assign(Object.create(ws.vfs) as Files, {
+      read: async (path: string, options?: { raw?: boolean }): Promise<Uint8Array> => {
+        const data = await ws.vfs.read(path, options)
+        if (path === '/b.txt' && DEC.decode(data) === landed) throw new Error('read back failed')
+        return data
+      },
+      exists: (path: string): Promise<boolean> => ws.vfs.exists(path),
+    })
+    const tracker = new FileVersionTracker(vfs)
+    await ws.vfs.write('/b.txt', 'one')
+    await tracker.read('/b.txt')
+    landed = 'two'
+    expect(
+      await tracker.batchWrite([
+        ['/a.txt', 'a'],
+        ['/b.txt', 'two'],
+      ]),
+    ).toEqual([null, null])
+    landed = null
+    expect(DEC.decode(await ws.vfs.read('/b.txt'))).toBe('two')
+    await expect(tracker.write('/b.txt', 'three')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await tracker.write('/a.txt', 'again')
+    expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('again')
+  })
+
   it('allows a write that follows its own write', async () => {
     const tracker = new FileVersionTracker(ws.vfs)
     await ws.vfs.write('/a.txt', 'one')

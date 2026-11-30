@@ -69,6 +69,25 @@ class _HeldOps:
         return await self._ops.exists(path)
 
 
+class _UnreadableOps:
+    """Answers a read of one path that finds ``landed`` with an error: the
+    file lands, but its stamp cannot be read back."""
+
+    def __init__(self, ops, path):
+        self._ops = ops
+        self.path = path
+        self.landed: bytes | None = None
+
+    def __getattr__(self, name):
+        return getattr(self._ops, name)
+
+    async def read(self, path):
+        data = await self._ops.read(path)
+        if path == self.path and data == self.landed:
+            raise OSError("read back failed")
+        return data
+
+
 def test_fingerprint_is_stable_and_url_safe():
     stamp = fingerprint(b"hello")
     assert stamp == "LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ"
@@ -230,3 +249,26 @@ async def test_edit_tool_without_protection_overwrites(workspace):
     result = await ops.edit("/a.txt", "hello", "goodbye")
     assert result.is_error is False
     assert await workspace.vfs.read("/a.txt") == b"goodbye there"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_answers_each_file_when_a_stamp_cannot_be_read_back(
+    workspace,
+):
+    # Both files land; the one whose stamp cannot be read back keeps the
+    # stamp it had, so its next write is refused until a fresh read.
+    ops = _UnreadableOps(workspace.vfs, "/b.txt")
+    tracker = FileVersionTracker(ops)
+    await workspace.vfs.write("/b.txt", b"one")
+    await tracker.read("/b.txt")
+    ops.landed = b"two"
+    assert await tracker.batch_write([("/a.txt", "a"), ("/b.txt", "two")]) == [
+        None,
+        None,
+    ]
+    ops.landed = None
+    assert await workspace.vfs.read("/b.txt") == b"two"
+    with pytest.raises(StaleWriteError):
+        await tracker.write("/b.txt", "three")
+    await tracker.write("/a.txt", "again")
+    assert await workspace.vfs.read("/a.txt") == b"again"

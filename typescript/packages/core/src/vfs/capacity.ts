@@ -269,3 +269,91 @@ export async function charge<T>(
     usage.leave(held)
   }
 }
+
+/**
+ * Reserve a batch of whole-file replacements together and land what they
+ * really changed in one step. Every file is measured before the batch, which
+ * reserves what it adds to the store as a whole: a file it shrinks makes room
+ * for one it grows. After the batch, however it ended, the change lands at
+ * once: the sizes the files name (each charge's `after`) when it ended well
+ * with no other write over any of them, else every file measured again.
+ * Landing at once never counts a shrink before the growth beside it, which a
+ * writer in parallel could otherwise take. `files` names each file as the
+ * usage does, with the bytes it is replaced with, and no path twice. An
+ * uncapped store gets inert charges and measures nothing. Mirrors Python's
+ * `charge_batch`.
+ */
+export async function chargeBatch<T>(
+  usage: StorageUsage | null,
+  files: readonly (readonly [PathSpec, number])[],
+  sizeOf: SizeOf,
+  count: CountAll,
+  write: (held: readonly Charge[]) => Promise<T>,
+): Promise<T> {
+  if (usage === null) return write(files.map(([path]) => new Charge(null, path)))
+  await usage.counted(count)
+  const held = files.map(([path]) => new Charge(usage, path))
+  for (const one of held) usage.enter(one)
+  try {
+    let before = 0
+    for (const one of held) {
+      one.before = await sizeOf(one.path)
+      before += one.before
+    }
+    const reserved = holdGrowth(
+      usage,
+      held,
+      files.map(([, size]) => size),
+    )
+    const settle = async (known: readonly (number | null)[]): Promise<void> => {
+      let after = 0
+      try {
+        for (const [i, one] of held.entries()) after += known[i] ?? (await sizeOf(one.path))
+      } catch (err) {
+        usage.land(reserved, 0)
+        usage.stale()
+        throw err
+      }
+      usage.land(reserved, after - before)
+    }
+    let result: T
+    try {
+      result = await write(held)
+    } catch (err) {
+      await settle([])
+      throw err
+    }
+    await settle(held.map((one) => (one.contended ? null : one.after)))
+    return result
+  } finally {
+    for (const one of held) usage.leave(one)
+  }
+}
+
+/**
+ * Hold what a batch adds to the store, or refuse it with EDQUOT naming the
+ * file whose write would pass the capacity, were the files written one by one
+ * in order. A charge overlapping another write in flight is not credited with
+ * its bytes. Returns the bytes held. Mirrors Python's `_hold_growth`.
+ */
+function holdGrowth(
+  usage: StorageUsage,
+  held: readonly Charge[],
+  sizes: readonly number[],
+): number {
+  const steps: (readonly [PathSpec, number])[] = []
+  let growth = 0
+  for (const [i, one] of held.entries()) {
+    growth += (sizes[i] ?? 0) - (one.contended ? 0 : one.before)
+    steps.push([one.path, growth])
+  }
+  const whole = steps.at(-1)
+  if (whole === undefined || whole[1] <= 0) return 0
+  try {
+    usage.hold(...whole)
+  } catch (err) {
+    for (const [path, upto] of steps) usage.admit(path, upto)
+    throw err
+  }
+  return whole[1]
+}

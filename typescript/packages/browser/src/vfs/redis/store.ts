@@ -413,7 +413,8 @@ export class UpstashRedisStore implements RedisStoreLike {
       for (const [path, data] of files) {
         const staging = `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`
         staged.push([path, staging])
-        await this.raw('set', staging, data.subarray(0, this.maxRequestBytes))
+        if (data.byteLength === 0) await this.command(['SET', staging, ''])
+        else await this.raw('set', staging, data.subarray(0, this.maxRequestBytes))
         for (
           let offset = this.maxRequestBytes;
           offset < data.byteLength;

@@ -14,6 +14,7 @@
 
 import asyncio
 from contextlib import aclosing
+from itertools import accumulate
 
 from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_device, active_pipe, refuse_tty
@@ -25,13 +26,15 @@ from mirage.core.ram.dest import (
     check_write_target,
     touch_parent,
 )
+from mirage.errors.types import QuotaExceededError
 from mirage.io.cooperative import chunks
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
-from mirage.observe.context import record, start_op
+from mirage.observe.context import OpTimer, record, start_op
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso, stamp_iso
 from mirage.utils.path import norm
+from mirage.vfs.ram.store import RAMStore
 
 
 async def write(
@@ -194,13 +197,14 @@ async def batch_write(
 ) -> None:
     """Replace several whole files in one step.
 
-    Every file is checked first (its parents, what is in its place),
-    then all land under ``store.lock`` with no await between, their
-    growth checked together against the store's capacity and the
-    workspace's ``max_memory``, so a refusal leaves every file as it was
-    and a reader sees all of them or none. A pipe or device among them
-    has each file written on its own, as ``write`` writes it: its bytes
-    go to a reader or nowhere, never into the store.
+    Every file is checked first (its parents, what is in its place, a
+    terminal refused), then the files land under ``store.lock`` with no
+    await between, their growth checked together against the store's
+    capacity and the workspace's ``max_memory``, so a refusal leaves
+    every file as it was and a reader sees all of them or none. A pipe
+    or device among them is written after, as ``write`` writes it: its
+    bytes go to a reader or nowhere, never into the store, and a reader
+    that fails then leaves the files landed.
 
     Args:
         accessor (RAMAccessor): the RAM store.
@@ -209,30 +213,65 @@ async def batch_write(
     """
     store = accessor.store
     timer = start_op()
-    keys = [norm(spec.mount_path) for spec, _ in files]
-    if any(
-        active_pipe(accessor, p) is not None
-        or active_device(accessor, p) is not None
-        for p in keys
-    ):
-        for spec, data in files:
-            await write(accessor, spec, data)
-        return
-    for (spec, _), p in zip(files, keys, strict=True):
+    landing: list[tuple[PathSpec, bytes, str]] = []
+    others: list[tuple[PathSpec, bytes]] = []
+    for spec, data in files:
+        p = norm(spec.mount_path)
+        if active_pipe(accessor, p) is not None:
+            others.append((spec, data))
+            continue
         check_dest_parents(store, spec, p)
         check_write_target(store, spec, p)
-    made = [p not in store.files for p in keys]
+        device = active_device(accessor, p)
+        refuse_tty(device, spec.virtual)
+        if device is None:
+            landing.append((spec, data, p))
+        else:
+            others.append((spec, data))
+    if landing:
+        _land(accessor, landing, timer)
+    for spec, data in others:
+        await write(accessor, spec, data)
+
+
+def _admit(store: RAMStore, spec: PathSpec, growth: int) -> None:
+    check_room(spec, growth)
+    if store.usage is not None:
+        store.usage.admit(spec, growth)
+
+
+def _land(
+    accessor: RAMAccessor,
+    files: list[tuple[PathSpec, bytes, str]],
+    timer: OpTimer,
+) -> None:
+    """Land checked files in one step, their growth admitted together.
+
+    A batch that would pass the room is refused naming the file whose
+    write would pass it, were the files written one by one in order.
+
+    Args:
+        accessor (RAMAccessor): the RAM store.
+        files (list[tuple[PathSpec, bytes, str]]): each file with its
+            whole content and its store key.
+        timer (OpTimer): the batch's stopwatch.
+    """
+    store = accessor.store
+    made = [p not in store.files for _, _, p in files]
     with store.lock:
-        growth = 0
-        for (spec, data), p in zip(files, keys, strict=True):
-            growth += len(data) - store.files.size(p)
-            check_room(spec, growth)
-            if store.usage is not None:
-                store.usage.admit(spec, growth)
-        for (_, data), p in zip(files, keys, strict=True):
+        growths = list(
+            accumulate(len(data) - store.files.size(p) for _, data, p in files)
+        )
+        try:
+            _admit(store, files[-1][0], growths[-1])
+        except QuotaExceededError:
+            for (spec, _, _), upto in zip(files, growths, strict=True):
+                _admit(store, spec, upto)
+            raise
+        for _, data, p in files:
             store.files[p] = data
     now = stamp_iso(accessor.stamped())
-    for (spec, data), p, new in zip(files, keys, made, strict=True):
+    for (spec, data, p), new in zip(files, made, strict=True):
         store.modified[p] = now
         if new:
             touch_parent(store, p, now)

@@ -14,11 +14,14 @@
 
 import base64
 import hashlib
+import logging
 import posixpath
 
 from mirage.errors.fs import stale_write
 from mirage.utils.path import resolve_path
 from mirage.workspace.files import Files, reader_of
+
+logger = logging.getLogger(__name__)
 
 
 def fingerprint(content: bytes) -> str:
@@ -204,7 +207,10 @@ class FileVersionTracker:
         moved since it was read: every stamp is checked before any file
         is written. The files then go through ``Files.batch_write``, so a
         store that writes a batch lands them together, and each file
-        written is stamped as ``write`` stamps one.
+        written is stamped as ``write`` stamps one. A file whose stamp
+        cannot be read back is still answered as written; it keeps the
+        stamps it had, so the next write or edit of it asks for a fresh
+        read.
 
         Args:
             files (list[tuple[str, str]]): each virtual path with its
@@ -232,7 +238,13 @@ class FileVersionTracker:
         for (path, _), key, outcome in zip(files, keys, outcomes, strict=True):
             if outcome is not None:
                 continue
-            await self._record_write(path, key)
+            try:
+                await self._record_write(path, key)
+            except Exception as exc:
+                logger.debug(
+                    "stamping %s after its write failed: %s", path, exc
+                )
+                continue
             if self._enabled and not edits:
                 self._seen.add(key)
         return outcomes

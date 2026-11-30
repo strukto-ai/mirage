@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import weakref
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager
 from functools import partial
 from typing import Any
 
@@ -57,6 +57,7 @@ from mirage.vfs.capacity import (
     SizeOf,
     StorageUsage,
     charge,
+    charge_batch,
     storage_usage,
 )
 from mirage.vfs.constants import LOCAL_WALK_LIMIT
@@ -142,30 +143,32 @@ class SqlVFS(BaseVFS):
         self.usage = _shared_usage(self.name, opened, capacity)
         self.sole_writer = opened.exclusive
 
-    def _charge(
-        self, path: PathSpec, measure: SizeOf | None = None
-    ) -> AbstractAsyncContextManager[Charge]:
+    def _key(self, path: PathSpec) -> PathSpec:
         # The usage tells writes on one file apart by path, and mounts on
         # one driver share it, so its key names the file from the
         # database's root: ``/w/f`` through ``/`` and ``/f`` through a
         # mount on ``/w`` are one file. The ops and the error still take
         # the mount's own path.
         root = self.accessor.root
-        key = (
-            path
-            if root == "/"
-            else PathSpec(
-                virtual=path.virtual,
-                directory=path.directory,
-                vfs_path=f"{root}/{path.vfs_path}".strip("/"),
-            )
+        if root == "/":
+            return path
+        return PathSpec(
+            virtual=path.virtual,
+            directory=path.directory,
+            vfs_path=f"{root}/{path.vfs_path}".strip("/"),
         )
 
+    def _charge(
+        self, path: PathSpec, measure: SizeOf | None = None
+    ) -> AbstractAsyncContextManager[Charge]:
         async def size_of(_: PathSpec) -> int:
             return await _size_of(self.accessor, path)
 
         return charge(
-            self.usage, key, measure or size_of, partial(_count, self.accessor)
+            self.usage,
+            self._key(path),
+            measure or size_of,
+            partial(_count, self.accessor),
         )
 
     async def _land(
@@ -246,12 +249,21 @@ class SqlVFS(BaseVFS):
         await self._land(path, data, True, False)
 
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
-        async with AsyncExitStack() as stack:
-            for spec, data in files:
-                held = await stack.enter_async_context(self._charge(spec))
-                held.stream(data)
-                held.after = len(data)
+        keys = [self._key(spec) for spec, _ in files]
+        named = {key.vfs_path: spec for key, (spec, _) in zip(keys, files)}
+
+        async def size_of(key: PathSpec) -> int:
+            return await _size_of(self.accessor, named[key.vfs_path])
+
+        async with charge_batch(
+            self.usage,
+            [(key, len(data)) for key, (_, data) in zip(keys, files)],
+            size_of,
+            partial(_count, self.accessor),
+        ) as held:
             await _batch_write(self.accessor, files)
+            for one, (_, data) in zip(held, files, strict=True):
+                one.after = len(data)
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):
