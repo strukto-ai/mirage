@@ -15,14 +15,15 @@
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { resolveAuthConfig } from '@struktoai/mirage-server/auth/config'
 import { readDaemonTable } from '@struktoai/mirage-server/daemon_config'
 import { loginPath } from './credentials.ts'
-import { writeLogin, type Login } from './credentials.ts'
+import { writeContext, writeCurrent, writeLogin, type Login } from './credentials.ts'
 import {
   DEFAULT_DAEMON_URL,
   getConfig,
+  header,
   isLocalUrl,
   listConfig,
   loadDaemonSettings,
@@ -264,6 +265,30 @@ describe('config writer', () => {
       setConfig('auth_token', 'a\\b"c', path)
       const text = readFileSync(path, 'utf-8')
       expect(text).toBe('[daemon]\nauth_token = "a\\\\b\\"c"\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('setConfig adds a [daemon] table after the others', () => {
+    const { dir, path } = tmpConfigPath()
+    try {
+      writeFileSync(path, '[other]\nfoo = "bar"\n')
+      setConfig('url', 'http://a:1', path)
+      expect(readFileSync(path, 'utf-8')).toBe(
+        '[other]\nfoo = "bar"\n\n[daemon]\nurl = "http://a:1"\n',
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("unsetConfig leaves another table's key", () => {
+    const { dir, path } = tmpConfigPath()
+    try {
+      writeFileSync(path, '[daemon]\nurl = "http://a:1"\n[other]\nurl = "b"\n')
+      unsetConfig('url', path)
+      expect(readFileSync(path, 'utf-8')).toBe('[daemon]\n[other]\nurl = "b"\n')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -531,5 +556,32 @@ describe('resolvedConfig ssh entry point', () => {
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+describe('header', () => {
+  it('names the context and its team on a terminal', () => {
+    const home = mkdtempSync(join(tmpdir(), 'mir-settings-'))
+    vi.stubEnv('MIRAGE_HOME', home)
+    vi.stubEnv('MIRAGE_CONTEXT', undefined)
+    const tty = process.stderr.isTTY
+    const err: string[] = []
+    try {
+      writeContext('dev', { url: 'https://dev.example', team: 'acme' })
+      writeCurrent('dev')
+      process.stderr.isTTY = true
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        err.push(String(chunk))
+        return true
+      })
+      header('created w')
+      header('deleted w', 'local')
+    } finally {
+      process.stderr.isTTY = tty
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      rmSync(home, { recursive: true, force: true })
+    }
+    expect(err.join('')).toBe('dev · team acme · created w\nlocal · deleted w\n')
   })
 })

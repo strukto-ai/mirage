@@ -83,6 +83,9 @@ def _load_config_argument(path: Path) -> dict[str, Any]:
 
     try:
         raw = parse_yaml(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        fail(f"invalid config YAML/JSON at {path}: {e}", exit_code=2)
+    try:
         if not isinstance(raw, dict):
             raise ValueError(
                 f"config source must be a mapping, got {type(raw).__name__}"

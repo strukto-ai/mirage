@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type * as childProcess from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createNetServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultTokenFile, ensureTokenFile } from '@struktoai/mirage-server/auth/storage'
@@ -87,6 +88,73 @@ describe('DaemonClient spawn config validation', () => {
   })
 })
 
+// A spawned daemon is a detached process outliving the test: the spawn is
+// stood in for by one that keeps the daemon's arguments and environment.
+const spawns = vi.hoisted(() => [] as { args: string[]; env: Record<string, string> }[])
+
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof childProcess>()),
+  spawn: (_command: string, args: string[], opts: { env: Record<string, string> }) => {
+    spawns.push({ args, env: opts.env })
+    return { on: () => undefined, unref: () => undefined }
+  },
+}))
+
+describe('DaemonClient spawnDaemon', () => {
+  // Twins of test_spawn_daemon_uses_mirage_home_for_log_and_token and the
+  // test_spawn_port_* and test_spawn_respects_config_auth_mode tests.
+  let home: string
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'mirage-cli-client-'))
+    vi.stubEnv('MIRAGE_HOME', home)
+    vi.stubEnv('MIRAGE_AUTH_MODE', '')
+    vi.stubEnv('MIRAGE_DAEMON_PORT', '')
+    vi.stubEnv('MIRAGE_IDLE_GRACE_SECONDS', '')
+    spawns.splice(0)
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  function spawnFor(url: string): DaemonClient {
+    const client = new DaemonClient({ context: 'local', url, authToken: '', idleGraceSeconds: 30 })
+    ;(client as unknown as { spawnDaemon: () => ChildProcess }).spawnDaemon()
+    return client
+  }
+
+  it('keeps its log and token in MIRAGE_HOME', () => {
+    const client = spawnFor('http://127.0.0.1:9331')
+    expect(existsSync(join(home, 'daemon.log'))).toBe(true)
+    expect(existsSync(join(home, 'auth_token'))).toBe(true)
+    expect(client.settings.authToken).not.toBe('')
+    expect(spawns[0]?.env).toMatchObject({
+      MIRAGE_AUTH_TOKEN: client.settings.authToken,
+      MIRAGE_AUTH_MODE: 'local',
+      MIRAGE_IDLE_GRACE_SECONDS: '30',
+    })
+  })
+
+  it.each([
+    ['the config over the URL', '', '[daemon]\nport = 9100\n', '9100'],
+    ['the environment over the config', '9200', '[daemon]\nport = 9100\n', '9200'],
+    ['the URL when neither names one', '', undefined, '9331'],
+  ])('takes its port from %s', (_case, envPort, config, port) => {
+    vi.stubEnv('MIRAGE_DAEMON_PORT', envPort)
+    if (config !== undefined) writeFileSync(join(home, 'config.toml'), config)
+    spawnFor('http://127.0.0.1:9331')
+    expect(spawns[0]?.env.MIRAGE_DAEMON_PORT).toBe(port)
+  })
+
+  it('leaves the auth mode to a config that names one', () => {
+    writeFileSync(join(home, 'config.toml'), '[daemon]\nauth_mode = "token"\n')
+    spawnFor('http://127.0.0.1:9331')
+    expect(spawns[0]?.env.MIRAGE_AUTH_MODE).toBe('')
+  })
+})
+
 describe('DaemonClient spawn wait', () => {
   // Twins of test_a_daemon_that_exits_ends_the_wait and
   // test_a_daemon_that_lost_the_bind_waits_for_the_winner.
@@ -129,6 +197,47 @@ describe('DaemonClient spawn wait', () => {
     const started = Date.now()
     await expect(client.ensureRunning()).rejects.toThrow(/exited with code 3/)
     expect(Date.now() - started).toBeLessThan(5000)
+  })
+
+  it('ends when the spawned daemon runs on and never answers', async () => {
+    const probe = createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const { port } = probe.address() as AddressInfo
+    await new Promise((resolve) => probe.close(resolve))
+    vi.spyOn(
+      DaemonClient.prototype as unknown as { spawnDaemon: () => ChildProcess },
+      'spawnDaemon',
+    ).mockReturnValue({ exitCode: null, signalCode: null } as unknown as ChildProcess)
+    const client = new DaemonClient({
+      context: 'local',
+      url: `http://127.0.0.1:${String(port)}`,
+      authToken: 't',
+      idleGraceSeconds: 30,
+    })
+    await expect(client.ensureRunning({ timeoutMs: 500 })).rejects.toThrow(
+      /spawned but did not answer/,
+    )
+  })
+
+  it('ends when a daemon takes connections and never answers', async () => {
+    const sockets: Socket[] = []
+    const held = createNetServer((socket) => sockets.push(socket))
+    await new Promise<void>((resolve) => held.listen(0, '127.0.0.1', resolve))
+    const { port } = held.address() as AddressInfo
+    const client = new DaemonClient({
+      context: 'local',
+      url: `http://127.0.0.1:${String(port)}`,
+      authToken: 't',
+      idleGraceSeconds: 30,
+    })
+    try {
+      await expect(client.ensureRunning({ timeoutMs: 500 })).rejects.toThrow(
+        /accepts connections but did not answer/,
+      )
+    } finally {
+      held.close()
+      for (const socket of sockets.splice(0)) socket.destroy()
+    }
   })
 
   it('waits for the daemon that won the bind', async () => {

@@ -118,6 +118,30 @@ describe('mirage policy', () => {
     ])
   })
 
+  it('prints each change, the list and a source as a person reads them', async () => {
+    const tty = process.stdout.isTTY
+    process.stdout.isTTY = true
+    try {
+      await run('create', 'a.py', '--source', 'x = 1\n\n')
+      await run('update', 'a.py', '--source', 'x = 2\n')
+      await run('list')
+      await run('get', 'a.py')
+    } finally {
+      process.stdout.isTTY = tty
+    }
+    expect(out).toBe('Created policy a.py.\nUpdated policy a.py.\nNAME\na.py\nx = 2\n')
+  })
+
+  it('refuses a source file it cannot read', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+      throw new Error(`exit ${String(code)}`)
+    }) as never)
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    await expect(run('create', 'a.py', '--source', '@/no/such/file')).rejects.toThrow('exit 2')
+    expect(exit).toHaveBeenCalledWith(2)
+    expect(saved.size).toBe(0)
+  })
+
   it('reads a source as text unless it starts with @, and a list either way', () => {
     expect(readSource('x = 1')).toBe('x = 1')
     expect(itemsOf([{ name: 'a.py' }])).toEqual([{ name: 'a.py' }])

@@ -12,20 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import type { ResourceStore } from '@struktoai/mirage-core/resources/base'
 import { memoryResourceStore } from '@struktoai/mirage-core/resources/memory'
 import type { MirageApp } from '@struktoai/mirage-server'
 import { AuthMode } from '@struktoai/mirage-server/auth/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { runCli } from '../tests/fixtures/run_cli.ts'
 import { missingRequired, oneLine, secretSource, setValue } from './connections.ts'
-
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 
 let app: MirageApp
 let store: ResourceStore
@@ -54,24 +51,16 @@ afterAll(async () => {
   rmSync(state, { recursive: true, force: true })
 })
 
-function run(args: string[], stdin = ''): Promise<{ code: number; out: string; err: string }> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    MIRAGE_HOME: home,
-    MIRAGE_DAEMON_URL: url,
-    MIRAGE_TOKEN: 'tk',
-  }
-  const child = spawn(process.execPath, [BIN, ...args], { env })
-  let out = ''
-  let err = ''
-  child.stdout.on('data', (c: Buffer) => (out += c.toString()))
-  child.stderr.on('data', (c: Buffer) => (err += c.toString()))
-  child.stdin.end(stdin)
-  return new Promise((resolve) =>
-    child.on('close', (code) => {
-      resolve({ code: code ?? 0, out, err })
-    }),
+async function run(
+  args: string[],
+  stdin = '',
+): Promise<{ code: number; out: string; err: string }> {
+  const { code, stdout, stderr } = await runCli(
+    args,
+    { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url, MIRAGE_TOKEN: 'tk' },
+    { stdin },
   )
+  return { code, out: stdout, err: stderr }
 }
 
 const GH = ['--type', 'github', '--set', 'owner=o', '--set', 'repo=r']
@@ -244,5 +233,132 @@ describe('mirage vfs against a daemon', () => {
       method: 'DELETE',
       headers: { authorization: 'Bearer tk' },
     })
+  })
+})
+
+describe('mirage cli and vfs create at a terminal', () => {
+  async function typed(args: string[], answers: string): Promise<number> {
+    const r = await runCli(
+      args,
+      { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url, MIRAGE_TOKEN: 'tk' },
+      { stdin: answers, terminal: true },
+    )
+    return r.code
+  }
+
+  it('asks again until it is given a credential gh takes', async () => {
+    expect(await typed(['cli', 'create', 'g-term', '--type', 'gh'], 'nope\ntoken\nghp_t\n')).toBe(0)
+    expect((await store.revealEntry('cli', 'g-term')).sealed).toEqual({ token: 'ghp_t' })
+  })
+
+  it('leaves a github mount public, or gives it a token', async () => {
+    expect(await typed(['vfs', 'create', 'g-public', ...GH], '\n')).toBe(0)
+    expect((await store.revealEntry('vfs', 'g-public')).sealed).toEqual({})
+    expect(await typed(['vfs', 'create', 'g-token', ...GH], 'nope\ntoken\nghp_t\n')).toBe(0)
+    expect((await store.revealEntry('vfs', 'g-token')).sealed).toEqual({ token: 'ghp_t' })
+  })
+
+  it('chooses a github app and reads its key file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-app-'))
+    const key = join(dir, 'app.pem')
+    writeFileSync(key, '-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----\n')
+    try {
+      expect(
+        await typed(['cli', 'create', 'gh-app', '--type', 'gh'], `app\n7\n@${key}\n42\n`),
+      ).toBe(0)
+      const got = JSON.parse((await run(['cli', 'get', 'gh-app'])).out) as { config: unknown }
+      expect(got.config).toEqual({ 'app.app_id': '7', 'app.installation_id': 42 })
+      expect((await store.revealEntry('cli', 'gh-app')).sealed).toEqual({
+        'app.private_key': '-----BEGIN RSA PRIVATE KEY-----\nk\n-----END RSA PRIVATE KEY-----',
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a sealed value from a hidden prompt', async () => {
+    expect(await typed(['vfs', 'create', 'g-hidden', ...GH, '--secret', 'token'], 'ghp_h\n')).toBe(
+      0,
+    )
+    expect((await store.revealEntry('vfs', 'g-hidden')).sealed).toEqual({ token: 'ghp_h' })
+  })
+})
+
+describe('mirage vfs create refusals', () => {
+  // Each refusal names what is wrong and exits 2, before anything is saved.
+  it.each([
+    [['--set', 'novalue'], undefined, '', '--set novalue: a field is key=value'],
+    [['--set', '=v'], undefined, '', '--set =v: a field is key=value'],
+    [['--set', 'k={bad'], undefined, '', '--set k is not valid JSON'],
+    [['--secret', '=@f'], undefined, '', '--secret =@f: name a field'],
+    [['-f', 'missing.yaml'], undefined, '', 'cannot read missing.yaml'],
+    [['-f', '@FILE'], 'a: [\n', '', 'is not YAML or JSON'],
+    [['-f', '@FILE'], '- a\n', '', 'must hold a mapping'],
+    [['-f', '@FILE'], 'fields: [1]\n', '', 'fields must be a mapping'],
+    [['-f', '@FILE'], 'secrets: token\n', '', 'secrets must be a list of field names'],
+    [['-f', '@FILE'], 'name: 1\n', '', 'name must be a string'],
+    [['--secret', 'token'], undefined, '', 'no value on stdin for --secret token'],
+  ])('%j refuses with exit 2', async (args, file, stdin, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-refused-'))
+    const entry = join(dir, 'entry.yaml')
+    if (file !== undefined) writeFileSync(entry, file)
+    try {
+      const given = args.map((a) => (a === '@FILE' ? entry : a))
+      const r = await run(['vfs', 'create', 'refused', '--type', 'github', ...given], stdin)
+      expect(r.code).toBe(2)
+      expect(r.err).toContain(message)
+      expect((await store.listEntries('vfs')).map((e) => e.name)).not.toContain('refused')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('needs a name and a type', async () => {
+    const nameless = await run(['vfs', 'create', '--type', 'github'])
+    expect(nameless.code).toBe(2)
+    expect(nameless.err).toContain('name the entry: mirage vfs create NAME')
+    const typeless = await run(['vfs', 'create', 'x'])
+    expect(typeless.code).toBe(2)
+    expect(typeless.err).toContain('give its type with --type')
+  })
+
+  it('reads a secret line without its CRLF', () => {
+    expect(oneLine('v\r\n')).toBe('v')
+  })
+})
+
+describe('mirage vfs listings', () => {
+  it('lists every type, and filters the list by type and name', async () => {
+    const types = await run(['vfs', 'types'])
+    expect(types.code).toBe(0)
+    expect(Object.keys(JSON.parse(types.out) as object)).toContain('github')
+    for (const name of ['filter-a', 'filter-b']) {
+      expect((await run(['vfs', 'create', name, ...GH])).code).toBe(0)
+    }
+    const listed = await run(['vfs', 'list', '--type', 'github', '-q', 'filter-b'])
+    expect(listed.code).toBe(0)
+    const items = (JSON.parse(listed.out) as { items: { name: string }[] }).items
+    expect(items.map((i) => i.name)).toEqual(['filter-b'])
+  })
+
+  it('prints types, fields, entries and an entry as a person reads them', async () => {
+    const tty = async (args: string[]): Promise<string> =>
+      (
+        await runCli(
+          args,
+          { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url, MIRAGE_TOKEN: 'tk' },
+          { tty: true },
+        )
+      ).stdout
+    expect(await tty(['vfs', 'types'])).toMatch(/^TYPE +REQUIRED +SECRET\n/)
+    expect(await tty(['vfs', 'types', 'github'])).toMatch(
+      /^FIELD +TYPE +REQUIRED +SECRET +DEFAULT\n(.*\n)*token +string +yes/,
+    )
+    expect(await tty(['vfs', 'create', 'seen', ...GH])).toBe('Saved VFS seen.\n')
+    expect(await tty(['vfs', 'update', 'seen', '--set', 'ref=main'])).toBe('Updated VFS seen.\n')
+    expect(await tty(['vfs', 'get', 'seen'])).toBe(
+      'name: seen\ntype: github\nowner: o\nrepo: r\nref: main\n',
+    )
+    expect(await tty(['vfs', 'list', '-q', 'seen'])).toBe('NAME  TYPE\nseen  github\n')
   })
 })

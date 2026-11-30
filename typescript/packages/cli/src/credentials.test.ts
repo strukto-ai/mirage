@@ -126,6 +126,26 @@ describe('the stored login', () => {
     await expect(refused).rejects.toThrow(/invalid_grant/)
   })
 
+  it('keeps a refresh token the issuer rotates', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ access_token: 'new', refresh_token: 'r2', expires_in: 86400 }),
+    )
+    expect(await freshToken(login({ expires_at: Date.now() / 1000 - 1 }), path)).toBe('new')
+    expect(readLogin(path)?.refresh_token).toBe('r2')
+  })
+
+  it('names an issuer out of reach, or one that answers no JSON', async () => {
+    const ended = (): Login => login({ expires_at: Date.now() / 1000 - 1 })
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('fetch failed'))
+    await expect(freshToken(ended(), path)).rejects.toThrow(/could not reach the issuer/)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('<html>bad gateway</html>', { status: 502 }),
+    )
+    await expect(freshToken(ended(), path)).rejects.toThrow(
+      /the issuer refused to refresh the login \(502\)/,
+    )
+  })
+
   it('renews a pasted token by its own end', () => {
     const ends = Date.now() / 1000 + 3600
     expect(renewBy(login({ refresh_token: null, expires_at: ends }))).toBe(ends)

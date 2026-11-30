@@ -84,6 +84,11 @@ async def test_a_record_past_the_cap_is_refused_across_chunks():
         record(status="done", result={}, error=1),
         record(channel="stdout", data="YQ==")
         + record(status="done", result={}, error=None),
+        b"[]\n",
+        record(stream="stdout", data=1),
+        record(stream="stdout", data="YR=="),
+        record(status="done", error=None),
+        record(status="done", result=1, error=None),
     ],
 )
 async def test_invalid_or_truncated_stream_is_not_a_success(body):
@@ -490,6 +495,37 @@ async def test_an_error_status_says_the_daemons_detail(
                     client, "/shell?stream=true", {"command": "x"}, False
                 )
             assert str(exc.value) == said
+    finally:
+        await runner.cleanup()
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (499, ""),
+        (200, record(status="canceled", result=None, error=None).decode()),
+    ],
+)
+async def test_a_canceled_line_exits_130(monkeypatch, tmp_path, status, body):
+    async def handler(request):
+        return web.Response(
+            status=status, text=body, content_type="application/x-ndjson"
+        )
+
+    runner, port = await _serve(handler)
+    try:
+        with (tmp_path / "out").open("w+b") as out:
+            monkeypatch.setattr(
+                stream, "sys", SimpleNamespace(stdout=out, stderr=out)
+            )
+            client = SimpleNamespace(
+                settings=SimpleNamespace(url=f"http://127.0.0.1:{port}"),
+                headers=dict,
+            )
+            code = await stream.stream_shell(
+                client, "/shell?stream=true", {"command": "x"}, False
+            )
+        assert code == 130
     finally:
         await runner.cleanup()
 

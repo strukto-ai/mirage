@@ -155,6 +155,48 @@ def test_a_refused_refresh_asks_to_log_in(tmp_path, monkeypatch):
         fresh_token(login, tmp_path / "login.json")
 
 
+def test_a_refresh_token_the_issuer_rotates_is_kept(tmp_path, monkeypatch):
+    def post(url, data, timeout):
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "new",
+                "refresh_token": "r2",
+                "expires_in": 86400,
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(credentials.httpx, "post", post)
+    path = tmp_path / "login.json"
+    assert fresh_token(_login(expires_at=time.time() - 1), path) == "new"
+    assert read_login(path).refresh_token == "r2"
+
+
+def test_an_issuer_out_of_reach_or_answering_no_json_is_named(
+    tmp_path, monkeypatch
+):
+    def down(url, data, timeout):
+        raise httpx.ConnectError("refused")
+
+    def html(url, data, timeout):
+        return httpx.Response(
+            502,
+            text="<html>bad gateway</html>",
+            request=httpx.Request("POST", url),
+        )
+
+    path = tmp_path / "login.json"
+    monkeypatch.setattr(credentials.httpx, "post", down)
+    with pytest.raises(LoginError, match="could not reach the issuer"):
+        fresh_token(_login(expires_at=time.time() - 1), path)
+    monkeypatch.setattr(credentials.httpx, "post", html)
+    with pytest.raises(
+        LoginError, match=r"the issuer refused to refresh the login \(502\)"
+    ):
+        fresh_token(_login(expires_at=time.time() - 1), path)
+
+
 def test_a_pasted_token_renews_by_its_own_end():
     ends = time.time() + 3600
     assert renew_by(_login(refresh_token=None, expires_at=ends)) == ends
@@ -185,7 +227,7 @@ def test_each_context_is_its_own_file_readable_by_its_owner(home):
 
 
 @pytest.mark.parametrize(
-    "text", ['{"url": "", "extra": 1}', '["https://dev.example"]']
+    "text", ['{"url": "", "extra": 1}', '["https://dev.example"]', "{not json"]
 )
 def test_a_context_file_with_an_unknown_shape_is_refused(home, text):
     (home / "contexts").mkdir()

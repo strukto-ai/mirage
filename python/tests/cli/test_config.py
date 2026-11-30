@@ -12,9 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
 from typer.testing import CliRunner
 
-from mirage.cli.config import app
+from mirage.cli.config import _human_resolved, _human_table, app
 
 runner = CliRunner()
 
@@ -93,6 +94,24 @@ def test_config_list_resolved_shows_origin(monkeypatch, tmp_path):
     assert r.exit_code == 0
     assert "9314" in r.output
     assert "MIRAGE_DAEMON_PORT" in r.output
+
+
+@pytest.mark.parametrize("args", [["list", "--resolved"], ["get", "port"]])
+def test_a_malformed_file_fails_each_read_cleanly(monkeypatch, tmp_path, args):
+    _isolate_home(monkeypatch, tmp_path)
+    (tmp_path / "config.toml").write_text("[daemon\nnot toml")
+    r = runner.invoke(app, args)
+    assert r.exit_code == 2
+    assert "malformed" in r.output
+    assert r.exception is None or isinstance(r.exception, SystemExit)
+
+
+def test_the_terminal_forms_of_the_table_and_its_origins():
+    assert _human_table({"port": "9100", "url": "http://a:1"}) == (
+        "port = 9100\nurl = http://a:1"
+    )
+    resolved = {"port": {"value": "9100", "origin": "file"}}
+    assert _human_resolved(resolved) == "port = 9100  (file)"
 
 
 def test_config_list_resolved_masks_auth_token(monkeypatch, tmp_path):

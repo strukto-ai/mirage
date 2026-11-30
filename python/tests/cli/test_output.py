@@ -1,6 +1,16 @@
+import time
+
+import httpx
 import pytest
 
-from mirage.cli.output import emit, error_message, exit_code_from_response
+from mirage.cli.output import (
+    emit,
+    error_message,
+    exit_code_from_response,
+    format_age,
+    format_table,
+    handle_response,
+)
 
 
 @pytest.mark.parametrize(
@@ -164,3 +174,23 @@ def test_emit_writes_non_ascii_as_raw_utf8(capsys):
 )
 def test_error_message_shows_the_fix_on_its_own_line(body, shown):
     assert error_message(body) == shown
+
+
+@pytest.mark.parametrize(
+    ("ago", "shown"),
+    [(5, "5s"), (125, "2m"), (7300, "2h"), (190000, "2d"), (-30, "0s")],
+)
+def test_an_age_reads_in_its_largest_whole_unit(ago, shown):
+    assert format_age(time.time() - ago) == shown
+
+
+def test_a_table_pads_its_columns_and_an_empty_one_is_its_headers():
+    assert format_table(["A", "BB"], []) == "A  BB"
+    assert format_table(["A", "BB"], [["long", "x"], ["s", ""]]) == (
+        "A     BB\nlong  x\ns"
+    )
+
+
+@pytest.mark.parametrize("status", [200, 204])
+def test_an_answer_without_a_body_reads_as_empty(status):
+    assert handle_response(httpx.Response(status)) == {}

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import os
 import signal
 import time
@@ -23,6 +24,8 @@ import typer
 from mirage.cli.client import make_client
 from mirage.cli.output import emit, fail, format_age
 from mirage.server.paths import pid_file_path
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(
     no_args_is_help=True, help="Manage the daemon process lifecycle."
@@ -101,8 +104,9 @@ def status_cmd() -> None:
         url = client.settings.url
         try:
             r = client.request("GET", "/v1/health")
-            health = r.json()
-        except httpx.RequestError:
+            health = r.json() if r.status_code == 200 else None
+        except httpx.RequestError as e:
+            logger.debug("the daemon did not answer its health check: %s", e)
             health = None
     if health is None:
         emit({"running": False, "pid": pid, "url": url}, human=_format_status)

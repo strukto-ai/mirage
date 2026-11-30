@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it, vi } from 'vitest'
-import { errorMessage, exitCodeFromResponse, handleList } from './output.ts'
+import {
+  errorMessage,
+  exitCodeFromResponse,
+  formatAge,
+  formatTable,
+  handleList,
+  handleResponse,
+} from './output.ts'
 
 describe('handleList', () => {
   it('reads the items of a list answer', async () => {
@@ -103,5 +110,38 @@ describe('errorMessage', () => {
     ['<html>bad gateway</html>', '<html>bad gateway</html>'],
   ])('shows %s as %j', (body, shown) => {
     expect(errorMessage(body)).toBe(shown)
+  })
+})
+
+describe('formatAge', () => {
+  it.each([
+    [5, '5s'],
+    [125, '2m'],
+    [7300, '2h'],
+    [190000, '2d'],
+    [-30, '0s'],
+  ])('reads %ss ago as %j, in its largest whole unit', (ago, shown) => {
+    expect(formatAge(Date.now() / 1000 - ago)).toBe(shown)
+  })
+})
+
+describe('formatTable', () => {
+  it('pads its columns, and an empty one is its headers', () => {
+    expect(formatTable(['A', 'BB'], [])).toBe('A  BB')
+    expect(
+      formatTable(
+        ['A', 'BB'],
+        [
+          ['long', 'x'],
+          ['s', ''],
+        ],
+      ),
+    ).toBe('A     BB\nlong  x\ns')
+  })
+})
+
+describe('handleResponse', () => {
+  it.each([200, 204])('reads a %i answer without a body as empty', async (status) => {
+    expect(await handleResponse(new Response(null, { status }))).toEqual({})
   })
 })

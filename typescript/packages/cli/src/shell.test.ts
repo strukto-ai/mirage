@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { Command } from 'commander'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runCli } from '../tests/fixtures/run_cli.ts'
 import { formatExplanation, hasInput, registerShellCommand } from './shell.ts'
 
 const tty = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY')
@@ -205,6 +206,92 @@ describe('mirage shell', () => {
     } finally {
       server.closeAllConnections()
       server.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('mirage shell --explain and a failed stream', () => {
+  /** A daemon whose shell route answers `answer`, keeping each call. */
+  async function shellRoute(
+    answer: string,
+  ): Promise<{ url: string; calls: { url: string; body: unknown }[]; close: () => void }> {
+    const calls: { url: string; body: unknown }[] = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (chunk: Buffer) => chunks.push(chunk))
+      req.on('end', () => {
+        if (req.url === '/v1/health') {
+          res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+          return
+        }
+        calls.push({ url: req.url ?? '', body: JSON.parse(Buffer.concat(chunks).toString()) })
+        res.writeHead(200, { 'content-type': 'application/json' }).end(answer)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    return {
+      url: `http://127.0.0.1:${String(port)}`,
+      calls,
+      close: () => {
+        server.closeAllConnections()
+        server.close()
+      },
+    }
+  }
+
+  it('asks what a line would do in a session and a folder, and prints the answer', async () => {
+    const explanation = { line: 'rm -rf /data', outcome: 'deny' }
+    const daemon = await shellRoute(JSON.stringify(explanation))
+    const home = mkdtempSync(join(tmpdir(), 'mirage-shell-'))
+    try {
+      const r = await runCli(
+        ['shell', '-w', 'w', '-s', 's1', '--cwd', '/data', '-c', 'rm -rf /data'].concat([
+          '--explain',
+          '--json',
+        ]),
+        { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: daemon.url, MIRAGE_CONTEXT: '' },
+      )
+      expect(r.code).toBe(0)
+      expect(JSON.parse(r.stdout)).toEqual(explanation)
+      expect(daemon.calls).toEqual([
+        {
+          url: '/v1/workspaces/w/shell?session_id=s1&explain=true',
+          body: { command: 'rm -rf /data', cwd: '/data' },
+        },
+      ])
+    } finally {
+      daemon.close()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('exits 2 with the reason a stream failed', async () => {
+    const failed = JSON.stringify({ status: 'failed', result: null, error: 'session closed' })
+    const daemon = await shellRoute(failed + '\n')
+    const home = mkdtempSync(join(tmpdir(), 'mirage-shell-'))
+    let stderr = ''
+    try {
+      vi.stubEnv('MIRAGE_HOME', home)
+      vi.stubEnv('MIRAGE_DAEMON_URL', daemon.url)
+      Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true })
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+        stderr += String(chunk)
+        return true
+      })
+      vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
+        throw new Error(`exit ${String(code)}`)
+      }) as never)
+      const program = new Command()
+      registerShellCommand(program)
+      await expect(
+        program.parseAsync(['shell', '-w', 'w', '-c', 'cat'], { from: 'user' }),
+      ).rejects.toThrow('exit 2')
+      expect(stderr).toBe('shell failed: session closed\n')
+    } finally {
+      vi.restoreAllMocks()
+      daemon.close()
       rmSync(home, { recursive: true, force: true })
     }
   })

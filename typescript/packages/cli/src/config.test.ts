@@ -163,6 +163,32 @@ describe('config list hardening', () => {
     expect(parsed.url?.origin).toBe('default')
   })
 
+  it.each([[['config', 'list', '--resolved']], [['config', 'get', 'port']]])(
+    '%j fails cleanly on a malformed file',
+    async (args) => {
+      writeFileSync(join(dir, 'config.toml'), '[daemon\nnot toml')
+      const r = await run(args)
+      expect(r.exitCode).toBe(2)
+      expect(r.stderr).toContain('malformed')
+    },
+  )
+
+  it('prints the table, its origins and each change as a person reads them', async () => {
+    const tty = process.stdout.isTTY
+    process.stdout.isTTY = true
+    try {
+      expect((await run(['config', 'set', 'port', '9100'])).stdout).toBe('port = 9100\n')
+      expect((await run(['config', 'get', 'port'])).stdout).toBe('9100\n')
+      expect((await run(['config', 'list'])).stdout).toBe('port = 9100\n')
+      expect((await run(['config', 'list', '--resolved'])).stdout).toContain(
+        'port = 9100  (file)\n',
+      )
+      expect((await run(['config', 'unset', 'port'])).stdout).toBe('unset port\n')
+    } finally {
+      process.stdout.isTTY = tty
+    }
+  })
+
   it('--resolved masks auth_token', async () => {
     writeFileSync(join(dir, 'config.toml'), '[daemon]\nauth_token = "supersecret"\n')
     const r = await run(['config', 'list', '--resolved'])

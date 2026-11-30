@@ -26,11 +26,14 @@ from typer.testing import CliRunner
 from mirage.cli import workspace as workspace_cli
 from mirage.cli.settings import DaemonSettings
 from mirage.cli.workspace import (
+    _format_asks,
     _format_findings,
     _format_jobs,
+    _format_lines,
     _format_logs,
     _format_machines,
     _format_processes,
+    _format_workspace_detail,
     _format_workspace_explanation,
     _format_workspace_list,
     _load_config_argument,
@@ -657,3 +660,243 @@ def test_jobs_read_with_the_pid_each_runs_as():
         ["j1", "%1", "7", "s1", "running", "-", "sleep", "30"],
         ["j2", "%2", "-", "s1", "exited", "0", "true"],
     ]
+    assert _format_jobs([]) == "No jobs."
+
+
+DETAIL = {
+    "id": "w",
+    "status": "running",
+    "created_at": "2026-01-01T00:00:00+00:00",
+    "mounts": [{"prefix": "/data", "vfs": "ram", "mode": "write"}],
+    "sessions": [{"session_id": "default", "cwd": "/"}],
+    "internals": {
+        "cache_bytes": 10,
+        "cache_entries": None,
+        "history_length": 2,
+        "in_flight_jobs": 0,
+    },
+}
+ASK = {
+    "id": "a1",
+    "session_id": "s1",
+    "command": "rm",
+    "argv": ["-rf", "/data"],
+    "cwd": "/",
+    "paths": ["/data"],
+    "reason": "deletes data",
+    "outcome": None,
+    "scope": "session",
+    "note": "",
+}
+ROUTES: dict[str, Any] = {
+    "GET /v1/workspaces/w": DETAIL,
+    "POST /v1/workspaces/w/clone": {**DETAIL, "id": "w3"},
+    "PUT /v1/workspaces/w/profiles/reader": {"name": "reader"},
+    "POST /v1/workspaces/w/asks/a1": ASK,
+    "GET /v1/workspaces/w/asks": {"items": [ASK]},
+    "GET /v1/workspaces/w/vfs-md": "# vfs\n",
+    "GET /v1/workspaces/w/sessions/s1/skill-md": "# skill\n",
+    "PUT /v1/workspaces/w/vfs-md": {},
+}
+
+
+class _Routes(_FakeClient):
+    """A client that answers each `METHOD /path` in ROUTES (a string as
+    Markdown, anything else as JSON) and 404s the rest."""
+
+    def __init__(self) -> None:
+        super().__init__(_FakeResponse(200, b""))
+
+    def request(self, method: str, path: str, **kwargs: Any):
+        self.calls.append((method, path, kwargs))
+        answer = ROUTES.get(f"{method} {path.split('?')[0]}")
+        if answer is None:
+            return httpx.Response(
+                404,
+                json={"error": {"code": "not_found", "message": "no route"}},
+            )
+        if isinstance(answer, str):
+            return httpx.Response(200, text=answer)
+        return httpx.Response(200, json=answer)
+
+
+@pytest.fixture()
+def routes(monkeypatch):
+    client = _Routes()
+    monkeypatch.setattr(workspace_cli, "make_client", lambda: client)
+    return client
+
+
+def test_get_and_clone_send_their_routes_and_print_the_answers(routes):
+    assert json.loads(_invoke("get", "w").output) == DETAIL
+    assert _invoke("get", "w", "--verbose").exit_code == 0
+    assert json.loads(_invoke("clone", "w").output)["id"] == "w3"
+    assert _invoke("clone", "w", "--id", "w3").exit_code == 0
+    assert [(m, p, k.get("json")) for m, p, k in routes.calls] == [
+        ("GET", "/v1/workspaces/w", None),
+        ("GET", "/v1/workspaces/w?verbose=true", None),
+        ("POST", "/v1/workspaces/w/clone", {}),
+        ("POST", "/v1/workspaces/w/clone", {"id": "w3"}),
+    ]
+
+
+def test_an_error_answer_exits_2_with_its_message(routes):
+    result = _invoke("get", "nope")
+    assert result.exit_code == 2
+    assert "no route" in result.output
+
+
+def test_set_profile_sends_the_document_with_its_scripts_made_absolute(
+    routes, tmp_path, monkeypatch
+):
+    profile = tmp_path / "reader.yaml"
+    profile.write_text("policy:\n  pre_command:\n    - script: ./guard.py\n")
+    result = _invoke("set-profile", "w", "reader", str(profile))
+    assert result.exit_code == 0, result.output
+    method, path, kwargs = routes.calls[0]
+    assert (method, path) == ("PUT", "/v1/workspaces/w/profiles/reader")
+    assert kwargs["json"] == {
+        "policy": {"pre_command": [{"script": str(tmp_path / "guard.py")}]}
+    }
+    monkeypatch.delenv("MIRAGE_UNSET_TOKEN", raising=False)
+    profile.write_text("policy:\n  note: ${MIRAGE_UNSET_TOKEN}\n")
+    unset = _invoke("set-profile", "w", "reader", str(profile))
+    assert unset.exit_code == 2
+    assert "MIRAGE_UNSET_TOKEN" in unset.output
+    assert len(routes.calls) == 1
+
+
+def test_allow_deny_and_list_asks_send_what_their_options_name(routes):
+    allowed = _invoke("allow", "w", "a1", "--scope", "session", "--note", "ok")
+    assert allowed.exit_code == 0, allowed.output
+    assert _invoke("deny", "w", "a1").exit_code == 0
+    assert _invoke("list-asks", "-w", "w", "-s", "s1", "--all").exit_code == 0
+    assert routes.calls == [
+        (
+            "POST",
+            "/v1/workspaces/w/asks/a1",
+            {"json": {"answer": "allow", "scope": "session", "note": "ok"}},
+        ),
+        (
+            "POST",
+            "/v1/workspaces/w/asks/a1",
+            {"json": {"answer": "deny", "note": ""}},
+        ),
+        (
+            "GET",
+            "/v1/workspaces/w/asks",
+            {"params": {"session_id": "s1", "all": "true"}},
+        ),
+    ]
+
+
+def test_vfs_md_and_skill_md_print_expose_or_refuse(routes):
+    assert _invoke("vfs-md", "w").output == "# vfs\n"
+    assert _invoke("skill-md", "w", "--session", "s1").output == "# skill\n"
+    assert _invoke("vfs-md", "w", "--profile", "reader").output == "# vfs\n"
+    exposed = _invoke("vfs-md", "w", "--path", "/VFS.md")
+    assert (exposed.exit_code, exposed.output) == (0, "")
+    assert routes.calls == [
+        ("GET", "/v1/workspaces/w/vfs-md", {"params": {}}),
+        ("GET", "/v1/workspaces/w/sessions/s1/skill-md", {"params": {}}),
+        ("GET", "/v1/workspaces/w/vfs-md", {"params": {"profile": "reader"}}),
+        ("PUT", "/v1/workspaces/w/vfs-md", {"json": {"path": "/VFS.md"}}),
+    ]
+    both = _invoke("vfs-md", "w", "--profile", "p", "--path", "/x")
+    assert both.exit_code == 2
+    assert "--profile requires no --path or --session" in unstyle(both.output)
+    assert len(routes.calls) == 4
+    assert _invoke("skill-md", "nope").exit_code == 2
+
+
+def test_a_snapshot_or_jsonl_error_answer_exits_2(fake, tmp_path, monkeypatch):
+    fake.answer = httpx.Response(404, json={"error": {"message": "gone"}})
+    out = tmp_path / "w.tar"
+    snap = _invoke("snapshot", "w", str(out))
+    assert (snap.exit_code, out.exists()) == (2, False)
+    assert "gone" in snap.output
+
+    @contextmanager
+    def stream(method, path, **kwargs):
+        yield httpx.Response(500, json={"error": {"message": "broke"}})
+
+    monkeypatch.setattr(fake, "stream", stream, raising=False)
+    logs = _invoke("logs", "-w", "w", "--jsonl")
+    assert logs.exit_code == 2
+    assert "broke" in logs.output
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ([], "takes a FILE (or --key)"),
+        (["missing.tar"], "file not found: missing.tar"),
+    ],
+)
+def test_load_refuses_no_file_or_a_missing_one(fake, args, message):
+    result = _invoke("load", *args)
+    assert result.exit_code == 2
+    assert message in result.output
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("- a\n", "config source must be a mapping, got list"),
+        ("mounts: [\n", "invalid config YAML/JSON at"),
+        ("mounts:\n  /d:\n    vfs: ${MIRAGE_UNSET_TOKEN}\n", "MIRAGE_UNSET"),
+        ("mounts: {/d: {vfs: ram, colour: red}}\n", "colour"),
+    ],
+)
+def test_create_refuses_a_config_it_cannot_read(
+    fake, tmp_path, monkeypatch, text, message
+):
+    monkeypatch.delenv("MIRAGE_UNSET_TOKEN", raising=False)
+    path = tmp_path / "workspace.yaml"
+    path.write_text(text)
+    result = _invoke("create", str(path))
+    assert result.exit_code == 2
+    assert message in result.output
+    assert fake.calls == []
+
+
+def test_the_detail_reads_as_its_fields_mounts_sessions_and_internals():
+    text = _format_workspace_detail(DETAIL)
+    assert text.startswith("ID:        w\nStatus:    running\nCreated:   ")
+    assert "Mounts:\n  PREFIX  VFS  MODE\n  /data   ram  write\n" in text
+    assert "Sessions:\n  SESSION  CWD\n  default  /\n" in text
+    assert "  cache_entries    n/a (not tracked)" in text
+    bare = {**DETAIL, "mounts": [], "sessions": [], "internals": None}
+    assert _format_workspace_detail(bare).count("\n") == 2
+
+
+def test_asks_and_lines_read_as_tables():
+    assert _format_asks([ASK]).splitlines()[1].split() == [
+        "a1",
+        "s1",
+        "rm",
+        "-rf",
+        "/data",
+        "pending",
+        "deletes",
+        "data",
+    ]
+    assert _format_asks([]) == "No asks."
+    line = {
+        "id": "l1",
+        "session_id": "s1",
+        "command": "sleep 9",
+        "state": "running",
+        "exit": None,
+    }
+    assert _format_lines([line]).splitlines()[1].split() == [
+        "l1",
+        "s1",
+        "running",
+        "-",
+        "sleep",
+        "9",
+    ]
+    assert _format_lines([]) == "No lines."
+    assert _format_workspace_list([]) == "No workspaces."

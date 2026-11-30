@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from contextlib import nullcontext
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
@@ -136,3 +138,148 @@ def test_read_json_keeps_the_json_answer(fake):
     assert fake.calls == [
         ("POST", "/v1/workspaces/demo/vfs/read", {"path": "/a.py"})
     ]
+
+
+class _Answering(_FakeClient):
+    """Answers every call with ``answer`` and keeps its params too."""
+
+    def __init__(self, answer: httpx.Response) -> None:
+        super().__init__()
+        self.answer = answer
+        self.params: list[dict[str, str] | None] = []
+
+    def request(self, method, path, json=None, params=None):
+        self.calls.append((method, path, json))
+        self.params.append(params)
+        return self.answer
+
+    def stream(self, method, path, json=None, params=None):
+        self.calls.append((method, path, json))
+        return nullcontext(self.answer)
+
+
+@pytest.fixture
+def answering(monkeypatch, tmp_path):
+    monkeypatch.setenv("MIRAGE_HOME", str(tmp_path))
+    answer = {"entry": {"size": 1}, "stored": True}
+    client = _Answering(httpx.Response(200, json=answer))
+    monkeypatch.setattr(vfs_cli, "make_client", lambda: client)
+    return client
+
+
+def _vfs(*args: str, stdin: str | None = None):
+    return CliRunner().invoke(
+        main_cli.app, ["workspace", "vfs", *args, "-w", "demo"], input=stdin
+    )
+
+
+# Each call's body holds what its arguments name, in the kinds the
+# daemon reads: bytes as base64 (stdin when not given), a numeric owner
+# as a number, a flag only when set.
+@pytest.mark.parametrize(
+    ("args", "stdin", "body"),
+    [
+        (
+            ("write", "/a", "--data", "hi"),
+            None,
+            {"path": "/a", "data": "aGk="},
+        ),
+        (
+            ("write", "/a"),
+            "from stdin",
+            {"path": "/a", "data": "ZnJvbSBzdGRpbg=="},
+        ),
+        (
+            (
+                "setattr",
+                "/a",
+                "--uid",
+                "1000",
+                "--gid",
+                "wheel",
+                "--mode",
+                "420",
+            ),
+            None,
+            {"path": "/a", "uid": 1000, "gid": "wheel", "mode": 420},
+        ),
+        (("stat", "/a", "--nofollow"), None, {"path": "/a", "nofollow": True}),
+        (("stat", "/a"), None, {"path": "/a"}),
+        (("truncate", "/a", "5"), None, {"path": "/a", "length": 5}),
+    ],
+)
+def test_a_call_sends_its_arguments_in_their_kinds(
+    answering, args, stdin, body
+):
+    result = _vfs(*args, stdin=stdin)
+    assert result.exit_code == 0, result.output
+    assert answering.calls == [
+        ("POST", f"/v1/workspaces/demo/vfs/{args[0]}", body)
+    ]
+
+
+def test_a_session_and_explain_are_query_params(answering):
+    said = {"call": "unlink", "paths": ["/a"], "outcome": "allow"}
+    answering.answer = httpx.Response(200, json={"explanation": said})
+    result = _vfs("unlink", "/a", "-s", "s1", "--explain")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == said
+    assert answering.params == [{"session_id": "s1", "explain": "true"}]
+
+
+def test_a_refused_call_prints_its_errno_and_the_policy_s_reason(answering):
+    answering.answer = httpx.Response(
+        403,
+        json={
+            "error": {
+                "code": "denied",
+                "message": "unlink /a: Permission denied",
+                "errno": "EACCES",
+                "decision": {"reason": "read-only mount"},
+            }
+        },
+    )
+    result = _vfs("unlink", "/a")
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "unlink /a: Permission denied (EACCES)\npolicy denied: read-only mount\n"
+    )
+
+
+def test_a_failed_call_without_an_errno_exits_2(answering):
+    answering.answer = httpx.Response(
+        404, json={"error": {"code": "not_found", "message": "no workspace"}}
+    )
+    result = _vfs("stat", "/a")
+    assert result.exit_code == 2
+    assert "no workspace" in result.stderr
+
+
+def test_a_refused_read_prints_its_errno_instead_of_bytes(answering):
+    answering.answer = httpx.Response(
+        404,
+        json={
+            "error": {"message": "read /gone: No such file", "errno": "ENOENT"}
+        },
+    )
+    result = _vfs("read", "/gone")
+    assert result.exit_code == 1
+    assert result.stdout_bytes == b""
+    assert result.stderr == "read /gone: No such file (ENOENT)\n"
+
+
+def test_the_terminal_forms_of_an_explanation_and_a_result():
+    said = {
+        "call": "unlink",
+        "paths": ["/a", "/b"],
+        "outcome": "deny",
+        "reason": "read-only",
+        "error": "EACCES",
+    }
+    assert (
+        vfs_cli._explained(said) == "unlink /a /b  [deny: read-only]  EACCES"
+    )
+    plain = {**said, "outcome": "allow", "reason": "", "error": ""}
+    assert vfs_cli._explained(plain) == "unlink /a /b  [allow]"
+    assert vfs_cli.HUMAN["getxattr"]("aGk=") == "hi"
+    assert vfs_cli.HUMAN["readdir"](["/a", "/b"]) == "/a\n/b"

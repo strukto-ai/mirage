@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const tempDirs: string[] = []
 
 afterEach(() => {
@@ -34,20 +32,36 @@ describe('mirage workspace create', () => {
     tempDirs.push(dir)
     const config = join(dir, 'missing.yaml')
     writeFileSync(config, 'mounts:\n  /:\n    vfs: ram\n    mode: ${MIRAGE_TEST_UNSET_VARIABLE}\n')
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
+    const { code, stderr } = await runCli(['workspace', 'create', config], {
       MIRAGE_HOME: dir,
       MIRAGE_DAEMON_URL: 'http://127.0.0.1:9',
-    }
-    delete env.MIRAGE_TEST_UNSET_VARIABLE
-    const child = spawn(process.execPath, [BIN, 'workspace', 'create', config], { env })
-    let stderr = ''
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString()
+      MIRAGE_TEST_UNSET_VARIABLE: undefined,
     })
-    const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
     expect(code).toBe(2)
     expect(stderr).toContain('MIRAGE_TEST_UNSET_VARIABLE')
+  })
+
+  it.each([
+    ['- a\n', 'config source must be a mapping'],
+    ['mounts: [\n', 'Flow sequence'],
+    ['mounts: {/d: {vfs: ram, colour: red}}\n', 'colour'],
+  ])('refuses the config %j with exit 2, before any request', async (text, message) => {
+    const dir = mkdtempSync(join(tmpdir(), 'mirage-workspace-'))
+    tempDirs.push(dir)
+    const config = join(dir, 'ws.yaml')
+    writeFileSync(config, text)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const { code, stderr } = await runCli(['workspace', 'create', config], {
+        MIRAGE_HOME: dir,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(2)
+      expect(stderr).toContain(message)
+      expect(seen).toEqual([])
+    } finally {
+      server.close()
+    }
   })
 
   it('sends a saved policy name as written and rebases a relative script', async () => {
@@ -230,21 +244,19 @@ async function mirage(url: string, home: string, ...args: string[]): Promise<num
 }
 
 async function mirageWith(
-  extra: NodeJS.ProcessEnv,
+  extra: Record<string, string>,
   url: string,
   home: string,
   ...args: string[]
 ): Promise<number | null> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  const { code } = await runCli(['workspace', ...args], {
     MIRAGE_WORKSPACE: '',
     MIRAGE_CONTEXT: '',
     ...extra,
     MIRAGE_HOME: home,
     MIRAGE_DAEMON_URL: url,
-  }
-  const child = spawn(process.execPath, [BIN, 'workspace', ...args], { env })
-  return new Promise<number | null>((resolve) => child.on('close', resolve))
+  })
+  return code
 }
 
 describe('mirage workspace create from a template', () => {
@@ -342,14 +354,11 @@ describe('mirage workspace delete', () => {
     tempDirs.push(home)
     const { url, seen, server } = await fakeServer()
     try {
-      const child = spawn(process.execPath, [BIN, 'workspace', 'delete', 'my-ws'], {
-        env: { ...process.env, MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url },
+      const { code, stdout } = await runCli(['workspace', 'delete', 'my-ws'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
       })
-      let stdout = ''
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString()
-      })
-      expect(await new Promise<number | null>((resolve) => child.on('close', resolve))).toBe(0)
+      expect(code).toBe(0)
       expect(seen[0]).toMatchObject({ method: 'DELETE', url: '/v1/workspaces/my-ws' })
       expect(JSON.parse(stdout)).toEqual({ id: 'my-ws' })
     } finally {
@@ -364,10 +373,8 @@ describe('mirage workspace logs', () => {
     tempDirs.push(home)
     const { url, seen, server } = await fakeServer()
     try {
-      const child = spawn(
-        process.execPath,
+      const { code, stdout, stderr } = await runCli(
         [
-          BIN,
           'workspace',
           'logs',
           '-w',
@@ -380,17 +387,8 @@ describe('mirage workspace logs', () => {
           'opaque',
           ...(jsonl ? ['--jsonl'] : []),
         ],
-        { env: { ...process.env, MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url } },
+        { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url },
       )
-      let stdout = ''
-      let stderr = ''
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString()
-      })
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString()
-      })
-      const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
       expect(stderr).toBe('')
       expect(code).toBe(0)
       expect(seen[0]?.url).toBe(
@@ -426,14 +424,11 @@ describe('mirage workspace list commands', () => {
         ['list-machines', '-w', 'w'],
         ['session', 'list', '-w', 'w'],
       ]) {
-        const child = spawn(process.execPath, [BIN, 'workspace', ...args], {
-          env: { ...process.env, MIRAGE_WORKSPACE: '', MIRAGE_HOME: dir, MIRAGE_DAEMON_URL: url },
+        const { code, stdout } = await runCli(['workspace', ...args], {
+          MIRAGE_WORKSPACE: '',
+          MIRAGE_HOME: dir,
+          MIRAGE_DAEMON_URL: url,
         })
-        let stdout = ''
-        child.stdout.on('data', (chunk: Buffer) => {
-          stdout += chunk.toString()
-        })
-        const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
         expect(code, args.join(' ')).toBe(0)
         expect(JSON.parse(stdout), args.join(' ')).toEqual(ROWS)
       }
@@ -524,4 +519,364 @@ describe('mirage workspace list-lines, list-jobs and list-processes', () => {
       server.close()
     }
   }, 60_000)
+})
+
+interface Call {
+  method: string
+  url: string
+  body: string
+}
+
+/**
+ * A server double that answers each `METHOD /path` it is given (a string
+ * as Markdown, anything else as JSON) and 404s the rest, keeping every
+ * request but the health check.
+ */
+async function answering(
+  routes: Record<string, unknown>,
+): Promise<{ url: string; calls: Call[]; server: Server }> {
+  const calls: Call[] = []
+  const server = createServer((req: IncomingMessage, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const url = req.url ?? ''
+      if (url === '/v1/health') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}')
+        return
+      }
+      const method = req.method ?? ''
+      calls.push({ method, url, body: Buffer.concat(chunks).toString() })
+      const answer = routes[`${method} ${url.split('?')[0] ?? ''}`]
+      if (answer === undefined) {
+        res
+          .writeHead(404, { 'content-type': 'application/json' })
+          .end('{"error":{"code":"not_found","message":"no route"}}')
+      } else if (typeof answer === 'string') {
+        res.writeHead(200, { 'content-type': 'text/markdown' }).end(answer)
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+      }
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return { url: `http://127.0.0.1:${String(port)}`, calls, server }
+}
+
+const DETAIL = {
+  id: 'w',
+  status: 'running',
+  created_at: '2026-01-01T00:00:00Z',
+  mounts: [{ prefix: '/data', vfs: 'ram', mode: 'write' }],
+  sessions: [{ session_id: 'default', cwd: '/' }],
+  internals: { cache_bytes: 10, cache_entries: null, history_length: 2, in_flight_jobs: 0 },
+}
+const ASK = {
+  id: 'a1',
+  session_id: 's1',
+  command: 'rm',
+  argv: ['-rf', '/data'],
+  cwd: '/',
+  paths: ['/data'],
+  reason: 'deletes data',
+  outcome: null,
+  scope: 'session',
+  note: '',
+}
+const ROUTES: Record<string, unknown> = {
+  'GET /v1/workspaces': { items: [{ id: 'w', status: 'running' }] },
+  'GET /v1/workspaces/w': DETAIL,
+  'POST /v1/workspaces/w/stop': { id: 'w' },
+  'POST /v1/workspaces/w/start': { id: 'w' },
+  'POST /v1/workspaces/w/clone': { ...DETAIL, id: 'w3' },
+  'PUT /v1/workspaces/w/profiles/reader': { name: 'reader' },
+  'POST /v1/workspaces/w/asks/a1': ASK,
+  'GET /v1/workspaces/w/asks': { items: [ASK] },
+  'GET /v1/workspaces/w/logs': {
+    items: [
+      { id: 'c1', command: 'echo a\necho b', started_at: '2026-01-01T10:00:00Z', exit_code: 0 },
+    ],
+    next: 'cur',
+  },
+  'GET /v1/workspaces/w/lines': {
+    items: [{ id: 'l1', session_id: 's1', command: 'sleep 9', state: 'running', exit: null }],
+  },
+  'GET /v1/workspaces/w/jobs': {
+    items: [
+      { id: 'j1', number: 1, pid: null, session_id: 's1', command: 'make', state: 'done', exit: 0 },
+    ],
+  },
+  'GET /v1/workspaces/w/processes': {
+    items: [
+      {
+        pid: 7,
+        parent: null,
+        machine: { type: 'docker', name: 't', id: 'docker:t' },
+        session_id: 's1',
+        command: 'python3 a.py',
+        state: 'exited',
+        exit: 1,
+      },
+    ],
+  },
+  'GET /v1/workspaces/w/machines': {
+    items: [{ type: 'docker', name: 't', id: 'docker:t', state: 'running' }],
+  },
+  'GET /v1/workspaces/w/doctor': {
+    items: [
+      { machine: 'docker:t', check: 'fuse', state: 'broken', detail: 'no device', fix: 'restart' },
+      { machine: 'docker:t', check: 'disk', state: 'ok', detail: 'fine', fix: null },
+    ],
+  },
+  'GET /v1/workspaces/w/vfs-md': '# vfs\n',
+  'GET /v1/workspaces/w/sessions/s1/skill-md': '# skill\n',
+  'PUT /v1/workspaces/w/vfs-md': {},
+  'POST /v1/workspaces': {
+    outcome: 'deny',
+    reason: 'no disk mounts',
+    answers: [{ kind: 'deny', reason: 'no disk mounts', policy: 'NoDisk' }],
+  },
+  'DELETE /v1/workspaces/w': {},
+  'GET /v1/workspaces/w/snapshot': 'TAR',
+  'POST /v1/workspaces/w/snapshot': { id: 'w', key: 'a.tar', size: 3 },
+}
+
+async function withAnswering(
+  run: (mirage: (args: string[], tty?: boolean) => Promise<CliRun>, calls: Call[]) => Promise<void>,
+  routes: Record<string, unknown> = ROUTES,
+): Promise<void> {
+  const home = mkdtempSync(join(tmpdir(), 'mirage-verbs-'))
+  tempDirs.push(home)
+  const { url, calls, server } = await answering(routes)
+  try {
+    await run(
+      (args, tty = false) =>
+        runCli(
+          ['workspace', ...args],
+          { MIRAGE_WORKSPACE: '', MIRAGE_CONTEXT: '', MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url },
+          { tty },
+        ),
+      calls,
+    )
+  } finally {
+    server.close()
+  }
+}
+
+describe('mirage workspace get, stop, start and clone', () => {
+  it('send their routes and print the answers', async () => {
+    await withAnswering(async (mirage, calls) => {
+      expect(JSON.parse((await mirage(['get', 'w'])).stdout)).toEqual(DETAIL)
+      expect((await mirage(['get', 'w', '--verbose'])).code).toBe(0)
+      expect(JSON.parse((await mirage(['stop', 'w'])).stdout)).toEqual({ id: 'w' })
+      expect(JSON.parse((await mirage(['start', 'w'])).stdout)).toEqual({ id: 'w' })
+      expect(JSON.parse((await mirage(['clone', 'w'])).stdout)).toMatchObject({ id: 'w3' })
+      expect((await mirage(['clone', 'w', '--id', 'w3'])).code).toBe(0)
+      expect(calls.map((c) => `${c.method} ${c.url} ${c.body}`)).toEqual([
+        'GET /v1/workspaces/w ',
+        'GET /v1/workspaces/w?verbose=true ',
+        'POST /v1/workspaces/w/stop ',
+        'POST /v1/workspaces/w/start ',
+        'POST /v1/workspaces/w/clone {}',
+        'POST /v1/workspaces/w/clone {"id":"w3"}',
+      ])
+    })
+  })
+
+  it('exit 2 with the message of an error answer', async () => {
+    await withAnswering(async (mirage) => {
+      const r = await mirage(['get', 'nope'])
+      expect(r.code).toBe(2)
+      expect(r.stderr).toContain('no route')
+    })
+  })
+})
+
+describe('mirage workspace set-profile', () => {
+  it('sends the profile document with its scripts made absolute', async () => {
+    await withAnswering(async (mirage, calls) => {
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-profile-'))
+      tempDirs.push(dir)
+      const profile = join(dir, 'reader.yaml')
+      writeFileSync(profile, 'policy:\n  pre_command:\n    - script: ./guard.py\n')
+      expect((await mirage(['set-profile', 'w', 'reader', profile])).code).toBe(0)
+      expect(calls[0]).toMatchObject({ method: 'PUT', url: '/v1/workspaces/w/profiles/reader' })
+      expect(JSON.parse(calls[0]?.body ?? '')).toEqual({
+        policy: { pre_command: [{ script: join(dir, 'guard.py') }] },
+      })
+      const missing = await mirage(['set-profile', 'w', 'reader', join(dir, 'gone.yaml')])
+      expect(missing.code).toBe(2)
+      expect(missing.stderr).toContain('profile file not found')
+    })
+  })
+})
+
+describe('mirage workspace allow, deny and list-asks', () => {
+  it('answer an ask and list the asks their filters name', async () => {
+    await withAnswering(async (mirage, calls) => {
+      expect((await mirage(['allow', 'w', 'a1', '--scope', 'session', '--note', 'ok'])).code).toBe(
+        0,
+      )
+      expect((await mirage(['deny', 'w', 'a1'])).code).toBe(0)
+      expect((await mirage(['list-asks', '-w', 'w', '-s', 's1', '--all'])).code).toBe(0)
+      expect(calls.map((c) => [c.method, c.url])).toEqual([
+        ['POST', '/v1/workspaces/w/asks/a1'],
+        ['POST', '/v1/workspaces/w/asks/a1'],
+        ['GET', '/v1/workspaces/w/asks?session_id=s1&all=true'],
+      ])
+      expect(JSON.parse(calls[0]?.body ?? '')).toEqual({
+        answer: 'allow',
+        scope: 'session',
+        note: 'ok',
+      })
+      expect(JSON.parse(calls[1]?.body ?? '')).toEqual({ answer: 'deny', note: '' })
+    })
+  })
+})
+
+describe('mirage workspace vfs-md and skill-md', () => {
+  it('print the Markdown, expose it at a path, or refuse a profile beside a path', async () => {
+    await withAnswering(async (mirage, calls) => {
+      expect((await mirage(['vfs-md', 'w'])).stdout).toBe('# vfs\n')
+      expect((await mirage(['skill-md', 'w', '--session', 's1'])).stdout).toBe('# skill\n')
+      expect((await mirage(['vfs-md', 'w', '--profile', 'reader'])).stdout).toBe('# vfs\n')
+      expect(await mirage(['vfs-md', 'w', '--path', '/VFS.md'])).toMatchObject({
+        code: 0,
+        stdout: '',
+      })
+      expect(calls.map((c) => `${c.method} ${c.url} ${c.body}`)).toEqual([
+        'GET /v1/workspaces/w/vfs-md ',
+        'GET /v1/workspaces/w/sessions/s1/skill-md ',
+        'GET /v1/workspaces/w/vfs-md?profile=reader ',
+        'PUT /v1/workspaces/w/vfs-md {"path":"/VFS.md"}',
+      ])
+      expect((await mirage(['vfs-md', 'w', '--profile', 'p', '--path', '/x'])).code).toBe(2)
+      expect((await mirage(['skill-md', 'nope'])).code).toBe(2)
+    })
+  })
+})
+
+describe('the workspace commands on a terminal', () => {
+  it('print tables and lines a person reads', async () => {
+    await withAnswering(async (mirage) => {
+      const out = async (...args: string[]): Promise<string> => (await mirage(args, true)).stdout
+      expect(await out('list')).toBe('ID  STATUS\nw   running\n')
+      const detail = await out('get', 'w')
+      expect(detail).toContain('ID:        w\nStatus:    running\nCreated:   ')
+      expect(detail).toContain('Mounts:\n  PREFIX  VFS  MODE\n  /data   ram  write\n')
+      expect(detail).toContain('Sessions:\n  SESSION  CWD\n  default  /\n')
+      expect(detail).toContain('  cache_entries    n/a (not tracked)\n')
+      expect(await out('stop', 'w')).toBe('Stopped workspace w.\n')
+      expect(await out('start', 'w')).toBe('Started workspace w.\n')
+      expect(await out('allow', 'w', 'a1')).toBe('Allowed a1 (session).\n')
+      expect(await out('deny', 'w', 'a1')).toBe('Denied a1.\n')
+      expect(await out('logs', '-w', 'w')).toBe(
+        'TIME                 EXIT  COMMAND\n' +
+          '2026-01-01 10:00:00  0     echo a\\necho b\nNext page: --after cur\n',
+      )
+      expect(await out('list-asks', '-w', 'w')).toContain('a1  s1       rm -rf /data  pending')
+      expect(await out('list-lines', '-w', 'w')).toContain('l1  s1       running  -     sleep 9')
+      expect(await out('list-jobs', '-w', 'w')).toContain(
+        'j1  %1   -    s1       done   0     make',
+      )
+      expect(await out('list-processes', '-w', 'w')).toContain(
+        '7    0     docker:t  s1       exited  1     python3 a.py',
+      )
+      expect(await out('list-machines', '-w', 'w')).toContain('docker:t  docker:t  running')
+      expect(await out('doctor', '-w', 'w')).toBe(
+        'MACHINE   CHECK  STATE   DETAIL\n' +
+          'docker:t  fuse   broken  no device\n' +
+          '  fix: restart\n' +
+          'docker:t  disk   ok      fine\n',
+      )
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-terminal-'))
+      tempDirs.push(dir)
+      const config = join(dir, 'ws.yaml')
+      writeFileSync(config, 'mounts:\n  /:\n    vfs: ram\n')
+      expect(await out('create', config, '--explain')).toBe(
+        '[deny: no disk mounts]\n  NoDisk: deny: no disk mounts\n',
+      )
+      expect(await out('delete', 'w')).toBe('Deleted workspace w.\n')
+      const tar = join(dir, 'w.tar')
+      expect(await out('snapshot', 'w', tar)).toBe(`Snapshot w -> ${tar} (3 bytes).\n`)
+      expect(readFileSync(tar, 'utf-8')).toBe('TAR')
+      expect(await out('snapshot', 'w', '--key', 'a.tar')).toBe('Snapshot w -> a.tar (3 bytes).\n')
+    })
+  })
+
+  it('print a bare workspace and an explanation with no reason', async () => {
+    const bare = {
+      id: 'bare',
+      status: 'stopped',
+      created_at: '2026-01-01T00:00:00Z',
+      mounts: [],
+      sessions: [],
+      internals: null,
+    }
+    const allowed = { outcome: 'allow', reason: '', answers: [] }
+    const routes = { 'GET /v1/workspaces/bare': bare, 'POST /v1/workspaces': allowed }
+    await withAnswering(async (mirage) => {
+      const detail = (await mirage(['get', 'bare'], true)).stdout
+      expect(detail).toMatch(/^ID: {8}bare\nStatus: {4}stopped\nCreated: {3}\S+ ago\n$/)
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-terminal-'))
+      tempDirs.push(dir)
+      const config = join(dir, 'ws.yaml')
+      writeFileSync(config, 'mounts:\n  /:\n    vfs: ram\n')
+      expect((await mirage(['create', config, '--explain'], true)).stdout).toBe('[allow]\n')
+    }, routes)
+  })
+
+  it('say a list is empty', async () => {
+    const none = { items: [] }
+    const empty = {
+      'GET /v1/workspaces': none,
+      'GET /v1/workspaces/w/logs': { items: [], next: null },
+      'GET /v1/workspaces/w/asks': none,
+      'GET /v1/workspaces/w/lines': none,
+      'GET /v1/workspaces/w/jobs': none,
+      'GET /v1/workspaces/w/processes': none,
+      'GET /v1/workspaces/w/machines': none,
+      'GET /v1/workspaces/w/doctor': none,
+    }
+    await withAnswering(async (mirage) => {
+      const out = async (...args: string[]): Promise<string> => (await mirage(args, true)).stdout
+      expect(await out('list')).toBe('No workspaces.\n')
+      expect(await out('logs', '-w', 'w')).toBe('No logs.\n')
+      expect(await out('list-asks', '-w', 'w')).toBe('No asks.\n')
+      expect(await out('list-lines', '-w', 'w')).toBe('No lines.\n')
+      expect(await out('list-jobs', '-w', 'w')).toBe('No jobs.\n')
+      expect(await out('list-processes', '-w', 'w')).toBe('No processes.\n')
+      expect(await out('list-machines', '-w', 'w')).toBe('No machines.\n')
+      expect(await out('doctor', '-w', 'w')).toBe('No machines.\n')
+    }, empty)
+  })
+})
+
+describe('mirage workspace load and snapshot refusals', () => {
+  it('refuse no file, a missing one, a config they cannot read and an error answer', async () => {
+    await withAnswering(async (mirage, calls) => {
+      const dir = mkdtempSync(join(tmpdir(), 'mirage-load-'))
+      tempDirs.push(dir)
+      const bad = join(dir, 'bad.yaml')
+      writeFileSync(bad, 'mounts: [\n')
+      const list = join(dir, 'list.yaml')
+      writeFileSync(list, '- a\n')
+      const refusals: [string[], string][] = [
+        [['load'], 'load takes a FILE (or --key) and an optional CONFIG'],
+        [['load', join(dir, 'missing.tar')], 'file not found'],
+        [['load', '--key', 'a.tar', bad], 'invalid config YAML/JSON at'],
+        [['load', '--key', 'a.tar', list], 'config source must be a mapping'],
+      ]
+      for (const [args, message] of refusals) {
+        const r = await mirage(args)
+        expect(r.code).toBe(2)
+        expect(r.stderr).toContain(message)
+      }
+      expect(calls).toEqual([])
+      const gone = await mirage(['snapshot', 'nope', join(dir, 'out.tar')])
+      expect(gone.code).toBe(2)
+      expect(gone.stderr).toContain('no route')
+    })
+  })
 })

@@ -65,7 +65,22 @@ class FakeClerk {
   readonly codes = new Map<string, Record<string, string>>()
   private server: Server | undefined
 
-  constructor(readonly opts: { publishes?: boolean; deny?: boolean; issuer?: string } = {}) {}
+  /**
+   * `resource` replaces the server's login metadata, `metaStatus` is the
+   * issuer metadata's status, `tokenEndpoint` the endpoint it names, and
+   * `refuseCode` makes the issuer refuse every code.
+   */
+  constructor(
+    readonly opts: {
+      publishes?: boolean
+      deny?: boolean
+      issuer?: string
+      resource?: unknown
+      metaStatus?: number
+      tokenEndpoint?: string
+      refuseCode?: boolean
+    } = {},
+  ) {}
 
   async start(): Promise<this> {
     this.server = createServer((req, res) => {
@@ -86,6 +101,7 @@ class FakeClerk {
             .update(form.code_verifier ?? '')
             .digest('base64url')
           if (
+            this.opts.refuseCode === true ||
             asked === undefined ||
             form.grant_type !== 'authorization_code' ||
             form.client_id !== asked.client_id ||
@@ -110,12 +126,19 @@ class FakeClerk {
           reply(404, { error: { code: 'not_found', message: 'no login' } })
           return
         }
-        reply(200, { resource: this.url, authorization_servers: [this.url], client_id: CLIENT_ID })
+        reply(
+          200,
+          this.opts.resource ?? {
+            resource: this.url,
+            authorization_servers: [this.url],
+            client_id: CLIENT_ID,
+          },
+        )
       } else if (parts.pathname === '/.well-known/oauth-authorization-server') {
-        reply(200, {
+        reply(this.opts.metaStatus ?? 200, {
           issuer: this.opts.issuer ?? this.url,
           authorization_endpoint: `${this.url}/oauth/authorize`,
-          token_endpoint: `${this.url}/oauth/token`,
+          token_endpoint: this.opts.tokenEndpoint ?? `${this.url}/oauth/token`,
         })
       } else if (parts.pathname === '/oauth/authorize') {
         const answer = new URLSearchParams({ state: query.state ?? '' })
@@ -280,6 +303,53 @@ describe('mirage login', () => {
     expect(opened()).toEqual([])
   })
 
+  it('names what failed on the way to a login', async () => {
+    const down = await new FakeClerk().start()
+    await down.stop()
+    const cases: [ConstructorParameters<typeof FakeClerk>[0], RegExp][] = [
+      [{ resource: {} }, /published no issuer to log in through/],
+      [
+        { resource: { authorization_servers: [down.url], client_id: CLIENT_ID } },
+        /could not reach http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-authorization-server/,
+      ],
+      [{ metaStatus: 500 }, /oauth-authorization-server answered 500/],
+      [{ tokenEndpoint: `${down.url}/oauth/token` }, /could not reach the issuer/],
+      [{ refuseCode: true }, /the issuer refused the code: invalid_grant/],
+    ]
+    for (const [opts, message] of cases) {
+      const fake = await new FakeClerk(opts).start()
+      try {
+        await expect(browserLogin(fake.url)).rejects.toThrow(message)
+      } finally {
+        await fake.stop()
+      }
+    }
+  })
+
+  it('cannot reach a remote server', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('fetch failed'))
+    await expect(browserLogin('https://mirage.example')).rejects.toThrow(
+      /could not reach https:\/\/mirage\.example/,
+    )
+    await expect(tokenLogin('https://mirage.example', 'good')).rejects.toThrow(
+      /could not reach https:\/\/mirage\.example/,
+    )
+  })
+
+  it('names a remote login after its host, with no team when /v1/me is out of reach', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const target = input instanceof Request ? input.url : String(input)
+      if (target.endsWith('/v1/workspaces')) return Promise.resolve(new Response('[]'))
+      return Promise.reject(new TypeError('fetch failed'))
+    })
+    const done = await run(['login', 'https://Mirage.Example:8443/', '--token', 'good'])
+    expect(done.exitCode).toBe(0)
+    expect(readContext('mirage.example')).toEqual({
+      url: 'https://Mirage.Example:8443',
+      team: null,
+    })
+  })
+
   it('puts the well-known path before the issuer path', () => {
     expect(metadataUrl('https://clerk.example.com')).toBe(
       'https://clerk.example.com/.well-known/oauth-authorization-server',
@@ -441,7 +511,7 @@ describe('contexts', () => {
 
   it('refuses a context file of an unknown shape', () => {
     mkdirSync(join(dir, 'contexts'))
-    for (const text of ['{"url": "", "extra": 1}', '["https://dev.example"]']) {
+    for (const text of ['{"url": "", "extra": 1}', '["https://dev.example"]', '{not json']) {
       writeFileSync(join(dir, 'contexts', 'dev.json'), text)
       expect(() => readContext('dev')).toThrow(/malformed/)
     }
@@ -512,6 +582,30 @@ describe('contexts', () => {
     expect(readCurrent()).toBe('local')
     expect(existsSync(join(dir, 'logins', 'dev.json'))).toBe(false)
     expect(existsSync(join(dir, 'contexts', 'dev.json'))).toBe(false)
+  })
+
+  it('refuses to delete a context it does not have', async () => {
+    const done = await runProgram(['context', 'delete', 'nope'])
+    expect(done.exitCode).toBe(2)
+    expect(done.stderr).toContain("no context 'nope'; run `mirage context list`")
+  })
+
+  it('prints the contexts and each change as a person reads them', async () => {
+    writeContext('dev', { url: 'https://dev.example', team: 'acme' })
+    const tty = process.stdout.isTTY
+    process.stdout.isTTY = true
+    try {
+      expect((await runProgram(['context', 'use', 'dev'])).stdout).toBe('Using context dev.\n')
+      expect((await runProgram(['context', 'list'])).stdout).toMatch(
+        /\n\*\s+dev\s+https:\/\/dev\.example\s+acme\n/,
+      )
+      expect((await runProgram(['whoami'])).stdout).toBe(
+        'context: dev\nurl: https://dev.example\nteam: acme\nuser: -\nrenew_by: -\n',
+      )
+      expect((await runProgram(['context', 'delete', 'dev'])).stdout).toBe('Deleted context dev.\n')
+    } finally {
+      process.stdout.isTTY = tty
+    }
   })
 
   it('refuses a name that is no safe file name everywhere', async () => {
