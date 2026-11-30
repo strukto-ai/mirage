@@ -154,7 +154,7 @@
     "@opentelemetry/api": "^1.10.0",
     "bson": "^6.10.4",
     "buffer": "^6.0.3",
-    "isomorphic-git": "^1.38.6",
+    "isomorphic-git": "^1.38.9",
     "pako": "^1.0.11",
     "yaml": "^2.6.0",
     "zod": "^4.6.6"
