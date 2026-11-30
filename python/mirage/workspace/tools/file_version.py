@@ -180,43 +180,23 @@ class FileVersionTracker:
         self._edit_versions[key] = version
         return content
 
-    async def write(self, path: str, content: str) -> None:
-        """Write a file, refusing if it moved since it was read.
-
-        Args:
-            path (str): Virtual path.
-            content (str): Text to write.
-
-        Raises:
-            StaleWriteError: The file moved since it was last read.
-        """
-        key = self.key(path)
-        if self._enabled:
-            read_version = self._read_versions.get(key)
-            if read_version is not None:
-                await self._assert_version(path, read_version)
-        await self.vfs.write(path, content.encode("utf-8"))
-        await self._record_write(path, key)
-        if self._enabled:
-            self._seen.add(key)
-
     async def batch_write(
         self, files: list[tuple[str, str]], edits: bool = False
     ) -> list[Exception | None]:
-        """Write several files together, refusing all of them when any
+        """Write files, one or several, refusing all of them when any
         moved since it was read: every stamp is checked before any file
         is written. The files then go through ``Files.batch_write``, so a
         store that writes a batch lands them together, and each file
-        written is stamped as ``write`` stamps one. A file whose stamp
-        cannot be read back is still answered as written; it keeps the
-        stamps it had, so the next write or edit of it asks for a fresh
-        read.
+        written is stamped with what a later read returns. A file whose
+        stamp cannot be read back is still answered as written; it keeps
+        the stamps it had, so the next write or edit of it asks for a
+        fresh read.
 
         Args:
             files (list[tuple[str, str]]): each virtual path with its
                 text; no file twice.
-            edits (bool): check each file against its edit stamp, as
-                ``write_edit`` does, rather than its read stamp.
+            edits (bool): check each file against the stamp its read for
+                edit took (``read_for_edit``), rather than its read stamp.
 
         Returns:
             list[Exception | None]: one answer per file, in order: None
@@ -248,21 +228,3 @@ class FileVersionTracker:
             if self._enabled and not edits:
                 self._seen.add(key)
         return outcomes
-
-    async def write_edit(self, path: str, content: str) -> None:
-        """Write an edit, refusing if it moved since it was read for edit.
-
-        Args:
-            path (str): Virtual path.
-            content (str): Text to write.
-
-        Raises:
-            StaleWriteError: The file moved since it was read for edit.
-        """
-        key = self.key(path)
-        if self._enabled:
-            edit_version = self._edit_versions.get(key)
-            if edit_version is not None:
-                await self._assert_version(path, edit_version)
-        await self.vfs.write(path, content.encode("utf-8"))
-        await self._record_write(path, key)

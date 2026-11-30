@@ -106,10 +106,10 @@ describe('FileVersionTracker', () => {
     const tracker = new FileVersionTracker(held.vfs)
     const reading = tracker.read('/a.txt')
     await held.fetched.get(0)
-    await tracker.write('/a.txt', 'two')
+    await tracker.batchWrite([['/a.txt', 'two']])
     held.release.get(0)?.()
     expect(new TextDecoder().decode(await reading)).toBe('two')
-    await tracker.write('/a.txt', 'three')
+    await tracker.batchWrite([['/a.txt', 'three']])
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('three')
   })
 
@@ -119,13 +119,15 @@ describe('FileVersionTracker', () => {
     const tracker = new FileVersionTracker(held.vfs)
     const reading = tracker.read('/a.txt')
     await held.fetched.get(0)
-    await tracker.write('/a.txt', 'two')
+    await tracker.batchWrite([['/a.txt', 'two']])
     held.release.get(0)?.()
     await held.fetched.get(2)
-    await tracker.write('/a.txt', 'three')
+    await tracker.batchWrite([['/a.txt', 'three']])
     held.release.get(2)?.()
     expect(new TextDecoder().decode(await reading)).toBe('two')
-    await expect(tracker.write('/a.txt', 'four')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await expect(tracker.batchWrite([['/a.txt', 'four']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('three')
   })
 
@@ -142,7 +144,9 @@ describe('FileVersionTracker', () => {
     await ws.vfs.write('/a.txt', 'one')
     await tracker.read('/a.txt')
     await ws.vfs.write('/a.txt', 'moved underneath')
-    await expect(tracker.write('/a.txt', 'two')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await expect(tracker.batchWrite([['/a.txt', 'two']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
   })
 
   it('answers each file of a batch when a stamp cannot be read back', async () => {
@@ -170,8 +174,10 @@ describe('FileVersionTracker', () => {
     ).toEqual([null, null])
     landed = null
     expect(DEC.decode(await ws.vfs.read('/b.txt'))).toBe('two')
-    await expect(tracker.write('/b.txt', 'three')).rejects.toMatchObject({ code: 'STALE_WRITE' })
-    await tracker.write('/a.txt', 'again')
+    await expect(tracker.batchWrite([['/b.txt', 'three']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
+    await tracker.batchWrite([['/a.txt', 'again']])
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('again')
   })
 
@@ -179,8 +185,8 @@ describe('FileVersionTracker', () => {
     const tracker = new FileVersionTracker(ws.vfs)
     await ws.vfs.write('/a.txt', 'one')
     await tracker.read('/a.txt')
-    await tracker.write('/a.txt', 'two')
-    await tracker.write('/a.txt', 'three')
+    await tracker.batchWrite([['/a.txt', 'two']])
+    await tracker.batchWrite([['/a.txt', 'three']])
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('three')
   })
 
@@ -189,14 +195,14 @@ describe('FileVersionTracker', () => {
     // reads it back through the render, and the agent's own next write
     // would be refused as somebody else's change.
     const tracker = new FileVersionTracker(renderingVfs(ws))
-    await tracker.write('/a.txt', 'one')
-    await tracker.write('/a.txt', 'two')
+    await tracker.batchWrite([['/a.txt', 'one']])
+    await tracker.batchWrite([['/a.txt', 'two']])
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('two')
   })
 
   it('reads for edit after its own write on a rendering mount', async () => {
     const tracker = new FileVersionTracker(renderingVfs(ws))
-    await tracker.write('/a.txt', 'one')
+    await tracker.batchWrite([['/a.txt', 'one']])
     expect(new TextDecoder().decode(await tracker.readForEdit('/a.txt'))).toBe('rendered:one')
   })
 
@@ -209,7 +215,9 @@ describe('FileVersionTracker', () => {
     expect((await ws.shell('ln -s /a.txt /alias.txt')).exitCode).toBe(0)
     await tracker.read('/alias.txt')
     await ws.vfs.write('/a.txt', 'moved underneath')
-    await expect(tracker.write('/a.txt', 'two')).rejects.toMatchObject({ code: 'STALE_WRITE' })
+    await expect(tracker.batchWrite([['/a.txt', 'two']])).rejects.toMatchObject({
+      code: 'STALE_WRITE',
+    })
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('moved underneath')
   })
 
@@ -227,7 +235,7 @@ describe('FileVersionTracker', () => {
     await ws.vfs.write('/a.txt', 'one')
     await tracker.read('/a.txt')
     await ws.vfs.write('/a.txt', 'moved underneath')
-    await tracker.write('/a.txt', 'two')
+    await tracker.batchWrite([['/a.txt', 'two']])
     expect(DEC.decode(await ws.vfs.read('/a.txt'))).toBe('two')
   })
 })

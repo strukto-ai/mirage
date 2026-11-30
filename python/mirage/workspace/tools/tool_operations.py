@@ -105,14 +105,20 @@ def _io_result(io: IOResult) -> ToolResult:
 def batch_result(
     done: list[tuple[str, str, Exception | None]],
 ) -> ToolResult:
-    """A list call's answer: a line per file, what was done to it or why
-    it was not written, and a failure when any file was not.
+    """A write or edit call's answer: a line per file, what was done to
+    it or why it was not written, and a failure when any file was not.
+    A call of one file answers its line alone, or its failure.
 
     Args:
         done (list[tuple[str, str, Exception | None]]): each file's line
             when written, its path, and why it was not written, None
             when it was.
     """
+    if len(done) == 1:
+        line, _, failure = done[0]
+        if failure is not None:
+            return ToolResult(error_text(failure), True)
+        return ToolResult(line)
     lines = [
         line
         if failure is None
@@ -371,14 +377,13 @@ class MirageToolOperations:
             versions.mark_seen(path)
         return ToolResult(number_lines(text, offset, limit))
 
-    @one_call
     async def write(self, path: str, content: str) -> ToolResult:
         """Write a file; an existing one must have been read in full first.
 
         A new file is created with its missing parents. An existing one
         is overwritten only when the agent was shown all of it and it did
         not change since, so a write never clobbers text the agent has not
-        seen.
+        seen. A list of one for ``batch_write``.
 
         Args:
             path (str): Virtual path; a relative one is taken under
@@ -388,36 +393,18 @@ class MirageToolOperations:
         Returns:
             ToolResult: The confirmation, or the failure.
         """
-        versions = await self._versions()
-        if not path.startswith("/"):
-            path = self._session.state.cwd.rstrip("/") + "/" + path
-        try:
-            present = await versions.vfs.exists(path)
-        except OSError as exc:
-            return ToolResult(error_text(exc), True)
-        if present and not versions.has_read(path):
-            return ToolResult(
-                f"Error: file '{path}' exists; read all of it before "
-                "overwriting it",
-                True,
-            )
-        try:
-            await ensure_parents(versions.vfs, path)
-            await versions.write(path, content)
-        except (OSError, ValueError) as exc:
-            return ToolResult(error_text(exc), True)
-        return ToolResult(f"Written: {path}")
+        return await self.batch_write([(path, content)])
 
     @one_call
     async def batch_write(self, files: list[tuple[str, str]]) -> ToolResult:
-        """Write several files in one call, each checked as ``write``
-        checks one.
+        """Write files, one or several, in one call.
 
         Every file is checked before any is written: one that exists must
         have been read in full and not changed since, and no file may be
-        listed twice. Then all go in one ``Files.batch_write``: a store
-        that writes a batch lands them together, any other lands each on
-        its own, and the answer names each file written and each not.
+        listed twice. A missing parent is made. Then all go in one
+        ``Files.batch_write``: a store that writes a batch lands them
+        together, any other lands each on its own, and the answer names
+        each file written and each not.
 
         Args:
             files (list[tuple[str, str]]): each path with its text; a
@@ -463,10 +450,11 @@ class MirageToolOperations:
     async def batch_edit(
         self, edits: list[tuple[str, str, str, bool]]
     ) -> ToolResult:
-        """Make several edits in one call, in one file or many.
+        """Make edits, one or several, in one call, in one file or many.
 
-        Edits to one file apply in order, each to what the one before it
-        left, and each must match as ``edit`` requires. Every file is read
+        Each edit's old string must appear in its file once, or it must
+        replace every occurrence. Edits to one file apply in order, each
+        to what the one before it left. Every file is read
         and every edit made before anything is written, so a file that
         changed since it was read or an edit that does not match writes
         nothing. Then the files go in one ``Files.batch_write``, as
@@ -489,6 +477,7 @@ class MirageToolOperations:
                 (number, old, new, every)
             )
         changed: list[tuple[str, str, int]] = []
+        several = len(edits) > 1
         for path, steps in files.values():
             try:
                 content = decode(await versions.read_for_edit(path))
@@ -500,17 +489,17 @@ class MirageToolOperations:
                 return ToolResult(error_text(exc), True)
             occurrences = 0
             for number, old, new, every in steps:
+                which = f"edit {number} ({path}): " if several else ""
                 content, count = replace_text(content, old, new, every)
                 if count == 0:
                     return ToolResult(
-                        f"Error: edit {number} ({path}): string not found "
-                        f"in file: '{old}'",
+                        f"Error: {which}string not found in file: '{old}'",
                         True,
                     )
                 if count > 1 and not every:
                     return ToolResult(
-                        f"Error: edit {number} ({path}): string appears "
-                        f"{count} times. Pass replace_all=true",
+                        f"Error: {which}string appears {count} times. "
+                        "Pass replace_all=true",
                         True,
                     )
                 occurrences += count if every else 1
@@ -530,7 +519,6 @@ class MirageToolOperations:
             ]
         )
 
-    @one_call
     async def edit(
         self,
         path: str,
@@ -538,7 +526,8 @@ class MirageToolOperations:
         new_string: str,
         replace_all: bool = False,
     ) -> ToolResult:
-        """Replace a string in an existing file.
+        """Replace a string in an existing file; a list of one for
+        ``batch_edit``.
 
         Args:
             path (str): Virtual path; a relative one is taken under
@@ -550,35 +539,9 @@ class MirageToolOperations:
         Returns:
             ToolResult: The confirmation, or the failure.
         """
-        versions = await self._versions()
-        if not path.startswith("/"):
-            path = self._session.state.cwd.rstrip("/") + "/" + path
-        try:
-            content = decode(await versions.read_for_edit(path))
-        except StaleWriteError as exc:
-            return ToolResult(error_text(exc), True)
-        except (OSError, ValueError) as exc:
-            if await missing(versions.vfs, path):
-                return ToolResult(f"Error: file '{path}' not found", True)
-            return ToolResult(error_text(exc), True)
-        new_content, count = replace_text(
-            content, old_string, new_string, replace_all
+        return await self.batch_edit(
+            [(path, old_string, new_string, replace_all)]
         )
-        if count == 0:
-            return ToolResult(
-                f"Error: string not found in file: '{old_string}'", True
-            )
-        if count > 1 and not replace_all:
-            return ToolResult(
-                f"Error: string appears {count} times. Pass replace_all=true",
-                True,
-            )
-        try:
-            await versions.write_edit(path, new_content)
-        except (OSError, ValueError) as exc:
-            return ToolResult(error_text(exc), True)
-        occurrences = count if replace_all else 1
-        return ToolResult(f"Edited: {path} ({occurrences} occurrence(s))")
 
     async def ls(self, path: str) -> ToolResult:
         """List a directory.
