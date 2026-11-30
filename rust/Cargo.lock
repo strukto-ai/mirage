@@ -987,6 +987,7 @@ dependencies = [
  "encoding_rs",
  "fancy-regex",
  "flate2",
+ "foldhash",
  "grep-matcher",
  "grep-regex",
  "imara-diff",
