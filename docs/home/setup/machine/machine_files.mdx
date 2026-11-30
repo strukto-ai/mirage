@@ -256,15 +256,17 @@ pass through one of its own commands (`gen | tee /srv/b/log`).
   `chmod`, `chown` and `touch` apply on the machine.
 - **`df`:** the Filesystem column names the machine and the path there, as
   `gpu:/tmp`, with that machine's space. Over several machines it answers
-  for the machine the command is about.
+  for the command's target machine.
 - **Tools:** the machine needs GNU `find` (for `-printf`), `cat`, `head`,
-  `tail`, `dd` and the coreutils sums; a stock Debian or Ubuntu image has them.
+  `tail`, `dd`, and the coreutils checksum commands (`md5sum`, `sha256sum`,
+  etc.); a stock Debian or Ubuntu image has them.
 - **Daytona:** its exec takes no input, so a write to its files is refused
   (`Operation not supported`), and a command that needs piped input stays
   with Mirage. Its exec also merges stdout and stderr, so its files are read
   whole rather than streamed, up to [`max_memory`](/home/limits#memory).
-- **Serving:** with `mount_type: ssh`, a path the machine holds itself is
-  never served back to it; any other machine mount is served like any mount.
+- **Serving:** with `mount_type: ssh`, a path that a machine already holds
+  locally is never served back to it; another machine's mount is served over
+  SSH just like any non-machine mount.
 
 ## SDK Guides
 
