@@ -95,8 +95,10 @@ jobs:
               - '!integ/README.md'
               - '!integ/runtime/**/README.md'
 
-  # Two halves of the suite (tests/conftest.py's --shard): coverage tracing
-  # more than doubles pytest's time, which one runner took past 22 minutes.
+  # Two halves of the test files (tests/conftest.py's --shard): coverage
+  # tracing more than doubles pytest's time, which one runner took past 22
+  # minutes. A half imports only its own files; importing all of them to run
+  # every other test was three of each half's thirteen minutes.
   # mypy, the cleanup check and the examples run once, in the first half.
   test:
     needs: changes
@@ -244,7 +246,9 @@ jobs:
           # tests share this pass and the one server: each takes a key prefix
           # of its own (`redis_prefix`, tests/conftest.py), so no two tests
           # can race on a keyspace, whichever worker draws them.
-          uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
+          # --durations names the slowest tests, setups and teardowns, which
+          # is where to look when a half's last minute runs on one worker.
+          uv run pytest -n 4 --dist worksteal --shard=${{ matrix.shard }}/2 --durations=25 --cov --cov-report=json:"$RUNNER_TEMP/coverage.json"
 
       # Its missing_lines name what is left to test.
       - name: Upload this half's coverage

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { gunzipSync } from 'node:zlib'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -22,6 +22,29 @@ const built = new URL('../dist/generated/', import.meta.url)
 // on all that decides their bytes, rust/ and these scripts, so a module found
 // there was built from these sources and cargo is not run for it.
 const kept = process.env.MIRAGE_WASM_CACHE
+// Each module builds in a target directory of its own. Cargo holds one lock on
+// a profile's directory for a whole build, and a module's link-time
+// optimization runs on one core, so the four built one after another took the
+// sum of their times on a machine with cores to spare.
+const targets = process.env.CARGO_TARGET_DIR ?? join(workspace, 'target')
+
+// Run cargo for its JSON messages; its diagnostics go straight to the terminal.
+function cargo(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('cargo', args, {
+      cwd: workspace,
+      env,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+    const messages = []
+    child.stdout.on('data', (chunk) => messages.push(chunk))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve(Buffer.concat(messages).toString('utf8'))
+      else reject(new Error(`cargo exited ${code}`))
+    })
+  })
+}
 
 // Build one crate's module. The streams module's dependencies and its LTO run
 // at opt-level 2, which keeps it smaller, mirage-rs at the profile's 3 (awk is
@@ -30,45 +53,38 @@ const kept = process.env.MIRAGE_WASM_CACHE
 // engine, which pdf_oxide runs only to mend a damaged file, is built for size,
 // as is gh's module, which waits on GitHub. `small` names the crates built for
 // size inside a module, the codecs and parsers no hot loop waits on.
-function compile(crate, build, small) {
+async function compile(crate, name, build, small) {
   let messages
   try {
-    messages = execFileSync(
-      'cargo',
-      [
-        'rustc',
-        '-p',
-        crate,
-        '--target',
-        target,
-        '--message-format=json-render-diagnostics',
+    messages = await cargo([
+      'rustc',
+      '-p',
+      crate,
+      '--target',
+      target,
+      '--target-dir',
+      join(targets, `embed-${name}`),
+      '--message-format=json-render-diagnostics',
+      '--config',
+      `target.${target}.rustflags=[${JSON.stringify(`--remap-path-prefix=${registry}=`)}]`,
+      ...small.flatMap((dependency) => [
         '--config',
-        `target.${target}.rustflags=[${JSON.stringify(`--remap-path-prefix=${registry}=`)}]`,
-        ...small.flatMap((name) => ['--config', `profile.release.package."${name}".opt-level="s"`]),
-        ...build,
-        ...(build.includes('--') ? [] : ['--']),
-        '-C',
-        'link-arg=--compress-relocations',
-      ],
-      {
-        cwd: workspace,
-        env,
-        encoding: 'utf8',
-        maxBuffer: 64 << 20,
-        stdio: ['ignore', 'pipe', 'inherit'],
-      },
-    )
+        `profile.release.package."${dependency}".opt-level="s"`,
+      ]),
+      ...build,
+      ...(build.includes('--') ? [] : ['--']),
+      '-C',
+      'link-arg=--compress-relocations',
+    ])
   } catch (error) {
     // Cargo has already printed its own errors; a missing cargo has none.
-    console.error(
+    throw new Error(
       error.code === 'ENOENT'
         ? 'embed-rs: cargo not found. Install rustup (https://rustup.rs); rust/rust-toolchain.toml then fetches the pinned toolchain.'
         : `embed-rs: cargo rustc -p ${crate} failed (see above).`,
     )
-    process.exit(1)
   }
-  // Cargo names the file it wrote, wherever CARGO_TARGET_DIR or a config
-  // puts the target directory.
+  // Cargo names the file it wrote, wherever the target directory is.
   const artifact = `${crate.replaceAll('-', '_')}.wasm`
   const path = messages
     .split('\n')
@@ -86,13 +102,13 @@ function compile(crate, build, small) {
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.
-function embed(crate, name, build, small = []) {
+async function embed(crate, name, build, small = []) {
   const cached = kept && join(kept, `${name}.wasm`)
   let wasm
   if (cached && existsSync(cached)) {
     wasm = readFileSync(cached)
   } else {
-    wasm = compile(crate, build, small)
+    wasm = await compile(crate, name, build, small)
     if (cached) {
       mkdirSync(kept, { recursive: true })
       writeFileSync(cached, wasm)
@@ -159,30 +175,43 @@ export default module
 `
 }
 
-embed(
-  'mirage-rs-wasm',
-  'mirage_rs',
-  ['--release', '--config', 'profile.release.package."*".opt-level=2', '--', '-C', 'opt-level=2'],
-  [
-    'lzma-rust2',
-    'libbz2-rs-sys',
-    'bzip2',
-    'regex-syntax',
-    'fancy-regex',
-    'num-bigint',
-    'num-integer',
-    'num-traits',
-    'encoding_rs',
-  ],
+// Every module is given the chance to finish, so one run reports each that
+// does not build and leaves no cargo running behind it.
+const outcomes = await Promise.allSettled([
+  embed(
+    'mirage-rs-wasm',
+    'mirage_rs',
+    ['--release', '--config', 'profile.release.package."*".opt-level=2', '--', '-C', 'opt-level=2'],
+    [
+      'lzma-rust2',
+      'libbz2-rs-sys',
+      'bzip2',
+      'regex-syntax',
+      'fancy-regex',
+      'num-bigint',
+      'num-integer',
+      'num-traits',
+      'encoding_rs',
+    ],
+  ),
+  embed('mirage-shell-wasm', 'mirage_shell', ['--release', '--', '-C', 'opt-level=3']),
+  embed('mirage-gh-wasm', 'mirage_gh', ['--profile', 'wasm-size']),
+  embed(
+    'mirage-pdf-wasm',
+    'mirage_pdf',
+    ['--release'],
+    ['regex', 'regex-automata', 'regex-syntax', 'aho-corasick'],
+  ),
+])
+const failures = new Set(
+  outcomes
+    .filter((outcome) => outcome.status === 'rejected')
+    .map((outcome) => outcome.reason.message),
 )
-embed('mirage-shell-wasm', 'mirage_shell', ['--release', '--', '-C', 'opt-level=3'])
-embed('mirage-gh-wasm', 'mirage_gh', ['--profile', 'wasm-size'])
-embed(
-  'mirage-pdf-wasm',
-  'mirage_pdf',
-  ['--release'],
-  ['regex', 'regex-automata', 'regex-syntax', 'aho-corasick'],
-)
+if (failures.size > 0) {
+  for (const failure of failures) console.error(failure)
+  process.exit(1)
+}
 
 writeModule(
   'mirage_ast_grep',

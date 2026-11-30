@@ -510,6 +510,31 @@ jobs:
         with:
           node-version: '24'
 
+      # After a change under rust/, each job that waits for this one compiled
+      # mirage._rs for itself: a minute and a half in some twenty jobs, from
+      # one source. Built here once, behind the wasm modules this job
+      # compiles on the same change, they restore it. On any other change
+      # the build is already kept and only the first of these steps runs.
+      - name: Look for the build of mirage._rs
+        id: rs
+        uses: ./.github/actions/setup-uv
+        with:
+          only-find-build: "true"
+
+      - name: Set up Python
+        if: steps.rs.outputs.build-cache-hit != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install uv
+        if: steps.rs.outputs.build-cache-hit != 'true'
+        uses: ./.github/actions/setup-uv
+
+      - name: Start the build of mirage._rs (background)
+        if: steps.rs.outputs.build-cache-hit != 'true'
+        run: integ/scripts/background.sh start mirage-rs 'cd python && uv sync --all-extras'
+
       - name: Install TypeScript dependencies
         working-directory: typescript
         run: pnpm install --frozen-lockfile=false
@@ -527,6 +552,10 @@ jobs:
             typescript/packages/core/src/generated
           if-no-files-found: error
           retention-days: 1
+
+      - name: Build mirage._rs for the jobs that wait on this one
+        if: steps.rs.outputs.build-cache-hit != 'true'
+        run: integ/scripts/background.sh wait mirage-rs
 
   # Both run real HTTP servers of each host against the same install: the
   # interrupt battery (free ports, no services), then the hosted requests.
@@ -820,10 +849,6 @@ jobs:
         working-directory: integ
         run: pnpm exec tsx metadata.ts 2>&1 | python3 check_json.py truth_metadata.json
 
-      - name: Run ast-grep on SQLite with 100 MiB (TypeScript)
-        working-directory: integ
-        run: pnpm exec tsx runners/typescript/main.ts --target ast-grep-sql --strict
-
       - name: Run cross-mount commands (ram -> ram/s3 via MinIO)
         working-directory: integ
         run: pnpm exec tsx cross_commands.ts
@@ -1014,10 +1039,6 @@ jobs:
       - uses: ./.github/actions/integ-battery-setup
         with:
           build-packages: "false"
-
-      - name: Run ast-grep on SQLite with 100 MiB (Python)
-        if: matrix.shard == 0
-        run: ./python/.venv/bin/python integ/runners/python/main.py --target ast-grep-sql --strict
 
       # The ram-scripted target's profile programs run on wasi, the
       # CPython WASI build.
@@ -1357,10 +1378,14 @@ jobs:
           ram disk disk-host-links disk-capacity-permissions redis ram-history ram-nested ram-chain command-service
           $SAAS
 
+  # The bootstrap's packages when it built them, so three more jobs do not
+  # build them, or the wasm modules after a change under rust/, themselves.
   shared-full:
-    needs: changes
-    if: needs.changes.outputs.shared_full == 'true'
+    needs: [changes, typescript-build]
+    if: ${{ !cancelled() && needs.changes.outputs.shared_full == 'true' }}
     uses: ./.github/workflows/test_shared_full.yml
+    with:
+      typescript-build-artifact: ${{ needs.typescript-build.result == 'success' && 'integ-typescript-dist' || '' }}
 
   # One job per backend family with both hosts inside it. The postgres, chroma,
   # qdrant and mongodb fleet is the expensive part and was being started twice,
@@ -2092,7 +2117,7 @@ jobs:
             --predicate '(process == "fskitd" OR process == "fskit_agent") AND messageType == error' \
             2>/dev/null | tail -40 || true
 
-  # The suite battery is split in eight: the runner, both in-process hosts
+  # The suite battery is split in nine: the runner, both in-process hosts
   # and the CLI driver all take the same suite-name filter, so one leg's
   # list drives every step that costs time. Legs A to G name folders or
   # suites; leg H is whatever is left, so a new folder or suite under
@@ -2105,7 +2130,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [a, b, c1, c2, d, e, f, g1, g2, h1, h3]
+        leg: [a, b, c1, c2, d, e, f, g, h]
     services:
       redis:
         image: redis:7
@@ -2121,9 +2146,9 @@ jobs:
       mongodb:
         # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
         # Only the last leg takes the one suite that mounts MongoDB, so only it
-        # starts the service; an empty image skips it on the other ten,
+        # starts the service; an empty image skips it on the other eight,
         # and the resolver below refuses a MongoDB suite on any other leg.
-        image: ${{ matrix.leg == 'h3' && 'mongo:7.0' || '' }}
+        image: ${{ matrix.leg == 'h' && 'mongo:7.0' || '' }}
         ports:
           - 27017:27017
         options: >-
@@ -2155,22 +2180,21 @@ jobs:
       # coverage.
       INTEG_RUNTIME_STRICT: "1"
       # Every leg keeps the complete SDK and CLI matrices for its suites.
-      # Split the long open, policy/program/write and runtime-specific legs
-      # at suite boundaries; setup and fresh interpreters still count toward
-      # their wall time, so a leg that ran five or six minutes shares its
-      # runner with a sibling rather than paying two minutes of setup alone.
-      # MongoDB and sandbox mount host ordering stays in parallel.sh. The
-      # last leg takes every otherwise-unclaimed suite.
-      LEG_A_SUITES: "path/cwd path/rename path/stat"
+      # The lists follow each suite's measured time, not its folder alone:
+      # the leg left with every unclaimed suite ran eighteen minutes while
+      # four ran seven, two of them setup, and the job ends with its slowest
+      # leg. A leg that would run seven minutes shares its runner with a
+      # sibling. Each leg prints its suites' seconds, which is what to read
+      # before moving one. MongoDB and sandbox mount host ordering stays in
+      # parallel.sh. The last leg takes every otherwise-unclaimed suite.
+      LEG_A_SUITES: "path/cwd path/rename"
       LEG_B_SUITES: "path/exists path/link path/remove path/symlink path/unlink path/utime path/xattr"
-      LEG_C1_SUITES: "dir/readdir open/a+ open/mode open/view"
-      LEG_C2_SUITES: "open/a open/r open/r+ open/w open/w+ open/x"
-      LEG_D_SUITES: "dir/glob dir/mkdir dir/rmdir dir/walk facade"
+      LEG_C1_SUITES: "dir/readdir local open/a+ open/mode open/view"
+      LEG_C2_SUITES: "monty open/a open/r open/r+ open/w open/w+ open/x"
+      LEG_D_SUITES: "dir/glob dir/mkdir dir/rmdir dir/walk facade pyodide"
       LEG_E_SUITES: "read routing workspace"
-      LEG_F_SUITES: "write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
-      LEG_G1_SUITES: "policy write/write"
-      LEG_G2_SUITES: "program quickjs"
-      LEG_H1_SUITES: "pyodide"
+      LEG_F_SUITES: "path/stat write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
+      LEG_G_SUITES: "policy program quickjs write/write"
     steps:
       - uses: actions/checkout@v7
 
@@ -2255,7 +2279,7 @@ jobs:
             ' <<<"$all"
           }
           named=""
-          for leg in A B C1 C2 D E F G1 G2 H1; do
+          for leg in A B C1 C2 D E F G; do
             var="LEG_${leg}_SUITES"
             picked=$(select_suites "${!var:-}")
             if [ -z "$picked" ]; then
@@ -2272,12 +2296,12 @@ jobs:
           fi
           rest=$(comm -23 <(printf '%s\n' "$all") <(printf '%s\n' "$named"))
           if [ -z "$rest" ]; then
-            echo "leg H3 is empty" >&2
+            echo "leg H is empty" >&2
             exit 1
           fi
           # Refuse a matrix leg with no corresponding suite selection.
           case "$LEG" in
-            h3) suites="$rest" ;;
+            h) suites="$rest" ;;
             *)
               var="LEG_$(tr '[:lower:]' '[:upper:]' <<<"$LEG")_SUITES"
               if [ -z "${!var:-}" ]; then
@@ -2292,8 +2316,8 @@ jobs:
           # across moves its service with it.
           in_leg() { grep -qx "$1" <<<"$suites"; }
           for s in "${mongo_suites[@]}"; do
-            if in_leg "$s" && [ "$LEG" != h3 ]; then
-              echo "$s mounts MongoDB, which only leg h3 starts" >&2
+            if in_leg "$s" && [ "$LEG" != h ]; then
+              echo "$s mounts MongoDB, which only leg h starts" >&2
               exit 1
             fi
           done

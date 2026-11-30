@@ -9,21 +9,6 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-OLD_LEGS = {
-    "a": "path/cwd path/rename path/stat",
-    "b": (
-        "path/exists path/link path/remove path/symlink "
-        "path/unlink path/utime path/xattr"
-    ),
-    "c": "open dir/readdir",
-    "d": "dir/glob dir/mkdir dir/rmdir dir/walk facade",
-    "e": "read routing workspace",
-    "f": (
-        "write/capacity write/exit write/fd write/order write/parallel "
-        "write/pwrite write/sync write/truncate write/writev"
-    ),
-    "g": "policy program quickjs write/write",
-}
 
 
 def select(names: list[str], entries: str) -> list[str]:
@@ -98,7 +83,7 @@ def workflow() -> tuple[str, list[str], dict[str, str], str]:
 
 
 def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
-    """Prove each suite occurs once and only C, G and H are subdivided."""
+    """Prove each suite occurs once across the workflow's legs."""
     names = sorted(
         str(path.relative_to(ROOT / "integ/runtime").with_suffix(""))
         for path in (ROOT / "integ/runtime").rglob("*.json")
@@ -111,19 +96,9 @@ def check() -> tuple[list[str], dict[str, str], dict[str, list[str]], str]:
             "runtime suites must use <folder>/<name> in [a-z0-9_+]"
         )
     block, legs, selectors, resolver = workflow()
-    parts = partition(names, selectors, "h3")
+    parts = partition(names, selectors, "h")
     if len(legs) != len(set(legs)) or set(legs) != set(parts):
         raise ValueError("runtime matrix and suite partitions disagree")
-    old = partition(names, OLD_LEGS, "h")
-    for leg in "abcdefgh":
-        children = (
-            [leg]
-            if leg in "abdef"
-            else [part for part in parts if re.fullmatch(f"{leg}[1-9]", part)]
-        )
-        actual = sorted(name for child in children for name in parts[child])
-        if actual != old[leg]:
-            raise ValueError(f"new {children} do not partition old leg {leg}")
     if sorted(name for part in parts.values() for name in part) != names:
         raise ValueError(
             "runtime suites are not an exhaustive disjoint partition"
@@ -246,8 +221,7 @@ def main() -> None:
     if args.selftest:
         selftest(names, selectors, parts, resolver)
     print(
-        f"runtime partition: {len(names)} suites across {len(parts)} disjoint legs; "
-        "old eight-leg inventory preserved"
+        f"runtime partition: {len(names)} suites across {len(parts)} disjoint legs"
     )
 
 

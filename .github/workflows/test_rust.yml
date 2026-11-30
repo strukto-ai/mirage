@@ -98,17 +98,27 @@ jobs:
           rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
           cargo "+$version" check --workspace --all-targets
           cargo "+$version" check -p mirage-rs-wasm -p mirage-shell-wasm -p mirage-gh-wasm -p mirage-pdf-wasm --target wasm32-unknown-unknown
+      # The release binary cargo-deny-action v2.1.3 ran, checked against its
+      # checksum on every run, a second for 5 MB, so the checks never run a
+      # binary that only a cache vouches for, and run with the toolchain
+      # this job already has. The action built its image as the job started
+      # and then installed the pinned toolchain a second and a third time
+      # inside it, about a minute for two checks that take seconds.
+      - name: Install cargo-deny
+        env:
+          DENY_VERSION: 0.22.0
+          DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
+        run: |
+          archive="$RUNNER_TEMP/cargo-deny.tar.gz"
+          curl -sSfL --retry 3 -o "$archive" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$DENY_SHA256  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "${CARGO_HOME:-$HOME/.cargo}/bin" --strip-components=1 \
+            --wildcards '*/cargo-deny'
       - name: Licenses
-        uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
-        with:
-          manifest-path: rust/Cargo.toml
-          arguments: --all-features
-          command: check licenses bans sources
+        run: cargo deny --log-level warn --manifest-path Cargo.toml --all-features check licenses bans sources
       - name: Ast-grep licenses
-        uses: EmbarkStudios/cargo-deny-action@17aeb3c839e42274e2b8adf721c8c65edfdc74dd # v2.1.3
-        with:
-          manifest-path: rust/ast-grep/Cargo.toml
-          command: check licenses bans sources
+        run: cargo deny --log-level warn --manifest-path ast-grep/Cargo.toml --all-features check licenses bans sources
       # The generators still write what is committed: the notices from the
       # locked tree, the width and class tables from the pinned Unicode data.
       - name: Install cargo-about
