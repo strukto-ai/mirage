@@ -800,6 +800,19 @@
         "stdout": "",
         "stderr": "Error: error: unknown format 'help'.\nUse: officecli help\n"
       }
+    },
+    {
+      "id": "office_help_command_with_trailing_topics",
+      "seq": 13600061,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli move --help docx paragraph > /scratch/move-topics && officecli help move > /scratch/move-usage && cmp /scratch/move-topics /scratch/move-usage",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
     }
   ]
 }

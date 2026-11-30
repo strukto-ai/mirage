@@ -7,8 +7,14 @@ use super::node::Json;
 use crate::task::Host;
 use serde::Deserialize;
 
+fn default_name() -> String {
+    "officecli".into()
+}
+
 #[derive(Deserialize)]
 pub(super) struct Config {
+    #[serde(default = "default_name")]
+    pub(super) name: String,
     pub(super) command: String,
     /// The workbook as typed, which messages name.
     #[serde(deserialize_with = "crate::latin1")]
@@ -61,6 +67,7 @@ pub(super) struct Config {
 /// Where a command's output goes: as text, or as one JSON envelope.
 pub(super) struct Out<'h> {
     pub(super) host: &'h Host,
+    pub(super) program: &'h str,
     pub(super) json: bool,
 }
 
@@ -68,7 +75,7 @@ impl Out<'_> {
     pub(super) fn fail(&self, f: &Fail) -> i32 {
         if self.json {
             self.host
-                .print(format!("{}\n", f.envelope().pretty()).as_bytes());
+                .print(format!("{}\n", f.envelope(self.program).pretty()).as_bytes());
         } else {
             self.host.warn(format!("Error: {}\n", f.message).as_bytes());
         }
@@ -117,8 +124,9 @@ impl Out<'_> {
             self.host.print(format!("{}\n", env.pretty()).as_bytes());
         } else {
             self.host.print(format!("{message}\n").as_bytes());
-            self.host
-                .warn(format!("{}\n", unsupported_text(keys, element, valid)).as_bytes());
+            self.host.warn(
+                format!("{}\n", unsupported_text(keys, element, valid, self.program)).as_bytes(),
+            );
         }
         2
     }
@@ -143,8 +151,9 @@ impl Out<'_> {
         } else {
             self.host
                 .print(format!("Error: No properties applied to {path}\n").as_bytes());
-            self.host
-                .warn(format!("{}\n", unsupported_text(keys, element, valid)).as_bytes());
+            self.host.warn(
+                format!("{}\n", unsupported_text(keys, element, valid, self.program)).as_bytes(),
+            );
         }
         2
     }
@@ -170,9 +179,14 @@ pub(super) fn unsupported_warnings(keys: &[String], element: &str, valid: &[&str
     )
 }
 
-pub(super) fn unsupported_text(keys: &[String], element: &str, valid: &[&str]) -> String {
+pub(super) fn unsupported_text(
+    keys: &[String],
+    element: &str,
+    valid: &[&str],
+    program: &str,
+) -> String {
     format!(
-        "UNSUPPORTED props: {} (valid {element} props: {}). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.",
+        "UNSUPPORTED props: {} (valid {element} props: {}). Run '{program} help <format> <element>' to see valid props, or raw-set for raw XML.",
         keys.join(", "),
         valid.join(", ")
     )

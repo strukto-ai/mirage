@@ -275,7 +275,7 @@ async def test_lines_answer_as_officecli_does():
 
 @pytest.mark.asyncio
 async def test_help_uses_the_registered_cli_name():
-    with Workspace({}) as ws:
+    with Workspace({"/w": RAMVFS()}, mode=MountMode.WRITE) as ws:
         for name in ("docs", "office"):
             ws.register_cli(name, OFFICE)
         for name in ("docs", "office"):
@@ -285,12 +285,21 @@ async def test_help_uses_the_registered_cli_name():
                 ("help query", f"usage: {name} query "),
                 ("query -h", f"usage: {name} query "),
                 ("help docx move", f"Element reference: {name} help docx "),
+                ("help docx query", f"Run '{name} help docx query <element>'"),
+                ("help xlsx cell", f"{name} set "),
             ):
                 result = await ws.shell(f"{name} {args}")
                 assert result.exit_code == 0
                 page = await result.stdout_str()
                 assert usage in page
                 assert "officecli " not in page
+            await ws.shell(f"{name} create /w/{name}.xlsx")
+            result = await ws.shell(
+                f"{name} query /w/{name}.xlsx 'cell[value=absent]'"
+            )
+            assert f"{name} help xlsx query" in await result.stderr_str()
+            result = await ws.shell(f"{name} get /w/missing.xlsx / --json")
+            assert f"{name} create <path>" in await result.stdout_str()
 
 
 @pytest.mark.asyncio

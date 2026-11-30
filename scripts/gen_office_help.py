@@ -44,7 +44,7 @@ def page_parts(pages: dict[str, bytes]) -> dict[str, list[bytes]]:
     ):
         key = f"all/{mode}"
         remaining = pages[key]
-        combined = []
+        combined: list[bytes] = []
         for fmt in FORMATS:
             subset = f"{fmt}/all/{mode}"
             data = pages[subset]
@@ -129,21 +129,28 @@ def generate(binary: Path) -> None:
 
     # Element lookups only inflate their own topic. Full and filtered exports
     # stream the same compressed records with their respective wrappers.
-    OUT.mkdir(exist_ok=True)
-    offsets = {}
+    offsets: dict[str, list[tuple[int, int]]] = {}
     members: dict[bytes, tuple[int, int]] = {}
-    with (OUT / "pages.zlib").open("wb") as out:
-        for key, parts in sorted(page_parts(pages).items()):
-            offsets[key] = []
-            for part in filter(None, parts):
-                if part not in members:
-                    member = zlib.compress(part, level=9)
-                    members[part] = (out.tell(), len(member))
-                    out.write(member)
-                offsets[key].append(members[part])
-    (OUT / "index.json").write_text(
-        json.dumps({"pages": offsets, "elements": elements}, indent=2) + "\n"
-    )
+    payload = bytearray()
+    for key, parts in sorted(page_parts(pages).items()):
+        offsets[key] = []
+        for part in filter(None, parts):
+            if part not in members:
+                member = zlib.compress(part, level=9)
+                members[part] = (len(payload), len(member))
+                payload.extend(member)
+            offsets[key].append(members[part])
+    # Publish the index and the bytes it addresses in one atomic rename.
+    header = json.dumps(
+        {"pages": offsets, "elements": elements}, separators=(",", ":")
+    ).encode()
+    OUT.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as temp:
+        staged = Path(temp) / "catalog"
+        with staged.open("wb") as out:
+            out.write(header + b"\n")
+            out.write(payload)
+        staged.replace(OUT / "catalog.bin")
 
 
 if __name__ == "__main__":

@@ -187,8 +187,8 @@ describe('office', () => {
     }
   })
 
-  it('uses the registered CLI name in root and command help', async () => {
-    const ws = new Workspace({})
+  it('uses the registered CLI name in help and recovery commands', async () => {
+    const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
     try {
       for (const name of ['docs', 'office']) ws.registerCli(name, OFFICE)
       for (const name of ['docs', 'office']) {
@@ -198,6 +198,8 @@ describe('office', () => {
           ['help query', `usage: ${name} query `],
           ['query -h', `usage: ${name} query `],
           ['help docx move', `Element reference: ${name} help docx `],
+          ['help docx query', `Run '${name} help docx query <element>'`],
+          ['help xlsx cell', `${name} set `],
         ] as const) {
           const result = await ws.shell(`${name} ${args}`)
           expect(result.exitCode).toBe(0)
@@ -205,6 +207,11 @@ describe('office', () => {
           expect(page).toContain(usage)
           expect(page).not.toContain('officecli ')
         }
+        await ws.shell(`${name} create /w/${name}.xlsx`)
+        const query = await ws.shell(`${name} query /w/${name}.xlsx 'cell[value=absent]'`)
+        expect(DEC.decode(query.stderr)).toContain(`${name} help xlsx query`)
+        const missing = await ws.shell(`${name} get /w/missing.xlsx / --json`)
+        expect(DEC.decode(missing.stdout)).toContain(`${name} create <path>`)
       }
     } finally {
       await ws.close()

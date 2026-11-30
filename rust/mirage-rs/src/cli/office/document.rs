@@ -313,6 +313,7 @@ fn applied_suffix(
 /// One office command on a Word document or a PowerPoint deck.
 pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
     let out = Out {
+        program: &config.name,
         host,
         json: config.json,
     };
@@ -378,7 +379,8 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
                         if results.is_empty() {
                             host.warn(
                                 format!(
-                                    "No matches. Run 'officecli help {} query' for selector syntax.\n",
+                                    "No matches. Run '{} help {} query' for selector syntax.\n",
+                                    config.name,
                                     kind.ext()
                                 )
                                 .as_bytes(),
@@ -501,9 +503,15 @@ pub(super) async fn run(host: &Host, config: &Config, kind: Kind) -> i32 {
             };
             let done: Result<(String, Vec<String>, Vec<String>), Fail> =
                 match (kind, config.command.as_str()) {
-                    (Kind::Word, "add") => {
-                        word::edit::add(&mut pkg, &path, &kind_name, &place, &props, &images)
-                    }
+                    (Kind::Word, "add") => word::edit::add(
+                        &mut pkg,
+                        &path,
+                        &kind_name,
+                        &place,
+                        &props,
+                        &images,
+                        out.program,
+                    ),
                     (Kind::Word, "move") => {
                         word::edit::move_to(&mut pkg, &path, config.to.as_deref(), &place)
                             .map(|m| (m, Vec::new(), Vec::new()))
@@ -564,7 +572,7 @@ fn run_item(
     pkg: &mut Pkg<'_>,
     kind: Kind,
     item: &Item,
-    json: bool,
+    out: &Out<'_>,
     notes: &mut Vec<String>,
     images: &Media,
 ) -> Result<Output, (String, Option<&'static str>)> {
@@ -577,7 +585,7 @@ fn run_item(
             let depth = item.depth.unwrap_or(1).max(0) as usize;
             let mut node = kind.get(pkg, &path, depth).map_err(fail)?;
             node.strip_internal();
-            Ok(if json {
+            Ok(if out.json {
                 Output::Data(matches(&[node]))
             } else {
                 Output::Text(node.tree())
@@ -599,7 +607,7 @@ fn run_item(
             for n in &mut results {
                 n.strip_internal();
             }
-            Ok(if json {
+            Ok(if out.json {
                 Output::Data(matches(&results))
             } else {
                 Output::Text(lines(&results))
@@ -628,7 +636,7 @@ fn run_item(
                     notes.extend(warnings);
                     Ok(Output::Text(format!(
                         "{message}\n{}",
-                        unsupported_text(&keys, element, valid)
+                        unsupported_text(&keys, element, valid, out.program)
                     )))
                 }
                 Err(SetFail::Fail(f)) => Err(fail(f)),
@@ -636,7 +644,7 @@ fn run_item(
                     keys,
                     element,
                     valid,
-                }) => Err((unsupported_text(&keys, element, valid), None)),
+                }) => Err((unsupported_text(&keys, element, valid, out.program), None)),
             }
         }
         "remove" => {
@@ -676,7 +684,15 @@ fn run_item(
             };
             let props = item.props.clone().unwrap_or_default();
             let (at, unread, warnings) = match kind {
-                Kind::Word => word::edit::add(pkg, &parent, &kind_name, &place, &props, images),
+                Kind::Word => word::edit::add(
+                    pkg,
+                    &parent,
+                    &kind_name,
+                    &place,
+                    &props,
+                    images,
+                    out.program,
+                ),
                 Kind::Slides => slides::edit::add(pkg, &parent, &kind_name, &place, &props, images),
             }
             .map_err(fail)?;
@@ -694,8 +710,8 @@ fn run_item(
                             .join(", ")
                     ),
                     Kind::Slides => format!(
-                        "\nWARNING: UNSUPPORTED props: {}. Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.",
-                        unread.join(", ")
+                        "\nWARNING: UNSUPPORTED props: {}. Run '{} help <format> <element>' to see valid props, or raw-set for raw XML.",
+                        unread.join(", "), out.program
                     ),
                 });
             }
@@ -806,7 +822,7 @@ async fn run_batch(out: &Out<'_>, config: &Config, kind: Kind) -> i32 {
         } else {
             Media::new()
         };
-        let result = run_item(&mut pkg, kind, item, config.json, &mut notes, &images);
+        let result = run_item(&mut pkg, kind, item, out, &mut notes, &images);
         if result.is_err() {
             pkg.restore(snap);
         }

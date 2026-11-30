@@ -51,6 +51,7 @@ async def run_command(
     workbook = paths[0]
     operands = [workbook]
     config: dict[str, JsonValue] = {
+        "name": ctx.cli_name or "officecli",
         "command": name,
         "file": byte_view(workbook.raw_path),
         "absolute": byte_view(workbook.virtual),

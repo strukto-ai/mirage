@@ -40,6 +40,7 @@ export function runCommand(
   if (workbook === undefined) throw new Error('office: the workbook operand is missing')
   const operands = [workbook]
   const config: Record<string, util.JSONType> = {
+    name: ctx.cliName ?? 'officecli',
     command: name,
     file: byteView(workbook.rawPath),
     absolute: byteView(workbook.virtual),

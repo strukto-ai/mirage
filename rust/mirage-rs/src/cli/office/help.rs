@@ -8,7 +8,7 @@ use flate2::read::ZlibDecoder;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::Read,
+    io::{BufRead, BufReader, Read},
     sync::OnceLock,
 };
 
@@ -38,17 +38,27 @@ struct Index {
     pages: BTreeMap<String, Vec<(usize, usize)>>,
 }
 
-fn index() -> &'static Index {
-    static INDEX: OnceLock<Index> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        serde_json::from_str(include_str!("help/index.json")).expect("office help index")
+struct Catalog {
+    index: Index,
+    data: &'static [u8],
+}
+
+fn catalog() -> &'static Catalog {
+    static CATALOG: OnceLock<Catalog> = OnceLock::new();
+    CATALOG.get_or_init(|| {
+        let bytes = include_bytes!("help/catalog.bin");
+        let end = memchr::memchr(b'\n', bytes).expect("office help header");
+        Catalog {
+            index: serde_json::from_slice(&bytes[..end]).expect("office help index"),
+            data: &bytes[end + 1..],
+        }
     })
 }
 
 fn page(key: &str) -> Box<dyn Read + Send> {
-    let data = include_bytes!("help/pages.zlib");
+    let Catalog { index, data } = catalog();
     let mut page: Box<dyn Read + Send> = Box::new(std::io::empty());
-    for &(offset, length) in &index().pages[key] {
+    for &(offset, length) in &index.pages[key] {
         let member = ZlibDecoder::new(&data[offset..offset + length]);
         page = Box::new(page.chain(member));
     }
@@ -60,16 +70,37 @@ pub(crate) fn open(bytes: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     Ok(task::spawn(|host| async move { run(&host, config).await }))
 }
 
-async fn print_page(host: &task::Host, key: &str) -> i32 {
-    let mut input = page(key);
-    let mut buf = [0; 8192];
+// The reference is static upstream text. When an embedder renames the CLI,
+// render its examples using the installed name, escaping it in JSON strings.
+fn print_reference(host: &task::Host, text: &str, program: &str, json: bool) {
+    if program == "officecli" || !text.contains("officecli ") {
+        host.print(text.as_bytes());
+        return;
+    }
+    let escaped;
+    let name = if json {
+        escaped = serde_json::to_string(program).expect("CLI name is a string");
+        &escaped[1..escaped.len() - 1]
+    } else {
+        program
+    };
+    host.print(text.replace("officecli ", &format!("{name} ")).as_bytes());
+}
+
+async fn print_page(host: &task::Host, key: &str, program: &str, json: bool) -> i32 {
+    // Flush on a line boundary so an example command never spans two chunks.
+    let mut reader = BufReader::new(page(key));
+    let mut text = String::new();
     loop {
-        let n = input.read(&mut buf).expect("office help page");
-        if n == 0 {
+        if reader.read_line(&mut text).expect("office help line") == 0 {
+            print_reference(host, &text, program, json);
             return 0;
         }
-        host.print(&buf[..n]);
-        host.pause().await;
+        if text.len() >= 8192 {
+            print_reference(host, &text, program, json);
+            text.clear();
+            host.pause().await;
+        }
     }
 }
 
@@ -170,12 +201,14 @@ async fn run(host: &task::Host, config: Config) -> i32 {
                 "'help all' takes no further arguments. Pipe to grep to filter.",
             );
         }
-        return print_page(host, &format!("all/{mode}")).await;
+        return print_page(host, &format!("all/{mode}"), program, json || jsonl).await;
     }
     let command = if format.is_some() && third.is_none() {
         second.unwrap_or_default()
     } else if format.is_none()
-        && (second.is_none() || VERBS.iter().any(|v| v.eq_ignore_ascii_case(raw_format)))
+        && (second.is_none()
+            || third.is_some()
+            || VERBS.iter().any(|v| v.eq_ignore_ascii_case(raw_format)))
     {
         raw_format
     } else {
@@ -190,7 +223,11 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         host.print(usage.as_bytes());
         return 0;
     }
-    let out = Out { host, json };
+    let out = Out {
+        host,
+        json,
+        program,
+    };
     let Some(fmt) = format else {
         let hint = suggestion(raw_format, FORMATS.iter().map(|(alias, _)| *alias))
             .map(|name| format!(" Did you mean: {name}?"))
@@ -209,10 +246,10 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             Some(v) => format!("{fmt}/{v}"),
             None => fmt.to_owned(),
         };
-        return print_page(host, &key).await;
+        return print_page(host, &key, program, false).await;
     };
     if verb.is_none() && element.eq_ignore_ascii_case("all") {
-        return print_page(host, &format!("{fmt}/all/{mode}")).await;
+        return print_page(host, &format!("{fmt}/all/{mode}"), program, json || jsonl).await;
     }
     let lookup = match (fmt, element) {
         ("docx", "/") => "document".into(),
@@ -220,7 +257,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         ("pptx", "/") => "presentation".into(),
         _ => element.to_lowercase(),
     };
-    let names = &index().elements[fmt];
+    let names = &catalog().index.elements[fmt];
     let Some(name) = names.get(&lookup) else {
         let canonical: BTreeSet<_> = names.values().map(String::as_str).collect();
         let hint = suggestion(element, canonical.into_iter())
@@ -268,7 +305,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         } else {
             verb.unwrap_or("")
         };
-        host.print(views[which].as_bytes());
+        print_reference(host, &views[which], program, which == "json");
     }
     0
 }

@@ -749,7 +749,7 @@ pub(super) fn enriched(message: String) -> Fail {
     } else if m.contains("already exists") {
         set(&mut f, "duplicate_name");
     } else if m.starts_with("UNSUPPORTED props:") {
-        f.help = Some("officecli help <format>-set".to_string());
+        f.help = Some("help <format>-set".to_string());
         set(&mut f, "unsupported_property");
     } else if m.contains("property is required")
         || m.contains("property required")

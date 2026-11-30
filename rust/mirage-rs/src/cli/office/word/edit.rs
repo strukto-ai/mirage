@@ -2118,6 +2118,7 @@ pub(in super::super) fn add(
     place: &Place<'_>,
     props: &[(String, String)],
     media: &Media,
+    program: &str,
 ) -> Result<Added, Fail> {
     if place.index.is_some_and(|i| i < 0) {
         return Err(fail("--index must be non-negative.".to_string()));
@@ -2189,7 +2190,7 @@ pub(in super::super) fn add(
     };
     if let Some(fault) = pkg
         .xml(&part)
-        .and_then(|t| parent_fault(t, parent_id, typed, kind))
+        .and_then(|t| parent_fault(t, parent_id, typed, kind, program))
     {
         return Err(fail(fault));
     }
@@ -3008,13 +3009,13 @@ fn unread_keys(props: &[(String, String)], took: &[String]) -> Vec<String> {
 
 /// Why `kind` cannot go under the element `parent` is, in OfficeCLI's
 /// words, or None when it can.
-fn parent_fault(t: &Tree, parent: Id, at: &str, kind: &str) -> Option<String> {
+fn parent_fault(t: &Tree, parent: Id, at: &str, kind: &str, program: &str) -> Option<String> {
     let k = kind.to_ascii_lowercase();
     let name = t.nodes[parent].name.as_str();
     let w = &*t.nodes[parent].ns == W;
     if w && name == "sectPr" && k != "header" && k != "footer" {
         return Some(format!(
-            "Cannot add '{kind}' under {at}. SectionProperties only holds layout metadata; use 'officecli set' to modify pgSz, pgMar, cols, etc."
+            "Cannot add '{kind}' under {at}. SectionProperties only holds layout metadata; use '{program} set' to modify pgSz, pgMar, cols, etc."
         ));
     }
     if w && name == "p" {
@@ -3036,10 +3037,20 @@ fn parent_fault(t: &Tree, parent: Id, at: &str, kind: &str) -> Option<String> {
     if w && name == "body" {
         let fault = match k.as_str() {
             "row" | "tr" => Some("rows must be added under a table (/body/tbl[N]).".to_string()),
-            "cell" | "tc" => Some("cells must be added under a row (/body/tbl[N]/tr[M]).".to_string()),
-            "run" | "r" | "hyperlink" | "link" => Some("inline-level elements must live inside a paragraph (/body/p[N]).".to_string()),
-            "sectpr" => Some("body-level <w:sectPr> is a singleton. Use 'officecli set /body/sectPr' to modify it, or add a section break via `--type section` (which creates a paragraph-level break).".to_string()),
-            "style" => return Some(format!("Cannot add 'style' under {at}: styles belong under /styles, not /body.")),
+            "cell" | "tc" => {
+                Some("cells must be added under a row (/body/tbl[N]/tr[M]).".to_string())
+            }
+            "run" | "r" | "hyperlink" | "link" => {
+                Some("inline-level elements must live inside a paragraph (/body/p[N]).".to_string())
+            }
+            "sectpr" => Some(format!(
+                "body-level <w:sectPr> is a singleton. Use '{program} set /body/sectPr' to modify it, or add a section break via `--type section` (which creates a paragraph-level break)."
+            )),
+            "style" => {
+                return Some(format!(
+                    "Cannot add 'style' under {at}: styles belong under /styles, not /body."
+                ));
+            }
             _ => None,
         };
         if let Some(f) = fault {
