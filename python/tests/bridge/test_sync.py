@@ -223,24 +223,38 @@ def test_run_async_from_sync_without_running_loop():
 
 @pytest.mark.parametrize("first_closes", ["off the owner", "on the owner"])
 def test_a_teardown_another_caller_queued_ends_before_the_owner_stops(
-    first_closes,
+    first_closes, monkeypatch
 ):
     # Two closes overlap: the first teardown ends at once, and its caller
     # stops the owner while the second caller's teardown is still queued
     # there. The owner's runner cancels the tasks left on it, so the second
     # caller took a cancellation for its teardown's answer, and the
-    # teardown never ended.
+    # teardown never ended. Signals order the two, no clock: the first
+    # close starts once the second teardown runs, and that teardown is let
+    # go once the first closer has asked the owner to stop, which off the
+    # owner is its shutdown and on the owner its task's end.
     bridge = SyncBridge()
     bridge.run(value, "value")
     owner = bridge.loop
     assert owner is not None
     order: list[str] = []
+    running = threading.Event()
+    stopping = threading.Event()
+    release = threading.Event()
+    shutdown = bridge.shutdown
+
+    def announced() -> None:
+        stopping.set()
+        shutdown()
+
+    monkeypatch.setattr(bridge, "shutdown", announced)
 
     async def first() -> None:
         order.append("first")
 
     async def second() -> None:
-        await asyncio.sleep(0.2)
+        running.set()
+        await asyncio.to_thread(release.wait)
         order.append("second")
 
     async def close(factory) -> None:
@@ -251,14 +265,16 @@ def test_a_teardown_another_caller_queued_ends_before_the_owner_stops(
 
     async def both() -> list[BaseException | None]:
         slow = asyncio.create_task(close(second))
-        await asyncio.sleep(0.05)
-        quick = (
-            asyncio.wrap_future(
+        assert await asyncio.to_thread(running.wait, 30)
+        if first_closes == "on the owner":
+            quick = asyncio.wrap_future(
                 asyncio.run_coroutine_threadsafe(close(first), owner)
             )
-            if first_closes == "on the owner"
-            else close(first)
-        )
+            await asyncio.wait([quick], timeout=30)
+        else:
+            quick = asyncio.ensure_future(close(first))
+            assert await asyncio.to_thread(stopping.wait, 30)
+        release.set()
         return await asyncio.gather(quick, slow, return_exceptions=True)
 
     assert asyncio.run(both()) == [None, None]
