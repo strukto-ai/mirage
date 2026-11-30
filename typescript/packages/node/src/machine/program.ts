@@ -345,7 +345,7 @@ export async function runProgram(
   const child =
     extraInput === undefined
       ? spawn(command, words, { ...spawnOptions, stdio: 'pipe' })
-      : await spawnWithInput(command, words, extraInput[1], hint, spawnOptions)
+      : await spawnWithInput(command, words, extraInput[1], hint, spawnOptions, signal)
   // What a direct program left running can hold its output open for as long
   // as it likes, and the program's own end is what a `wait` reports, so its
   // output gets a moment and no more, counting only time no sink was taking
@@ -1116,7 +1116,8 @@ const EXTRA_INPUT_RELAY = fileURLToPath(new URL('./extra_input.sh', import.meta.
 /**
  * Start `command` leading a process group of its own, reading `data` from
  * `EXTRA_INPUT_PATH`. A missing command rejects with `hint` when one is
- * given, as a direct spawn would, though the relay starts it.
+ * given, as a direct spawn would, though the relay starts it; a `signal`
+ * that fired while the command was looked up rejects before it starts.
  */
 async function spawnWithInput(
   command: string,
@@ -1124,6 +1125,7 @@ async function spawnWithInput(
   data: Uint8Array,
   hint: string | null,
   options: Omit<SpawnOptions, 'stdio'>,
+  signal?: AbortSignal,
 ): Promise<ChildProcessByStdio<Writable, Readable, Readable>> {
   const found = await onHostPath(command)
   if (!found.includes('/')) {
@@ -1131,6 +1133,7 @@ async function spawnWithInput(
       ? new Error(hint)
       : Object.assign(new Error(`spawn ${command} ENOENT`), { code: 'ENOENT' })
   }
+  if (signal?.aborted === true) throw makeAbortError(signal)
   const child = spawn('/bin/sh', [EXTRA_INPUT_RELAY, found, ...args], {
     ...options,
     stdio: ['pipe', 'pipe', 'pipe', 'pipe'],

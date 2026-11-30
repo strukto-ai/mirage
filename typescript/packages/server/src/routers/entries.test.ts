@@ -264,6 +264,7 @@ describe('entries router', () => {
     expect(ssh.timeout?.default).toBe(30)
     expect(ssh.mount_type?.options).toEqual(['ssh', 'mirage', 'own', 'both'])
     expect(ssh.private_key?.secret).toBe(true)
+    expect(machines.kubernetes?.find((f) => f.name === 'token')?.secret).toBe(true)
     expect(ssh.env).toBeUndefined()
     expect(ssh.on_pause).toBeUndefined()
     const e2b = Object.fromEntries((machines.e2b ?? []).map((f) => [f.name, f]))

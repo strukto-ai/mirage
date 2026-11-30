@@ -1023,6 +1023,18 @@ describe.skipIf(process.platform === 'win32')('extraInput', () => {
     }
   })
 
+  it('an abort while the program is looked up stops the run', async () => {
+    const aborting = new AbortController()
+    const run = runProgram('sh', null, [], null, {
+      output: sink,
+      errors: sink,
+      signal: aborting.signal,
+      extraInput: ['', new TextEncoder().encode('sleep 30')],
+    })
+    aborting.abort()
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
   it('a missing program still answers with its hint', async () => {
     await expect(
       runProgram('mirage-no-such-program', 'install it', [], null, {

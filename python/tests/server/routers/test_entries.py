@@ -284,6 +284,8 @@ async def test_types_are_read_off_the_config_schemas(client):
     assert ssh["timeout"]["default"] == 30
     assert ssh["mount_type"]["options"] == ["ssh", "mirage", "own", "both"]
     assert ssh["private_key"]["secret"] is True
+    kubernetes = {f["name"]: f for f in machines["kubernetes"]}
+    assert kubernetes["token"]["secret"] is True
     assert "env" not in ssh
     assert "on_pause" not in ssh
     e2b = {f["name"]: f for f in machines["e2b"]}
