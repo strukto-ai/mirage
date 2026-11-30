@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { CacheConfig } from '@struktoai/mirage-core/cache/file/config'
-import { MountMode, WritePolicy } from '@struktoai/mirage-core/types'
+import { MountMode, ReadPolicy, type ReadSpec, WritePolicy } from '@struktoai/mirage-core/types'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { installS3Mock, type S3Mock } from '../../../tests/vfs/s3/mock.ts'
@@ -49,9 +49,15 @@ describe('staged writes on an S3 mount', () => {
     for (const ws of built.splice(0)) await ws.close()
   })
 
-  const workspace = (cache?: CacheConfig): Workspace => {
+  const workspace = (cache?: CacheConfig, read?: ReadSpec): Workspace => {
     const ws = new Workspace(
-      { '/s3': new Mount(s3Vfs(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }) },
+      {
+        '/s3': new Mount(s3Vfs(), {
+          mode: MountMode.WRITE,
+          write: WritePolicy.STAGED,
+          ...(read === undefined ? {} : { read }),
+        }),
+      },
       { mode: MountMode.WRITE, ...(cache === undefined ? {} : { cache }) },
     )
     built.push(ws)
@@ -107,6 +113,21 @@ describe('staged writes on an S3 mount', () => {
     theirs()
     expect(await run(ws, 'cat /s3/f')).toEqual([0, 'theirs\n', ''])
     expect(await run(ws, 'sed -i s/theirs/mine/ /s3/f')).toEqual([0, '', ''])
+    expect(stored('f')).toBe('mine\n')
+  })
+
+  it('drops the cached copy when a landing is refused', async () => {
+    // The cache serves without revalidating here, so only the refusal's own
+    // drop lets the next read see the newer file; the refusal keeps the
+    // version it lost on, so a retry without a read is refused again.
+    const ws = workspace({}, { policy: ReadPolicy.BOUNDED, ttl: 600 })
+    expect(await run(ws, 'cat /s3/f')).toEqual([0, 'one\n', ''])
+    theirs()
+    expect(await run(ws, 'cat /s3/f')).toEqual([0, 'one\n', ''])
+    expect((await run(ws, 'echo mine > /s3/f'))[0]).toBe(1)
+    expect((await run(ws, 'echo mine > /s3/f'))[0]).toBe(1)
+    expect(await run(ws, 'cat /s3/f')).toEqual([0, 'theirs\n', ''])
+    expect(await run(ws, 'echo mine > /s3/f')).toEqual([0, '', ''])
     expect(stored('f')).toBe('mine\n')
   })
 

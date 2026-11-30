@@ -94,6 +94,7 @@ from mirage.observe.context import (
     command_records,
     finish_record,
     fresh_recorder,
+    mark_lost,
     record,
     recording_active,
     start_op,
@@ -3706,7 +3707,10 @@ class Dispatcher:
         session read it, as a conditional write is refused: where it saw
         no file, one must still not be there, and where it saw a version,
         the store must still have that one. A file never read, or only
-        appended to, is checked against nothing.
+        appended to, is checked against nothing. Each file that moved
+        loses its cached copy and keeps the version the unit's writes were
+        based on, so a retry without a read is refused again and a read
+        takes the store's newer one.
 
         Args:
             files (list[StagedFile]): the files about to land.
@@ -3722,9 +3726,32 @@ class Dispatcher:
                 for held in checked
             )
         )
-        for held, now in zip(checked, nows, strict=True):
-            if now != held.base:
-                raise stale_write(held.path)
+        moved = [
+            held
+            for held, now in zip(checked, nows, strict=True)
+            if now != held.base
+        ]
+        for held in moved:
+            await self._drop_moved(mounts[held.prefix], held)
+        if moved:
+            raise stale_write(moved[0].path)
+
+    async def _drop_moved(self, mount: MountEntry, held: StagedFile) -> None:
+        """Drop the cached copy of a file a landing found moved, keeping
+        the version the unit's writes were based on, as a refused
+        conditional write keeps the one it lost on.
+
+        Args:
+            mount (MountEntry): the file's mount.
+            held (StagedFile): the file that moved.
+        """
+        base = held.base
+        mark_lost(held.path, base if isinstance(base, str) else None)
+        manager = mount.cache_manager
+        if manager is None or base is None:
+            return
+        await manager.invalidate(held.path, FileChangeKind.UPDATE)
+        await manager.keep_version(held.path, base)
 
     async def _version_now(
         self, mount: MountEntry, path: PathSpec

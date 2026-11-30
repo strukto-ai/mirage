@@ -83,6 +83,7 @@ import {
   commandRecords,
   finishRecord,
   lostPaths,
+  markLost,
   record,
   recordIndex,
   recordingScope,
@@ -3801,7 +3802,10 @@ export class Dispatcher {
    * read it, as a conditional write is refused: where it saw no file, one
    * must still not be there, and where it saw a version, the store must
    * still have that one. A file never read, or only appended to, is checked
-   * against nothing. Mirrors Python's `_unchanged`.
+   * against nothing. Each file that moved loses its cached copy and keeps
+   * the version the unit's writes were based on, so a retry without a read
+   * is refused again and a read takes the store's newer one. Mirrors
+   * Python's `_unchanged`.
    */
   private async unchanged(
     files: readonly StagedFile[],
@@ -3814,9 +3818,27 @@ export class Dispatcher {
         return mount === undefined ? OwnRead.ABSENT : await this.versionNow(mount, held.path)
       }),
     )
-    checked.forEach((held, i) => {
-      if (nows[i] !== held.base) throw staleWrite(held.path)
-    })
+    const moved = checked.filter((held, i) => nows[i] !== held.base)
+    for (const held of moved) {
+      const mount = mounts.get(held.prefix)
+      if (mount !== undefined) await this.dropMoved(mount, held)
+    }
+    const first = moved[0]
+    if (first !== undefined) throw staleWrite(first.path)
+  }
+
+  /**
+   * Drop the cached copy of a file a landing found moved, keeping the
+   * version the unit's writes were based on, as a refused conditional write
+   * keeps the one it lost on. Mirrors Python's `_drop_moved`.
+   */
+  private async dropMoved(mount: MountEntry, held: StagedFile): Promise<void> {
+    const base = held.base
+    markLost(held.path, typeof base === 'string' ? base : null)
+    const manager = mount.cacheManager
+    if (manager === null || base === null) return
+    await manager.invalidate(held.path, FileChangeKind.UPDATE)
+    await manager.keepVersion(held.path, base)
   }
 
   /**

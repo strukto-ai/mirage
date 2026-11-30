@@ -19,6 +19,7 @@ import pytest_asyncio
 
 from mirage import Mount, MountMode, Workspace, WritePolicy
 from mirage.cache.file.config import CacheConfig
+from mirage.types import ReadPolicy, ReadSpec
 from mirage.vfs.s3 import S3VFS, S3Config
 from tests.e2e.s3_mock import (
     MultiBucketS3Client,
@@ -41,13 +42,16 @@ def fake():
 async def workspaces(fake) -> AsyncIterator[Callable[..., Workspace]]:
     built: list[Workspace] = []
 
-    def make(cache: CacheConfig | None = None) -> Workspace:
+    def make(
+        cache: CacheConfig | None = None, read: ReadSpec | None = None
+    ) -> Workspace:
         ws = Workspace(
             {
                 "/s3": Mount(
                     S3VFS(S3Config(bucket="b", region="us-east-1")),
                     mode=MountMode.WRITE,
                     write=WritePolicy.STAGED,
+                    read=read,
                 )
             },
             mode=MountMode.WRITE,
@@ -129,6 +133,24 @@ async def test_reading_the_file_again_lets_the_write_land(fake, workspaces):
     _theirs(fake)
     assert await _run(ws, "cat /s3/f") == (0, "theirs\n", "")
     assert await _run(ws, "sed -i s/theirs/mine/ /s3/f") == (0, "", "")
+    assert fake.buckets["b"]["f"] == b"mine\n"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_landing_drops_the_cached_copy(fake, workspaces):
+    """The cache serves without revalidating here, so only the refusal's
+    own drop lets the next read see the newer file; the refusal keeps the
+    version it lost on, so a retry without a read is refused again."""
+    ws = workspaces(
+        CacheConfig(), ReadSpec(policy=ReadPolicy.BOUNDED, ttl=600)
+    )
+    assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
+    _theirs(fake)
+    assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
+    assert (await _run(ws, "echo mine > /s3/f"))[0] == 1
+    assert (await _run(ws, "echo mine > /s3/f"))[0] == 1
+    assert await _run(ws, "cat /s3/f") == (0, "theirs\n", "")
+    assert await _run(ws, "echo mine > /s3/f") == (0, "", "")
     assert fake.buckets["b"]["f"] == b"mine\n"
 
 
