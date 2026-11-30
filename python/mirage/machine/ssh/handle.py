@@ -85,6 +85,7 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
             config.private_key,
             config.ssh_config,
             config.known_hosts,
+            match_known_hosts=self._sdk.match_known_hosts,
         )
 
     async def _ensure_connected(self) -> None:

@@ -38,6 +38,7 @@ def _connect_kwargs(config: SSHConfig) -> dict[str, Any]:
         else reveal_secret(config.private_key),
         config.ssh_config,
         config.known_hosts,
+        match_known_hosts=asyncssh.match_known_hosts,
     )
     if config.password is not None:
         kwargs["password"] = reveal_secret(config.password)

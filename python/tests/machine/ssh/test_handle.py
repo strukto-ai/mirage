@@ -379,6 +379,47 @@ async def test_real_ssh_checks_the_host_key_against_known_hosts(tmp_path):
             await impostor.close()
 
 
+@pytest.mark.asyncio
+async def test_real_ssh_asks_for_a_listed_key_that_is_not_revoked(tmp_path):
+    revoked = asyncssh.generate_private_key("ssh-ed25519")
+    kept = asyncssh.generate_private_key("ecdsa-sha2-nistp256")
+    client_key = asyncssh.generate_private_key("ssh-ed25519")
+    async with asyncssh.listen(
+        "127.0.0.1",
+        0,
+        server_host_keys=[revoked, kept],
+        authorized_client_keys=asyncssh.import_authorized_keys(
+            client_key.export_public_key().decode()
+        ),
+        process_factory=echo_input,
+        encoding=None,
+    ) as server:
+        entry = f"[127.0.0.1]:{server.get_port()} ".encode()
+        known = tmp_path / "known_hosts"
+        known.write_bytes(
+            entry
+            + revoked.export_public_key()
+            + entry
+            + kept.export_public_key()
+            + b"@revoked * "
+            + revoked.export_public_key()
+        )
+        box = SSHMachine(
+            "box",
+            config={
+                "host": "127.0.0.1",
+                "port": server.get_port(),
+                "username": "test",
+                "private_key": client_key.export_private_key().decode(),
+                "known_hosts": str(known),
+            },
+        )
+        try:
+            await asyncio.wait_for(box.connect(), 5)
+        finally:
+            await box.close()
+
+
 class HungOutput:
     """A remote stream that ends only once its command does."""
 

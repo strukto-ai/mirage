@@ -47,9 +47,13 @@ def test_connect_kwargs_defaults():
     assert not {"agent_path", "gss_host", "config"} & kw.keys()
 
 
-def test_connect_kwargs_check_host_keys_against_known_hosts():
-    kw = _connect_kwargs(SSHConfig(host="dev", known_hosts="~/.ssh/kh"))
-    assert kw["known_hosts"] == "~/.ssh/kh"
+def test_connect_kwargs_check_host_keys_against_known_hosts(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(b"dev " + key.export_public_key())
+    kw = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))
+    assert kw["known_hosts"] == str(known)
+    assert kw["server_host_key_algs"] == ["ssh-ed25519"]
 
 
 def test_connect_kwargs_password_and_passphrase():
