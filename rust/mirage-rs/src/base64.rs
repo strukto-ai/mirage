@@ -94,7 +94,11 @@ impl Encoder {
             return;
         }
         let start = out.len();
-        let breaks = (self.column + encoded.len()) / self.width;
+        let first = self.width - self.column;
+        let breaks = match encoded.len().checked_sub(first) {
+            Some(past) => 1 + past / self.width,
+            None => 0,
+        };
         out.resize(start + encoded.len() + breaks, b'\n');
         let room = &mut out[start..];
         let mut at = 0;
@@ -339,6 +343,23 @@ mod tests {
             assert_eq!(run("base64", DECODE, &[encoded]), (data.clone(), None));
             assert_eq!(run("base64", DECODE, &pieces), (data.clone(), None));
         }
+    }
+
+    // A wrap width as large as the address space (`-w` past it saturates)
+    // leaves the column and a block's length summing past `usize` on
+    // wasm32, so the line breaks a block needs are counted without adding
+    // them: ten digits finish the line, and the rest start the next.
+    #[test]
+    fn a_line_near_the_widest_wrap_breaks_once() {
+        let mut encoder = super::Encoder {
+            width: usize::MAX,
+            pending: [0; 2],
+            held: 0,
+            column: usize::MAX - 10,
+        };
+        let mut out = Vec::new();
+        crate::Stream::feed(&mut encoder, &[0; 30], &mut out).unwrap();
+        assert_eq!(out, [&[b'A'; 10][..], b"\n", &[b'A'; 30]].concat());
     }
 
     #[test]

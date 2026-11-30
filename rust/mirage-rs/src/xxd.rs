@@ -553,9 +553,13 @@ struct Plain {
 
 impl Stream for Plain {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        let breaks = (self.column + input.len())
-            .checked_div(self.cols)
-            .unwrap_or(0);
+        let breaks = match self.cols {
+            0 => 0,
+            cols => input
+                .len()
+                .checked_sub(cols - self.column)
+                .map_or(0, |past| 1 + past / cols),
+        };
         let start = out.len();
         out.resize(start + input.len() * 2 + breaks, b'\n');
         let room = &mut out[start..];
@@ -564,7 +568,7 @@ impl Stream for Plain {
             room[at] = self.digits[usize::from(byte >> 4)];
             room[at + 1] = self.digits[usize::from(byte & 15)];
             at += 2;
-            self.column += 1;
+            self.column = self.column.saturating_add(1);
             if self.column == self.cols {
                 at += 1;
                 self.column = 0;
@@ -903,6 +907,21 @@ mod tests {
         let config = r#"{"mode":"plain","uppercase":false,"cols":30}"#;
         assert_eq!(dump(config, &[&data]), hex);
         assert_eq!(dump(config, &pieces), hex);
+    }
+
+    // -p takes any column count, so a line as wide as the address space
+    // must count its breaks without adding the column to the input's
+    // length: three octets finish the line, and the rest start the next.
+    #[test]
+    fn a_plain_line_near_the_widest_count_breaks_once() {
+        let mut plain = super::Plain {
+            digits: super::LOWER,
+            cols: usize::MAX,
+            column: usize::MAX - 3,
+        };
+        let mut out = Vec::new();
+        crate::Stream::feed(&mut plain, &[0xab; 10], &mut out).unwrap();
+        assert_eq!(out, b"ababab\nababababababab");
     }
 
     #[test]

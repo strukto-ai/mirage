@@ -290,11 +290,10 @@ impl Expand {
                 return;
             }
             let rest = &self.input[self.at..];
-            let plain = memchr::memchr3(b'\t', b'\n', b'\x08', rest)
-                .unwrap_or(rest.len())
-                .min(limit - out.len());
+            let window = &rest[..rest.len().min(limit - out.len())];
+            let plain = memchr::memchr3(b'\t', b'\n', b'\x08', window).unwrap_or(window.len());
             if plain > 0 {
-                let run = &rest[..plain];
+                let run = &window[..plain];
                 out.extend_from_slice(run);
                 self.column = self.column.saturating_add(plain as u64);
                 if self.leading {
