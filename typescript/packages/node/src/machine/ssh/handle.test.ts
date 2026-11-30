@@ -20,6 +20,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
+import { debuglog } from 'node:util'
 import ssh2 from 'ssh2'
 import { buildMachine } from '@struktoai/mirage-core/machine/registry'
 import { wrapLine } from '@struktoai/mirage-core/machine/constants'
@@ -274,7 +275,9 @@ describe('SSHMachine', () => {
       conn.on('authentication', (ctx) => {
         ctx.accept()
       })
-      conn.on('error', () => undefined)
+      conn.on('error', (error) => {
+        debuglog('mirage')('test ssh server connection ended: %s', error)
+      })
     })
     await new Promise<void>((resolveFn) => server.listen(0, '127.0.0.1', resolveFn))
     const { port } = server.address() as AddressInfo

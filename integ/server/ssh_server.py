@@ -582,9 +582,10 @@ async def start_server(
         encoding=None,
     )
     if known_hosts is not None:
+        bound = server.get_port()
+        name = "127.0.0.1" if bound == 22 else f"[127.0.0.1]:{bound}"
         Path(known_hosts).write_bytes(
-            f"[127.0.0.1]:{server.get_port()} ".encode()
-            + host_key.export_public_key()
+            f"{name} ".encode() + host_key.export_public_key()
         )
     return server
 
