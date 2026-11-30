@@ -42,6 +42,15 @@ function written(rest: unknown[]): true {
   return true
 }
 
+/**
+ * The exit code a run left on the process. It is read through a call
+ * because the compiler holds `process.exitCode` at the value it was given
+ * before the run, across the awaited run that changes it.
+ */
+function exitCodeOf(proc: NodeJS.Process): number {
+  return Number(proc.exitCode ?? 0)
+}
+
 /** How a run's stdin and stdout look to the CLI. */
 export interface RunOptions {
   /** The run's stdin. */
@@ -138,6 +147,8 @@ export async function runCli(
   Object.defineProperty(process, 'stdin', { value: input, configurable: true })
   const savedTty = process.stdout.isTTY
   process.stdout.isTTY = tty
+  const savedExitCode = process.exitCode
+  process.exitCode = undefined
   try {
     await main(args)
   } catch (err) {
@@ -153,9 +164,8 @@ export async function runCli(
       if (v === undefined) Reflect.deleteProperty(process.env, k)
       else process.env[k] = v
     }
-    const set = process.exitCode
-    process.exitCode = undefined
-    code ??= Number(set ?? 0)
+    code ??= exitCodeOf(process)
+    process.exitCode = savedExitCode
   }
   const bytes = Buffer.concat(out)
   return { code, stdout: bytes.toString(), bytes, stderr }

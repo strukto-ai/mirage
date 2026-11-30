@@ -120,6 +120,20 @@ describe('mirage CLI program', () => {
 })
 
 describe('mirage main', () => {
+  it("keeps the caller's exit code out of a run and puts it back after", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-main-'))
+    const saved = process.exitCode
+    process.exitCode = 7
+    try {
+      const r = await runCli(['context', 'list'], { MIRAGE_HOME: home, MIRAGE_CONTEXT: undefined })
+      expect(r.code).toBe(0)
+      expect(process.exitCode).toBe(7)
+    } finally {
+      process.exitCode = saved
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('turns an unknown context into one line and exit 2', async () => {
     const home = mkdtempSync(join(tmpdir(), 'mirage-main-'))
     try {

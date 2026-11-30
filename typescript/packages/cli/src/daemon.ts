@@ -22,12 +22,6 @@ import { emit, fail, formatAge } from './output.ts'
 
 const logger = { debug: debuglog('mirage') }
 
-/** What the daemon's health check answers. */
-interface Health {
-  uptime_ms?: number
-  workspaces?: number
-}
-
 function formatStatus(d: {
   running: boolean
   pid: number | null
@@ -121,13 +115,14 @@ async function statusCmd(): Promise<void> {
   const pid = readPid()
   const c = makeClient()
   const url = c.settings.url
-  let health: Health | null = null
-  try {
-    const r = await c.request('GET', '/v1/health')
-    if (r.status === 200) health = (await r.json()) as Health
-  } catch (err: unknown) {
-    logger.debug('the daemon did not answer its health check: %s', err)
-  }
+  const health = await c.request('GET', '/v1/health').then(
+    async (r) =>
+      r.status === 200 ? ((await r.json()) as { uptime_ms?: number; workspaces?: number }) : null,
+    (err: unknown) => {
+      logger.debug('the daemon did not answer its health check: %s', err)
+      return null
+    },
+  )
   if (health === null) {
     emit({ running: false, pid, url }, formatStatus)
     process.exit(1)
