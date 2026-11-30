@@ -25,8 +25,8 @@ from mirage.cache.index.constants import LISTING_TRUST_WINDOW
 from mirage.cache.index.scope import command_scope
 from mirage.core.discord.history import snowflake_at
 from mirage.core.discord.read import (
+    batch_read,
     follow,
-    read_many,
     read_range,
     read_stream,
 )
@@ -321,7 +321,7 @@ async def test_a_batch_walks_a_run_of_days_once(discord_guild, accessor):
     chat = FileStat(
         name="chat.jsonl", type=FileType.FILE, extra={"channel_id": GENERAL}
     )
-    answers = await read_many(
+    answers = await batch_read(
         accessor, [spec(c) for c in chats], 1 << 20, [chat] * 2, [None] * 2
     )
     assert answers == {

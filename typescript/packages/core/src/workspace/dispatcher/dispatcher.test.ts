@@ -2927,7 +2927,7 @@ describe('a hide filters a one-call read', () => {
     })
     try {
       const data = await setCurrentSession(session, async () => {
-        await ws.dispatch('read_many', '/r/a', [], {
+        await ws.dispatch('batch_read', '/r/a', [], {
           paths: [PathSpec.fromStrPath('/r/b'), PathSpec.fromStrPath('/r/secret/c')],
         })
         return ws.dispatch('read', '/r/b')
@@ -2954,7 +2954,7 @@ describe('a hide filters a one-call read', () => {
           ] as const
         ).map(([name, size]) => [name, new FileStat({ name, type: FileType.FILE, size })]),
       )
-      await ws.dispatch('read_many', '/r/a', [], {
+      await ws.dispatch('batch_read', '/r/a', [], {
         paths: [PathSpec.fromStrPath('/r/big'), PathSpec.fromStrPath('/r/b')],
       })
       expect(vfs.reads).toEqual(['/r/a'])
@@ -2976,7 +2976,7 @@ describe('a hide filters a one-call read', () => {
         ['empty', new FileStat({ name: 'empty', type: FileType.DIRECTORY })],
       ])
       const exists = vi.spyOn(ws.cache, 'exists')
-      await ws.dispatch('read_many', '/r/a', [], {
+      await ws.dispatch('batch_read', '/r/a', [], {
         paths: [PathSpec.fromStrPath('/r/secret'), PathSpec.fromStrPath('/r/empty')],
       })
       expect(exists.mock.calls.map(([path]) => path)).toEqual(['/r/a'])
@@ -2990,9 +2990,9 @@ describe('a hide filters a one-call read', () => {
     const vfs = new BatchedRAM()
     const ws = new Workspace({ '/r': vfs }, { cache: {} })
     try {
-      await ws.dispatch('read_many', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
+      await ws.dispatch('batch_read', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
       const lookup = vi.spyOn(ws.mount('/r').index, 'getMany')
-      await ws.dispatch('read_many', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
+      await ws.dispatch('batch_read', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
       expect(lookup).toHaveBeenCalledExactlyOnceWith(['/r/a', '/r/b'])
       expect(vfs.batches).toEqual([['/r/a', '/r/b']])
       expect(await ws.dispatch('read', '/r/a')).toEqual(ENC.encode('a\n'))
@@ -3010,7 +3010,7 @@ describe('a hide filters a one-call read', () => {
     }
     const ws = new Workspace({ '/r': vfs }, { policies: [locked] })
     try {
-      await ws.dispatch('read_many', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
+      await ws.dispatch('batch_read', '/r/a', [], { paths: [PathSpec.fromStrPath('/r/b')] })
       expect([vfs.batches, vfs.reads]).toEqual([[], []])
     } finally {
       await ws.close()
@@ -3025,7 +3025,7 @@ describe('a hide filters a one-call read', () => {
       const vfs = new HeldRAM(batched)
       const ws = new Workspace({ '/r': vfs })
       try {
-        const batch = (await ws.dispatch('read_many', '/r/a', [], {
+        const batch = (await ws.dispatch('batch_read', '/r/a', [], {
           paths: [spec('/r/b')],
           stats: sized({ a: 2, b: 2 }),
         })) as ReadBatch
@@ -3046,7 +3046,7 @@ describe('a hide filters a one-call read', () => {
     const vfs = new HeldRAM()
     const ws = new Workspace({ '/r': vfs }, { mode: MountMode.WRITE })
     try {
-      const batch = (await ws.dispatch('read_many', '/r/a', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/a', [], {
         paths: [spec('/r/b')],
         stats: sized({ a: 2, b: 2 }),
       })) as ReadBatch
@@ -3066,7 +3066,7 @@ describe('a hide filters a one-call read', () => {
     const vfs = new HeldRAM()
     const ws = new Workspace({ '/r': vfs }, { mode: MountMode.WRITE })
     try {
-      const batch = (await ws.dispatch('read_many', '/r/a', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/a', [], {
         paths: [spec('/r/b')],
         stats: sized({ a: 2, b: 2 }),
       })) as ReadBatch
@@ -3094,7 +3094,7 @@ describe('a hide filters a one-call read', () => {
     )
     const ws = new Workspace({ '/r': first, '/s': second })
     try {
-      const batch = (await ws.dispatch('read_many', '/r/big', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/big', [], {
         paths: [spec('/s/big')],
         stats,
       })) as ReadBatch
@@ -3114,7 +3114,7 @@ describe('a hide filters a one-call read', () => {
     try {
       await ws.dispatch('symlink', '/r/two', [], { target: '/r/a' })
       await ws.dispatch('symlink', '/r/one', [], { target: '/r/two' })
-      const batch = (await ws.dispatch('read_many', '/r/one', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/one', [], {
         paths: [spec('/r/b')],
         stats: sized({ one: 2, b: 2 }),
       })) as ReadBatch
@@ -3146,7 +3146,7 @@ describe('a hide filters a one-call read', () => {
       yield ENC.encode('w\n')
     }
     try {
-      const batch = (await ws.dispatch('read_many', '/r/a', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/a', [], {
         paths: [spec('/r/b')],
         stats: sized({ a: 2, b: 2 }),
       })) as ReadBatch
@@ -3185,7 +3185,7 @@ describe('a hide filters a one-call read', () => {
       const stats = sized({ a: 2, d: 2, e: 0 })
       stats.set('/r/secret/c', new FileStat({ name: 'c', type: FileType.FILE, size: 2 }))
       const [batch] = (await setCurrentSession(session, () =>
-        byCommand(ws, gate, 'read_many', '/r/a', [], {
+        byCommand(ws, gate, 'batch_read', '/r/a', [], {
           paths: ['/r/secret/c', '/r/b', '/r/d', '/r/e'].map(spec),
           stats,
         }),
@@ -3213,7 +3213,7 @@ describe('a hide filters a one-call read', () => {
       const vfs = new HeldRAM(false)
       const ws = new Workspace({ '/r': vfs }, { policies: [policy] })
       try {
-        const batch = (await ws.dispatch('read_many', '/r/a', [], {
+        const batch = (await ws.dispatch('batch_read', '/r/a', [], {
           paths: [spec('/r/b')],
           stats: sized({ a: 2, b: 2 }),
         })) as ReadBatch
@@ -3232,7 +3232,7 @@ describe('a hide filters a one-call read', () => {
     Object.assign(vfs, { cachesReads: true })
     const ws = new Workspace({ '/r': vfs }, { cache: {} })
     try {
-      const batch = (await ws.dispatch('read_many', '/r/a', [], {
+      const batch = (await ws.dispatch('batch_read', '/r/a', [], {
         paths: [spec('/r/b')],
         stats: sized({ a: 2, b: 2 }),
       })) as ReadBatch

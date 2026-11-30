@@ -19,9 +19,9 @@ import pytest
 
 from mirage.core.render.json import jsonl_bytes
 from mirage.core.slack.read import (
+    batch_read,
     follow,
     read,
-    read_many,
     read_range,
     read_stream,
 )
@@ -220,7 +220,7 @@ async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
     }
     assert each[chats[2]] == jsonl_bytes([])
     await slack_workspace.record()
-    answers = await read_many(
+    answers = await batch_read(
         accessor,
         [spec(c) for c in [*chats, "/users/ana__U1.json"]],
         1 << 20,
@@ -246,7 +246,7 @@ async def test_a_batch_walks_each_run_of_days_once(slack_workspace):
         (1, {chats[2]: b""}),
     ):
         assert (
-            await read_many(
+            await batch_read(
                 accessor,
                 [spec(c) for c in chats],
                 size,

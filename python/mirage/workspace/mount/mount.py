@@ -2942,7 +2942,7 @@ class MountEntry:
                 ),
             )
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[str], limit: int, held_bytes: int = 0
     ) -> dict[str, bytes]:
         """Read several whole files on this mount, in one request where
@@ -2960,7 +2960,7 @@ class MountEntry:
         """
         async with self.use():
             return await self._framed(
-                lambda: self._read_many(
+                lambda: self._batch_read(
                     [self._scope(p) for p in paths], limit, held_bytes
                 ),
             )
@@ -3009,7 +3009,7 @@ class MountEntry:
         finally:
             reset_caller(token)
 
-    async def _read_many(
+    async def _batch_read(
         self, scopes: list[PathSpec], limit: int, held_bytes: int
     ) -> dict[str, bytes]:
         """The VFS's batch read, handed what is at each path and at its
@@ -3029,13 +3029,13 @@ class MountEntry:
             held_bytes (int): the bytes the batch this read is for
                 already holds, which what it builds must fit beside.
         """
-        if not self.vfs.supports("read_many"):
+        if not self.vfs.supports("batch_read"):
             read = await self._read_each(scopes, limit, held_bytes)
             await self._observe(
                 self.index, [s for s in scopes if s.virtual in read]
             )
             return read
-        fn = self.vfs.read_many
+        fn = self.vfs.batch_read
         names = _parameters(getattr(fn, "__func__", fn))
         kwargs: dict[str, list[FileStat | None] | int | None] = {}
         if names is None or "entries" in names:

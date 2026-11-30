@@ -19,7 +19,7 @@ import { FileStat, FileType, PathSpec } from '../../types.ts'
 import type { Handed } from '../../vfs/types.ts'
 import { entryAt } from '../../../tests/workspace/fixtures/handed.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
-import { read, readMany, readStream } from './read.ts'
+import { read, batchRead, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
 import { stat } from './stat.ts'
 import { GRAPHQL, GitHubRepo, TOKEN, blobSha } from '../../../tests/core/github/repo.ts'
@@ -139,7 +139,7 @@ describe('a read against the wire', () => {
     expect(probe.fingerprint).not.toBe(records[0]?.fingerprint)
   })
 
-  // Twin of test_read_many_reads_a_batch_in_one_query_and_records_each: bytes
+  // Twin of test_batch_read_reads_a_batch_in_one_query_and_records_each: bytes
   // that are not UTF-8 come back with no text, so that file is left to its
   // own read.
   it('reads a batch in one query and records each file kept', async () => {
@@ -152,7 +152,7 @@ describe('a read against the wire', () => {
     const paths = ['a.txt', 'b.txt', 'latin.txt'].map((rel) => at(rel, '/gh'))
     const handed: Handed[] = []
     for (const path of paths) handed.push({ entry: await entryAt(readdir, accessor, path) })
-    const [got, records] = await recordingScope(() => readMany(accessor, paths, 1 << 20, handed))
+    const [got, records] = await recordingScope(() => batchRead(accessor, paths, 1 << 20, handed))
     expect([...got].map(([path, data]) => [path, DEC.decode(data)])).toEqual([
       ['/gh/a.txt', 'alpha\n'],
       ['/gh/b.txt', 'beta\r\n'],
@@ -164,7 +164,7 @@ describe('a read against the wire', () => {
     ])
   })
 
-  // Twin of test_read_many_leaves_out_text_cut_short_or_not_its_bytes: only
+  // Twin of test_batch_read_leaves_out_text_cut_short_or_not_its_bytes: only
   // text whose own sha is the row's is kept. The fake answers every blob
   // whole, so the batch's answer is GitHub's with two blobs changed, one
   // alias per file in the order they were asked.
@@ -183,13 +183,13 @@ describe('a read against the wire', () => {
         },
       },
     })
-    const got = await readMany(accessor, paths, 1 << 20, handed)
+    const got = await batchRead(accessor, paths, 1 << 20, handed)
     expect([...got].map(([path, data]) => [path, DEC.decode(data)])).toEqual([
       ['/gh/a.txt', 'alpha\n'],
     ])
   })
 
-  // Twin of test_read_many_asks_nothing_for_a_file_it_leaves_out.
+  // Twin of test_batch_read_asks_nothing_for_a_file_it_leaves_out.
   it('asks nothing for a file it leaves out', async () => {
     await repo.create({ 'a.txt': 'alpha', 'src/b.txt': 'b' })
     const accessor = repo.accessor()
@@ -200,7 +200,7 @@ describe('a read against the wire', () => {
       { entry: await entryAt(readdir, accessor, src) },
       {},
     ]
-    expect((await readMany(accessor, [a, src, at('gone.txt', '/gh')], 4, handed)).size).toBe(0)
+    expect((await batchRead(accessor, [a, src, at('gone.txt', '/gh')], 4, handed)).size).toBe(0)
     expect(await repo.count('graphql')).toBe(0)
   })
 
@@ -305,7 +305,7 @@ describe('an anonymous read', () => {
     },
   )
 
-  // Twin of test_an_anonymous_read_many_asks_nothing: GraphQL refuses a call
+  // Twin of test_an_anonymous_batch_read_asks_nothing: GraphQL refuses a call
   // with no credential, so a batch leaves each file to its own read.
   it('reads no batch', async () => {
     await repo.create({ 'a.txt': 'alpha' })
@@ -313,7 +313,7 @@ describe('an anonymous read', () => {
     const accessor = anonymous()
     const path = at('a.txt', '/gh')
     const handed = [{ entry: await entryAt(readdir, accessor, path) }]
-    expect((await readMany(accessor, [path], 1 << 20, handed)).size).toBe(0)
+    expect((await batchRead(accessor, [path], 1 << 20, handed)).size).toBe(0)
     expect(await repo.count('graphql')).toBe(0)
   })
 

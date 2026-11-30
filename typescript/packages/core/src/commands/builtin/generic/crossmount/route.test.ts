@@ -204,7 +204,7 @@ describe('handleCrossMount — stream/fanout via runSingle', () => {
     expect(decode(await materialize(out))).toBe('a\nb\n')
     expect(dispatch.mock.calls.map(([op]) => op)).toEqual([
       'stat',
-      'read_many',
+      'batch_read',
       'read',
       'stat',
       'read',

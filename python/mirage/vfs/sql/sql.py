@@ -26,8 +26,8 @@ from mirage.core.sql.exists import exists as _exists
 from mirage.core.sql.mkdir import mkdir as _mkdir
 from mirage.core.sql.path import Walk
 from mirage.core.sql.path import walk as _walk
+from mirage.core.sql.read import batch_read as _batch_read
 from mirage.core.sql.read import read as _read
-from mirage.core.sql.read import read_many as _read_many
 from mirage.core.sql.readdir import readdir as _readdir
 from mirage.core.sql.readdir import tree as _tree
 from mirage.core.sql.rename import rename as _rename
@@ -219,10 +219,10 @@ class SqlVFS(BaseVFS):
             return _read_stream(self.accessor, path)
         return await _read(self.accessor, path, offset, size)
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
-        return await _read_many(self.accessor, paths, limit, room)
+        return await _batch_read(self.accessor, paths, limit, room)
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

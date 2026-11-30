@@ -20,7 +20,7 @@ from mirage.mount.changes import RecentChanges
 # The most bytes a read-ahead fetches for one file, as its listing sizes
 # it, and the most one held batch holds. A larger file is left to the read
 # that names it, and so is a file the listing does not size, unless its
-# store reads a batch (``read_many``), which leaves out what passes this
+# store reads a batch (``batch_read``), which leaves out what passes this
 # itself.
 READ_AHEAD_BYTES = 1 << 20
 
@@ -41,7 +41,7 @@ class HeldFile:
 
 @dataclass(slots=True)
 class ReadBatch:
-    """What a read-ahead (``read_many``) answers.
+    """What a read-ahead (``batch_read``) answers.
 
     On a mount that keeps reads it warms the read cache, and ``kept`` says
     so. On one that holds its data locally it reads the files for the

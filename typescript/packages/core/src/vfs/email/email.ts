@@ -19,7 +19,7 @@ import type { RedactedSchema } from '../secrets.ts'
 import type { ConfigState, Handed } from '../types.ts'
 import { EmailAccessor } from '../../accessor/email.ts'
 import { buildEmailConfig, EmailConfig, type EmailConfigInput } from '../../core/email/config.ts'
-import { read as emailRead, readMany as emailReadMany } from '../../core/email/read.ts'
+import { read as emailRead, batchRead as emailBatchRead } from '../../core/email/read.ts'
 import { readdir as emailReaddir } from '../../core/email/readdir.ts'
 import { filesContaining as emailFilesContaining } from '../../core/email/search.ts'
 import { stat as emailStat } from '../../core/email/stat.ts'
@@ -53,7 +53,7 @@ export class EmailVFS extends BaseVFS {
   override readonly handed = {
     readdir: ['entry'],
     read: ['entry'],
-    readMany: ['entry'],
+    batchRead: ['entry'],
     stat: ['entry'],
   } as const
   readonly config: EmailConfig
@@ -78,12 +78,12 @@ export class EmailVFS extends BaseVFS {
     return emailRead(this.accessor, path, handed?.entry)
   }
 
-  override readMany(
+  override batchRead(
     paths: PathSpec[],
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return emailReadMany(this.accessor, paths, limit, handed)
+    return emailBatchRead(this.accessor, paths, limit, handed)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {

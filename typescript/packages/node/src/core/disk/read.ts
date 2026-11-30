@@ -99,7 +99,7 @@ export async function read(
  * saw; one longer than `limit`, one that does not fit in `room` beside the
  * files read before it, and one whose check or read fails is left out for its
  * own read to meet. A path named twice is read once. Each file read is
- * recorded as a whole streamed read records it. Mirrors Python's `read_many`.
+ * recorded as a whole streamed read records it. Mirrors Python's `batch_read`.
  *
  * @param accessor the mount's disk handle
  * @param paths the files, all on this mount
@@ -107,7 +107,7 @@ export async function read(
  * @param room the most bytes the files read may come to together, null for
  *   no bound
  */
-export async function readMany(
+export async function batchRead(
   accessor: DiskAccessor,
   paths: readonly PathSpec[],
   limit: number,

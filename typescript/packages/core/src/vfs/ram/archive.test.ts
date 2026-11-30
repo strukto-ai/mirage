@@ -92,7 +92,7 @@ function filesOver(vfs: RAMVFS, links: NamespaceLinks): Files {
       const data = await vfs.read(path, {})
       return [kwargs.stream === true ? [data] : data, new IOResult()]
     }
-    if (op === 'before_full_walk' || op === 'read_many' || op === 'read_tree') {
+    if (op === 'before_full_walk' || op === 'batch_read' || op === 'read_tree') {
       return [null, new IOResult()]
     }
     if (op === 'write') {

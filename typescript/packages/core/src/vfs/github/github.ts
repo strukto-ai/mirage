@@ -15,7 +15,7 @@
 import { GitHubAccessor, GitHubAccount } from '../../accessor/github.ts'
 import { GitHubConfig } from '../../core/github/config.ts'
 import { COMMIT_SHA, WALK_LIMIT } from '../../core/github/constants.ts'
-import { readMany as githubReadMany, readStream as githubStream } from '../../core/github/read.ts'
+import { batchRead as githubBatchRead, readStream as githubStream } from '../../core/github/read.ts'
 import { readdir as githubReaddir } from '../../core/github/readdir.ts'
 import { filesContaining as githubFilesContaining } from '../../core/github/search.ts'
 import { stat as githubStat, tree as githubTree } from '../../core/github/stat.ts'
@@ -101,7 +101,7 @@ export class GitHubVFS extends BaseVFS {
   override readonly handed = {
     readdir: ['entry'],
     read: ['entry'],
-    readMany: ['entry'],
+    batchRead: ['entry'],
     stat: ['entry', 'index'],
   } as const
 
@@ -114,12 +114,12 @@ export class GitHubVFS extends BaseVFS {
     return githubStream(this.accessor, path, handed?.entry)
   }
 
-  override readMany(
+  override batchRead(
     paths: PathSpec[],
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return githubReadMany(this.accessor, paths, limit, handed)
+    return githubBatchRead(this.accessor, paths, limit, handed)
   }
 
   override stat(path: PathSpec, handed?: Handed): Promise<FileStat> {

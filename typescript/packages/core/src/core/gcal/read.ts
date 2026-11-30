@@ -97,9 +97,9 @@ async function readEvent(
  * answers every event asked of it, so a batch of one day's events costs what
  * one read does. A path that is not an event file, or names an event its day
  * does not hold, is left out for its own read to answer. Mirrors Python's
- * `read_many`.
+ * `batch_read`.
  */
-export async function readMany(
+export async function batchRead(
   accessor: GCalAccessor,
   paths: readonly PathSpec[],
   limit: number,
@@ -114,7 +114,7 @@ export async function readMany(
     try {
       named = eventOf(accessor, calendars, match, path)
     } catch (err) {
-      console.debug(`readMany leaves out ${path.virtual}: ${String(err)}`)
+      console.debug(`batchRead leaves out ${path.virtual}: ${String(err)}`)
       continue
     }
     const [calId, day, eventId] = named

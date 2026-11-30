@@ -58,7 +58,7 @@ export async function read(
  * inode two paths reach (one moved between the folders' lookups): the later
  * path is left for its own read, so no file is answered with the size another
  * path saw. Each file read is recorded as a whole streamed read records it.
- * Mirrors Python's `read_many`.
+ * Mirrors Python's `batch_read`.
  *
  * Args:
  *   accessor: the database.
@@ -67,7 +67,7 @@ export async function read(
  *   room: the most bytes the files kept may come to together, null for no
  *     bound.
  */
-export async function readMany(
+export async function batchRead(
   accessor: SqlAccessor,
   paths: readonly PathSpec[],
   limit: number,

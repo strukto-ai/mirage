@@ -15,7 +15,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { makeMockAccessor, spec } from '../../../tests/test-utils.ts'
-import { read, readMany } from './read.ts'
+import { read, batchRead } from './read.ts'
 import { mkdir } from './mkdir.ts'
 import { write } from './write.ts'
 
@@ -67,7 +67,7 @@ describe('opfs/read tells a file in the chain from a directory leaf', () => {
   })
 })
 
-describe('opfs/readMany', () => {
+describe('opfs/batchRead', () => {
   it('resolves each folder once and answers only what its own reads would', async () => {
     // A directory, a file gone or longer than the limit, and a folder that
     // is not there are left for their own reads; each folder handle is taken
@@ -99,7 +99,7 @@ describe('opfs/readMany', () => {
       '/b/c',
       '/a/x',
     ]
-    const [got, records] = await recordingScope(() => readMany(accessor, keys.map(spec), 8))
+    const [got, records] = await recordingScope(() => batchRead(accessor, keys.map(spec), 8))
     expect(got).toEqual(
       new Map([
         ['/a/x', enc.encode('x\n')],
@@ -131,8 +131,8 @@ describe('opfs/readMany', () => {
       await write(accessor, spec(p), new Uint8Array(size))
     }
     const files = ['/f', '/g', '/h'].map(spec)
-    expect([...(await readMany(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
-    expect((await readMany(accessor, files, 64, -1)).size).toBe(0)
-    expect((await readMany(accessor, files, 64)).size).toBe(3)
+    expect([...(await batchRead(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
+    expect((await batchRead(accessor, files, 64, -1)).size).toBe(0)
+    expect((await batchRead(accessor, files, 64)).size).toBe(3)
   })
 })

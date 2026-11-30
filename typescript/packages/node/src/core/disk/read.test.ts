@@ -24,7 +24,7 @@ import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { PathSpec } from '@struktoai/mirage-core/types'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
-import { read, readMany } from './read.ts'
+import { read, batchRead } from './read.ts'
 import type * as ObserveContext from '@struktoai/mirage-core/observe/context'
 import type * as DiskUtils from './utils.ts'
 
@@ -120,7 +120,7 @@ describe('core/disk/read under a plain file', () => {
   })
 })
 
-describe('core/disk/readMany', () => {
+describe('core/disk/batchRead', () => {
   it('answers only the files their own reads would', async () => {
     // Each file is checked as its own read checks it, so a link, a folder
     // reached through one, a name spelled unlike its entry, a directory, a
@@ -150,7 +150,7 @@ describe('core/disk/readMany', () => {
       '/b/c',
       '/a/x',
     ]
-    const [got, records] = await recordingScope(() => readMany(accessor, keys.map(spec), 8))
+    const [got, records] = await recordingScope(() => batchRead(accessor, keys.map(spec), 8))
     const enc = new TextEncoder()
     expect(got).toEqual(
       new Map([
@@ -177,9 +177,9 @@ describe('core/disk/readMany', () => {
       await writeFile(join(root, name), 'x'.repeat(size))
     }
     const files = ['/f', '/g', '/h'].map(spec)
-    expect([...(await readMany(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
-    expect((await readMany(accessor, files, 64, -1)).size).toBe(0)
-    expect((await readMany(accessor, files, 64)).size).toBe(3)
+    expect([...(await batchRead(accessor, files, 64, 20)).keys()]).toEqual(['/f', '/h'])
+    expect((await batchRead(accessor, files, 64, -1)).size).toBe(0)
+    expect((await batchRead(accessor, files, 64)).size).toBe(3)
   })
 
   it('reads on past a short read', async () => {
@@ -203,7 +203,7 @@ describe('core/disk/readMany', () => {
     }
     const reads = vi.spyOn(proto, 'read').mockImplementation(short as unknown as FileHandle['read'])
     try {
-      const got = await readMany(accessor, [spec('/f')], 64)
+      const got = await batchRead(accessor, [spec('/f')], 64)
       expect(new TextDecoder().decode(got.get('/f'))).toBe('0123456789')
       expect(reads.mock.calls.length).toBeGreaterThan(1)
     } finally {
@@ -227,7 +227,7 @@ describe('core/disk/readMany', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.readMany(accessor, ['/a/x', '/a/link'].map(spec), 8)
+      const got = await fresh.batchRead(accessor, ['/a/x', '/a/link'].map(spec), 8)
       expect([...got.keys()]).toEqual(['/a/x'])
     } finally {
       vi.doUnmock('node:fs/promises')
@@ -265,7 +265,7 @@ describe('core/disk/readMany', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.readMany(accessor, ['/a/x', '/a/y'].map(spec), 8)
+      const got = await fresh.batchRead(accessor, ['/a/x', '/a/y'].map(spec), 8)
       expect(got).toEqual(new Map([['/a/x', new TextEncoder().encode('x\n')]]))
     } finally {
       vi.doUnmock('@struktoai/mirage-core/observe/context')
@@ -305,7 +305,7 @@ describe('core/disk/readMany', () => {
     })
     try {
       const fresh = await import('./read.ts')
-      const got = await fresh.readMany(accessor, [spec('/a/x')], 8)
+      const got = await fresh.batchRead(accessor, [spec('/a/x')], 8)
       expect(swapped).toBe(true)
       expect(got).toEqual(new Map())
     } finally {
@@ -323,7 +323,7 @@ describe('core/disk/readMany', () => {
     await mkdir(join(root, 'a'))
     await writeFile(join(root, 'a', 'x'), 'x\n')
     const [got, records] = await recordingScope(() =>
-      readMany(accessor, ['/a/n\u0000ul', '/a/x'].map(spec), 8),
+      batchRead(accessor, ['/a/n\u0000ul', '/a/x'].map(spec), 8),
     )
     expect(got).toEqual(new Map([['/a/x', new TextEncoder().encode('x\n')]]))
     expect(records.map((r) => r.path)).toEqual(['/a/x'])

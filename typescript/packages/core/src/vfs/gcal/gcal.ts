@@ -15,7 +15,7 @@
 import { GCalAccessor } from '../../accessor/gcal.ts'
 import { bucketName, bucketStart } from '../../core/gcal/day.ts'
 import { buildDeltaHook } from '../../core/gcal/events.ts'
-import { read as gcalRead, readMany as gcalReadMany } from '../../core/gcal/read.ts'
+import { read as gcalRead, batchRead as gcalBatchRead } from '../../core/gcal/read.ts'
 import { readdir as gcalReaddir } from '../../core/gcal/readdir.ts'
 import { filesContaining as gcalFilesContaining } from '../../core/gcal/search.ts'
 import { stat as gcalStat } from '../../core/gcal/stat.ts'
@@ -116,8 +116,8 @@ export class GCalVFS extends BaseVFS {
     return gcalRead(this.accessor, path)
   }
 
-  override readMany(paths: PathSpec[], limit: number): Promise<Map<string, Uint8Array>> {
-    return gcalReadMany(this.accessor, paths, limit)
+  override batchRead(paths: PathSpec[], limit: number): Promise<Map<string, Uint8Array>> {
+    return gcalBatchRead(this.accessor, paths, limit)
   }
 
   override deltaHook(): DeltaHook {

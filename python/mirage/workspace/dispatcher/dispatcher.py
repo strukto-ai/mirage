@@ -1443,8 +1443,8 @@ class Dispatcher:
             or warm
             else caller.rule_gate
         )
-        if name == "read_many":
-            batch = await self._read_many(
+        if name == "batch_read":
+            batch = await self._batch_read(
                 [path, *kwargs.pop("paths", ())],
                 caller,
                 kwargs.pop("stats", {}),
@@ -1842,7 +1842,7 @@ class Dispatcher:
             ]
         return await boundary.complete(mark, calls[0].path, False, result)
 
-    async def _read_many(
+    async def _batch_read(
         self,
         typed: list[PathSpec],
         caller: Caller,
@@ -1876,7 +1876,7 @@ class Dispatcher:
         (it is refused at load otherwise), so each read there publishes
         the version it saw for the write that follows. A store that reads
         a batch
-        (``read_many``) is asked once for the rest of its files; any other
+        (``batch_read``) is asked once for the rest of its files; any other
         is asked for each file its listing, or the stat the caller made of
         it, sizes within ``READ_AHEAD_BYTES``. A failure is logged and
         dropped: the read that follows meets it itself.
@@ -1983,7 +1983,7 @@ class Dispatcher:
         try:
             for mount, manager, paths in batches.values():
                 await mount.ensure_ready()
-                batched = mount.vfs.supports("read_many")
+                batched = mount.vfs.supports("batch_read")
                 entries = await mount.index.get_many(
                     [p.virtual for p in paths]
                 )
@@ -2021,7 +2021,7 @@ class Dispatcher:
                         await asyncio.sleep(0)
                         try:
                             answers.set_result(
-                                await mount.read_many(
+                                await mount.batch_read(
                                     [p.virtual for p in wanted],
                                     READ_AHEAD_BYTES,
                                 )
@@ -2058,7 +2058,7 @@ class Dispatcher:
         whether a directory is there), one past the room the batch has
         left, one the walk declines and one refused here is left to its
         own read. The mount reads the rest in one call
-        (``MountEntry.read_many``), which observes its index once for all
+        (``MountEntry.batch_read``), which observes its index once for all
         of them.
 
         Args:
@@ -2100,7 +2100,7 @@ class Dispatcher:
         if not admitted:
             return {}
         try:
-            read = await mount.read_many(
+            read = await mount.batch_read(
                 [call.path.virtual for _, call, _ in admitted],
                 READ_AHEAD_BYTES,
                 held_bytes,

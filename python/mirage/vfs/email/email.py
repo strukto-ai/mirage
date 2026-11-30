@@ -16,8 +16,8 @@ from typing import Any
 
 from mirage.accessor.email import EmailAccessor
 from mirage.core.email.config import EmailConfig
+from mirage.core.email.read import batch_read as _batch_read
 from mirage.core.email.read import read as _read
-from mirage.core.email.read import read_many as _read_many
 from mirage.core.email.readdir import readdir as _readdir
 from mirage.core.email.search import files_containing as _files_containing
 from mirage.core.email.stat import stat as _stat
@@ -72,13 +72,13 @@ class EmailVFS(BaseVFS):
     ) -> bytes:
         return await _read(self.accessor, path, entry)
 
-    async def read_many(
+    async def batch_read(
         self,
         paths: list[PathSpec],
         limit: int,
         entries: list[FileStat | None] | None = None,
     ) -> dict[str, bytes]:
-        return await _read_many(
+        return await _batch_read(
             self.accessor, paths, limit, entries or [None] * len(paths)
         )
 

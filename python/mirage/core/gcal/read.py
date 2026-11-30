@@ -136,7 +136,7 @@ async def _read_event(
     raise enoent(path.virtual)
 
 
-async def read_many(
+async def batch_read(
     accessor: GCalAccessor,
     paths: list[PathSpec],
     limit: int,
@@ -163,7 +163,7 @@ async def read_many(
         try:
             cal_id, day, event_id = _event_of(accessor, calendars, match, path)
         except FileNotFoundError as exc:
-            logger.debug("read_many leaves out %s: %s", path.virtual, exc)
+            logger.debug("batch_read leaves out %s: %s", path.virtual, exc)
             continue
         days.setdefault((cal_id, day), {})[event_id] = path.virtual
     answers: dict[str, bytes] = {}

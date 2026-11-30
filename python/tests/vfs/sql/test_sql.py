@@ -187,7 +187,7 @@ async def test_a_batch_read_answers_its_files_in_a_few_queries(vfs: SqlVFS):
     names = ["/a/big", "/a/sub", "/a/gone", "/a/long", "/gone/x", *small]
     scope = RecordingScope()
     try:
-        got = await vfs.read_many([at(p) for p in names], len(data))
+        got = await vfs.batch_read([at(p) for p in names], len(data))
     finally:
         scope.close()
     assert got == {"/a/big": data, **small}
@@ -195,7 +195,7 @@ async def test_a_batch_read_answers_its_files_in_a_few_queries(vfs: SqlVFS):
     assert sorted(r.path for r in scope.records) == sorted(got)
     scope = RecordingScope()
     try:
-        twice = await vfs.read_many([at("/a/big"), at("/a/big")], len(data))
+        twice = await vfs.batch_read([at("/a/big"), at("/a/big")], len(data))
     finally:
         scope.close()
     assert twice == {"/a/big": data}
@@ -222,7 +222,7 @@ async def test_a_batch_read_fetches_its_rows_a_run_at_a_time(vfs: SqlVFS):
         return await query(sql, params)
 
     vfs.accessor.query = counting  # type: ignore[method-assign]
-    got = await vfs.read_many([at(k) for k in files], 1 << 20)
+    got = await vfs.batch_read([at(k) for k in files], 1 << 20)
     assert got == files
     assert sum("FROM fs_data" in q for q in queries) == 3
 
@@ -238,7 +238,7 @@ async def test_a_batch_read_keeps_an_inode_two_paths_reach_once(vfs: SqlVFS):
     alias = PathSpec.from_str_path("/b/f", vfs_path="a/f")
     scope = RecordingScope()
     try:
-        got = await vfs.read_many([at("/a/f"), alias], 64)
+        got = await vfs.batch_read([at("/a/f"), alias], 64)
     finally:
         scope.close()
     assert got == {"/a/f": b"f" * 6}
@@ -267,7 +267,7 @@ async def test_a_batch_read_fetches_no_row_past_the_size_it_kept(
         return rows
 
     vfs.accessor.query = grown  # type: ignore[method-assign]
-    got = await vfs.read_many([at("/g")], CS * 3)
+    got = await vfs.batch_read([at("/g")], CS * 3)
     assert got == {}
     assert sorted(int(r["chunk_index"] or 0) for r in fetched) == [0, 1]
 
@@ -297,7 +297,7 @@ async def test_a_batch_read_leaves_out_a_file_written_between_its_queries(
         return await query(sql, params)
 
     vfs.accessor.query = racing  # type: ignore[method-assign]
-    got = await vfs.read_many([at("/t"), at("/u"), at("/k")], 64)
+    got = await vfs.batch_read([at("/t"), at("/u"), at("/k")], 64)
     assert landed
     assert got == {"/k": b"kk"}
 
@@ -309,9 +309,9 @@ async def test_a_batch_read_keeps_the_files_that_fit_its_room(vfs: SqlVFS):
     for key, size in (("/f", 16), ("/g", 16), ("/h", 4)):
         await vfs.write(at(key), b"x" * size)
     files = [at("/f"), at("/g"), at("/h")]
-    assert sorted(await vfs.read_many(files, 64, 20)) == ["/f", "/h"]
-    assert await vfs.read_many(files, 64, -1) == {}
-    assert len(await vfs.read_many(files, 64)) == 3
+    assert sorted(await vfs.batch_read(files, 64, 20)) == ["/f", "/h"]
+    assert await vfs.batch_read(files, 64, -1) == {}
+    assert len(await vfs.batch_read(files, 64)) == 3
 
 
 @pytest.mark.asyncio

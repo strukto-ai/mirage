@@ -22,7 +22,7 @@ import { copy } from '@struktoai/mirage-core/core/redis/copy'
 import { create } from '@struktoai/mirage-core/core/redis/create'
 import { exists } from '@struktoai/mirage-core/core/redis/exists'
 import { mkdir } from '@struktoai/mirage-core/core/redis/mkdir'
-import { read, readMany } from '@struktoai/mirage-core/core/redis/read'
+import { read, batchRead } from '@struktoai/mirage-core/core/redis/read'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { readdir, tree } from '@struktoai/mirage-core/core/redis/readdir'
 import { rename } from '@struktoai/mirage-core/core/redis/rename'
@@ -91,7 +91,7 @@ describe.skipIf(skip)('core/redis ops', () => {
     const files = ['/hello.txt', '/sub', '/gone', '/sub/nested.txt', '/hello.txt'].map((p) =>
       spec(p),
     )
-    const [got, records] = await recordingScope(() => readMany(acc, files, 64))
+    const [got, records] = await recordingScope(() => batchRead(acc, files, 64))
     expect(got).toEqual(
       new Map([
         ['/hello.txt', ENC.encode('hello world')],
@@ -102,7 +102,7 @@ describe.skipIf(skip)('core/redis ops', () => {
       ['/hello.txt', 11, true],
       ['/sub/nested.txt', 6, true],
     ])
-    expect([...(await readMany(acc, files, 64, 11)).keys()]).toEqual(['/hello.txt'])
+    expect([...(await batchRead(acc, files, 64, 11)).keys()]).toEqual(['/hello.txt'])
   })
 
   it('every read finds a file by its backend key', async () => {
@@ -112,7 +112,7 @@ describe.skipIf(skip)('core/redis ops', () => {
     await mkdir(acc, spec('/sub'))
     await write(acc, spec('/sub/nested.txt'), ENC.encode('nested'))
     const keyed = PathSpec.fromStrPath('/view/name', 'sub/nested.txt')
-    expect(await readMany(acc, [keyed], 64)).toEqual(
+    expect(await batchRead(acc, [keyed], 64)).toEqual(
       new Map([['/view/name', ENC.encode('nested')]]),
     )
     const chunks: Uint8Array[] = []

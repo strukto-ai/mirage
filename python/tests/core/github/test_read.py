@@ -18,7 +18,7 @@ from mirage.accessor.github import GitHubAccessor
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.core.github.config import GitHubConfig
-from mirage.core.github.read import read, read_many, read_stream
+from mirage.core.github.read import batch_read, read, read_stream
 from mirage.core.github.readdir import readdir
 from mirage.core.github.stat import stat
 from mirage.observe.context import RecordingScope
@@ -139,7 +139,7 @@ async def test_a_read_stamps_the_sha_it_fetched_not_a_newer_one(repo):
 # with: the sha its row names. Bytes that are not UTF-8 come back with no
 # text, so that file is left to its own read.
 @pytest.mark.asyncio
-async def test_read_many_reads_a_batch_in_one_query_and_records_each(repo):
+async def test_batch_read_reads_a_batch_in_one_query_and_records_each(repo):
     files = {
         "a.txt": b"alpha\n",
         "b.txt": b"beta\r\n",
@@ -151,7 +151,7 @@ async def test_read_many_reads_a_batch_in_one_query_and_records_each(repo):
     rows = [await entry_at(readdir, accessor, p) for p in paths]
     scope = RecordingScope()
     try:
-        got = await read_many(accessor, paths, 1 << 20, rows)
+        got = await batch_read(accessor, paths, 1 << 20, rows)
     finally:
         scope.close()
     assert got == {"/gh/a.txt": b"alpha\n", "/gh/b.txt": b"beta\r\n"}
@@ -167,7 +167,7 @@ async def test_read_many_reads_a_batch_in_one_query_and_records_each(repo):
 # every blob whole, so the batch's answer is GitHub's with those two blobs
 # changed, one alias per file in the order they were asked.
 @pytest.mark.asyncio
-async def test_read_many_leaves_out_text_cut_short_or_not_its_bytes(repo):
+async def test_batch_read_leaves_out_text_cut_short_or_not_its_bytes(repo):
     files = {"a.txt": b"alpha\n", "long.txt": b"x" * 64, "latin.txt": b"caf"}
     await repo.create(files)
     accessor = repo.accessor()
@@ -187,14 +187,14 @@ async def test_read_many_leaves_out_text_cut_short_or_not_its_bytes(repo):
             }
         },
     )
-    got = await read_many(accessor, paths, 1 << 20, rows)
+    got = await batch_read(accessor, paths, 1 << 20, rows)
     assert got == {"/gh/a.txt": b"alpha\n"}
 
 
 # A file past the limit, a folder and a path with no row are left out
 # before anything is asked.
 @pytest.mark.asyncio
-async def test_read_many_asks_nothing_for_a_file_it_leaves_out(repo):
+async def test_batch_read_asks_nothing_for_a_file_it_leaves_out(repo):
     await repo.create({"a.txt": b"alpha", "src/b.txt": b"b"})
     accessor = repo.accessor()
     a, src = _at("a.txt", "/gh"), _at("src", "/gh")
@@ -204,7 +204,7 @@ async def test_read_many_asks_nothing_for_a_file_it_leaves_out(repo):
         None,
     ]
     gone = _at("gone.txt", "/gh")
-    assert await read_many(accessor, [a, src, gone], 4, rows) == {}
+    assert await batch_read(accessor, [a, src, gone], 4, rows) == {}
     assert await repo.count("graphql") == 0
 
 
@@ -308,13 +308,13 @@ async def test_a_read_off_github_com_or_with_a_token_asks_the_blob(
 # GraphQL refuses a call with no credential, so a batch asks nothing and
 # leaves each file to its own read.
 @pytest.mark.asyncio
-async def test_an_anonymous_read_many_asks_nothing(repo, monkeypatch):
+async def test_an_anonymous_batch_read_asks_nothing(repo, monkeypatch):
     await repo.create({"a.txt": b"alpha"})
     _on_github_com(repo, monkeypatch)
     accessor = _anonymous(repo)
     path = _at("a.txt", "/gh")
     row = await entry_at(readdir, accessor, path)
-    assert await read_many(accessor, [path], 1 << 20, [row]) == {}
+    assert await batch_read(accessor, [path], 1 << 20, [row]) == {}
     assert await repo.count("graphql") == 0
 
 

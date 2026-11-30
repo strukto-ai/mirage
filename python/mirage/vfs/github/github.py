@@ -18,7 +18,7 @@ from mirage.accessor.github import GitHubAccessor, GitHubAccount
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.core.github.config import GhConfig, GitHubConfig
 from mirage.core.github.constants import COMMIT_SHA, WALK_LIMIT
-from mirage.core.github.read import read_many as _read_many
+from mirage.core.github.read import batch_read as _batch_read
 from mirage.core.github.read import read_stream as _read_stream
 from mirage.core.github.readdir import readdir as _readdir
 from mirage.core.github.search import files_containing as _files_containing
@@ -173,13 +173,13 @@ class GitHubVFS(BaseVFS):
     ) -> ByteSource:
         return _read_stream(self.accessor, path, entry)
 
-    async def read_many(
+    async def batch_read(
         self,
         paths: list[PathSpec],
         limit: int,
         entries: list[FileStat | None] | None = None,
     ) -> dict[str, bytes]:
-        return await _read_many(
+        return await _batch_read(
             self.accessor, paths, limit, entries or [None] * len(paths)
         )
 

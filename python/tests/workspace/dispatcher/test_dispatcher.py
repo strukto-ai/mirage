@@ -2912,7 +2912,7 @@ async def test_a_read_ahead_keeps_what_one_batch_answers():
     try:
         with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
             await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[_path("/r/b"), _path("/r/secret/c")],
             )
@@ -2937,7 +2937,7 @@ async def test_a_read_ahead_reads_only_the_files_listed_small():
             ],
         )
         await ws.dispatch(
-            "read_many", _path("/r/a"), paths=[_path("/r/big"), _path("/r/b")]
+            "batch_read", _path("/r/a"), paths=[_path("/r/big"), _path("/r/b")]
         )
         assert vfs.reads == ["/r/a"]
         await ws.dispatch("read", _path("/r/a"))
@@ -2963,7 +2963,7 @@ async def test_a_read_ahead_skips_cache_probes_for_known_directories():
         exists = AsyncMock(wraps=ws.cache.exists)
         ws.cache.exists = exists
         await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/secret"), _path("/r/empty")],
         )
@@ -2978,11 +2978,11 @@ async def test_warm_read_ahead_batches_metadata_lookups():
     vfs = BatchedRAM()
     ws = Workspace({"/r": vfs}, cache=CacheConfig())
     try:
-        await ws.dispatch("read_many", _path("/r/a"), paths=[_path("/r/b")])
+        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
         index = ws.mount("/r").index
         with patch.object(index, "get_many", wraps=index.get_many) as lookup:
             await ws.dispatch(
-                "read_many", _path("/r/a"), paths=[_path("/r/b")]
+                "batch_read", _path("/r/a"), paths=[_path("/r/b")]
             )
         lookup.assert_awaited_once_with(["/r/a", "/r/b"])
         assert vfs.batches == [["/r/a", "/r/b"]]
@@ -2996,7 +2996,7 @@ async def test_warm_read_ahead_batches_metadata_lookups():
 async def test_a_read_ahead_fetches_nothing_a_policy_could_refuse():
     vfs = BatchedRAM()
     with Workspace({"/r/": vfs}, policies=[DenyLocked()]) as ws:
-        await ws.dispatch("read_many", _path("/r/a"), paths=[_path("/r/b")])
+        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
     assert (vfs.batches, vfs.reads) == ([], [])
 
 
@@ -3043,7 +3043,7 @@ async def test_a_read_ahead_on_a_local_mount_holds_each_file_for_one_read(
     vfs = HeldRAM(batched)
     with Workspace({"/r/": vfs}) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3061,7 +3061,7 @@ async def test_a_write_since_the_read_ahead_drops_the_held_file():
     vfs = HeldRAM()
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3079,7 +3079,7 @@ async def test_a_copy_since_the_read_ahead_keeps_its_held_source():
     vfs = HeldRAM()
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3102,7 +3102,7 @@ async def test_a_read_ahead_across_mounts_holds_one_batch_of_bytes():
     }
     with Workspace({"/r/": first, "/s/": second}) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/big"),
             paths=[_path("/s/big")],
             stats=stats,
@@ -3120,7 +3120,7 @@ async def test_a_link_changed_since_the_read_ahead_drops_the_held_files():
         await ws.dispatch("symlink", _path("/r/two"), target="/r/a")
         await ws.dispatch("symlink", _path("/r/one"), target="/r/two")
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/one"),
             paths=[_path("/r/b")],
             stats=_sized(one=2, b=2),
@@ -3149,7 +3149,7 @@ async def test_a_streamed_write_drops_the_held_file_as_it_starts():
 
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3179,7 +3179,7 @@ async def test_a_read_ahead_holds_no_hidden_ruled_unsized_or_empty_file():
     try:
         with Workspace({"/r/": vfs}) as ws:
             batch, _ = await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[
                     _path(p) for p in ("/r/secret/c", "/r/b", "/r/d", "/r/e")
@@ -3209,7 +3209,7 @@ async def test_a_read_ahead_holds_nothing_a_policy_could_judge():
         vfs = HeldRAM(batched=False)
         with Workspace({"/r/": vfs}, policies=[policy]) as ws:
             batch, _ = await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[_path("/r/b")],
                 stats=_sized(a=2, b=2),
@@ -3225,7 +3225,7 @@ async def test_a_read_ahead_holds_no_file_the_read_cache_answers():
     vfs.caches_reads = True
     with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),

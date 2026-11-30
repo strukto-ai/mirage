@@ -214,7 +214,7 @@ def _posted_within(message: DiscordMessage, start: float, end: float) -> bool:
     return snowflake_at(start) <= int(message["id"]) < snowflake_at(end)
 
 
-async def read_many(
+async def batch_read(
     accessor: DiscordAccessor,
     paths: list[PathSpec],
     limit: int,

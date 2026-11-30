@@ -232,12 +232,12 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     for (const [key, body] of small) await ops(vfs).write(at(key), body)
     const query = vi.spyOn(vfs.accessor, 'query')
     const names = ['/a/big', '/a/sub', '/a/gone', '/a/long', '/gone/x', ...small.keys()]
-    const [got, records] = await recordingScope(() => vfs.readMany(names.map(at), data.length))
+    const [got, records] = await recordingScope(() => vfs.batchRead(names.map(at), data.length))
     expect(got).toEqual(new Map([['/a/big', data], ...small]))
     expect(query.mock.calls.length).toBeLessThanOrEqual(9)
     expect(records.map((r) => r.path).sort()).toEqual([...got.keys()].sort())
     const [twice, once] = await recordingScope(() =>
-      vfs.readMany([at('/a/big'), at('/a/big')], data.length),
+      vfs.batchRead([at('/a/big'), at('/a/big')], data.length),
     )
     expect(twice).toEqual(new Map([['/a/big', data]]))
     expect(once.map((r) => r.path)).toEqual(['/a/big'])
@@ -253,7 +253,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     files.set('/long', new Uint8Array(READ_RUN_BYTES + 1).fill(76))
     for (const [key, body] of files) await ops(vfs).write(at(key), body)
     const query = vi.spyOn(vfs.accessor, 'query')
-    expect(await vfs.readMany([...files.keys()].map(at), 1 << 20)).toEqual(files)
+    expect(await vfs.batchRead([...files.keys()].map(at), 1 << 20)).toEqual(files)
     expect(query.mock.calls.filter(([sql]) => sql.includes('FROM fs_data')).length).toBe(3)
   })
 
@@ -265,7 +265,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     await ops(vfs).mkdir(at('/a'))
     await ops(vfs).write(at('/a/f'), enc.encode('ffffff'))
     const alias = PathSpec.fromStrPath('/b/f', 'a/f')
-    const [got, records] = await recordingScope(() => vfs.readMany([at('/a/f'), alias], 64))
+    const [got, records] = await recordingScope(() => vfs.batchRead([at('/a/f'), alias], 64))
     expect(got).toEqual(new Map([['/a/f', enc.encode('ffffff')]]))
     expect(records.map((r) => r.path)).toEqual(['/a/f'])
   })
@@ -286,7 +286,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
       if (sql.includes('FROM fs_data')) fetched.push(...rows)
       return rows
     })
-    const got = await vfs.readMany([at('/g')], DEFAULT_CHUNK_SIZE * 3)
+    const got = await vfs.batchRead([at('/g')], DEFAULT_CHUNK_SIZE * 3)
     expect(got).toEqual(new Map())
     expect(fetched.map((r) => Number(r.chunk_index)).sort()).toEqual([0, 1])
   })
@@ -310,7 +310,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
       }
       return query(sql, params)
     })
-    const got = await vfs.readMany([at('/t'), at('/u'), at('/k')], 64)
+    const got = await vfs.batchRead([at('/t'), at('/u'), at('/k')], 64)
     expect(landed).toBe(true)
     expect(got).toEqual(new Map([['/k', enc.encode('kk')]]))
   })
@@ -326,9 +326,9 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
       await ops(vfs).write(at(key), new Uint8Array(size))
     }
     const files = ['/f', '/g', '/h'].map(at)
-    expect([...(await vfs.readMany(files, 64, [], 20)).keys()].sort()).toEqual(['/f', '/h'])
-    expect((await vfs.readMany(files, 64, [], -1)).size).toBe(0)
-    expect((await vfs.readMany(files, 64)).size).toBe(3)
+    expect([...(await vfs.batchRead(files, 64, [], 20)).keys()].sort()).toEqual(['/f', '/h'])
+    expect((await vfs.batchRead(files, 64, [], -1)).size).toBe(0)
+    expect((await vfs.batchRead(files, 64)).size).toBe(3)
   })
 
   it('declines a subtree over the listing limit and never returns a partial tree', async () => {

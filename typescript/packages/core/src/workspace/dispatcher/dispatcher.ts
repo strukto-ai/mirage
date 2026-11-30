@@ -1034,13 +1034,13 @@ export class Dispatcher {
     if (name === 'read' && (stream !== undefined || direct !== undefined || warm !== undefined))
       kwargs = own
     if (name === 'stat' && fresh !== undefined) kwargs = own
-    if (name === 'read_many') {
+    if (name === 'batch_read') {
       const { paths, stats, hold } = (kwargs ?? {}) as {
         paths?: PathSpec[]
         stats?: Map<string, FileStat>
         hold?: boolean
       }
-      const batch = await this.readMany(
+      const batch = await this.batchRead(
         [path, ...(paths ?? [])],
         issuer,
         caller,
@@ -1640,13 +1640,13 @@ export class Dispatcher {
    * mount that holds its data locally and keeps reads too, whose read the read
    * cache answers. A mount whose writes are conditional keeps reads (it is
    * refused at load otherwise), so each read there publishes the version it saw
-   * for the write that follows. A store that reads a batch (`readMany`) is asked once for
+   * for the write that follows. A store that reads a batch (`batchRead`) is asked once for
    * the rest of its files; any other is asked for each file its listing, or the
    * stat the caller made of it (`stats`, by path), sizes within
    * READ_AHEAD_BYTES. A failure is logged and dropped: the read that follows
-   * meets it itself. Mirrors Python's Dispatcher._read_many.
+   * meets it itself. Mirrors Python's Dispatcher._batch_read.
    */
-  private async readMany(
+  private async batchRead(
     typed: readonly PathSpec[],
     issuer: symbol | undefined,
     caller: Caller | undefined,
@@ -1738,7 +1738,7 @@ export class Dispatcher {
     const warm = async (): Promise<void> => {
       for (const [mount, manager, paths] of batches.values()) {
         await mount.ensureReady()
-        const batched = mount.vfs.supports('readMany')
+        const batched = mount.vfs.supports('batchRead')
         const entries = await mount.index.getMany(paths.map((p) => p.virtual))
         const wanted: PathSpec[] = []
         for (const p of paths) {
@@ -1775,7 +1775,7 @@ export class Dispatcher {
         })
         if (batched) {
           settle(
-            mount.readMany(
+            mount.batchRead(
               wanted.map((p) => p.virtual),
               READ_AHEAD_BYTES,
             ),
@@ -1804,7 +1804,7 @@ export class Dispatcher {
    * at most READ_AHEAD_BYTES, an empty one (whose read asks whether a directory
    * is there), one past the room the batch has left, one the walk declines and
    * one refused here is left to its own read. The mount reads the rest in one
-   * call (`MountEntry.readMany`), which observes its index once for all of
+   * call (`MountEntry.batchRead`), which observes its index once for all of
    * them. Mirrors Python's Dispatcher._read_held.
    *
    * @param mount the mount, which holds its data locally or is a store in a
@@ -1847,7 +1847,7 @@ export class Dispatcher {
     if (admitted.length === 0) return held
     let read: Map<string, Uint8Array>
     try {
-      read = await mount.readMany(
+      read = await mount.batchRead(
         admitted.map(([, call]) => call.path.virtual),
         READ_AHEAD_BYTES,
         heldBytes,

@@ -2472,21 +2472,21 @@ export class MountEntry {
    * a batch and one file after another otherwise. For the dispatcher's
    * read-ahead, once it has walked and followed each path; keyed by virtual
    * path, a file left out is read on its own later. Mirrors Python's
-   * `read_many`.
+   * `batch_read`.
    *
    * @param paths the files, as virtual paths.
    * @param limit the most bytes worth fetching for one file.
    * @param heldBytes the bytes the batch this read is for already holds,
    *   which what it builds must fit beside.
    */
-  async readMany(
+  async batchRead(
     paths: readonly string[],
     limit: number,
     heldBytes = 0,
   ): Promise<Map<string, Uint8Array>> {
     return this.use(() =>
       this.framed(() =>
-        this.batchRead(
+        this.batchReadScopes(
           paths.map((p) => this.scope(p)),
           limit,
           heldBytes,
@@ -2517,15 +2517,15 @@ export class MountEntry {
    * grown while it read. A VFS with no batch read has each file read as its
    * own whole read reads it (`readEach`), and one longer than `limit`, one
    * that does not fit in what is left, or one that fails is left out. Either
-   * way the index is observed once. Mirrors Python's `_read_many`.
+   * way the index is observed once. Mirrors Python's `_batch_read`.
    */
-  private async batchRead(
+  private async batchReadScopes(
     scopes: PathSpec[],
     limit: number,
     heldBytes: number,
   ): Promise<Map<string, Uint8Array>> {
     const index = this.index
-    if (!this.vfs.supports('readMany')) {
+    if (!this.vfs.supports('batchRead')) {
       const read = await this.readEach(scopes, limit, heldBytes)
       await this.observe(
         index,
@@ -2533,7 +2533,7 @@ export class MountEntry {
       )
       return read
     }
-    const wants = this.wants('readMany')
+    const wants = this.wants('batchRead')
     const handed: Handed[] = []
     for (const scope of scopes) {
       const one: { -readonly [K in keyof Handed]: Handed[K] } = {}
@@ -2544,7 +2544,7 @@ export class MountEntry {
     const free = memoryRoom()
     const result = inRoom(
       scopes,
-      await this.vfs.readMany(scopes, limit, handed, free === null ? null : free - heldBytes),
+      await this.vfs.batchRead(scopes, limit, handed, free === null ? null : free - heldBytes),
       heldBytes,
     )
     await this.observe(
