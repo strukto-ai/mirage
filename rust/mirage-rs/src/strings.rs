@@ -157,11 +157,34 @@ impl Strings {
     }
 
     /// Settle what the input on hand decides, keeping what a start not
-    /// yet settled may still read.
+    /// yet settled may still read. One-byte characters go out a run at a
+    /// time. A push per byte stores the vector's length each time, and that
+    /// store stalls behind the byte's own when the buffer sits in a
+    /// transparent huge page, where glibc 2.42 and later leave it once the
+    /// heap has grown.
     fn scan(&mut self, out: &mut Vec<u8>) {
         let width = self.width as u64;
         loop {
             if let Some(mut at) = self.printing {
+                if self.width == 1 {
+                    let from = usize::try_from(at - self.base).unwrap_or(usize::MAX);
+                    let rest = self.buf.get(from..).unwrap_or_default();
+                    let run = rest
+                        .iter()
+                        .position(|&byte| !self.printable(u32::from(byte)))
+                        .unwrap_or(rest.len());
+                    let ended = run < rest.len();
+                    out.extend_from_slice(&rest[..run]);
+                    at += run as u64;
+                    if ended {
+                        out.extend_from_slice(&self.separator);
+                        self.printing = None;
+                        self.pos = at + 1;
+                        continue;
+                    }
+                    self.printing = Some(at);
+                    break;
+                }
                 while let Some(c) = self.char_at(at) {
                     if !self.printable(c) {
                         out.extend_from_slice(&self.separator);
@@ -200,10 +223,15 @@ impl Strings {
             }
             if count >= self.min_len {
                 self.header(self.pos, out);
-                let mut from = self.pos;
-                while from < at {
-                    out.push(self.char_at(from).unwrap_or_default() as u8);
-                    from += width;
+                if self.width == 1 {
+                    let from = (self.pos - self.base) as usize;
+                    out.extend_from_slice(&self.buf[from..(at - self.base) as usize]);
+                } else {
+                    let mut from = self.pos;
+                    while from < at {
+                        out.push(self.char_at(from).unwrap_or_default() as u8);
+                        from += width;
+                    }
                 }
                 self.printing = Some(at);
                 continue;

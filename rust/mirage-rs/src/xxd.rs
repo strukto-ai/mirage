@@ -264,11 +264,6 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     })
 }
 
-fn hex(out: &mut Vec<u8>, byte: u8, digits: &[u8; 16]) {
-    out.push(digits[usize::from(byte >> 4)]);
-    out.push(digits[usize::from(byte & 15)]);
-}
-
 /// The default dump: an offset, the octets in hex groups padded to a full
 /// line's width, and their printable ASCII. `-b` writes each octet in
 /// binary, `-e` each group's octets in reverse with a short group pushed to
@@ -297,21 +292,19 @@ struct Dump {
 }
 
 impl Dump {
+    /// One line, written through a slice of the space it takes. A push per
+    /// byte stores the vector's length each time, and that store stalls
+    /// behind the byte's own when the buffer sits in a transparent huge
+    /// page, where glibc 2.42 and later leave it once the heap has grown.
     fn render(&self, offset: u64, row: &[u8], out: &mut Vec<u8>) {
-        let start = out.len();
-        if self.decimal {
-            let text = offset.to_string();
-            out.resize(out.len() + 8usize.saturating_sub(text.len()), b'0');
-            out.extend_from_slice(text.as_bytes());
-        } else {
-            let count = (u64::BITS - offset.leading_zeros()).div_ceil(4).max(8) as usize;
-            crate::integer::digits(offset, 16, count, out);
-            if self.uppercase {
-                out[start..].make_ascii_uppercase();
-            }
-        }
-        out.extend_from_slice(b": ");
         let digits = if self.uppercase { UPPER } else { LOWER };
+        let mut text = [0; 21];
+        let number = crate::integer::decimal_bytes(offset, false, &mut text);
+        let lead = if self.decimal {
+            number.len().max(8)
+        } else {
+            (u64::BITS - offset.leading_zeros()).div_ceil(4).max(8) as usize
+        };
         let groups = self.cols.div_ceil(self.group);
         let width = if self.little {
             groups * self.group * 2
@@ -321,38 +314,64 @@ impl Dump {
             self.cols * 2
         } + groups
             - 1;
+        let filled = row.len().div_ceil(self.group);
+        let used = if self.little {
+            filled * self.group * 2
+        } else if self.bits {
+            row.len() * 8
+        } else {
+            row.len() * 2
+        } + filled.saturating_sub(1);
+        let text_at = lead + 2 + used.max(width) + 2;
         let start = out.len();
+        out.resize(start + text_at + row.len() + 1, b' ');
+        let line = &mut out[start..];
+        if self.decimal {
+            line[..lead - number.len()].fill(b'0');
+            line[lead - number.len()..lead].copy_from_slice(number);
+        } else {
+            for (place, slot) in line[..lead].iter_mut().rev().enumerate() {
+                *slot = digits[(offset >> (place * 4)) as usize & 15];
+            }
+        }
+        line[lead] = b':';
+        let mut at = lead + 2;
         for (index, group) in row.chunks(self.group).enumerate() {
             if index > 0 {
-                out.push(b' ');
+                at += 1;
             }
             if self.little {
-                out.resize(out.len() + (self.group - group.len()) * 2, b' ');
+                at += (self.group - group.len()) * 2;
                 for &byte in group.iter().rev() {
-                    hex(out, byte, digits);
+                    line[at] = digits[usize::from(byte >> 4)];
+                    line[at + 1] = digits[usize::from(byte & 15)];
+                    at += 2;
                 }
             } else if self.bits {
                 for &byte in group {
-                    out.extend((0..8).rev().map(|bit| b'0' + (byte >> bit & 1)));
+                    for (bit, slot) in line[at..at + 8].iter_mut().enumerate() {
+                        *slot = b'0' + (byte >> (7 - bit) & 1);
+                    }
+                    at += 8;
                 }
             } else {
                 for &byte in group {
-                    hex(out, byte, digits);
+                    line[at] = digits[usize::from(byte >> 4)];
+                    line[at + 1] = digits[usize::from(byte & 15)];
+                    at += 2;
                 }
             }
         }
-        let used = out.len() - start;
-        out.resize(out.len() + width.saturating_sub(used) + 2, b' ');
-        out.extend(row.iter().map(|&byte| {
-            if self.ebcdic {
+        for (slot, &byte) in line[text_at..].iter_mut().zip(row) {
+            *slot = if self.ebcdic {
                 EBCDIC[usize::from(byte >> 6)][usize::from(byte & 63)]
             } else if (32..127).contains(&byte) {
                 byte
             } else {
                 b'.'
-            }
-        }));
-        out.push(b'\n');
+            };
+        }
+        line[text_at + row.len()] = b'\n';
     }
 
     fn row(&mut self, row: &[u8], out: &mut Vec<u8>) {
@@ -479,21 +498,30 @@ impl Stream for Include {
             }
         }
         let digits = if self.uppercase { UPPER } else { LOWER };
-        for &byte in input {
-            if self.count > 0 {
-                out.push(b',');
-                if self.count % self.cols as u64 == 0 {
-                    out.push(b'\n');
-                } else {
-                    out.push(b' ');
+        let mut block = [0; 8 * 512];
+        for octets in input.chunks(512) {
+            let mut at = 0;
+            for &byte in octets {
+                if self.count > 0 {
+                    block[at] = b',';
+                    block[at + 1] = if self.count % self.cols as u64 == 0 {
+                        b'\n'
+                    } else {
+                        b' '
+                    };
+                    at += 2;
                 }
+                if self.count % self.cols as u64 == 0 {
+                    block[at..at + 2].copy_from_slice(b"  ");
+                    at += 2;
+                }
+                block[at..at + 2].copy_from_slice(if self.uppercase { b"0X" } else { b"0x" });
+                block[at + 2] = digits[usize::from(byte >> 4)];
+                block[at + 3] = digits[usize::from(byte & 15)];
+                at += 4;
+                self.count += 1;
             }
-            if self.count % self.cols as u64 == 0 {
-                out.extend_from_slice(b"  ");
-            }
-            out.extend_from_slice(if self.uppercase { b"0X" } else { b"0x" });
-            hex(out, byte, digits);
-            self.count += 1;
+            out.extend_from_slice(&block[..at]);
         }
         Ok(())
     }
@@ -525,12 +553,20 @@ struct Plain {
 
 impl Stream for Plain {
     fn feed(&mut self, input: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
-        out.reserve(input.len() * 2 + input.len() / self.cols.max(1));
+        let breaks = (self.column + input.len())
+            .checked_div(self.cols)
+            .unwrap_or(0);
+        let start = out.len();
+        out.resize(start + input.len() * 2 + breaks, b'\n');
+        let room = &mut out[start..];
+        let mut at = 0;
         for &byte in input {
-            hex(out, byte, self.digits);
+            room[at] = self.digits[usize::from(byte >> 4)];
+            room[at + 1] = self.digits[usize::from(byte & 15)];
+            at += 2;
             self.column += 1;
             if self.column == self.cols {
-                out.push(b'\n');
+                at += 1;
                 self.column = 0;
             }
         }
@@ -834,6 +870,39 @@ mod tests {
         let config = r#"{"mode":"include","cols":12,"uppercase":true,"capitalize":false}"#;
         assert_eq!(dump(config, &[b"\xab"]), "  0XAB\n");
         assert_eq!(dump(config, &[]), "");
+    }
+
+    // -i writes its literals a block of 512 octets at a time and -p a feed
+    // at a time, so lines that cross a block or a feed must come out as one
+    // line written per octet would.
+    #[test]
+    fn include_and_plain_lines_run_across_blocks_and_feeds() {
+        let data: Vec<u8> = (0..1300u32).map(|n| (n * 7 + n / 5) as u8).collect();
+        let pieces: Vec<&[u8]> = data.chunks(97).collect();
+        let literals = data
+            .chunks(12)
+            .map(|line| {
+                let line: Vec<String> = line.iter().map(|byte| format!("0x{byte:02x}")).collect();
+                format!("  {}", line.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join(",\n")
+            + "\n";
+        let config = r#"{"mode":"include","cols":12,"uppercase":false,"capitalize":false}"#;
+        assert_eq!(dump(config, &[&data]), literals);
+        assert_eq!(dump(config, &pieces), literals);
+        let hex: String = data
+            .chunks(30)
+            .map(|line| {
+                line.iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        let config = r#"{"mode":"plain","uppercase":false,"cols":30}"#;
+        assert_eq!(dump(config, &[&data]), hex);
+        assert_eq!(dump(config, &pieces), hex);
     }
 
     #[test]
