@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { WriteBatch } from '../cache/write_batch.ts'
 import { type ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
@@ -55,6 +56,10 @@ export interface FilesOptions {
   // The workspace clock a logged op is timed and stamped on; unset is the
   // system clock.
   clock?: Clock
+  // The workspace's write admission past a capture, which `batchWrite` takes
+  // once for all its files; the host's facades carry it, and a command's
+  // files, whose writes its line already let in, do not.
+  admitWrite?: (<T>(write: () => Promise<T>) => Promise<T>) | null
 }
 
 // TypeScript has no package-private: the class assigns these from its static
@@ -165,6 +170,7 @@ export class Files {
   private readonly follow: FollowOperands | null
   private readonly logOps: boolean
   private readonly clock: Clock
+  private readonly admitWrite: (<T>(write: () => Promise<T>) => Promise<T>) | null
   /**
    * The mount whose command scope these files run in, null for a run across
    * mounts; undefined where nothing said one, which the async context
@@ -200,6 +206,7 @@ export class Files {
     this.logOps = options.logOps ?? true
     this.served = options.served
     this.clock = options.clock ?? new SystemClock()
+    this.admitWrite = options.admitWrite ?? null
   }
 
   private options(): FilesOptions {
@@ -209,6 +216,7 @@ export class Files {
       sessionId: this.sessionId,
       records: this.recorded,
       clock: this.clock,
+      admitWrite: this.admitWrite,
     }
   }
 
@@ -530,6 +538,45 @@ export class Files {
   ): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
     await this.through('write', path, [bytes], {}, sessionId)
+  }
+
+  /**
+   * Write several files together. Each file is written as `write` writes it,
+   * past every check of its own; the files a store writes as a batch
+   * (`batchWrite`) go to it in one request, where they land together or not
+   * at all, and every other file lands on its own. A file whose name another
+   * write holds lands on its own after it. The batch is let in past a
+   * capture (a snapshot, a copy) once, as one write, so a capture never lets
+   * in some of its files and holds the rest. `files` names no file twice.
+   * Resolves one answer per file, in order: null for a file written, else why
+   * it was not. Mirrors Python's `batch_write`.
+   */
+  async batchWrite(
+    files: readonly (readonly [string | PathSpec, Uint8Array])[],
+    sessionId?: string,
+  ): Promise<(Error | null)[]> {
+    const batch = files.length > 1 ? new WriteBatch(files.length) : null
+    const all = (): Promise<(Error | null)[]> =>
+      Promise.all(
+        files.map(async ([path, data]) => {
+          const seat = batch?.seat() ?? null
+          try {
+            await this.through(
+              'write',
+              path,
+              [data],
+              seat === null ? {} : { batch: seat },
+              sessionId,
+            )
+            return null
+          } catch (err) {
+            return err instanceof Error ? err : new Error(String(err))
+          } finally {
+            seat?.leave()
+          }
+        }),
+      )
+    return batch === null || this.admitWrite === null ? all() : this.admitWrite(all)
   }
 
   /**

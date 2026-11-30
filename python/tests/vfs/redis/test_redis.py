@@ -19,6 +19,8 @@ from unittest.mock import patch
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.errors.types import QuotaExceededError
+from mirage.types import PathSpec
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.redis import RedisVFS
 
@@ -97,3 +99,37 @@ async def test_a_capped_redis_mount_refuses_growth_and_parallel_writers_stop_at_
     finally:
         await data.accessor.store.clear()
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_capped_batch_is_counted_whole_or_refused_whole(redis_prefix):
+    # A batch reserves every file before its one transaction: one that fits
+    # is counted, and one that would pass the cap refuses whole, its files
+    # absent and the count where it was.
+    if not REDIS_URL:
+        pytest.skip("REDIS_URL not set")
+    data = RedisVFS(url=REDIS_URL, key_prefix=redis_prefix, capacity=10)
+    store = data.accessor.store
+    try:
+        await store.add_dir("/")
+        await data.batch_write(
+            [
+                (PathSpec.from_str_path("/a"), b"1234"),
+                (PathSpec.from_str_path("/b"), b"56"),
+            ]
+        )
+        assert data.usage is not None
+        assert (data.usage.used, data.usage.pending) == (6, 0)
+        with pytest.raises(QuotaExceededError):
+            await data.batch_write(
+                [
+                    (PathSpec.from_str_path("/c"), b"78"),
+                    (PathSpec.from_str_path("/d"), b"9012"),
+                ]
+            )
+        assert await store.get_file("/c") is None
+        assert await store.get_file("/d") is None
+        assert (data.usage.used, data.usage.pending) == (6, 0)
+    finally:
+        await store.clear()
+        await data.close()

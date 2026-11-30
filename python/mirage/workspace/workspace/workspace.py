@@ -674,6 +674,7 @@ class Workspace:
             bind=self._bind_session,
             records=self._op_log,
             clock=self._clock,
+            admit=self._admit_write,
         )
         self._kernel_mounts = KernelMounts(
             self._files, self._session_mgr, lambda: self._sync_bridge.loop

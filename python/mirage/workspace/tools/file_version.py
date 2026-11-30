@@ -14,11 +14,14 @@
 
 import base64
 import hashlib
+import logging
 import posixpath
 
 from mirage.errors.fs import stale_write
 from mirage.utils.path import resolve_path
 from mirage.workspace.files import Files, reader_of
+
+logger = logging.getLogger(__name__)
 
 
 def fingerprint(content: bytes) -> str:
@@ -61,7 +64,7 @@ class FileVersionTracker:
         self._writes: dict[str, int] = {}
         self._seen: set[str] = set()
 
-    def _key(self, path: str) -> str:
+    def key(self, path: str) -> str:
         """The stamp key for a path: one key per file, not per spelling.
 
         `ops.read` and `ops.write` follow the namespace symlink table, so
@@ -118,7 +121,7 @@ class FileVersionTracker:
         Args:
             path (str): Virtual path.
         """
-        return not self._enabled or self._key(path) in self._seen
+        return not self._enabled or self.key(path) in self._seen
 
     def mark_seen(self, path: str) -> None:
         """Record that the agent was shown all of the file.
@@ -127,7 +130,7 @@ class FileVersionTracker:
             path (str): Virtual path.
         """
         if self._enabled:
-            self._seen.add(self._key(path))
+            self._seen.add(self.key(path))
 
     async def read(self, path: str) -> bytes:
         """Read a file and record what the agent was shown.
@@ -144,7 +147,7 @@ class FileVersionTracker:
         Returns:
             bytes: The stored bytes.
         """
-        key = self._key(path)
+        key = self.key(path)
         writes = self._writes.get(key)
         content = await self.vfs.read(path)
         if not self._enabled:
@@ -169,7 +172,7 @@ class FileVersionTracker:
         content = await self.vfs.read(path)
         if not self._enabled:
             return content
-        key = self._key(path)
+        key = self.key(path)
         version = fingerprint(content)
         read_version = self._read_versions.get(key)
         if read_version is not None and read_version != version:
@@ -177,40 +180,51 @@ class FileVersionTracker:
         self._edit_versions[key] = version
         return content
 
-    async def write(self, path: str, content: str) -> None:
-        """Write a file, refusing if it moved since it was read.
+    async def batch_write(
+        self, files: list[tuple[str, str]], edits: bool = False
+    ) -> list[Exception | None]:
+        """Write files, one or several, refusing all of them when any
+        moved since it was read: every stamp is checked before any file
+        is written. The files then go through ``Files.batch_write``, so a
+        store that writes a batch lands them together, and each file
+        written is stamped with what a later read returns. A file whose
+        stamp cannot be read back is still answered as written; it keeps
+        the stamps it had, so the next write or edit of it asks for a
+        fresh read.
 
         Args:
-            path (str): Virtual path.
-            content (str): Text to write.
+            files (list[tuple[str, str]]): each virtual path with its
+                text; no file twice.
+            edits (bool): check each file against the stamp its read for
+                edit took (``read_for_edit``), rather than its read stamp.
+
+        Returns:
+            list[Exception | None]: one answer per file, in order: None
+            for a file written, else why it was not.
 
         Raises:
-            StaleWriteError: The file moved since it was last read.
+            StaleWriteError: A file moved since it was last read.
         """
-        key = self._key(path)
+        keys = [self.key(path) for path, _ in files]
         if self._enabled:
-            read_version = self._read_versions.get(key)
-            if read_version is not None:
-                await self._assert_version(path, read_version)
-        await self.vfs.write(path, content.encode("utf-8"))
-        await self._record_write(path, key)
-        if self._enabled:
-            self._seen.add(key)
-
-    async def write_edit(self, path: str, content: str) -> None:
-        """Write an edit, refusing if it moved since it was read for edit.
-
-        Args:
-            path (str): Virtual path.
-            content (str): Text to write.
-
-        Raises:
-            StaleWriteError: The file moved since it was read for edit.
-        """
-        key = self._key(path)
-        if self._enabled:
-            edit_version = self._edit_versions.get(key)
-            if edit_version is not None:
-                await self._assert_version(path, edit_version)
-        await self.vfs.write(path, content.encode("utf-8"))
-        await self._record_write(path, key)
+            stamps = self._edit_versions if edits else self._read_versions
+            for (path, _), key in zip(files, keys, strict=True):
+                expected = stamps.get(key)
+                if expected is not None:
+                    await self._assert_version(path, expected)
+        outcomes = await self.vfs.batch_write(
+            [(path, content.encode("utf-8")) for path, content in files]
+        )
+        for (path, _), key, outcome in zip(files, keys, outcomes, strict=True):
+            if outcome is not None:
+                continue
+            try:
+                await self._record_write(path, key)
+            except Exception as exc:
+                logger.debug(
+                    "stamping %s after its write failed: %s", path, exc
+                )
+                continue
+            if self._enabled and not edits:
+                self._seen.add(key)
+        return outcomes

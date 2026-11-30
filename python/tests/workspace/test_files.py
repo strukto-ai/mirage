@@ -1236,3 +1236,186 @@ async def test_a_policys_read_leaves_the_op_it_judges_on_the_op_log():
         ]
     finally:
         await ws.close()
+
+
+class _DenyOne(Policy):
+    async def pre_vfs(self, ctx: VfsContext) -> Action | None:
+        refused = ctx.write and ctx.path.virtual == "/rw/no"
+        return Deny("sealed\n") if refused else None
+
+
+def _counted(vfs: RAMVFS) -> list[list[str]]:
+    """Note each batch the VFS is handed, by its files' paths."""
+    asked: list[list[str]] = []
+    batch_write = vfs.batch_write
+
+    async def counting(files: list[tuple[PathSpec, bytes]]) -> None:
+        asked.append([spec.virtual for spec, _ in files])
+        await batch_write(files)
+
+    vfs.batch_write = counting  # type: ignore[method-assign]
+    return asked
+
+
+class TestBatchWrite:
+    @pytest.mark.asyncio
+    async def test_each_store_takes_its_files_in_one_request(self, tmp_path):
+        # Two RAM mounts take theirs in one request each; a disk mount,
+        # which writes no batch, takes each file on its own. Every file
+        # reads back, from the read cache too, and is recorded once.
+        one, two = RAMVFS(), RAMVFS()
+        asked_one, asked_two = _counted(one), _counted(two)
+        ws = Workspace(
+            {"/a/": one, "/b/": two, "/d/": DiskVFS(str(tmp_path))},
+            mode=MountMode.WRITE,
+            cache=CacheConfig(limit="1MB"),
+        )
+        try:
+            await ws.vfs.write("/a/x", b"old")
+            assert await ws.vfs.read("/a/x") == b"old"
+            ws.vfs.records.clear()
+            failures = await ws.vfs.batch_write(
+                [
+                    ("/a/x", b"new"),
+                    ("/b/y", b"why"),
+                    ("/a/z", b"zed"),
+                    ("/d/w", b"disk"),
+                ]
+            )
+            assert failures == [None, None, None, None]
+            assert sorted(map(sorted, asked_one)) == [["/a/x", "/a/z"]]
+            assert asked_two == [["/b/y"]]
+            assert await ws.vfs.read("/a/x") == b"new"
+            assert await ws.vfs.read("/a/z") == b"zed"
+            assert await ws.vfs.read("/b/y") == b"why"
+            assert (tmp_path / "w").read_bytes() == b"disk"
+            writes = sorted(r.path for r in ws.vfs.records if r.op == "write")
+            assert writes == ["/a/x", "/a/z", "/b/y", "/d/w"]
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_a_batch_is_let_in_past_a_capture_once(self):
+        # Its files count as one write under way: a capture that starts
+        # between two of them never holds one back while the other waits
+        # on the batch, which would stall both until the capture gave up.
+        vfs = RAMVFS()
+        ws = Workspace({"/": vfs}, mode=MountMode.WRITE)
+        under_way: list[int] = []
+        batch_write = vfs.batch_write
+
+        async def counting(files: list[tuple[PathSpec, bytes]]) -> None:
+            under_way.append(ws._writes)
+            await batch_write(files)
+
+        vfs.batch_write = counting  # type: ignore[method-assign]
+        try:
+            failures = await ws.vfs.batch_write([("/x", b"x"), ("/y", b"y")])
+            assert failures == [None, None]
+            assert under_way == [1]
+            assert ws._writes == 0
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_a_cancelled_file_holds_the_batch_until_the_rest_land(self):
+        # One store's request is cancelled while another's still runs: the
+        # batch is raised only once that one lands, so its write counts as
+        # under way the whole time and a capture can never start between.
+        cut, slow = RAMVFS(), RAMVFS()
+        ws = Workspace({"/cut/": cut, "/slow/": slow}, mode=MountMode.WRITE)
+        gate = asyncio.Event()
+        started = asyncio.Event()
+        slow_write = slow.batch_write
+
+        async def cancelled(files: list[tuple[PathSpec, bytes]]) -> None:
+            raise asyncio.CancelledError
+
+        async def waiting(files: list[tuple[PathSpec, bytes]]) -> None:
+            started.set()
+            await gate.wait()
+            await slow_write(files)
+
+        cut.batch_write = cancelled  # type: ignore[method-assign]
+        slow.batch_write = waiting  # type: ignore[method-assign]
+        try:
+            batch = asyncio.ensure_future(
+                ws.vfs.batch_write(
+                    [
+                        ("/cut/a", b"a"),
+                        ("/cut/b", b"b"),
+                        ("/slow/c", b"c"),
+                        ("/slow/d", b"d"),
+                    ]
+                )
+            )
+            await started.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not batch.done()
+            assert ws._writes == 1
+            gate.set()
+            with pytest.raises(asyncio.CancelledError):
+                await batch
+            assert ws._writes == 0
+            assert await ws.vfs.read("/slow/c") == b"c"
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_each_file_meets_every_check_of_its_own(self):
+        # A read-only mount and a policy's refusal fail their own files
+        # before the request; the rest of the batch still lands.
+        rw = RAMVFS()
+        asked = _counted(rw)
+        ws = Workspace(
+            {
+                "/ro/": (RAMVFS(), MountMode.READ),
+                "/rw/": (rw, MountMode.WRITE),
+            }
+        )
+        try:
+            ws.policies.add(_DenyOne())
+            failures = await ws.vfs.batch_write(
+                [("/ro/x", b"x"), ("/rw/no", b"no"), ("/rw/yes", b"yes")]
+            )
+            assert isinstance(failures[0], PermissionError)
+            assert isinstance(failures[1], PolicyDenied)
+            assert failures[2] is None
+            assert asked == [["/rw/yes"]]
+            assert await ws.vfs.read("/rw/yes") == b"yes"
+            assert not await ws.vfs.exists("/rw/no")
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_a_refused_request_fails_every_file_on_its_store(self):
+        vfs = RAMVFS()
+        ws = Workspace({"/a/": vfs}, mode=MountMode.WRITE)
+        try:
+            await ws.vfs.write("/a/x", b"kept")
+            failures = await ws.vfs.batch_write(
+                [("/a/x", b"lost"), ("/a/gone/y", b"y")]
+            )
+            assert all(isinstance(f, FileNotFoundError) for f in failures)
+            assert await ws.vfs.read("/a/x") == b"kept"
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
+    async def test_two_names_of_one_file_never_wait_on_each_other(self):
+        # A link and its target hold one name: the second write leaves
+        # the batch and lands after the first, instead of waiting for a
+        # batch that waits for it.
+        ws = Workspace({"/a/": RAMVFS()}, mode=MountMode.WRITE)
+        try:
+            await ws.vfs.write("/a/f", b"")
+            await ws.vfs.symlink("/a/link", "f")
+            failures = await asyncio.wait_for(
+                ws.vfs.batch_write([("/a/f", b"one"), ("/a/link", b"two")]),
+                5,
+            )
+            assert failures == [None, None]
+            assert await ws.vfs.read("/a/f") in (b"one", b"two")
+        finally:
+            await ws.close()

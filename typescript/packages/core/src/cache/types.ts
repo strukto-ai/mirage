@@ -94,6 +94,15 @@ export type WriteKind = 'put' | 'copy' | 'delete'
  */
 export type KnownVersions = (keys: readonly string[]) => Promise<Map<string, string>>
 
+/**
+ * One store's batch write: each file's virtual path and whole content, in one
+ * request, answered with what it recorded for each path. Mirrors Python's
+ * `BatchFlush`.
+ */
+export type BatchFlush = (
+  files: readonly (readonly [string, Uint8Array])[],
+) => Promise<ReadonlyMap<string, OpRecord[]>>
+
 /** An op's own read that found no file or no usable version. */
 export enum OwnRead {
   ABSENT = 0,

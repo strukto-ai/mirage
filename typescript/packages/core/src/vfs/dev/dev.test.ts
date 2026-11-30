@@ -78,6 +78,34 @@ describe('DevVFS', () => {
     const entries = (await call('readdir', dev, '/')) as string[]
     expect(entries.sort()).toEqual(['/null', '/random', '/tty', '/urandom', '/zero'])
   })
+
+  it('lands a write on its own beside a batch', async () => {
+    // /dev writes no batch, as a pipe or a device takes its bytes as they
+    // come: the device's write leaves the batch and the RAM file lands in
+    // the RAM store's request, both answered as written.
+    expect(new DevVFS().supports('batch_write')).toBe(false)
+    expect(new DevVFS().supports('batchWrite')).toBe(false)
+    const ram = new RAMVFS()
+    const asked: string[][] = []
+    const batchWrite = ram.batchWrite.bind(ram)
+    ram.batchWrite = async (files) => {
+      asked.push(files.map(([spec]) => spec.virtual))
+      await batchWrite(files)
+    }
+    const ws = new Workspace({ '/': ram }, { mode: MountMode.WRITE })
+    try {
+      const failures = await ws.vfs.batchWrite([
+        ['/f', new TextEncoder().encode('kept')],
+        ['/dev/null', new TextEncoder().encode('gone')],
+      ])
+      expect(failures).toEqual([null, null])
+      expect(asked).toEqual([['/f']])
+      expect(new TextDecoder().decode(await ws.vfs.read('/f'))).toBe('kept')
+      expect((await ws.vfs.read('/dev/null')).byteLength).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
 })
 
 describe('character device commands', () => {

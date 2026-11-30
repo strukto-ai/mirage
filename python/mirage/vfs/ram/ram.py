@@ -31,6 +31,7 @@ from mirage.core.ram.set_attrs import set_attrs as _set_attrs
 from mirage.core.ram.stat import stat as _stat
 from mirage.core.ram.truncate import truncate as _truncate
 from mirage.core.ram.unlink import unlink as _unlink
+from mirage.core.ram.write import batch_write as _batch_write
 from mirage.core.ram.write import write as _write
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
@@ -102,6 +103,9 @@ class RAMVFS(BaseVFS):
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         await _write(self.accessor, path, data, append=True)
+
+    async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
+        await _batch_write(self.accessor, files)
 
     async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
         await _pwrite(self.accessor, path, data, offset)

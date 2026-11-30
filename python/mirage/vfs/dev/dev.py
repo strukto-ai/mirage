@@ -50,6 +50,16 @@ class DevVFS(RAMVFS):
         self._store = store if store is not None else DevStore()
         self.accessor = RAMAccessor(self._store)
 
+    def supports(self, name: str) -> bool:
+        """As a RAM mount answers, but for ``batch_write``: a pipe or a
+        device takes a write's bytes as they come, so every write here
+        lands on its own.
+
+        Args:
+            name (str): the function name.
+        """
+        return name != "batch_write" and super().supports(name)
+
     @property
     def held(self) -> int:
         """The bytes the files written under ``/dev`` hold, which count

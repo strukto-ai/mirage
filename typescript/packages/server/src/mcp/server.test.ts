@@ -109,8 +109,16 @@ describe('createMirageMcpServer', () => {
     const readOnly = (name: string): unknown => tools.get(name)?.annotations?.readOnlyHint
     expect(required('shell')).toEqual(['command'])
     expect(required('read')).toEqual(['path'])
-    expect(required('write')).toEqual(['path', 'content'])
-    expect(required('edit')).toEqual(['path', 'old_string', 'new_string'])
+    // write and edit take one change or a list of them, so neither form's
+    // fields are required at the top; each list item requires its own.
+    expect(required('write')).toEqual([])
+    expect(required('edit')).toEqual([])
+    expect(tools.get('write')?.inputSchema.properties).toMatchObject({
+      files: { items: { required: ['path', 'content'] } },
+    })
+    expect(tools.get('edit')?.inputSchema.properties).toMatchObject({
+      edits: { items: { required: ['path', 'old_string', 'new_string'] } },
+    })
     expect(required('ls')).toEqual(['path'])
     expect(required('grep')).toEqual(['pattern', 'path'])
     expect(required('glob')).toEqual(['pattern'])

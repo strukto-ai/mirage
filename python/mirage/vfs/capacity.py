@@ -17,8 +17,10 @@ import logging
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing, asynccontextmanager
+from itertools import accumulate
 
 from mirage.errors.fs import edquot
+from mirage.errors.types import QuotaExceededError
 from mirage.io.cooperative import chunks
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, CapacityState, PathSpec
@@ -348,3 +350,100 @@ async def charge(
             usage.land(held.held, after - before)
     finally:
         usage.leave(held)
+
+
+@asynccontextmanager
+async def charge_batch(
+    usage: StorageUsage | None,
+    files: list[tuple[PathSpec, int, Callable[[], Awaitable[int]]]],
+    count: CountAll,
+) -> AsyncIterator[None]:
+    """Reserve a batch of whole-file replacements together and land what
+    they really changed in one step.
+
+    Every file is measured before the batch, which reserves what it adds
+    to the store as a whole: a file it shrinks makes room for one it
+    grows. After the batch, however it ended, the change lands at once:
+    the sizes the files are replaced with when it ended well with no
+    other write over any of them, else every file measured again.
+    Landing at once never counts a shrink before the growth beside it,
+    which a writer in parallel could otherwise take. An uncapped store
+    measures nothing.
+
+    Args:
+        usage (StorageUsage | None): the store's usage; None when uncapped.
+        files (list[tuple[PathSpec, int, Callable[[], Awaitable[int]]]]):
+            each file the batch replaces, as the usage names it, with the
+            bytes it is replaced with and what measures the bytes it holds
+            (0 for none); no path twice.
+        count (CountAll): the bytes the whole store holds.
+    """
+    if usage is None:
+        yield
+        return
+    await usage.counted(count)
+    held = [
+        (Charge(usage, path), size, measure) for path, size, measure in files
+    ]
+    for one, _, _ in held:
+        usage.enter(one)
+    try:
+        for one, _, measure in held:
+            one.before = await measure()
+        before = sum(one.before for one, _, _ in held)
+        reserved = _hold_growth(usage, held)
+        measured = True
+        try:
+            yield
+            measured = False
+        finally:
+            try:
+                after = 0
+                for one, size, measure in held:
+                    after += (
+                        await measure() if measured or one.contended else size
+                    )
+            except BaseException:
+                logger.debug("re-measuring a batch failed; recounting")
+                usage.land(reserved, 0)
+                usage.stale()
+                raise
+            usage.land(reserved, after - before)
+    finally:
+        for one, _, _ in held:
+            usage.leave(one)
+
+
+def _hold_growth(
+    usage: StorageUsage,
+    held: list[tuple[Charge, int, Callable[[], Awaitable[int]]]],
+) -> int:
+    """Hold what a batch adds to the store, or refuse it with EDQUOT
+    naming the file whose write would pass the capacity, were the files
+    written one by one in order.
+
+    Args:
+        usage (StorageUsage): the store's usage.
+        held (list[tuple[Charge, int, Callable[[], Awaitable[int]]]]):
+            each file's charge, measured, with the bytes it is replaced
+            with; one overlapping another write in flight is not credited
+            with its bytes.
+
+    Returns:
+        int: the bytes held.
+    """
+    growths = list(
+        accumulate(
+            size - (0 if one.contended else one.before)
+            for one, size, _ in held
+        )
+    )
+    if not growths or growths[-1] <= 0:
+        return 0
+    try:
+        usage.hold(held[-1][0].path, growths[-1])
+    except QuotaExceededError:
+        for (one, _, _), upto in zip(held, growths, strict=True):
+            usage.admit(one.path, upto)
+        raise
+    return growths[-1]

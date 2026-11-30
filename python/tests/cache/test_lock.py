@@ -154,3 +154,60 @@ async def test_cancelled_waiter_leaves_while_holder_is_blocked():
     await _section(lock, "session", "next", entered)
     assert entered == ["next_start", "next_end"]
     assert lock._locks == {} and lock._users == {}
+
+
+@pytest.mark.asyncio
+async def test_key_lock_says_a_key_is_held_while_a_caller_holds_or_awaits_it():
+    lock = KeyLock()
+    assert not lock.held("k")
+    async with lock.with_lock("k"):
+        assert lock.held("k")
+        assert not lock.held("other")
+    assert not lock.held("k")
+
+
+@pytest.mark.asyncio
+async def test_key_lock_says_a_key_its_holder_let_go_is_free_until_taken():
+    # A streamed write lets its name go while its producer pulls the next
+    # chunk: one more caller would not wait then, as on TypeScript.
+    lock = KeyLock()
+    async with lock.with_lock("k") as hold:
+        async with hold.released():
+            assert not lock.held("k")
+            async with lock.with_lock("k"):
+                assert lock.held("k")
+            assert not lock.held("k")
+        assert lock.held("k")
+    assert not lock.held("k")
+    assert lock._locks == {} and lock._users == {} and lock._let_go == {}
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_wait_to_take_a_let_go_key_back_keeps_the_counts():
+    lock = KeyLock()
+    taken = asyncio.Event()
+    done = asyncio.Event()
+
+    async def let_go_and_take_back() -> None:
+        async with lock.with_lock("k") as hold:
+            async with hold.released():
+                taken.set()
+                await done.wait()
+
+    async def other() -> None:
+        async with lock.with_lock("k"):
+            done.set()
+            await asyncio.sleep(0.01)
+
+    first = asyncio.create_task(let_go_and_take_back())
+    await taken.wait()
+    holder = asyncio.create_task(other())
+    await done.wait()
+    await asyncio.sleep(0)
+    assert lock.held("k")
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await holder
+    assert not lock.held("k")
+    assert lock._locks == {} and lock._users == {} and lock._let_go == {}

@@ -403,6 +403,54 @@ export class UpstashRedisStore implements RedisStoreLike {
     }
   }
 
+  async setFiles(files: readonly (readonly [string, Uint8Array])[], ts: string): Promise<void> {
+    // A request carries one file's raw bytes, so each lands on a staging key
+    // first and one transaction renames them all in, with their times: a
+    // reader sees every file or none, and a failed send leaves no file
+    // changed. That transaction is one request, so a batch whose transaction
+    // would pass the request limit is refused before any file is sent.
+    const staged = files.map(
+      ([path, data]) =>
+        [path, data, `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`] as const,
+    )
+    const body = JSON.stringify(
+      staged.flatMap(([path, , staging]) => [
+        ['RENAME', staging, this.fk(path)],
+        ['SET', this.mk(path), ts],
+      ]),
+    )
+    const size = new TextEncoder().encode(body).byteLength
+    if (size > this.maxRequestBytes) {
+      throw new Error(
+        `upstash: a batch of ${String(files.length)} files commits in ${String(size)} bytes, past maxRequestBytes (${String(this.maxRequestBytes)})`,
+      )
+    }
+    let sent = 0
+    try {
+      for (const [, data, staging] of staged) {
+        sent += 1
+        if (data.byteLength === 0) await this.command(['SET', staging, ''])
+        else await this.raw('set', staging, data.subarray(0, this.maxRequestBytes))
+        for (
+          let offset = this.maxRequestBytes;
+          offset < data.byteLength;
+          offset += this.maxRequestBytes
+        ) {
+          await this.raw('append', staging, data.subarray(offset, offset + this.maxRequestBytes))
+        }
+      }
+      const replies = await this.request('/multi-exec', body, 'application/json', false)
+      if (!Array.isArray(replies)) throw new Error('upstash: multi-exec did not answer an array')
+      for (const reply of replies) unwrap(reply)
+    } catch (err) {
+      const keys = staged.slice(0, sent).map(([, , staging]) => staging)
+      for (const run of packJson(keys, this.maxRequestBytes - '"DEL",'.length)) {
+        await this.command(['DEL', ...run])
+      }
+      throw err
+    }
+  }
+
   async appendFile(path: string, data: Uint8Array): Promise<void> {
     const key = this.fk(path)
     if (data.byteLength === 0) {

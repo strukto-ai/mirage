@@ -13,8 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 
 
@@ -49,10 +50,15 @@ class KeyHold:
 
     Args:
         lock (asyncio.Lock): the key's lock, acquired.
+        let_go (Callable[[int], None]): counts this hold out of the key's
+            holders (1) while it lets the key go, and back in (-1).
     """
 
-    def __init__(self, lock: asyncio.Lock) -> None:
+    def __init__(
+        self, lock: asyncio.Lock, let_go: Callable[[int], None]
+    ) -> None:
         self._lock = lock
+        self._let_go = let_go
         self.held = True
 
     @asynccontextmanager
@@ -61,9 +67,11 @@ class KeyHold:
         for it again; a wait cancelled there leaves it let go."""
         self._lock.release()
         self.held = False
+        self._let_go(1)
         try:
             yield
         finally:
+            self._let_go(-1)
             await self._lock.acquire()
             self.held = True
 
@@ -80,6 +88,24 @@ class KeyLock:
     def __init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
         self._users: dict[str, int] = {}
+        self._let_go: dict[str, int] = {}
+
+    def held(self, key: str) -> bool:
+        """Whether a caller holds or awaits ``key``, so one more would
+        wait; a holder that let it go (``KeyHold.released``) holds it
+        no more. Mirrors TS ``KeyLock.held``.
+
+        Args:
+            key (str): what the callers contend on.
+        """
+        return self._users.get(key, 0) > self._let_go.get(key, 0)
+
+    def _count_let_go(self, key: str, change: int) -> None:
+        count = self._let_go.get(key, 0) + change
+        if count:
+            self._let_go[key] = count
+        else:
+            del self._let_go[key]
 
     @asynccontextmanager
     async def with_lock(self, key: str) -> AsyncIterator[KeyHold]:
@@ -94,7 +120,7 @@ class KeyLock:
         self._users[key] = self._users.get(key, 0) + 1
         try:
             await lock.acquire()
-            hold = KeyHold(lock)
+            hold = KeyHold(lock, partial(self._count_let_go, key))
             try:
                 yield hold
             finally:

@@ -2965,6 +2965,36 @@ class MountEntry:
                 ),
             )
 
+    def batches_write(self) -> bool:
+        """Whether a write here may join a batch: the VFS writes one
+        (``batch_write``) and the mount's writes carry no condition, as
+        a conditional write's version is checked file by file."""
+        return (
+            self.vfs.supports("batch_write") and self.write_context() is None
+        )
+
+    async def batch_write(self, files: list[tuple[str, bytes]]) -> None:
+        """Replace several whole files on this mount in one request.
+
+        For the dispatcher, once each write has passed every check of its
+        own and joined its caller's batch; the mode is read again for
+        each, as ``call`` reads it for one.
+
+        Args:
+            files (list[tuple[str, bytes]]): each file's virtual path and
+                whole content.
+        """
+        async with self.use():
+            for virtual, _ in files:
+                self.require_writable(
+                    "write", PathSpec.from_str_path(virtual), ()
+                )
+            await self._framed(
+                lambda: self.vfs.batch_write(
+                    [(self._scope(virtual), data) for virtual, data in files]
+                ),
+            )
+
     async def _framed(self, work: Callable[[], Awaitable[T]]) -> T:
         """Run one backend call as ``call`` frames its own: as the caller
         on this mount (``_on_mount``), past the host-I/O patch.

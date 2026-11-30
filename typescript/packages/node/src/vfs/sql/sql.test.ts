@@ -113,6 +113,105 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     expect((await chunks()) - before).toBe(3)
   })
 
+  it('lands a batch write in one transaction', async () => {
+    // A file replaced across a chunk edge, one made beside it and one made in
+    // another folder all land in one batch, and each is recorded once.
+    await ops(vfs).mkdir(at('/a'))
+    await ops(vfs).write(at('/a/x'), enc.encode('old'))
+    const batch = vi.spyOn(driver, 'batch')
+    const big = new Uint8Array(DEFAULT_CHUNK_SIZE + 3).fill(121)
+    const [, records] = await recordingScope(() =>
+      vfs.batchWrite([
+        [at('/a/x'), big],
+        [at('/a/y'), enc.encode('new')],
+        [at('/z'), new Uint8Array()],
+      ]),
+    )
+    expect(batch).toHaveBeenCalledTimes(1)
+    expect(await bytes(vfs, '/a/x')).toEqual(big)
+    expect(dec.decode(await bytes(vfs, '/a/y'))).toBe('new')
+    expect((await bytes(vfs, '/z')).byteLength).toBe(0)
+    expect(records.map((r) => [r.op, r.path, r.bytes]).sort()).toEqual([
+      ['write', '/a/x', DEFAULT_CHUNK_SIZE + 3],
+      ['write', '/a/y', 3],
+      ['write', '/z', 0],
+    ])
+  })
+
+  it('writes none of a batch one file refuses', async () => {
+    await ops(vfs).write(at('/x'), enc.encode('kept'))
+    await ops(vfs).mkdir(at('/d'))
+    await expect(
+      vfs.batchWrite([
+        [at('/x'), enc.encode('lost')],
+        [at('/gone/y'), enc.encode('y')],
+      ]),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(
+      vfs.batchWrite([
+        [at('/x'), enc.encode('lost')],
+        [at('/d'), enc.encode('y')],
+      ]),
+    ).rejects.toMatchObject({ code: 'EISDIR' })
+    expect(dec.decode(await bytes(vfs, '/x'))).toBe('kept')
+    expect(await vfs.exists(at('/gone'))).toBe(false)
+  })
+
+  it('builds a batch write again when a file moves under it', async () => {
+    // Another writer resizes a file after the batch walked it: the guard
+    // fails the batch whole, the file's inode is read again and the batch
+    // lands on the file as it is now.
+    await ops(vfs).write(at('/x'), enc.encode('one'))
+    racing(driver, [
+      'UPDATE fs_inode SET size = size + 1, mtime = mtime + 1' +
+        ` WHERE ino = (SELECT ino FROM fs_dentry WHERE parent_ino = ${String(top)} AND name = 'x')`,
+    ])
+    await vfs.batchWrite([
+      [at('/x'), enc.encode('mine')],
+      [at('/y'), enc.encode('too')],
+    ])
+    expect(dec.decode(await bytes(vfs, '/x'))).toBe('mine')
+    expect(dec.decode(await bytes(vfs, '/y'))).toBe('too')
+  })
+
+  it('follows a file of a batch write moved away under it', async () => {
+    // Another writer renames /x and touches it after the batch read it: the
+    // batch lands on its inode where it went, as a single write follows its
+    // inode, and makes no new /x. Mirrors Python's test.
+    await ops(vfs).write(at('/x'), enc.encode('one'))
+    racing(driver, [
+      'UPDATE fs_inode SET mtime = mtime + 1 WHERE ino = (SELECT ino' +
+        ` FROM fs_dentry WHERE parent_ino = ${String(top)} AND name = 'x')`,
+      `UPDATE fs_dentry SET name = 'moved' WHERE parent_ino = ${String(top)} AND name = 'x'`,
+    ])
+    await vfs.batchWrite([
+      [at('/x'), enc.encode('mine')],
+      [at('/y'), enc.encode('too')],
+    ])
+    expect(dec.decode(await bytes(vfs, '/moved'))).toBe('mine')
+    expect(await vfs.exists(at('/x'))).toBe(false)
+    expect(dec.decode(await bytes(vfs, '/y'))).toBe('too')
+  })
+
+  it('never takes a name made under a batch write', async () => {
+    // Another writer makes /y after the batch found it absent: the batch
+    // fails whole on the database's unique name, as a single write making /y
+    // would, rather than writing over the other writer's file.
+    await ops(vfs).write(at('/x'), enc.encode('one'))
+    racing(driver, [
+      "INSERT INTO fs_dentry (name, parent_ino, ino) SELECT 'y'," +
+        ` parent_ino, ino FROM fs_dentry WHERE parent_ino = ${String(top)} AND name = 'x'`,
+    ])
+    await expect(
+      vfs.batchWrite([
+        [at('/x'), enc.encode('mine')],
+        [at('/y'), enc.encode('too')],
+      ]),
+    ).rejects.toThrow(/unique/i)
+    expect(dec.decode(await bytes(vfs, '/x'))).toBe('one')
+    expect(dec.decode(await bytes(vfs, '/y'))).toBe('one')
+  })
+
   it('answers a batch read in a few queries however many files it names', async () => {
     // Each folder is walked once, the entries it names come in one query and
     // the rows of the files kept in one more, each split where a statement's
@@ -908,6 +1007,32 @@ describe('SqlVFS folders', () => {
     await ops(folder).write(at('/y'), enc.encode('1234'))
     expect(await folder.capacity()).toEqual(await all.capacity())
     expect(await all.capacity()).toMatchObject({ used: 10, available: 0 })
+  })
+
+  it('move room between files in a capped batch through a folder', async () => {
+    // A batch fills the database, counting it first; then a batch through a
+    // mount on /w that fills one file and empties another fits, and is
+    // counted as measured; one past the cap writes nothing. Mirrors Python's
+    // test.
+    const all = new SqlVFS({ driver, capacity: 10 })
+    const folder = new SqlVFS({ driver, root: '/w', capacity: 10 })
+    await folder.batchWrite([[at('/a'), enc.encode('1234567890')]])
+    expect((await all.capacity()).used).toBe(10)
+    await folder.batchWrite([
+      [at('/b'), enc.encode('abcdefghij')],
+      [at('/a'), new Uint8Array(0)],
+    ])
+    expect(dec.decode(await bytes(folder, '/b'))).toBe('abcdefghij')
+    expect((await all.capacity()).used).toBe(10)
+    await expect(
+      folder.batchWrite([
+        [at('/a'), enc.encode('1')],
+        [at('/c'), enc.encode('2')],
+      ]),
+    ).rejects.toMatchObject({ code: 'EDQUOT' })
+    expect(dec.decode(await bytes(folder, '/a'))).toBe('')
+    expect(await folder.exists(at('/c'))).toBe(false)
+    expect((await all.capacity()).used).toBe(10)
   })
 
   it('snapshot and restore their own folder, and the database keeps the rest', async () => {

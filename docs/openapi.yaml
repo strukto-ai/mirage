@@ -2457,9 +2457,22 @@ paths:
                 content:
                   type: string
                   description: The text to write.
-              required:
-                - path
-                - content
+                files:
+                  type: array
+                  minItems: 1
+                  description: Several files to write in one call, in place of path and content.
+                  items:
+                    type: object
+                    properties:
+                      path:
+                        type: string
+                        description: Absolute path of the file to write.
+                      content:
+                        type: string
+                        description: The text to write.
+                    required:
+                      - path
+                      - content
             example:
               path: /hello.txt
               content: 'hello
@@ -2514,10 +2527,29 @@ paths:
                 replace_all:
                   type: boolean
                   description: Replace every occurrence instead of exactly one (default false).
-              required:
-                - path
-                - old_string
-                - new_string
+                edits:
+                  type: array
+                  minItems: 1
+                  description: Several edits to make in one call, in place of path, old_string, new_string and replace_all; edits to one file apply in order.
+                  items:
+                    type: object
+                    properties:
+                      path:
+                        type: string
+                        description: Absolute path of the file to edit.
+                      old_string:
+                        type: string
+                        description: The exact text to replace.
+                      new_string:
+                        type: string
+                        description: The text to put in its place.
+                      replace_all:
+                        type: boolean
+                        description: Replace every occurrence instead of exactly one (default false).
+                    required:
+                      - path
+                      - old_string
+                      - new_string
             example:
               path: /hello.txt
               old_string: hello

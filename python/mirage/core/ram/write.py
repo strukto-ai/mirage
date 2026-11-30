@@ -14,6 +14,7 @@
 
 import asyncio
 from contextlib import aclosing
+from itertools import accumulate
 
 from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.device import active_device, active_pipe, refuse_tty
@@ -25,13 +26,15 @@ from mirage.core.ram.dest import (
     check_write_target,
     touch_parent,
 )
+from mirage.errors.types import QuotaExceededError
 from mirage.io.cooperative import chunks
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
-from mirage.observe.context import record, start_op
+from mirage.observe.context import OpTimer, record, start_op
 from mirage.types import PathSpec
 from mirage.utils.dates import now_iso, stamp_iso
 from mirage.utils.path import norm
+from mirage.vfs.ram.store import RAMStore
 
 
 async def write(
@@ -187,3 +190,76 @@ async def write(
     if failure is not None:
         raise failure
     record(op, path_spec.virtual, "ram", size, timer)
+
+
+async def batch_write(
+    accessor: RAMAccessor, files: list[tuple[PathSpec, bytes]]
+) -> None:
+    """Replace several whole files in one step.
+
+    Every file is checked first (its parents, what is in its place),
+    then the files land under ``store.lock`` in one change to the file
+    table, their growth checked together against the store's capacity
+    and the workspace's ``max_memory``, so a refusal leaves every file as
+    it was and a reader, on any thread, sees all of them or none. The
+    store holds no pipe or device: ``/dev``, which does, writes no batch
+    (``DevVFS.supports``).
+
+    Args:
+        accessor (RAMAccessor): the RAM store.
+        files (list[tuple[PathSpec, bytes]]): each file with its whole
+            content; no path twice.
+    """
+    store = accessor.store
+    timer = start_op()
+    landing: list[tuple[PathSpec, bytes, str]] = []
+    for spec, data in files:
+        p = norm(spec.mount_path)
+        check_dest_parents(store, spec, p)
+        check_write_target(store, spec, p)
+        landing.append((spec, data, p))
+    if landing:
+        _land(accessor, landing, timer)
+
+
+def _admit(store: RAMStore, spec: PathSpec, growth: int) -> None:
+    check_room(spec, growth)
+    if store.usage is not None:
+        store.usage.admit(spec, growth)
+
+
+def _land(
+    accessor: RAMAccessor,
+    files: list[tuple[PathSpec, bytes, str]],
+    timer: OpTimer,
+) -> None:
+    """Land checked files in one step, their growth admitted together.
+
+    A batch that would pass the room is refused naming the file whose
+    write would pass it, were the files written one by one in order.
+
+    Args:
+        accessor (RAMAccessor): the RAM store.
+        files (list[tuple[PathSpec, bytes, str]]): each file with its
+            whole content and its store key.
+        timer (OpTimer): the batch's stopwatch.
+    """
+    store = accessor.store
+    made = [p not in store.files for _, _, p in files]
+    with store.lock:
+        growths = list(
+            accumulate(len(data) - store.files.size(p) for _, data, p in files)
+        )
+        try:
+            _admit(store, files[-1][0], growths[-1])
+        except QuotaExceededError:
+            for (spec, _, _), upto in zip(files, growths, strict=True):
+                _admit(store, spec, upto)
+            raise
+        store.files.set_many([(p, data) for _, data, p in files])
+    now = stamp_iso(accessor.stamped())
+    for (spec, data, p), new in zip(files, made, strict=True):
+        store.modified[p] = now
+        if new:
+            touch_parent(store, p, now)
+        record("write", spec.virtual, "ram", len(data), timer)

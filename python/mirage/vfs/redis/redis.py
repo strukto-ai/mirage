@@ -38,12 +38,13 @@ from mirage.core.redis.stat import stat as _stat
 from mirage.core.redis.stream import read_stream as _read_stream
 from mirage.core.redis.truncate import truncate as _truncate
 from mirage.core.redis.unlink import unlink as _unlink
+from mirage.core.redis.write import batch_write as _batch_write
 from mirage.core.redis.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
 from mirage.types import CapacityResult, FileStat, PathSpec, VFSName
 from mirage.vfs.base import BaseVFS
-from mirage.vfs.capacity import Charge, charge, storage_usage
+from mirage.vfs.capacity import Charge, charge, charge_batch, storage_usage
 from mirage.vfs.redis.constants import SCAN_COUNT
 from mirage.vfs.redis.store import RedisStore, escape_glob
 from mirage.vfs.secrets import REDACTED_SECRET
@@ -130,6 +131,17 @@ class RedisVFS(BaseVFS):
     ) -> None:
         async with self._charge(path) as held:
             await _write(self.accessor, path, held.stream(data), atomic=atomic)
+
+    async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
+        async with charge_batch(
+            self.usage,
+            [
+                (spec, len(data), partial(_size_of, self.accessor, spec))
+                for spec, data in files
+            ],
+            partial(_count, self.accessor),
+        ):
+            await _batch_write(self.accessor, files)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:

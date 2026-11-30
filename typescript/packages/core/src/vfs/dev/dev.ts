@@ -19,6 +19,7 @@ import { RAMAccessor } from '../../accessor/ram.ts'
 import type { Handed } from '../types.ts'
 import { FileStat, FileType, type PathSpec } from '../../types.ts'
 
+import { methodName } from '../call.ts'
 import { RAMVFS } from '../ram/ram.ts'
 import type { RAMStore } from '../ram/store.ts'
 import type { DevicePipe } from '../../core/dev/pipe.ts'
@@ -62,6 +63,15 @@ export class DevVFS extends RAMVFS {
     super()
     this.store = devices as unknown as RAMStore
     this.accessor = new RAMAccessor(this.store)
+  }
+
+  /**
+   * As a RAM mount answers, but for `batchWrite`: a pipe or a device takes a
+   * write's bytes as they come, so every write here lands on its own.
+   * Mirrors Python's `supports`.
+   */
+  override supports(name: string): boolean {
+    return methodName(name) !== 'batchWrite' && super.supports(name)
   }
 
   /** The bytes the files written under `/dev` hold, which count against `max_memory` as a RAM mount's do. Mirrors Python's `held`. */

@@ -69,6 +69,25 @@ class _HeldOps:
         return await self._ops.exists(path)
 
 
+class _UnreadableOps:
+    """Answers a read of one path that finds ``landed`` with an error: the
+    file lands, but its stamp cannot be read back."""
+
+    def __init__(self, ops, path):
+        self._ops = ops
+        self.path = path
+        self.landed: bytes | None = None
+
+    def __getattr__(self, name):
+        return getattr(self._ops, name)
+
+    async def read(self, path):
+        data = await self._ops.read(path)
+        if path == self.path and data == self.landed:
+            raise OSError("read back failed")
+        return data
+
+
 def test_fingerprint_is_stable_and_url_safe():
     stamp = fingerprint(b"hello")
     assert stamp == "LPJNul-wow4m6DsqxbninhsWHlwfp0JecwQzYpOLmCQ"
@@ -84,10 +103,10 @@ async def test_read_in_flight_shows_and_stamps_a_write_that_lands(workspace):
     tracker = FileVersionTracker(held)
     reading = asyncio.create_task(tracker.read("/a.txt"))
     await asyncio.wait_for(held.fetched[0].wait(), 5)
-    await tracker.write("/a.txt", "two")
+    await tracker.batch_write([("/a.txt", "two")])
     held.release[0].set()
     assert await reading == b"two"
-    await tracker.write("/a.txt", "three")
+    await tracker.batch_write([("/a.txt", "three")])
     assert await workspace.vfs.read("/a.txt") == b"three"
 
 
@@ -98,14 +117,14 @@ async def test_writes_during_both_fetches_keep_the_shown_stamp(workspace):
     tracker = FileVersionTracker(held)
     reading = asyncio.create_task(tracker.read("/a.txt"))
     await asyncio.wait_for(held.fetched[0].wait(), 5)
-    await tracker.write("/a.txt", "two")
+    await tracker.batch_write([("/a.txt", "two")])
     held.release[0].set()
     await asyncio.wait_for(held.fetched[2].wait(), 5)
-    await tracker.write("/a.txt", "three")
+    await tracker.batch_write([("/a.txt", "three")])
     held.release[2].set()
     assert await reading == b"two"
     with pytest.raises(StaleWriteError):
-        await tracker.write("/a.txt", "four")
+        await tracker.batch_write([("/a.txt", "four")])
     assert await workspace.vfs.read("/a.txt") == b"three"
 
 
@@ -114,7 +133,7 @@ async def test_write_after_read_of_unchanged_file(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
     await tracker.read("/a.txt")
-    await tracker.write("/a.txt", "two")
+    await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"two"
 
 
@@ -125,7 +144,7 @@ async def test_write_refuses_after_outside_change(workspace):
     await tracker.read("/a.txt")
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
-        await tracker.write("/a.txt", "two")
+        await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"moved underneath"
 
 
@@ -144,8 +163,8 @@ async def test_write_after_own_write_is_allowed(workspace):
     tracker = FileVersionTracker(workspace.vfs)
     await workspace.vfs.write("/a.txt", b"one")
     await tracker.read("/a.txt")
-    await tracker.write("/a.txt", "two")
-    await tracker.write("/a.txt", "three")
+    await tracker.batch_write([("/a.txt", "two")])
+    await tracker.batch_write([("/a.txt", "three")])
     assert await workspace.vfs.read("/a.txt") == b"three"
 
 
@@ -155,15 +174,15 @@ async def test_write_stamps_what_a_later_read_returns(workspace):
     # check, which reads them back through the render, and the agent's
     # own next write would be refused as somebody else's change.
     tracker = FileVersionTracker(_RenderingOps(workspace.vfs))
-    await tracker.write("/a.txt", "one")
-    await tracker.write("/a.txt", "two")
+    await tracker.batch_write([("/a.txt", "one")])
+    await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"two"
 
 
 @pytest.mark.asyncio
 async def test_edit_after_own_write_survives_a_rendering_mount(workspace):
     tracker = FileVersionTracker(_RenderingOps(workspace.vfs))
-    await tracker.write("/a.txt", "one")
+    await tracker.batch_write([("/a.txt", "one")])
     assert await tracker.read_for_edit("/a.txt") == b"rendered:one"
 
 
@@ -178,7 +197,7 @@ async def test_alias_and_target_share_one_stamp(workspace):
     await tracker.read("/alias.txt")
     await workspace.vfs.write("/a.txt", b"moved underneath")
     with pytest.raises(StaleWriteError):
-        await tracker.write("/a.txt", "two")
+        await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"moved underneath"
 
 
@@ -199,7 +218,7 @@ async def test_disabled_tracker_allows_clobber(workspace):
     await workspace.vfs.write("/a.txt", b"one")
     await tracker.read("/a.txt")
     await workspace.vfs.write("/a.txt", b"moved underneath")
-    await tracker.write("/a.txt", "two")
+    await tracker.batch_write([("/a.txt", "two")])
     assert await workspace.vfs.read("/a.txt") == b"two"
 
 
@@ -230,3 +249,26 @@ async def test_edit_tool_without_protection_overwrites(workspace):
     result = await ops.edit("/a.txt", "hello", "goodbye")
     assert result.is_error is False
     assert await workspace.vfs.read("/a.txt") == b"goodbye there"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_answers_each_file_when_a_stamp_cannot_be_read_back(
+    workspace,
+):
+    # Both files land; the one whose stamp cannot be read back keeps the
+    # stamp it had, so its next write is refused until a fresh read.
+    ops = _UnreadableOps(workspace.vfs, "/b.txt")
+    tracker = FileVersionTracker(ops)
+    await workspace.vfs.write("/b.txt", b"one")
+    await tracker.read("/b.txt")
+    ops.landed = b"two"
+    assert await tracker.batch_write([("/a.txt", "a"), ("/b.txt", "two")]) == [
+        None,
+        None,
+    ]
+    ops.landed = None
+    assert await workspace.vfs.read("/b.txt") == b"two"
+    with pytest.raises(StaleWriteError):
+        await tracker.batch_write([("/b.txt", "three")])
+    await tracker.batch_write([("/a.txt", "again")])
+    assert await workspace.vfs.read("/a.txt") == b"again"

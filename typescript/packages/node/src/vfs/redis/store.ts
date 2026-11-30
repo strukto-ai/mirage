@@ -168,6 +168,16 @@ export class RedisStore implements RedisStoreLike {
     await c.set(this.fk(path), Buffer.from(data.buffer, data.byteOffset, data.byteLength))
   }
 
+  async setFiles(files: readonly (readonly [string, Uint8Array])[], ts: string): Promise<void> {
+    const c = await this.client()
+    const pipe = c.multi()
+    for (const [path, data] of files) {
+      pipe.set(this.fk(path), Buffer.from(data.buffer, data.byteOffset, data.byteLength))
+      pipe.set(this.mk(path), ts)
+    }
+    await pipe.exec()
+  }
+
   async appendFile(path: string, data: Uint8Array): Promise<void> {
     const c = await this.client()
     await c.append(this.fk(path), Buffer.from(data.buffer, data.byteOffset, data.byteLength))

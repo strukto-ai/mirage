@@ -201,6 +201,131 @@ describe('write', () => {
   })
 })
 
+describe('a list', () => {
+  const text = (result: { content: { text?: string }[] }): string => result.content[0]?.text ?? ''
+
+  it('writes every file', async () => {
+    await ws.vfs.write('/old.txt', 'first')
+    await ops.read('/old.txt')
+    const result = await ops.call('write', {
+      files: [
+        { path: '/old.txt', content: 'second' },
+        { path: '/new/deep.txt', content: 'made' },
+      ],
+    })
+    expect(result.isError).toBeUndefined()
+    expect(text(result)).toBe('Written: /old.txt\nWritten: /new/deep.txt\n')
+    expect(DEC.decode(await ws.vfs.read('/old.txt'))).toBe('second')
+    expect(DEC.decode(await ws.vfs.read('/new/deep.txt'))).toBe('made')
+  })
+
+  it('writes no file when one fails its check', async () => {
+    // An unread file, a file changed since it was read and a file listed
+    // twice each refuse the whole list before anything is written.
+    await ws.vfs.write('/unread.txt', 'x')
+    await ws.vfs.write('/moved.txt', 'x')
+    await ops.read('/moved.txt')
+    await ws.vfs.write('/moved.txt', 'y')
+    const unread = await ops.batchWrite([
+      ['/a.txt', 'a'],
+      ['/unread.txt', 'b'],
+    ])
+    expect(unread.isError).toBe(true)
+    expect(text(unread)).toContain('read all of it before overwriting it')
+    const moved = await ops.batchWrite([
+      ['/a.txt', 'a'],
+      ['/moved.txt', 'b'],
+    ])
+    expect(moved.isError).toBe(true)
+    expect(text(moved)).toContain('changed since it was read')
+    const twice = await ops.batchWrite([
+      ['/a.txt', 'a'],
+      ['a.txt', 'b'],
+    ])
+    expect(twice).toEqual({
+      content: [{ type: 'text', text: "Error: file '/a.txt' is listed twice" }],
+      isError: true,
+    })
+    expect(await ws.vfs.exists('/a.txt')).toBe(false)
+    expect(DEC.decode(await ws.vfs.read('/moved.txt'))).toBe('y')
+  })
+
+  it('applies edits in order across files', async () => {
+    await ws.vfs.write('/one.txt', 'alpha beta')
+    await ws.vfs.write('/two.txt', 'x x x')
+    const result = await ops.call('edit', {
+      edits: [
+        { path: '/one.txt', old_string: 'alpha', new_string: 'gamma' },
+        { path: '/two.txt', old_string: 'x', new_string: 'y', replace_all: true },
+        { path: '/one.txt', old_string: 'gamma beta', new_string: 'done' },
+      ],
+    })
+    expect(text(result)).toBe(
+      'Edited: /one.txt (2 occurrence(s))\nEdited: /two.txt (3 occurrence(s))\n',
+    )
+    expect(DEC.decode(await ws.vfs.read('/one.txt'))).toBe('done')
+    expect(DEC.decode(await ws.vfs.read('/two.txt'))).toBe('y y y')
+  })
+
+  it('writes no edit when one does not match', async () => {
+    await ws.vfs.write('/one.txt', 'alpha')
+    await ws.vfs.write('/two.txt', 'x x')
+    const missing = await ops.batchEdit([
+      ['/one.txt', 'alpha', 'gamma', false],
+      ['/two.txt', 'zz', 'y', false],
+    ])
+    expect(text(missing)).toBe("Error: edit 2 (/two.txt): string not found in file: 'zz'")
+    const twice = await ops.batchEdit([
+      ['/one.txt', 'alpha', 'gamma', false],
+      ['/two.txt', 'x', 'y', false],
+    ])
+    expect(text(twice)).toBe(
+      'Error: edit 2 (/two.txt): string appears 2 times. Pass replace_all=true',
+    )
+    const gone = await ops.batchEdit([
+      ['/one.txt', 'alpha', 'gamma', false],
+      ['/nope.txt', 'a', 'b', false],
+    ])
+    expect(text(gone)).toBe("Error: file '/nope.txt' not found")
+    expect(DEC.decode(await ws.vfs.read('/one.txt'))).toBe('alpha')
+    expect(DEC.decode(await ws.vfs.read('/two.txt'))).toBe('x x')
+  })
+
+  it('names each file a store did not take', async () => {
+    // A read-only mount refuses its file; the file on the writable mount
+    // lands, and the call is a failure.
+    const mixed = new Workspace({
+      '/rw': [new RAMVFS(), MountMode.WRITE],
+      '/ro': [new RAMVFS(), MountMode.READ],
+    })
+    const result = await mixed.tools.batchWrite([
+      ['/rw/a.txt', 'a'],
+      ['/ro/b.txt', 'b'],
+    ])
+    expect(result.isError).toBe(true)
+    expect(text(result).startsWith('Written: /rw/a.txt\nNot written: /ro/b.txt (')).toBe(true)
+    expect(DEC.decode(await mixed.vfs.read('/rw/a.txt'))).toBe('a')
+  })
+
+  it('takes one form or the list, not both', async () => {
+    const both = await ops.call('write', {
+      path: '/a',
+      content: 'a',
+      files: [{ path: '/b', content: 'b' }],
+    })
+    expect(text(both)).toBe('Error: pass files, or path and content, not both')
+    const neither = await ops.call('write', { path: '/a' })
+    expect(text(neither)).toBe('Error: pass path and content, or files')
+    const mixed = await ops.call('edit', {
+      replace_all: true,
+      edits: [{ path: '/a', old_string: 'a', new_string: 'b' }],
+    })
+    expect(text(mixed)).toContain('not both')
+    const short = await ops.call('edit', { path: '/a', old_string: 'a' })
+    expect(text(short)).toBe('Error: pass path, old_string and new_string, or edits')
+  })
+})
+
 describe('a relative path', () => {
   it('resolves against the session cwd', async () => {
     await ops.shell('mkdir -p /w && cd /w')

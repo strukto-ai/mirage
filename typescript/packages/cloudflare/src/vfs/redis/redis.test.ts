@@ -105,6 +105,31 @@ describe.skipIf(REDIS_URL === undefined)('cloudflare redis against a live server
     }
   })
 
+  it('lands a batch write in one transaction', async () => {
+    const vfs = new RedisVFS({ url, keyPrefix: prefix, connect: nodeConnect })
+    try {
+      await vfs.store.addDir('/d')
+      await vfs.store.setFile('/d/x', new TextEncoder().encode('old'))
+      const at = (p: string): PathSpec => PathSpec.fromStrPath(p)
+      await vfs.batchWrite([
+        [at('/d/x'), new TextEncoder().encode('new')],
+        [at('/d/y'), new TextEncoder().encode('made')],
+      ])
+      expect(dec.decode((await vfs.store.getFile('/d/x')) ?? new Uint8Array())).toBe('new')
+      expect(dec.decode((await vfs.store.getFile('/d/y')) ?? new Uint8Array())).toBe('made')
+      expect(await vfs.store.getModified('/d/x')).toBe(await vfs.store.getModified('/d/y'))
+      await expect(
+        vfs.batchWrite([
+          [at('/d/x'), new TextEncoder().encode('lost')],
+          [at('/gone/z'), new TextEncoder().encode('z')],
+        ]),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(dec.decode((await vfs.store.getFile('/d/x')) ?? new Uint8Array())).toBe('new')
+    } finally {
+      await vfs.close()
+    }
+  })
+
   it('carries a snapshot into a fresh prefix', async () => {
     const source = new RedisVFS({ url, keyPrefix: prefix, connect: nodeConnect })
     const big = new Uint8Array(3 * 1024 * 1024).map((_, i) => i % 251)

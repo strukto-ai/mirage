@@ -88,6 +88,34 @@ function ioResult(io: ExecuteResult): ToolResult {
   return result
 }
 
+/**
+ * A write or edit call's answer: a line per file, what was done to it or why
+ * it was not written, and a failure when any file was not. A call of one file
+ * answers its line alone, or its failure. Each entry is the file's line when
+ * written, its path, and why it was not written, null when it was. Mirrors
+ * Python's `batch_result`.
+ */
+export function batchResult(
+  done: readonly (readonly [string, string, Error | null])[],
+): ToolResult {
+  const [only] = done
+  if (done.length === 1 && only !== undefined) {
+    const [line, , failure] = only
+    return failure === null ? textResult(line) : errorResult(errorText(failure))
+  }
+  const text = done
+    .map(([line, path, failure]) =>
+      failure === null
+        ? `${line}\n`
+        : `Not written: ${path} (${errorText(failure).replace(/^Error: /, '')})\n`,
+    )
+    .join('')
+  return done.some(([, , failure]) => failure !== null) ? errorResult(text) : textResult(text)
+}
+
+// The edit tool's fields for one edit, which its list form replaces.
+const ONE_EDIT = ['path', 'old_string', 'new_string', 'replace_all']
+
 export async function ensureParents(vfs: Files, path: string): Promise<void> {
   const parent = gnuDirname(path)
   if (parent === '/' || parent === '' || parent === '.') return
@@ -320,67 +348,152 @@ export class MirageToolOperations {
    * new file is created with its missing parents. An existing one is
    * overwritten only when the agent was shown all of it and it did not
    * change since, so a write never clobbers text the agent has not seen. A
-   * relative path is taken under the session's cwd, spelled as given.
+   * relative path is taken under the session's cwd, spelled as given. A list
+   * of one for `batchWrite`.
    */
   write(given: string, content: string): Promise<ToolResult> {
+    return this.batchWrite([[given, content]])
+  }
+
+  /**
+   * Write files, one or several, in one call. Every file is checked before
+   * any is written: one that exists must have been read in full and not
+   * changed since, and no file may be listed twice. A missing parent is
+   * made. Then all go in one `Files.batchWrite`: a store that writes a batch
+   * lands them together, any other lands each on its own, and the answer
+   * names each file written and each not. A relative path is taken under the
+   * session's cwd. Mirrors Python's `batch_write`.
+   */
+  batchWrite(files: readonly (readonly [string, string])[]): Promise<ToolResult> {
     return oneCall(this.session, async (vfs) => {
       const versions = (await this.versions()).through(vfs)
-      const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
-      let present: boolean
+      const listed = files.map(
+        ([given, content]) =>
+          [
+            given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`,
+            content,
+          ] as const,
+      )
+      const keys = new Set<string>()
+      for (const [path] of listed) {
+        const key = versions.key(path)
+        if (keys.has(key)) return errorResult(`Error: file '${path}' is listed twice`)
+        keys.add(key)
+        let present: boolean
+        try {
+          present = await versions.vfs.exists(path)
+        } catch (err) {
+          if (typeof (err as { code?: unknown } | null)?.code !== 'string') throw err
+          return errorResult(errorText(err))
+        }
+        if (present && !versions.hasRead(path)) {
+          return errorResult(`Error: file '${path}' exists; read all of it before overwriting it`)
+        }
+      }
+      let failures: (Error | null)[]
       try {
-        present = await versions.vfs.exists(path)
+        for (const [path] of listed) await ensureParents(versions.vfs, path)
+        failures = await versions.batchWrite(listed)
       } catch (err) {
-        if (typeof (err as { code?: unknown } | null)?.code !== 'string') throw err
         return errorResult(errorText(err))
       }
-      if (present && !versions.hasRead(path)) {
-        return errorResult(`Error: file '${path}' exists; read all of it before overwriting it`)
-      }
-      try {
-        await ensureParents(versions.vfs, path)
-        await versions.write(path, content)
-      } catch (err) {
-        return errorResult(errorText(err))
-      }
-      return textResult(`Written: ${path}`)
+      return batchResult(
+        listed.map(([path], i) => [`Written: ${path}`, path, failures[i] ?? null] as const),
+      )
     })
   }
 
-  /** Replace a string in an existing file; a relative path is taken under the session's cwd, spelled as given. */
+  /**
+   * Make edits, one or several, in one call, in one file or many. Each
+   * edit's old string must appear in its file once, or it must replace every
+   * occurrence. Edits to one file apply in order, each to what the one
+   * before it left. Every file is read and every edit made before
+   * anything is written, so a file that changed since it was read or an edit
+   * that does not match writes nothing. Then the files go in one
+   * `Files.batchWrite`, as `batchWrite` sends them. Each edit is its path,
+   * old string, new string and whether it replaces every occurrence; a
+   * relative path is taken under the session's cwd. Mirrors Python's
+   * `batch_edit`.
+   */
+  batchEdit(edits: readonly (readonly [string, string, string, boolean])[]): Promise<ToolResult> {
+    return oneCall(this.session, async (vfs) => {
+      const versions = (await this.versions()).through(vfs)
+      const files = new Map<string, [string, [number, string, string, boolean][]]>()
+      for (const [i, [given, oldString, newString, every]] of edits.entries()) {
+        const path = given.startsWith('/')
+          ? given
+          : `${rstripSlash(this.session.state.cwd)}/${given}`
+        const key = versions.key(path)
+        let entry = files.get(key)
+        if (entry === undefined) {
+          entry = [path, []]
+          files.set(key, entry)
+        }
+        entry[1].push([i + 1, oldString, newString, every])
+      }
+      const changed: [string, string, number][] = []
+      const several = edits.length > 1
+      for (const [path, steps] of files.values()) {
+        let content: string
+        try {
+          content = decode(await versions.readForEdit(path))
+        } catch (err) {
+          if (isStaleWrite(err)) return errorResult(errorText(err))
+          if (await missing(versions.vfs, path)) {
+            return errorResult(`Error: file '${path}' not found`)
+          }
+          return errorResult(errorText(err))
+        }
+        let occurrences = 0
+        for (const [number, oldString, newString, every] of steps) {
+          const which = several ? `edit ${String(number)} (${path}): ` : ''
+          const [next, count] = replaceText(content, oldString, newString, every)
+          if (count === 0) {
+            return errorResult(`Error: ${which}string not found in file: '${oldString}'`)
+          }
+          if (count > 1 && !every) {
+            return errorResult(
+              `Error: ${which}string appears ${String(count)} times. Pass replace_all=true`,
+            )
+          }
+          content = next
+          occurrences += every ? count : 1
+        }
+        changed.push([path, content, occurrences])
+      }
+      let failures: (Error | null)[]
+      try {
+        failures = await versions.batchWrite(
+          changed.map(([path, content]) => [path, content] as const),
+          true,
+        )
+      } catch (err) {
+        return errorResult(errorText(err))
+      }
+      return batchResult(
+        changed.map(
+          ([path, , count], i) =>
+            [
+              `Edited: ${path} (${String(count)} occurrence(s))`,
+              path,
+              failures[i] ?? null,
+            ] as const,
+        ),
+      )
+    })
+  }
+
+  /**
+   * Replace a string in an existing file; a relative path is taken under the
+   * session's cwd, spelled as given. A list of one for `batchEdit`.
+   */
   edit(
     given: string,
     oldString: string,
     newString: string,
     replaceAll = false,
   ): Promise<ToolResult> {
-    return oneCall(this.session, async (vfs) => {
-      const versions = (await this.versions()).through(vfs)
-      const path = given.startsWith('/') ? given : `${rstripSlash(this.session.state.cwd)}/${given}`
-      let content: string
-      try {
-        content = decode(await versions.readForEdit(path))
-      } catch (err) {
-        if (isStaleWrite(err)) return errorResult(errorText(err))
-        if (await missing(versions.vfs, path)) {
-          return errorResult(`Error: file '${path}' not found`)
-        }
-        return errorResult(errorText(err))
-      }
-      const [newContent, count] = replaceText(content, oldString, newString, replaceAll)
-      if (count === 0) {
-        return errorResult(`Error: string not found in file: '${oldString}'`)
-      }
-      if (count > 1 && !replaceAll) {
-        return errorResult(`Error: string appears ${String(count)} times. Pass replace_all=true`)
-      }
-      try {
-        await versions.writeEdit(path, newContent)
-      } catch (err) {
-        return errorResult(errorText(err))
-      }
-      const occurrences = replaceAll ? count : 1
-      return textResult(`Edited: ${path} (${String(occurrences)} occurrence(s))`)
-    })
+    return this.batchEdit([[given, oldString, newString, replaceAll]])
   }
 
   async ls(path: string, signal?: AbortSignal): Promise<ToolResult> {
@@ -489,15 +602,49 @@ export class MirageToolOperations {
           (args.offset as number | undefined) ?? 0,
           (args.limit as number | undefined) ?? DEFAULT_READ_LIMIT,
         )
-      case 'write':
+      case 'write': {
+        const files = args.files as readonly Record<string, unknown>[] | undefined
+        if (files !== undefined) {
+          if ('path' in args || 'content' in args) {
+            return errorResult('Error: pass files, or path and content, not both')
+          }
+          return this.batchWrite(
+            files.map((one) => [one.path as string, one.content as string] as const),
+          )
+        }
+        if (!('path' in args) || !('content' in args)) {
+          return errorResult('Error: pass path and content, or files')
+        }
         return this.write(args.path as string, args.content as string)
-      case 'edit':
+      }
+      case 'edit': {
+        const edits = args.edits as readonly Record<string, unknown>[] | undefined
+        if (edits !== undefined) {
+          if (ONE_EDIT.some((field) => field in args)) {
+            return errorResult('Error: pass edits, or path, old_string and new_string, not both')
+          }
+          return this.batchEdit(
+            edits.map(
+              (one) =>
+                [
+                  one.path as string,
+                  one.old_string as string,
+                  one.new_string as string,
+                  (one.replace_all as boolean | undefined) ?? false,
+                ] as const,
+            ),
+          )
+        }
+        if (!('path' in args) || !('old_string' in args) || !('new_string' in args)) {
+          return errorResult('Error: pass path, old_string and new_string, or edits')
+        }
         return this.edit(
           args.path as string,
           args.old_string as string,
           args.new_string as string,
           (args.replace_all as boolean | undefined) ?? false,
         )
+      }
       case 'ls':
         return this.ls(args.path as string, signal)
       case 'grep':

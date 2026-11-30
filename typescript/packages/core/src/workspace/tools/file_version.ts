@@ -18,6 +18,8 @@ import { type Files, readerOf } from '../files.ts'
 import { posixNormpath, resolvePath } from '../../utils/path.ts'
 import { encodeBase64 } from '../../utils/base64.ts'
 
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
  * Version stamp for one file's stored bytes.
  *
@@ -69,7 +71,7 @@ export class FileVersionTracker {
   // staleness check entirely. The dots go after the links they sit behind,
   // so `/w/./a.txt` and `/w/a.txt` share a stamp while `link/..` climbs from
   // where the link leads.
-  private key(path: string): string {
+  key(path: string): string {
     const reader = readerOf(this.vfs)
     if (!reader.linked) return resolvePath(path, '/')
     const inner = posixNormpath(reader.follow(path))
@@ -148,24 +150,44 @@ export class FileVersionTracker {
     return content
   }
 
-  async write(path: string, content: string): Promise<void> {
-    const key = this.key(path)
+  /**
+   * Write files, one or several, refusing all of them when any moved since
+   * it was read: every stamp is checked before any file is written. The
+   * files then go through `Files.batchWrite`, so a store that writes a batch
+   * lands them together, and each file written is stamped with what a later
+   * read returns. A file whose stamp cannot be read back is still answered as
+   * written; it keeps the stamps it had, so the next write or edit of it asks
+   * for a fresh read. `edits` checks each file against the stamp its read for
+   * edit took (`readForEdit`), rather than its read stamp. Resolves one answer
+   * per file, in order: null for a file written, else why it was not. Mirrors
+   * Python's `batch_write`.
+   */
+  async batchWrite(
+    files: readonly (readonly [string, string])[],
+    edits = false,
+  ): Promise<(Error | null)[]> {
+    const keyed = files.map(([path]) => [path, this.key(path)] as const)
     if (this.enabled) {
-      const readVersion = this.readVersions.get(key)
-      if (readVersion !== undefined) await this.assertVersion(path, readVersion)
+      const stamps = edits ? this.editVersions : this.readVersions
+      for (const [path, key] of keyed) {
+        const expected = stamps.get(key)
+        if (expected !== undefined) await this.assertVersion(path, expected)
+      }
     }
-    await this.vfs.write(path, content)
-    await this.recordWrite(path, key)
-    if (this.enabled) this.seen.add(key)
-  }
-
-  async writeEdit(path: string, content: string): Promise<void> {
-    const key = this.key(path)
-    if (this.enabled) {
-      const editVersion = this.editVersions.get(key)
-      if (editVersion !== undefined) await this.assertVersion(path, editVersion)
+    const encoder = new TextEncoder()
+    const failures = await this.vfs.batchWrite(
+      files.map(([path, content]) => [path, encoder.encode(content)] as const),
+    )
+    for (const [[path, key], failure] of keyed.map((one, i) => [one, failures[i]] as const)) {
+      if (failure !== null) continue
+      try {
+        await this.recordWrite(path, key)
+      } catch (err) {
+        logger.debug?.(`stamping ${path} after its write failed: ${String(err)}`)
+        continue
+      }
+      if (this.enabled && !edits) this.seen.add(key)
     }
-    await this.vfs.write(path, content)
-    await this.recordWrite(path, key)
+    return failures
   }
 }

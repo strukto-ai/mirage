@@ -714,6 +714,20 @@ export class BaseVFS<A extends Accessor = Accessor> {
   }
 
   /**
+   * Replace several whole files in one request. For a call that writes
+   * several files at once (the write and edit tools' lists), once the
+   * dispatcher has admitted each as the write it is. Every file lands or none
+   * does: one that cannot (a missing parent, a directory in its place, the
+   * store's capacity) refuses the batch before any byte goes, rejected as
+   * that file's error. Each file is recorded as `write` records it,
+   * fingerprint included. A VFS without one has each file written on its
+   * own. `files` names no path twice. Mirrors Python's `batch_write`.
+   */
+  batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    return Promise.reject(enotsup(this.name, 'write', files[0]?.[0] ?? ''))
+  }
+
+  /**
    * Files under `path` whose content may contain `text`. grep and rg still
    * walk, filter, order and label every file, and read only the ones answered
    * here, matched on `vfsPath` without case, so an extra file costs a read and

@@ -203,6 +203,34 @@ async def test_alternate_dev_mount_does_not_cache_session_descriptors(
 
 
 @pytest.mark.asyncio
+async def test_a_write_under_dev_lands_on_its_own_beside_a_batch():
+    # /dev writes no batch, as a pipe or a device takes its bytes as they
+    # come: the device's write leaves the batch and the RAM file lands in
+    # the RAM store's request, both answered as written.
+    assert not DevVFS().supports("batch_write")
+    ram = RAMVFS()
+    asked: list[list[str]] = []
+    batch_write = ram.batch_write
+
+    async def counting(files):
+        asked.append([spec.virtual for spec, _ in files])
+        await batch_write(files)
+
+    ram.batch_write = counting  # type: ignore[method-assign]
+    ws = Workspace({"/": ram}, mode=MountMode.WRITE)
+    try:
+        failures = await ws.vfs.batch_write(
+            [("/f", b"kept"), ("/dev/null", b"gone")]
+        )
+        assert failures == [None, None]
+        assert asked == [["/f"]]
+        assert await ws.vfs.read("/f") == b"kept"
+        assert await ws.vfs.read("/dev/null") == b""
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_files_under_dev_count_against_max_memory():
     ws = Workspace({"/ram": RAMVFS()}, mode=MountMode.WRITE, max_memory="8MB")
     try:

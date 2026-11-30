@@ -16,6 +16,7 @@ import { keepVersions } from '../../cache/file/io.ts'
 import { drainBudget, type FileCacheMixin } from '../../cache/file/mixin.ts'
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { type KeyHold, KeyLock } from '../../cache/lock.ts'
+import type { WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import {
   dispatchStat,
@@ -72,6 +73,7 @@ import type { ByteSource } from '../../io/types.ts'
 import { IOResult, type OpReport, PipeStream } from '../../io/types.ts'
 import {
   activeRecords,
+  adopt,
   commandRecords,
   finishRecord,
   lostPaths,
@@ -80,7 +82,7 @@ import {
   recordingScope,
   startOp,
 } from '../../observe/context.ts'
-import type { LostPaths, OpRecord } from '../../observe/record.ts'
+import type { LostPaths, OpRecord, Recorder } from '../../observe/record.ts'
 import { RETRACT_FINGERPRINT_OPS, WRITE_FINGERPRINT_OPS } from '../../observe/record.ts'
 import { Boundary } from '../../policy/boundary.ts'
 import { walkBound } from '../../policy/builtin/output_cap.ts'
@@ -586,6 +588,9 @@ interface Call {
    * listing's names are spelled under; null when nothing was followed.
    */
   walked: PathSpec | null
+  /** A write's seat in the batch of writes its caller makes together, null
+   * for a write on its own. */
+  seat: WriteSeat | null
 }
 
 /**
@@ -1001,6 +1006,11 @@ export class Dispatcher {
       kwargs = { ...kwargs }
       delete kwargs.admit_only
     }
+    const seat = (kwargs?.batch ?? null) as WriteSeat | null
+    if (kwargs !== undefined && 'batch' in kwargs) {
+      kwargs = { ...kwargs }
+      delete kwargs.batch
+    }
     const retained = kwargs?.retained
     if (
       'retained' in (kwargs ?? {}) &&
@@ -1097,6 +1107,7 @@ export class Dispatcher {
     call.direct = name === 'read' && direct === true
     call.warm = isWarm
     call.fresh = name === 'stat' && fresh === true
+    call.seat = name === 'write' ? seat : null
     await this.refuseRename(call)
     if (report) report.path = call.path.virtual
     if (retained !== undefined) {
@@ -2022,6 +2033,7 @@ export class Dispatcher {
       caller,
       egress: null,
       readRecords: [],
+      seat: null,
     }
   }
 
@@ -2776,6 +2788,7 @@ export class Dispatcher {
         let line: readonly OpRecord[] | undefined
         let before: [Uint8Array, string | null] | null = null
         let payload: LentPayload | null = null
+        const joins = this.joinsBatch(call, mount, keys, fullArgs[0])
         const others = operands(name, call.args, kwargs)
         const owners = this.owners([
           p,
@@ -2799,8 +2812,19 @@ export class Dispatcher {
             await this.invalidateStream(mount, p)
           }
           try {
-            return await commandRecords((records) => {
+            return await commandRecords(async (records) => {
               mine = records
+              if (joins && call.seat !== null) {
+                const stored = call.seat.join(
+                  mount.prefix,
+                  (files) => this.flushBatch(mount, files),
+                  p.virtual,
+                  fullArgs[0] as Uint8Array,
+                )
+                onCall(stored)
+                adopt(await stored)
+                return undefined
+              }
               return run(fullKwargs, onCall)
             })
           } finally {
@@ -3472,6 +3496,55 @@ export class Dispatcher {
    * Dispatcher._evict_failed_write, whose timed-out call is cancelled and
    * never lands late.
    */
+  /**
+   * Whether a write joins the batch its caller makes, or leaves it to land on
+   * its own. It joins when its bytes are whole, its mount writes a batch
+   * (`MountEntry.batchesWrite`) and no other write holds its name: a write
+   * that would wait for a name leaves first, so a batch never waits on a
+   * write that waits on the batch. Mirrors Python's `_joins_batch`.
+   */
+  private joinsBatch(
+    call: Call,
+    mount: MountEntry,
+    keys: readonly string[],
+    data: unknown,
+  ): boolean {
+    const seat = call.seat
+    if (!seat?.open) return false
+    if (
+      data instanceof Uint8Array &&
+      mount.batchesWrite() &&
+      !keys.some((key) => this.state.writers.held(key))
+    )
+      return true
+    seat.leave()
+    return false
+  }
+
+  /**
+   * Write the files a batch collected on `mount` in one request, and answer
+   * what it recorded for each path. The request records into a recorder of
+   * its own, as it runs on behalf of every write in the batch; each write
+   * takes its own records back where it runs. Mirrors Python's
+   * `_flush_batch`.
+   */
+  private async flushBatch(
+    mount: MountEntry,
+    files: readonly (readonly [string, Uint8Array])[],
+  ): Promise<Map<string, OpRecord[]>> {
+    const own: Recorder = { records: [], mountId: null, opLog: null, clock: this.namespace.clock }
+    await bindCaller({ ...currentCaller(), recording: own, commandSink: null }, () =>
+      mount.batchWrite(files),
+    )
+    const recorded = new Map<string, OpRecord[]>()
+    for (const rec of own.records) {
+      const kept = recorded.get(rec.path)
+      if (kept === undefined) recorded.set(rec.path, [rec])
+      else kept.push(rec)
+    }
+    return recorded
+  }
+
   private async evictFailedWrite(
     name: string,
     p: PathSpec,
