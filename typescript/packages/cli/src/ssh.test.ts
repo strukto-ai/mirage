@@ -24,6 +24,7 @@ import type * as Server from '@struktoai/mirage-server'
 import type { MirageApp } from '@struktoai/mirage-server'
 import ssh2 from 'ssh2'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { runCli } from '../tests/fixtures/run_cli.ts'
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const RAM = { config: { mounts: { '/': { vfs: 'ram', mode: 'WRITE' } } } }
@@ -102,13 +103,28 @@ describe('mirage ssh-proxy', () => {
 
   it('reports a refused tunnel and exits 1', async () => {
     const { url, home } = await serving()
-    const child = proxy(url, home, 'missing')
-    let stderr = ''
-    child.stderr?.on('data', (d: Buffer) => (stderr += d.toString()))
-    const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
+    const { code, stderr } = await runCli(['ssh-proxy', 'missing'], {
+      MIRAGE_HOME: home,
+      MIRAGE_DAEMON_URL: url,
+      MIRAGE_CONTEXT: '',
+      MIRAGE_TOKEN: '',
+    })
     expect(code).toBe(1)
-    expect(stderr).toContain('404')
+    expect(stderr).toContain('ssh-proxy: the server refused: 404')
   })
+})
+
+describe('mirage codex-exec --listen', () => {
+  it.each(['9000', ':9000', 'host:', 'host:port'])(
+    'refuses %j, which is not HOST:PORT',
+    async (listen) => {
+      const { code, stderr } = await runCli(['codex-exec', 'w', '--listen', listen], {
+        MIRAGE_DAEMON_URL: 'http://127.0.0.1:9',
+      })
+      expect(code).toBe(1)
+      expect(stderr).toContain('codex-exec: --listen takes HOST:PORT')
+    },
+  )
 })
 
 describe('mirage codex-exec', () => {

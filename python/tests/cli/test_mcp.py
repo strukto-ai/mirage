@@ -11,9 +11,11 @@ import typer.main
 from typer.testing import CliRunner
 
 from mirage.cli import credentials
+from mirage.cli.client import DaemonClient, DaemonUnreachable
 from mirage.cli.credentials import Login, remove_login, write_login
 from mirage.cli.main import app
 from mirage.cli.mcp import MCP_ENV_NAMES, has_session, relay_workspace
+from mirage.server.mcp import relay as mcp_relay
 
 MINIMAL = "mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n"
 
@@ -288,3 +290,184 @@ def test_a_relay_deletes_its_workspace_without_waiting_on_a_refresh(
 
         relay_workspace(tree / "workspace.yaml", None, None, "mcp", relay)
     assert "DELETE /v1/workspaces/minted Bearer from-login" in calls
+
+
+TOKEN = "mcp-test-token"
+
+
+@contextmanager
+def mcp_daemon(
+    sessions: tuple[int, object] = (200, {"items": []}),
+    deleted: int = 200,
+    created: object = None,
+) -> Iterator[tuple[str, list[str]]]:
+    """The daemon ``mirage mcp`` reaches. It answers a create with
+    ``created`` (``minted`` when None), the session list with
+    ``sessions``, a delete with ``deleted`` and every other call with
+    ``{"id": "minted"}``; it keeps every call but the health check."""
+    calls: list[str] = []
+
+    class Daemon(BaseHTTPRequestHandler):
+        def answer(self) -> None:
+            if self.path != "/v1/health":
+                calls.append(f"{self.command} {self.path}")
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            if self.path.endswith("/sessions"):
+                status, body = sessions
+            elif self.command == "DELETE":
+                status, body = deleted, {}
+            elif self.command == "POST":
+                status = 201
+                body = {"id": "minted"} if created is None else created
+            else:
+                status, body = 200, {"id": "minted"}
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        do_GET = do_POST = do_DELETE = answer
+
+        def log_message(self, format: str, *args: str) -> None:
+            pass
+
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), Daemon)
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{stub.server_port}", calls
+    finally:
+        stub.shutdown()
+        stub.server_close()
+
+
+@pytest.fixture
+def relayed(monkeypatch):
+    """The relay itself carries stdio, which a CliRunner run does not
+    own: it is stood in for by one that keeps the URL and token it was
+    handed."""
+    seen: list[str] = []
+
+    async def relay_stdio(url: str, token) -> None:
+        seen.append(f"{url} {token()}")
+
+    monkeypatch.setattr(mcp_relay, "relay_stdio", relay_stdio)
+    return seen
+
+
+def _mcp(url: str, tmp_path, *args: str):
+    return runner.invoke(
+        app,
+        ["mcp", *args],
+        env={
+            "MIRAGE_DAEMON_URL": url,
+            "MIRAGE_HOME": str(tmp_path),
+            "MIRAGE_TOKEN": TOKEN,
+            "MIRAGE_CONTEXT": "",
+        },
+    )
+
+
+def test_a_minted_workspace_is_relayed_as_its_session_then_deleted(
+    tree, tmp_path, relayed
+):
+    listed = (200, {"items": [{"session_id": "agent", "cwd": "/"}]})
+    with mcp_daemon(listed) as (url, calls):
+        config = str(tree / "workspace.yaml")
+        result = _mcp(url, tmp_path, config, "-s", "agent", "--all-calls")
+    assert result.exit_code == 0, result.output
+    assert relayed == [
+        f"{url}/v1/workspaces/minted/mcp?session_id=agent&calls=all {TOKEN}"
+    ]
+    assert calls == [
+        "POST /v1/workspaces",
+        "GET /v1/workspaces/minted/sessions",
+        "DELETE /v1/workspaces/minted",
+    ]
+
+
+def test_a_daemon_workspace_or_a_named_config_is_served_and_left(
+    tree, tmp_path, relayed
+):
+    named = tree / "named.yaml"
+    named.write_text("workspace_id: named\n" + MINIMAL)
+    with mcp_daemon() as (url, calls):
+        assert _mcp(url, tmp_path, "-w", "ws_1").exit_code == 0
+        assert _mcp(url, tmp_path, str(named)).exit_code == 0
+    assert relayed == [
+        f"{url}/v1/workspaces/ws_1/mcp {TOKEN}",
+        f"{url}/v1/workspaces/minted/mcp {TOKEN}",
+    ]
+    assert calls == ["GET /v1/workspaces/ws_1", "POST /v1/workspaces"]
+
+
+@pytest.mark.parametrize(
+    ("sessions", "message"),
+    [
+        ((200, [{"session_id": "agent"}]), "the server answered no list"),
+        (
+            (200, {"items": [{"session_id": "other"}]}),
+            "session not found: agent",
+        ),
+    ],
+)
+def test_a_session_it_cannot_find_deletes_the_workspace_and_exits_2(
+    tree, tmp_path, relayed, sessions, message
+):
+    with mcp_daemon(sessions) as (url, calls):
+        config = str(tree / "workspace.yaml")
+        result = _mcp(url, tmp_path, config, "-s", "agent")
+    assert result.exit_code == 2
+    assert result.stderr == f"{message}\n"
+    assert relayed == []
+    assert "DELETE /v1/workspaces/minted" in calls
+
+
+def test_a_delete_the_server_refuses_is_reported(tree, tmp_path, relayed):
+    with mcp_daemon(deleted=500) as (url, _calls):
+        result = _mcp(url, tmp_path, str(tree / "workspace.yaml"))
+    assert result.exit_code == 0
+    assert result.stderr == "could not delete workspace minted: error 500\n"
+
+
+def test_a_delete_it_cannot_refresh_a_token_for_is_reported(
+    tree, tmp_path, monkeypatch, capsys
+):
+    with stub_daemon(frozenset({"Bearer from-login"})) as (url, calls):
+        login = _logged_in(
+            url, monkeypatch, tmp_path, expires_at=time.time() + 3600
+        )
+
+        async def relay(endpoint: str, token) -> None:
+            assert token() == "from-login"
+            login.expires_at = time.time() - 1
+            write_login(login)
+
+        relay_workspace(tree / "workspace.yaml", None, None, "mcp", relay)
+    assert calls[-1] == "DELETE /v1/workspaces/minted Bearer from-login"
+    err = capsys.readouterr().err
+    assert "could not delete workspace minted: the token has expired" in err
+
+
+def test_an_unreachable_daemon_fails_before_any_request(
+    tmp_path, monkeypatch, relayed
+):
+    def down(self, allow_spawn: bool = True) -> None:
+        raise DaemonUnreachable("daemon not reachable at the url")
+
+    monkeypatch.setattr(DaemonClient, "ensure_running", down)
+    result = _mcp("http://127.0.0.1:9", tmp_path, "-w", "ws_1")
+    assert result.exit_code == 1
+    assert result.stderr == "daemon not reachable at the url\n"
+    assert relayed == []
+
+
+def test_a_create_answered_without_an_id_mapping_fails(
+    tree, tmp_path, relayed
+):
+    with mcp_daemon(created=["minted"]) as (url, _calls):
+        result = _mcp(url, tmp_path, str(tree / "workspace.yaml"))
+    assert result.exit_code == 1
+    assert "unexpected daemon response: ['minted']" in result.stderr
+    assert relayed == []

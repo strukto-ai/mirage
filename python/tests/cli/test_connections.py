@@ -371,3 +371,123 @@ def test_delete_refuses_an_entry_a_workspace_uses_unless_forced(
     r = run("vfs", "delete", "box", "--force")
     assert (r.exit_code, r.output) == (0, "Deleted VFS box.\n")
     daemon.client.delete("/v1/workspaces/demo")
+
+
+# Each refusal names what is wrong and exits 2, before anything is saved.
+@pytest.mark.parametrize(
+    ("args", "file", "stdin", "message"),
+    [
+        (
+            ("--set", "novalue"),
+            None,
+            None,
+            "--set novalue: a field is key=value",
+        ),
+        (("--set", "=v"), None, None, "--set =v: a field is key=value"),
+        (("--set", "k={bad"), None, None, "--set k is not valid JSON"),
+        (("--secret", "=@f"), None, None, "--secret =@f: name a field"),
+        (("-f", "missing.yaml"), None, None, "cannot read missing.yaml"),
+        (("-f", "@FILE"), "a: [\n", None, "is not YAML or JSON"),
+        (("-f", "@FILE"), "- a\n", None, "must hold a mapping"),
+        (("-f", "@FILE"), "fields: [1]\n", None, "fields must be a mapping"),
+        (
+            ("-f", "@FILE"),
+            "secrets: token\n",
+            None,
+            "secrets must be a list of field names",
+        ),
+        (("-f", "@FILE"), "name: 1\n", None, "name must be a string"),
+        (
+            ("--secret", "token"),
+            None,
+            "",
+            "no value on stdin for --secret token",
+        ),
+    ],
+)
+def test_a_create_refuses_what_it_cannot_read(
+    daemon, store, tmp_path, monkeypatch, args, file, stdin, message
+):
+    monkeypatch.chdir(tmp_path)
+    if file is not None:
+        (tmp_path / "entry.yaml").write_text(file)
+    given = [str(tmp_path / "entry.yaml") if a == "@FILE" else a for a in args]
+    r = run("vfs", "create", "x", "--type", "github", *given, stdin=stdin)
+    assert r.exit_code == 2
+    assert message in r.output
+    assert asyncio.run(store.list_entries("vfs")) == []
+
+
+def test_a_create_needs_a_name_and_a_type(daemon):
+    nameless = run("vfs", "create", "--type", "github")
+    assert nameless.exit_code == 2
+    assert "name the entry: mirage vfs create NAME" in nameless.output
+    typeless = run("vfs", "create", "x")
+    assert typeless.exit_code == 2
+    assert "give its type with --type" in typeless.output
+
+
+def test_a_line_loses_its_crlf_and_a_number_field_takes_a_number():
+    assert connections.one_line("v\r\n") == "v"
+    number = {"name": "port", "type": "number"}
+    assert connections.typed_answer(number, "8080") == 8080
+    assert connections.typed_answer(number, "2.5") == 2.5
+    assert connections.typed_answer(number, "eighty") == "eighty"
+    assert connections.typed_answer({"type": "string"}, "8080") == "8080"
+
+
+def test_the_terminal_forms_of_types_fields_entries_and_an_entry():
+    spec = [
+        {"name": "owner", "type": "string", "required": True},
+        {"name": "token", "type": "string", "secret": True},
+        {"name": "depth", "type": "number", "default": {"max": 2}},
+    ]
+    assert connections.format_types({"github": spec}).splitlines() == [
+        "TYPE    REQUIRED  SECRET",
+        "github  owner     token",
+    ]
+    assert connections.format_fields(spec).splitlines() == [
+        "FIELD  TYPE    REQUIRED  SECRET  DEFAULT",
+        "owner  string  yes",
+        "token  string            yes",
+        'depth  number                    {"max": 2}',
+    ]
+    listing = {"items": [{"name": "gh", "type": "github"}]}
+    assert connections.format_entries(listing).splitlines() == [
+        "NAME  TYPE",
+        "gh    github",
+    ]
+    entry = {
+        "name": "gh",
+        "type": "github",
+        "config": {"owner": "o", "depth": 2},
+        "sealed": ["token"],
+    }
+    assert connections.format_entry(entry) == (
+        "name: gh\ntype: github\nowner: o\ndepth: 2\ntoken: (sealed)"
+    )
+
+
+def test_types_lists_every_type_and_list_filters_by_type_and_name(
+    daemon, store
+):
+    r = run("vfs", "types")
+    assert r.exit_code == 0, r.output
+    assert "github" in json.loads(r.output)
+    for name in ("gh-a", "gh-b"):
+        made = run(
+            "vfs",
+            "create",
+            name,
+            "--type",
+            "github",
+            "--set",
+            "owner=o",
+            "--set",
+            "repo=r",
+        )
+        assert made.exit_code == 0, made.output
+    listed = run("vfs", "list", "--type", "github", "-q", "b")
+    assert listed.exit_code == 0, listed.output
+    assert [i["name"] for i in json.loads(listed.output)["items"]] == ["gh-b"]
+    assert daemon.calls[-1][:2] == ("GET", "/v1/vfs")

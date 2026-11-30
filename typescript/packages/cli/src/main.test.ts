@@ -12,7 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { runCli } from '../tests/fixtures/run_cli.ts'
+import { DaemonClient } from './client.ts'
+import { LoginError } from './credentials.ts'
 import { buildProgram } from './main.ts'
 
 afterEach(() => {
@@ -108,5 +116,59 @@ describe('mirage CLI program', () => {
     })
     await expect(buildProgram().parseAsync(args, { from: 'user' })).rejects.toThrow('exit 2')
     expect(err.join('')).toContain(said)
+  })
+})
+
+describe('mirage main', () => {
+  it("keeps the caller's exit code out of a run and puts it back after", async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-main-'))
+    const saved = process.exitCode
+    process.exitCode = 7
+    try {
+      const r = await runCli(['context', 'list'], { MIRAGE_HOME: home, MIRAGE_CONTEXT: undefined })
+      expect(r.code).toBe(0)
+      expect(process.exitCode).toBe(7)
+    } finally {
+      process.exitCode = saved
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('turns an unknown context into one line and exit 2', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-main-'))
+    try {
+      const r = await runCli(['--context', 'nope', 'whoami'], {
+        MIRAGE_HOME: home,
+        MIRAGE_CONTEXT: undefined,
+      })
+      expect(r.code).toBe(2)
+      expect(r.stderr).toBe("no context 'nope'; run `mirage context list`\n")
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('turns an ended login into one line and exit 1', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-main-'))
+    const server = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{"items":[]}')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    vi.spyOn(DaemonClient.prototype, 'token').mockRejectedValue(
+      new LoginError('the token has expired'),
+    )
+    try {
+      const { port } = server.address() as AddressInfo
+      const r = await runCli(['workspace', 'list'], {
+        MIRAGE_HOME: home,
+        MIRAGE_CONTEXT: '',
+        MIRAGE_DAEMON_URL: `http://127.0.0.1:${String(port)}`,
+      })
+      expect(r.code).toBe(1)
+      expect(r.stderr).toBe('the token has expired\n')
+    } finally {
+      server.close()
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 })

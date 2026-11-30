@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { createServer } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { PassThrough, Writable } from 'node:stream'
 import { describe, expect, it, vi } from 'vitest'
@@ -80,6 +80,11 @@ describe('stream response', () => {
       record({ channel: 'stdout', data: 'YQ==' }),
       record({ status: 'done', result: {}, error: null }),
     ]),
+    Buffer.from('[]\n'),
+    record({ stream: 'stdout', data: 1 }),
+    record({ stream: 'stdout', data: 'YR==' }),
+    record({ status: 'done', error: null }),
+    record({ status: 'done', result: 1, error: null }),
   ])('rejects malformed or truncated records', async (body) => {
     const writes: Uint8Array[] = []
     async function* source() {
@@ -265,4 +270,30 @@ describe('stream HTTP lifecycle', () => {
       }
     },
   )
+
+  it.each([
+    [499, ''],
+    [200, record({ status: 'canceled', result: null, error: null }).toString()],
+  ])('exits 130 for a line canceled with a %i', async (status, body) => {
+    const server: Server = createServer((req, res) => {
+      req.resume()
+      req.on('end', () => {
+        res.writeHead(status, { 'content-type': 'application/x-ndjson' }).end(body)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const client = new DaemonClient({
+      context: 'local',
+      url: `http://127.0.0.1:${String(port)}`,
+      authToken: '',
+      idleGraceSeconds: 30,
+    })
+    try {
+      expect(await streamShell(client, '/shell?stream=true', { command: 'x' }, false)).toBe(130)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
+  })
 })

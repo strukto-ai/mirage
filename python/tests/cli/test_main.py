@@ -30,6 +30,15 @@ def test_an_unreachable_daemon_is_one_line_and_exit_one(monkeypatch, capsys):
     assert capsys.readouterr().err == "daemon not reachable at http://x\n"
 
 
+def test_an_unknown_context_is_one_line_and_exit_two(home, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main_module.main(["--context", "nope", "whoami"])
+    assert exc.value.code == 2
+    assert capsys.readouterr().err == (
+        "no context 'nope'; run `mirage context list`\n"
+    )
+
+
 def test_a_bad_config_is_one_line_and_exit_two(monkeypatch, capsys):
     def bad(args: list[str] | None = None) -> None:
         raise DaemonConfigError("unknown key: nope")

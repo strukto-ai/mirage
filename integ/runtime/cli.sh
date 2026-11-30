@@ -260,6 +260,35 @@ exec_step() {
   fi
 }
 
+# A step still running after this many seconds has its wait printed.
+STUCK_STEP_SECONDS="${STUCK_STEP_SECONDS:-120}"
+
+# Print what a step still running after STUCK_STEP_SECONDS waits on, while
+# it waits: its workspace's lines and processes as the daemon keeps them,
+# the end of the daemon's log, and the processes in the docker box. The
+# CLI's own timeout ends a hung step at five minutes with nothing but
+# "fetch failed"; this names the side it hung on before then. Ended early
+# by a TERM once the step is done.
+watch_step() {
+  local cli="$1" wsid="$2" label="$3" sleeper
+  sleep "$STUCK_STEP_SECONDS" &
+  sleeper=$!
+  trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
+  wait "$sleeper" || return 0
+  {
+    echo "--- $label: still running after ${STUCK_STEP_SECONDS}s"
+    $cli workspace list-lines -w "$wsid" </dev/null 2>&1
+    $cli workspace list-processes -w "$wsid" </dev/null 2>&1
+    echo "--- the last 40 lines of $MIRAGE_HOME/daemon.log"
+    tail -n 40 "$MIRAGE_HOME/daemon.log" 2>&1
+    if [ -n "${MIRAGE_INTEG_DOCKER_CONTAINER:-}" ]; then
+      echo "--- the processes in $MIRAGE_INTEG_DOCKER_CONTAINER"
+      docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c \
+        'for p in /proc/[0-9]*; do printf "%s %s\n" "${p#/proc/}" "$(tr "\0" " " < "$p/cmdline")"; done' 2>&1
+    fi
+  } >&2
+}
+
 # Check what exec_step left in $3 against an expect block, adding one
 # failure line (labelled $1) per mismatch; fails when any was added.
 check_step() {
@@ -314,7 +343,7 @@ check_step() {
 
 run_case() {
   local cli="$1" host="$2" suite="$3" case_json="$4" work="$5" lane="$6"
-  local case_id wsid world_json session_id
+  local case_id wsid world_json session_id watcher
   case_id="$suite/$(jq -r '.id' <<<"$case_json")"
   # The suite is part of the id: two suites may share a case id. So are
   # the host and the lane: a machine run's tag is the workspace id and its
@@ -414,7 +443,11 @@ run_case() {
           "$(jq -c ".parallel[$k].expect // {}" <<<"$step")" "$work/parallel-$k" || ok=1
       done
     else
+      watch_step "$cli" "$wsid" "$case_id step[$index]" &
+      watcher=$!
       exec_step "$cli" "$step" "$work" "${shell_args[@]}"
+      kill "$watcher" 2>/dev/null
+      wait "$watcher" 2>/dev/null
       check_step "$case_id step[$index]" "$(jq -c '.expect // {}' <<<"$step")" "$work" || ok=1
     fi
     index=$((index + 1))

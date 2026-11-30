@@ -226,3 +226,85 @@ def test_the_snake_case_spellings_are_usage_errors():
         result = CliRunner().invoke(session_cli.app, args)
         assert result.exit_code == 2
         assert "No such option" in result.stderr
+
+
+class _Recorder(_FakeClient):
+    """Keeps every call, its method, path and body, in order."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[tuple[str, str, dict | None]] = []
+
+    def request(self, method: str, path: str, json: dict | None = None):
+        self.calls.append((method, path, json))
+        return super().request(method, path, json)
+
+
+def test_create_list_delete_cancel_and_kill_send_their_routes():
+    fake = _Recorder()
+    with _patched_client(fake):
+        for args in (
+            ["create", "-s", "agent", "-m", "/data:read", "-p", "reader"],
+            ["list"],
+            ["delete", "-s", "agent"],
+            ["cancel", "-s", "agent"],
+            ["kill", "-s", "agent"],
+        ):
+            result = CliRunner().invoke(session_cli.app, [*args, "-w", "w"])
+            assert result.exit_code == 0, result.output
+    assert fake.calls == [
+        (
+            "POST",
+            "/v1/workspaces/w/sessions",
+            {
+                "session_id": "agent",
+                "mounts": {"/data": "read"},
+                "profile": "reader",
+            },
+        ),
+        ("GET", "/v1/workspaces/w/sessions", None),
+        ("DELETE", "/v1/workspaces/w/sessions/agent", None),
+        ("POST", "/v1/workspaces/w/sessions/agent/cancel", None),
+        ("POST", "/v1/workspaces/w/sessions/agent/kill", None),
+    ]
+
+
+def test_update_sends_the_profile_by_name_by_file_or_as_the_default(tmp_path):
+    file = tmp_path / "reader.yaml"
+    file.write_text("policy:\n  pre_command:\n    - script: ./guard.py\n")
+    fake = _Recorder()
+    with _patched_client(fake):
+        for given in (
+            ["-p", "reader"],
+            ["--profile-file", str(file)],
+            ["--default-profile"],
+        ):
+            result = CliRunner().invoke(
+                session_cli.app, ["update", "-s", "agent", "-w", "w", *given]
+            )
+            assert result.exit_code == 0, result.output
+    path = "/v1/workspaces/w/sessions/agent"
+    script = str(tmp_path.resolve() / "guard.py")
+    assert fake.calls == [
+        ("PATCH", path, {"profile": "reader"}),
+        (
+            "PATCH",
+            path,
+            {"profile": {"policy": {"pre_command": [{"script": script}]}}},
+        ),
+        ("PATCH", path, {"profile": None}),
+    ]
+
+
+def test_update_refuses_anything_but_one_profile():
+    fake = _Recorder()
+    with _patched_client(fake):
+        for given in ([], ["-p", "reader", "--default-profile"]):
+            result = CliRunner().invoke(
+                session_cli.app, ["update", "-s", "agent", "-w", "w", *given]
+            )
+            assert result.exit_code == 2
+            assert "choose --profile, --profile-file or --default-profile" in (
+                _ANSI_RE.sub("", result.output)
+            )
+    assert fake.calls == []

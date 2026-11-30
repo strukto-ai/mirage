@@ -12,16 +12,14 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const tempDirs: string[] = []
 
 afterEach(() => {
@@ -80,25 +78,12 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
   return { url: `http://127.0.0.1:${String(port)}`, seen, server }
 }
 
-async function api(
-  url: string,
-  home: string,
-  ...args: string[]
-): Promise<{ code: number | null; stdout: string; bytes: Buffer; stderr: string }> {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+function api(url: string, home: string, ...args: string[]): Promise<CliRun> {
+  return runCli(['api', ...args], {
     MIRAGE_HOME: home,
     MIRAGE_DAEMON_URL: url,
     MIRAGE_TOKEN: 'tk',
-  }
-  const child = spawn(process.execPath, [BIN, 'api', ...args], { env })
-  const out: Buffer[] = []
-  let stderr = ''
-  child.stdout.on('data', (c: Buffer) => out.push(c))
-  child.stderr.on('data', (c: Buffer) => (stderr += c.toString()))
-  const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
-  const bytes = Buffer.concat(out)
-  return { code, stdout: bytes.toString(), bytes, stderr }
+  })
 }
 
 async function withServer(

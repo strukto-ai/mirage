@@ -35,6 +35,7 @@ from mirage.cli.credentials import (
     Login,
     LoginError,
     login_path,
+    read_context,
     read_current,
     read_login,
     write_context,
@@ -65,6 +66,11 @@ class FakeClerk:
         deny (bool): whether the user turns the login down.
         issuer (str | None): the issuer its metadata names; None names
             itself.
+        resource (dict | None): replaces the server's login metadata.
+        meta_status (int): the issuer metadata's status.
+        token_endpoint (str | None): the token endpoint the issuer
+            names; None names its own.
+        refuse_code (bool): whether the issuer refuses every code.
     """
 
     def __init__(
@@ -72,10 +78,18 @@ class FakeClerk:
         publishes: bool = True,
         deny: bool = False,
         issuer: str | None = None,
+        resource: dict | None = None,
+        meta_status: int = 200,
+        token_endpoint: str | None = None,
+        refuse_code: bool = False,
     ) -> None:
         self.publishes = publishes
         self.deny = deny
         self.named = issuer
+        self.resource = resource
+        self.meta_status = meta_status
+        self.token_endpoint = token_endpoint
+        self.refuse_code = refuse_code
         self.codes: dict[str, dict[str, str]] = {}
         self.url = ""
 
@@ -105,7 +119,9 @@ class FakeClerk:
                         return
                     self.reply(
                         200,
-                        {
+                        clerk.resource
+                        if clerk.resource is not None
+                        else {
                             "resource": clerk.url,
                             "authorization_servers": [clerk.url],
                             "client_id": CLIENT_ID,
@@ -113,11 +129,12 @@ class FakeClerk:
                     )
                 elif parts.path == "/.well-known/oauth-authorization-server":
                     self.reply(
-                        200,
+                        clerk.meta_status,
                         {
                             "issuer": clerk.named or clerk.url,
                             "authorization_endpoint": f"{clerk.url}/oauth/authorize",
-                            "token_endpoint": f"{clerk.url}/oauth/token",
+                            "token_endpoint": clerk.token_endpoint
+                            or f"{clerk.url}/oauth/token",
                         },
                     )
                 elif parts.path == "/oauth/authorize":
@@ -151,7 +168,8 @@ class FakeClerk:
                 ).digest()
                 proof = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
                 if (
-                    asked is None
+                    clerk.refuse_code
+                    or asked is None
                     or form.get("grant_type") != "authorization_code"
                     or form.get("client_id") != asked["client_id"]
                     or form.get("redirect_uri") != asked["redirect_uri"]
@@ -259,6 +277,81 @@ def test_metadata_naming_another_issuer_is_refused(browser):
         with pytest.raises(LoginError, match="another issuer"):
             browser_login(fake.url)
     assert browser == []
+
+
+def _closed_url() -> str:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{s.getsockname()[1]}"
+
+
+def test_each_failure_on_the_way_to_a_login_is_named(browser):
+    down = _closed_url()
+    cases = [
+        ({"resource": {}}, "published no issuer to log in through"),
+        (
+            {
+                "resource": {
+                    "authorization_servers": [down],
+                    "client_id": CLIENT_ID,
+                }
+            },
+            f"could not reach {down}/.well-known/oauth-authorization-server",
+        ),
+        ({"meta_status": 500}, "oauth-authorization-server answered 500"),
+        (
+            {"token_endpoint": f"{down}/oauth/token"},
+            "could not reach the issuer",
+        ),
+        ({"refuse_code": True}, "the issuer refused the code: invalid_grant"),
+    ]
+    for opts, message in cases:
+        with FakeClerk(**opts).serving() as fake:
+            with pytest.raises(LoginError, match=message):
+                browser_login(fake.url)
+
+
+def test_a_remote_server_out_of_reach_is_named(monkeypatch):
+    def down(url, **kwargs):
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(login_module.httpx, "get", down)
+    remote = "https://mirage.example"
+    with pytest.raises(LoginError, match=f"could not reach {remote}"):
+        browser_login(remote)
+    with pytest.raises(LoginError, match=f"could not reach {remote}"):
+        token_login(remote, "good")
+    assert login_module.team_of(remote, "good") is None
+
+
+def test_a_remote_login_is_named_after_its_host_with_no_team_out_of_reach(
+    home, monkeypatch
+):
+    def get(url, **kwargs):
+        if url.endswith("/v1/workspaces"):
+            return httpx.Response(
+                200, json=[], request=httpx.Request("GET", url)
+            )
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(login_module.httpx, "get", get)
+    done = CliRunner().invoke(
+        app, ["login", "https://Mirage.Example:8443/", "--token", "good"]
+    )
+    assert done.exit_code == 0, done.output
+    assert read_context("mirage.example") == Context(
+        url="https://Mirage.Example:8443", team=None
+    )
+
+
+def test_a_login_s_context_is_named_after_its_server():
+    assert login_module.context_name(login_module.HOSTED_URL) == (
+        login_module.HOSTED
+    )
+    assert login_module.context_name("http://127.0.0.1:8765") == "local"
+    assert login_module.context_name("https://Dev.Example:8443/x") == (
+        "dev.example"
+    )
 
 
 def test_metadata_url_goes_before_the_issuer_path():
@@ -376,6 +469,14 @@ def test_switch_run_once_elsewhere_and_forget(home, monkeypatch):
     assert read_current() == "local"
     assert not (home / "logins" / "dev.json").exists()
     assert not (home / "contexts" / "dev.json").exists()
+
+
+def test_a_context_it_does_not_have_is_not_deleted(home):
+    gone = CliRunner().invoke(app, ["context", "delete", "nope"])
+    assert isinstance(gone.exception, ContextError)
+    assert str(gone.exception) == (
+        "no context 'nope'; run `mirage context list`"
+    )
 
 
 def test_daemon_config_holds_the_daemon_settings(home):

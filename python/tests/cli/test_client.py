@@ -251,6 +251,45 @@ def test_a_daemon_that_exits_ends_the_wait(tmp_path, monkeypatch):
         assert time.monotonic() - started < 5
 
 
+class _SilentPopen:
+    """A spawned daemon that runs on and never answers."""
+
+    returncode = None
+
+    def __init__(self, cmd, **kwargs):
+        pass
+
+    def poll(self):
+        return None
+
+
+def test_a_spawned_daemon_that_never_answers_ends_the_wait(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv(ENV_HOME, str(tmp_path))
+    monkeypatch.delenv("MIRAGE_DAEMON_PORT", raising=False)
+    monkeypatch.setattr("mirage.cli.client.subprocess.Popen", _SilentPopen)
+    url = f"http://127.0.0.1:{_free_port()}"
+    with DaemonClient(DaemonSettings(url=url)) as client:
+        with pytest.raises(DaemonUnreachable, match="spawned but did not"):
+            client.ensure_running(startup_timeout=0.5)
+
+
+def test_a_daemon_that_takes_connections_but_never_answers_ends_the_wait(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv(ENV_HOME, str(tmp_path))
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        held.listen()
+        url = f"http://127.0.0.1:{held.getsockname()[1]}"
+        with DaemonClient(DaemonSettings(url=url, auth_token="t")) as client:
+            with pytest.raises(
+                DaemonUnreachable, match="accepts connections but did not"
+            ):
+                client.ensure_running(startup_timeout=0.5)
+
+
 def test_a_daemon_that_lost_the_bind_waits_for_the_winner(
     tmp_path, monkeypatch
 ):

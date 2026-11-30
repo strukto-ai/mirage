@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from mirage.cli import shell, stream
+from mirage.cli import shell, stream, vfs
 
 
 class _Answer:
@@ -250,6 +250,57 @@ def test_explain_prints_why_a_route_places_the_line():
         "  on local: monty has no sqlite3",
         "  python3 -c 'import sqlite3'  [allow]  on local",
     ]
+
+
+def test_explain_asks_what_a_line_would_do_in_a_session_and_a_folder(
+    monkeypatch,
+):
+    explanation = {"line": "rm -rf /data", "outcome": "deny"}
+    seen: list[tuple[str, str, Any]] = []
+
+    class Explaining(_Client):
+        def request(self, method: str, path: str, **kwargs: Any) -> _Answer:
+            seen.append((path, kwargs["params"], kwargs["json"]))
+            return _Answer(200, explanation)
+
+    monkeypatch.setattr(vfs, "make_client", Explaining)
+    args = ["-w", "w", "-s", "s1", "--cwd", "/data", "-c", "rm -rf /data"]
+    result = CliRunner().invoke(shell.app, [*args, "--explain", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == explanation
+    assert seen == [
+        (
+            "/v1/workspaces/w/shell",
+            {"session_id": "s1", "explain": "true"},
+            {"command": "rm -rf /data", "cwd": "/data"},
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "said"),
+    [
+        (RuntimeError("shell failed: session closed"), 2, "session closed"),
+        (KeyboardInterrupt(), 130, ""),
+    ],
+)
+def test_a_failed_or_interrupted_stream_exits_with_its_status(
+    monkeypatch, error, code, said
+):
+    monkeypatch.setattr(shell, "make_client", _Client)
+    monkeypatch.setattr(
+        shell,
+        "sys",
+        SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True)),
+    )
+
+    async def run(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(stream, "stream_shell", run)
+    result = CliRunner().invoke(shell.app, ["-w", "w", "-c", "cat"])
+    assert result.exit_code == code
+    assert said in result.output
 
 
 def test_stream_broken_pipe_exits_141_without_traceback(monkeypatch):

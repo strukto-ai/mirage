@@ -12,8 +12,17 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { defineConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
 
 import { WORKSPACE_SOURCE } from '../core/tests/fixtures/workspace_source.ts'
 
-export default defineConfig(WORKSPACE_SOURCE)
+export default mergeConfig(
+  WORKSPACE_SOURCE,
+  defineConfig({
+    // Tests run the CLI in this process (tests/fixtures/run_cli.ts), so the
+    // first command that imports a heavy module lazily (a config loader,
+    // the server's paths) transforms it inside a test: 2.7 s from a cold
+    // cache here, about four times that under CI's coverage.
+    test: { testTimeout: 30_000 },
+  }),
+)

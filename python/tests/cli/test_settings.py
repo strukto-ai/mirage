@@ -170,6 +170,35 @@ def test_unset_config_removes_key(tmp_path):
     assert get_config("login_client_id", path=p) is None
 
 
+def test_set_config_adds_a_daemon_table_after_the_others(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('[other]\nfoo = "bar"\n')
+    set_config("url", "http://a:1", path=p)
+    assert p.read_text() == (
+        '[other]\nfoo = "bar"\n\n[daemon]\nurl = "http://a:1"\n'
+    )
+
+
+def test_unset_config_leaves_another_table_s_key(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('[daemon]\nurl = "http://a:1"\n[other]\nurl = "b"\n')
+    unset_config("url", path=p)
+    assert p.read_text() == '[daemon]\n[other]\nurl = "b"\n'
+
+
+def test_the_header_names_the_context_and_its_team_on_a_terminal(
+    home, monkeypatch, capsys
+):
+    write_context("dev", Context(url="https://dev.example", team="acme"))
+    write_current("dev")
+    monkeypatch.setattr(settings_module.sys.stderr, "isatty", lambda: True)
+    settings_module.header("created w")
+    settings_module.header("deleted w", "local")
+    assert capsys.readouterr().err == (
+        "dev · team acme · created w\nlocal · deleted w\n"
+    )
+
+
 def test_list_config_returns_written_keys(tmp_path):
     p = tmp_path / "config.toml"
     set_config("url", "http://a:1", path=p)

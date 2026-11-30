@@ -12,19 +12,18 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type CliRun, runCli } from '../tests/fixtures/run_cli.ts'
+import { DaemonClient } from './client.ts'
 import { readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
-import { ENV_AUTH_MODE, ENV_AUTH_TOKEN, ENV_DAEMON_PORT, ENV_DAEMON_URL, ENV_TOKEN } from './env.ts'
+import { ENV_DAEMON_URL, ENV_TOKEN } from './env.ts'
 import { MCP_ENV_NAMES, relayWorkspace } from './mcp.ts'
 
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'bin', 'mirage.js')
 const tempDirs: string[] = []
 
 function mkTempDir(): string {
@@ -45,168 +44,178 @@ describe('mirage mcp', () => {
 
 const TOKEN = 'mcp-test-token'
 
-function daemonEnv(port: number): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [k, v] of Object.entries(process.env)) {
-    if (typeof v === 'string' && k !== ENV_AUTH_TOKEN && k !== ENV_TOKEN) env[k] = v
-  }
-  env.MIRAGE_HOME = mkTempDir()
-  env[ENV_DAEMON_URL] = `http://127.0.0.1:${String(port)}`
-  env[ENV_DAEMON_PORT] = String(port)
-  env[ENV_AUTH_MODE] = 'local'
-  env[ENV_AUTH_TOKEN] = TOKEN
-  env[ENV_TOKEN] = TOKEN
-  return env
+// The relay itself carries stdio, which an in-process run does not own:
+// it is stood in for by one that keeps the URL and token it was handed.
+const relayed = vi.hoisted(() => [] as string[])
+
+vi.mock('@struktoai/mirage-server/mcp', () => ({
+  relayStdio: async (url: string, token: () => Promise<string>): Promise<void> => {
+    relayed.push(`${url} ${await token()}`)
+  },
+}))
+
+interface McpDaemon {
+  url: string
+  calls: string[]
+  posted: unknown[]
+  close: () => Promise<void>
 }
 
-function writeConfig(): string {
+/**
+ * The daemon `mirage mcp` reaches. It creates `minted`, answers the session
+ * list with `sessions` (a status and a body) and a delete with `deleted`,
+ * and every other call with `{ id: 'minted' }`; it keeps every call but the
+ * health check, and the bodies of the creates.
+ */
+async function mcpDaemon(
+  sessions: [number, unknown] = [200, { items: [] }],
+  deleted = 200,
+): Promise<McpDaemon> {
+  const calls: string[] = []
+  const posted: unknown[] = []
+  const stub = createHttpServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (c: Buffer) => chunks.push(c))
+    req.on('end', () => {
+      const call = `${req.method ?? ''} ${req.url ?? ''}`
+      if (req.url !== '/v1/health') calls.push(call)
+      if (call === 'POST /v1/workspaces') {
+        posted.push(JSON.parse(Buffer.concat(chunks).toString('utf-8')))
+      }
+      const [status, body] =
+        req.url?.endsWith('/sessions') === true
+          ? sessions
+          : req.method === 'DELETE'
+            ? [deleted, {}]
+            : [req.method === 'POST' ? 201 : 200, { id: 'minted' }]
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    })
+  })
+  await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${String((stub.address() as AddressInfo).port)}`,
+    calls,
+    posted,
+    close: () =>
+      new Promise((resolve) =>
+        stub.close(() => {
+          resolve()
+        }),
+      ),
+  }
+}
+
+function mirage(url: string, args: string[]): Promise<CliRun> {
+  return runCli(args, {
+    MIRAGE_HOME: mkTempDir(),
+    MIRAGE_CONTEXT: '',
+    [ENV_DAEMON_URL]: url,
+    [ENV_TOKEN]: TOKEN,
+  })
+}
+
+function writeConfig(text = 'mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n'): string {
   const path = join(mkTempDir(), 'workspace.yaml')
-  writeFileSync(path, 'mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n')
+  writeFileSync(path, text)
   return path
 }
 
 describe('mirage mcp over stdio', () => {
-  it('deletes its workspace when the daemon refuses the session check', async () => {
-    const calls: string[] = []
-    const stub = createHttpServer((req, res) => {
-      calls.push(`${req.method ?? ''} ${req.url ?? ''}`)
-      const refused = req.url?.endsWith('/sessions') === true
-      res.writeHead(refused ? 500 : req.method === 'POST' ? 201 : 200, {
-        'content-type': 'application/json',
-      })
-      res.end(
-        JSON.stringify(
-          refused ? { error: { code: 'internal', message: 'sessions on fire' } } : { id: 'minted' },
-        ),
-      )
-    })
-    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
-    try {
-      const { port } = stub.address() as AddressInfo
-      const child = spawn(process.execPath, [BIN, 'mcp', writeConfig(), '-s', 'agent'], {
-        env: daemonEnv(port),
-      })
-      let stderr = ''
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString()
-      })
-      child.stdin.end()
-      const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
-      expect(code).toBe(2)
-      expect(stderr).toBe('error 500: sessions on fire\n')
-      expect(calls).toContain('DELETE /v1/workspaces/minted')
-    } finally {
-      await new Promise((resolve) => stub.close(resolve))
-    }
-  }, 60_000)
+  beforeEach(() => {
+    relayed.splice(0)
+  })
 
-  it('fails a session list without items and deletes its workspace', async () => {
-    const calls: string[] = []
-    const stub = createHttpServer((req, res) => {
-      calls.push(`${req.method ?? ''} ${req.url ?? ''}`)
-      const listed = req.method === 'GET' && req.url?.endsWith('/sessions') === true
-      res.writeHead(req.method === 'POST' ? 201 : 200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(listed ? [{ session_id: 'agent', cwd: '/' }] : { id: 'minted' }))
-    })
-    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
+  it('relays a minted workspace as its session, then deletes it', async () => {
+    const daemon = await mcpDaemon([200, { items: [{ session_id: 'agent', cwd: '/' }] }])
     try {
-      const { port } = stub.address() as AddressInfo
-      const child = spawn(process.execPath, [BIN, 'mcp', writeConfig(), '-s', 'agent'], {
-        env: daemonEnv(port),
-      })
-      let stderr = ''
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString()
-      })
-      child.stdin.end()
-      const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
-      expect(code).toBe(2)
-      expect(stderr).toBe('the server answered no list\n')
-      expect(calls).toContain('DELETE /v1/workspaces/minted')
+      const r = await mirage(daemon.url, ['mcp', writeConfig(), '-s', 'agent', '--all-calls'])
+      expect(r.code).toBe(0)
+      expect(relayed).toEqual([
+        `${daemon.url}/v1/workspaces/minted/mcp?session_id=agent&calls=all ${TOKEN}`,
+      ])
+      expect(daemon.calls).toEqual([
+        'POST /v1/workspaces',
+        'GET /v1/workspaces/minted/sessions',
+        'DELETE /v1/workspaces/minted',
+      ])
     } finally {
-      await new Promise((resolve) => stub.close(resolve))
+      await daemon.close()
     }
-  }, 60_000)
+  })
 
-  it('finds its session in the listed items and relays', async () => {
-    const calls: string[] = []
-    const stub = createHttpServer((req, res) => {
-      calls.push(`${req.method ?? ''} ${req.url ?? ''}`)
-      const listed = req.method === 'GET' && req.url?.endsWith('/sessions') === true
-      res.writeHead(req.method === 'POST' && req.url === '/v1/workspaces' ? 201 : 200, {
-        'content-type': 'application/json',
-      })
-      res.end(
-        JSON.stringify(listed ? { items: [{ session_id: 'agent', cwd: '/' }] } : { id: 'minted' }),
-      )
-    })
-    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
+  it('serves a daemon workspace or a named config, and leaves either', async () => {
+    const daemon = await mcpDaemon()
     try {
-      const { port } = stub.address() as AddressInfo
-      const child = spawn(process.execPath, [BIN, 'mcp', writeConfig(), '-s', 'agent'], {
-        env: daemonEnv(port),
-      })
-      let stderr = ''
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString()
-      })
-      child.stdin.end()
-      await new Promise<number | null>((resolve) => child.on('close', resolve))
-      expect(stderr).not.toContain('session not found')
-      expect(calls).toContain('GET /v1/workspaces/minted/sessions')
-      expect(calls).toContain('DELETE /v1/workspaces/minted')
+      expect((await mirage(daemon.url, ['mcp', '-w', 'ws_1'])).code).toBe(0)
+      const named = writeConfig('workspace_id: named\nmounts:\n  /:\n    vfs: ram\n')
+      expect((await mirage(daemon.url, ['mcp', named])).code).toBe(0)
+      expect(relayed).toEqual([
+        `${daemon.url}/v1/workspaces/ws_1/mcp ${TOKEN}`,
+        `${daemon.url}/v1/workspaces/minted/mcp ${TOKEN}`,
+      ])
+      expect(daemon.calls).toEqual(['GET /v1/workspaces/ws_1', 'POST /v1/workspaces'])
     } finally {
-      await new Promise((resolve) => stub.close(resolve))
+      await daemon.close()
     }
-  }, 60_000)
+  })
+
+  it.each([
+    [
+      [500, { error: { code: 'internal', message: 'sessions on fire' } }],
+      'error 500: sessions on fire',
+    ],
+    [[200, [{ session_id: 'agent', cwd: '/' }]], 'the server answered no list'],
+    [[200, { items: [{ session_id: 'other', cwd: '/' }] }], 'session not found: agent'],
+  ] as [[number, unknown], string][])(
+    'deletes its workspace and exits 2 for the session answer %j',
+    async (sessions, message) => {
+      const daemon = await mcpDaemon(sessions)
+      try {
+        const r = await mirage(daemon.url, ['mcp', writeConfig(), '-s', 'agent'])
+        expect(r.code).toBe(2)
+        expect(r.stderr).toBe(`${message}\n`)
+        expect(relayed).toEqual([])
+        expect(daemon.calls).toContain('DELETE /v1/workspaces/minted')
+      } finally {
+        await daemon.close()
+      }
+    },
+  )
+
+  it('reports a delete the server refuses', async () => {
+    const daemon = await mcpDaemon([200, { items: [] }], 500)
+    try {
+      const r = await mirage(daemon.url, ['mcp', writeConfig()])
+      expect(r.code).toBe(0)
+      expect(r.stderr).toBe('could not delete workspace minted: error 500\n')
+    } finally {
+      await daemon.close()
+    }
+  })
 
   it('sends a saved policy name in its config as written', async () => {
-    const posted: unknown[] = []
-    const stub = createHttpServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on('data', (c: Buffer) => chunks.push(c))
-      req.on('end', () => {
-        if (req.method === 'POST' && req.url === '/v1/workspaces') {
-          posted.push(JSON.parse(Buffer.concat(chunks).toString('utf-8')))
-        }
-        const refused = req.url?.endsWith('/sessions') === true
-        res.writeHead(refused ? 500 : req.method === 'POST' ? 201 : 200, {
-          'content-type': 'application/json',
-        })
-        res.end(
-          JSON.stringify(
-            refused ? { error: { code: 'not_found', message: 'no sessions' } } : { id: 'minted' },
-          ),
-        )
-      })
-    })
-    await new Promise<void>((resolve) => stub.listen(0, '127.0.0.1', resolve))
+    const daemon = await mcpDaemon()
     try {
-      const { port } = stub.address() as AddressInfo
-      const path = join(mkTempDir(), 'workspace.yaml')
-      writeFileSync(
-        path,
+      const config = writeConfig(
         'mounts:\n  /:\n    vfs: ram\n' +
           'profiles:\n  reviewer:\n    policy:\n      pre_command:\n        - script: guard.py\n',
       )
-      const child = spawn(process.execPath, [BIN, 'mcp', path, '-s', 'agent'], {
-        env: daemonEnv(port),
-      })
-      child.stdin.end()
-      await new Promise<number | null>((resolve) => child.on('close', resolve))
-      expect(posted).toHaveLength(1)
-      expect(posted[0]).toMatchObject({
+      expect((await mirage(daemon.url, ['mcp', config])).code).toBe(0)
+      expect(daemon.posted).toHaveLength(1)
+      expect(daemon.posted[0]).toMatchObject({
         config: { profiles: { reviewer: { policy: { pre_command: [{ script: 'guard.py' }] } } } },
       })
     } finally {
-      await new Promise((resolve) => stub.close(resolve))
+      await daemon.close()
     }
-  }, 60_000)
+  })
 
-  it('takes a config or a workspace, not both', async () => {
-    const child = spawn(process.execPath, [BIN, 'mcp', writeConfig(), '-w', 'ws_1'])
-    const code = await new Promise<number | null>((resolve) => child.on('close', resolve))
-    expect(code).toBe(2)
+  it('takes a config or a workspace, not both, and a config that exists', async () => {
+    const both = await mirage('http://127.0.0.1:9', ['mcp', writeConfig(), '-w', 'ws_1'])
+    expect(both.code).toBe(2)
+    expect(both.stderr).toContain('pass a config or --workspace, not both')
+    const missing = join(mkTempDir(), 'missing.yaml')
+    expect((await mirage('http://127.0.0.1:9', ['mcp', missing])).code).toBe(2)
   })
 })
 
@@ -336,5 +345,41 @@ describe('relayWorkspace', () => {
       await daemon.close()
     }
     expect(daemon.calls).toContain('DELETE /v1/workspaces/minted Bearer from-login')
+  })
+
+  it('reports a delete it cannot refresh a token for', async () => {
+    const daemon = await stubDaemon(['Bearer from-login'])
+    const stderr: string[] = []
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr.push(String(chunk))
+      return true
+    })
+    try {
+      const login = loggedIn(daemon.url, { expires_at: Date.now() / 1000 + 3600 })
+      await relayWorkspace(writeConfig(), undefined, undefined, 'mcp', async (_url, token) => {
+        expect(await token()).toBe('from-login')
+        writeLogin({ ...login, expires_at: Date.now() / 1000 - 1 })
+      })
+    } finally {
+      vi.restoreAllMocks()
+      await daemon.close()
+    }
+    expect(daemon.calls.at(-1)).toBe('DELETE /v1/workspaces/minted Bearer from-login')
+    expect(stderr.join('')).toContain('could not delete workspace minted: the token has expired')
+  })
+})
+
+describe('mirage mcp with no daemon', () => {
+  it('fails before any request', async () => {
+    vi.spyOn(DaemonClient.prototype, 'ensureRunning').mockRejectedValueOnce(
+      new Error('daemon not reachable at the url'),
+    )
+    try {
+      const r = await mirage('http://127.0.0.1:9', ['mcp', '-w', 'ws_1'])
+      expect(r.code).toBe(1)
+      expect(r.stderr).toBe('daemon not reachable at the url\n')
+    } finally {
+      vi.restoreAllMocks()
+    }
   })
 })

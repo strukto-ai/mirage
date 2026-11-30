@@ -15,6 +15,7 @@
 import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { Writable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import type { Command } from 'commander'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { type DaemonClient, makeClient } from './client.ts'
@@ -103,9 +104,11 @@ export function oneLine(text: string): string {
   return text.endsWith('\n') ? text.slice(0, -1) : text
 }
 
-function readFile(path: string): string {
+/** A file's text, or stdin's for `-`, read as api and vfs read it. */
+async function readFile(path: string): Promise<string> {
   try {
-    return readFileSync(path === '-' ? 0 : path, 'utf8')
+    if (path === '-') return (await buffer(process.stdin)).toString('utf8')
+    return readFileSync(path, 'utf8')
   } catch (err) {
     fail(`cannot read ${path}: ${String(err)}`, 2)
   }
@@ -140,9 +143,9 @@ async function prompt(text: string, hidden: boolean): Promise<string> {
 class StdinLines {
   private lines: string[] | null = null
 
-  next(key: string): string {
+  async next(key: string): Promise<string> {
     if (this.lines === null) {
-      const text = readFile('-')
+      const text = await readFile('-')
       this.lines = text === '' ? [] : text.split('\n')
       if (this.lines.at(-1) === '') this.lines.pop()
     }
@@ -159,7 +162,7 @@ async function readSecret(
   name: string,
   stdin: StdinLines,
 ): Promise<string> {
-  if (path !== null) return oneLine(readFile(path))
+  if (path !== null) return oneLine(await readFile(path))
   if (process.stdin.isTTY) return prompt(label(key, name), true)
   return stdin.next(key)
 }
@@ -172,9 +175,10 @@ async function readSecret(
  */
 async function loadDraft(path: string, readSealed = true): Promise<Draft> {
   const { parse } = await import('yaml')
+  const raw = await readFile(path)
   let data: unknown
   try {
-    data = parse(readFile(path)) as unknown
+    data = parse(raw) as unknown
   } catch (err) {
     fail(`${path} is not YAML or JSON: ${String(err)}`, 2)
   }
@@ -340,7 +344,7 @@ async function fill(
     const answer = await prompt(`${label(key, name)}${hint}`, field?.secret === true)
     draft.fields[key] =
       FILE_PROMPTS.has(key) && answer.startsWith('@') && answer.length > 1
-        ? oneLine(readFile(answer.slice(1)))
+        ? oneLine(await readFile(answer.slice(1)))
         : typedAnswer(field, answer)
   }
 }

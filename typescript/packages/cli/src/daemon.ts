@@ -13,11 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { existsSync, readFileSync } from 'node:fs'
+import { debuglog } from 'node:util'
 import { pidFilePath } from '@struktoai/mirage-server/paths'
 import type { Command } from 'commander'
 import { app as registerConfigCommands } from './config.ts'
 import { makeClient } from './client.ts'
 import { emit, fail, formatAge } from './output.ts'
+
+const logger = { debug: debuglog('mirage') }
 
 function formatStatus(d: {
   running: boolean
@@ -112,18 +115,20 @@ async function statusCmd(): Promise<void> {
   const pid = readPid()
   const c = makeClient()
   const url = c.settings.url
-  try {
-    const r = await c.request('GET', '/v1/health')
-    if (r.status !== 200) {
-      emit({ running: false, pid, url }, formatStatus)
-      process.exit(1)
-    }
-    const body = (await r.json()) as { uptime_ms?: number; workspaces?: number }
-    emit({ running: true, pid, url, ...body }, formatStatus)
-  } catch {
+  const health = await c
+    .request('GET', '/v1/health')
+    .then(async (r) =>
+      r.status === 200 ? ((await r.json()) as { uptime_ms?: number; workspaces?: number }) : null,
+    )
+    .catch((err: unknown) => {
+      logger.debug('the daemon did not answer its health check: %s', err)
+      return null
+    })
+  if (health === null) {
     emit({ running: false, pid, url }, formatStatus)
     process.exit(1)
   }
+  emit({ running: true, pid, url, ...health }, formatStatus)
 }
 
 async function stopCmd(opts: { timeout: string }): Promise<void> {
