@@ -700,7 +700,9 @@ class Files:
                     seat.leave()
             return None
 
-        if batch is None or self._admit is None:
+        if batch is None:
+            return [await one(path, data) for path, data in files]
+        if self._admit is None:
             return list(
                 await asyncio.gather(
                     *(one(path, data) for path, data in files)
