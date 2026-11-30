@@ -73,6 +73,17 @@ async def test_getattr_missing(seed_ws):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", [".DS_Store", "._a.txt"])
+async def test_real_macos_metadata_files_are_visible(seed_ws, name):
+    await seed_ws.shell(f"tee /sub/{name}", stdin=b"meta")
+    fs = MirageFS(seed_ws.vfs)
+    attrs = fs.getattr(f"/sub/{name}")
+    assert stat.S_ISREG(attrs["st_mode"])
+    assert attrs["st_size"] == 4
+    assert name in fs.readdir("/sub", 0)
+
+
+@pytest.mark.asyncio
 async def test_read_offset(seed_ws):
     fs = MirageFS(seed_ws.vfs)
     fh = fs.open("/a.txt", os.O_RDONLY)

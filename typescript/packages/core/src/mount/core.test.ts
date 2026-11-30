@@ -344,6 +344,46 @@ describe('MountCore', () => {
     expect(entries).toContain('sub')
   })
 
+  it('serves real macOS metadata files as ordinary files', async () => {
+    const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.shell('mkdir /data/sub /data/sub/.fseventsd /data/sub/.Trashes')
+    await ws.shell("printf 'root' > /data/.DS_Store")
+    for (const name of ['.DS_Store', '._a.txt', '.Spotlight-V100']) {
+      await ws.shell(`printf '%s' '${name}' > /data/sub/${name}`)
+    }
+    const core = new MountCore(ws.vfs)
+    const fh = await core.open(
+      '/data/sub/._b.txt',
+      openMode(fsConstants.O_WRONLY | fsConstants.O_CREAT, fsConstants),
+    )
+    await core.write('/data/sub/._b.txt', fh, new TextEncoder().encode('._b.txt'), 0)
+    await core.release(fh)
+    const rootDs = await core.getattr('/data/.DS_Store')
+    expect(rootDs.mode & 0o170000).toBe(0o100000)
+    expect(rootDs.size).toBe(4)
+    expect(await core.readdir('/data')).toContain('.DS_Store')
+    const names = ['.DS_Store', '._a.txt', '._b.txt', '.Spotlight-V100']
+    for (const name of names) {
+      const attr = await core.getattr(`/data/sub/${name}`)
+      expect(attr.mode & 0o170000).toBe(0o100000)
+      expect(attr.size).toBe(name.length)
+      const rh = await core.open(`/data/sub/${name}`)
+      const body = await core.read(`/data/sub/${name}`, rh, 0, 100)
+      await core.release(rh)
+      expect(new TextDecoder().decode(body)).toBe(name)
+    }
+    const dirs = ['.fseventsd', '.Trashes']
+    for (const name of dirs) {
+      const attr = await core.getattr(`/data/sub/${name}`)
+      expect(attr.mode & 0o170000).toBe(0o040000)
+    }
+    expect(await core.readdir('/data/sub')).toEqual(expect.arrayContaining([...names, ...dirs]))
+    const rows = new Map(await core.listing('/data/sub'))
+    for (const name of names) expect(rows.get(name)?.size).toBe(name.length)
+    for (const name of dirs) expect((rows.get(name)?.mode ?? 0) & 0o170000).toBe(0o040000)
+    await expect(core.getattr('/data/._missing')).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it("answers a listing's .. with the directory's own attributes, never its parent's", async () => {
     // The parent's store may be the client itself; its stat would wait on this listing.
     const core = await mkCore()

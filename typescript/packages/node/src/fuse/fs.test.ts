@@ -64,11 +64,17 @@ describe('MirageFS — getattr', () => {
     expect(code).toBe(ENOENT)
   })
 
-  it('rejects macOS metadata probes early with ENOENT', async () => {
+  it.each(['.DS_Store', '._greeting.txt'])('shows a real %s file', async (name) => {
     const ws = await mkWs()
+    await ws.shell(`printf meta > /data/sub/${name}`)
     const mfs = new MirageFS(ws.vfs)
-    const [code] = await callOp<[number]>(mfs, 'getattr', '/data/.DS_Store')
-    expect(code).toBe(ENOENT)
+    const [code, attr] = await callOp<[number, MountAttrs]>(mfs, 'getattr', `/data/sub/${name}`)
+    expect(code).toBe(0)
+    expect(attr.mode & 0o170000).toBe(0o100000)
+    expect(attr.size).toBe(4)
+    const [listed, names] = await callOp<[number, string[]]>(mfs, 'readdir', '/data/sub')
+    expect(listed).toBe(0)
+    expect(names).toContain(name)
   })
 })
 

@@ -34,7 +34,6 @@ from mirage.mount.constants import (
     LISTING_CONCURRENCY,
     OWNER,
 )
-from mirage.mount.platform.macos import is_macos_metadata
 from mirage.mount.types import Handle, MountAttrs, WriteBuf
 from mirage.policy.match import skipped_at_dispatch
 from mirage.runtime.handles import (
@@ -525,10 +524,6 @@ class MountCore:
         """
         if path == "/":
             return await self.root_attrs()
-        # macOS Finder/Spotlight probes .DS_Store, ._*, .Spotlight-V100, etc.
-        # Reject early to avoid hitting the ops layer.
-        if is_macos_metadata(path.rsplit("/", 1)[-1]):
-            raise enoent(path)
         s = await self._row(path, follow, ctx)
         if is_link(s):
             target = await self._op(self._files.readlink(self.resolve(path)))
@@ -684,7 +679,7 @@ class MountCore:
         entries = await self._op(self._files.readdir(self.resolve(path)))
         for e in entries:
             part = e.rstrip("/").rsplit("/", 1)[-1]
-            if part and not is_macos_metadata(part):
+            if part:
                 names.add(part)
         return [".", ".."] + sorted(names)
 

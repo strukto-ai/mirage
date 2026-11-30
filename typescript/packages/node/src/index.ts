@@ -34,7 +34,6 @@ export {
 } from './clis/index.ts'
 export { RedisAccessor } from '@struktoai/mirage-core/accessor/redis'
 export { MountCore, type MountCoreOptions } from '@struktoai/mirage-core/mount/core'
-export { isMacosMetadata } from '@struktoai/mirage-core/mount/platform/macos'
 export type { MountAttrs } from '@struktoai/mirage-core/mount/types'
 export { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 export { Mount, type MountSpecOptions } from '@struktoai/mirage-core/workspace/mount/spec'

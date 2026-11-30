@@ -148,6 +148,39 @@ async def test_readdir_lists_children(seeded):
 
 
 @pytest.mark.asyncio
+async def test_real_macos_metadata_files_are_ordinary_files():
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell("mkdir /sub /sub/.fseventsd /sub/.Trashes")
+    await ws.shell("tee /.DS_Store", stdin=b"root")
+    for name in (".DS_Store", "._a.txt", ".Spotlight-V100"):
+        await ws.shell(f"tee /sub/{name}", stdin=name.encode())
+    core = MountCore(ws.vfs)
+    fh = await core.open("/sub/._b.txt", open_mode(os.O_WRONLY | os.O_CREAT))
+    await core.write("/sub/._b.txt", b"._b.txt", 0, fh)
+    await core.release(fh)
+    root_ds = await core.getattr("/.DS_Store")
+    assert stat.S_ISREG(root_ds.mode)
+    assert root_ds.size == 4
+    assert ".DS_Store" in await core.readdir("/")
+    names = [".DS_Store", "._a.txt", "._b.txt", ".Spotlight-V100"]
+    for name in names:
+        attrs = await core.getattr(f"/sub/{name}")
+        assert stat.S_ISREG(attrs.mode)
+        assert attrs.size == len(name)
+        assert await core.read(f"/sub/{name}", 100, 0, None) == name.encode()
+    dirs = [".fseventsd", ".Trashes"]
+    for name in dirs:
+        attrs = await core.getattr(f"/sub/{name}")
+        assert stat.S_ISDIR(attrs.mode)
+    assert set(names + dirs) <= set(await core.readdir("/sub"))
+    rows = dict(await core.listing("/sub"))
+    assert all(rows[name].size == len(name) for name in names)
+    assert all(stat.S_ISDIR(rows[name].mode) for name in dirs)
+    with pytest.raises(FileNotFoundError):
+        await core.getattr("/._missing")
+
+
+@pytest.mark.asyncio
 async def test_read_slices(seeded):
     assert await seeded.read("/a.txt", 5, 0, None) == b"hello"
     assert await seeded.read("/a.txt", 100, 6, None) == b"world"

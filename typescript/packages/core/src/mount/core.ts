@@ -53,7 +53,6 @@ import { skippedAtDispatch } from '../policy/match/rule.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { ebadf, eexist, einval, eisdir, enoent, enotdir, isMissingOp } from '../errors/fs.ts'
 import { concat, findBytes } from '../utils/bytes.ts'
-import { isMacosMetadata } from './platform/macos.ts'
 import type { MountAttrs, Handle, WriteBuf } from './types.ts'
 
 export interface MountCoreOptions {
@@ -510,9 +509,6 @@ export class MountCore {
    */
   async getattr(path: string, follow = false, ctx: Handle | null = null): Promise<MountAttrs> {
     if (path === '/') return this.rootAttrs()
-    // macOS Finder/Spotlight probes .DS_Store, ._*, .Spotlight-V100, etc.
-    // Reject early to avoid hitting the ops layer.
-    if (isMacosMetadata(path.slice(path.lastIndexOf('/') + 1))) throw enoent(path)
     const s = await this.row(path, follow, ctx)
     if (isLink(s)) {
       const target = await this.op(() => this.files.readlink(this.resolve(path)))
@@ -644,7 +640,7 @@ export class MountCore {
     const entries = await this.op(() => this.files.readdir(this.resolve(path)))
     for (const e of entries) {
       const part = rstripSlash(e).split('/').pop() ?? ''
-      if (part !== '' && !isMacosMetadata(part)) names.add(part)
+      if (part !== '') names.add(part)
     }
     return ['.', '..', ...[...names].sort(compareCodePoints)]
   }
