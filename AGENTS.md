@@ -31,16 +31,18 @@ semantics.
   (`typescript/packages/core/scripts/embed-rs.mjs`, run by `prepare`,
   `build`, `test` and `typecheck`). Both need cargo on `PATH`;
   `rust/rust-toolchain.toml` pins it. Test: `cargo test --workspace` in
-  `rust/`. Pre-commit does not format or lint Rust; before pushing run
-  `cargo fmt --all` and
-  `cargo clippy --workspace --all-targets --locked -- -D warnings`, and
-  both again with `--manifest-path ast-grep/Cargo.toml`; CI runs these and
-  a wasm32 clippy. `scripts/gen_unicode_width.py` (Unicode's data files) and
+  `rust/`. `scripts/gen_unicode_width.py` (Unicode's data files) and
   `scripts/gen_rust_notices.py` (`cargo about` 0.9.2) regenerate their
   outputs; CI fails when either is stale.
+- Rust lint: pre-commit skips it. Before pushing, in `rust/` run
+  `cargo fmt --all` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`, then
+  `cargo fmt --manifest-path ast-grep/Cargo.toml` and
+  `cargo clippy --manifest-path ast-grep/Cargo.toml --locked -- -D warnings`.
+  CI runs these and a wasm32 clippy.
 - Lint: `./python/.venv/bin/pre-commit run --all-files` from the repo root
-  (the venv binary, so `examples/` is included). It runs the hooks; most
-  scripts under Gates run only in CI.
+  (the venv binary, so `examples/` is included). Most Gates scripts are
+  not hooks; CI runs them.
 - Examples run from the repo root with the venv interpreter:
   `./python/.venv/bin/python examples/python/vfs/s3/s3.py`. CI checks
   their output against the `integ/truth/` files, so a change to what an
@@ -48,8 +50,9 @@ semantics.
 
 ### Gates
 
-CI runs these (most in the Pre-commit job; coverage, knip and integ in
-the test workflows); run the ones a change touches before pushing.
+CI runs all of these (coverage, knip and integ in the test workflows, the
+rest in its Pre-commit job). Run the gates a change touches before
+pushing.
 
 - `scripts/check_layout_parity.py --strict`: module sets of `mirage/<pkg>/`
   against the TypeScript twin; the count must equal the committed baseline.
@@ -65,7 +68,12 @@ the test workflows); run the ones a change touches before pushing.
 - `scripts/check_barrel_surface.py`: every `core` export has a consumer.
 - `scripts/check_import_direction.py --strict`: backends (`accessor`,
   `cache`, `core`, `utils`, `view`, `vfs`) never import commands or the
-  workspace.
+  workspace; a command never touches a VFS object; a CLI imports only its
+  own service's client; no runtime import cycle; a Mirage module imported
+  under `TYPE_CHECKING` only in a package barrel. Excuses live in
+  `scripts/parity/import_exceptions.json`, with the baseline counts of
+  files on type-only, deferred and Rust cycles, which must match in both
+  directions; an excuse whose import is gone also fails.
 - `scripts/check_dead_code.py --strict`: an unused Python name fails; an
   excuse goes in its exceptions file with a reason. knip does the same for
   TypeScript exports and files.
@@ -74,7 +82,8 @@ the test workflows); run the ones a change touches before pushing.
 - `scripts/gen_cli_docs.py --check`, `scripts/gen_command_docs.py --check`
   and `typescript/scripts/check-cli-docs.ts`: generated command and CLI docs
   are current.
-- `scripts/check_vfs_md_parity.py`, `scripts/check_path_collisions.py`,
+- Other CI checks: `scripts/check_vfs_md_parity.py`,
+  `scripts/check_path_collisions.py`,
   `scripts/check_normalize_renames.py`, `scripts/check_skip_hooks.py`,
   `scripts/gen_rg_types.py` (from `scripts/rg_types.toml`) and
   `scripts/ci_test_legs/check.py` (every TypeScript package is claimed by a
@@ -94,10 +103,11 @@ the test workflows); run the ones a change touches before pushing.
   still moving, so a per-PR version note describes a surface that changes
   again before it ships. Nothing gates on one. The release notes get
   written once the interface settles.
-- Title `type(scope): summary` (`fix`, `feat`, `perf`, `test`,
-  `refactor`, `docs`, `ci`); labels: one `type:*` (`feat`, `fix`,
-  `refactor`, `docs`) and a `module:*` per area touched.
-- Test workflows run only for pull requests into `main`; a pull request
+- Title: `type(scope): summary` (`fix`, `feat`, `perf`, `test`,
+  `refactor`, `docs`, `ci`).
+- Labels: one `type:*` (only `feat`, `fix`, `refactor` and `docs`
+  exist) and a `module:*` per area touched.
+- Test workflows run for pull requests into `main`, so a pull request
   stacked on another branch gets no CI until it targets `main`.
 
 ### Licensing
@@ -130,13 +140,13 @@ permissively licensed.
 Modules split by role, the same in both languages: `types.py` (shapes
 only), `errors.py`, `config.py` (knobs; fail loud on unknown fields),
 `constants.py`, `mixin.py` (stateless capability mixins, detected with
-`isinstance`), `base.py` (the ABC and nothing else). A module-level
-constant goes in `constants`, an exception class in `errors`, a shape in
-`types`, never inline in a logic module.
+`isinstance`), `base.py` (the ABC and nothing else). A constant or
+exception class a change adds for other modules goes in its package's
+`constants` or `errors`; one that only serves a type or function in its
+own module stays beside it.
 
 - Keep Python and TypeScript mirrored. Change both sides; the more correct
-  side wins.
-- `typescript/packages/core` is the runtime-agnostic twin: no Node-only or
+  side wins. `typescript/packages/core` takes no Node-only or
   browser-only API.
 - Async-native (`aiofiles`, `redis.asyncio`, `aioboto3`). Never call
   `asyncio.run()` where a loop may already be running.
@@ -146,23 +156,26 @@ constant goes in `constants`, an exception class in `errors`, a shape in
   `__getattr__` over an `_EXPORTS` table, `TYPE_CHECKING` imports for the
   checker), so importing a leaf never loads its package. The `mirage` CLI
   loads only its HTTP client and imports a heavy verb's code inside that
-  verb (`mcp`, `workspace create`), as the TypeScript CLI awaits it; this
-  is the one exception to imports at the top, and
+  verb (`mcp`, `workspace create`), as the TypeScript CLI awaits it. That
+  is the one exception to imports at the top;
   `scripts/check_cli_cold_start.py` gates both hosts.
 - Never swallow an exception. Log it with `logger.debug` or let it
   propagate.
 - Never annotate as `object`. Use `FlagValue`, `JsonValue`, `str | PathSpec`,
   `Accessor`, `IndexCacheStore | None`, `StatFn`, or a one-member `Enum` for a
   sentinel.
-- A virtual path is a `PathSpec`, never a raw string; backend keys, URLs
-  and host paths stay `str` (`check_test_pathspec.py`).
+- A virtual path is a `PathSpec` wherever possible, never a raw string;
+  backend keys, URLs
+  and host paths stay `str`. `scripts/check_test_pathspec.py` fails a
+  test that passes a bare string where a `PathSpec` is expected.
 - A nested function must close over its enclosing scope; otherwise it goes to
   module level.
-- Tests mirror `mirage/` 1:1, with no `__init__.py` under `tests/`. Test
-  against the integ fakes (`integ/server/`), not stubbed methods; where a
-  test must patch a backend command, patch through
-  `cmd.__wrapped__.__globals__`. Wait on a file or an injected clock, never
-  a fixed sleep.
+- Tests mirror `mirage/` 1:1, with no `__init__.py` under `tests/`.
+- A new backend test prefers a fault the integ fake (`integ/server/`)
+  answers over a stubbed method; to patch a backend command, patch through
+  `cmd.__wrapped__.__globals__`.
+- A new test waits on a file or an injected clock rather than a fixed
+  sleep.
 - Docstrings type their Args. No comment at the top of a file beyond the
   license header (and an adapted-code header), no per-line comments, few
   prints. Do not rename files or add READMEs unless asked. No backward
@@ -198,8 +211,8 @@ same PR.
   `scripts/check_api_docs.py` gates both.
 - **Handlers** take `(accessor, paths, texts, ctx)`; a CLI leaf takes the
   same, with its install's accessor, and a runtime
-  `(engine, paths, texts, ctx)`: one `Context`, the one commands, CLI
-  leaves and runtimes all get, with files only at `ctx.vfs`. Read flags
+  `(engine, paths, texts, ctx)`: one `Context`, shared by commands, CLI
+  leaves and runtimes, with files only at `ctx.vfs`. Read flags
   through a spec-bound `FlagView`, never raw. Generics own flag
   interpretation and parse once into a frozen struct; backend wrappers are
   wiring only.
@@ -213,22 +226,24 @@ same PR.
   `docs/openapi.yaml` (`scripts/gen_api_reference.py`).
 - Frontmatter must parse as YAML the way the docs build reads it
   (`scripts/check_docs_frontmatter.py`); quote a value that contains
-  `": "`. A moved or renamed page gets a `redirects` entry in `docs.json`.
+  `": "`. A moved or renamed page gets a `redirects` entry in
+  `docs/docs.json`.
 - An agent integration page (`docs/home/agents/`, `docs/python/agents/`,
-  `docs/typescript/agents/`) whose product has a logo opens, right after
-  the frontmatter, with a Mirage × product banner as a light/dark pair:
-  `<img noZoom src="/images/<slug>-banner-light.svg" alt="Mirage and <Product>" className="block dark:hidden w-full rounded-xl" />`
-  and the same with `-banner-dark.svg` and `hidden dark:block`. Its
-  frontmatter sets `"og:image"` and `"twitter:image"` to
-  `https://docs.mirage.strukto.ai/images/<slug>-og.png`, a 1200×630 light
-  PNG of the same art (link previews do not render SVG), and
-  `"og:image:alt"` and `"twitter:image:alt"` to the banner's alt text. The
-  art follows the existing banners: Avenir Next text outlined to paths,
-  the product's `docs/images/<vendor>-logo.svg` on a rounded tile. A
-  product documented in both languages shares one set; a slug that would
-  clash takes a suffix (`antigravity-sdk`). An overview page, or a page
-  with no product logo (ACP, Editors over SSH), keeps the site-wide image
-  from `docs.json`.
+  `docs/typescript/agents/`) with a product logo:
+  - opens, right after the frontmatter, with a Mirage × product banner as
+    a light/dark pair:
+    `<img noZoom src="/images/<slug>-banner-light.svg" alt="Mirage and <Product>" className="block dark:hidden w-full rounded-xl" />`
+    and the same with `-banner-dark.svg` and `hidden dark:block`;
+  - sets `"og:image"` and `"twitter:image"` in its frontmatter to
+    `https://docs.mirage.strukto.ai/images/<slug>-og.png`, a 1200×630
+    light PNG of the same art (link previews do not render SVG), and
+    `"og:image:alt"` and `"twitter:image:alt"` to the banner's alt text;
+  - uses art in the existing banners' design (Avenir Next text outlined
+    to paths, the product's `docs/images/<vendor>-logo.svg` on a rounded
+    tile); a product documented in both languages shares one set, and a
+    slug that would clash takes a suffix (`antigravity-sdk`).
+- An overview page, or a page with no product logo (ACP, Editors over
+  SSH), keeps the site-wide image from `docs/docs.json`.
 
 ## Design
 
@@ -237,7 +252,8 @@ same PR.
 `Workspace` (`workspace/workspace/`) holds mounts (`{prefix: VFS | Mount}`,
 or a `(VFS, MountMode[, limits])` tuple), sessions, runtimes, policy and
 the op dispatcher. It executes a line, registers CLIs and snapshots state.
-`Mount` adds `MountMode` and `MountBackend` (`workspace | fuse | fskit | nfs`; `workspace` means inside mirage only).
+`Mount` adds `MountMode` and `MountBackend`
+(`workspace | fuse | fskit | nfs`; `workspace` means inside mirage only).
 
 ### VFS
 
@@ -282,9 +298,13 @@ and refuses it as a source of `tar -c`, `zip`, `cp`.
 `shell/parse/` reads a line with mirage-rs's bash parser
 (`rust/mirage-rs/src/shell/`) into the node tree `workspace/node/` runs;
 `workspace/expand/` expands and classifies words; `workspace/lookup/` holds
-the one precedence list: a function first (except the shell's own words,
-such as `cd` and `export`), then builtin, namespace command, CLI, a named
-process capture, mount. `workspace/executor/` runs pipes, redirects, jobs
+the one precedence list (`_layers` in `lookup.py`): function, builtin
+(a capturable builtin a native or refusing runtime claims goes to that
+runtime instead), namespace command, CLI, a named process capture, mount,
+and last the `EXTERNAL_COMMANDS` capture for a name nothing else holds.
+A function named after a shell-only word (`cd`, `export`) comes after
+the namespace command instead, and when the line invokes a program,
+after mount. `workspace/executor/` runs pipes, redirects, jobs
 and control flow. Follow tables live in `workspace/lookup/constants.py`.
 Every session write lands through the Rust store's writer, which refuses a
 hidden or readonly name; only shell bookkeeping and `seed_var` are exempt.
@@ -316,8 +336,9 @@ and 5 for a bad line).
 `workspace/session/`: env, cwd, functions, jobs, persisted in a
 `NamespaceStore` (`workspace/mount/namespace/store`), the one store the
 node table uses too: RAM, disk, redis, or s3 or sql through a record
-client. `policy/`: `pre_command`, `pre_vfs`, `pre_network`, profiles and
-scripts; builtins `mount_mode`, `mount_root`, `permissions`, `route`, with
+client. `policy/`: `pre_execute` (the whole line), `pre_command`,
+`pre_vfs` and `pre_network`, each with a `post_` twin, `pre_workspace` on
+the server, profiles and scripts; builtins `mount_mode`, `mount_root`, `permissions`, `route`, with
 command limits in `output_cap`. `observe/`: a hidden `Observer` records
 every top-level command; `/.bash_history` and the `history` builtin are two
 views of that one recording.
@@ -342,8 +363,8 @@ per provider (docker, ssh, e2b, ...) comes from a `machines:` entry, its id
 `provider:name`; `ProgramMachine` is the base for providers driven by a local
 program such as `docker exec`. `execution/machine/`: a workspace's
 `MachineTable`, which scans each machine's `/proc` for what a run started and
-sends signals as sent. A line picks its machine with `execute(machine=)` or
-`Route(machine=)`.
+sends signals as sent. A line picks its machine with
+`Workspace.shell(..., machine=)` or `Route(machine=)`.
 
 ### FUSE and FSKit
 
@@ -374,18 +395,28 @@ deadlocks a sync spawn.
 
 ## Architecture
 
-A line: application, agent adapter, `mirage` CLI or server →
-`Workspace.shell(line, session)` → shell parser (`shell/parse`, mirage-rs)
-→ expansion and classification (`workspace/expand`) → lookup
-(`workspace/lookup`) → executor (`workspace/executor`), which applies
-policy (`pre_command`, `pre_vfs`), routes to a runtime (workspace, process,
-remote) or calls the command handler `(accessor, paths, texts, ctx)`, built
-from `Argument`, `CommandSpec`, `CLI` and `FlagView` → op dispatcher
-(`workspace/dispatcher`), which runtimes (through `RuntimeFiles`) and FUSE
-and FSKit also call → namespace (mount table, symlinks, attribute overlay)
-→ VFS (`BaseVFS` ops → `core` → `accessor`) → the backend API. Events feed
-the namespace; sessions, history, stores and record clients feed the
-executor.
+A line passes through:
+
+1. an application, agent adapter, `mirage` CLI or server →
+   `Workspace.shell(command, session_id)`;
+1. the shell parser (`shell/parse`, mirage-rs) → expansion and
+   classification (`workspace/expand`) → lookup (`workspace/lookup`);
+1. policy on the parsed line: `pre_command` admits each command
+   (`workspace/node/admission.py`) and `pre_execute` may deny or route
+   the whole line (`workspace/workspace/routing.py`); see those modules
+   for their order;
+1. the executor (`workspace/executor`) runs pipes, redirects and jobs,
+   routing a command to a runtime (workspace, process, remote) or calling
+   its handler `(accessor, paths, texts, ctx)`, built from `Argument`,
+   `CommandSpec`, `CLI` and `FlagView`;
+1. the op dispatcher (`workspace/dispatcher`), which runtimes (through
+   `RuntimeFiles`) and FUSE and FSKit also call, and which applies
+   `pre_vfs` policy before any backend or cache I/O;
+1. the namespace (mount table, symlinks, attribute overlay) → VFS
+   (`BaseVFS` ops → `core` → `accessor`) → the backend API.
+
+Events feed the namespace; sessions, history, stores and record clients
+feed the executor.
 
 One backend, bottom to top: `accessor/x.py` (client) → `core/x/` (pure
 functions) → `vfs/x/` (`BaseVFS` ops and config) → mounted at a prefix;
