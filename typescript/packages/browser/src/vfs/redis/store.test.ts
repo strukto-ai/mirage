@@ -225,6 +225,118 @@ describe('UpstashRedisStore', () => {
     expect(fake.keys()).toEqual(['mirage:fs:dir', 'mirage:fs:file:/big'])
   })
 
+  it('setFiles stages each file and renames them all in one transaction', async () => {
+    // /a outgrows a request, so it goes in three; the transaction fits one.
+    const fake = createFakeUpstash()
+    const urls: string[] = []
+    const store = new UpstashRedisStore({
+      url: fake.url,
+      token: fake.token,
+      keyPrefix: 'mirage:fs:',
+      fetchImpl: (input, init) => {
+        urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+        return fake.fetch(input, init)
+      },
+      maxRequestBytes: 400,
+    })
+    const big = new Uint8Array([...ALL_BYTES, ...ALL_BYTES, ...ALL_BYTES, ...ALL_BYTES])
+    await store.setFile('/a', ENC.encode('old'))
+    urls.length = 0
+    await store.setFiles(
+      [
+        ['/a', big],
+        ['/b', ENC.encode('b')],
+      ],
+      '2026-11-30T00:00:00Z',
+    )
+    expect(urls.filter((url) => decodeURIComponent(url).includes(':tmp:/a:'))).toHaveLength(3)
+    expect(await store.getFile('/a')).toEqual(big)
+    expect(await store.getFile('/b')).toEqual(ENC.encode('b'))
+    expect(await store.getModified('/a')).toBe('2026-11-30T00:00:00Z')
+    expect(await store.getModified('/b')).toBe('2026-11-30T00:00:00Z')
+    expect(urls.filter((url) => url.endsWith('/multi-exec'))).toHaveLength(1)
+    expect(fake.keys().filter((key) => key.includes(':tmp:'))).toEqual([])
+  })
+
+  it('setFiles refuses a batch whose transaction passes the request limit', async () => {
+    // The renames go in one request, which cannot be split without losing
+    // the batch's all-or-none, so it is refused before any file is sent.
+    const fake = createFakeUpstash()
+    const urls: string[] = []
+    const store = new UpstashRedisStore({
+      url: fake.url,
+      token: fake.token,
+      keyPrefix: 'mirage:fs:',
+      fetchImpl: (input, init) => {
+        urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+        return fake.fetch(input, init)
+      },
+      maxRequestBytes: 200,
+    })
+    await store.setFile('/a', ENC.encode('old'))
+    urls.length = 0
+    await expect(
+      store.setFiles(
+        [
+          ['/a', ENC.encode('a')],
+          ['/b', ENC.encode('b')],
+        ],
+        '2026-11-30T00:00:00Z',
+      ),
+    ).rejects.toThrow(/past maxRequestBytes \(200\)/)
+    expect(urls).toEqual([])
+    expect(await store.getFile('/a')).toEqual(ENC.encode('old'))
+    expect(await store.getFile('/b')).toBeNull()
+  })
+
+  it('setFiles sends an empty file in the JSON form', async () => {
+    // The path form cannot carry an empty body: the service reads it as a
+    // missing argument, as the fake does.
+    const { store } = make()
+    await store.setFile('/a', ENC.encode('old'))
+    await store.setFiles(
+      [
+        ['/a', new Uint8Array(0)],
+        ['/b', ENC.encode('b')],
+      ],
+      '2026-11-30T00:00:00Z',
+    )
+    expect(await store.hasFile('/a')).toBe(true)
+    expect(await store.fileLen('/a')).toBe(0)
+    expect(await store.getFile('/b')).toEqual(ENC.encode('b'))
+  })
+
+  it('setFiles that fails to send a file leaves every file and no staging key', async () => {
+    const fake = createFakeUpstash()
+    let sets = 0
+    const flaky: typeof fetch = (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (decodeURIComponent(url).includes('/set/mirage:fs:tmp:') && ++sets === 2) {
+        return Promise.reject(new TypeError('network down'))
+      }
+      return fake.fetch(input, init)
+    }
+    const store = new UpstashRedisStore({
+      url: fake.url,
+      token: fake.token,
+      keyPrefix: 'mirage:fs:',
+      fetchImpl: flaky,
+    })
+    await store.setFile('/a', ENC.encode('old'))
+    await expect(
+      store.setFiles(
+        [
+          ['/a', ENC.encode('new')],
+          ['/b', ENC.encode('b')],
+        ],
+        '2026-11-30T00:00:00Z',
+      ),
+    ).rejects.toThrow(/cannot reach/)
+    expect(await store.getFile('/a')).toEqual(ENC.encode('old'))
+    expect(await store.getFile('/b')).toBeNull()
+    expect(fake.keys().filter((key) => key.includes(':tmp:'))).toEqual([])
+  })
+
   it('matches a keyPrefix holding glob metacharacters literally', async () => {
     const fake = createFakeUpstash()
     const store = new UpstashRedisStore({

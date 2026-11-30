@@ -64,16 +64,21 @@ async def test_read_only_tools_are_annotated(server):
 
 @pytest.mark.asyncio
 async def test_every_tool_declares_its_required_arguments(server):
-    required = {
-        t.name: t.input_schema["required"] for t in await list_tools(server)
-    }
+    # write and edit take one change or a list of them, so neither form's
+    # fields are required at the top; each list item requires its own.
+    tools = {t.name: t.input_schema for t in await list_tools(server)}
+    required = {name: schema["required"] for name, schema in tools.items()}
     assert required["shell"] == ["command"]
     assert required["read"] == ["path"]
-    assert required["write"] == ["path", "content"]
-    assert required["edit"] == ["path", "old_string", "new_string"]
+    assert required["write"] == []
+    assert required["edit"] == []
     assert required["ls"] == ["path"]
     assert required["grep"] == ["pattern", "path"]
     assert required["glob"] == ["pattern"]
+    files = tools["write"]["properties"]["files"]["items"]
+    edits = tools["edit"]["properties"]["edits"]["items"]
+    assert files["required"] == ["path", "content"]
+    assert edits["required"] == ["path", "old_string", "new_string"]
 
 
 @pytest.mark.asyncio

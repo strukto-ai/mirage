@@ -20,7 +20,12 @@ import pytest
 
 from mirage.errors.types import QuotaExceededError
 from mirage.types import CapacityResult, CapacityState, PathSpec
-from mirage.vfs.capacity import StorageUsage, charge, storage_usage
+from mirage.vfs.capacity import (
+    StorageUsage,
+    charge,
+    charge_batch,
+    storage_usage,
+)
 from mirage.vfs.errors import VFSConfigError
 
 _F = PathSpec.from_str_path("/data/f")
@@ -300,6 +305,73 @@ async def test_a_write_cancelled_while_it_measures_releases_its_hold():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert (usage.pending, usage.dirty, usage.active) == (0, True, [])
+
+
+_A = PathSpec.from_str_path("/data/a")
+_B = PathSpec.from_str_path("/data/b")
+
+
+def _measured(sizes: dict[str, int], path: PathSpec):
+    async def measure() -> int:
+        return sizes.get(path.virtual, 0)
+
+    return measure
+
+
+@pytest.mark.asyncio
+async def test_a_batch_charge_credits_a_shrinking_file_to_a_growing_one():
+    # The store is full: emptying /a makes room for /b, wherever /a sits
+    # in the batch, and the change lands once, at the sizes named.
+    sizes = {"/data/a": 10}
+
+    async def count() -> int:
+        return 10
+
+    usage = StorageUsage(10)
+    files = [(_B, 10, _measured(sizes, _B)), (_A, 0, _measured(sizes, _A))]
+    async with charge_batch(usage, files, count):
+        assert usage.pending == 0
+    assert (usage.used, usage.pending) == (10, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_batch_charge_past_the_cap_names_the_file_that_passes_it():
+    sizes = {"/data/f": 2}
+
+    async def count() -> int:
+        return 2
+
+    usage = StorageUsage(10)
+    files = [(_A, 4, _measured(sizes, _A)), (_B, 5, _measured(sizes, _B))]
+    with pytest.raises(QuotaExceededError) as err:
+        async with charge_batch(usage, files, count):
+            raise AssertionError("ran past the cap")
+    assert err.value.filename == "/data/b"
+    assert (usage.used, usage.pending, usage.active) == (2, 0, [])
+
+
+@pytest.mark.asyncio
+async def test_a_failed_batch_lands_what_its_files_hold_measured_again():
+    sizes: dict[str, int] = {}
+
+    async def count() -> int:
+        return 0
+
+    async def nothing() -> int:
+        raise AssertionError("measured")
+
+    usage = StorageUsage(10)
+    files = [(_A, 4, _measured(sizes, _A)), (_B, 4, _measured(sizes, _B))]
+    with pytest.raises(OSError):
+        async with charge_batch(usage, files, count):
+            sizes["/data/a"] = 4
+            raise OSError("the store refused /data/b")
+    assert (usage.used, usage.pending) == (4, 0)
+    async with charge_batch(None, [(_A, 9, nothing)], nothing):
+        pass
+    async with charge_batch(usage, [], count):
+        pass
+    assert (usage.used, usage.pending) == (4, 0)
 
 
 def test_a_store_serves_one_running_loop_at_a_time():

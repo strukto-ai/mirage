@@ -17,8 +17,9 @@ import { chunks } from '../../io/cooperative.ts'
 import { materialize, type ByteSource } from '../../io/types.ts'
 import { concat } from '../../utils/bytes.ts'
 import { STREAM_PUBLISH_SECONDS } from './constants.ts'
-import { record, startOp } from '../../observe/context.ts'
+import { type OpTimer, record, startOp } from '../../observe/context.ts'
 import type { RAMAccessor } from '../../accessor/ram.ts'
+import type { RAMStore } from '../../vfs/ram/store.ts'
 import { VFSName, type PathSpec } from '../../types.ts'
 import { nowIso, stampIso } from '../../utils/dates.ts'
 import { norm } from '../../utils/path.ts'
@@ -158,4 +159,71 @@ export async function write(
   }
   if (failed.error !== undefined) throw failed.error
   record(op, path.virtual, VFSName.RAM, size, timer)
+}
+
+/**
+ * Replace several whole files in one step. Every file is checked first (its
+ * parents, what is in its place), then the files land with no await between,
+ * their growth checked together against the store's capacity and the
+ * workspace's `max_memory`, so a refusal leaves every file as it was and a
+ * reader sees all of them or none. The store holds no pipe or device:
+ * `/dev`, which does, writes no batch (`DevVFS.supports`). `files` names no
+ * path twice. Mirrors Python's `batch_write`.
+ */
+// eslint-disable-next-line @typescript-eslint/require-await
+export async function batchWrite(
+  accessor: RAMAccessor,
+  files: readonly (readonly [PathSpec, Uint8Array])[],
+): Promise<void> {
+  const timer = startOp()
+  const landing: (readonly [PathSpec, Uint8Array, string])[] = []
+  for (const [spec, data] of files) {
+    const p = norm(spec.mountPath)
+    checkDestParents(accessor, spec, p)
+    checkWriteTarget(accessor, spec, p)
+    landing.push([spec, data, p])
+  }
+  if (landing.length > 0) land(accessor, landing, timer)
+}
+
+function admit(store: RAMStore, spec: PathSpec, growth: number): void {
+  checkRoom(spec, growth)
+  store.usage?.admit(spec, growth)
+}
+
+/**
+ * Land checked files in one step, their growth admitted together. A batch
+ * that would pass the room is refused naming the file whose write would pass
+ * it, were the files written one by one in order. Mirrors Python's `_land`.
+ */
+function land(
+  accessor: RAMAccessor,
+  files: readonly (readonly [PathSpec, Uint8Array, string])[],
+  timer: OpTimer,
+): void {
+  const store = accessor.store
+  const { files: stored, modified } = store
+  const made = new Set(files.filter(([, , p]) => !stored.has(p)).map(([, , p]) => p))
+  const steps: (readonly [PathSpec, number])[] = []
+  let growth = 0
+  for (const [spec, data, p] of files) {
+    growth += data.byteLength - (stored.get(p)?.byteLength ?? 0)
+    steps.push([spec, growth])
+  }
+  const whole = steps.at(-1)
+  if (whole !== undefined) {
+    try {
+      admit(store, ...whole)
+    } catch (err) {
+      for (const [spec, upto] of steps) admit(store, spec, upto)
+      throw err
+    }
+  }
+  for (const [, data, p] of files) stored.set(p, data)
+  const now = stampIso(accessor.stamped())
+  for (const [spec, data, p] of files) {
+    modified.set(p, now)
+    if (made.has(p)) touchParent(store, p, now)
+    record('write', spec.virtual, VFSName.RAM, data.byteLength, timer)
+  }
 }

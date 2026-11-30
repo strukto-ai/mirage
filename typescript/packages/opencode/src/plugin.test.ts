@@ -118,6 +118,20 @@ describe('opencode mirageTools.write', () => {
 
     expect(DEC.decode(await ws.vfs.read('/out.txt'))).toBe('replacement')
   })
+
+  it('answers the error a read-only mount refuses the write with', async () => {
+    // The tracker answers a refused file rather than throwing, so the tool
+    // turns that answer into its error text itself.
+    const ws = new Workspace({
+      '/': [new RAMVFS(), MountMode.WRITE],
+      '/ro': [new RAMVFS(), MountMode.READ],
+    })
+
+    const out = await callTool(mirageTools(ws).write, { filePath: '/ro/x.txt', content: 'x' })
+
+    expect(out).toMatch(/^Error: /)
+    expect(await ws.vfs.exists('/ro/x.txt')).toBe(false)
+  })
 })
 
 describe('opencode mirageTools.edit', () => {
@@ -183,6 +197,26 @@ describe('opencode mirageTools.edit', () => {
 
     expect(out).toContain('changed since it was read')
     expect(DEC.decode(await ws.vfs.read('/f.txt'))).toBe('changed elsewhere')
+  })
+
+  it('answers the error a read-only mount refuses the edit with', async () => {
+    // The file is put there through a writable mount of the same store, so
+    // the read-only one can read it but refuses to write it back.
+    const ram = new RAMVFS()
+    await new Workspace({ '/': [ram, MountMode.WRITE] }).vfs.write('/f.txt', 'hello')
+    const ws = new Workspace({
+      '/': [new RAMVFS(), MountMode.WRITE],
+      '/ro': [ram, MountMode.READ],
+    })
+
+    const out = await callTool(mirageTools(ws).edit, {
+      filePath: '/ro/f.txt',
+      oldString: 'hello',
+      newString: 'bye',
+    })
+
+    expect(out).toMatch(/^Error: /)
+    expect(DEC.decode(await ws.vfs.read('/ro/f.txt'))).toBe('hello')
   })
 })
 

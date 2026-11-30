@@ -202,4 +202,33 @@ describe('RedisVFS capacity', () => {
       await ws.close()
     }
   })
+
+  // A batch reserves every file before its one transaction: one that fits is
+  // counted, and one that would pass the cap refuses whole, its files absent
+  // and the count where it was.
+  it.skipIf(skip)('counts a batch whole or refuses it whole', async () => {
+    const prefix = `mirage:test:cap:${Math.random().toString(36).slice(2)}:`
+    const data = new RedisVFS({ url: REDIS_URL ?? '', keyPrefix: prefix, capacity: 10 })
+    const enc = (text: string): Uint8Array => new TextEncoder().encode(text)
+    try {
+      await data.store.addDir('/')
+      await data.batchWrite([
+        [PathSpec.fromStrPath('/a'), enc('1234')],
+        [PathSpec.fromStrPath('/b'), enc('56')],
+      ])
+      expect([data.usage?.used, data.usage?.pending]).toEqual([6, 0])
+      await expect(
+        data.batchWrite([
+          [PathSpec.fromStrPath('/c'), enc('78')],
+          [PathSpec.fromStrPath('/d'), enc('9012')],
+        ]),
+      ).rejects.toMatchObject({ code: 'EDQUOT' })
+      expect(await data.store.getFile('/c')).toBeNull()
+      expect(await data.store.getFile('/d')).toBeNull()
+      expect([data.usage?.used, data.usage?.pending]).toEqual([6, 0])
+    } finally {
+      await data.store.clear()
+      await data.close()
+    }
+  })
 })

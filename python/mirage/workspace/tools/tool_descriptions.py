@@ -33,14 +33,20 @@ READ_DESCRIPTION = (
 WRITE_DESCRIPTION = (
     "Write a file on the Mirage virtual filesystem, creating missing parent "
     "directories. An existing file must be read in full first, and the write fails "
-    "if it changed since; use edit to change part of a file."
+    "if it changed since; use edit to change part of a file. To write several "
+    "files in one call, pass files, a list of {path, content}, instead of path "
+    "and content: every file is checked first and none is written if any "
+    "check fails."
 )
 
 EDIT_DESCRIPTION = (
     "Replace a string in an existing file on the Mirage virtual filesystem. "
     "Fails if the file changed since it was last read, old_string is not "
     "found, or old_string appears more than once. "
-    "Pass replace_all=true (default false) to replace every occurrence."
+    "Pass replace_all=true (default false) to replace every occurrence. To "
+    "make several edits in one call, in one file or many, pass edits, a list "
+    "of {path, old_string, new_string, replace_all}, instead: edits to one "
+    "file apply in order, and none is written if any edit fails."
 )
 
 LS_DESCRIPTION = (
@@ -103,8 +109,30 @@ WRITE_INPUT: dict[str, JsonValue] = {
             "type": "string",
             "description": "The text to write.",
         },
+        "files": {
+            "type": "array",
+            "minItems": 1,
+            "description": (
+                "Several files to write in one call, in place of path and "
+                "content."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Absolute path of the file to write.",
+                    },
+                    "content": {
+                        "type": "string",
+                        "description": "The text to write.",
+                    },
+                },
+                "required": ["path", "content"],
+            },
+        },
     },
-    "required": ["path", "content"],
+    "required": [],
 }
 
 EDIT_INPUT: dict[str, JsonValue] = {
@@ -129,8 +157,42 @@ EDIT_INPUT: dict[str, JsonValue] = {
                 "(default false)."
             ),
         },
+        "edits": {
+            "type": "array",
+            "minItems": 1,
+            "description": (
+                "Several edits to make in one call, in place of path, "
+                "old_string, new_string and replace_all; edits to one file "
+                "apply in order."
+            ),
+            "items": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Absolute path of the file to edit.",
+                    },
+                    "old_string": {
+                        "type": "string",
+                        "description": "The exact text to replace.",
+                    },
+                    "new_string": {
+                        "type": "string",
+                        "description": "The text to put in its place.",
+                    },
+                    "replace_all": {
+                        "type": "boolean",
+                        "description": (
+                            "Replace every occurrence instead of exactly "
+                            "one (default false)."
+                        ),
+                    },
+                },
+                "required": ["path", "old_string", "new_string"],
+            },
+        },
     },
-    "required": ["path", "old_string", "new_string"],
+    "required": [],
 }
 
 LS_INPUT: dict[str, JsonValue] = {

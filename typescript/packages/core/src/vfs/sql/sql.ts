@@ -31,7 +31,7 @@ import { stat as sqlStat } from '../../core/sql/stat.ts'
 import { readStream as sqlStream } from '../../core/sql/stream.ts'
 import { truncate as sqlTruncate } from '../../core/sql/truncate.ts'
 import { unlink as sqlUnlink } from '../../core/sql/unlink.ts'
-import { write as sqlWrite } from '../../core/sql/write.ts'
+import { batchWrite as sqlBatchWrite, write as sqlWrite } from '../../core/sql/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import {
   CapacityState,
@@ -43,7 +43,7 @@ import {
 } from '../../types.ts'
 import { stripSlash } from '../../utils/slash.ts'
 import { BaseVFS } from '../base.ts'
-import { charge, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
+import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { LOCAL_WALK_LIMIT } from '../constants.ts'
 import type { Handed, VFSStateBase } from '../types.ts'
 import type { SqlDriver } from './types.ts'
@@ -126,21 +126,23 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   // driver share it, so its key names the file from the database's root:
   // `/w/f` through `/` and `/f` through a mount on `/w` are one file. The
   // ops and the error still take the mount's own path.
+  private key(path: PathSpec): PathSpec {
+    const { root } = this.accessor
+    return root === '/'
+      ? path
+      : new PathSpec({
+          virtual: path.virtual,
+          directory: path.directory,
+          vfsPath: stripSlash(`${root}/${path.vfsPath}`),
+        })
+  }
+
   private charge<T>(
     path: PathSpec,
     write: (held: Charge) => Promise<T>,
     sizeOf: () => Promise<number> = () => sqlSizeOf(this.accessor, path),
   ): Promise<T> {
-    const { root } = this.accessor
-    const key =
-      root === '/'
-        ? path
-        : new PathSpec({
-            virtual: path.virtual,
-            directory: path.directory,
-            vfsPath: stripSlash(`${root}/${path.vfsPath}`),
-          })
-    return charge(this.usage, key, sizeOf, () => sqlCount(this.accessor), write)
+    return charge(this.usage, this.key(path), sizeOf, () => sqlCount(this.accessor), write)
   }
 
   // The folder joins the location, so a file reads as one key through every
@@ -210,6 +212,18 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {
     return this.land(path, data, true, false)
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    return chargeBatch(
+      this.usage,
+      files.map(
+        ([spec, data]) =>
+          [this.key(spec), data.byteLength, () => sqlSizeOf(this.accessor, spec)] as const,
+      ),
+      () => sqlCount(this.accessor),
+      () => sqlBatchWrite(this.accessor, files),
+    )
   }
 
   // A capped write walks its path once: the walk that measures the file

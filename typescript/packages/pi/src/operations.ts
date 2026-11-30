@@ -102,7 +102,10 @@ export function mirageOperations(
   }
 
   const write: WriteOperations = {
-    writeFile: (absolutePath: string, content: string) => versions.write(absolutePath, content),
+    writeFile: async (absolutePath: string, content: string) => {
+      const [failure] = await versions.batchWrite([[absolutePath, content]])
+      if (failure) throw failure
+    },
     mkdir: async (dir: string) => {
       await ensureParents(vfs, dir)
       if (await vfs.exists(dir)) return
@@ -116,7 +119,10 @@ export function mirageOperations(
 
   const edit: EditOperations = {
     readFile: async (absolutePath: string) => Buffer.from(await versions.readForEdit(absolutePath)),
-    writeFile: (absolutePath: string, content: string) => versions.writeEdit(absolutePath, content),
+    writeFile: async (absolutePath: string, content: string) => {
+      const [failure] = await versions.batchWrite([[absolutePath, content]], true)
+      if (failure) throw failure
+    },
     access: read.access,
   }
 

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFile } from 'node:fs/promises'
 import { buffer } from 'node:stream/consumers'
 import type { Command } from 'commander'
 import { makeClient } from './client.ts'
@@ -46,6 +47,40 @@ async function callTool(
   if (response.is_error) process.exitCode = 1
 }
 
+/**
+ * The JSON list a list option names: a file's, or stdin's for `-`. A file that
+ * cannot be read, or a text that is not a JSON list, is a usage error, exit 2.
+ * Mirrors Python's `json_list`.
+ */
+export async function jsonList(
+  source: string,
+  option: string,
+  command: Command,
+): Promise<unknown[]> {
+  let text = ''
+  try {
+    text =
+      source === '-'
+        ? (await buffer(process.stdin)).toString('utf-8')
+        : await readFile(source, 'utf-8')
+  } catch (err) {
+    command.error(
+      `error: ${option}: cannot read ${source}: ${err instanceof Error ? err.message : String(err)}`,
+      { exitCode: 2 },
+    )
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch (err) {
+    command.error(`error: ${option}: ${err instanceof Error ? err.message : String(err)}`, {
+      exitCode: 2,
+    })
+  }
+  if (!Array.isArray(value)) command.error(`error: ${option} takes a JSON list`, { exitCode: 2 })
+  return value as unknown[]
+}
+
 function toolCommand(program: Command, name: string, description: string): Command {
   return program
     .command(name)
@@ -67,15 +102,31 @@ export function registerToolCommands(parent: Command): void {
     .option('--offset <n>', 'Line to start at (0-based)', Number)
     .option('--limit <n>', 'Most lines to return', Number)
     .action(readCmd)
-  toolCommand(program, 'write', 'Write a file; an existing one must be read in full first.')
-    .argument('<path>', 'File to write')
+  toolCommand(
+    program,
+    'write',
+    'Write a file, or several with --files; an existing one must be read in full first.',
+  )
+    .argument('[path]', 'File to write')
     .option('--content <text>', 'Text to write; stdin when absent')
+    .option(
+      '--files <file>',
+      'A JSON list of {path, content} to write in one call, read from this file or - for stdin, in place of PATH',
+    )
     .action(writeCmd)
-  toolCommand(program, 'edit', 'Replace a string in an existing file.')
-    .argument('<path>', 'File to edit')
-    .argument('<old>', 'The exact text to replace')
-    .argument('<new>', 'The text to put in its place')
+  toolCommand(
+    program,
+    'edit',
+    'Replace a string in an existing file, or make several edits with --edits.',
+  )
+    .argument('[path]', 'File to edit')
+    .argument('[old]', 'The exact text to replace')
+    .argument('[new]', 'The text to put in its place')
     .option('--replace-all', 'Replace every occurrence')
+    .option(
+      '--edits <file>',
+      'A JSON list of {path, old_string, new_string, replace_all} to make in one call, read from this file or - for stdin, in place of the arguments',
+    )
     .action(editCmd)
   toolCommand(program, 'ls', 'List a directory.')
     .argument('<path>', 'Directory to list')
@@ -111,17 +162,40 @@ async function readCmd(
   await callTool(opts, 'read', args)
 }
 
-async function writeCmd(path: string, opts: Target & { content?: string }): Promise<void> {
+async function writeCmd(
+  path: string | undefined,
+  opts: Target & { content?: string; files?: string },
+  command: Command,
+): Promise<void> {
+  if (opts.files !== undefined) {
+    if (path !== undefined || opts.content !== undefined) {
+      command.error('error: --files takes no PATH or --content', { exitCode: 2 })
+    }
+    await callTool(opts, 'write', { files: await jsonList(opts.files, '--files', command) })
+    return
+  }
+  if (path === undefined) command.error('error: PATH is required', { exitCode: 2 })
   const content = opts.content ?? (await buffer(process.stdin)).toString('utf-8')
   await callTool(opts, 'write', { path, content })
 }
 
 async function editCmd(
-  path: string,
-  oldString: string,
-  newString: string,
-  opts: Target & { replaceAll?: boolean },
+  path: string | undefined,
+  oldString: string | undefined,
+  newString: string | undefined,
+  opts: Target & { replaceAll?: boolean; edits?: string },
+  command: Command,
 ): Promise<void> {
+  if (opts.edits !== undefined) {
+    if (path !== undefined || opts.replaceAll === true) {
+      command.error('error: --edits takes no arguments or --replace-all', { exitCode: 2 })
+    }
+    await callTool(opts, 'edit', { edits: await jsonList(opts.edits, '--edits', command) })
+    return
+  }
+  if (path === undefined || oldString === undefined || newString === undefined) {
+    command.error('error: PATH, OLD_STRING and NEW_STRING are required', { exitCode: 2 })
+  }
   await callTool(opts, 'edit', {
     path,
     old_string: oldString,

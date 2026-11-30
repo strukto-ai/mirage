@@ -315,6 +315,21 @@ function charge(rec: OpRecord): void {
 }
 
 /**
+ * Record `records` here, as `record` would have had their calls run here: one
+ * request made on behalf of several calls (a batch write) records into a
+ * recorder of its own, and each call adopts its share where it runs. No-op
+ * if no recording is active. Mirrors Python's `adopt`.
+ */
+export function adopt(records: readonly OpRecord[]): void {
+  const state = currentCaller().recording
+  if (state === null) return
+  for (const rec of records) {
+    state.records.push(rec)
+    charge(rec)
+  }
+}
+
+/**
  * Append a finished record to the active recording, if any.
  *
  * `path`: the full virtual path.

@@ -192,6 +192,17 @@ export class RedisStore implements RedisStoreLike {
     await this.call('SET', this.fk(path), data)
   }
 
+  async setFiles(files: readonly (readonly [string, Uint8Array])[], ts: string): Promise<void> {
+    const commands: RespArg[][] = [['MULTI']]
+    for (const [path, data] of files) {
+      commands.push(['SET', this.fk(path), data])
+      commands.push(['SET', this.mk(path), ts])
+    }
+    commands.push(['EXEC'])
+    const replies = await this.pipeline(commands)
+    checked(list(replies[replies.length - 1] ?? null))
+  }
+
   async appendFile(path: string, data: Uint8Array): Promise<void> {
     await this.call('APPEND', this.fk(path), data)
   }

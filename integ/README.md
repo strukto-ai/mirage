@@ -145,7 +145,9 @@ are covered by mirrored unit tests.
 File-cache fill guards and their invalidation tests live under `cache/file`
 on both hosts. The existing whole-host core and TypeScript filters cover
 them, including the Node Redis store. Live session version history lives in
-`cache/versions` on both hosts, covered by those same filters. The optional
+`cache/versions` on both hosts, covered by those same filters, as are batch
+writes (`cache/write_batch` and each store's `batch_write`), which the write
+and edit tools' lists use; mirrored unit tests cover those. The optional
 `session` on a scenario command selects a session in the reader workspace;
 `unix/write/conditional.json` uses it to test peers sharing one byte cache. The shared `fixtures/write/move_recovery.json` also checks S3 rollback on both hosts through deterministic driver and workspace hooks.
 

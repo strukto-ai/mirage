@@ -770,6 +770,23 @@ class BaseVFS:
         """
         raise enotsup(self.name, "read", paths[0] if paths else "")
 
+    async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
+        """Replace several whole files in one request.
+
+        For a call that writes several files at once (the write and edit
+        tools' lists), once the dispatcher has admitted each as the write
+        it is. Every file lands or none does: one that cannot (a missing
+        parent, a directory in its place, the store's capacity) refuses
+        the batch before any byte goes, raised as that file's error. Each
+        file is recorded as ``write`` records it, fingerprint included.
+        A VFS without one has each file written on its own.
+
+        Args:
+            files (list[tuple[PathSpec, bytes]]): each file, on this
+                mount, with its whole content; no path twice.
+        """
+        raise enotsup(self.name, "write", files[0][0] if files else "")
+
     @vfs_call(effect=Effect.READ, target=Target.DIR, subtree=True)
     async def files_containing(
         self,

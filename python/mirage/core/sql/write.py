@@ -220,3 +220,73 @@ async def write(
                 await flush()
     await flush()
     record(op, path.virtual, VFSName.SQL, written, timer)
+
+
+def _seen(node: Inode | None) -> tuple[int, int, int] | None:
+    """What a file's inode held when read, to tell whether another writer
+    changed it since: its size and time, None for no inode.
+
+    Args:
+        node (Inode | None): the inode as read.
+    """
+    if node is None:
+        return None
+    return node.size, node.mtime, node.mtime_nsec
+
+
+async def batch_write(
+    accessor: SqlAccessor, files: list[tuple[PathSpec, bytes]]
+) -> None:
+    """Replace several whole files in one transaction.
+
+    Every file is walked and checked first, so a refusal sends nothing;
+    then every file's statements go in one batch, which lands whole or
+    not at all. When another writer changed one of the files since it
+    was read (a guard in ``resized_from`` failed the batch whole), each
+    replaced file's inode is read again, wherever it went, and the batch
+    built afresh, as ``land_fresh`` does for one file; a file the batch
+    makes is made again, so a name another writer took in between fails
+    the batch, as it fails a single write. A failure that finds every
+    inode as it was, or one gone, is raised. Mirrors TypeScript's
+    ``batchWrite``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        files (list[tuple[PathSpec, bytes]]): each file with its whole
+            content; no path twice.
+    """
+    timer = start_op()
+    tries = 1
+    walks: list[Walk] = []
+    for spec, _ in files:
+        w = await walk(accessor, spec)
+        check_dest_parents(w, spec)
+        check_write_target(w, spec)
+        walks.append(w)
+    nodes = [target(w) for w in walks]
+    while True:
+        statements: list[SqlStatement] = []
+        for (_, data), w, node in zip(files, walks, nodes, strict=True):
+            statements += await _landing(accessor, w, node, data, False)
+        try:
+            await accessor.batch(statements)
+            break
+        except Exception:
+            fresh = [
+                None if node is None else await inode_at(accessor, node.ino)
+                for node in nodes
+            ]
+            gone = any(
+                node is not None and now is None
+                for node, now in zip(nodes, fresh, strict=True)
+            )
+            if (
+                tries == _TRIES
+                or gone
+                or [_seen(n) for n in fresh] == [_seen(n) for n in nodes]
+            ):
+                raise
+            nodes = fresh
+            tries += 1
+    for spec, data in files:
+        record("write", spec.virtual, VFSName.SQL, len(data), timer)

@@ -13,9 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
     Caller,
     bind_caller,
@@ -129,6 +131,11 @@ class Files:
     A command's own files (its ``Context.vfs``) keep no op log: calls go
     straight to the dispatcher, which does the line's accounting. They
     carry the line's operand resolution (``follow``) for its globs.
+
+    ``admit`` is the workspace's write admission past a capture, which
+    ``batch_write`` takes once for all its files; the host's facades
+    carry it, and a command's files, whose writes its line already let
+    in, do not.
     """
 
     def __init__(
@@ -142,8 +149,11 @@ class Files:
         follow: FollowOperands | None = None,
         log_ops: bool = True,
         clock: Clock | None = None,
+        admit: Callable[[Caller], AbstractAsyncContextManager[Caller]]
+        | None = None,
     ) -> None:
         self._clock: Clock = clock if clock is not None else SystemClock()
+        self._admit = admit
         self._namespace = namespace
         self._observer = observer
         self._session_id = session_id
@@ -181,6 +191,7 @@ class Files:
             bind=self._bind,
             records=self._records,
             clock=self._clock,
+            admit=self._admit,
         )
 
     def _over(self, dispatch: DispatchFn) -> "Files":
@@ -648,6 +659,71 @@ class Files:
             session_id (str | None): Session to run as outside a line.
         """
         await self._call("write", path, session_id, data=data)
+
+    async def batch_write(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        *,
+        session_id: str | None = None,
+    ) -> list[Exception | None]:
+        """Write several files together.
+
+        Each file is written as ``write`` writes it, past every check of
+        its own; the files a store writes as a batch (``batch_write``)
+        go to it in one request, where they land together or not at all,
+        and every other file lands on its own. A file whose name another
+        write holds lands on its own after it. The batch is let in past
+        a capture (a snapshot, a copy) once, as one write, so a capture
+        never lets in some of its files and holds the rest, and it stays
+        let in until every file is done: a file cancelled under it is
+        raised only once the others finish.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content; no file twice.
+            session_id (str | None): Session to run as outside a line.
+
+        Returns:
+            list[Exception | None]: one answer per file, in order: None
+            for a file written, else why it was not.
+        """
+        batch = WriteBatch(len(files)) if len(files) > 1 else None
+
+        async def one(path: str | PathSpec, data: bytes) -> Exception | None:
+            seat = None if batch is None else batch.seat()
+            try:
+                await self._call(
+                    "write", path, session_id, data=data, batch=seat
+                )
+            except Exception as exc:
+                return exc
+            finally:
+                if seat is not None:
+                    seat.leave()
+            return None
+
+        async def every() -> list[Exception | None]:
+            answers = await asyncio.gather(
+                *(one(path, data) for path, data in files),
+                return_exceptions=True,
+            )
+            outcomes: list[Exception | None] = []
+            for answer in answers:
+                if answer is not None and not isinstance(answer, Exception):
+                    raise answer
+                outcomes.append(answer)
+            return outcomes
+
+        if batch is None:
+            return [await one(path, data) for path, data in files]
+        if self._admit is None:
+            return await every()
+        async with self._admit(current_caller()) as held:
+            token = bind_caller(held)
+            try:
+                return await every()
+            finally:
+                reset_caller(token)
 
     async def append(
         self,

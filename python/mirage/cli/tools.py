@@ -12,7 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -58,6 +60,38 @@ def call_tool(
         raise typer.Exit(code=1)
 
 
+def json_list(source: str, option: str) -> list[Any]:
+    """The JSON list a list option names: a file's, or stdin's for ``-``.
+    A file that cannot be read, or a text that is not a JSON list, is a
+    usage error, exit 2.
+
+    Args:
+        source (str): the file, or ``-``.
+        option (str): the option, which a refusal names.
+
+    Returns:
+        list[Any]: the list.
+    """
+    try:
+        text = (
+            sys.stdin.read()
+            if source == "-"
+            else Path(source).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) else str(exc)
+        raise typer.BadParameter(
+            f"cannot read {source}: {why}", param_hint=option
+        ) from exc
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise typer.BadParameter(str(exc), param_hint=option) from exc
+    if not isinstance(value, list):
+        raise typer.BadParameter("takes a JSON list", param_hint=option)
+    return value
+
+
 def read_cmd(
     path: str = typer.Argument(..., help="File to read."),
     workspace_id: str | None = WORKSPACE,
@@ -79,14 +113,37 @@ def read_cmd(
 
 
 def write_cmd(
-    path: str = typer.Argument(..., help="File to write."),
+    path: str | None = typer.Argument(None, help="File to write."),
     workspace_id: str | None = WORKSPACE,
     session_id: str | None = SESSION,
     content: str | None = typer.Option(
         None, "--content", help="Text to write; stdin when absent."
     ),
+    files: str | None = typer.Option(
+        None,
+        "--files",
+        help=(
+            "A JSON list of {path, content} to write in one call, read "
+            "from this file or - for stdin, in place of PATH."
+        ),
+    ),
 ) -> None:
-    """Write a file; an existing one must be read in full first."""
+    """Write a file, or several with --files; an existing one must be read
+    in full first."""
+    if files is not None:
+        if path is not None or content is not None:
+            raise typer.BadParameter(
+                "takes no PATH or --content", param_hint="--files"
+            )
+        call_tool(
+            workspace_id,
+            session_id,
+            "write",
+            {"files": json_list(files, "--files")},
+        )
+        return
+    if path is None:
+        raise typer.BadParameter("is required", param_hint="PATH")
     text = content if content is not None else sys.stdin.read()
     call_tool(
         workspace_id, session_id, "write", {"path": path, "content": text}
@@ -94,18 +151,47 @@ def write_cmd(
 
 
 def edit_cmd(
-    path: str = typer.Argument(..., help="File to edit."),
-    old_string: str = typer.Argument(..., help="The exact text to replace."),
-    new_string: str = typer.Argument(
-        ..., help="The text to put in its place."
+    path: str | None = typer.Argument(None, help="File to edit."),
+    old_string: str | None = typer.Argument(
+        None, help="The exact text to replace."
+    ),
+    new_string: str | None = typer.Argument(
+        None, help="The text to put in its place."
     ),
     workspace_id: str | None = WORKSPACE,
     session_id: str | None = SESSION,
     replace_all: bool = typer.Option(
         False, "--replace-all", help="Replace every occurrence."
     ),
+    edits: str | None = typer.Option(
+        None,
+        "--edits",
+        help=(
+            "A JSON list of {path, old_string, new_string, replace_all} "
+            "to make in one call, read from this file or - for stdin, in "
+            "place of the arguments."
+        ),
+    ),
 ) -> None:
-    """Replace a string in an existing file."""
+    """Replace a string in an existing file, or make several edits with
+    --edits."""
+    if edits is not None:
+        if path is not None or replace_all:
+            raise typer.BadParameter(
+                "takes no arguments or --replace-all", param_hint="--edits"
+            )
+        call_tool(
+            workspace_id,
+            session_id,
+            "edit",
+            {"edits": json_list(edits, "--edits")},
+        )
+        return
+    if path is None or old_string is None or new_string is None:
+        raise typer.BadParameter(
+            "PATH, OLD_STRING and NEW_STRING are required",
+            param_hint="PATH",
+        )
     call_tool(
         workspace_id,
         session_id,

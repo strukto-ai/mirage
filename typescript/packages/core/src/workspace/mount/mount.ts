@@ -2440,6 +2440,34 @@ export class MountEntry {
   }
 
   /**
+   * Whether a write here may join a batch: the VFS writes one (`batchWrite`)
+   * and the mount's writes carry no condition, as a conditional write's
+   * version is checked file by file. Mirrors Python's `batches_write`.
+   */
+  batchesWrite(): boolean {
+    return this.vfs.supports('batchWrite') && this.writeContext() === null
+  }
+
+  /**
+   * Replace several whole files on this mount in one request. For the
+   * dispatcher, once each write has passed every check of its own and joined
+   * its caller's batch; the mode is read again for each, as `call` reads it
+   * for one. Mirrors Python's `batch_write`.
+   *
+   * @param files each file's virtual path and whole content.
+   */
+  async batchWrite(files: readonly (readonly [string, Uint8Array])[]): Promise<void> {
+    await this.use(async () => {
+      for (const [virtual] of files) {
+        this.requireWritable('write', PathSpec.fromStrPath(virtual), [])
+      }
+      await this.framed(() =>
+        this.vfs.batchWrite(files.map(([virtual, data]) => [this.scope(virtual), data] as const)),
+      )
+    })
+  }
+
+  /**
    * Read several whole files on this mount, in one request where its VFS reads
    * a batch and one file after another otherwise. For the dispatcher's
    * read-ahead, once it has walked and followed each path; keyed by virtual

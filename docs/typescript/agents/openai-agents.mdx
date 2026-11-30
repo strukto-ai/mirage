@@ -3,7 +3,14 @@ title: OpenAI Agents SDK in TypeScript
 sidebarTitle: OpenAI Agents SDK
 description: Run @openai/agents against a Mirage workspace with shell, editor, file-reading tools, and a SandboxAgent client.
 icon: /images/openai-logo.svg
+"og:image": "https://docs.mirage.strukto.ai/images/openai-agents-og.png"
+"og:image:alt": "Mirage and OpenAI Agents SDK"
+"twitter:image": "https://docs.mirage.strukto.ai/images/openai-agents-og.png"
+"twitter:image:alt": "Mirage and OpenAI Agents SDK"
 ---
+
+<img noZoom src="/images/openai-agents-banner-light.svg" alt="Mirage and OpenAI Agents SDK" className="block dark:hidden w-full rounded-xl" />
+<img noZoom src="/images/openai-agents-banner-dark.svg" alt="Mirage and OpenAI Agents SDK" className="hidden dark:block w-full rounded-xl" />
 
 The OpenAI Agents SDK ([@openai/agents](https://github.com/openai/openai-agents-js)) ships `shellTool` and `applyPatchTool` primitives that take pluggable `Shell` and `Editor` backends. Mirage provides `MirageShellExecutor` and `MirageEditor` implementations that route every command and patch through your `Workspace` instead of the host shell. `mirageReadFileTool` adds agent-initiated file reads with structured model input for text, images, and PDFs.
 

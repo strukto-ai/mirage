@@ -25,7 +25,7 @@ import { readdir as ramReaddir } from '../../core/ram/readdir.ts'
 import { read as devAwareRead } from '../../core/dev/read.ts'
 import { stat as devAwareStat } from '../../core/dev/stat.ts'
 import { exists as ramExists } from '../../core/ram/exists.ts'
-import { write as ramWrite } from '../../core/ram/write.ts'
+import { batchWrite as ramBatchWrite, write as ramWrite } from '../../core/ram/write.ts'
 import { pwrite as ramPwrite } from '../../core/ram/pwrite.ts'
 import { create as ramCreate } from '../../core/ram/create.ts'
 import { mkdir as ramMkdir } from '../../core/ram/mkdir.ts'
@@ -133,6 +133,10 @@ export class RAMVFS extends BaseVFS {
     signal?: AbortSignal,
   ): Promise<void> {
     return ramWrite(this.accessor, path, data, true, signal)
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    return ramBatchWrite(this.accessor, files)
   }
 
   override pwrite(

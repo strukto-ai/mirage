@@ -154,3 +154,34 @@ it('cancels during handoff without stranding the next waiter', async () => {
   await rejected
   expect(await last).toBe('last')
 })
+
+describe('KeyLock.held', () => {
+  it('says a key is held while a caller holds it, and no longer after', async () => {
+    const lock = new KeyLock()
+    expect(lock.held('k')).toBe(false)
+    await lock.withLock('k', () => {
+      expect(lock.held('k')).toBe(true)
+      expect(lock.held('other')).toBe(false)
+      return Promise.resolve()
+    })
+    expect(lock.held('k')).toBe(false)
+  })
+
+  // A streamed write lets its name go while its producer pulls the next
+  // chunk: one more caller would not wait then. Mirrors Python's test.
+  it('says a key its holder let go is free until another caller takes it', async () => {
+    const lock = new KeyLock()
+    await lock.withLock('k', async (hold) => {
+      await hold.released(async () => {
+        expect(lock.held('k')).toBe(false)
+        await lock.withLock('k', () => {
+          expect(lock.held('k')).toBe(true)
+          return Promise.resolve()
+        })
+        expect(lock.held('k')).toBe(false)
+      })
+      expect(lock.held('k')).toBe(true)
+    })
+    expect(lock.held('k')).toBe(false)
+  })
+})

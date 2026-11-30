@@ -141,7 +141,8 @@ export function mirageTools(
       const versions = trackerFor(trackers, w, ctx, staleWriteProtection, sessionId)
       try {
         await ensureParents(versions.vfs, filePath)
-        await versions.write(filePath, content)
+        const [failure] = await versions.batchWrite([[filePath, content]])
+        if (failure) throw failure
         return `Wrote ${String(content.length)} bytes to ${filePath}`
       } catch (err) {
         return `Error: ${errMsg(err)}`
@@ -179,7 +180,8 @@ export function mirageTools(
         return `Error: string '${oldString}' appears ${String(count)} times. Use replaceAll=true`
       }
       try {
-        await versions.writeEdit(filePath, next)
+        const [failure] = await versions.batchWrite([[filePath, next]], true)
+        if (failure) throw failure
       } catch (err) {
         return `Error: ${errMsg(err)}`
       }

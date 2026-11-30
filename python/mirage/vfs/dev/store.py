@@ -171,6 +171,16 @@ class DevFiles(PipeFiles):
         self.state.files[key] = value
         self.state.tombstones.discard(name)
 
+    def set_many(self, files: list[tuple[str, bytes]]) -> None:
+        """Store several keys, each as a lone store would: ``/dev`` writes
+        no batch, so nothing here needs them as one change.
+
+        Args:
+            files (list[tuple[str, bytes]]): each key with its bytes.
+        """
+        for key, value in files:
+            self[key] = value
+
     def __delitem__(self, key: str) -> None:
         if key.startswith("/fd/"):
             if self.pipe_of(key) is None:

@@ -33,13 +33,13 @@ import { stat as redisStat } from '../../core/redis/stat.ts'
 import { readStream as redisStream } from '../../core/redis/stream.ts'
 import { truncate as redisTruncate } from '../../core/redis/truncate.ts'
 import { unlink as redisUnlink } from '../../core/redis/unlink.ts'
-import { write as redisWrite } from '../../core/redis/write.ts'
+import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { BaseVFS } from '../base.ts'
-import { charge, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
+import { charge, chargeBatch, storageUsage, type Charge, type StorageUsage } from '../capacity.ts'
 import { REDACTED_SECRET } from '../secrets.ts'
 import type { Handed } from '../types.ts'
 import { type VFSStateBase } from '../types.ts'
@@ -167,6 +167,17 @@ export class RedisVFS extends BaseVFS {
   ): Promise<void> {
     return this.charge(path, (held) =>
       redisWrite(this.accessor, path, held.stream(data), false, atomic),
+    )
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    return chargeBatch(
+      this.usage,
+      files.map(
+        ([spec, data]) => [spec, data.byteLength, () => redisSizeOf(this.accessor, spec)] as const,
+      ),
+      () => redisCount(this.accessor),
+      () => redisBatchWrite(this.accessor, files),
     )
   }
 

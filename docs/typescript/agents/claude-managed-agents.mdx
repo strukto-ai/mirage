@@ -3,7 +3,14 @@ title: Claude Managed Agents in TypeScript
 sidebarTitle: Claude Managed Agents
 description: Make a Mirage workspace the self-hosted environment of an agent on Claude Managed Agents.
 icon: /images/claude-logo.svg
+"og:image": "https://docs.mirage.strukto.ai/images/claude-managed-agents-og.png"
+"og:image:alt": "Mirage and Claude Managed Agents"
+"twitter:image": "https://docs.mirage.strukto.ai/images/claude-managed-agents-og.png"
+"twitter:image:alt": "Mirage and Claude Managed Agents"
 ---
+
+<img noZoom src="/images/claude-managed-agents-banner-light.svg" alt="Mirage and Claude Managed Agents" className="block dark:hidden w-full rounded-xl" />
+<img noZoom src="/images/claude-managed-agents-banner-dark.svg" alt="Mirage and Claude Managed Agents" className="hidden dark:block w-full rounded-xl" />
 
 [Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/overview) runs the agent on Anthropic's servers. In a [self-hosted environment](https://platform.claude.com/docs/en/managed-agents/self-hosted-sandboxes), a worker you run answers its `bash`, `read`, `write`, `edit`, `glob` and `grep` calls. `mirageTools(ws)` gives that worker Mirage's versions, so every call runs in the workspace, under its profile, mounts and policies. The worker only connects out to Anthropic, so it can run inside your own server.
 

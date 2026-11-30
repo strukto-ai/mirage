@@ -117,6 +117,8 @@ jobs:
             # condition errors remain covered by the whole-host filters below.
             # Live session version history under cache/versions uses these
             # filters too, with peer-session cases in unix/write/conditional.
+            # Batch writes under cache/write_batch, with each store's
+            # batch_write, use these whole-host filters as well.
             # Rust colrm/envsubst streams, document validation, utils/records and the
             # core Jaeger config use these whole-host filters. The shared
             # policy/documents and fixtures/normalized_records corpora do too.
