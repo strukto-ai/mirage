@@ -1,7 +1,11 @@
 name: Shared backends full
 
+# actions: read is for the caller's build artifact: integ-battery-setup
+# downloads it with the job's token, and a called workflow can only narrow
+# what its caller grants, so leaving it out here refuses the download.
 permissions:
   contents: read
+  actions: read
 
 "on":
   # Integ calls this on a pull request whose changes match its

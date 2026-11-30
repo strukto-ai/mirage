@@ -98,18 +98,17 @@ jobs:
           rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
           cargo "+$version" check --workspace --all-targets
           cargo "+$version" check -p mirage-rs-wasm -p mirage-shell-wasm -p mirage-gh-wasm -p mirage-pdf-wasm --target wasm32-unknown-unknown
-      # The release binary cargo-deny-action v2.1.3 ran, pinned by checksum
-      # and run with the toolchain this job already has. The action built its
-      # image as the job started and then installed the pinned toolchain a
-      # second and a third time inside it, about a minute for two checks
-      # that take seconds. ~/.cargo/bin is in the job's cache, so the
-      # download happens once per entry.
+      # The release binary cargo-deny-action v2.1.3 ran, checked against its
+      # checksum on every run, a second for 5 MB, so the checks never run a
+      # binary that only a cache vouches for, and run with the toolchain
+      # this job already has. The action built its image as the job started
+      # and then installed the pinned toolchain a second and a third time
+      # inside it, about a minute for two checks that take seconds.
       - name: Install cargo-deny
         env:
           DENY_VERSION: 0.22.0
           DENY_SHA256: 98c56e6a408bfa5c3c60744b6015aaa6aa08f743fdeb88386d06fca035bb1786
         run: |
-          cargo deny --version 2> /dev/null | grep -qx "cargo-deny $DENY_VERSION" && exit 0
           archive="$RUNNER_TEMP/cargo-deny.tar.gz"
           curl -sSfL --retry 3 -o "$archive" \
             "https://github.com/EmbarkStudios/cargo-deny/releases/download/$DENY_VERSION/cargo-deny-$DENY_VERSION-x86_64-unknown-linux-musl.tar.gz"
