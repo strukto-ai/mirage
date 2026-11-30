@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -121,6 +121,34 @@ describe('mirage workspace tools', () => {
         body: { path: '/a', content: 'from stdin' },
       },
     ])
+  })
+
+  it('posts the list --files reads from stdin and --edits from a file', async () => {
+    const { url, calls } = await toolRoute()
+    const files = [
+      { path: '/a', content: 'a' },
+      { path: '/b', content: 'b' },
+    ]
+    expect((await tools(url, ['write', '--files', '-'], JSON.stringify(files))).code).toBe(0)
+    const edits = [{ path: '/a', old_string: 'x', new_string: 'y' }]
+    const listed = join(home, 'edits.json')
+    writeFileSync(listed, JSON.stringify(edits))
+    expect((await tools(url, ['edit', '--edits', listed])).code).toBe(0)
+    expect(calls).toEqual([
+      { url: '/v1/workspaces/w/tools/write', body: { files } },
+      { url: '/v1/workspaces/w/tools/edit', body: { edits } },
+    ])
+  })
+
+  it('refuses a list beside the one-change form, or a text that is no list', async () => {
+    const { url, calls } = await toolRoute()
+    expect((await tools(url, ['write', '/a', '--files', '-'], '[]')).code).toBe(2)
+    expect((await tools(url, ['edit', '--edits', '-', '--replace-all'], '[]')).code).toBe(2)
+    expect((await tools(url, ['edit', '--edits', '-'], '{"path": "/a"}')).code).toBe(2)
+    expect((await tools(url, ['edit', '--edits', '-'], 'not json')).code).toBe(2)
+    expect((await tools(url, ['edit', '/a'])).code).toBe(2)
+    expect((await tools(url, ['write'])).code).toBe(2)
+    expect(calls).toEqual([])
   })
 
   it('exits 1 when the tool failed', async () => {

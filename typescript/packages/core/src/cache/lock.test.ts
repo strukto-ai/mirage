@@ -154,3 +154,16 @@ it('cancels during handoff without stranding the next waiter', async () => {
   await rejected
   expect(await last).toBe('last')
 })
+
+describe('KeyLock.held', () => {
+  it('says a key is held while a caller holds it, and no longer after', async () => {
+    const lock = new KeyLock()
+    expect(lock.held('k')).toBe(false)
+    await lock.withLock('k', () => {
+      expect(lock.held('k')).toBe(true)
+      expect(lock.held('other')).toBe(false)
+      return Promise.resolve()
+    })
+    expect(lock.held('k')).toBe(false)
+  })
+})

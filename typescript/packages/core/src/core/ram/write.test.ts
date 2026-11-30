@@ -22,7 +22,8 @@ import { stripSlash } from '../../utils/slash.ts'
 import { create } from './create.ts'
 import { mkdir } from './mkdir.ts'
 import { truncate } from './truncate.ts'
-import { write } from './write.ts'
+import { batchWrite, write } from './write.ts'
+import { recordingScope } from '../../observe/context.ts'
 import { STREAM_PUBLISH_SECONDS } from './constants.ts'
 import { capped, ramPath, tableBytes } from '../../test-utils.ts'
 import { unlink } from './unlink.ts'
@@ -472,5 +473,68 @@ describe('core/ram write against a capacity', () => {
     await write(acc, ramPath('/s'), streamOf('abc', 'def'))
     expect(new TextDecoder().decode(acc.store.files.get('/s'))).toBe('abcdef')
     expect([usage.used, usage.pending]).toEqual([6, 0])
+  })
+})
+
+describe('batchWrite', () => {
+  it('lands every file and records each', async () => {
+    const acc = mkAccessor()
+    await write(acc, mkPath('/d/x'), ENC.encode('old'))
+    const [, records] = await recordingScope(() =>
+      batchWrite(acc, [
+        [mkPath('/d/x'), ENC.encode('new')],
+        [mkPath('/d/y'), ENC.encode('made')],
+      ]),
+    )
+    expect(new TextDecoder().decode(acc.store.files.get('/d/x'))).toBe('new')
+    expect(new TextDecoder().decode(acc.store.files.get('/d/y'))).toBe('made')
+    expect(acc.store.modified.get('/d/x')).toBe(acc.store.modified.get('/d/y'))
+    expect(records.map((r) => [r.op, r.path, r.bytes])).toEqual([
+      ['write', '/d/x', 3],
+      ['write', '/d/y', 4],
+    ])
+  })
+
+  it('writes none when one file refuses', async () => {
+    const acc = mkAccessor()
+    await write(acc, mkPath('/d/x'), ENC.encode('kept'))
+    expect(
+      await codeOf(() =>
+        batchWrite(acc, [
+          [mkPath('/d/x'), ENC.encode('lost')],
+          [mkPath('/gone/y'), ENC.encode('y')],
+        ]),
+      ),
+    ).toBe('ENOENT')
+    expect(new TextDecoder().decode(acc.store.files.get('/d/x'))).toBe('kept')
+    expect(acc.store.files.has('/gone/y')).toBe(false)
+  })
+
+  it('checks its files growth together', async () => {
+    // Each file fits on its own; the two together pass the cap, so neither
+    // lands.
+    const [acc, usage] = capped(10, { '/f': '12' })
+    expect(
+      await codeOf(() =>
+        batchWrite(acc, [
+          [ramPath('/a'), ENC.encode('1234')],
+          [ramPath('/b'), ENC.encode('12345')],
+        ]),
+      ),
+    ).toBe('EDQUOT')
+    expect(acc.store.files.has('/a')).toBe(false)
+    expect([usage.used, tableBytes(acc)]).toEqual([2, 2])
+    await batchWrite(acc, [
+      [ramPath('/f'), new Uint8Array()],
+      [ramPath('/b'), ENC.encode('123456789')],
+    ])
+    expect([usage.used, tableBytes(acc)]).toEqual([9, 9])
+  })
+
+  it('keeps nothing a discarding device takes', async () => {
+    const store = new DevStore(new DevFiles('owner'))
+    const nul = new PathSpec({ virtual: '/dev/null', directory: '/dev/', vfsPath: 'null' })
+    await batchWrite(new RAMAccessor(store), [[nul, ENC.encode('gone')]])
+    expect(store.files.get('/null')?.byteLength ?? 0).toBe(0)
   })
 })

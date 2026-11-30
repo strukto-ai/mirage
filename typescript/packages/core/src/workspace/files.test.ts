@@ -1308,3 +1308,117 @@ describe('readStream', () => {
     }
   })
 })
+
+/** A RAM store that writes no batch, so each file lands on its own. */
+class OneByOneVFS extends RAMVFS {
+  override supports(name: string): boolean {
+    return name !== 'batchWrite' && super.supports(name)
+  }
+}
+
+/** Note each batch the VFS is handed, by its files' paths. */
+function counted(vfs: RAMVFS): string[][] {
+  const asked: string[][] = []
+  const batchWrite = vfs.batchWrite.bind(vfs)
+  vfs.batchWrite = (files) => {
+    asked.push(files.map(([spec]) => spec.virtual))
+    return batchWrite(files)
+  }
+  return asked
+}
+
+describe('Files.batchWrite', () => {
+  const ENC = new TextEncoder()
+
+  it('hands each store its files in one request', async () => {
+    // Two RAM mounts take theirs in one request each; a mount whose VFS
+    // writes no batch takes each file on its own. Every file reads back,
+    // from the read cache too, and is recorded once.
+    const one = new RAMVFS()
+    const two = new RAMVFS()
+    const plain = new OneByOneVFS()
+    const askedOne = counted(one)
+    const askedTwo = counted(two)
+    const ws = new Workspace(
+      { '/a': one, '/b': two, '/p': plain },
+      { mode: MountMode.WRITE, cache: {} },
+    )
+    await ws.vfs.write('/a/x', 'old')
+    expect(DEC.decode(await ws.vfs.read('/a/x'))).toBe('old')
+    ws.records.length = 0
+    const failures = await ws.vfs.batchWrite([
+      ['/a/x', ENC.encode('new')],
+      ['/b/y', ENC.encode('why')],
+      ['/a/z', ENC.encode('zed')],
+      ['/p/w', ENC.encode('plain')],
+    ])
+    expect(failures).toEqual([null, null, null, null])
+    expect(askedOne.map((paths) => [...paths].sort())).toEqual([['/a/x', '/a/z']])
+    expect(askedTwo).toEqual([['/b/y']])
+    expect(DEC.decode(await ws.vfs.read('/a/x'))).toBe('new')
+    expect(DEC.decode(await ws.vfs.read('/a/z'))).toBe('zed')
+    expect(DEC.decode(await ws.vfs.read('/b/y'))).toBe('why')
+    expect(DEC.decode(await ws.vfs.read('/p/w'))).toBe('plain')
+    expect(
+      ws.records
+        .filter((r) => r.op === 'write')
+        .map((r) => r.path)
+        .sort(),
+    ).toEqual(['/a/x', '/a/z', '/b/y', '/p/w'])
+  })
+
+  it('holds each file to every check of its own', async () => {
+    // A read-only mount and a policy's refusal fail their own files before
+    // the request; the rest of the batch still lands.
+    const rw = new RAMVFS()
+    const asked = counted(rw)
+    const ws = new Workspace({
+      '/ro': [new RAMVFS(), MountMode.READ],
+      '/rw': [rw, MountMode.WRITE],
+    })
+    ws.policies.add({
+      preVfs(ctx: VfsContext): Action | null {
+        return ctx.write && ctx.path.virtual === '/rw/no'
+          ? { kind: 'deny', reason: 'sealed' }
+          : null
+      },
+    })
+    const failures = await ws.vfs.batchWrite([
+      ['/ro/x', ENC.encode('x')],
+      ['/rw/no', ENC.encode('no')],
+      ['/rw/yes', ENC.encode('yes')],
+    ])
+    expect(failures[0]).toMatchObject({ code: 'EROFS' })
+    expect(failures[1]).toBeInstanceOf(PolicyDenied)
+    expect(failures[2]).toBeNull()
+    expect(asked).toEqual([['/rw/yes']])
+    expect(DEC.decode(await ws.vfs.read('/rw/yes'))).toBe('yes')
+    expect(await ws.vfs.exists('/rw/no')).toBe(false)
+  })
+
+  it('fails every file on a store whose request is refused', async () => {
+    const ws = mkWorkspace()
+    await ws.vfs.write('/data/x', 'kept')
+    const failures = await ws.vfs.batchWrite([
+      ['/data/x', ENC.encode('lost')],
+      ['/data/gone/y', ENC.encode('y')],
+    ])
+    expect(failures.map((f) => (f as { code?: string } | null)?.code)).toEqual(['ENOENT', 'ENOENT'])
+    expect(DEC.decode(await ws.vfs.read('/data/x'))).toBe('kept')
+  })
+
+  it('never has two names of one file wait on each other', async () => {
+    // A link and its target hold one name: the second write leaves the batch
+    // and lands after the first, instead of waiting for a batch that waits
+    // for it.
+    const ws = mkWorkspace()
+    await ws.vfs.write('/data/f', '')
+    await ws.vfs.symlink('/data/link', 'f')
+    const failures = await ws.vfs.batchWrite([
+      ['/data/f', ENC.encode('one')],
+      ['/data/link', ENC.encode('two')],
+    ])
+    expect(failures).toEqual([null, null])
+    expect(['one', 'two']).toContain(DEC.decode(await ws.vfs.read('/data/f')))
+  })
+})

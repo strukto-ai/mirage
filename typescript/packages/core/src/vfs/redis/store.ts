@@ -56,6 +56,13 @@ export interface RedisStoreLike {
   /** A byte window, or null when the file is absent; a null `size` reads to the end. */
   getFileRange(path: string, offset: number, size: number | null): Promise<Uint8Array | null>
   setFile(path: string, data: Uint8Array): Promise<void>
+  /**
+   * Replace several files and stamp each `ts`, so a reader sees all of them
+   * or none: in one `MULTI`/`EXEC`, or where a request cannot carry the bytes
+   * (the REST shape) each file sent to a staging key first and all renamed in
+   * by one transaction.
+   */
+  setFiles(files: readonly (readonly [string, Uint8Array])[], ts: string): Promise<void>
   /** Add bytes to the end of a file, creating it when missing (`APPEND`). */
   appendFile(path: string, data: Uint8Array): Promise<void>
   /** Write bytes at an offset, zero-filling a shorter file up to it (`SETRANGE`). */

@@ -23,8 +23,9 @@ from mirage.accessor.ram import RAMAccessor
 from mirage.core.dev.pipe import DevicePipe
 from mirage.core.ram.constants import STREAM_PUBLISH_SECONDS
 from mirage.core.ram.unlink import unlink
-from mirage.core.ram.write import write
+from mirage.core.ram.write import batch_write, write
 from mirage.errors.types import QuotaExceededError
+from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from mirage.vfs.dev.store import DevFiles, DevStore
 from mirage.vfs.ram.store import RAMStore
@@ -479,3 +480,61 @@ async def test_a_replacing_stream_gives_back_the_old_bytes_first():
     await write(accessor, ram_path("/s"), _chunks_of(b"abc", b"def"))
     assert accessor.store.files["/s"] == b"abcdef"
     assert (usage.used, usage.pending) == (6, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_lands_every_file_and_records_each(store):
+    await write(store, ram_path("/sub/x"), b"old")
+    scope = RecordingScope()
+    try:
+        await batch_write(
+            store,
+            [(ram_path("/sub/x"), b"new"), (ram_path("/sub/y"), b"made")],
+        )
+    finally:
+        scope.close()
+    assert store.store.files["/sub/x"] == b"new"
+    assert store.store.files["/sub/y"] == b"made"
+    assert store.store.modified["/sub/x"] == store.store.modified["/sub/y"]
+    assert [(r.op, r.path, r.bytes) for r in scope.records] == [
+        ("write", "/sub/x", 3),
+        ("write", "/sub/y", 4),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_one_file_refuses_writes_none(store):
+    await write(store, ram_path("/sub/x"), b"kept")
+    with pytest.raises(FileNotFoundError):
+        await batch_write(
+            store,
+            [(ram_path("/sub/x"), b"lost"), (ram_path("/gone/y"), b"y")],
+        )
+    assert store.store.files["/sub/x"] == b"kept"
+    assert "/gone/y" not in store.store.files
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_checks_its_files_growth_together():
+    # Each file fits on its own; the two together pass the cap, so the
+    # one that passes it is named and neither lands.
+    accessor, usage = capped(10, {"/f": b"12"})
+    with pytest.raises(QuotaExceededError) as err:
+        await batch_write(
+            accessor, [(ram_path("/a"), b"1234"), (ram_path("/b"), b"12345")]
+        )
+    assert err.value.filename == "/b"
+    assert "/a" not in accessor.store.files
+    assert usage.used == table_bytes(accessor) == 2
+    await batch_write(
+        accessor, [(ram_path("/f"), b""), (ram_path("/b"), b"123456789")]
+    )
+    assert usage.used == table_bytes(accessor) == 9
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_to_a_discarding_device_keeps_nothing():
+    store = DevStore(DevFiles("owner"))
+    null = PathSpec(vfs_path="null", virtual="/dev/null", directory="/dev/")
+    await batch_write(RAMAccessor(store), [(null, b"gone")])
+    assert store.files["/null"] == b""

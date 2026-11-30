@@ -35,6 +35,7 @@ from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.cache.lock import KeyLock
 from mirage.cache.manager import CacheManager
+from mirage.cache.write_batch import WriteSeat
 from mirage.commands.builtin.utils.paths import (
     dot_refusal,
     hidden_walk,
@@ -82,8 +83,10 @@ from mirage.io.yield_budget import task_turn
 from mirage.observe.context import (
     RecordingScope,
     active_lost,
+    adopt,
     command_records,
     finish_record,
+    fresh_recorder,
     record,
     recording_active,
     start_op,
@@ -789,6 +792,8 @@ class _Call:
             under; None when nothing was followed.
         read_records (list[OpRecord]): this read's records, published after
             its result gate.
+        seat (WriteSeat | None): a write's seat in the batch of writes
+            its caller makes together, None for a write on its own.
     """
 
     name: str
@@ -808,6 +813,7 @@ class _Call:
     fresh: bool = False
     walked: PathSpec | None = None
     read_records: list[OpRecord] = dataclasses.field(default_factory=list)
+    seat: WriteSeat | None = None
 
     @property
     def window(self) -> tuple[int, int | None]:
@@ -1419,6 +1425,7 @@ class Dispatcher:
                 "retained is only valid for read bytes or a stat row"
             )
         prune = name == "files_containing" and kwargs.pop("prune", False)
+        seat: WriteSeat | None = kwargs.pop("batch", None)
         stream = name == "read" and bool(kwargs.pop("stream", False))
         direct = name == "read" and bool(kwargs.pop("direct", False))
         warm = name == "read" and bool(kwargs.pop("warm", False))
@@ -1464,6 +1471,7 @@ class Dispatcher:
         call.direct = direct
         call.warm = warm
         call.fresh = fresh
+        call.seat = seat if name == "write" else None
         await self._refuse_rename(call)
         if report is not None:
             report.path = call.path.virtual
@@ -3176,6 +3184,7 @@ class Dispatcher:
                 names = set()
         prefix = mount.prefix.rstrip("/")
         keys = {f"{id(mount.vfs)}:{mount_key(name, prefix)}" for name in names}
+        joins = self._joins_batch(call, mount, keys)
         async with AsyncExitStack() as held:
             holds = [
                 await held.enter_async_context(self._writers.with_lock(key))
@@ -3204,9 +3213,20 @@ class Dispatcher:
             )
             try:
                 with command_records() as mine:
-                    result = await mount.call(
-                        call.name, call.path.virtual, **kwargs
-                    )
+                    if joins and call.seat is not None:
+                        adopt(
+                            await call.seat.join(
+                                mount.prefix,
+                                functools.partial(self._flush_batch, mount),
+                                call.path.virtual,
+                                kwargs["data"],
+                            )
+                        )
+                        result = None
+                    else:
+                        result = await mount.call(
+                            call.name, call.path.virtual, **kwargs
+                        )
             except BaseException:
                 if call.name == "pwrite" and call.report is not None:
                     call.report.bytes = sum(
@@ -3240,6 +3260,62 @@ class Dispatcher:
                 else payload.whole(),
             )
         return result
+
+    def _joins_batch(
+        self, call: _Call, mount: MountEntry, keys: set[str]
+    ) -> bool:
+        """Whether a write joins the batch its caller makes, or leaves it
+        to land on its own.
+
+        It joins when its bytes are whole, its mount writes a batch
+        (``MountEntry.batches_write``) and no other write holds its name:
+        a write that would wait for a name leaves first, so a batch never
+        waits on a write that waits on the batch.
+
+        Args:
+            call (_Call): the write about to run.
+            mount (MountEntry): the mount it runs on.
+            keys (set[str]): the names it holds while it runs.
+        """
+        seat = call.seat
+        if seat is None or not seat.open:
+            return False
+        if (
+            isinstance(call.kwargs.get("data"), bytes)
+            and mount.batches_write()
+            and not any(self._writers.held(key) for key in keys)
+        ):
+            return True
+        seat.leave()
+        return False
+
+    async def _flush_batch(
+        self, mount: MountEntry, files: list[tuple[str, bytes]]
+    ) -> dict[str, list[OpRecord]]:
+        """Write the files a batch collected on ``mount`` in one request,
+        and answer what it recorded for each path.
+
+        The request records into a recorder of its own, as it runs on
+        behalf of every write in the batch; each write takes its own
+        records back where it runs.
+
+        Args:
+            mount (MountEntry): the mount the files are on.
+            files (list[tuple[str, bytes]]): each file's virtual path and
+                whole content.
+        """
+        own = fresh_recorder(clock=self._namespace.registry.clock)
+        token = bind_caller(
+            current_caller().changed({"recorder": own, "command_sink": None})
+        )
+        try:
+            await mount.batch_write(files)
+        finally:
+            reset_caller(token)
+        recorded: dict[str, list[OpRecord]] = {}
+        for rec in own.sink:
+            recorded.setdefault(rec.path, []).append(rec)
+        return recorded
 
     async def _invalidate_stream(
         self, mount: MountEntry, path: PathSpec

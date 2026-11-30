@@ -159,3 +159,46 @@ export async function write(
   if (failed.error !== undefined) throw failed.error
   record(op, path.virtual, VFSName.RAM, size, timer)
 }
+
+/**
+ * Replace several whole files in one step. Every file is checked first (its
+ * parents, what is in its place), then all land with no await between, their
+ * growth checked together against the store's capacity and the workspace's
+ * `max_memory`, so a refusal leaves every file as it was and a reader sees
+ * all of them or none. A pipe or device among them has each file written on
+ * its own, as `write` writes it: its bytes go to a reader or nowhere, never
+ * into the store. `files` names no path twice. Mirrors Python's
+ * `batch_write`.
+ */
+export async function batchWrite(
+  accessor: RAMAccessor,
+  files: readonly (readonly [PathSpec, Uint8Array])[],
+): Promise<void> {
+  const timer = startOp()
+  const keyed = files.map(([spec, data]) => [spec, data, norm(spec.mountPath)] as const)
+  if (
+    keyed.some(([, , p]) => activePipe(accessor, p) !== null || activeDevice(accessor, p) !== null)
+  ) {
+    for (const [spec, data] of files) await write(accessor, spec, data)
+    return
+  }
+  for (const [spec, , p] of keyed) {
+    checkDestParents(accessor, spec, p)
+    checkWriteTarget(accessor, spec, p)
+  }
+  const { files: stored, modified } = accessor.store
+  const made = new Set(keyed.filter(([, , p]) => !stored.has(p)).map(([, , p]) => p))
+  let growth = 0
+  for (const [spec, data, p] of keyed) {
+    growth += data.byteLength - (stored.get(p)?.byteLength ?? 0)
+    checkRoom(spec, growth)
+    accessor.store.usage?.admit(spec, growth)
+  }
+  for (const [, data, p] of keyed) stored.set(p, data)
+  const now = stampIso(accessor.stamped())
+  for (const [spec, data, p] of keyed) {
+    modified.set(p, now)
+    if (made.has(p)) touchParent(accessor.store, p, now)
+    record('write', spec.virtual, VFSName.RAM, data.byteLength, timer)
+  }
+}

@@ -19,7 +19,8 @@ import pytest
 import pytest_asyncio
 
 from mirage.accessor.redis import RedisAccessor
-from mirage.core.redis.write import write
+from mirage.core.redis.write import batch_write, write
+from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from mirage.vfs.redis.store import RedisStore
 
@@ -339,3 +340,54 @@ async def test_an_empty_streamed_append_leaves_the_file_alone(accessor):
     assert await accessor.store.get_modified("/f") == "2020-01-01T00:00:00Z"
     await write(accessor, _spec("new"), _chunks_of(), append=True)
     assert await accessor.store.get_file("/new") == b""
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_lands_every_file_in_one_transaction(accessor):
+    await write(accessor, PathSpec.from_str_path("/sub/x"), b"old")
+    executed: list[bool] = []
+    client = accessor.store._client
+    pipeline = client.pipeline
+
+    def counting(transaction: bool = True, **kwargs):
+        executed.append(transaction)
+        return pipeline(transaction=transaction, **kwargs)
+
+    client.pipeline = counting
+    scope = RecordingScope()
+    try:
+        await batch_write(
+            accessor,
+            [
+                (PathSpec.from_str_path("/sub/x"), b"new"),
+                (PathSpec.from_str_path("/sub/y"), b"made"),
+            ],
+        )
+    finally:
+        scope.close()
+        del client.pipeline
+    assert executed == [True]
+    assert await accessor.store.get_file("/sub/x") == b"new"
+    assert await accessor.store.get_file("/sub/y") == b"made"
+    assert await accessor.store.get_modified(
+        "/sub/x"
+    ) == await accessor.store.get_modified("/sub/y")
+    assert [(r.path, r.bytes) for r in scope.records] == [
+        ("/sub/x", 3),
+        ("/sub/y", 4),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_one_file_refuses_writes_none(accessor):
+    await write(accessor, PathSpec.from_str_path("/sub/x"), b"kept")
+    with pytest.raises(FileNotFoundError):
+        await batch_write(
+            accessor,
+            [
+                (PathSpec.from_str_path("/sub/x"), b"lost"),
+                (PathSpec.from_str_path("/gone/y"), b"y"),
+            ],
+        )
+    assert await accessor.store.get_file("/sub/x") == b"kept"
+    assert await accessor.store.get_file("/gone/y") is None

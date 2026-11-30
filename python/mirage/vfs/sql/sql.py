@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import weakref
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from functools import partial
 from typing import Any
 
@@ -40,6 +40,7 @@ from mirage.core.sql.stat import stat as _stat
 from mirage.core.sql.stream import read_stream as _read_stream
 from mirage.core.sql.truncate import truncate as _truncate
 from mirage.core.sql.unlink import unlink as _unlink
+from mirage.core.sql.write import batch_write as _batch_write
 from mirage.core.sql.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
@@ -243,6 +244,14 @@ class SqlVFS(BaseVFS):
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         await self._land(path, data, True, False)
+
+    async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
+        async with AsyncExitStack() as stack:
+            for spec, data in files:
+                held = await stack.enter_async_context(self._charge(spec))
+                held.stream(data)
+                held.after = len(data)
+            await _batch_write(self.accessor, files)
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):

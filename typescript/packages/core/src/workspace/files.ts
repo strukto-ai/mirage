@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { WriteBatch } from '../cache/write_batch.ts'
 import { type ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { closeQuietly, ensureStream } from '../io/stream.ts'
 import { OpLog, type OpRecord, type Recorder } from '../observe/record.ts'
@@ -530,6 +531,35 @@ export class Files {
   ): Promise<void> {
     const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
     await this.through('write', path, [bytes], {}, sessionId)
+  }
+
+  /**
+   * Write several files together. Each file is written as `write` writes it,
+   * past every check of its own; the files a store writes as a batch
+   * (`batchWrite`) go to it in one request, where they land together or not
+   * at all, and every other file lands on its own. A file whose name another
+   * write holds lands on its own after it. `files` names no file twice.
+   * Resolves one answer per file, in order: null for a file written, else why
+   * it was not. Mirrors Python's `batch_write`.
+   */
+  async batchWrite(
+    files: readonly (readonly [string | PathSpec, Uint8Array])[],
+    sessionId?: string,
+  ): Promise<(Error | null)[]> {
+    const batch = files.length > 1 ? new WriteBatch(files.length) : null
+    return Promise.all(
+      files.map(async ([path, data]) => {
+        const seat = batch?.seat() ?? null
+        try {
+          await this.through('write', path, [data], seat === null ? {} : { batch: seat }, sessionId)
+          return null
+        } catch (err) {
+          return err instanceof Error ? err : new Error(String(err))
+        } finally {
+          seat?.leave()
+        }
+      }),
+    )
   }
 
   /**

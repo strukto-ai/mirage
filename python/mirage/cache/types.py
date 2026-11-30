@@ -130,6 +130,12 @@ class WriteContext:
 # The version the mount saw for each of a walk's keys that it saw one for.
 KnownVersions = Callable[[list[str]], Awaitable[dict[str, str]]]
 
+# One store's batch write: each file's virtual path and whole content, in
+# one request, answered with what it recorded for each path.
+BatchFlush: TypeAlias = Callable[
+    [list[tuple[str, bytes]]], Awaitable[Mapping[str, list[OpRecord]]]
+]
+
 
 class OwnRead(Enum):
     """An op's own read that found no file or no usable version."""

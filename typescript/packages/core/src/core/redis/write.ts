@@ -71,3 +71,30 @@ export async function write(
   }
   record(op, path.virtual, VFSName.REDIS, size, timer)
 }
+
+/**
+ * Replace several whole files in one transaction. Every file is checked first
+ * (its parents, what is in its place), so a refusal sends nothing; then every
+ * file's bytes and modification time go together (`setFiles`), which a reader
+ * sees whole or not at all. `files` names no path twice. Mirrors Python's
+ * `batch_write`.
+ */
+export async function batchWrite(
+  accessor: RedisAccessor,
+  files: readonly (readonly [PathSpec, Uint8Array])[],
+): Promise<void> {
+  const timer = startOp()
+  const store = accessor.store
+  const keyed = files.map(([spec, data]) => [spec, data, norm(spec.mountPath)] as const)
+  for (const [spec, , p] of keyed) {
+    await checkDestParents(store, spec, p)
+    await checkWriteTarget(store, spec, p)
+  }
+  await store.setFiles(
+    keyed.map(([, data, p]) => [p, data] as const),
+    nowIso(),
+  )
+  for (const [spec, data] of files) {
+    record('write', spec.virtual, VFSName.REDIS, data.byteLength, timer)
+  }
+}

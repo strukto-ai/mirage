@@ -193,3 +193,63 @@ export async function write(
   await flush()
   record(op, path.virtual, VFSName.SQL, written, timer)
 }
+
+// A file of a batch write with its content and the walk that found it.
+type Walked = readonly [PathSpec, Uint8Array, Walk]
+
+// What a walk found at its file, to tell whether another writer changed it
+// since: the inode with its size and time, null for none.
+function seen(w: Walk): string | null {
+  const node = target(w)
+  return node === null
+    ? null
+    : `${String(node.ino)}:${String(node.size)}:${String(node.mtime)}:${String(node.mtimeNsec)}`
+}
+
+/**
+ * Replace several whole files in one transaction. Every file is walked and
+ * checked first, so a refusal sends nothing; then every file's statements go
+ * in one batch, which lands whole or not at all. When another writer changed
+ * one of the files since its walk (a guard in `resizedFrom` failed the batch
+ * whole), every file is walked again and the batch built afresh, as
+ * `landFresh` does for one file; a failure that finds every file as it was is
+ * thrown. `files` names no path twice. Mirrors Python's `batch_write`.
+ */
+export async function batchWrite(
+  accessor: SqlAccessor,
+  files: readonly (readonly [PathSpec, Uint8Array])[],
+): Promise<void> {
+  const timer = startOp()
+  const walkAll = async (): Promise<Walked[]> => {
+    const walks: Walked[] = []
+    for (const [spec, data] of files) walks.push([spec, data, await walk(accessor, spec)])
+    return walks
+  }
+  let walks = await walkAll()
+  for (const [spec, , w] of walks) {
+    checkDestParents(w, spec)
+    checkWriteTarget(w, spec)
+  }
+  for (let tries = 1; ; tries++) {
+    const statements: SqlStatement[] = []
+    for (const [, data, w] of walks) {
+      statements.push(...(await landing(accessor, w, target(w), data, false)))
+    }
+    try {
+      await accessor.batch(statements)
+      break
+    } catch (err) {
+      const fresh = await walkAll()
+      const before = walks.map(([, , w]) => seen(w)).join('\n')
+      if (tries === TRIES || fresh.map(([, , w]) => seen(w)).join('\n') === before) throw err
+      for (const [spec, , w] of fresh) {
+        checkDestParents(w, spec)
+        checkWriteTarget(w, spec)
+      }
+      walks = fresh
+    }
+  }
+  for (const [spec, data] of files) {
+    record('write', spec.virtual, VFSName.SQL, data.byteLength, timer)
+  }
+}

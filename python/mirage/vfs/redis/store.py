@@ -175,6 +175,20 @@ class RedisStore:
     async def set_file(self, path: str, data: bytes) -> None:
         await self._client.set(self._fk(path), data)
 
+    async def set_files(self, files: list[tuple[str, bytes]], ts: str) -> None:
+        """Replace several files and stamp each ``ts``, all in one
+        ``MULTI``/``EXEC``, so a reader sees all of them or none.
+
+        Args:
+            files (list[tuple[str, bytes]]): each path with its bytes.
+            ts (str): the modification time every file takes.
+        """
+        async with self._client.pipeline(transaction=True) as pipe:
+            for path, data in files:
+                pipe.set(self._fk(path), data)
+                pipe.set(self._mk(path), ts)
+            await pipe.execute()
+
     async def append_file(self, path: str, data: bytes) -> None:
         await self._client.append(self._fk(path), data)
 

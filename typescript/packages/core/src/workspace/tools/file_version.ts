@@ -69,7 +69,7 @@ export class FileVersionTracker {
   // staleness check entirely. The dots go after the links they sit behind,
   // so `/w/./a.txt` and `/w/a.txt` share a stamp while `link/..` climbs from
   // where the link leads.
-  private key(path: string): string {
+  key(path: string): string {
     const reader = readerOf(this.vfs)
     if (!reader.linked) return resolvePath(path, '/')
     const inner = posixNormpath(reader.follow(path))
@@ -157,6 +157,40 @@ export class FileVersionTracker {
     await this.vfs.write(path, content)
     await this.recordWrite(path, key)
     if (this.enabled) this.seen.add(key)
+  }
+
+  /**
+   * Write several files together, refusing all of them when any moved since
+   * it was read: every stamp is checked before any file is written. The
+   * files then go through `Files.batchWrite`, so a store that writes a batch
+   * lands them together, and each file written is stamped as `write` stamps
+   * one. `edits` checks each file against its edit stamp, as `writeEdit`
+   * does, rather than its read stamp. Resolves one answer per file, in order:
+   * null for a file written, else why it was not. Mirrors Python's
+   * `batch_write`.
+   */
+  async batchWrite(
+    files: readonly (readonly [string, string])[],
+    edits = false,
+  ): Promise<(Error | null)[]> {
+    const keyed = files.map(([path]) => [path, this.key(path)] as const)
+    if (this.enabled) {
+      const stamps = edits ? this.editVersions : this.readVersions
+      for (const [path, key] of keyed) {
+        const expected = stamps.get(key)
+        if (expected !== undefined) await this.assertVersion(path, expected)
+      }
+    }
+    const encoder = new TextEncoder()
+    const failures = await this.vfs.batchWrite(
+      files.map(([path, content]) => [path, encoder.encode(content)] as const),
+    )
+    for (const [[path, key], failure] of keyed.map((one, i) => [one, failures[i]] as const)) {
+      if (failure !== null) continue
+      await this.recordWrite(path, key)
+      if (this.enabled && !edits) this.seen.add(key)
+    }
+    return failures
   }
 
   async writeEdit(path: string, content: string): Promise<void> {

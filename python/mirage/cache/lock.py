@@ -81,6 +81,15 @@ class KeyLock:
         self._locks: dict[str, asyncio.Lock] = {}
         self._users: dict[str, int] = {}
 
+    def held(self, key: str) -> bool:
+        """Whether a caller holds or awaits ``key``, so one more would
+        wait. Mirrors TS ``KeyLock.held``.
+
+        Args:
+            key (str): what the callers contend on.
+        """
+        return key in self._users
+
     @asynccontextmanager
     async def with_lock(self, key: str) -> AsyncIterator[KeyHold]:
         """Hold `key` for the body of the ``async with``.

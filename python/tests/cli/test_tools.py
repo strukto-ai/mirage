@@ -155,3 +155,33 @@ def test_a_failed_tool_exits_1(client):
     result = _tools("read", "/gone")
     assert result.exit_code == 1
     assert json.loads(result.output)["text"] == "no such file"
+
+
+def test_a_list_option_posts_the_list_from_stdin_or_a_file(client, tmp_path):
+    files = [{"path": "/a", "content": "a"}, {"path": "/b", "content": "b"}]
+    result = _tools("write", "--files", "-", stdin=json.dumps(files))
+    assert result.exit_code == 0, result.output
+    edits = [{"path": "/a", "old_string": "x", "new_string": "y"}]
+    listed = tmp_path / "edits.json"
+    listed.write_text(json.dumps(edits))
+    result = _tools("edit", "--edits", str(listed))
+    assert result.exit_code == 0, result.output
+    assert [(call[1], call[2]["json"]) for call in client.calls] == [
+        ("/v1/workspaces/w/tools/write", {"files": files}),
+        ("/v1/workspaces/w/tools/edit", {"edits": edits}),
+    ]
+
+
+def test_a_list_option_refuses_the_one_change_form_or_a_text_no_list(client):
+    assert _tools("write", "/a", "--files", "-", stdin="[]").exit_code == 2
+    assert (
+        _tools("edit", "--edits", "-", "--replace-all", stdin="[]").exit_code
+        == 2
+    )
+    assert (
+        _tools("edit", "--edits", "-", stdin='{"path": "/a"}').exit_code == 2
+    )
+    assert _tools("edit", "--edits", "-", stdin="not json").exit_code == 2
+    assert _tools("edit", "/a").exit_code == 2
+    assert _tools("write").exit_code == 2
+    assert client.calls == []

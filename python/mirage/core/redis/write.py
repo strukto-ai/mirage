@@ -86,3 +86,31 @@ async def write(
             await store.set_modified(p, now_iso())
             size += len(chunk)
     record(op, path_spec.virtual, "redis", size, timer)
+
+
+async def batch_write(
+    accessor: RedisAccessor, files: list[tuple[PathSpec, bytes]]
+) -> None:
+    """Replace several whole files in one ``MULTI``/``EXEC``.
+
+    Every file is checked first (its parents, what is in its place), so
+    a refusal sends nothing; then every file's bytes and modification
+    time go in one transaction, which a reader sees whole or not at all.
+
+    Args:
+        accessor (RedisAccessor): the Redis store.
+        files (list[tuple[PathSpec, bytes]]): each file with its whole
+            content; no path twice.
+    """
+    store = accessor.store
+    timer = start_op()
+    keys = [norm(spec.mount_path) for spec, _ in files]
+    for (spec, _), p in zip(files, keys, strict=True):
+        await check_dest_parents(store, spec, p)
+        await check_write_target(store, spec, p)
+    await store.set_files(
+        [(p, data) for (_, data), p in zip(files, keys, strict=True)],
+        now_iso(),
+    )
+    for spec, data in files:
+        record("write", spec.virtual, "redis", len(data), timer)

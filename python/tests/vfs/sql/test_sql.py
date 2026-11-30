@@ -515,6 +515,76 @@ async def test_a_stream_lands_as_it_arrives(vfs: SqlVFS):
 
 
 @pytest.mark.asyncio
+async def test_a_batch_write_lands_its_files_in_one_transaction(vfs: SqlVFS):
+    # A file replaced across a chunk edge, one made beside it and one made
+    # in another folder all land in one batch, and each is recorded once.
+    await vfs.mkdir(at("/a"))
+    await vfs.write(at("/a/x"), b"old")
+    batches: list[int] = []
+    driver = vfs.accessor.driver
+    batch = driver.batch
+
+    def counting(statements: Sequence[SqlStatement]) -> None:
+        batches.append(len(statements))
+        batch(statements)
+
+    driver.batch = counting  # type: ignore[method-assign]
+    big = b"y" * (CS + 3)
+    scope = RecordingScope()
+    try:
+        await vfs.batch_write(
+            [(at("/a/x"), big), (at("/a/y"), b"new"), (at("/z"), b"")]
+        )
+    finally:
+        scope.close()
+    assert len(batches) == 1
+    assert await whole(vfs, "/a/x") == big
+    assert await whole(vfs, "/a/y") == b"new"
+    assert await whole(vfs, "/z") == b""
+    assert sorted((r.op, r.path, r.bytes) for r in scope.records) == [
+        ("write", "/a/x", CS + 3),
+        ("write", "/a/y", 3),
+        ("write", "/z", 0),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_one_file_refuses_writes_none(vfs: SqlVFS):
+    # A missing parent and a folder in a file's place each refuse the
+    # whole batch before a statement goes: the file listed first is kept.
+    await vfs.write(at("/x"), b"kept")
+    await vfs.mkdir(at("/d"))
+    with pytest.raises(FileNotFoundError):
+        await vfs.batch_write([(at("/x"), b"lost"), (at("/gone/y"), b"y")])
+    with pytest.raises(IsADirectoryError):
+        await vfs.batch_write([(at("/x"), b"lost"), (at("/d"), b"y")])
+    assert await whole(vfs, "/x") == b"kept"
+    assert not await vfs.exists(at("/gone"))
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_builds_again_when_a_file_moves_under_it(
+    vfs: SqlVFS,
+):
+    # Another writer resizes a file after the batch walked it: the guard
+    # fails the batch whole, every file is walked again and the batch
+    # lands on the file as it is now.
+    top = vfs.accessor.root_ino()
+    await vfs.write(at("/x"), b"one")
+    racing(
+        vfs,
+        [
+            "UPDATE fs_inode SET size = size + 1, mtime = mtime + 1"
+            " WHERE ino = (SELECT ino FROM fs_dentry"
+            f" WHERE parent_ino = {top} AND name = 'x')"
+        ],
+    )
+    await vfs.batch_write([(at("/x"), b"mine"), (at("/y"), b"too")])
+    assert await whole(vfs, "/x") == b"mine"
+    assert await whole(vfs, "/y") == b"too"
+
+
+@pytest.mark.asyncio
 async def test_a_tree_moves_with_one_entry_and_goes_whole(vfs: SqlVFS):
     count = "SELECT COUNT(*) AS n FROM fs_inode"
     before = (await vfs.accessor.query(count))[0]["n"]

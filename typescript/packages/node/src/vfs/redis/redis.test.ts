@@ -114,3 +114,47 @@ describe.skipIf(skip)('RedisVFS rename when a write is refused', () => {
     expect(await vfs.store.hasDir('/dir')).toBe(true)
   })
 })
+
+describe.skipIf(skip)('RedisVFS batchWrite', () => {
+  let vfs: RedisVFS
+
+  beforeEach(async () => {
+    const prefix = `mirage:fs:batch-test:${Math.random().toString(36).slice(2)}:`
+    vfs = new RedisVFS(
+      REDIS_URL !== undefined ? { url: REDIS_URL, keyPrefix: prefix } : { keyPrefix: prefix },
+    )
+    await vfs.store.clear()
+    for (const dir of ['/', '/sub']) await vfs.store.addDir(dir)
+    await vfs.store.setFile('/sub/x', enc('old'))
+  })
+
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await vfs.store.clear()
+    await vfs.close()
+  })
+
+  it('lands every file in one transaction', async () => {
+    const client = await vfs.client()
+    const multi = vi.spyOn(client, 'multi')
+    await vfs.batchWrite([
+      [spec('/sub/x'), enc('new')],
+      [spec('/sub/y'), enc('made')],
+    ])
+    expect(multi).toHaveBeenCalledTimes(1)
+    expect(dec(await vfs.store.getFile('/sub/x'))).toBe('new')
+    expect(dec(await vfs.store.getFile('/sub/y'))).toBe('made')
+    expect(await vfs.store.getModified('/sub/x')).toBe(await vfs.store.getModified('/sub/y'))
+  })
+
+  it('writes none of a batch one file refuses', async () => {
+    await expect(
+      vfs.batchWrite([
+        [spec('/sub/x'), enc('lost')],
+        [spec('/gone/y'), enc('y')],
+      ]),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(dec(await vfs.store.getFile('/sub/x'))).toBe('old')
+    expect(await vfs.store.getFile('/gone/y')).toBeNull()
+  })
+})

@@ -220,3 +220,64 @@ async def write(
                 await flush()
     await flush()
     record(op, path.virtual, VFSName.SQL, written, timer)
+
+
+def _seen(w: Walk) -> tuple[int, int, int, int] | None:
+    """What a walk found at its file, to tell whether another writer
+    changed it since: the inode with its size and time, None for none.
+
+    Args:
+        w (Walk): the destination as walked.
+    """
+    node = target(w)
+    if node is None:
+        return None
+    return node.ino, node.size, node.mtime, node.mtime_nsec
+
+
+async def batch_write(
+    accessor: SqlAccessor, files: list[tuple[PathSpec, bytes]]
+) -> None:
+    """Replace several whole files in one transaction.
+
+    Every file is walked and checked first, so a refusal sends nothing;
+    then every file's statements go in one batch, which lands whole or
+    not at all. When another writer changed one of the files since its
+    walk (a guard in ``resized_from`` failed the batch whole), every
+    file is walked again and the batch built afresh, as ``land_fresh``
+    does for one file; a failure that finds every file as it was is
+    raised. Mirrors TypeScript's ``batchWrite``.
+
+    Args:
+        accessor (SqlAccessor): the database.
+        files (list[tuple[PathSpec, bytes]]): each file with its whole
+            content; no path twice.
+    """
+    timer = start_op()
+    tries = 1
+    walks: list[Walk] = []
+    for spec, _ in files:
+        w = await walk(accessor, spec)
+        check_dest_parents(w, spec)
+        check_write_target(w, spec)
+        walks.append(w)
+    while True:
+        statements: list[SqlStatement] = []
+        for (_, data), w in zip(files, walks, strict=True):
+            statements += await _landing(accessor, w, target(w), data, False)
+        try:
+            await accessor.batch(statements)
+            break
+        except Exception:
+            fresh = [await walk(accessor, spec) for spec, _ in files]
+            if tries == _TRIES or [_seen(w) for w in fresh] == [
+                _seen(w) for w in walks
+            ]:
+                raise
+            for (spec, _), w in zip(files, fresh, strict=True):
+                check_dest_parents(w, spec)
+                check_write_target(w, spec)
+            walks = fresh
+            tries += 1
+    for spec, data in files:
+        record("write", spec.virtual, VFSName.SQL, len(data), timer)

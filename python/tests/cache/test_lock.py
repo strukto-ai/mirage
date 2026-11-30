@@ -154,3 +154,13 @@ async def test_cancelled_waiter_leaves_while_holder_is_blocked():
     await _section(lock, "session", "next", entered)
     assert entered == ["next_start", "next_end"]
     assert lock._locks == {} and lock._users == {}
+
+
+@pytest.mark.asyncio
+async def test_key_lock_says_a_key_is_held_while_a_caller_holds_or_awaits_it():
+    lock = KeyLock()
+    assert not lock.held("k")
+    async with lock.with_lock("k"):
+        assert lock.held("k")
+        assert not lock.held("other")
+    assert not lock.held("k")

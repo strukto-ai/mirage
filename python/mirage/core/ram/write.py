@@ -187,3 +187,53 @@ async def write(
     if failure is not None:
         raise failure
     record(op, path_spec.virtual, "ram", size, timer)
+
+
+async def batch_write(
+    accessor: RAMAccessor, files: list[tuple[PathSpec, bytes]]
+) -> None:
+    """Replace several whole files in one step.
+
+    Every file is checked first (its parents, what is in its place),
+    then all land under ``store.lock`` with no await between, their
+    growth checked together against the store's capacity and the
+    workspace's ``max_memory``, so a refusal leaves every file as it was
+    and a reader sees all of them or none. A pipe or device among them
+    has each file written on its own, as ``write`` writes it: its bytes
+    go to a reader or nowhere, never into the store.
+
+    Args:
+        accessor (RAMAccessor): the RAM store.
+        files (list[tuple[PathSpec, bytes]]): each file with its whole
+            content; no path twice.
+    """
+    store = accessor.store
+    timer = start_op()
+    keys = [norm(spec.mount_path) for spec, _ in files]
+    if any(
+        active_pipe(accessor, p) is not None
+        or active_device(accessor, p) is not None
+        for p in keys
+    ):
+        for spec, data in files:
+            await write(accessor, spec, data)
+        return
+    for (spec, _), p in zip(files, keys, strict=True):
+        check_dest_parents(store, spec, p)
+        check_write_target(store, spec, p)
+    made = [p not in store.files for p in keys]
+    with store.lock:
+        growth = 0
+        for (spec, data), p in zip(files, keys, strict=True):
+            growth += len(data) - store.files.size(p)
+            check_room(spec, growth)
+            if store.usage is not None:
+                store.usage.admit(spec, growth)
+        for (_, data), p in zip(files, keys, strict=True):
+            store.files[p] = data
+    now = stamp_iso(accessor.stamped())
+    for (spec, data), p, new in zip(files, keys, made, strict=True):
+        store.modified[p] = now
+        if new:
+            touch_parent(store, p, now)
+        record("write", spec.virtual, "ram", len(data), timer)

@@ -33,7 +33,7 @@ import { stat as redisStat } from '../../core/redis/stat.ts'
 import { readStream as redisStream } from '../../core/redis/stream.ts'
 import { truncate as redisTruncate } from '../../core/redis/truncate.ts'
 import { unlink as redisUnlink } from '../../core/redis/unlink.ts'
-import { write as redisWrite } from '../../core/redis/write.ts'
+import { batchWrite as redisBatchWrite, write as redisWrite } from '../../core/redis/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import type { CapacityResult, FileStat, PathSpec, SetAttrFields } from '../../types.ts'
 import { VFSName } from '../../types.ts'
@@ -168,6 +168,18 @@ export class RedisVFS extends BaseVFS {
     return this.charge(path, (held) =>
       redisWrite(this.accessor, path, held.stream(data), false, atomic),
     )
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    const held = (i: number): Promise<void> => {
+      const one = files[i]
+      if (one === undefined) return redisBatchWrite(this.accessor, files)
+      return this.charge(one[0], (charge) => {
+        charge.stream(one[1])
+        return held(i + 1)
+      })
+    }
+    return held(0)
   }
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {

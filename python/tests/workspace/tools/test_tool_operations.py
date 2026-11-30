@@ -10,9 +10,14 @@ from mirage.context.session_context import (
 from mirage.policy import VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.types import Limit
+from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
-from mirage.workspace.tools.tool_operations import TOOL_NAMES, number_lines
+from mirage.workspace.tools.tool_operations import (
+    TOOL_NAMES,
+    ToolResult,
+    number_lines,
+)
 
 
 @pytest.fixture
@@ -167,6 +172,157 @@ async def test_edit_replace_all(ops, workspace):
     assert result.is_error is False
     assert "2 occurrence(s)" in result.text
     assert await workspace.vfs.read("/all.txt") == b"cc bb cc"
+
+
+@pytest.mark.asyncio
+async def test_a_write_list_writes_every_file(ops, workspace):
+    await workspace.vfs.write("/old.txt", b"first")
+    await ops.read("/old.txt")
+    result = await ops.call(
+        "write",
+        {
+            "files": [
+                {"path": "/old.txt", "content": "second"},
+                {"path": "/new/deep.txt", "content": "made"},
+            ]
+        },
+    )
+    assert result == ToolResult("Written: /old.txt\nWritten: /new/deep.txt\n")
+    assert await workspace.vfs.read("/old.txt") == b"second"
+    assert await workspace.vfs.read("/new/deep.txt") == b"made"
+
+
+@pytest.mark.asyncio
+async def test_a_write_list_with_one_bad_file_writes_none(ops, workspace):
+    # An unread file, a file changed since it was read and a file listed
+    # twice each refuse the whole list before anything is written.
+    await workspace.vfs.write("/unread.txt", b"x")
+    await workspace.vfs.write("/moved.txt", b"x")
+    await ops.read("/moved.txt")
+    await workspace.vfs.write("/moved.txt", b"y")
+    unread = await ops.batch_write([("/a.txt", "a"), ("/unread.txt", "b")])
+    assert unread.is_error
+    assert "read all of it before overwriting it" in unread.text
+    moved = await ops.batch_write([("/a.txt", "a"), ("/moved.txt", "b")])
+    assert moved.is_error
+    assert "changed since it was read" in moved.text
+    twice = await ops.batch_write([("/a.txt", "a"), ("a.txt", "b")])
+    assert twice == ToolResult("Error: file '/a.txt' is listed twice", True)
+    assert not await workspace.vfs.exists("/a.txt")
+    assert await workspace.vfs.read("/moved.txt") == b"y"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_list_applies_in_order_across_files(ops, workspace):
+    await workspace.vfs.write("/one.txt", b"alpha beta")
+    await workspace.vfs.write("/two.txt", b"x x x")
+    result = await ops.call(
+        "edit",
+        {
+            "edits": [
+                {
+                    "path": "/one.txt",
+                    "old_string": "alpha",
+                    "new_string": "gamma",
+                },
+                {
+                    "path": "/two.txt",
+                    "old_string": "x",
+                    "new_string": "y",
+                    "replace_all": True,
+                },
+                {
+                    "path": "/one.txt",
+                    "old_string": "gamma beta",
+                    "new_string": "done",
+                },
+            ]
+        },
+    )
+    assert result == ToolResult(
+        "Edited: /one.txt (2 occurrence(s))\nEdited: /two.txt (3 occurrence(s))\n"
+    )
+    assert await workspace.vfs.read("/one.txt") == b"done"
+    assert await workspace.vfs.read("/two.txt") == b"y y y"
+
+
+@pytest.mark.asyncio
+async def test_an_edit_list_with_one_bad_edit_writes_none(ops, workspace):
+    await workspace.vfs.write("/one.txt", b"alpha")
+    await workspace.vfs.write("/two.txt", b"x x")
+    missing = await ops.batch_edit(
+        [("/one.txt", "alpha", "gamma", False), ("/two.txt", "zz", "y", False)]
+    )
+    assert missing == ToolResult(
+        "Error: edit 2 (/two.txt): string not found in file: 'zz'", True
+    )
+    twice = await ops.batch_edit(
+        [("/one.txt", "alpha", "gamma", False), ("/two.txt", "x", "y", False)]
+    )
+    assert twice == ToolResult(
+        "Error: edit 2 (/two.txt): string appears 2 times. "
+        "Pass replace_all=true",
+        True,
+    )
+    gone = await ops.batch_edit(
+        [("/one.txt", "alpha", "gamma", False), ("/nope.txt", "a", "b", False)]
+    )
+    assert gone == ToolResult("Error: file '/nope.txt' not found", True)
+    assert await workspace.vfs.read("/one.txt") == b"alpha"
+    assert await workspace.vfs.read("/two.txt") == b"x x"
+
+
+@pytest.mark.asyncio
+async def test_a_list_reports_each_file_a_store_did_not_take(tmp_path):
+    # A disk mount writes each file on its own: one that fails is named,
+    # the one that landed stays written, and the call is a failure.
+    ws = Workspace(
+        {"/d/": DiskVFS(str(tmp_path)), "/ro/": (RAMVFS(), MountMode.READ)},
+        mode=MountMode.WRITE,
+    )
+    try:
+        result = await ws.tools.batch_write(
+            [("/d/a.txt", "a"), ("/ro/b.txt", "b")]
+        )
+        assert result.is_error
+        assert result.text.startswith(
+            "Written: /d/a.txt\nNot written: /ro/b.txt ("
+        )
+        assert (tmp_path / "a.txt").read_text() == "a"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_tool_takes_one_form_or_the_list(ops):
+    both = await ops.call(
+        "write",
+        {
+            "path": "/a",
+            "content": "a",
+            "files": [{"path": "/b", "content": "b"}],
+        },
+    )
+    assert both == ToolResult(
+        "Error: pass files, or path and content, not both", True
+    )
+    neither = await ops.call("write", {"path": "/a"})
+    assert neither == ToolResult(
+        "Error: pass path and content, or files", True
+    )
+    mixed = await ops.call(
+        "edit",
+        {
+            "replace_all": True,
+            "edits": [{"path": "/a", "old_string": "a", "new_string": "b"}],
+        },
+    )
+    assert mixed.is_error
+    assert "not both" in mixed.text
+    short = await ops.call("edit", {"path": "/a", "old_string": "a"})
+    assert short == ToolResult(
+        "Error: pass path, old_string and new_string, or edits", True
+    )
 
 
 @pytest.mark.asyncio

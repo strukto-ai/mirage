@@ -13,9 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
     Caller,
     bind_caller,
@@ -648,6 +649,48 @@ class Files:
             session_id (str | None): Session to run as outside a line.
         """
         await self._call("write", path, session_id, data=data)
+
+    async def batch_write(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        *,
+        session_id: str | None = None,
+    ) -> list[Exception | None]:
+        """Write several files together.
+
+        Each file is written as ``write`` writes it, past every check of
+        its own; the files a store writes as a batch (``batch_write``)
+        go to it in one request, where they land together or not at all,
+        and every other file lands on its own. A file whose name another
+        write holds lands on its own after it.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content; no file twice.
+            session_id (str | None): Session to run as outside a line.
+
+        Returns:
+            list[Exception | None]: one answer per file, in order: None
+            for a file written, else why it was not.
+        """
+        batch = WriteBatch(len(files)) if len(files) > 1 else None
+
+        async def one(path: str | PathSpec, data: bytes) -> Exception | None:
+            seat = None if batch is None else batch.seat()
+            try:
+                await self._call(
+                    "write", path, session_id, data=data, batch=seat
+                )
+            except Exception as exc:
+                return exc
+            finally:
+                if seat is not None:
+                    seat.leave()
+            return None
+
+        return list(
+            await asyncio.gather(*(one(path, data) for path, data in files))
+        )
 
     async def append(
         self,

@@ -54,7 +54,10 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
       ? new MirageToolOperations(session, false)
       : session.tools
   const read = READ_INPUT.properties
+  const write = WRITE_INPUT.properties
   const edit = EDIT_INPUT.properties
+  const file = write.files.items.properties
+  const change = edit.edits.items.properties
   const grep = GREP_INPUT.properties
   const names = operations.names()
   return createSdkMcpServer({
@@ -83,8 +86,18 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
         'write',
         WRITE_DESCRIPTION,
         {
-          path: z.string().describe(WRITE_INPUT.properties.path.description),
-          content: z.string().describe(WRITE_INPUT.properties.content.description),
+          path: z.string().optional().describe(write.path.description),
+          content: z.string().optional().describe(write.content.description),
+          files: z
+            .array(
+              z.object({
+                path: z.string().describe(file.path.description),
+                content: z.string().describe(file.content.description),
+              }),
+            )
+            .min(1)
+            .optional()
+            .describe(write.files.description),
         },
         (args) => operations.call('write', args),
       ),
@@ -92,10 +105,22 @@ export function MirageServer(workspace: Workspace, options: MirageToolOperations
         'edit',
         EDIT_DESCRIPTION,
         {
-          path: z.string().describe(edit.path.description),
-          old_string: z.string().describe(edit.old_string.description),
-          new_string: z.string().describe(edit.new_string.description),
+          path: z.string().optional().describe(edit.path.description),
+          old_string: z.string().optional().describe(edit.old_string.description),
+          new_string: z.string().optional().describe(edit.new_string.description),
           replace_all: z.boolean().optional().describe(edit.replace_all.description),
+          edits: z
+            .array(
+              z.object({
+                path: z.string().describe(change.path.description),
+                old_string: z.string().describe(change.old_string.description),
+                new_string: z.string().describe(change.new_string.description),
+                replace_all: z.boolean().optional().describe(change.replace_all.description),
+              }),
+            )
+            .min(1)
+            .optional()
+            .describe(edit.edits.description),
         },
         (args) => operations.call('edit', args),
       ),

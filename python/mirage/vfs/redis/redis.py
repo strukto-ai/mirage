@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from contextlib import AbstractAsyncContextManager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack
 from functools import partial
 from typing import Any, cast
 from urllib.parse import quote
@@ -38,6 +38,7 @@ from mirage.core.redis.stat import stat as _stat
 from mirage.core.redis.stream import read_stream as _read_stream
 from mirage.core.redis.truncate import truncate as _truncate
 from mirage.core.redis.unlink import unlink as _unlink
+from mirage.core.redis.write import batch_write as _batch_write
 from mirage.core.redis.write import write as _write
 from mirage.errors.types import QuotaExceededError
 from mirage.io.types import ByteSource
@@ -130,6 +131,13 @@ class RedisVFS(BaseVFS):
     ) -> None:
         async with self._charge(path) as held:
             await _write(self.accessor, path, held.stream(data), atomic=atomic)
+
+    async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
+        async with AsyncExitStack() as stack:
+            for spec, data in files:
+                held = await stack.enter_async_context(self._charge(spec))
+                held.stream(data)
+            await _batch_write(self.accessor, files)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:

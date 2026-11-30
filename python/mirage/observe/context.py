@@ -411,6 +411,23 @@ def _charge(op_rec: OpRecord) -> None:
             command.append(op_rec)
 
 
+def adopt(records: list[OpRecord]) -> None:
+    """Record ``records`` here, as ``record`` would have had their calls
+    run here: one request made on behalf of several calls (a batch
+    write) records into a recorder of its own, and each call adopts its
+    share where it runs. No-op if no recording context is active.
+
+    Args:
+        records (list[OpRecord]): the records, already finished.
+    """
+    rec = current_caller().recorder
+    if rec is None:
+        return
+    for op_rec in records:
+        rec.sink.append(op_rec)
+        _charge(op_rec)
+
+
 def record(
     op: str,
     path: str,

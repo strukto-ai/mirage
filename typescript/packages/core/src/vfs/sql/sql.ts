@@ -31,7 +31,7 @@ import { stat as sqlStat } from '../../core/sql/stat.ts'
 import { readStream as sqlStream } from '../../core/sql/stream.ts'
 import { truncate as sqlTruncate } from '../../core/sql/truncate.ts'
 import { unlink as sqlUnlink } from '../../core/sql/unlink.ts'
-import { write as sqlWrite } from '../../core/sql/write.ts'
+import { batchWrite as sqlBatchWrite, write as sqlWrite } from '../../core/sql/write.ts'
 import type { ByteSource } from '../../io/types.ts'
 import {
   CapacityState,
@@ -210,6 +210,19 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
 
   override append(path: PathSpec, data: ByteSource): Promise<void> {
     return this.land(path, data, true, false)
+  }
+
+  override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
+    const held = (i: number): Promise<void> => {
+      const one = files[i]
+      if (one === undefined) return sqlBatchWrite(this.accessor, files)
+      return this.charge(one[0], async (charge) => {
+        charge.stream(one[1])
+        await held(i + 1)
+        charge.after = one[1].byteLength
+      })
+    }
+    return held(0)
   }
 
   // A capped write walks its path once: the walk that measures the file

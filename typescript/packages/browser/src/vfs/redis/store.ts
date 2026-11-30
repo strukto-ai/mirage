@@ -403,6 +403,43 @@ export class UpstashRedisStore implements RedisStoreLike {
     }
   }
 
+  async setFiles(files: readonly (readonly [string, Uint8Array])[], ts: string): Promise<void> {
+    // A request carries one file's raw bytes, so each lands on a staging key
+    // first and one transaction renames them all in, with their times: a
+    // reader sees every file or none, and a failed send leaves no file
+    // changed.
+    const staged: (readonly [string, string])[] = []
+    try {
+      for (const [path, data] of files) {
+        const staging = `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`
+        staged.push([path, staging])
+        await this.raw('set', staging, data.subarray(0, this.maxRequestBytes))
+        for (
+          let offset = this.maxRequestBytes;
+          offset < data.byteLength;
+          offset += this.maxRequestBytes
+        ) {
+          await this.raw('append', staging, data.subarray(offset, offset + this.maxRequestBytes))
+        }
+      }
+      const commands = staged.flatMap(([path, staging]) => [
+        ['RENAME', staging, this.fk(path)],
+        ['SET', this.mk(path), ts],
+      ])
+      const replies = await this.request(
+        '/multi-exec',
+        JSON.stringify(commands),
+        'application/json',
+        false,
+      )
+      if (!Array.isArray(replies)) throw new Error('upstash: multi-exec did not answer an array')
+      for (const reply of replies) unwrap(reply)
+    } catch (err) {
+      if (staged.length > 0) await this.command(['DEL', ...staged.map(([, staging]) => staging)])
+      throw err
+    }
+  }
+
   async appendFile(path: string, data: Uint8Array): Promise<void> {
     const key = this.fk(path)
     if (data.byteLength === 0) {
