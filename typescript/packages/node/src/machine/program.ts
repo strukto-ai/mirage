@@ -392,6 +392,8 @@ export async function runProgram(
     })
   }
   signal?.addEventListener('abort', abort, { once: true })
+  // An abort between the spawn and this listener has already fired.
+  if (signal?.aborted === true) abort()
   children?.add(child)
   // A program run directly is its runner's process on this host, which
   // leads its own group, and when it started, so a pid the host reused is

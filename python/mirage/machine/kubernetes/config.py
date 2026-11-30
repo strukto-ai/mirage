@@ -35,7 +35,8 @@ class KubernetesConfig(MachineConfig):
         context (str | None): the kubeconfig context; None keeps the
             current one. Refused with ``server``.
         server (str | None): the cluster's API server, an ``https://``
-            URL; with ``token``, kubectl reads no ``~/.kube/config``.
+            URL as given (a redirect it answers with is kubectl's to
+            follow); with ``token``, kubectl reads no ``~/.kube/config``.
         token (str | None): a bearer token for ``server``, such as a
             ServiceAccount token; kubectl gets it through a pipe, never its
             arguments or a file.
