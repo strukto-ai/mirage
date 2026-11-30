@@ -32,9 +32,9 @@ export const VFS_MD = `\`\`\`text
         <title>__<page-id>.html
 \`\`\`
 
-- \`<notebook>\`, \`<section group>\` and \`<section>\` are display names; a
-  name two siblings share, or one ending in \`.html\`, carries
-  \`__<id>\`.
+- \`<notebook>\`, \`<section group>\` and \`<section>\` are display names.
+  When two siblings share a name, the later one carries \`__<id>\`, as
+  does a name shaped like a page file (\`<title>__<page-id>.html\`).
 - A page file is the HTML OneNote answers for the page: its \`<title>\`,
   its creation time in \`<meta name="created">\`, then its paragraphs,
   headings, lists, tables and links. A to-do item carries
