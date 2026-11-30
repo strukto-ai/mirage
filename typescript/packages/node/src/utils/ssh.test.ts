@@ -263,3 +263,8 @@ it('skips a port entry whose key has a type and no key bytes, so the bare name s
   const { trusts } = await checks(`[host]:2222 ssh-ed25519 ${typeOnly}\nhost ${ED}\n`, 'host', 2222)
   expect(trusts(ED)).toBe(true)
 })
+it('keeps a key revoked for a port revoked when the bare name answers', async () => {
+  const file = `host ${ED}\n@revoked [host]:2222 ${ED}\n`
+  expect((await checks(file, 'host', 2222)).trusts(ED)).toBe(false)
+  expect((await checks(file, 'host')).trusts(ED)).toBe(true)
+})

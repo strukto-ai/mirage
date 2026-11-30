@@ -54,7 +54,9 @@ def connect_options(
             asyncssh calls the matcher handed to it with the host, address
             and port it resolved, and asks the server only for the types
             of the keys it trusts, so a revoked key leaves the trusted
-            ones, as OpenSSH asks for none of its types.
+            ones, as OpenSSH asks for none of its types. A key revoked
+            for ``[host]:port`` stays revoked when asyncssh falls back to
+            the bare name.
     """
     options: dict[str, Any] = {
         "host": hostname or host,
@@ -90,6 +92,13 @@ def connect_options(
             keys, ca_keys, revoked, *rest = match_known_hosts(
                 known_hosts, host, addr, port
             )
+            if port:
+                for name in (host, addr):
+                    if name:
+                        _, _, own, *_ = match_known_hosts(
+                            known_hosts, f"[{name}]:{port}", "", None
+                        )
+                        revoked = [*revoked, *own]
             trusted = [key for key in keys if key not in revoked]
             return (trusted, ca_keys, revoked, *rest)
 

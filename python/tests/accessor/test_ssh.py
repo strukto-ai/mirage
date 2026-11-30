@@ -278,3 +278,24 @@ async def test_run_stream_closes_when_a_waiting_read_is_cancelled(
         await task
     process.close.assert_called_once()
     process.wait_closed.assert_awaited_once()
+
+
+def test_a_key_revoked_for_a_port_stays_revoked_on_the_bare_name_fallback(
+    tmp_path,
+):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"dev "
+        + key.export_public_key()
+        + b"@revoked [dev]:2222 "
+        + key.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, _, revoked, *_ = match("dev", "", 2222)
+    assert trusted == []
+    assert [k.public_data for k in revoked] == [key.public_data]
+    trusted, *_ = match("dev", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]

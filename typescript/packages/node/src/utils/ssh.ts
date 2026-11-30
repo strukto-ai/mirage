@@ -142,7 +142,7 @@ function expandHome(path: string): string {
 /**
  * The host keys an OpenSSH `known_hosts` file at `path` lists for `name` on
  * `port`, as asyncssh matches them: `[name]:port` off port 22, then the bare
- * name when that finds none; comma-separated `*`/`?` patterns, where a match
+ * name when that finds none, keeping what `[name]:port` revokes; comma-separated `*`/`?` patterns, where a match
  * of a `!` pattern leaves the line out; `|1|` hashed names. Only names
  * match, not the server's address. `@cert-authority` lines count as found
  * but trust no key, as ssh2 checks no host certificate; a line whose key
@@ -177,7 +177,7 @@ async function knownHostKeys(
   }
   const withPort = port === 22 ? undefined : lookup(`[${name}]:${String(port)}`)
   const { trusted, revoked } = withPort?.found === true ? withPort : lookup(name)
-  return { trusted, revoked }
+  return { trusted, revoked: [...(withPort?.revoked ?? []), ...revoked] }
 }
 
 /**
