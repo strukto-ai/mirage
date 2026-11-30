@@ -211,6 +211,7 @@ function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number): Walk {
       parents: !off.has('parent'),
       requireGit: true,
       bom: true,
+      parentsByName: false,
     },
     hidden: off.has('hidden'),
     reader: {

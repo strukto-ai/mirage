@@ -271,6 +271,8 @@ export async function handleBash(
             ...stops,
           }),
           stdin,
+          null,
+          sink ?? null,
         ),
       )
     } finally {

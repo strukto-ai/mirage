@@ -631,6 +631,41 @@
       }
     },
     {
+      "id": "shell_trap_closed_pipe_ends_the_shell",
+      "seq": 512051,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT; kill $BASHPID) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; (exit 141)' EXIT) | cat >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "141 0\n141 0\n141 0\n0 0\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "shell_trap_background_async",
       "seq": 512018,
       "targets": [

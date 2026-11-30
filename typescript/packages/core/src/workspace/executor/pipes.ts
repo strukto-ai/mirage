@@ -746,7 +746,8 @@ export async function handleSubshell(
     }
     if (errexitActs(child, io.exitCode, session)) break
   }
-  const cleanup = await runExitTrap(runAction, session, mergedIo.exitCode, stdin, callStack)
+  // The EXIT action writes as the subshell's statements do, as it runs.
+  const cleanup = await runExitTrap(runAction, session, mergedIo.exitCode, stdin, callStack, sink)
   await session.endSubstitutions()
   if (cleanup !== null) {
     mergedIo = await land(

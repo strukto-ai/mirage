@@ -212,6 +212,7 @@ describe('IgnoreStack', () => {
     parents: true,
     requireGit: true,
     bom: false,
+    parentsByName: false,
     ...changes,
   })
   const rules = (
@@ -253,6 +254,23 @@ describe('IgnoreStack', () => {
       .within(rules('/', false, { git: ['*.log'] }))
       .within(rules('/r', true))
     expect(above.verdict('/r/a.log', false)).toBe(Verdict.NONE)
+  })
+
+  // ripgrep 14.1.1 and fd 10.2.0 match an entry against the files above the
+  // walk's root by its name joined to the root, so `w/z/` there drops a `z`
+  // at any depth below `/r/w`; the root's own files match the whole path.
+  it('matches the files above the root by name under the root', () => {
+    const parent = rules('/r', true, { git: ['w/z/'] })
+    const byName = new IgnoreStack(sources(), [parent], 1, '/r/w').within(
+      rules('/r/w/x', false, { git: ['k.py'] }),
+    )
+    expect(byName.verdict('/r/w/z', true)).toBe(Verdict.IGNORE)
+    expect(byName.verdict('/r/w/x/z', true)).toBe(Verdict.IGNORE)
+    expect(byName.verdict('/r/w/x/k.py', false)).toBe(Verdict.IGNORE)
+    expect(byName.verdict('/r/w/x/j.py', false)).toBe(Verdict.NONE)
+    const byPath = new IgnoreStack(sources(), [parent])
+    expect(byPath.verdict('/r/w/z', true)).toBe(Verdict.IGNORE)
+    expect(byPath.verdict('/r/w/x/z', true)).toBe(Verdict.NONE)
   })
 })
 

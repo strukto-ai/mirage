@@ -350,6 +350,10 @@ export class IgnoreRules {
  * (`.rgignore`, `.fdignore`); `parents` the files in the directories above
  * the walk's root. `bom` drops a byte order mark opening a file, as the
  * ignore crate has since ripgrep 14.1.1 shipped (ast-grep 0.51.3 does).
+ * `parentsByName` matches an entry against the files above the walk's root
+ * by its name joined to the root, wherever in the walk it sits, as the
+ * ignore crate did when ripgrep 14.1.1 and fd 10.2.0 shipped (0.4.23); the
+ * one ast-grep 0.51.3 ships matches the entry's whole path.
  */
 export interface IgnoreSources {
   readonly vcs: boolean
@@ -359,6 +363,7 @@ export interface IgnoreSources {
   readonly parents: boolean
   readonly requireGit: boolean
   readonly bom: boolean
+  readonly parentsByName: boolean
 }
 
 /**
@@ -404,16 +409,21 @@ export interface DirRules {
  * exclude file; within each kind the nearest directory with a matching line
  * decides. `.gitignore` and exclude lines count only up to the repository's
  * root, and only inside a repository unless `requireGit` is off.
+ *
+ * `root` is the walk's root when the last `above` layers, the directories
+ * above it, match an entry by its name joined to it (`parentsByName`).
  */
 export class IgnoreStack {
   constructor(
     readonly sources: IgnoreSources,
     readonly layers: readonly DirRules[] = [],
+    readonly above = 0,
+    readonly root: string | null = null,
   ) {}
 
   /** The stack with `rules` as the nearest directory's files. */
   within(rules: DirRules): IgnoreStack {
-    return new IgnoreStack(this.sources, [rules, ...this.layers])
+    return new IgnoreStack(this.sources, [rules, ...this.layers], this.above, this.root)
   }
 
   /** What the ignore files say about a walked entry's virtual path. */
@@ -424,10 +434,16 @@ export class IgnoreStack {
     let git = Verdict.NONE
     let exclude = Verdict.NONE
     let sawGit = false
-    for (const layer of this.layers) {
+    const first = this.layers.length - this.above
+    const named =
+      this.root === null
+        ? path
+        : `${rstripSlash(this.root)}/${path.slice(path.lastIndexOf('/') + 1)}`
+    for (const [index, layer] of this.layers.entries()) {
+      const seen = index >= first ? named : path
       const base = layer.dir === '/' ? '/' : `${layer.dir}/`
-      if (!path.startsWith(base)) continue
-      const rel = path.slice(base.length)
+      if (!seen.startsWith(base)) continue
+      const rel = seen.slice(base.length)
       if (custom === Verdict.NONE && layer.custom) custom = layer.custom.verdict(rel, isDir)
       if (dot === Verdict.NONE && layer.dot) dot = layer.dot.verdict(rel, isDir)
       if (anyGit && !sawGit) {

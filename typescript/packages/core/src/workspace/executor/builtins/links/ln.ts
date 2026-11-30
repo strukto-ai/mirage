@@ -66,7 +66,7 @@ import {
   pathStat,
 } from '../../../mount/namespace/probe.ts'
 import type { SessionState } from '../../../session/session.ts'
-import { absPath, fail, result } from '../shared.ts'
+import { absPath, fail, result, standardAnswer } from '../shared.ts'
 import { posixRelative } from './links.ts'
 
 // Opt in by assigning a debug sink, as Python's module logger is off until
@@ -962,6 +962,8 @@ export async function handleLn(
   args: (string | PathSpec)[],
   elsewhere: ((plans: LinkPlan[], flags: LnFlags) => Promise<RedirectResult | null>) | null = null,
 ): Promise<RedirectResult> {
+  const asked = standardAnswer('ln', args)
+  if (asked !== null) return asked
   const spec = specOf('ln')
   const parsed = parseCommand(
     spec,

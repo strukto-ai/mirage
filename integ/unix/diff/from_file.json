@@ -257,11 +257,11 @@
         "databricks-prefix",
         "sharepoint-prefix"
       ],
-      "command": "mkdir -p /data/ffdiff2 && printf 'a\\nb\\n' > /data/ffdiff2/x && printf 'a\\nc\\n' > /data/ffdiff2/y && cd /data/ffdiff2 && printf 'a\\nz\\n' | diff --from-file=- x y; echo rc=$?",
+      "command": "mkdir -p /data/ffdiff2 && printf 'a\\nb\\n' > /data/ffdiff2/x && printf 'a\\nc\\n' > /data/ffdiff2/y && cd /data/ffdiff2 && printf 'a\\nz\\n' | diff --from-file=- x y; echo rc=$?; printf 'z\\n' | diff --to-file=- x -; echo rc=$?; printf 'z\\n' | diff --from-file=- - x; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "2c2\n< z\n---\n> b\nrc=2\n",
-        "stderr": "diff: -: Bad file descriptor\n"
+        "stdout": "2c2\n< z\n---\n> b\nrc=2\n1,2c1\n< a\n< b\n---\n> z\nrc=2\n1c1,2\n< z\n---\n> a\n> b\nrc=1\n",
+        "stderr": "diff: -: Bad file descriptor\ndiff: -: Bad file descriptor\ndiff: -: Bad file descriptor\n"
       },
       "flags": [
         "from-file"

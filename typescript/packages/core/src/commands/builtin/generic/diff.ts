@@ -821,15 +821,17 @@ export async function diffGeneric(
   try {
     for (const path of paths) {
       const pair = fromFile !== null ? [fromFile, path] : toFile !== null ? [path, toFile] : []
-      // Two stdin sides are one file, which diff never reads.
-      const dash = pair.every((p) => isStdin(p)) ? undefined : pair.find((p) => isStdin(p))
-      if (dash !== undefined && readStdin) {
-        // The first comparison read stdin to its end.
-        errors.push(ENC.encode(`diff: ${dash.rawPath}: Bad file descriptor\n`))
+      const dashes = pair.filter((p) => isStdin(p))
+      if (dashes.length > 0 && readStdin) {
+        // The first comparison read stdin to its end and closed it, so
+        // each side that names it now fails, a pair of two as well.
+        for (const dash of dashes)
+          errors.push(ENC.encode(`diff: ${dash.rawPath}: Bad file descriptor\n`))
         status = 2
         continue
       }
-      readStdin = readStdin || dash !== undefined
+      // Two stdin sides are one file, which diff never reads.
+      readStdin = readStdin || dashes.length === 1
       const [output, io] = await compare(each, pair, shared, read, readdir, backendStat, sizeOf)
       if (output !== null) parts.push(output)
       if (io.stderr !== null) errors.push(await materialize(io.stderr))

@@ -35,6 +35,7 @@ import {
   INTERRUPTED_STATUS,
   PPID,
   SHELL_IGNORED_SIGNALS,
+  SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -62,7 +63,7 @@ import {
 import { STOP_WAIT_SECONDS } from '../../execution/job/constants.ts'
 import { type JobTable, JobWaits } from '../../execution/job/index.ts'
 import { syntaxRefusal } from '../../shell/parse/index.ts'
-import { DiscardSignal, ExitSignal } from '../../shell/errors.ts'
+import { DiscardSignal, ExitSignal, PipeClosed } from '../../shell/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import { isFsError } from '../../errors/fs.ts'
 import {
@@ -729,9 +730,12 @@ function recurse(
         })
       } catch (err) {
         // A substitution runs on a copy of the caller's frames, and it
-        // is a child shell: whatever unwinds out of it ends it.
-        if (!substitution || !isUnwinding(err)) throw err
-        io = ended(err)
+        // is a child shell: whatever unwinds out of it ends it, a write
+        // into a closed pipe by SIGPIPE.
+        if (substitution && err instanceof PipeClosed)
+          io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        else if (!substitution || !isUnwinding(err)) throw err
+        else io = ended(err)
       }
       if (!substitution) return io
       // Its EXIT action runs as the substitution, which a stop ends.
@@ -1739,8 +1743,10 @@ async function runParsedLine(
         if (killed?.aborted === true) throw makeAbortError(killed)
         return result
       } catch (error) {
-        // A line run in its caller's frame unwinds into the caller.
-        if (options.callStack !== undefined && isUnwinding(error)) throw error
+        // A line run in its caller's frame unwinds into the caller, a write
+        // into a closed pipe too: SIGPIPE ends the caller's process.
+        if (options.callStack !== undefined && (isUnwinding(error) || error instanceof PipeClosed))
+          throw error
         if (error instanceof MemoryExhausted && !topLevel) throw error
         // Return through the recording scope so completed op records survive
         // a throw. Once the caller aborted, the line's answer is the abort,
@@ -1781,7 +1787,10 @@ async function runParsedLine(
       // execution failure (timeout, usage error, an unsupported shell
       // construct) is surfaced as a failed command rather than crashing
       // the caller.
-      if (isControlFlowError(err) || (options.callStack !== undefined && isUnwinding(err)))
+      if (
+        isControlFlowError(err) ||
+        (options.callStack !== undefined && (isUnwinding(err) || err instanceof PipeClosed))
+      )
         throw err
       // A shell object that does not fit in the workspace's max_memory ends
       // the line, as its deadline does, from a nested one too.

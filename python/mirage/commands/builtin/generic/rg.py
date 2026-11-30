@@ -315,6 +315,7 @@ def parse_flags(fl: FlagView) -> RgFlags:
         require_git=_last(fl, "no_require_git", "require_git")
         != "no_require_git",
         bom=False,
+        parents_by_name=True,
     )
     separator = values["context_separator"]
     path_separator = values["path_separator"]

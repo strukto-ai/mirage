@@ -378,6 +378,7 @@ def parse_flags(fl: FlagView, texts: Sequence[str]) -> FdFlags:
         parents=not fl.as_bool("no_ignore_parent"),
         require_git=not fl.as_bool("no_require_git"),
         bom=False,
+        parents_by_name=True,
     )
     exact = _count(fl, "exact_depth", "--exact-depth <depth>")
     max_depth = _count(fl, "max_depth", "--max-depth <depth>")

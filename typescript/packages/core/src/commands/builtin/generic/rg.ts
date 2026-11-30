@@ -251,6 +251,7 @@ export function parseFlags(fl: FlagView): RgFlags {
     parents: reads('no_ignore_parent', 'ignore_parent'),
     requireGit: last(fl, 'no_require_git', 'require_git') !== 'no_require_git',
     bom: false,
+    parentsByName: true,
   }
   const separator = values.context_separator
   const pathSeparator = values.path_separator

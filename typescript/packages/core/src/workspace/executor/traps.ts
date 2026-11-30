@@ -18,7 +18,7 @@ import { IOResult, materialize, type ByteSource } from '../../io/types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
-import { ExitSignal, ReturnSignal } from '../../shell/errors.ts'
+import { ExitSignal, PipeClosed, ReturnSignal } from '../../shell/errors.ts'
 import { NodeKind, nodeKind } from '../../shell/node_kind.ts'
 import { currentCaller, isProgramInvocation, voiceName } from '../../context/session_context.ts'
 import { IGNORED_SIGNALS } from '../../execution/job/constants.ts'
@@ -40,6 +40,7 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGINT,
   SIGKILL,
+  SIGPIPE_STATUS,
   SIGSTOP,
 } from '../../shell/constants.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
@@ -398,7 +399,7 @@ export async function runSignalTraps(
       ended = new ExitSignal(code)
     } else {
       const out = await materialize(cleanup.stdout)
-      ended = new ExitSignal(code, await cleanup.materializeStderr(), out)
+      ended = new ExitSignal(cleanup.exitCode, await cleanup.materializeStderr(), out)
       ended.cleanup = out
     }
     ended.unrouted = written.length > 0
@@ -483,9 +484,10 @@ async function runAction(
  * the left of `&&`/`||` or after `!`), which exits too; its commands
  * answer ERR and RETURN afresh. A shell a signal ends (`fatalSignal`)
  * starts `$?` at the status the signal found and ends with 128 plus it
- * whatever the action does, its process ended by it. Hard stops
- * (cancellation, a killed job, a closed workspace) are not an end the shell
- * reaches, and never get here. `callStack` holds the frames the action runs
+ * whatever the action does, its process ended by it. A write of the action
+ * that meets a closed pipe ends the shell there with SIGPIPE (141), over any
+ * signal it was ending by. Hard stops (cancellation, a killed job, a closed
+ * workspace) are not an end the shell reaches, and never get here. `callStack` holds the frames the action runs
  * in: the function that called `exit` is still on them, and `sink` is where
  * the action writes as it runs, null to return what it wrote. Returns null
  * when no action of this shell's own is set.
@@ -498,25 +500,31 @@ export async function runExitTrap(
   callStack: CallStack | null = null,
   sink: JobConsole | null = null,
 ): Promise<IOResult | null> {
-  const fatal = session.fatalSignal
-  if (fatal === null)
-    return runExitAction(executeFn, session, status, status, stdin, callStack, sink)
-  session.fatalSignal = null
-  const ended = await runExitAction(
-    executeFn,
-    session,
-    session.statusBeforeSignal,
-    128 + fatal,
-    stdin,
-    callStack,
-    sink,
-  )
-  recordStatus(session, 128 + fatal)
-  const process = shellProcess()
-  if (process !== null && process.record.id.pid === session.processId)
-    process.programSignaled(fatal)
-  if (ended !== null) ended.exitCode = 128 + fatal
-  return ended
+  try {
+    const fatal = session.fatalSignal
+    if (fatal === null)
+      return await runExitAction(executeFn, session, status, status, stdin, callStack, sink)
+    session.fatalSignal = null
+    const ended = await runExitAction(
+      executeFn,
+      session,
+      session.statusBeforeSignal,
+      128 + fatal,
+      stdin,
+      callStack,
+      sink,
+    )
+    recordStatus(session, 128 + fatal)
+    const process = shellProcess()
+    if (process !== null && process.record.id.pid === session.processId)
+      process.programSignaled(fatal)
+    if (ended !== null) ended.exitCode = 128 + fatal
+    return ended
+  } catch (error) {
+    if (!(error instanceof PipeClosed)) throw error
+    recordStatus(session, SIGPIPE_STATUS)
+    return new IOResult({ exitCode: SIGPIPE_STATUS })
+  }
 }
 
 /**
@@ -591,7 +599,8 @@ async function runExitAction(
 
 /**
  * End a child shell whose line returned `io`: a `bash -c`, a script, a
- * `$( )`. Its EXIT action runs after what it wrote, then the process
+ * `$( )`. Its EXIT action runs after what it wrote, writing where `sink`
+ * takes it as it runs (null to return what it wrote), then the process
  * substitutions it kept run out, as its descriptors close.
  */
 export async function finishShell(
@@ -600,8 +609,9 @@ export async function finishShell(
   io: IOResult,
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
+  sink: JobConsole | null = null,
 ): Promise<IOResult> {
-  const cleanup = await runExitTrap(executeFn, session, io.exitCode, stdin, callStack)
+  const cleanup = await runExitTrap(executeFn, session, io.exitCode, stdin, callStack, sink)
   await session.endSubstitutions()
   if (cleanup === null) return io
   const stderr = concat([await io.materializeStderr(), await cleanup.materializeStderr()])

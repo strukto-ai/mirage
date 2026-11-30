@@ -470,6 +470,12 @@ def test_parse_flags_refuses_what_diffutils_refuses(
             2,
         ),
         ("printf 'a\\nb\\n' | diff --from-file=- - x", "", "", 0),
+        (
+            "printf 'z\\n' | diff --to-file=- x -",
+            "1,2c1\n< a\n< b\n---\n> z\n",
+            "diff: -: Bad file descriptor\ndiff: -: Bad file descriptor\n",
+            2,
+        ),
         ("printf 'skip\\n' | diff -r -X - --from-file=d e f", "", "", 0),
         (
             "printf 'a\\n' | diff -X - --from-file=- x",

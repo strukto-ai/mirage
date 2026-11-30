@@ -293,6 +293,7 @@ def _walk_of(off: frozenset[str], vfs: Files, max_memory: int) -> _Walk:
             parents="parent" not in off,
             require_git=True,
             bom=True,
+            parents_by_name=False,
         ),
         "hidden" in off,
         _FilesReader(vfs, max_memory),

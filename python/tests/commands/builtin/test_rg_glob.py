@@ -238,6 +238,7 @@ def _sources(**changes: bool) -> IgnoreSources:
         parents=True,
         require_git=True,
         bom=False,
+        parents_by_name=False,
     )
     base.update(changes)
     return IgnoreSources(**base)
@@ -276,6 +277,24 @@ def test_ignore_stack_reads_git_files_only_inside_a_repository():
         .within(_rules("/r", True))
     )
     assert above.verdict("/r/a.log", False) is Verdict.NONE
+
+
+def test_ignore_stack_matches_the_files_above_the_root_by_name():
+    # ripgrep 14.1.1 and fd 10.2.0 match an entry against the files above
+    # the walk's root by its name joined to the root, so `w/z/` there drops
+    # a `z` at any depth below `/r/w`; the root's own files match the whole
+    # path.
+    parent = _rules("/r", True, git=["w/z/"])
+    by_name = IgnoreStack(_sources(), (parent,), 1, "/r/w").within(
+        _rules("/r/w/x", git=["k.py"])
+    )
+    assert by_name.verdict("/r/w/z", True) is Verdict.IGNORE
+    assert by_name.verdict("/r/w/x/z", True) is Verdict.IGNORE
+    assert by_name.verdict("/r/w/x/k.py", False) is Verdict.IGNORE
+    assert by_name.verdict("/r/w/x/j.py", False) is Verdict.NONE
+    by_path = IgnoreStack(_sources(), (parent,))
+    assert by_path.verdict("/r/w/z", True) is Verdict.IGNORE
+    assert by_path.verdict("/r/w/x/z", True) is Verdict.NONE
 
 
 def test_ignore_rules_keep_the_lines_around_one_that_does_not_compile():

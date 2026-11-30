@@ -39,7 +39,7 @@ from mirage.execution.line.table import LineTable
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
-from mirage.io.errors import MemoryExhausted
+from mirage.io.errors import MemoryExhausted, PipeClosed
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.network import run_with_network
@@ -64,6 +64,7 @@ from mirage.shell.constants import (
     INTERRUPTED_STATUS,
     PPID,
     SHELL_IGNORED_SIGNALS,
+    SIGPIPE_STATUS,
 )
 from mirage.shell.errors import DiscardSignal, ExitSignal
 from mirage.shell.helpers import input_substitution_redirect
@@ -412,10 +413,14 @@ async def recurse(
         except Unwinding as sig:
             # A substitution runs on a copy of the caller's frames,
             # and it is a child shell: whatever unwinds out of it
-            # ends it.
+            # ends it, a write into a closed pipe by SIGPIPE.
             if not substitution:
                 raise
             io = ended(sig)
+        except PipeClosed:
+            if not substitution:
+                raise
+            io = IOResult(exit_code=SIGPIPE_STATUS)
         if substitution:
             io = await finish_shell(
                 partial(
@@ -1691,8 +1696,12 @@ async def run_prepared_line(
         # Drift and invalid routing remain the caller's errors.
         raise
     except Exception as exc:
-        if call_stack is not None and isinstance(exc, Unwinding):
-            # A line run in its caller's frame unwinds into the caller.
+        if call_stack is not None and (
+            isinstance(exc, Unwinding) or isinstance(exc, PipeClosed)
+        ):
+            # A line run in its caller's frame unwinds into the caller, a
+            # write into a closed pipe too: SIGPIPE ends the caller's
+            # process.
             raise
         if isinstance(exc, MemoryExhausted) and not top_level:
             # A shell object that does not fit in the workspace's
