@@ -2185,15 +2185,18 @@ jobs:
       # four ran seven, two of them setup, and the job ends with its slowest
       # leg. A leg that would run seven minutes shares its runner with a
       # sibling. Each leg prints its suites' seconds, which is what to read
-      # before moving one. MongoDB and sandbox mount host ordering stays in
-      # parallel.sh. The last leg takes every otherwise-unclaimed suite.
+      # before moving one, over several runs: one leg's time moves by minutes
+      # between them, and path/stat, placed with the write suites from a
+      # single run, made that leg the slowest. MongoDB and sandbox mount host
+      # ordering stays in parallel.sh. The last leg takes every
+      # otherwise-unclaimed suite, path/stat among them.
       LEG_A_SUITES: "path/cwd path/rename"
       LEG_B_SUITES: "path/exists path/link path/remove path/symlink path/unlink path/utime path/xattr"
       LEG_C1_SUITES: "dir/readdir local open/a+ open/mode open/view"
       LEG_C2_SUITES: "monty open/a open/r open/r+ open/w open/w+ open/x"
       LEG_D_SUITES: "dir/glob dir/mkdir dir/rmdir dir/walk facade pyodide"
       LEG_E_SUITES: "read routing workspace"
-      LEG_F_SUITES: "path/stat write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
+      LEG_F_SUITES: "write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
       LEG_G_SUITES: "policy program quickjs write/write"
     steps:
       - uses: actions/checkout@v7
