@@ -1385,15 +1385,17 @@ async def _run_step(
     session_id: str | None = None,
     handles: RetainedHandles | None = None,
 ) -> list[str]:
-    if step.get("same_as_bash"):
-        step = {
-            **step,
-            "expect": await _bash_answer(step["command"], step.get("stdin")),
-        }
-    before = _backend_reads(ws)
-    native_before = len(_native_calls(ws))
     stuck = asyncio.create_task(_say_where_stuck(ws, f"{case_id} {label}"))
     try:
+        if step.get("same_as_bash"):
+            step = {
+                **step,
+                "expect": await _bash_answer(
+                    step["command"], step.get("stdin")
+                ),
+            }
+        before = _backend_reads(ws)
+        native_before = len(_native_calls(ws))
         problems = await _perform_step(
             ws, case_id, label, step, session_id, handles
         )
