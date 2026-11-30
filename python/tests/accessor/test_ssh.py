@@ -299,3 +299,39 @@ def test_a_key_revoked_for_a_port_stays_revoked_on_the_bare_name_fallback(
     assert [k.public_data for k in revoked] == [key.public_data]
     trusted, *_ = match("dev", "", None)
     assert [k.public_data for k in trusted] == [key.public_data]
+
+
+def test_a_port_revocation_the_host_name_excludes_does_not_apply(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"[dev]:2222 "
+        + key.export_public_key()
+        + b"@revoked *,![dev]:2222 "
+        + key.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, *_ = match("dev", "192.0.2.1", 2222)
+    assert [k.public_data for k in trusted] == [key.public_data]
+
+
+def test_a_revoked_certificate_authority_is_not_trusted(tmp_path):
+    key = asyncssh.generate_private_key("ssh-ed25519")
+    ca = asyncssh.generate_private_key("ssh-ed25519")
+    known = tmp_path / "known_hosts"
+    known.write_bytes(
+        b"dev "
+        + key.export_public_key()
+        + b"@cert-authority dev "
+        + ca.export_public_key()
+        + b"@revoked * "
+        + ca.export_public_key()
+    )
+    match = _connect_kwargs(SSHConfig(host="dev", known_hosts=str(known)))[
+        "known_hosts"
+    ]
+    trusted, ca_keys, *_ = match("dev", "", None)
+    assert [k.public_data for k in trusted] == [key.public_data]
+    assert ca_keys == []
