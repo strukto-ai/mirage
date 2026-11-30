@@ -49,8 +49,8 @@ import type { Client, ClientChannel } from 'ssh2'
  * mount the same host's directory over the ssh VFS at a prefix
  * equal to its remote absolute path, and captured lines read and
  * write those files natively, with no FUSE and no mirage installed
- * remotely. Host keys are not verified (ssh2 never does), so treat
- * the network path as trusted.
+ * remotely. Host keys are checked only when `knownHosts` names a
+ * file; without it, treat the network path as trusted.
  */
 export class SSHMachine extends MachineHandle<SSHMachineConfig> implements PipeTransport {
   static override readonly configFields: ConfigFields = SSHMachineConfig

@@ -103,7 +103,8 @@ account's own file permissions allow.
 ## Behavior
 
 - **Host keys:** checked only when `knownHosts` names a file; unset, any
-  host key is accepted. Entries match the host name, not its IP address, and
+  host key is accepted. Entries match the name the mount connects to
+  (`hostname`, else `host`), not the IP address it resolves to, and
   `@cert-authority` lines are not used.
 - **Caching:** listings are cached for 60 seconds by default. File bytes are
   served from cache without a check until the mount's `ttl:`; an SSH mount
