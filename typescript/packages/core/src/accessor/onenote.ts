@@ -22,9 +22,12 @@ export interface OneNoteConfig extends MsGraphConfig {
 
 export const OneNoteConfig = z.object({
   ...MsGraphConfig.shape,
-  graphBaseUrl: MsGraphConfig.shape.graphBaseUrl.describe(
-    'Full Graph service root, version segment included, for a private endpoint or a test server; Microsoft serves the OneNote API only in the worldwide cloud. Unset uses `https://graph.microsoft.com/v1.0`.',
-  ),
+  graphBaseUrl: z
+    .string()
+    .optional()
+    .describe(
+      'Full Graph service root, version segment included, for a private endpoint or a test server; Microsoft serves the OneNote API only in the worldwide cloud. Unset uses `https://graph.microsoft.com/v1.0`.',
+    ),
   userId: z
     .string()
     .optional()
