@@ -417,6 +417,11 @@ class IgnoreSources:
         require_git (bool): read git's files only inside a repository.
         bom (bool): drop a byte order mark opening a file, as the ignore
             crate has since ripgrep 14.1.1 shipped (ast-grep 0.51.3 does).
+        parents_by_name (bool): match an entry against the files above the
+            walk's root by its name joined to the root, wherever in the walk
+            it sits, as the ignore crate did when ripgrep 14.1.1 and fd
+            10.2.0 shipped (0.4.23); the one ast-grep 0.51.3 ships matches
+            the entry's whole path.
     """
 
     vcs: bool
@@ -426,6 +431,7 @@ class IgnoreSources:
     parents: bool
     require_git: bool
     bom: bool
+    parents_by_name: bool
 
 
 def ignore_lines(data: bytes, bom: bool) -> list[str]:
@@ -490,13 +496,23 @@ class IgnoreStack:
     Args:
         sources (IgnoreSources): which files the walk reads.
         layers (tuple[DirRules, ...]): the directories' files, nearest first.
+        above (int): how many of the last layers are directories above the
+            walk's root.
+        root (str | None): the walk's root when those layers match an entry
+            by its name joined to it (``parents_by_name``).
     """
 
     def __init__(
-        self, sources: IgnoreSources, layers: tuple[DirRules, ...] = ()
+        self,
+        sources: IgnoreSources,
+        layers: tuple[DirRules, ...] = (),
+        above: int = 0,
+        root: str | None = None,
     ) -> None:
         self.sources = sources
         self.layers = layers
+        self.above = above
+        self.root = root
 
     def within(self, rules: DirRules) -> "IgnoreStack":
         """The stack with ``rules`` as the nearest directory's files.
@@ -504,7 +520,9 @@ class IgnoreStack:
         Args:
             rules (DirRules): the directory's files.
         """
-        return IgnoreStack(self.sources, (rules, *self.layers))
+        return IgnoreStack(
+            self.sources, (rules, *self.layers), self.above, self.root
+        )
 
     def verdict(self, path: str, is_dir: bool) -> Verdict:
         """What the ignore files say about a walked entry.
@@ -518,11 +536,18 @@ class IgnoreStack:
         )
         custom = dot = git = exclude = Verdict.NONE
         saw_git = False
-        for layer in self.layers:
+        first = len(self.layers) - self.above
+        named = (
+            path
+            if self.root is None
+            else f"{self.root.rstrip('/')}/{path.rsplit('/', 1)[-1]}"
+        )
+        for index, layer in enumerate(self.layers):
+            seen = named if index >= first else path
             base = "/" if layer.dir == "/" else layer.dir + "/"
-            if not path.startswith(base):
+            if not seen.startswith(base):
                 continue
-            rel = path[len(base) :]
+            rel = seen[len(base) :]
             if custom is Verdict.NONE and layer.custom is not None:
                 custom = layer.custom.verdict(rel, is_dir)
             if dot is Verdict.NONE and layer.dot is not None:

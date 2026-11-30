@@ -13,8 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { shellVoice } from '../../../shell/voice.ts'
-import { specOf } from '../../../commands/spec/builtins.ts'
+import { registeredSpec, specOf } from '../../../commands/spec/builtins.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
+import { standardRequest } from '../../../commands/spec/standard.ts'
 import { SHELL_SYNOPSES } from '../../../commands/spec/synopsis.ts'
 import type { RedirectResult } from '../../../context/session_context.ts'
 import { GlobLimitError } from '../../../errors/types.ts'
@@ -25,7 +26,7 @@ import type { PolicyDenied } from '../../../policy/errors.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../shell/bytes.ts'
 import { TooManyMatches } from '../../../shell/errors.ts'
-import { PathSpec } from '../../../types.ts'
+import { PathSpec, wordText } from '../../../types.ts'
 import { resolvePath } from '../../../utils/path.ts'
 import type { SessionView } from '../../../view/types.ts'
 import { expandGlob } from '../../expand/globs.ts'
@@ -142,12 +143,30 @@ export function parseLine(
 ): [ParsedCommand, FlagView, RedirectResult | null] {
   const spec = specOf(cmd)
   const parsed = parseFlags(args, spec, cmd, cwd)
+  const asked = standardAnswer(cmd, args)
+  if (asked !== null) return [parsed, new FlagView({}, spec), asked]
   const refused = optionError(cmd, parsed)
   if (refused !== null) {
     const [message, code] = refused
     return [parsed, new FlagView({}, spec), fail(cmd, decodeText(message), code)]
   }
   return [parsed, new FlagView(parsed.flagKwargs, spec), null]
+}
+
+/**
+ * The help page or version line a builtin's words ask for, null to run it:
+ * the standard option GNU's getopt loop reaches first answers, unless an
+ * option error comes ahead of it, as for every other program.
+ *
+ * @param cmd - the builtin's name.
+ * @param args - the classified words after the name.
+ */
+export function standardAnswer(
+  cmd: string,
+  args: readonly (string | PathSpec)[],
+): RedirectResult | null {
+  const out = standardRequest(cmd, registeredSpec(cmd, specOf(cmd)), args.map(wordText))
+  return out === null ? null : result(cmd, { out })
 }
 
 /**

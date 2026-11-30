@@ -236,7 +236,8 @@ export async function rootStack(
     const rules = await dirRules(dir, names, sources, reader)
     if (rules !== null) stack = stack.within(rules)
   }
-  return stack
+  if (!sources.parentsByName) return stack
+  return new IgnoreStack(sources, stack.layers, stack.layers.length, root)
 }
 
 /**

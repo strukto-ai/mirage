@@ -296,7 +296,9 @@ async def handle_bash(
                 stdin=stdin,
                 sink=sink,
             )
-            return await finish_shell(execute_fn, session, io, stdin)
+            return await finish_shell(
+                execute_fn, session, io, stdin, None, sink
+            )
         finally:
             reset_caller(token)
             reset_caller(child_token)

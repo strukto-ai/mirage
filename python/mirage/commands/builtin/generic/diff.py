@@ -799,18 +799,18 @@ async def diff(
                 else [path, flags.to_file]
             )
             sides = [p for p in pair if p is not None]
-            dash = next((p for p in sides if is_stdin(p)), None)
-            # Two stdin sides are one file, which diff never reads.
-            if all(is_stdin(p) for p in sides):
-                dash = None
-            if dash is not None and read_stdin:
-                # The first comparison read stdin to its end.
-                errors.append(
-                    f"diff: {dash.raw_path}: Bad file descriptor\n".encode()
-                )
+            dashes = [p for p in sides if is_stdin(p)]
+            if dashes and read_stdin:
+                # The first comparison read stdin to its end and closed it,
+                # so each side that names it now fails, a pair of two too.
+                for dash in dashes:
+                    errors.append(
+                        f"diff: {dash.raw_path}: Bad file descriptor\n".encode()
+                    )
                 status = 2
                 continue
-            read_stdin = read_stdin or dash is not None
+            # Two stdin sides are one file, which diff never reads.
+            read_stdin = read_stdin or len(dashes) == 1
             output, io = await compare(sides)
             if output is not None:
                 parts.append(output)

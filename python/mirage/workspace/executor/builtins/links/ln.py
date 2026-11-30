@@ -51,7 +51,12 @@ from mirage.types import FileStat, FileType, PathSpec, word_text
 from mirage.utils.path import CycleError, dotted_spelling
 from mirage.view.types import NamespaceLinks
 from mirage.workspace.dispatcher.reader import NamespaceReader
-from mirage.workspace.executor.builtins.shared import abs_path, fail, result
+from mirage.workspace.executor.builtins.shared import (
+    abs_path,
+    fail,
+    result,
+    standard_answer,
+)
 from mirage.workspace.executor.builtins.types import Result
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.namespace.probe import (
@@ -1115,6 +1120,9 @@ async def handle_ln(
         elsewhere (Callable | None): runs the whole ln where its planned
             links land instead, answering None to leave it here.
     """
+    asked = standard_answer("ln", args)
+    if asked is not None:
+        return asked
     parsed = parse_command(
         SPECS["ln"], [word_text(a) for a in args], session.cwd, "ln"
     )

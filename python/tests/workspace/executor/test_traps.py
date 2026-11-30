@@ -17,7 +17,7 @@ import pytest
 from mirage.io import IOResult
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, Terminal
-from mirage.shell.errors import ExitSignal
+from mirage.shell.errors import ExitSignal, PipeClosed
 from mirage.workspace.executor.traps import (
     clear_traps,
     ignored_signals,
@@ -71,6 +71,25 @@ async def test_action_runs_once_in_the_frames_given():
     assert await run_exit_trap(run, session, 7) is None
 
 
+async def _closed_pipe(line: str, **kwargs) -> IOResult:
+    raise PipeClosed()
+
+
+@pytest.mark.asyncio
+async def test_action_writing_into_a_closed_pipe_ends_the_shell_with_sigpipe():
+    # bash's subshell dies of SIGPIPE when its EXIT action writes into a
+    # pipe whose reader is gone, so the status is 141, not the one it ended
+    # with, and nothing after that write runs.
+    session = make_session("echo bye; echo more")
+    cleanup = await run_exit_trap(
+        _closed_pipe, session, 0, None, None, Terminal()
+    )
+    assert cleanup is not None
+    assert cleanup.exit_code == 141
+    assert session.last_exit_code == 141
+    assert session.exit_trap is None
+
+
 class Watcher:
     """An evaluator that notes ``$?`` and the sink each line gets, then
     answers with a result or raises it."""
@@ -110,6 +129,20 @@ async def test_a_fatal_signal_runs_the_exit_action_and_keeps_its_status(
     assert run.seen == [("echo bye", 4, sink)]
     assert session.last_exit_code == 143
     assert (session.fatal_signal, session.exit_trap) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_an_exit_action_a_fatal_signal_runs_ends_with_sigpipe():
+    # `kill $BASHPID` in a subshell whose EXIT action then writes into a
+    # closed pipe: bash ends it with 141, the SIGPIPE, not the 143 of the
+    # TERM.
+    session = make_session("echo bye; echo more")
+    session.fatal_signal = 15
+    session.last_exit_code = 143
+    with pytest.raises(ExitSignal) as raised:
+        await run_signal_traps(_closed_pipe, session, None, None, Terminal())
+    assert raised.value.exit_code == 141
+    assert session.last_exit_code == 141
 
 
 @pytest.mark.asyncio

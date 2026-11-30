@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { IOResult, materialize } from '../../io/types.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Terminal, type JobConsole } from '../../shell/console/index.ts'
-import { ExitSignal } from '../../shell/errors.ts'
+import { ExitSignal, PipeClosed } from '../../shell/errors.ts'
 import { SessionState } from '../session/session.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import {
@@ -70,6 +70,18 @@ describe('runExitTrap', () => {
     expect(session.exitTrap).toBeNull()
     expect(await runExitTrap(run, session, 7)).toBeNull()
   })
+
+  // bash's subshell dies of SIGPIPE when its EXIT action writes into a pipe
+  // whose reader is gone, so the status is 141, not the one it ended with,
+  // and nothing after that write runs.
+  it('ends the shell with SIGPIPE when the action writes into a closed pipe', async () => {
+    const session = makeSession('echo bye; echo more')
+    const run: ExecuteFn = () => Promise.reject(new PipeClosed())
+    const cleanup = await runExitTrap(run, session, 0, null, null, new Terminal())
+    expect(cleanup?.exitCode).toBe(141)
+    expect(session.lastExitCode).toBe(141)
+    expect(session.exitTrap).toBeNull()
+  })
 })
 
 // An evaluator that notes `$?` and the sink each line gets, then answers
@@ -110,6 +122,21 @@ describe('runSignalTraps', () => {
       expect([session.fatalSignal, session.exitTrap]).toEqual([null, null])
     },
   )
+
+  // `kill $BASHPID` in a subshell whose EXIT action then writes into a
+  // closed pipe: bash ends it with 141, the SIGPIPE, not the 143 of the TERM.
+  it('ends with SIGPIPE when the EXIT action a fatal signal runs meets a closed pipe', async () => {
+    const session = makeSession('echo bye; echo more')
+    session.fatalSignal = 15
+    session.lastExitCode = 143
+    const run: ExecuteFn = () => Promise.reject(new PipeClosed())
+    const raised = await runSignalTraps(run, session, null, null, new Terminal()).catch(
+      (err: unknown) => err,
+    )
+    expect(raised).toBeInstanceOf(ExitSignal)
+    expect((raised as ExitSignal).exitCode).toBe(141)
+    expect(session.lastExitCode).toBe(141)
+  })
 
   it('ends a shell with no EXIT action on a fatal signal', async () => {
     const session = makeSession()

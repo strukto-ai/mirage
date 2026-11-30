@@ -37,6 +37,7 @@ from mirage.workspace.executor.builtins.shared import (
     record_delimiter,
     refusal,
     require_view,
+    standard_answer,
     status_of,
 )
 from mirage.workspace.session import SessionState
@@ -50,6 +51,18 @@ def test_ok_triple():
     assert node.command == "ln"
     assert node.exit_code == 0
     assert node.stderr == b""
+
+
+def test_standard_answer_unless_an_option_error_comes_first():
+    # GNU chown answers --help before it reads an operand, but an unknown
+    # option ahead of it is refused first, as getopt reaches that one first.
+    asked = standard_answer("chown", ["--help"])
+    assert asked is not None
+    out, io, _ = asked
+    assert io.exit_code == 0
+    assert isinstance(out, bytes) and b"chown" in out
+    assert standard_answer("chown", ["--bogus", "--help"]) is None
+    assert standard_answer("chown", ["0", "/f"]) is None
 
 
 def test_fail_triple():

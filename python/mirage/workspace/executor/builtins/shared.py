@@ -17,7 +17,9 @@ from functools import partial
 
 from mirage.commands.builtin.utils.operands import at_offsets
 from mirage.commands.spec import SPECS
+from mirage.commands.spec.builtins import registered_spec
 from mirage.commands.spec.flag_view import FlagView
+from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES
 from mirage.errors.types import GlobLimitError
 from mirage.io import IOResult
@@ -26,7 +28,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.errors import TooManyMatches
 from mirage.shell.voice import shell_voice
-from mirage.types import PathSpec
+from mirage.types import PathSpec, word_text
 from mirage.utils.path import resolve_path
 from mirage.view.types import SessionView
 from mirage.workspace.executor.builtins.constants import (
@@ -139,6 +141,21 @@ def abs_path(arg: str | PathSpec, cwd: str) -> str:
     return resolve_path(arg, cwd)
 
 
+def standard_answer(cmd: str, args: Sequence[str | PathSpec]) -> Result | None:
+    """The help page or version line a builtin's words ask for, None to
+    run it: the standard option GNU's getopt loop reaches first answers,
+    unless an option error comes ahead of it, as for every other program.
+
+    Args:
+        cmd (str): the builtin's name.
+        args (Sequence[str | PathSpec]): the classified words after the name.
+    """
+    out = standard_request(
+        cmd, registered_spec(cmd, SPECS[cmd]), [word_text(a) for a in args]
+    )
+    return None if out is None else result(cmd, out=out)
+
+
 def parse_line(
     cmd: str, args: list[str | PathSpec], cwd: str
 ) -> tuple[ParsedCommand, FlagView, Result | None]:
@@ -155,6 +172,9 @@ def parse_line(
     """
     spec = SPECS[cmd]
     parsed = parse_flags(args, spec, cmd, cwd)
+    asked = standard_answer(cmd, args)
+    if asked is not None:
+        return parsed, FlagView({}, spec=spec), asked
     refused = option_error(cmd, parsed)
     if refused is not None:
         message, code = refused

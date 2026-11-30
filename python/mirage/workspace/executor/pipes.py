@@ -845,8 +845,9 @@ async def handle_subshell(
             leave()
         if errexit_acts(child, io.exit_code, session):
             break
+    # The EXIT action writes as the subshell's statements do, as it runs.
     cleanup = await run_exit_trap(
-        execute_fn, session, merged_io.exit_code, stdin, call_stack
+        execute_fn, session, merged_io.exit_code, stdin, call_stack, sink
     )
     await session.end_substitutions()
     if cleanup is not None:

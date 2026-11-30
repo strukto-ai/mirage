@@ -28,11 +28,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "chown --bogus 0 /data/a.txt; echo rc=$?; chown -R --dereference 0 /data/sub; echo rc=$?; chown -Q 0 /data/a.txt; echo rc=$?; chown 0; echo rc=$?",
+      "command": "chown --bogus 0 /data/a.txt; echo rc=$?; chown -R --dereference 0 /data/sub; echo rc=$?; chown -Q 0 /data/a.txt; echo rc=$?; chown 0; echo rc=$?; chown --help >/dev/null; echo rc=$?; chown --bogus --help; echo rc=$?; (for c in chgrp chmod touch ln readlink df; do $c --help >/dev/null; echo \"$c rc=$?\"; done); ln --version >/dev/null; echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\n",
-        "stderr": "chown: unrecognized option '--bogus'\nTry 'chown --help' for more information.\nchown: -R --dereference requires either -H or -L\nchown: invalid option -- 'Q'\nTry 'chown --help' for more information.\nchown: missing operand after '0'\nTry 'chown --help' for more information.\n"
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=0\nrc=1\nchgrp rc=0\nchmod rc=0\ntouch rc=0\nln rc=0\nreadlink rc=0\ndf rc=0\nrc=0\n",
+        "stderr": "chown: unrecognized option '--bogus'\nTry 'chown --help' for more information.\nchown: -R --dereference requires either -H or -L\nchown: invalid option -- 'Q'\nTry 'chown --help' for more information.\nchown: missing operand after '0'\nTry 'chown --help' for more information.\nchown: unrecognized option '--bogus'\nTry 'chown --help' for more information.\n"
       }
     },
     {

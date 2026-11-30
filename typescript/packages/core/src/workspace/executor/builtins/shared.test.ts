@@ -34,6 +34,7 @@ import {
   recordDelimiter,
   refusal,
   requireView,
+  standardAnswer,
 } from './shared.ts'
 
 const DEC = new TextDecoder()
@@ -77,6 +78,20 @@ describe('builtins/shared: the result triple', () => {
     expect(io.exitCode).toBe(1)
     expect(stderrOf(io)).toBe('a\nb\n')
     expect(DEC.decode(node.stderr)).toBe('a\nb\n')
+  })
+})
+
+describe('builtins/shared: standardAnswer', () => {
+  // GNU chown answers --help before it reads an operand, but an unknown
+  // option ahead of it is refused first, as getopt reaches that one first.
+  it('answers a help request unless an option error comes first', () => {
+    const asked = standardAnswer('chown', ['--help'])
+    expect(asked).not.toBeNull()
+    const [out, io] = asked ?? [null, new IOResult({ exitCode: 1 })]
+    expect(io.exitCode).toBe(0)
+    expect(DEC.decode(out as Uint8Array)).toContain('chown')
+    expect(standardAnswer('chown', ['--bogus', '--help'])).toBeNull()
+    expect(standardAnswer('chown', ['0', '/f'])).toBeNull()
   })
 })
 

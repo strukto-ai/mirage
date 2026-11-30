@@ -531,6 +531,12 @@ describe('--from-file and --to-file', () => {
       2,
     ],
     ["printf 'a\\nb\\n' | diff --from-file=- - x", '', '', 0],
+    [
+      "printf 'z\\n' | diff --to-file=- x -",
+      '1,2c1\n< a\n< b\n---\n> z\n',
+      'diff: -: Bad file descriptor\ndiff: -: Bad file descriptor\n',
+      2,
+    ],
     ["printf 'skip\\n' | diff -r -X - --from-file=d e f", '', '', 0],
     ["printf 'a\\n' | diff -X - --from-file=- x", '0a1,2\n> a\n> b\n', '', 1],
     ['diff -X nope --from-file=x y z', '', 'diff: nope: No such file or directory\n', 2],

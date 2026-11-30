@@ -294,6 +294,7 @@ export function parseFlags(fl: FlagView, texts: readonly string[]): FdFlags {
     parents: !fl.asBool('no_ignore_parent'),
     requireGit: !fl.asBool('no_require_git'),
     bom: false,
+    parentsByName: true,
   }
   const exact = count(fl, 'exact_depth', '--exact-depth <depth>')
   let maxDepth = count(fl, 'max_depth', '--max-depth <depth>')

@@ -363,7 +363,9 @@ async def root_stack(
         rules = await dir_rules(dir_, names, sources, reader)
         if rules is not None:
             stack = stack.within(rules)
-    return stack
+    if not sources.parents_by_name:
+        return stack
+    return IgnoreStack(sources, stack.layers, len(stack.layers), root)
 
 
 def ignore_errors(rules: DirRules, shown: str, custom: str | None) -> str:

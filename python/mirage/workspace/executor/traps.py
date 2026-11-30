@@ -29,9 +29,10 @@ from mirage.shell.constants import (
     SHELL_IGNORED_SIGNALS,
     SIGINT,
     SIGKILL,
+    SIGPIPE_STATUS,
     SIGSTOP,
 )
-from mirage.shell.errors import ExitSignal, ReturnSignal
+from mirage.shell.errors import ExitSignal, PipeClosed, ReturnSignal
 from mirage.shell.node_kind import NodeKind, node_kind
 from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
@@ -468,7 +469,9 @@ async def run_signal_traps(
         else:
             out = await cleanup.materialize_stdout()
             ended = ExitSignal(
-                code, stderr=await cleanup.materialize_stderr(), stdout=out
+                cleanup.exit_code,
+                stderr=await cleanup.materialize_stderr(),
+                stdout=out,
             )
             ended.cleanup = out
         ended.unrouted = bool(written)
@@ -576,9 +579,11 @@ async def run_exit_trap(
     or after ``!``), which exits too; its commands answer ERR and RETURN
     afresh. A shell a signal ends (``fatal_signal``) starts ``$?`` at the
     status the signal found and ends with 128 plus it whatever the
-    action does, its process ended by it. Hard stops (cancellation, a
-    killed job, a closed workspace) are not an end the shell reaches,
-    and never get here.
+    action does, its process ended by it. A write of the action that
+    meets a closed pipe ends the shell there with SIGPIPE (141), over
+    any signal it was ending by. Hard stops (cancellation, a killed
+    job, a closed workspace) are not an end the shell reaches, and
+    never get here.
 
     Args:
         execute_fn (Callable[..., Any] | None): runs a line in the
@@ -595,28 +600,32 @@ async def run_exit_trap(
         IOResult | None: what the action wrote and the shell's final
         status; None when no action of this shell's own is set.
     """
-    fatal = session.fatal_signal
-    if fatal is None:
-        return await _run_exit_action(
-            execute_fn, session, status, status, stdin, call_stack, sink
+    try:
+        fatal = session.fatal_signal
+        if fatal is None:
+            return await _run_exit_action(
+                execute_fn, session, status, status, stdin, call_stack, sink
+            )
+        session.fatal_signal = None
+        ended = await _run_exit_action(
+            execute_fn,
+            session,
+            session.status_before_signal,
+            128 + fatal,
+            stdin,
+            call_stack,
+            sink,
         )
-    session.fatal_signal = None
-    ended = await _run_exit_action(
-        execute_fn,
-        session,
-        session.status_before_signal,
-        128 + fatal,
-        stdin,
-        call_stack,
-        sink,
-    )
-    record_status(session, 128 + fatal)
-    process = _shell_process()
-    if process is not None and process.record.pid == session.process_id:
-        process.program_signaled(fatal)
-    if ended is not None:
-        ended.exit_code = 128 + fatal
-    return ended
+        record_status(session, 128 + fatal)
+        process = _shell_process()
+        if process is not None and process.record.pid == session.process_id:
+            process.program_signaled(fatal)
+        if ended is not None:
+            ended.exit_code = 128 + fatal
+        return ended
+    except PipeClosed:
+        record_status(session, SIGPIPE_STATUS)
+        return IOResult(exit_code=SIGPIPE_STATUS)
 
 
 async def _run_exit_action(
@@ -708,6 +717,7 @@ async def finish_shell(
     io: IOResult,
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
+    sink: JobConsole | None = None,
 ) -> IOResult:
     """End a child shell whose line returned ``io``: a ``bash -c``, a
     script, a ``$( )``. Its EXIT action runs after what it wrote, then
@@ -719,9 +729,11 @@ async def finish_shell(
         io (IOResult): what the child's line produced.
         stdin (ByteSource | None): the child's standard input.
         call_stack (CallStack | None): the child's frames.
+        sink (JobConsole | None): where the action writes as it runs;
+            None to return what it wrote.
     """
     cleanup = await run_exit_trap(
-        execute_fn, session, io.exit_code, stdin, call_stack
+        execute_fn, session, io.exit_code, stdin, call_stack, sink
     )
     await session.end_substitutions()
     if cleanup is None:
