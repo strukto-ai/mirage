@@ -14,7 +14,8 @@
 
 import { yieldBytes } from '../../io/stream.ts'
 
-import { type CallerDispatchFn, currentCaller } from '../../context/session_context.ts'
+import { bindCaller, type CallerDispatchFn, currentCaller } from '../../context/session_context.ts'
+import type { Stage } from '../../cache/staged/stage.ts'
 import type { EntryGate } from '../../policy/types.ts'
 import { ALL_COMMANDS } from '../../policy/builtin/output_cap.ts'
 import { Command } from '../../commands/config.ts'
@@ -4486,6 +4487,174 @@ describe('a link change moves the time of the folder it is in', () => {
       expect(out).toHaveLength(3)
       expect(out.every((line) => line !== '')).toBe(true)
       expect(out).not.toContain('2000\n')
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
+describe('a staged mount', () => {
+  const staged = (): [Workspace, RAMVFS] => {
+    const ram = new RAMVFS()
+    return [new Workspace({ '/data': [ram, MountMode.WRITE] }, { write: 'staged' }), ram]
+  }
+  const unit = (ws: Workspace): [Stage, <T>(fn: () => Promise<T>) => Promise<T>] => {
+    const stage = ws.registry.openStage()
+    if (stage === null) throw new Error('no stage')
+    return [stage, (fn) => bindCaller({ ...currentCaller(), stage }, fn)]
+  }
+  const text = (bytes: unknown): string => DEC.decode(bytes as Uint8Array)
+
+  it('holds a unit writes, which the unit alone reads', async () => {
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/a', [ENC.encode('held')]))
+      await expect(ws.dispatch('read', '/data/a')).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await ws.dispatch('readdir', '/data')).toEqual([])
+      const got = await inUnit(() => ws.dispatch('read', '/data/a'))
+      const listing = await inUnit(() => ws.dispatch('readdir', '/data'))
+      const row = (await inUnit(() => ws.dispatch('stat', '/data/a'))) as FileStat
+      expect([text(got), listing, row.size]).toEqual(['held', ['/data/a'], 4])
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(text(await ws.dispatch('read', '/data/a'))).toBe('held')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('keeps the bytes of two units appending to one file', async () => {
+    // An append holds only what it adds, so it lands as an append: the later
+    // landing keeps the earlier one's line instead of writing back the file as
+    // it read it.
+    const [ws] = staged()
+    await ws.vfs.write('/data/log', '0\n')
+    const [first, inFirst] = unit(ws)
+    const [second, inSecond] = unit(ws)
+    try {
+      await inFirst(() => ws.dispatch('append', '/data/log', [ENC.encode('1\n')]))
+      await inSecond(() => ws.dispatch('append', '/data/log', [ENC.encode('2\n')]))
+      const seen = await inFirst(() => ws.dispatch('read', '/data/log'))
+      const row = (await inFirst(() => ws.dispatch('stat', '/data/log'))) as FileStat
+      expect([text(seen), row.size]).toEqual(['0\n1\n', 4])
+      await ws.registry.writeOut(second, currentCaller())
+      await ws.registry.writeOut(first, currentCaller())
+      expect(text(await ws.vfs.read('/data/log'))).toBe('0\n2\n1\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands the held files a folder change touches first', async () => {
+    const [ws] = staged()
+    await ws.vfs.mkdir('/data/d')
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/d/f', [ENC.encode('x')]))
+      await inUnit(() => ws.dispatch('write', '/data/g', [ENC.encode('y')]))
+      await inUnit(() => ws.dispatch('rename', '/data/d', [PathSpec.fromStrPath('/data/e')]))
+      expect(stage.files().map((held) => held.path.virtual)).toEqual(['/data/g'])
+      expect(text(await ws.vfs.read('/data/e/f'))).toBe('x')
+      expect(await ws.vfs.exists('/data/g')).toBe(false)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('refuses a held write as the store would refuse it', async () => {
+    const [ws] = staged()
+    await ws.vfs.mkdir('/data/d')
+    await ws.vfs.write('/data/f', 'file')
+    const [stage, inUnit] = unit(ws)
+    try {
+      const write = (path: string): Promise<unknown> =>
+        inUnit(() => ws.dispatch('write', path, [ENC.encode('x')]))
+      await expect(write('/data/d')).rejects.toMatchObject({ code: 'EISDIR' })
+      await expect(write('/data/none/f')).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(write('/data/f/g')).rejects.toMatchObject({ code: 'ENOTDIR' })
+      await expect(
+        inUnit(() => ws.dispatch('truncate', '/data/gone', [0], { no_create: true })),
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(stage.size).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('rewrites what the store holds as the syscall would', async () => {
+    const [ws] = staged()
+    await ws.vfs.write('/data/f', 'abcdef')
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('pwrite', '/data/f', [ENC.encode('XY'), 2]))
+      await inUnit(() => ws.dispatch('truncate', '/data/f', [5]))
+      await inUnit(() => ws.dispatch('append', '/data/f', [ENC.encode('!')]))
+      await inUnit(() => ws.dispatch('create', '/data/f'))
+      expect(text(await inUnit(() => ws.dispatch('read', '/data/f')))).toBe('abXYe!')
+      expect(text(await ws.vfs.read('/data/f'))).toBe('abcdef')
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(text(await ws.vfs.read('/data/f'))).toBe('abXYe!')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('has a store shortcut read give way to what a unit holds', async () => {
+    // The store's own first_lines would answer from the bytes it has, not the
+    // ones the unit holds, so it answers null and the caller reads.
+    const [ws] = staged()
+    await ws.vfs.write('/data/a', 'old\n')
+    const [, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/a', [ENC.encode('1\n2\n')]))
+      expect(await inUnit(() => ws.dispatch('first_lines', '/data/a', [1]))).toBeNull()
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands a unit files in one batch on a store that takes one', async () => {
+    const [ws, ram] = staged()
+    const requests: string[][] = []
+    const batchWrite = ram.batchWrite.bind(ram)
+    ram.batchWrite = async (files) => {
+      requests.push(files.map(([path]) => path.virtual))
+      await batchWrite(files)
+    }
+    const [stage, inUnit] = unit(ws)
+    try {
+      for (const name of ['a', 'b', 'c'])
+        await inUnit(() => ws.dispatch('write', `/data/${name}`, [ENC.encode('x')]))
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(requests.map((request) => [...request].sort())).toEqual([
+        ['/data/a', '/data/b', '/data/c'],
+      ])
+      expect((await ws.vfs.readdir('/data')).sort()).toEqual(['/data/a', '/data/b', '/data/c'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands a write made after its unit ended at once', async () => {
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    try {
+      stage.close()
+      await inUnit(() => ws.dispatch('write', '/data/late', [ENC.encode('z')]))
+      expect(stage.size).toBe(0)
+      expect(text(await ws.vfs.read('/data/late'))).toBe('z')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('answers no copy of its store', async () => {
+    // cp then reads and writes, and the write is held like any other.
+    const [ws] = staged()
+    try {
+      const mount = ws.registry.mountFor('/data/x')
+      expect(mount.calls.has('copy') || mount.calls.has('dir_copy')).toBe(false)
+      expect(mount.calls.has('write')).toBe(true)
     } finally {
       await ws.close()
     }

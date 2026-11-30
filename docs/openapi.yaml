@@ -8252,8 +8252,9 @@ components:
       title: WritePolicy
       description: Write conflict policy. `unconditional` replaces content without checking its version.
         `conditional` rejects writes when the backend version has changed since the last read. Creating
-        a file previously observed as missing requires an atomic create in either mode. `staged` is reserved
-        and currently rejected.
+        a file previously observed as missing requires an atomic create in either mode. `staged` holds what
+        one command or one tool call writes into the mount's files until it ends, then lands it together,
+        checked as `conditional` checks a write.
     Error:
       type: object
       description: 'The body of every HTTP error. Detect an error by its HTTP status, not by

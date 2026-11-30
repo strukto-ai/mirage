@@ -17,7 +17,10 @@ import type { PipeWriter } from '../frame.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { guardIO } from '../../commands/builtin/utils/limit.ts'
 import type { RedirectResult } from '../../context/session_context.ts'
+import type { Stage } from '../../cache/staged/stage.ts'
+import { isAborting, isFsError, strerrorOf } from '../../errors/fs.ts'
 import {
+  type Caller,
   type RedirectRunner,
   currentCaller,
   isProgramInvocation,
@@ -1286,12 +1289,27 @@ async function runArgv(
             )
       if (held?.runtime) machine = held.runtime.machine
     }
-    if (
+    // The command and its redirects are one unit: what they write on a staged
+    // mount is held until its result settles, then lands together.
+    const stage = registry.openStage()
+    const placed =
       (machine?.toString() ?? null) === (outer.machine?.toString() ?? null) &&
       preferred === outer.preferredMachine
-    )
-      return await run()
-    return await bindCaller({ ...outer, machine, preferredMachine: preferred }, run)
+    if (stage === null) {
+      return placed
+        ? await run()
+        : await bindCaller({ ...outer, machine, preferredMachine: preferred }, run)
+    }
+    const unit: Caller = { ...outer, machine, preferredMachine: preferred, stage }
+    let result: RedirectResult
+    try {
+      result = await bindCaller(unit, run)
+    } catch (err) {
+      if (isAborting(err)) stage.drop()
+      else await landFailed(registry, stage, unit)
+      throw err
+    }
+    return await landed(registry, stage, unit, result)
   } finally {
     if (unplaced !== undefined) context.frame.routing = unplaced
   }
@@ -1543,6 +1561,84 @@ async function heldMachine(
 // `rm dlink file` would say it twice. Compared on the trimmed text, so a
 // trailing-newline difference between the two renderers cannot defeat
 // it. Mirrors Python's unsaid.
+/**
+ * The shell's line for a unit whose held writes could not land, naming the
+ * file at fault as a redirect's failure names its target. Mirrors Python's
+ * `_unlanded_line`.
+ */
+function unlandedLine(err: unknown): Uint8Array {
+  const path = (err as { virtualPath?: unknown }).virtualPath
+  const where = typeof path === 'string' && path !== '' ? `${path}: ` : ''
+  return encodeText(`${shellVoice()}${where}${strerrorOf(err)}\n`)
+}
+
+/**
+ * A command's result once the writes it held have landed: at once for output
+ * already whole, else as its output drains or its reader stops. Writes that
+ * cannot land (a file changed since the session read it) land none, and the
+ * command exits 1 with the shell's line for it; a command cancelled first
+ * lands nothing. Mirrors Python's `_landed`.
+ */
+async function landed(
+  registry: MountRegistry,
+  stage: Stage,
+  unit: Caller,
+  result: RedirectResult,
+): Promise<RedirectResult> {
+  const [stdout, io, node] = result
+  const land = async (): Promise<void> => {
+    try {
+      await registry.writeOut(stage, unit)
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      const line = unlandedLine(err)
+      io.stderr = concat([await materialize(io.stderr), line])
+      node.stderr = concat([node.stderr, line])
+      if (io.exitCode === 0) io.exitCode = 1
+      if (node.exitCode === 0) node.exitCode = 1
+    }
+  }
+  if (stdout === null || stdout instanceof Uint8Array) {
+    await land()
+    return result
+  }
+  const pulled = stdout[Symbol.asyncIterator]()
+  const drained = async function* (): AsyncIterable<Uint8Array> {
+    let done = false
+    try {
+      for (;;) {
+        const next = await pulled.next()
+        if (next.done === true) {
+          done = true
+          break
+        }
+        yield next.value
+      }
+    } catch (err) {
+      if (isAborting(err)) stage.drop()
+      throw err
+    } finally {
+      if (!done) await pulled.return?.()
+      if (stage.open) await land()
+    }
+  }
+  return [drained(), io, node]
+}
+
+/**
+ * Land what a command that threw had held, as the writes it made before it
+ * failed stay made; the failure it threw is the one the line reports, so one
+ * of landing is only logged. Mirrors Python's `_land_failed`.
+ */
+async function landFailed(registry: MountRegistry, stage: Stage, unit: Caller): Promise<void> {
+  try {
+    await registry.writeOut(stage, unit)
+  } catch (err) {
+    if (!isFsError(err)) throw err
+    console.debug(`a failed command's held writes did not land: ${String(err)}`)
+  }
+}
+
 export function unsaid(lines: readonly string[], said: Uint8Array): string[] {
   if (said.byteLength === 0) return [...lines]
   const spoken = new Set(

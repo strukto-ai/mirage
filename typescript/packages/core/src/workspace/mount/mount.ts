@@ -122,7 +122,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
-import { HANDED, STORED_OPS } from './constants.ts'
+import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
   entryAt,
@@ -488,13 +488,16 @@ export class MountEntry {
    * The functions the VFS answers itself, read when it is mounted and again
    * when its `walkLimit` is settled (a backend answers `files_containing` only
    * under a cap), plus `read_range` when a read fetches only the range asked
-   * for. Mirrors Python's `answered_calls`.
+   * for. A staged mount answers no copy of its store's own: a copy is its
+   * destination's bytes, which the mount holds, so `cp` reads and writes.
+   * Mirrors Python's `answered_calls`.
    */
   answeredCalls(): ReadonlySet<string> {
     const vfs = this.vfs
+    const held = this.write === WritePolicy.STAGED ? STAGED_COPIES : new Set<string>()
     const calls = new Set(
-      [...declaredCalls(vfs.constructor as { prototype: unknown }).keys()].filter((name) =>
-        vfs.supports(name),
+      [...declaredCalls(vfs.constructor as { prototype: unknown }).keys()].filter(
+        (name) => vfs.supports(name) && !held.has(name),
       ),
     )
     if (vfs.readsRanges) calls.add('read_range')
@@ -532,7 +535,6 @@ export class MountEntry {
     this.prefix = prefix
     this.vfs = init.vfs
     this.backendWalkLimit = init.vfs.walkLimit
-    this.calls = this.answeredCalls()
     this.mode = init.mode ?? MountMode.READ
     // A frozen copy carrying the coerced policy, not the caller's object.
     //
@@ -554,6 +556,7 @@ export class MountEntry {
     init.vfs.accessor.govern?.(this.read)
     // Coerced so an untyped caller's bare string still matches `===`.
     this.write = coerceWritePolicy(init.write)
+    this.calls = this.answeredCalls()
     this.indexStore = init.index ?? buildIndex(undefined, init.vfs.indexTtl)
     this.indexConfig = init.indexConfig === undefined ? undefined : { ...init.indexConfig }
     this.inheritsIndex = init.inheritsIndex ?? false
@@ -2404,8 +2407,8 @@ export class MountEntry {
   async canCopyFrom(source: MountEntry, src: string): Promise<boolean> {
     return !(
       !this.vfs.supports('copyFrom') ||
-      this.write === WritePolicy.CONDITIONAL ||
-      source.write === WritePolicy.CONDITIONAL ||
+      this.write !== WritePolicy.UNCONDITIONAL ||
+      source.write !== WritePolicy.UNCONDITIONAL ||
       source.revisions.has(src) ||
       source.renders(getExtension(src)) ||
       (source.cacheManager !== null && (await source.cacheManager.isCached(source.scope(src))))

@@ -13,12 +13,16 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Accessor } from '../../accessor/base.ts'
+import type { Caller } from '../../context/session_context.ts'
 import { mutationLock } from '../../cache/file/io.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import type { Evicted, IndexConfig } from '../../cache/index/config.ts'
 import { buildIndex } from '../../cache/index/factory.ts'
 import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { CacheManager } from '../../cache/manager.ts'
+import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
+import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
+import type { StagedFile } from '../../cache/staged/types.ts'
 import { GENERAL_COMMANDS } from '../../commands/builtin/general/index.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
 import { leafOptions, walk } from '../../commands/cli/walk.ts'
@@ -57,6 +61,7 @@ import {
   WritePolicy,
 } from '../../types.ts'
 import { type Clock, SystemClock } from '../../utils/clock.ts'
+import { parseLimit } from '../../utils/size.ts'
 import { pathVisible } from '../../utils/hidden.ts'
 import { type IdSource, SystemIdSource } from '../../utils/ids.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
@@ -79,6 +84,7 @@ import { KERNEL_CACHE_SECONDS } from '../../mount/constants.ts'
 import { backendCommands } from './backends.ts'
 import { MountCommandAmbiguous, SharedStorageError } from './errors.ts'
 import { MountEntry, type MountInit } from './mount.ts'
+import { keepsVersions } from './write_policy.ts'
 
 // What the registry needs from a reconciler. Depending on this local
 // interface (not the concrete Reconciler) keeps the dependency pointing down:
@@ -91,6 +97,9 @@ interface ReadReconciler {
 
 export const DEV_PREFIX = '/dev/'
 export const logger: { debug?: (message: string) => void } = {}
+
+// The dispatcher's landing of a unit's stage: all of it, or the files given.
+type WriteOut = (stage: Stage, caller: Caller, files: readonly StagedFile[] | null) => Promise<void>
 
 // Raised when a path-bound command is unsupported by its backend.
 // Rendered in the GNU shape `<cmd>: <operand>: <reason>` with the
@@ -131,6 +140,10 @@ export class MountRegistry {
   private reconciler: ReadReconciler | null = null
   private dispatchFn: DispatchFn | null = null
   private dispatchAsFn: ((owner: SessionAccess) => DispatchFn) | null = null
+  // The room every unit's stage holds its files in, and the dispatcher's
+  // landing of a stage, wired in by the workspace.
+  readonly stagedRoom = new StagedRoom(parseLimit(STAGED_LIMIT, 'staged_limit'))
+  private writeOutFn: WriteOut | null = null
   // Workspace-level command -> runtime bindings (first listed capturer
   // wins), written by Runtimes beside runtimeEntries.
   runtimeBindings: Readonly<Record<string, Runtime | undefined>> = Object.create(null) as Record<
@@ -309,6 +322,33 @@ export class MountRegistry {
     this.dispatchAsFn = dispatchAs ?? null
   }
 
+  /** Wire in the dispatcher's landing of a unit's stage. Mirrors Python's `set_write_out`. */
+  setWriteOut(writeOut: WriteOut): void {
+    this.writeOutFn = writeOut
+  }
+
+  /**
+   * The stage for a unit about to run, null when no mount holds writes, so
+   * the unit's writes land at once. Mirrors Python's `open_stage`.
+   */
+  openStage(): Stage | null {
+    if (!this.mountList.some((m) => m.write === WritePolicy.STAGED)) return null
+    return new Stage(this.stagedRoom)
+  }
+
+  /**
+   * End a unit and land every file its stage holds; throws STALE_WRITE when a
+   * file changed since the session read it. Mirrors Python's `write_out`.
+   */
+  async writeOut(stage: Stage, caller: Caller): Promise<void> {
+    stage.close()
+    if (this.writeOutFn === null) {
+      stage.drop()
+      return
+    }
+    await this.writeOutFn(stage, caller, null)
+  }
+
   /**
    * Attach the workspace file cache and build per-mount CacheManagers.
    * Called once by Workspace after the cache store exists; mounts
@@ -360,7 +400,7 @@ export class MountRegistry {
       },
       (folder, version) => this.mayServeListing(m, folder, version),
       () => this.descendantMounts(m.prefix).map((entry) => entry.prefix.replace(/\/$/, '')),
-      m.write === WritePolicy.CONDITIONAL,
+      keepsVersions(m.write),
     )
   }
 

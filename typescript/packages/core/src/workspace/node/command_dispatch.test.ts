@@ -38,6 +38,7 @@ import { MountMode } from '../../types.ts'
 import { parse, syntaxRefusal } from '../../shell/parse/parse.ts'
 import type { WorkspaceOptions } from '../workspace/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
+import { MontyRuntime } from '../../runtime/python/monty/index.ts'
 import { parserAliases } from './command_dispatch.ts'
 import { buildRuntime } from '../../runtime/table.ts'
 import { SessionProfile } from '../../policy/profile.ts'
@@ -1144,5 +1145,96 @@ describe('a pipe between machines', () => {
     expect([a.ran, b.ran]).toEqual([[], ['gen', 'uname -s']])
     expect(new TextDecoder().decode(b.files.get('/srv/b/out'))).toBe('ran\n')
     await ws.close()
+  })
+})
+
+describe('a command on a staged mount', () => {
+  /**
+   * Each landing of a command's stage, as the files it held and whether the
+   * store already had any of them when it began.
+   */
+  const landings = (ws: Workspace): [string[], boolean][] => {
+    const seen: [string[], boolean][] = []
+    const writeOut = ws.registry.writeOut.bind(ws.registry)
+    ws.registry.writeOut = async (stage, caller) => {
+      const held = stage.files().map((file) => file.path.virtual)
+      const early = await Promise.all(held.map((virtual) => ws.vfs.exists(virtual)))
+      seen.push([held, early.some(Boolean)])
+      await writeOut(stage, caller)
+    }
+    return seen
+  }
+  const stagedWs = (mode: MountMode = MountMode.WRITE): Workspace =>
+    new Workspace({ '/data': new RAMVFS() }, { mode, write: 'staged' })
+
+  it('lands its writes once it ends', async () => {
+    const ws = stagedWs()
+    const seen = landings(ws)
+    try {
+      await ws.shell('mkdir /data/src && touch /data/src/a /data/src/b')
+      seen.length = 0
+      const done = await ws.shell('cp -r /data/src /data/dst')
+      expect(done.exitCode).toBe(0)
+      expect(seen.filter(([held]) => held.length > 0).map(([held]) => held)).toEqual([
+        ['/data/dst/a', '/data/dst/b'],
+      ])
+      expect(seen.some(([, early]) => early)).toBe(false)
+      expect((await ws.vfs.readdir('/data/dst')).sort()).toEqual(['/data/dst/a', '/data/dst/b'])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('reads back what it holds while it runs', async () => {
+    // One Monty script is one command: it reads and lists its own write before
+    // the write lands.
+    const ws = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.EXEC, write: 'staged', machines: [new MontyRuntime()] },
+    )
+    const script =
+      "import os\nopen('/data/n.txt', 'w').write('mine')\n" +
+      "print(open('/data/n.txt').read(), os.listdir('/data'))\n"
+    try {
+      await ws.vfs.write('/data/gen.py', script)
+      const done = await ws.shell('python3 /data/gen.py')
+      expect([done.exitCode, text(done.stdout)]).toEqual([0, "mine ['gen.py', 'n.txt']\n"])
+      expect(text(await ws.vfs.read('/data/n.txt'))).toBe('mine')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('makes each command in a loop a unit of its own', async () => {
+    const ws = stagedWs()
+    const seen = landings(ws)
+    try {
+      const done = await ws.shell('for i in 1 2; do printf $i | tee /data/$i > /dev/null; done')
+      expect(done.exitCode).toBe(0)
+      expect(seen.filter(([held]) => held.length > 0).map(([held]) => held)).toEqual([
+        ['/data/1'],
+        ['/data/2'],
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('holds its redirects with it', async () => {
+    // The redirect is part of its command: the file it writes lands when the
+    // command does, in the same landing as the command's own writes.
+    const ws = stagedWs()
+    const seen = landings(ws)
+    try {
+      const done = await ws.shell('echo hi | tee /data/t > /data/r')
+      expect(done.exitCode).toBe(0)
+      expect(seen.filter(([held]) => held.length > 0).map(([held]) => [...held].sort())).toEqual([
+        ['/data/r', '/data/t'],
+      ])
+      expect(seen.some(([, early]) => early)).toBe(false)
+      expect(text(await ws.vfs.read('/data/r'))).toBe('hi\n')
+    } finally {
+      await ws.close()
+    }
   })
 })

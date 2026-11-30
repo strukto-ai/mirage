@@ -14,6 +14,7 @@
 
 import type { WriteKind } from '../../cache/types.ts'
 import { MountMode, WritePolicy } from '../../types.ts'
+import { asyncContextIsolatesTasks } from '../../utils/async_context.ts'
 import type { BaseVFS } from '../../vfs/base.ts'
 import { S3VFS } from '../../vfs/s3/s3.ts'
 import { WritePolicyError } from './errors.ts'
@@ -40,6 +41,16 @@ export function coerceWritePolicy(value: unknown): WritePolicy {
     )
   }
   return lowered as WritePolicy
+}
+
+/**
+ * Whether a mount under `policy` keeps the versions its sessions read,
+ * which its writes are checked against: a conditional write sends one, a
+ * staged unit's landing compares its files with them. Mirrors Python's
+ * `keeps_versions`.
+ */
+export function keepsVersions(policy: WritePolicy): boolean {
+  return policy !== WritePolicy.UNCONDITIONAL
 }
 
 export function writeConditions(vfs: BaseVFS): readonly WriteKind[] {
@@ -73,17 +84,23 @@ export function checkWriteCapability(
   mode: MountMode,
   caches: boolean,
 ): void {
-  if (policy === WritePolicy.STAGED) {
-    throw new WritePolicyError(
-      `mount '${prefix}': write: staged needs a staging layer, and mirage has none; ` +
-        'use conditional or unconditional',
-    )
-  }
-  if (policy !== WritePolicy.CONDITIONAL) return
+  if (policy === WritePolicy.UNCONDITIONAL) return
   if (mode === MountMode.READ) {
     throw new WritePolicyError(
-      `mount '${prefix}': write: conditional needs a writable mount; this one is read`,
+      `mount '${prefix}': write: ${policy} needs a writable mount; this one is read`,
     )
+  }
+  if (policy === WritePolicy.STAGED) {
+    // A unit is found on its caller, which a host that cannot tell
+    // concurrent tasks apart would hand one command another's: its writes
+    // would land with that command, so it is refused rather than mixed.
+    if (!asyncContextIsolatesTasks) {
+      throw new WritePolicyError(
+        `mount '${prefix}': write: staged needs a host that tells concurrent ` +
+          'commands apart; this one does not',
+      )
+    }
+    return
   }
   if (vfs instanceof S3VFS && vfs.presigned) {
     throw new WritePolicyError(

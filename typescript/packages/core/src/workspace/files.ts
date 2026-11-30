@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { Stage } from '../cache/staged/stage.ts'
 import { WriteBatch } from '../cache/write_batch.ts'
 import { type ByteSource, IOResult, OpReport } from '../io/types.ts'
 import { closeQuietly, ensureStream } from '../io/stream.ts'
@@ -21,7 +22,7 @@ import { SystemClock, type Clock } from '../utils/clock.ts'
 import { asyncContextIsolatesTasks } from '../utils/async_context.ts'
 import type { FileStat, SetAttrFields } from '../types.ts'
 import { FileType, type MountMode, PathSpec } from '../types.ts'
-import { isEnotdir, isMissingPath } from '../errors/fs.ts'
+import { isEnotdir, isFsError, isMissingPath } from '../errors/fs.ts'
 import {
   type Caller,
   type CallerDispatchFn,
@@ -60,6 +61,10 @@ export interface FilesOptions {
   // once for all its files; the host's facades carry it, and a command's
   // files, whose writes its line already let in, do not.
   admitWrite?: (<T>(write: () => Promise<T>) => Promise<T>) | null
+  // The stage a call outside a command holds its staged writes in, and its
+  // landing: the registry's, which the host's facades carry.
+  openStage?: (() => Stage | null) | null
+  writeOut?: ((stage: Stage, caller: Caller) => Promise<void>) | null
 }
 
 // TypeScript has no package-private: the class assigns these from its static
@@ -171,6 +176,8 @@ export class Files {
   private readonly logOps: boolean
   private readonly clock: Clock
   private readonly admitWrite: (<T>(write: () => Promise<T>) => Promise<T>) | null
+  private readonly openStage: (() => Stage | null) | null
+  private readonly writeOut: ((stage: Stage, caller: Caller) => Promise<void>) | null
   /**
    * The mount whose command scope these files run in, null for a run across
    * mounts; undefined where nothing said one, which the async context
@@ -207,6 +214,8 @@ export class Files {
     this.served = options.served
     this.clock = options.clock ?? new SystemClock()
     this.admitWrite = options.admitWrite ?? null
+    this.openStage = options.openStage ?? null
+    this.writeOut = options.writeOut ?? null
   }
 
   private options(): FilesOptions {
@@ -217,6 +226,8 @@ export class Files {
       records: this.recorded,
       clock: this.clock,
       admitWrite: this.admitWrite,
+      openStage: this.openStage,
+      writeOut: this.writeOut,
     }
   }
 
@@ -552,6 +563,40 @@ export class Files {
    * it was not. Mirrors Python's `batch_write`.
    */
   async batchWrite(
+    files: readonly (readonly [string | PathSpec, Uint8Array])[],
+    sessionId?: string,
+  ): Promise<(Error | null)[]> {
+    // Outside a command the call is one unit of its own: what it writes on a
+    // staged mount is held and lands once every file is written, checked
+    // against the versions the session read, so a file that changed since
+    // fails every file and none lands.
+    const outer = currentCaller().stage
+    const stage = this.openStage !== null && !outer?.open ? this.openStage() : null
+    const writeOut = this.writeOut
+    if (stage === null || writeOut === null) return this.writeBatch(files, sessionId)
+    let outcomes: (Error | null)[]
+    try {
+      outcomes = await bindCaller({ ...currentCaller(), stage }, () =>
+        this.writeBatch(files, sessionId),
+      )
+    } catch (err) {
+      stage.drop()
+      throw err
+    }
+    try {
+      const bound = sessionId ?? this.sessionId
+      const land = (): Promise<void> => writeOut(stage, currentCaller())
+      await (this.bind === null ? land() : this.bind(bound, land))
+    } catch (err) {
+      if (!isFsError(err)) throw err
+      const failure = err instanceof Error ? err : new Error(String(err))
+      return outcomes.map((outcome) => outcome ?? failure)
+    }
+    return outcomes
+  }
+
+  /** Write the files of a `batchWrite` together, as it describes. */
+  private async writeBatch(
     files: readonly (readonly [string | PathSpec, Uint8Array])[],
     sessionId?: string,
   ): Promise<(Error | null)[]> {

@@ -555,3 +555,33 @@ describe('the tool list', () => {
     ).rejects.toThrow(/unknown tool: write/)
   })
 })
+
+describe('a tool call on a staged mount', () => {
+  it('lands as one unit', async () => {
+    // The call is one unit: its files are held until every one is written,
+    // then land in one request on a store that writes a batch.
+    const ram = new RAMVFS()
+    const staged = new Workspace({ '/d': [ram, MountMode.WRITE] }, { write: 'staged' })
+    const requests: number[] = []
+    const batchWrite = ram.batchWrite.bind(ram)
+    ram.batchWrite = async (files) => {
+      requests.push(files.length)
+      await batchWrite(files)
+    }
+    try {
+      const result = await staged.tools.batchWrite([
+        ['/d/a.txt', 'a'],
+        ['/d/b.txt', 'b'],
+        ['/d/c.txt', 'c'],
+      ])
+      expect(result.isError).toBeUndefined()
+      expect(requests).toEqual([3])
+      await staged.tools.call('read', { path: '/d/a.txt' })
+      const edited = await staged.tools.edit('/d/a.txt', 'a', 'z')
+      expect(edited.isError).toBeUndefined()
+      expect(new TextDecoder().decode(await staged.vfs.read('/d/a.txt'))).toBe('z')
+    } finally {
+      await staged.close()
+    }
+  })
+})

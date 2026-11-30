@@ -231,6 +231,7 @@ const UNBOUND: Caller = {
   cache: null,
   readFacts: null,
   write: null,
+  stage: null,
   started: null,
   command: null,
   declared: null,

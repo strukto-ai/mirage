@@ -216,6 +216,7 @@ import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
 import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
+import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
 import { buildFileCache } from './cache.ts'
 import { EventManager } from './events.ts'
 import { type ExecuteEnv, executeLine } from './execute.ts'
@@ -619,6 +620,11 @@ export class Workspace {
     this.planes = [stores.namespace, stores.observe, stores.sessions]
     this.mountViews()
     this.registry.attachFileCache(this.cache)
+    if (options.cache !== undefined)
+      this.registry.stagedRoom.limit = parseLimit(
+        options.cache.stagedLimit ?? STAGED_LIMIT,
+        'staged_limit',
+      )
     this.namespace = new Namespace(this.registry, (p) => this.resolveInternal(p), stores.namespace)
     this.dispatcher = new Dispatcher(
       this.namespace,
@@ -633,6 +639,7 @@ export class Workspace {
       this.dispatcher.dispatch,
       (owner) => this.dispatcher.forSession(owner).dispatch,
     )
+    this.registry.setWriteOut(this.dispatcher.writeOut)
     // The file cache is a hidden store (attached above), never a mount. Arg-less
     // commands and root listing resolve against a neutral root anchor: reuse the
     // user's `/` mount if they gave one, else add a plain empty RAM mount at `/`.
@@ -690,6 +697,8 @@ export class Workspace {
         clock: this.clock,
         records: this.opLog,
         admitWrite: (write) => this.admitWrite(write),
+        openStage: () => this.registry.openStage(),
+        writeOut: (stage, caller) => this.registry.writeOut(stage, caller),
         bind: (sessionId, run) => this.bindSession(sessionId, run),
         // A facade that bound its own session dispatches as that owner,
         // so on the fallback storage a newer binding cannot judge its op.
