@@ -104,7 +104,7 @@ pins high bytes and CRLF display; `unix/zgrep/error.json` pins corrupt trailers
 after count, listing, matching and early selection, against GNU coreutils 9.7
 and gzip 1.13 in `debian:stable-slim`.
 
-The `ast-grep-sql` target compares both registries against ast-grep 0.51.3 goldens on SQLite with a 100 MiB workspace. The shared Python battery and TypeScript jobs run this target. The browser suite exercises parser exhaustion and recovery, and the Cloudflare SQL tests run search, scan, outline and rewrites on Durable Object storage.
+The `ast-grep-sql` target compares both registries against ast-grep 0.51.3 goldens on SQLite with a 100 MiB workspace. The shared battery runs this target once on each host. The browser suite exercises parser exhaustion and recovery, and the Cloudflare SQL tests run search, scan, outline and rewrites on Durable Object storage.
 
 The Rust `hexdump` stream (`rust/mirage-rs/src/hexdump/`) and its host
 builders use the same whole-host filters; `unix/hexdump/` and
@@ -426,9 +426,12 @@ trigger inventory and must be updated when moving these modules or cases. On a
 pull request that sets it, the shared shards leave the six targets to the full
 run, whose parity job diffs them over every case, so each runs once.
 
-Each full target has its own 30-minute job and an isolated fake fleet from
-the existing battery setup, running the Python and TypeScript batteries at
-once against it. Both regular and full runs check strict goldens,
+The six run as three 30-minute jobs of two targets each, a long one beside
+a short one, with an isolated fake fleet from the existing battery setup:
+the Python and TypeScript batteries of both targets run at once against it,
+one process each, as four processes do in a shared shard. Called from Integ,
+the jobs take the bootstrap's built packages; on the schedule each builds its
+own. Both regular and full runs check strict goldens,
 retain emitted output and compare all six targets across hosts, including
 missing or extra rows. The full workflow's final gate fails if either the
 batteries or parity fail. Omit `--suite shared` to run a full target locally,
@@ -452,6 +455,9 @@ hook, then run the allowed native dependency's `buildgyp` script directly.
 native build or compiles it when missing.
 Python-only battery jobs use the same install path because their fake servers
 do not import mirage packages. Jobs that build TypeScript still run prepare.
+After a change under `rust/` the bootstrap also builds `mirage._rs` once,
+behind the wasm modules it compiles on the same change, so the jobs that wait
+on it restore that build instead of compiling it in each.
 
 The shared shards (three Python, two TypeScript, whose targets run faster)
 still run every eligible target once with four processes each; only the six
@@ -479,7 +485,8 @@ and `sandbox/mounts`, which mounts fixed paths in their shared Docker container.
 The `integ/runtime/**` filter covers the driver; the gate selftest checks its
 overlap, exact suite coverage, database and mount serialization, duplicate
 launch detection and failure propagation.
-Runtime C, G and H are split into smaller jobs at whole-suite boundaries.
+The runtime suites run as nine jobs, split at whole-suite boundaries by
+each suite's measured time; the last takes every suite no other names.
 Both SDK hosts and both CLI daemons keep every existing runtime/backend
 combination, including fresh-interpreter cases and the oldest supported
 Pyodide check. The suite partition gate rejects missing, duplicate and unknown
@@ -534,12 +541,12 @@ flowchart LR
     hosting --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy"]
     cloudflare --> CLOUDFLARE["integ-cloudflare<br/>four isolated workerd jobs:<br/>RAM · Drive · Drive folder · other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
-    SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts · goldens · parity<br/>the shared shards skip these six"]
+    SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery --> J4["integ-data<br/>integ-tidb-filesystem with the event batteries"]
     database --> J5["integ-database"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
-    runtime --> J8["integ-runtime (11 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
+    runtime --> J8["integ-runtime (9 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
 ```
 
 The same wiring from the side of a change. Every library file under

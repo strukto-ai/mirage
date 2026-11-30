@@ -7,6 +7,15 @@ permissions:
   # Integ calls this on a pull request whose changes match its
   # shared_full filter, so integ-gate requires it there.
   workflow_call:
+    inputs:
+      typescript-build-artifact:
+        description: >-
+          The caller's artifact of built TypeScript packages. Integ passes its
+          bootstrap job's, so these jobs do not build the packages, or the
+          wasm modules after a change under rust/, a second time. Empty, as on
+          the schedule, each job builds its own.
+        type: string
+        default: ""
   schedule:
     - cron: '43 19 * * *'
   workflow_dispatch:
@@ -21,46 +30,61 @@ env:
   TSX_V8_FLAGS: --wasm-wrapper-tiering-budget=1000000000
 
 jobs:
-  # One job per target runs both hosts at once against its one fake fleet, as
-  # integ-database does: each battery is a single process, so the runner has
-  # cores for both, and a target no longer pays the same setup in two jobs.
-  # The TypeScript battery runs even when the Python one fails, so a
-  # single-language regression still reports both languages.
+  # Two targets a job, both hosts of each at once against the job's one fake
+  # fleet: each battery is a single process, so four fill the runner's four
+  # cores, as four runner processes do in a shared shard. One target a job
+  # left two cores idle and paid the two minutes of setup six times. A long
+  # target shares its runner with a short one. Every battery runs even when
+  # another fails, so one run reports every target on both languages.
   shared-full:
-    name: Shared full (${{ matrix.target }})
+    name: Shared full (${{ matrix.first }}, ${{ matrix.second }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        target: [sharepoint, sharepoint-prefix, onedrive, box, gdrive, gdrive-folder]
+        include:
+          - first: gdrive
+            second: sharepoint
+          - first: gdrive-folder
+            second: sharepoint-prefix
+          - first: onedrive
+            second: box
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/integ-battery-setup
+        with:
+          typescript-build-artifact: ${{ inputs.typescript-build-artifact }}
       - name: Create output directories
         run: mkdir -p emit/python emit/typescript
-      - name: Full backend battery (python, background)
+      - name: Start the full backend batteries (background)
         env:
-          TARGET: ${{ matrix.target }}
-        run: >-
-          integ/scripts/background.sh start full-python
-          './python/.venv/bin/python integ/runners/python/main.py
-          --target "$TARGET" --strict --emit "$GITHUB_WORKSPACE/emit/python/$TARGET.json"'
-      - name: Full backend battery (typescript)
-        working-directory: integ
-        env:
-          TARGET: ${{ matrix.target }}
-        run: >-
-          pnpm exec tsx $TSX_V8_FLAGS runners/typescript/main.ts
-          --target "$TARGET" --strict --emit "$GITHUB_WORKSPACE/emit/typescript/$TARGET.json"
-      - name: Full backend battery (python)
+          FIRST: ${{ matrix.first }}
+          SECOND: ${{ matrix.second }}
+        run: |
+          for target in "$FIRST" "$SECOND"; do
+            integ/scripts/background.sh start "python-$target" \
+              "./python/.venv/bin/python integ/runners/python/main.py --target $target --strict --emit $GITHUB_WORKSPACE/emit/python/$target.json"
+            integ/scripts/background.sh start "typescript-$target" \
+              "cd integ && pnpm exec tsx \$TSX_V8_FLAGS runners/typescript/main.ts --target $target --strict --emit $GITHUB_WORKSPACE/emit/typescript/$target.json"
+          done
+      - name: Full backend battery (typescript, ${{ matrix.first }})
         if: ${{ !cancelled() }}
-        run: integ/scripts/background.sh wait full-python
+        run: integ/scripts/background.sh wait "typescript-${{ matrix.first }}"
+      - name: Full backend battery (typescript, ${{ matrix.second }})
+        if: ${{ !cancelled() }}
+        run: integ/scripts/background.sh wait "typescript-${{ matrix.second }}"
+      - name: Full backend battery (python, ${{ matrix.first }})
+        if: ${{ !cancelled() }}
+        run: integ/scripts/background.sh wait "python-${{ matrix.first }}"
+      - name: Full backend battery (python, ${{ matrix.second }})
+        if: ${{ !cancelled() }}
+        run: integ/scripts/background.sh wait "python-${{ matrix.second }}"
       - name: Keep the python battery outputs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: shared-full-python-${{ matrix.target }}
+          name: shared-full-python-${{ matrix.first }}
           path: emit/python
           if-no-files-found: error
           retention-days: 1
@@ -68,7 +92,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: shared-full-typescript-${{ matrix.target }}
+          name: shared-full-typescript-${{ matrix.first }}
           path: emit/typescript
           if-no-files-found: error
           retention-days: 1

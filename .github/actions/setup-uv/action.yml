@@ -31,6 +31,16 @@ inputs:
       every job that syncs the venv about three minutes; a job that checks
       the install users get passes `release`.
     default: ci
+  only-find-build:
+    description: >-
+      Only say, as `build-cache-hit`, whether the build of mirage._rs for
+      this rust/ is kept: nothing is restored and uv is not installed. A job
+      that builds it for the jobs that wait on it asks first.
+    default: "false"
+outputs:
+  build-cache-hit:
+    description: Whether the build of mirage._rs for exactly this rust/ is kept.
+    value: ${{ steps.found.outputs.cache-hit || steps.cache.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -64,8 +74,20 @@ runs:
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "key=$prefix$(git rev-parse HEAD:rust)" >> "$GITHUB_OUTPUT"
 
+    # The path is part of what names an entry, so it is the one the entry
+    # was saved from.
+    - name: Look for the build of mirage._rs
+      id: found
+      if: inputs.only-find-build == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.build.outputs.dir }}
+        key: ${{ steps.build.outputs.key }}
+        lookup-only: true
+
     - name: Cache the build of mirage._rs
       id: cache
+      if: inputs.only-find-build != 'true'
       uses: actions/cache@v6
       with:
         path: ${{ steps.build.outputs.dir }}
@@ -78,7 +100,7 @@ runs:
     # the dating step below would pass them off as this tree's. Without a
     # fingerprint cargo always builds a crate, so theirs go.
     - name: Drop the workspace's crates from another tree's build
-      if: steps.cache.outputs.cache-hit != 'true'
+      if: inputs.only-find-build != 'true' && steps.cache.outputs.cache-hit != 'true'
       shell: bash
       env:
         DIR: ${{ steps.build.outputs.dir }}
@@ -107,6 +129,7 @@ runs:
         find "${{ steps.build.outputs.dir }}" -exec touch -t "$stamp" {} +
 
     - uses: astral-sh/setup-uv@v7
+      if: inputs.only-find-build != 'true'
       with:
         version: "0.12.9"
         enable-cache: true

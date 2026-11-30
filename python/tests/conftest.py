@@ -15,9 +15,11 @@
 import asyncio
 import importlib
 import os
+import re
 import resource
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -33,6 +35,9 @@ from tests.fixtures.kit_fake import serve
 _soft, _hard = resource.getrlimit(resource.RLIMIT_NOFILE)
 if _soft < 8192:
     resource.setrlimit(resource.RLIMIT_NOFILE, (min(8192, _hard), _hard))
+
+_TEST_DEF = re.compile(rb"^[ \t]*(?:async[ \t]+)?def test_", re.MULTILINE)
+_SHARD_OF_EACH_FILE = pytest.StashKey[dict[Path, int]]()
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -65,34 +70,80 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--shard",
         default=None,
-        help="run every Nth collected test, starting at the Kth (K/N)",
+        help="run the Kth of N shares of the test files (K/N)",
     )
 
 
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
-    """Keep this shard's share of the collected tests.
-
-    Every Nth test from the Kth, so the shards stay the same size as tests
-    come and go, and every xdist worker, collecting the same list, keeps the
-    same share.
+def _shard(config: pytest.Config) -> tuple[int, int] | None:
+    """Read ``--shard K/N`` as a zero-based shard and the shard count.
 
     Args:
         config (pytest.Config): the run's configuration.
-        items (list[pytest.Item]): the collected tests, narrowed in place.
+
+    Returns:
+        tuple[int, int] | None: the shard and the count, or None for a run
+            that is not split.
     """
     shard = config.getoption("--shard")
     if shard is None:
-        return
+        return None
     index, count = (int(part) for part in shard.split("/"))
     if not 1 <= index <= count:
         raise pytest.UsageError(f"--shard {shard}: K must be 1 to N")
-    kept = items[index - 1 :: count]
-    config.hook.pytest_deselected(
-        items=[item for n, item in enumerate(items) if n % count != index - 1]
-    )
-    items[:] = kept
+    return index - 1, count
+
+
+def _shard_of_each_file(root: Path, count: int) -> dict[Path, int]:
+    """Deal the test files under ``root`` out to ``count`` shards.
+
+    In path order, each file to the shard holding the fewest test functions
+    so far, counted from the source, so the shards stay the same size as
+    tests come and go and every xdist worker, reading the same tree, deals
+    the same hands.
+
+    Args:
+        root (Path): the directory the test files live under.
+        count (int): how many shards there are.
+
+    Returns:
+        dict[Path, int]: each test file's zero-based shard.
+    """
+    held = [0] * count
+    shard_of: dict[Path, int] = {}
+    for path in sorted(root.rglob("test_*.py")):
+        shard = held.index(min(held))
+        shard_of[path] = shard
+        held[shard] += len(_TEST_DEF.findall(path.read_bytes()))
+    return shard_of
+
+
+def pytest_ignore_collect(
+    collection_path: Path, config: pytest.Config
+) -> bool | None:
+    """Leave another shard's test files uncollected.
+
+    A shard is a share of the files, not of the tests: collecting is
+    importing, a quarter of a shard's time under coverage when each one
+    imported every file to keep every other test. A file the deal did not
+    see is collected by every shard, so no test can fall between them.
+
+    Args:
+        collection_path (Path): the file or directory pytest is about to
+            collect.
+        config (pytest.Config): the run's configuration.
+
+    Returns:
+        bool | None: True for a file another shard runs, else None.
+    """
+    shard = _shard(config)
+    if shard is None:
+        return None
+    index, count = shard
+    shard_of = config.stash.get(_SHARD_OF_EACH_FILE, None)
+    if shard_of is None:
+        shard_of = _shard_of_each_file(Path(__file__).parent, count)
+        config.stash[_SHARD_OF_EACH_FILE] = shard_of
+    return True if shard_of.get(collection_path, index) != index else None
 
 
 @pytest.fixture(autouse=True)
