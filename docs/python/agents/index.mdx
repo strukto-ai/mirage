@@ -21,7 +21,8 @@ language the app is in.
 
 ## Agent SDKs
 
-The app holds the workspace and hands it to the framework.
+The app holds the workspace and hands it to the framework. Haystack
+connects to one the `mirage` CLI serves over MCP.
 
 | Framework | Install | Hand it | The agent gets |
 | --- | --- | --- | --- |
@@ -31,7 +32,7 @@ The app holds the workspace and hands it to the framework.
 | <img noZoom src="/images/openai-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[OpenAI Agents](/python/agents/openai-agents) | `mirage-ai[openai]` | `MirageShellExecutor(ws)`, `MirageEditor(ws)`, `MirageSandboxClient(ws)` | its shell, patch and sandbox tools, run in Mirage |
 | <img noZoom src="/images/langchain-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[LangChain Deep Agents](/python/agents/langchain) | `mirage-ai[deepagents]` | `LangchainWorkspace(ws)` | its file and shell tools, run in Mirage |
 | <img noZoom src="/images/pydantic-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Pydantic AI](/python/agents/pydantic-ai) | `mirage-ai[pydantic-ai]` | `MirageWorkspace(ws)` | its file and shell tools, run in Mirage |
-| <img noZoom src="/images/haystack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Haystack](/python/agents/haystack) | `mcp-haystack` | `MCPToolset(...)` running `mirage mcp` | Mirage's seven tools |
+| <img noZoom src="/images/haystack-logo.svg" alt="" style={{ display: 'inline', width: '1em', height: '1em', margin: '0 0.4em 0 0', verticalAlign: '-0.125em' }} />[Haystack](/python/agents/haystack) | `mcp-haystack`, `mirage-ai` CLI | `MCPToolset(...)` running `mirage mcp -w ID` | Mirage's seven tools |
 
 Mirage's seven tools are the session's
 [`session.tools`](/python/access/in-app#session-tools): `shell`, `read`,

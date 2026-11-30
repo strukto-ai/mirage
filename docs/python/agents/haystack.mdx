@@ -4,7 +4,7 @@ description: Give a Haystack Agent Mirage's seven tools over a workspace through
 icon: /images/haystack-logo.svg
 ---
 
-[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. Its [MCP integration](https://docs.haystack.deepset.ai/docs/mcptoolset) connects an `Agent` to `mirage mcp`, so the agent gets Mirage's seven tools over a workspace: `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
+[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. Its [MCP integration](https://docs.haystack.deepset.ai/docs/mcptoolset) connects an `Agent` to `mirage mcp`, so the agent gets Mirage's seven tools over a workspace.
 
 ## Install
 
@@ -26,10 +26,8 @@ npm install -g @struktoai/mirage-cli
 ## Workspace
 
 ```yaml workspace.yaml
-workspace_id: haystack
 mounts:
-  /data: { vfs: disk, mode: write, config: { root: ./data } }
-profile: agent
+  /data: { vfs: disk, mode: write, config: { root: /Users/me/project/data } }
 profiles:
   agent:
     commands:
@@ -38,9 +36,14 @@ profiles:
       curl: ask
     paths:
       hide: [/data/.env]
+profile: agent
 ```
 
-`profile: agent` is the profile the agent's session runs under. `workspace_id` names the workspace, so you can answer its [asks](#asks) from the CLI; it then outlives the agent, as a named workspace does.
+```bash
+mirage workspace create workspace.yaml --id haystack
+```
+
+`profile: agent` is the profile the agent's session runs under. The examples below assume `/Users/me/project/data` holds `notes.txt` and `.env`. The workspace keeps the config it was created with: to change a rule, run `mirage workspace delete haystack` and create it again.
 
 ## Usage
 
@@ -52,9 +55,9 @@ from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.dataclasses import ChatMessage
 from haystack_integrations.tools.mcp import MCPToolset, StdioServerInfo
 
-tools = MCPToolset(StdioServerInfo(command="mirage", args=["mcp", "workspace.yaml"]))
+tools = MCPToolset(StdioServerInfo(command="mirage", args=["mcp", "-w", "haystack"]))
 
-agent = Agent(chat_generator=OpenAIChatGenerator(), tools=tools)
+agent = Agent(chat_generator=OpenAIChatGenerator(model="gpt-6.1-sol"), tools=tools)
 result = agent.run(messages=[
     ChatMessage.from_user("How many lines in /data/notes.txt mention 'alert'?"),
 ])
@@ -62,7 +65,9 @@ print(result["messages"][-1].text)
 tools.close()
 ```
 
-`mirage mcp` starts the Mirage server if it is not running. For a workspace on a server elsewhere, connect by URL with a [token](/home/access/mcp#auth):
+`mirage mcp` starts the Mirage server when it is not running.
+
+For a server elsewhere, add the URL's host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server), create `haystack` there after [`mirage login https://mirage.example.com`](/home/access/cli#log-in), and connect by URL with a [token](/home/access/mcp#auth):
 
 ```python
 from haystack.utils import Secret
@@ -74,25 +79,32 @@ tools = MCPToolset(StreamableHttpServerInfo(
 ))
 ```
 
-[MCP](/home/access/mcp#tools) lists every tool and its parameters.
+## Tools
+
+`mirage mcp` serves the session's seven tools: `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`. It carries only the ones the session's profile leaves it. [MCP](/home/access/mcp#tools) lists each tool and its parameters.
 
 ## Guarding the agent
 
-The profile is enforced inside Mirage, on every tool and every command as it runs, including one nested in `eval`, `xargs` or `bash -c`. With the workspace above:
+Mirage enforces the profile itself:
 
-| Call | Answer |
+- `commands` judges every command `shell` runs, including one nested in `eval`, `xargs` or `bash -c`, and the `ls` and `grep` tools. The `read`, `write`, `edit` and `glob` tools run no command, so `rm: deny` does not stop `write` from overwriting a file.
+- `paths` and mount modes reach every tool: no tool can read, list or write a hidden path, and a `mode: read` mount refuses every write.
+
+With the workspace above:
+
+| Call | The agent reads |
 | --- | --- |
-| `shell`: `ls -A /data` | `notes.txt`; the hidden `.env` is not listed |
+| `shell`: `ls -A /data` | `notes.txt` |
 | `shell`: `cat /data/.env` | `cat: /data/.env: No such file or directory` |
-| `shell`: `eval "rm /data/notes.txt"` | `rm: Permission denied` |
-| `read`: `/data/.env` | not found |
-| `shell`: `curl -s https://example.com` | `curl: Permission denied`, `requires approval` |
+| `shell`: `eval "rm /data/notes.txt"` | `rm: Permission denied`, `policy denied: rm is not allowed` |
+| `read`: `/data/.env` | `Error: file '/data/.env' not found` |
+| `shell`: `curl -s https://example.com` | `curl: Permission denied`, `requires approval: no standing approval (ask ID)` |
 
 A refused call comes back to the agent as a failed tool call with Mirage's message, so it can try another way. [Session profiles](/home/configuration/session) lists every rule.
 
 ### Asks
 
-An ask does not wait: the call fails, and Mirage keeps it as a pending request until a person answers it. The agent's next try runs once it is allowed:
+An ask does not wait: the call fails, and Mirage keeps a pending ask until a person answers it. Once it is allowed, the same call, tried again, runs:
 
 ```bash
 mirage workspace list-asks -w haystack
