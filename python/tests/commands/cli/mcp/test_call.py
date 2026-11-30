@@ -139,10 +139,12 @@ async def test_a_call_past_the_timeout_exits_1_and_says_so(
     assert after.stdout == b"apple\nbanana\n"
 
 
+# The short timeouts are set once the CLI is built, so only the silent
+# server gets them: listing the fake's tools keeps the real ones, which a
+# loaded runner can need, as the TypeScript twin sets its limit after
+# installing.
 @pytest.mark.asyncio
 async def test_a_server_that_never_opens_a_session_times_out(monkeypatch):
-    monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
-    monkeypatch.setattr("mcp.client.session.DISCOVER_TIMEOUT_SECONDS", 1.5)
     held: list[asyncio.StreamWriter] = []
     silent = await asyncio.start_server(
         lambda _, writer: held.append(writer), "127.0.0.1", 0
@@ -150,6 +152,8 @@ async def test_a_server_that_never_opens_a_session_times_out(monkeypatch):
     port = silent.sockets[0].getsockname()[1]
     async with served_mcp() as fake:
         cli = await mcp_cli(fake.bearer_config())
+    monkeypatch.setattr("mirage.accessor.mcp.TIMEOUT", 1.0)
+    monkeypatch.setattr("mcp.client.session.DISCOVER_TIMEOUT_SECONDS", 1.5)
     ws = Workspace({"/data": RAMVFS()})
     ws.register_cli("fx", cli, {"url": f"http://127.0.0.1:{port}/mcp"})
     try:
