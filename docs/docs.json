@@ -282,6 +282,7 @@
                 "pages": [
                   "home/setup/gcal",
                   "home/setup/notion",
+                  "home/setup/onenote",
                   "home/setup/trello"
                 ]
               },
@@ -652,6 +653,7 @@
                 "pages": [
                   "python/vfs/gcal",
                   "python/vfs/notion",
+                  "python/vfs/onenote",
                   "python/vfs/trello"
                 ]
               },
@@ -932,6 +934,7 @@
                 "pages": [
                   "typescript/vfs/gcal",
                   "typescript/vfs/notion",
+                  "typescript/vfs/onenote",
                   "typescript/vfs/trello"
                 ]
               },

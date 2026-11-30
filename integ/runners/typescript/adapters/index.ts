@@ -88,6 +88,7 @@ import {
   OCIVFS,
   OFFICE,
   OneDriveVFS,
+  OneNoteVFS,
   OutlookVFS,
   PathSpec,
   PDFINFO,
@@ -1316,6 +1317,29 @@ async function openOneDrive(target: Target, options?: OpenOptions): Promise<Open
     cleanup: () => opened.closeAll(),
     faults: `${base}?_tenant=${token}`,
   }
+}
+
+// The Graph OneNote fake (integ/server/onenote/). Each target takes its own
+// account, read off the bearer token the client sends on every call, and a
+// /reset naming that token seeds it with integ/fixtures/onenote/v1.json.
+async function openOneNote(target: Target): Promise<Open> {
+  let base = process.env.ONENOTE_URL ?? ''
+  while (base.endsWith('/')) base = base.slice(0, -1)
+  if (base === '') throw new Error('onenote target requires ONENOTE_URL')
+  const token = `${runId()}-${target.id}`
+  const reset = await fetch(`${base}/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tenants: [token], fixture: 'v1' }),
+  })
+  if (!reset.ok) throw new Error(`onenote reset failed: ${String(reset.status)}`)
+  const mounts: Record<string, OneNoteVFS | RAMVFS> = {}
+  for (const m of target.mounts) {
+    mounts[m.path] =
+      m.vfs === 'ram' ? new RAMVFS() : new OneNoteVFS({ accessToken: token, graphBaseUrl: base })
+  }
+  const ws = new Workspace(mounts, { ...WORKSPACE_OPTIONS, ...permissionOptions(target) })
+  return { ws: ws as unknown as ExecWorkspace, cleanup: () => ws.close() }
 }
 
 // The directory under integ/fixtures/ the outlook fake seeds a mailbox from;
@@ -2637,6 +2661,7 @@ export const ADAPTERS: Record<string, (target: Target, options?: OpenOptions) =>
   box: openBox,
   dropbox: openDropbox,
   onedrive: openOneDrive,
+  onenote: openOneNote,
   outlook: openOutlook,
   sharepoint: openSharePoint,
   mem0: openMem0,

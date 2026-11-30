@@ -597,6 +597,7 @@ export const VFSName = Object.freeze({
   GSLIDES: 'gslides',
   GDRIVE: 'gdrive',
   ONEDRIVE: 'onedrive',
+  ONENOTE: 'onenote',
   OUTLOOK: 'outlook',
   SHAREPOINT: 'sharepoint',
   DROPBOX: 'dropbox',

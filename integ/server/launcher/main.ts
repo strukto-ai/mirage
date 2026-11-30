@@ -36,6 +36,7 @@ import { mailBackend } from '../mail/backend.ts'
 import { mem0Fake } from '../mem0/fake.ts'
 import { notionFake } from '../notion/fake.ts'
 import { onedriveFake } from '../onedrive/fake.ts'
+import { onenoteFake } from '../onenote/fake.ts'
 import { outlookFake } from '../outlook/fake.ts'
 import { outlookBackend } from '../outlook/imap.ts'
 import { slackFake } from '../slack/fake.ts'
@@ -164,6 +165,7 @@ const REGISTRY: Record<string, Entry> = {
   mem0: plain(mem0Fake),
   notion: plain(notionFake),
   onedrive: plain(onedriveFake),
+  onenote: plain(onenoteFake),
   outlook: withArms(outlookFake, async (runtime, o) =>
     startMailArms(
       outlookBackend(runtime),

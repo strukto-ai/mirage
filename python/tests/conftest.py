@@ -182,6 +182,14 @@ def graph_origin() -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
+def onenote_origin() -> Iterator[str]:
+    """The integ Microsoft Graph OneNote fake's origin, one fake for every
+    test that asks."""
+    with serve("onenote") as origin:
+        yield origin
+
+
+@pytest.fixture(scope="session")
 def outlook_origin() -> Iterator[str]:
     """The integ Microsoft Graph mail (Outlook) fake's origin, one fake for
     every test that asks."""

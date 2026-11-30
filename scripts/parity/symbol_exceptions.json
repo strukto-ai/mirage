@@ -1958,6 +1958,11 @@
     "resolveOutlookConfig": "A config built in code never passes the zod schema, so the accessor resolves the fields itself; pydantic validates an OutlookConfig as it is built."
    }
   },
+  "accessor/onenote": {
+   "typescript_only": {
+    "resolveOneNoteConfig": "A config built in code never passes the zod schema, so the accessor resolves the fields itself; pydantic validates a OneNoteConfig as it is built."
+   }
+  },
   "machine/e2b/constants": {
    "typescript_only": {
     "NEVER_CONNECTED": "The cause codes of a fetch that never reached E2B (refused, name not resolved); Python's httpx raises one class for them, ConnectError, which the handle matches directly."
