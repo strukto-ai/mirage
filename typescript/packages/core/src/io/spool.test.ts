@@ -41,6 +41,13 @@ it.each([-1, 0])('requires a positive spool buffer size, got %s', (size) => {
   expect(() => new ByteSpool(0, size)).toThrow('buffer size')
 })
 
+// Byte for byte. Deep equality walks a typed array an element at a time: a
+// quarter of a second for one of these on a fast machine and about four on
+// a slow runner, where a case met the 5 s limit.
+function same(got: Uint8Array, want: Uint8Array): boolean {
+  return got.length === want.length && got.every((byte, i) => byte === want[i])
+}
+
 function placed(stored: Uint8Array, at: number, part: Uint8Array): Uint8Array {
   const out = new Uint8Array(Math.max(stored.length, at + part.length))
   out.set(stored)
@@ -72,8 +79,8 @@ it.each([0, 13, 2000000])('spills, replays and reads windows with budget %s', as
     expect(spool.size).toBe(expected.length)
     expect(await spool.read(262141, 11)).toEqual(expected.slice(262141, 262152))
     expect(await spool.read(0, 9)).toEqual(expected.slice(0, 9))
-    expect(await spool.read(16383, 40000)).toEqual(expected.slice(16383, 56383))
-    expect(await materialize(spool.stream())).toEqual(expected)
+    expect(same(await spool.read(16383, 40000), expected.slice(16383, 56383))).toBe(true)
+    expect(same(await materialize(spool.stream()), expected)).toBe(true)
     expect(await materialize(spool.stream(70000, 5000))).toEqual(expected.slice(70000, 75000))
     expect(await spool.read(expected.length, 8)).toEqual(new Uint8Array())
   } finally {
@@ -247,7 +254,7 @@ it.each([0, 2000000])('overwrites cached and cross-block windows with budget %s'
     await spool.write(16380, new Uint8Array(20).fill(120))
     expect(spool.size).toBe(expected.length)
     expect(await spool.read(16380, 20)).toEqual(expected.slice(16380, 16400))
-    expect(await materialize(spool.stream())).toEqual(expected)
+    expect(same(await materialize(spool.stream()), expected)).toBe(true)
     for (const offset of [-1, expected.length])
       await expect(spool.write(offset, Uint8Array.of(1))).rejects.toThrow('within its size')
     await spool.append(Uint8Array.of(1, 2))

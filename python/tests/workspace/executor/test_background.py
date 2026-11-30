@@ -398,14 +398,27 @@ async def test_a_held_job_write_that_fails_leaves_the_line_running(
 
 @pytest.mark.asyncio
 async def test_a_job_writes_the_file_after_its_redirect_is_canceled():
+    # The cancel comes once the job runs, and the read once the job has
+    # ended, with no clock between them. A cancel 50 ms in ended a line
+    # that a slow runner had not got as far as its job: no job, no file.
     ws = _workspace()
     cancel = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.05, cancel.set)
-    with pytest.raises(MirageAbortError):
-        await ws.shell(
-            "{ { sleep .1; echo late; } & sleep 5; } > /m/out", cancel=cancel
-        )
-    result = await ws.shell("sleep .3; cat /m/out")
+
+    async def cancel_once_the_job_runs() -> None:
+        while ws.job_table.get(1, ws.default_session_id) is None:
+            await asyncio.sleep(0.005)
+        cancel.set()
+
+    canceling = asyncio.create_task(cancel_once_the_job_runs())
+    try:
+        with pytest.raises(MirageAbortError):
+            await ws.shell(
+                "{ { sleep .5; echo late; } & sleep 5; } > /m/out",
+                cancel=cancel,
+            )
+    finally:
+        canceling.cancel()
+    result = await ws.shell("wait; cat /m/out")
     assert await result.stdout_str() == "late\n"
 
 
