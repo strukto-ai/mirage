@@ -690,8 +690,9 @@ class Namespace:
             del self._nodes[path]
         self._nodes.update(landed)
         self._links = None
-        for path, meta in landed:
-            await self._store.set(path, meta.to_fields())
+        await self._store.set_many(
+            {path: meta.to_fields() for path, meta in landed}
+        )
         await self._store.delete([path for path, _meta in moved])
         return len(moved)
 

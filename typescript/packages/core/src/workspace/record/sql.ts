@@ -12,9 +12,10 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { isRecord } from '../../utils/records.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
-import type { SqlDriver } from '../../vfs/sql/types.ts'
-import { generationOf, type RecordClient, type RecordFields } from './types.ts'
+import type { SqlDriver, SqlRow } from '../../vfs/sql/types.ts'
+import { generationOf, type RecordClient, type RecordEntry, type RecordFields } from './types.ts'
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS mirage_records (
   scope TEXT NOT NULL, name TEXT NOT NULL, fields TEXT NOT NULL, generation BIGINT NOT NULL,
@@ -23,6 +24,7 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS mirage_records (
 /** Every statement the sql record client runs, by name. Mirrors Python's `RECORD_SQL`. */
 export const RECORD_SQL = {
   get: 'SELECT fields, generation FROM mirage_records WHERE scope = ? AND name = ?',
+  getAll: 'SELECT name, fields, generation FROM mirage_records WHERE scope = ?',
   put: 'INSERT INTO mirage_records (scope, name, fields, generation) VALUES (?, ?, ?, ?) ON CONFLICT (scope, name) DO UPDATE SET fields = excluded.fields, generation = excluded.generation',
   insertNew:
     'INSERT INTO mirage_records (scope, name, fields, generation) VALUES (?, ?, ?, ?) ON CONFLICT (scope, name) DO NOTHING RETURNING name',
@@ -32,6 +34,12 @@ export const RECORD_SQL = {
   delete: 'DELETE FROM mirage_records WHERE scope = ? AND name = ?',
   clear: 'DELETE FROM mirage_records WHERE scope = ?',
 } as const
+
+function entry(row: SqlRow): RecordEntry {
+  const fields: unknown = JSON.parse(String(row.fields))
+  if (!isRecord(fields)) throw new Error('record fields must be a JSON object')
+  return [fields, String(row.generation)]
+}
 
 /**
  * A keyed-record client over any `SqlDriver`'s database: one JSON record per
@@ -62,18 +70,26 @@ export class SqlRecordClient implements RecordClient {
   async get(name: string): Promise<[RecordFields | null, string]> {
     const row = (await (await this.db()).query(RECORD_SQL.get, [this.scope, name]))[0]
     if (row === undefined) return [null, '']
-    return [JSON.parse(String(row.fields)) as RecordFields, String(row.generation)]
+    return entry(row)
   }
 
-  async put(name: string, fields: RecordFields): Promise<void> {
-    await (
-      await this.db()
-    ).batch([
-      {
-        sql: RECORD_SQL.put,
-        params: [this.scope, name, JSON.stringify(fields), generationOf(fields)],
-      },
-    ])
+  async getAll(): Promise<Map<string, RecordEntry>> {
+    const rows = await (await this.db()).query(RECORD_SQL.getAll, [this.scope])
+    rows.sort((a, b) => compareCodePoints(String(a.name), String(b.name)))
+    return new Map(rows.map((row) => [String(row.name), entry(row)]))
+  }
+
+  put(name: string, fields: RecordFields): Promise<void> {
+    return this.putMany(new Map([[name, fields]]))
+  }
+
+  async putMany(fieldsByName: ReadonlyMap<string, RecordFields>): Promise<void> {
+    if (fieldsByName.size === 0) return
+    const statements = [...fieldsByName].map(([name, fields]) => ({
+      sql: RECORD_SQL.put,
+      params: [this.scope, name, JSON.stringify(fields), generationOf(fields)],
+    }))
+    await (await this.db()).batch(statements)
   }
 
   async casPut(name: string, fields: RecordFields, expectedGeneration: number): Promise<boolean> {

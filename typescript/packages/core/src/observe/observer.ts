@@ -30,6 +30,7 @@ import { CHUNK_SIZE } from '../io/cooperative.ts'
 import type { IOResult } from '../io/types.ts'
 import { YieldBudget } from '../io/yield_budget.ts'
 import type { JsonObject } from '../types.ts'
+import { concat } from '../utils/bytes.ts'
 import { SystemClock, type Clock } from '../utils/clock.ts'
 import { utcDateFolder } from '../utils/dates.ts'
 import { sha256Hex } from '../utils/hash.ts'
@@ -68,6 +69,7 @@ const KNOWN_EVENTS = new Set<string>([
   EVENT_RESULT,
   EVENT_VFS,
 ])
+const APPEND_BYTES = 1024 * 1024
 
 function envVar(name: string): string | undefined {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
@@ -333,33 +335,29 @@ export class Observer {
   }
 
   /**
-   * The newest stamp `session` holds, null when it holds none. Read once per
-   * session, from that session's files only (the files its history view
-   * reads); an entry stamped while they are read is newer still and is kept.
+   * Load the session's newest stamp from its log files on first use.
+   * Keep any newer stamp assigned while those files are read.
    */
-  private async floor(session: string): Promise<number | null> {
-    const known = this.newest.get(session)
-    if (known !== undefined) return known
-    const found = newestStamp(
-      parseFiles(await this._store.readMatching(`/${await sessionFile(session)}`)),
-    )
-    const floor = later(found, this.newest.get(session) ?? null)
-    this.newest.set(session, floor)
-    return floor
+  private async loadFloor(session: string, file: string): Promise<void> {
+    if (this.newest.has(session)) return
+    const found = newestStamp(parseFiles(await this._store.readMatching(`/${file}`)))
+    this.newest.set(session, later(found, this.newest.get(session) ?? null))
+  }
+
+  private stamp(entry: LogEntry): LogEntry {
+    const floor = this.newest.get(entry.session) ?? null
+    return floor !== null && entry.timestamp < floor
+      ? Object.assign(Object.create(LogEntry.prototype) as LogEntry, entry, { timestamp: floor })
+      : entry
   }
 
   private async log(entry: LogEntry): Promise<void> {
-    const floor = await this.floor(entry.session)
-    const stamped =
-      floor !== null && entry.timestamp < floor
-        ? Object.assign(Object.create(LogEntry.prototype) as LogEntry, entry, { timestamp: floor })
-        : entry
+    const file = await sessionFile(entry.session)
+    await this.loadFloor(entry.session, file)
+    const stamped = this.stamp(entry)
     this.newest.set(stamped.session, stamped.timestamp)
-    const line = new TextEncoder().encode(stamped.toJsonLine() + '\n')
-    await this._store.append(
-      `/${utcDateFolder(stamped.timestamp)}/${await sessionFile(stamped.session)}`,
-      line,
-    )
+    const data = new TextEncoder().encode(stamped.toJsonLine() + '\n')
+    await this._store.append(`/${utcDateFolder(stamped.timestamp)}/${file}`, data)
   }
 
   /**
@@ -655,32 +653,62 @@ export class Observer {
     cwd?: string,
     line?: string,
   ): Promise<void> {
-    // TODO: batch the vfs lines and the result line into a single
-    // store.append so one typed line costs one roundtrip and lands
-    // atomically in the store. A store whose append never suspends still
-    // lets the loop run between a long line's records.
     const started = line === undefined ? undefined : this.started.get(line)
     if (line !== undefined) {
       if (started === undefined) return
       this.started.delete(line)
-    }
-    const budget = new YieldBudget()
-    for (const rec of opRecords) {
-      const pending = budget.run()
-      if (pending !== undefined) await pending
-      await this.logOp(rec, session, cwd, line)
     }
     const out = await io.materializeStdout()
     const err = await io.materializeStderr()
     const decoder = new TextDecoder('utf-8', { fatal: false })
     const stdout = decoder.decode(out).slice(0, STDOUT_TRUNCATE)
     const stderr = decoder.decode(err).slice(0, STDOUT_TRUNCATE)
+    const file = await sessionFile(session)
+    await this.loadFloor(session, file)
+    const encoder = new TextEncoder()
+    let day = ''
+    const lines: Uint8Array[] = []
+    let size = 0
+    const standalone: OpRecord[] = []
+
+    const flush = async (): Promise<void> => {
+      const [first] = lines
+      const chunk = lines.length === 1 && first !== undefined ? first : concat(lines)
+      await this._store.append(`/${day}/${file}`, chunk)
+      for (const rec of standalone) callSpan(this.workspaceId, this.machine, rec, session)
+      lines.length = 0
+      standalone.length = 0
+      size = 0
+    }
+
+    const stage = (entry: LogEntry, rec?: OpRecord): Promise<void> | undefined => {
+      const stamped = this.stamp(entry)
+      const nextDay = utcDateFolder(stamped.timestamp)
+      const data = encoder.encode(stamped.toJsonLine() + '\n')
+      if (size > 0 && (day !== nextDay || size + data.byteLength > APPEND_BYTES)) {
+        return flush().then(() => stage(entry, rec))
+      }
+      this.newest.set(session, stamped.timestamp)
+      day = nextDay
+      lines.push(data)
+      size += data.byteLength
+      if (rec !== undefined) standalone.push(rec)
+      return undefined
+    }
+
+    const budget = new YieldBudget()
+    for (const rec of opRecords) {
+      const pending = budget.run()
+      if (pending !== undefined) await pending
+      const write = stage(
+        LogEntry.fromOpRecord(rec, session, cwd, line),
+        line === undefined ? rec : undefined,
+      )
+      if (write !== undefined) await write
+    }
     const now = this.nowMs()
     const took =
       started === undefined ? undefined : Math.round((this.clock.monotonic() - started[1]) * 1000)
-    if (started !== undefined && took !== undefined) {
-      endLine(started[2], [started[0], started[0] + took], io.exitCode, [out, err])
-    }
     const init: LogEntryInit = {
       type: EVENT_RESULT,
       session,
@@ -692,7 +720,12 @@ export class Observer {
     if (cwd !== undefined) init.cwd = cwd
     if (line !== undefined) init.parent = line
     if (took !== undefined) init.durationMs = took
-    await this.log(new LogEntry(init))
+    const write = stage(new LogEntry(init))
+    if (write !== undefined) await write
+    if (started !== undefined && took !== undefined) {
+      endLine(started[2], [started[0], started[0] + took], io.exitCode, [out, err])
+    }
+    await flush()
   }
 
   /** Append a command entry without an execution (history -s). */

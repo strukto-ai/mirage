@@ -294,11 +294,13 @@ async def test_mutations_write_through_to_store(registry):
 class _ReadingStore(RAMNamespaceStore):
     # A durable store yields on every write, and a read gets in there.
     namespace: Namespace | None = None
+    reads = 0
 
     async def set(self, path: str, fields: NodeFields) -> None:
         await asyncio.sleep(0)
         if self.namespace is not None:
             self.namespace.symlink_targets()
+            self.reads += 1
         await super().set(path, fields)
 
 
@@ -312,6 +314,7 @@ async def test_rename_under_moves_every_link_a_read_between_writes_sees(
     await namespace.symlink("/data/src/b", "/t2", 1.0)
     store.namespace = namespace
     assert await namespace.rename_under("/data/src", "/data/dst") == 2
+    assert store.reads == 2
     assert dict(namespace.symlink_targets()) == {
         "/data/dst/a": "/t1",
         "/data/dst/b": "/t2",

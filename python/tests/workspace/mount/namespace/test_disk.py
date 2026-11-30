@@ -12,9 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from unittest.mock import patch
+
 import pytest
 
 from mirage.workspace.mount.namespace.disk import DiskNamespaceStore
+from mirage.workspace.mount.namespace.namespace import Namespace
+from mirage.workspace.record.disk import DiskRecordClient
 
 
 @pytest.mark.asyncio
@@ -59,4 +63,36 @@ async def test_cas_set_checks_the_record_generation(tmp_path):
     assert await store.cas_set("/legacy", {"mode": 3, "generation": 2}, 1)
     assert (await store.load())["/legacy"] == {"mode": 3, "generation": 2}
     assert not list(tmp_path.glob("*.lock"))
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_rename_under_writes_destinations_under_one_lock(
+    tmp_path, registry
+):
+    store = DiskNamespaceStore(str(tmp_path))
+    namespace = Namespace(registry, store=store)
+    await namespace.symlink("/data/old/a", "/a", 1.0)
+    await namespace.symlink("/data/old/b", "/b", 1.0)
+    with (
+        patch.object(
+            DiskRecordClient,
+            "lock",
+            autospec=True,
+            side_effect=DiskRecordClient.lock,
+        ) as lock,
+        patch.object(
+            DiskRecordClient,
+            "put",
+            autospec=True,
+            side_effect=DiskRecordClient.put,
+        ) as put,
+    ):
+        assert await namespace.rename_under("/data/old", "/data/new") == 2
+    assert lock.await_count == 2
+    assert [set(call.args[2]["nodes"]) for call in put.await_args_list] == [
+        {"/data/old/a", "/data/old/b", "/data/new/a", "/data/new/b"},
+        {"/data/new/a", "/data/new/b"},
+    ]
+    assert set(await store.load()) == {"/data/new/a", "/data/new/b"}
     await store.close()

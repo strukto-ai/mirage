@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { MountMode } from '../../../types.ts'
@@ -359,8 +359,9 @@ describe('Namespace + NamespaceStore', () => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
     await ws.namespace.symlink('/data/src/a', '/t1', 1)
     await ws.namespace.symlink('/data/src/b', '/t2', 1)
-    store.read = () => ws.namespace.symlinkTargets()
+    store.read = vi.fn(() => ws.namespace.symlinkTargets())
     expect(await ws.namespace.renameUnder('/data/src', '/data/dst')).toBe(2)
+    expect(store.read).toHaveBeenCalledTimes(2)
     expect(new Map(ws.namespace.symlinkTargets())).toEqual(
       new Map([
         ['/data/dst/a', '/t1'],

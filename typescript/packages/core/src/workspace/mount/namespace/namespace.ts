@@ -506,7 +506,7 @@ export class Namespace {
     for (const [path] of moved) this.nodeTable.delete(path)
     for (const [path, meta] of landed) this.nodeTable.set(path, meta)
     this.links = null
-    for (const [path, meta] of landed) await this.store.set(path, metaToFields(meta))
+    await this.store.setMany(new Map(landed.map(([path, meta]) => [path, metaToFields(meta)])))
     await this.store.delete(moved.map(([path]) => path))
     return moved.length
   }

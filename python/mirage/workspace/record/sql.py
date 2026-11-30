@@ -13,11 +13,15 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from mirage.concurrency.limiter import run_blocking
 from mirage.vfs.sql.types import SqlDriver, SqlRow, SqlStatement, SqlValue
-from mirage.workspace.record.types import RecordFields, generation_of
+from mirage.workspace.record.types import (
+    RecordEntry,
+    RecordFields,
+    generation_of,
+)
 
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS mirage_records ("
@@ -30,6 +34,8 @@ _SCHEMA = (
 RECORD_SQL: dict[str, str] = {
     "get": "SELECT fields, generation FROM mirage_records"
     " WHERE scope = ? AND name = ?",
+    "get_all": "SELECT name, fields, generation FROM mirage_records"
+    " WHERE scope = ?",
     "put": "INSERT INTO mirage_records"
     " (scope, name, fields, generation) VALUES (?, ?, ?, ?)"
     " ON CONFLICT (scope, name) DO UPDATE SET fields = excluded.fields,"
@@ -43,6 +49,13 @@ RECORD_SQL: dict[str, str] = {
     "delete": "DELETE FROM mirage_records WHERE scope = ? AND name = ?",
     "clear": "DELETE FROM mirage_records WHERE scope = ?",
 }
+
+
+def _entry(row: SqlRow) -> RecordEntry:
+    fields = json.loads(str(row["fields"]))
+    if not isinstance(fields, dict):
+        raise ValueError("record fields must be a JSON object")
+    return fields, str(row["generation"])
 
 
 class SqlRecordClient:
@@ -85,9 +98,21 @@ class SqlRecordClient:
         rows = await self._query(RECORD_SQL["get"], (self.scope, name))
         if not rows:
             return None, ""
-        return json.loads(str(rows[0]["fields"])), str(rows[0]["generation"])
+        return _entry(rows[0])
+
+    async def get_all(self) -> dict[str, RecordEntry]:
+        rows = await self._query(RECORD_SQL["get_all"], (self.scope,))
+        rows.sort(key=lambda row: str(row["name"]))
+        return {str(row["name"]): _entry(row) for row in rows}
 
     async def put(self, name: str, fields: RecordFields) -> None:
+        await self.put_many({name: fields})
+
+    async def put_many(
+        self, fields_by_name: Mapping[str, RecordFields]
+    ) -> None:
+        if not fields_by_name:
+            return
         await self._batch(
             [
                 SqlStatement(
@@ -99,6 +124,7 @@ class SqlRecordClient:
                         generation_of(fields),
                     ),
                 )
+                for name, fields in fields_by_name.items()
             ]
         )
 

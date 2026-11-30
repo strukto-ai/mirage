@@ -67,6 +67,13 @@ export class RedisNamespaceStore extends NamespaceStore {
     await c.hSet(this.key, key, JSON.stringify(fields))
   }
 
+  override async setMany(entries: ReadonlyMap<string, RecordFields>): Promise<void> {
+    if (entries.size === 0) return
+    const c = await this.redis.client()
+    const fields = new Map([...entries].map(([key, value]) => [key, JSON.stringify(value)]))
+    await c.hSet(this.key, fields)
+  }
+
   async casSet(key: string, fields: RecordFields, expectedGeneration: number): Promise<boolean> {
     const c = await this.redis.client()
     const result = await c.eval(CAS_SCRIPT, {

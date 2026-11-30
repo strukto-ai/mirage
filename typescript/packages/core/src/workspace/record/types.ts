@@ -18,6 +18,7 @@
  * store this shape; the name each of them uses at its own seam is an alias.
  */
 export type RecordFields = Record<string, unknown>
+export type RecordEntry = [RecordFields, string]
 
 /**
  * Shared cap for every generation-CAS retry loop (session flush, workspace
@@ -26,12 +27,18 @@ export type RecordFields = Record<string, unknown>
  */
 export const CAS_MAX_RETRIES = 3
 
-/**
- * A keyed-record client: one JSON record per name, written with a
- * generation-CAS. `DiskRecordClient` (node) and `S3RecordClient` are the two.
- * Mirrors Python's `RecordClient`.
- */
-export interface RecordClient {
+/** Read the present records in this client's scope with their tokens. */
+interface RecordBulkReader {
+  getAll(): Promise<Map<string, RecordEntry>>
+}
+
+/** Upsert the supplied records using the same semantics as `put`. */
+interface RecordBulkWriter {
+  putMany(fieldsByName: ReadonlyMap<string, RecordFields>): Promise<void>
+}
+
+/** A keyed-record client with generation-CAS and optional bulk operations. */
+export interface RecordClient extends Partial<RecordBulkReader & RecordBulkWriter> {
   get(name: string): Promise<[RecordFields | null, string]>
   put(name: string, fields: RecordFields): Promise<void>
   casPut(name: string, fields: RecordFields, expectedGeneration: number): Promise<boolean>

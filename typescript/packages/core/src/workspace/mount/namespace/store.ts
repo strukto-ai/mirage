@@ -34,6 +34,10 @@ export abstract class NamespaceStore {
   abstract load(): Promise<Map<string, RecordFields>>
   // Upsert one record (a virtual path or a session id) with its full field set.
   abstract set(key: string, fields: RecordFields): Promise<void>
+  // Upsert records without removing other keys.
+  async setMany(entries: ReadonlyMap<string, RecordFields>): Promise<void> {
+    for (const [key, fields] of entries) await this.set(key, fields)
+  }
   /**
    * Write one record iff its stored generation matches.
    *
@@ -65,9 +69,14 @@ export class RecordNamespaceStore extends NamespaceStore {
   }
 
   async load(): Promise<Map<string, RecordFields>> {
+    const out = new Map<string, RecordFields>()
+    if (this.records.getAll !== undefined) {
+      const records = await this.records.getAll()
+      for (const [name, [fields]] of records) out.set(name, fields)
+      return out
+    }
     const names = await this.records.listNames()
     const records = await Promise.all(names.map((name) => this.records.get(name)))
-    const out = new Map<string, RecordFields>()
     names.forEach((name, i) => {
       const fields = records[i]?.[0]
       if (fields != null) out.set(name, fields)
@@ -77,6 +86,15 @@ export class RecordNamespaceStore extends NamespaceStore {
 
   async set(key: string, fields: RecordFields): Promise<void> {
     await this.records.put(key, fields)
+  }
+
+  override async setMany(entries: ReadonlyMap<string, RecordFields>): Promise<void> {
+    if (entries.size === 0) return
+    if (this.records.putMany !== undefined) {
+      await this.records.putMany(entries)
+      return
+    }
+    await Promise.all([...entries].map(([key, fields]) => this.set(key, fields)))
   }
 
   async casSet(key: string, fields: RecordFields, expectedGeneration: number): Promise<boolean> {
@@ -90,7 +108,7 @@ export class RecordNamespaceStore extends NamespaceStore {
   async replaceAll(entries: Map<string, RecordFields>): Promise<void> {
     const stale = (await this.records.listNames()).filter((name) => !entries.has(name))
     await this.records.delete(stale)
-    await Promise.all([...entries].map(([key, fields]) => this.records.put(key, fields)))
+    await this.setMany(entries)
   }
 
   async clear(): Promise<void> {

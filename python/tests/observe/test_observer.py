@@ -51,6 +51,16 @@ from mirage.vfs.ram import RAMVFS
 NEW_YEAR = 1_609_459_200.0
 
 
+class RecordingObserverStore(RAMObserverStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.appends: list[tuple[str, bytes]] = []
+
+    async def append(self, path: str, data: bytes) -> None:
+        self.appends.append((path, data))
+        await super().append(path, data)
+
+
 def test_log_op_writes_jsonl():
     store = RAMObserverStore()
     obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
@@ -111,6 +121,109 @@ def test_a_line_joins_the_listing_when_its_result_is_in():
     assert [e["command"] for e in asyncio.run(obs.command_events())] == [
         "sleep 1"
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_line_appends_its_ops_and_result_together():
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    await obs.log_command("cat /a /b", "s", line="L")
+    store.appends.clear()
+    start = int(NEW_YEAR * 1000)
+    records = [
+        OpRecord("read", "/a", "ram", 1, start + 2, 1),
+        OpRecord("read", "/b", "ram", 1, start + 1, 1),
+    ]
+
+    await obs.log_result(IOResult(stdout=b"ab"), records, "s", line="L")
+
+    ((path, data),) = store.appends
+    assert path == "/2021-01-01/s.jsonl"
+    ops_and_result = [json.loads(line) for line in data.splitlines()]
+    assert [entry["type"] for entry in ops_and_result] == [
+        "vfs",
+        "vfs",
+        "result",
+    ]
+    assert [entry["parent"] for entry in ops_and_result] == ["L"] * 3
+    assert [entry["timestamp"] for entry in ops_and_result] == [start + 2] * 3
+    assert [entry["path"] for entry in ops_and_result[:2]] == ["/a", "/b"]
+    assert ops_and_result[-1]["stdout"] == "ab"
+
+
+@pytest.mark.asyncio
+async def test_a_line_batches_entries_by_their_stamped_utc_day(monkeypatch):
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR - 1))
+    await obs.log_command("cat /a /b /c", "s", line="L")
+    store.appends.clear()
+    midnight = int(NEW_YEAR * 1000)
+    records = [
+        OpRecord("read", "/a", "ram", 1, midnight - 2000, 1),
+        OpRecord("read", "/b", "ram", 1, midnight, 1),
+        OpRecord("read", "/c", "ram", 1, midnight - 1, 1),
+    ]
+    persist = store.append
+
+    async def append(path: str, data: bytes) -> None:
+        await persist(path, data)
+        if path == "/2020-12-31/s.jsonl":
+            await obs.log_op(
+                OpRecord("read", "/other", "ram", 1, midnight + 1, 1), "s"
+            )
+
+    monkeypatch.setattr(store, "append", append)
+
+    await obs.log_result(IOResult(), records, "s", line="L")
+
+    assert [path for path, _ in store.appends] == [
+        "/2020-12-31/s.jsonl",
+        "/2021-01-01/s.jsonl",
+        "/2021-01-01/s.jsonl",
+    ]
+    batches = [
+        [json.loads(line) for line in data.splitlines()]
+        for _, data in store.appends
+    ]
+    assert [[entry.get("path") for entry in batch] for batch in batches] == [
+        ["/a"],
+        ["/other"],
+        ["/b", "/c", None],
+    ]
+    assert [[entry["timestamp"] for entry in batch] for batch in batches] == [
+        [midnight - 1000],
+        [midnight + 1],
+        [midnight + 1] * 3,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_append_chunks_keep_complete_lines_within_the_byte_limit():
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    await obs.log_command("cat files", "s", line="L")
+    store.appends.clear()
+    limit = 1024 * 1024
+    stamp = int(NEW_YEAR * 1000)
+    records = [
+        OpRecord("read", "/" + "é" * 60_000, "ram", 1, stamp, 1),
+    ] * 3 + [OpRecord("read", "/" + "x" * limit, "ram", 1, stamp, 1)]
+
+    await obs.log_result(IOResult(), records, "s", line="L")
+
+    chunks = [data for _, data in store.appends]
+    assert [len(chunk.splitlines()) for chunk in chunks] == [2, 1, 1, 1]
+    assert [len(chunk) <= limit for chunk in chunks] == [
+        True,
+        True,
+        False,
+        True,
+    ]
+    events = (await obs.events("s"))[1:]
+    assert [event["path"] for event in events[:-1]] == [
+        rec.path for rec in records
+    ]
+    assert events[-1]["type"] == "result"
 
 
 def test_a_long_line_lets_the_loop_run_while_it_logs():
@@ -466,6 +579,23 @@ def _exported(monkeypatch) -> InMemorySpanExporter:
         observer_module, "_tracer", lambda: provider.get_tracer("t")
     )
     return exporter
+
+
+@pytest.mark.asyncio
+async def test_a_result_without_a_line_exports_its_vfs_spans(monkeypatch):
+    exporter = _exported(monkeypatch)
+    store = RecordingObserverStore()
+    obs = Observer(store=store, clock=ManualClock(start=NEW_YEAR))
+    stamp = int(NEW_YEAR * 1000)
+    records = [OpRecord("read", "/a", "ram", 1, stamp, 1)] * 2
+
+    await obs.log_result(IOResult(), records, "s")
+
+    assert len(store.appends) == 1
+    assert [span.name for span in exporter.get_finished_spans()] == [
+        "vfs.read",
+        "vfs.read",
+    ]
 
 
 def test_a_finished_line_is_one_span_its_vfs_calls_stay_out_of(monkeypatch):

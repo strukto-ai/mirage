@@ -35,6 +35,7 @@ import { savedVfsBuild } from '@struktoai/mirage-core/workspace/snapshot/state'
 import {
   generationOf,
   type RecordClient,
+  type RecordEntry,
   type RecordFields,
 } from '@struktoai/mirage-core/workspace/record/types'
 import type { MountSnapshot } from '@struktoai/mirage-core/workspace/snapshot/types'
@@ -215,8 +216,21 @@ export class RAMRecordClient implements RecordClient {
     return Promise.resolve([fields === undefined ? null : structuredClone(fields), ''])
   }
 
+  getAll(): Promise<Map<string, RecordEntry>> {
+    const entries = new Map<string, RecordEntry>()
+    for (const [name, fields] of this.records) entries.set(name, [structuredClone(fields), ''])
+    return Promise.resolve(entries)
+  }
+
   put(name: string, fields: RecordFields): Promise<void> {
     this.records.set(name, structuredClone(fields))
+    return Promise.resolve()
+  }
+
+  putMany(fieldsByName: ReadonlyMap<string, RecordFields>): Promise<void> {
+    const entries: [string, RecordFields][] = []
+    for (const [name, fields] of fieldsByName) entries.push([name, structuredClone(fields)])
+    for (const [name, fields] of entries) this.records.set(name, fields)
     return Promise.resolve()
   }
 

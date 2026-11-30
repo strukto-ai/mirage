@@ -29,7 +29,9 @@ import { ops } from '@struktoai/mirage-core/test-utils'
 import { CapacityState, FileType, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { checkMutationContract } from '@struktoai/mirage-core/vfs/testing'
 import { SqlDialect, type SqlDriver, type SqlRow } from '@struktoai/mirage-core/vfs/sql/types'
-import { SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
+import { RecordNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/store'
+import { RECORD_SQL, SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
+import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
 import { SqlWorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/sql'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GIT } from '@struktoai/mirage-core/commands/cli/builtin/git/index'
@@ -1013,6 +1015,51 @@ describe('SqlRecordClient', () => {
     expect(await new SqlRecordClient(driver, 'other/').listNames()).toEqual([])
     expect(await records.listNames()).toEqual(['legacy', 's'])
     await driver.close()
+  })
+
+  it('batches namespace load, replacement and rename', async () => {
+    const driver = new SqliteDriver()
+    const records = new SqlRecordClient(driver, 'nodes')
+    const store = new RecordNamespaceStore(records)
+    const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
+    const old = new Map<string, RecordFields>([
+      ['/data/old/a', { target: '/a', generation: 2 }],
+      ['/data/old/b', { target: '/b' }],
+    ])
+    const batch = vi.spyOn(driver, 'batch')
+    const query = vi.spyOn(driver, 'query')
+    try {
+      await new SqlRecordClient(driver, 'other').put('unused', { target: '/x' })
+      await store.set('/stale', { mode: 1 })
+      batch.mockClear()
+      await store.replaceAll(old)
+      expect(batch.mock.calls.map(([statements]) => statements.map(({ sql }) => sql))).toEqual([
+        [RECORD_SQL.delete],
+        [RECORD_SQL.put, RECORD_SQL.put],
+      ])
+
+      query.mockClear()
+      expect(await store.load()).toEqual(old)
+      expect(query).toHaveBeenCalledExactlyOnceWith(RECORD_SQL.getAll, ['nodes'])
+      expect(await records.get('/data/old/a')).toEqual([old.get('/data/old/a'), '2'])
+
+      await ws.namespace.ensureLoaded()
+      batch.mockClear()
+      expect(await ws.namespace.renameUnder('/data/old', '/data/new')).toBe(2)
+      expect(batch.mock.calls.map(([statements]) => statements.map(({ sql }) => sql))).toEqual([
+        [RECORD_SQL.put, RECORD_SQL.put],
+        [RECORD_SQL.delete, RECORD_SQL.delete],
+      ])
+      expect(await store.load()).toEqual(
+        new Map([
+          ['/data/new/a', { target: '/a' }],
+          ['/data/new/b', { target: '/b' }],
+        ]),
+      )
+    } finally {
+      await ws.close()
+      await driver.close()
+    }
   })
 })
 

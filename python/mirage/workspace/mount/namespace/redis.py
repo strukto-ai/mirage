@@ -13,7 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
-from collections.abc import Awaitable, Iterable
+from collections.abc import Awaitable, Iterable, Mapping
 from importlib.resources import files
 from typing import cast
 
@@ -63,6 +63,19 @@ class RedisNamespaceStore(NamespaceStore):
         await cast(
             "Awaitable[int]",
             self._client.hset(self._key, key, json.dumps(fields)),
+        )
+
+    async def set_many(self, entries: Mapping[str, RecordFields]) -> None:
+        if not entries:
+            return
+        await cast(
+            "Awaitable[int]",
+            self._client.hset(
+                self._key,
+                mapping={
+                    key: json.dumps(fields) for key, fields in entries.items()
+                },
+            ),
         )
 
     async def cas_set(

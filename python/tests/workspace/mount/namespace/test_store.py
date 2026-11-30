@@ -16,14 +16,20 @@ import asyncio
 import json
 import os
 import sys
+from collections.abc import Iterable
+from unittest.mock import patch
 
 import pytest
 import pytest_asyncio
+from fakeredis import FakeAsyncRedis
 
 from mirage.vfs.s3.config import S3Config
+from mirage.workspace.mount.namespace.namespace import Namespace
+from mirage.workspace.mount.namespace.redis import RedisNamespaceStore
 from mirage.workspace.mount.namespace.store import RecordNamespaceStore
 from mirage.workspace.record.disk import DiskRecordClient
 from mirage.workspace.record.s3 import S3RecordClient
+from mirage.workspace.record.types import RecordFields
 from tests.workspace.s3_fake import FakeConditionalS3Client, patch_record_s3
 
 BUCKET = "state-bucket"
@@ -139,6 +145,74 @@ async def test_delete_and_replace_all(store):
     assert set(await store.load()) == {"c"}
     await store.clear()
     assert await store.load() == {}
+
+
+class MinimalRecordClient:
+    def __init__(self):
+        self.entries: dict[str, RecordFields] = {"stale": {"mode": 1}}
+
+    async def get(self, name: str) -> tuple[RecordFields | None, str]:
+        return self.entries.get(name), ""
+
+    async def put(self, name: str, fields: RecordFields) -> None:
+        self.entries[name] = fields
+
+    async def cas_put(
+        self, name: str, fields: RecordFields, expected_generation: int
+    ) -> bool:
+        return False
+
+    async def list_names(self) -> list[str]:
+        return list(self.entries)
+
+    async def delete(self, names: Iterable[str]) -> None:
+        for name in names:
+            self.entries.pop(name, None)
+
+    async def clear(self) -> None:
+        self.entries.clear()
+
+    async def close(self) -> None:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_record_store_uses_single_record_methods_when_bulk_is_absent():
+    client = MinimalRecordClient()
+    store = RecordNamespaceStore(client)
+    assert await store.load() == {"stale": {"mode": 1}}
+    await store.replace_all({"a": {"mode": 2}, "b": {"mode": 3}})
+    await store.set_many({"b": {"mode": 4}, "c": {"mode": 5}})
+    assert await store.load() == {
+        "a": {"mode": 2},
+        "b": {"mode": 4},
+        "c": {"mode": 5},
+    }
+
+
+@pytest.mark.asyncio
+async def test_redis_rename_under_sends_one_hset_before_hdel(registry):
+    client = FakeAsyncRedis()
+    with patch(
+        "mirage.workspace.mount.namespace.redis.aioredis.from_url",
+        return_value=client,
+    ):
+        store = RedisNamespaceStore()
+    try:
+        namespace = Namespace(registry, store=store)
+        await namespace.symlink("/data/old/a", "/a", 1.0)
+        await namespace.symlink("/data/old/b", "/b", 1.0)
+        with patch.object(
+            client, "execute_command", wraps=client.execute_command
+        ) as execute:
+            assert await namespace.rename_under("/data/old", "/data/new") == 2
+        assert [call.args[0] for call in execute.await_args_list] == [
+            "HSET",
+            "HDEL",
+        ]
+        assert set(await store.load()) == {"/data/new/a", "/data/new/b"}
+    finally:
+        await store.close()
 
 
 @pytest.mark.asyncio

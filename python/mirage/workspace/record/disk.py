@@ -18,7 +18,7 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from itertools import count
 from typing import Any
 from urllib.parse import quote, unquote
@@ -26,8 +26,12 @@ from urllib.parse import quote, unquote
 import aiofiles
 import aiofiles.os
 
-from mirage.concurrency.limiter import run_blocking, settle
-from mirage.workspace.record.types import generation_of
+from mirage.concurrency.limiter import bounded_map, run_blocking, settle
+from mirage.workspace.record.types import (
+    RecordEntry,
+    RecordFields,
+    generation_of,
+)
 
 if sys.platform == "darwin":
     import fcntl
@@ -39,6 +43,7 @@ logger = logging.getLogger(__name__)
 LOCK_STALE_SECONDS = 10.0
 LOCK_RETRY_SLEEP_SECONDS = 0.005
 LOCK_RETRY_LIMIT = 2000
+RECORD_IO_WORKERS = 16
 
 _tmp_counter = count()
 
@@ -171,9 +176,31 @@ class DiskRecordClient:
             return None, ""
         return json.loads(body), ""
 
+    async def get_all(self) -> dict[str, RecordEntry]:
+        names = await self.list_names()
+        entries = await bounded_map(names, self.get, RECORD_IO_WORKERS)
+        return {
+            name: (fields, token)
+            for name, (fields, token) in zip(names, entries, strict=True)
+            if fields is not None
+        }
+
     async def put(self, name: str, fields: dict[str, Any]) -> None:
         await aiofiles.os.makedirs(self._dir, exist_ok=True)
         await self._write_record(self.path(name), fields)
+
+    async def put_many(
+        self, fields_by_name: Mapping[str, RecordFields]
+    ) -> None:
+        if not fields_by_name:
+            return
+        await aiofiles.os.makedirs(self._dir, exist_ok=True)
+        items = list(fields_by_name.items())
+        await bounded_map(
+            items,
+            lambda item: self._write_record(self.path(item[0]), item[1]),
+            RECORD_IO_WORKERS,
+        )
 
     async def cas_put(
         self, name: str, fields: dict[str, Any], expected_generation: int

@@ -21,7 +21,7 @@ import {
   installFakeS3,
 } from '../../../../tests/workspace/fixtures/s3_fake.ts'
 import { S3RecordClient } from '../../record/s3.ts'
-import type { RecordFields } from '../../record/types.ts'
+import type { RecordClient, RecordFields } from '../../record/types.ts'
 import { RecordNamespaceStore } from './store.ts'
 
 vi.mock('../../../core/s3/client.ts', async (importOriginal) => {
@@ -36,6 +36,49 @@ vi.mock('../../../core/s3/client.ts', async (importOriginal) => {
 
 const BUCKET = 'state-bucket'
 const PREFIX = 'mirage/ws1/sessions/'
+
+it('uses single-record methods when bulk is absent', async () => {
+  const entries = new Map<string, RecordFields>([['stale', { mode: 1 }]])
+  const client: RecordClient = {
+    get: (name) => Promise.resolve([entries.get(name) ?? null, '']),
+    put: (name, fields) => {
+      entries.set(name, fields)
+      return Promise.resolve()
+    },
+    casPut: () => Promise.resolve(false),
+    listNames: () => Promise.resolve([...entries.keys()]),
+    delete: (names) => {
+      for (const name of names) entries.delete(name)
+      return Promise.resolve()
+    },
+    clear: () => {
+      entries.clear()
+      return Promise.resolve()
+    },
+    close: () => Promise.resolve(),
+  }
+  const store = new RecordNamespaceStore(client)
+  expect(await store.load()).toEqual(new Map([['stale', { mode: 1 }]]))
+  await store.replaceAll(
+    new Map([
+      ['a', { mode: 2 }],
+      ['b', { mode: 3 }],
+    ]),
+  )
+  await store.setMany(
+    new Map([
+      ['b', { mode: 4 }],
+      ['c', { mode: 5 }],
+    ]),
+  )
+  expect(await store.load()).toEqual(
+    new Map([
+      ['a', { mode: 2 }],
+      ['b', { mode: 4 }],
+      ['c', { mode: 5 }],
+    ]),
+  )
+})
 
 function makeStore(): RecordNamespaceStore {
   const config: S3Config = {

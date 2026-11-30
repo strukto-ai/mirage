@@ -63,6 +63,7 @@ _KNOWN_EVENTS = (
 )
 
 _NS_PER_MS = 1_000_000
+_APPEND_BYTES = 1024 * 1024
 
 
 def _env_var(name: str) -> str:
@@ -373,34 +374,34 @@ class Observer:
     def store(self) -> ObserverStore:
         return self._store
 
-    async def _floor(self, session: str) -> int | None:
-        """The newest stamp ``session`` holds, None when it holds none.
+    async def _load_floor(self, session: str, file: str) -> None:
+        """Load the session's newest stamp from its log files on first use.
 
-        Read once per session, from that session's files only (the
-        files its history view reads); an entry stamped while they are
-        read is newer still and is kept.
+        Keep any newer stamp assigned while those files are read.
 
         Args:
             session (str): the session the next entry belongs to.
+            file (str): the session's log filename.
         """
         if session not in self._newest:
-            files = await self._store.read_matching(
-                f"/{_session_file(session)}"
-            )
+            files = await self._store.read_matching(f"/{file}")
             found = _newest_stamp(_parse_files(files))
             self._newest[session] = _later(found, self._newest.get(session))
-        return self._newest[session]
+
+    def _stamp(self, entry: LogEntry) -> LogEntry:
+        floor = self._newest.get(entry.session)
+        if floor is not None and entry.timestamp < floor:
+            return replace(entry, timestamp=floor)
+        return entry
 
     async def _log(self, entry: LogEntry) -> None:
-        floor = await self._floor(entry.session)
-        if floor is not None and entry.timestamp < floor:
-            entry = replace(entry, timestamp=floor)
+        file = _session_file(entry.session)
+        await self._load_floor(entry.session, file)
+        entry = self._stamp(entry)
         self._newest[entry.session] = entry.timestamp
         line = (entry.to_json_line() + "\n").encode()
         day = utc_date_folder(entry.timestamp / 1000)
-        await self._store.append(
-            f"/{day}/{_session_file(entry.session)}", line
-        )
+        await self._store.append(f"/{day}/{file}", line)
 
     async def log_op(
         self,
@@ -483,35 +484,61 @@ class Observer:
             cwd (str | None): Session cwd at completion.
             line (str | None): The line's id.
         """
-        # TODO: batch the vfs lines and the result line into a single
-        # store.append so one typed line costs one roundtrip and lands
-        # atomically in the store. A store whose append never suspends
-        # still lets the loop run between a long line's records.
         started = self._started.pop(line, None) if line is not None else None
         if line is not None and started is None:
             return
-        budget = YieldBudget()
-        for rec in op_records:
-            await budget.run()
-            await self.log_op(rec, session, cwd, line)
         stdout = await io.materialize_stdout()
         stderr = await io.materialize_stderr()
         out = stdout.decode(errors="replace")[:STDOUT_TRUNCATE]
         err = stderr.decode(errors="replace")[:STDOUT_TRUNCATE]
+        file = _session_file(session)
+        await self._load_floor(session, file)
+        day = ""
+        lines: list[bytes] = []
+        size = 0
+        standalone: list[OpRecord] = []
+
+        async def flush() -> None:
+            nonlocal size
+            await self._store.append(f"/{day}/{file}", b"".join(lines))
+            for rec in standalone:
+                _call_span(self._workspace_id, self._machine, rec, session)
+            lines.clear()
+            standalone.clear()
+            size = 0
+
+        async def stage(entry: LogEntry, rec: OpRecord | None = None) -> None:
+            nonlocal day, size
+            while True:
+                stamped = self._stamp(entry)
+                next_day = utc_date_folder(stamped.timestamp / 1000)
+                data = (stamped.to_json_line() + "\n").encode()
+                if not size or (
+                    day == next_day and size + len(data) <= _APPEND_BYTES
+                ):
+                    break
+                await flush()
+            self._newest[session] = stamped.timestamp
+            day = next_day
+            lines.append(data)
+            size += len(data)
+            if rec is not None:
+                standalone.append(rec)
+
+        budget = YieldBudget()
+        for rec in op_records:
+            await budget.run()
+            await stage(
+                LogEntry.from_op_record(rec, session, cwd, line),
+                rec if line is None else None,
+            )
         now = self._now_ms()
         took = (
             None
             if started is None
             else round((self._clock.monotonic() - started[1]) * 1000)
         )
-        if started is not None and took is not None:
-            _end_line(
-                started[2],
-                (started[0], started[0] + took),
-                io.exit_code,
-                (stdout, stderr),
-            )
-        await self._log(
+        await stage(
             LogEntry(
                 type=EVENT_RESULT,
                 session=session,
@@ -524,6 +551,14 @@ class Observer:
                 duration_ms=took,
             )
         )
+        if started is not None and took is not None:
+            _end_line(
+                started[2],
+                (started[0], started[0] + took),
+                io.exit_code,
+                (stdout, stderr),
+            )
+        await flush()
 
     def trace_process(self, record: Process) -> None:
         """Send an ended process to OpenTelemetry as a ``process`` span:

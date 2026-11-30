@@ -15,13 +15,19 @@
 import { mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import path from 'node:path'
-import { generationOf } from '@struktoai/mirage-core/workspace/record/types'
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
+import {
+  generationOf,
+  type RecordEntry,
+  type RecordFields,
+} from '@struktoai/mirage-core/workspace/record/types'
 
 // A .lock older than this is presumed abandoned by a crashed writer and
 // reclaimed (loudly). Live CAS critical sections are milliseconds.
 const LOCK_STALE_SECONDS = 10
 const LOCK_RETRY_SLEEP_SECONDS = 0.005
 const LOCK_RETRY_LIMIT = 2000
+const RECORD_IO_WORKERS = 16
 
 let tmpCounter = 0
 
@@ -162,9 +168,35 @@ export class DiskRecordClient {
     return [JSON.parse(body.toString()) as Record<string, unknown>, '']
   }
 
+  async getAll(): Promise<Map<string, RecordEntry>> {
+    const records = await boundedMap(
+      await this.listNames(),
+      async (name) => ({ name, entry: await this.get(name) }),
+      RECORD_IO_WORKERS,
+    )
+    const entries = new Map<string, RecordEntry>()
+    for (const {
+      name,
+      entry: [fields, token],
+    } of records) {
+      if (fields !== null) entries.set(name, [fields, token])
+    }
+    return entries
+  }
+
   async put(name: string, fields: Record<string, unknown>): Promise<void> {
     await mkdir(this.dir, { recursive: true })
     await this.writeRecord(this.path(name), fields)
+  }
+
+  async putMany(fieldsByName: ReadonlyMap<string, RecordFields>): Promise<void> {
+    if (fieldsByName.size === 0) return
+    await mkdir(this.dir, { recursive: true })
+    await boundedMap(
+      [...fieldsByName],
+      ([name, fields]) => this.writeRecord(this.path(name), fields),
+      RECORD_IO_WORKERS,
+    )
   }
 
   /**

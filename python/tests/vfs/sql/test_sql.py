@@ -18,7 +18,7 @@ import errno
 import functools
 import sqlite3
 from collections.abc import AsyncIterator, Sequence
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import pytest_asyncio
@@ -49,7 +49,8 @@ from mirage.vfs.sql.types import (
 )
 from mirage.vfs.testing import MutationFixture, check_mutation_contract
 from mirage.workspace import Workspace
-from mirage.workspace.record.sql import SqlRecordClient
+from mirage.workspace.mount.namespace.store import RecordNamespaceStore
+from mirage.workspace.record.sql import RECORD_SQL, SqlRecordClient
 from mirage.workspace.store.sql import SqlWorkspaceStateStore
 from tests.fixtures.postgres import ON_POSTGRES, fresh_database
 
@@ -817,6 +818,49 @@ async def test_a_cas_record_lands_only_at_the_generation_it_expects():
     assert await SqlRecordClient(driver, "other/").list_names() == []
     assert await records.list_names() == ["legacy", "s"]
     driver.close()
+
+
+@pytest.mark.asyncio
+async def test_sql_namespace_batches_load_replace_and_rename():
+    driver = SqliteDriver()
+    records = SqlRecordClient(driver, "nodes")
+    store = RecordNamespaceStore(records)
+    ws = Workspace({"/data": RAMVFS()}, namespace_store=store)
+    old = {
+        "/data/old/a": {"target": "/a", "generation": 2},
+        "/data/old/b": {"target": "/b"},
+    }
+    try:
+        await SqlRecordClient(driver, "other").put("unused", {"target": "/x"})
+        await store.set("/stale", {"mode": 1})
+        with patch.object(driver, "batch", wraps=driver.batch) as batch:
+            await store.replace_all(old)
+            assert [
+                [statement.sql for statement in call.args[0]]
+                for call in batch.call_args_list
+            ] == [[RECORD_SQL["delete"]], [RECORD_SQL["put"]] * 2]
+
+        with patch.object(driver, "query", wraps=driver.query) as query:
+            assert await store.load() == old
+            query.assert_called_once_with(RECORD_SQL["get_all"], ("nodes",))
+        assert await records.get("/data/old/a") == (old["/data/old/a"], "2")
+
+        await ws.namespace.ensure_loaded()
+        with patch.object(driver, "batch", wraps=driver.batch) as batch:
+            assert (
+                await ws.namespace.rename_under("/data/old", "/data/new") == 2
+            )
+            assert [
+                [statement.sql for statement in call.args[0]]
+                for call in batch.call_args_list
+            ] == [[RECORD_SQL["put"]] * 2, [RECORD_SQL["delete"]] * 2]
+        assert await store.load() == {
+            "/data/new/a": {"target": "/a"},
+            "/data/new/b": {"target": "/b"},
+        }
+    finally:
+        await ws.close()
+        driver.close()
 
 
 @pytest.mark.asyncio
