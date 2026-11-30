@@ -17,7 +17,7 @@ import { createHmac } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import ssh2 from 'ssh2'
 import type { AnyAuthMethod, BaseAgent, ParsedKey } from 'ssh2'
-import { connectOptions } from './ssh.ts'
+import { connectOptions, hostKeyError } from './ssh.ts'
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
 vi.mock('node:os', () => ({ homedir: () => '/test-home', userInfo: () => ({ username: 'agent' }) }))
@@ -245,4 +245,11 @@ it('checks no host key without known_hosts', async () => {
 it('skips a line whose key does not parse, as asyncssh does', async () => {
   const { trusts } = await checks(`host ssh-ed25519\nhost ssh-ed25519 AAAA\nhost ${ED}\n`)
   expect(trusts(ED)).toBe(true)
+})
+it("words ssh2's host-key refusal as asyncssh does and passes any other error through", () => {
+  expect(hostKeyError(new Error('Host denied (verification failed)'), 'h').message).toBe(
+    'Host key is not trusted for host h',
+  )
+  const other = new Error('All configured authentication methods failed')
+  expect(hostKeyError(other, 'h')).toBe(other)
 })

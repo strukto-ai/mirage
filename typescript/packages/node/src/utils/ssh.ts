@@ -76,12 +76,8 @@ export async function connectOptions(
       hostname ?? host,
       port ?? 22,
     )
-    const listed = new Set(trusted.map((key) => key.toString('base64')))
-    const refused = new Set(revoked.map((key) => key.toString('base64')))
-    options.hostVerifier = (key: Buffer) => {
-      const text = key.toString('base64')
-      return listed.has(text) && !refused.has(text)
-    }
+    options.hostVerifier = (key: Buffer) =>
+      trusted.some((known) => known.equals(key)) && !revoked.some((known) => known.equals(key))
     const types = new Set(
       trusted.flatMap((key) => {
         const type = key.subarray(4, 4 + key.readUInt32BE(0)).toString()
