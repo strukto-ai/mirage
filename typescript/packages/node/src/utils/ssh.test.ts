@@ -19,6 +19,19 @@ import ssh2 from 'ssh2'
 import type { AnyAuthMethod, BaseAgent, ParsedKey } from 'ssh2'
 import { connectOptions, hostKeyError } from './ssh.ts'
 
+/**
+ * A fresh ed25519 key pair ssh2 can read back. Its generator strips every
+ * leading zero byte from the public key, so one pair in 256 comes out a byte
+ * short and ssh2 refuses it as malformed; such a pair is minted again, as the
+ * server's `mintKeyPair` does.
+ */
+function edKeyPair(): ReturnType<typeof ssh2.utils.generateKeyPairSync> {
+  for (;;) {
+    const pair = ssh2.utils.generateKeyPairSync('ed25519')
+    if (!(ssh2.utils.parseKey(pair.private) instanceof Error)) return pair
+  }
+}
+
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
 vi.mock('node:os', () => ({ homedir: () => '/test-home', userInfo: () => ({ username: 'agent' }) }))
 const read = vi.mocked(readFile)
@@ -73,8 +86,8 @@ it('offers a private key given as its text, with its passphrase, and reads no de
 })
 it("limits the agent to the identity file's own key when its public half sits beside it", async () => {
   const { OpenSSHAgent, utils } = await import('ssh2')
-  const own = utils.generateKeyPairSync('ed25519')
-  const other = utils.generateKeyPairSync('ed25519')
+  const own = edKeyPair()
+  const other = edKeyPair()
   read.mockImplementation((path) =>
     Promise.resolve(Buffer.from((path as string).endsWith('.pub') ? own.public : own.private)),
   )
@@ -124,7 +137,7 @@ it('offers the whole agent when the identity file has no public half beside it',
 })
 it("hands the identity file's own key to the agent to sign", async () => {
   const { OpenSSHAgent, utils } = await import('ssh2')
-  const own = utils.generateKeyPairSync('ed25519')
+  const own = edKeyPair()
   read.mockImplementation((path) =>
     Promise.resolve(Buffer.from((path as string).endsWith('.pub') ? own.public : own.private)),
   )
@@ -158,8 +171,8 @@ it('fails on a public key beside the identity file that does not parse', async (
   }
 })
 
-const ED = ssh2.utils.generateKeyPairSync('ed25519').public
-const OTHER = ssh2.utils.generateKeyPairSync('ed25519').public
+const ED = edKeyPair().public
+const OTHER = edKeyPair().public
 const RSA = ssh2.utils.generateKeyPairSync('rsa', { bits: 1024 }).public
 const blob = (line: string): Buffer => Buffer.from(line.split(' ')[1] ?? '', 'base64')
 const hashed = (name: string): string => {

@@ -38,6 +38,19 @@ import { runAsProcess } from '@struktoai/mirage-core/context/session_context'
 import type { SshSdk } from './sdk.ts'
 import { machineRuntime, on } from '../../../tests/fixtures/machine.ts'
 
+/**
+ * A fresh ed25519 key pair ssh2 can read back. Its generator strips every
+ * leading zero byte from the public key, so one pair in 256 comes out a byte
+ * short and ssh2 refuses it as malformed; such a pair is minted again, as the
+ * server's `mintKeyPair` does.
+ */
+function edKeyPair(): ReturnType<typeof ssh2.utils.generateKeyPairSync> {
+  for (;;) {
+    const pair = ssh2.utils.generateKeyPairSync('ed25519')
+    if (!(ssh2.utils.parseKey(pair.private) instanceof Error)) return pair
+  }
+}
+
 vi.mock('node:os', async (original) => ({
   ...(await original<typeof Os>()),
   homedir: () => '/private/tmp/mirage-ssh-test-no-default-keys',
@@ -214,8 +227,8 @@ describe('SSHMachine', () => {
 
   it('logs in to a real server with a private key given as its own text', async () => {
     const { Server, utils } = ssh2
-    const hostKey = utils.generateKeyPairSync('ed25519')
-    const clientKey = utils.generateKeyPairSync('ed25519')
+    const hostKey = edKeyPair()
+    const clientKey = edKeyPair()
     const allowed = utils.parseKey(clientKey.public)
     if (allowed instanceof Error) throw allowed
     const server = new Server({ hostKeys: [hostKey.private] }, (conn) => {
@@ -268,9 +281,9 @@ describe('SSHMachine', () => {
 
   it('checks the host key against known_hosts and refuses an impostor', async () => {
     const { Server, utils } = ssh2
-    const hostKey = utils.generateKeyPairSync('ed25519')
+    const hostKey = edKeyPair()
     const rsaKey = utils.generateKeyPairSync('rsa', { bits: 2048 })
-    const other = utils.generateKeyPairSync('ed25519')
+    const other = edKeyPair()
     const server = new Server({ hostKeys: [hostKey.private, rsaKey.private] }, (conn) => {
       conn.on('authentication', (ctx) => {
         ctx.accept()
@@ -289,7 +302,7 @@ describe('SSHMachine', () => {
         host: '127.0.0.1',
         port,
         username: 'test',
-        privateKey: utils.generateKeyPairSync('ed25519').private,
+        privateKey: edKeyPair().private,
         knownHosts,
       })
       try {
