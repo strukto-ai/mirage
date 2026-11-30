@@ -1,82 +1,102 @@
 ---
 title: Haystack
-description: Give a Haystack Agent a bash tool over a Mirage workspace with MirageShellTool.
+description: Give a Haystack Agent Mirage's seven tools over a workspace through Haystack's MCP integration.
 icon: /images/haystack-logo.svg
 ---
 
-[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. deepset maintains the Mirage integration in [haystack-core-integrations](https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/mirage). It describes a mount tree, builds a Mirage workspace from it, and hands an `Agent` one bash tool over that workspace.
+[Haystack](https://haystack.deepset.ai) is deepset's framework for LLM applications and agents. Its [MCP integration](https://docs.haystack.deepset.ai/docs/mcptoolset) connects an `Agent` to `mirage mcp`, so the agent gets Mirage's seven tools over a workspace: `shell`, `read`, `write`, `edit`, `ls`, `grep` and `glob`.
 
 ## Install
 
 ```bash
-uv add mirage-haystack
+uv add haystack-ai mcp-haystack
 ```
 
-<Note>
-  `mirage-haystack` 0.0.1 pins `mirage-ai==0.0.3`, because Mirage is pre-1.0, so installing it moves `mirage-ai` to that release. It builds mounts through `mirage.resource.registry`, which `mirage-ai` 0.0.7 replaced with `mirage.vfs.registry`, so it cannot share an environment with a current `mirage-ai`. Check the [integration's `pyproject.toml`](https://github.com/deepset-ai/haystack-core-integrations/blob/main/integrations/mirage/pyproject.toml) for the current pin.
-</Note>
+And the Mirage CLI, which serves the workspace:
+
+<CodeGroup>
+```bash uv
+uv tool install mirage-ai
+```
+```bash npm
+npm install -g @struktoai/mirage-cli
+```
+</CodeGroup>
+
+## Workspace
+
+```yaml workspace.yaml
+workspace_id: haystack
+mounts:
+  /data: { vfs: disk, mode: write, config: { root: ./data } }
+profile: agent
+profiles:
+  agent:
+    commands:
+      "*": allow
+      rm: deny
+      curl: ask
+    paths:
+      hide: [/data/.env]
+```
+
+`profile: agent` is the profile the agent's session runs under. `workspace_id` names the workspace, so you can answer its [asks](#asks) from the CLI; it then outlives the agent, as a named workspace does.
 
 ## Usage
 
-Describe the mounts, wrap the workspace in a tool, and hand the tool to an `Agent`:
+Hand the agent an `MCPToolset` that launches `mirage mcp`:
 
 ```python
 from haystack.components.agents import Agent
 from haystack.components.generators.chat import OpenAIChatGenerator
 from haystack.dataclasses import ChatMessage
-from haystack_integrations.tools.mirage import (
-    MirageMount,
-    MirageShellTool,
-    MirageWorkspace,
-)
+from haystack_integrations.tools.mcp import MCPToolset, StdioServerInfo
 
-workspace = MirageWorkspace([
-    MirageMount(path="/data", resource="ram"),
-    MirageMount(path="/s3", resource="s3", config={"bucket": "my-bucket"},
-                read_only=True),
-])
+tools = MCPToolset(StdioServerInfo(command="mirage", args=["mcp", "workspace.yaml"]))
 
-tool = MirageShellTool(
-    workspace,
-    allowed_commands=["ls", "cat", "grep", "head", "wc", "cp"],
-)
-
-agent = Agent(chat_generator=OpenAIChatGenerator(model="gpt-6.1-sol"),
-              tools=[tool])
+agent = Agent(chat_generator=OpenAIChatGenerator(), tools=tools)
 result = agent.run(messages=[
-    ChatMessage.from_user("How many lines in /s3/log.txt mention 'alert'?"),
+    ChatMessage.from_user("How many lines in /data/notes.txt mention 'alert'?"),
 ])
 print(result["messages"][-1].text)
-workspace.close()
+tools.close()
 ```
 
-`resource` is a Mirage backend name (`MirageMount.available_resources()` lists them) and `config` takes that backend's config keys. A config value may be a Haystack `Secret`, resolved only when the workspace is built.
+`mirage mcp` starts the Mirage server if it is not running. For a workspace on a server elsewhere, connect by URL with a [token](/home/access/mcp#auth):
 
-## Tools
+```python
+from haystack.utils import Secret
+from haystack_integrations.tools.mcp import MCPToolset, StreamableHttpServerInfo
 
-The agent gets one tool, `mirage_shell`, with a single `command` parameter, so the model writes ordinary bash and pipes across mounts. Its description is generated from the mount tree, so the model learns which paths exist and which are read-only.
+tools = MCPToolset(StreamableHttpServerInfo(
+    url="https://mirage.example.com/v1/workspaces/haystack/mcp",
+    token=Secret.from_env_var("MIRAGE_TOKEN"),
+))
+```
+
+[MCP](/home/access/mcp#tools) lists every tool and its parameters.
 
 ## Guarding the agent
 
-Three controls, and they are not interchangeable:
+The profile is enforced inside Mirage, on every tool and every command as it runs, including one nested in `eval`, `xargs` or `bash -c`. With the workspace above:
 
-- `read_only=True` on a mount is the write boundary. Mirage refuses every write to that mount whatever command runs, so this is what prevents modification and deletion.
-- `allowed_commands` limits which command names may run. It is checked against every command Mirage would execute, including ones nested in `$(...)`, backticks, `<(...)` and subshells, so `ls "$(rm x)"` is refused unless `rm` is allowed too. Treat it as steering, not a sandbox: allowing a command that runs other commands (`eval`, `bash`, `sh`, `source`, `xargs`, `timeout`) allows anything.
-- `denied_paths` refuses any command whose text contains one of the given path substrings.
-
-Commands never reach the host shell. Mirage interprets them itself, so the reach is the attached mounts.
-
-## Exports
-
-| Symbol | Purpose |
+| Call | Answer |
 | --- | --- |
-| `MirageWorkspace` | Declares the mount tree and runs commands against it with `run` / `run_async`. Serializable with `to_dict` / `from_dict`. |
-| `MirageMount` | One mount: `path`, `resource`, `config`, `read_only`. |
-| `MirageShellTool` | The Haystack `Tool` that gives an `Agent` the bash surface. |
-| `MirageError` | Base error, with `MirageConfigError` and `MirageCommandNotAllowedError`. |
+| `shell`: `ls -A /data` | `notes.txt`; the hidden `.env` is not listed |
+| `shell`: `cat /data/.env` | `cat: /data/.env: No such file or directory` |
+| `shell`: `eval "rm /data/notes.txt"` | `rm: Permission denied` |
+| `read`: `/data/.env` | not found |
+| `shell`: `curl -s https://example.com` | `curl: Permission denied`, `requires approval` |
 
-## Links
+A refused call comes back to the agent as a failed tool call with Mirage's message, so it can try another way. [Session profiles](/home/configuration/session) lists every rule.
 
-- [Integration page](https://haystack.deepset.ai/integrations/mirage) on haystack.deepset.ai.
-- [Source and README](https://github.com/deepset-ai/haystack-core-integrations/tree/main/integrations/mirage) in `haystack-core-integrations`.
-- [`mirage-haystack`](https://pypi.org/project/mirage-haystack) on PyPI.
+### Asks
+
+An ask does not wait: the call fails, and Mirage keeps it as a pending request until a person answers it. The agent's next try runs once it is allowed:
+
+```bash
+mirage workspace list-asks -w haystack
+mirage workspace allow haystack ASK_ID
+```
+
+Haystack's own [human-in-the-loop](https://docs.haystack.deepset.ai/docs/human-in-the-loop) confirmation still works on top, per tool: it can ask before every `shell` call, while Mirage's rules decide per command.
