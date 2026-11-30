@@ -62,6 +62,8 @@ def call_tool(
 
 def json_list(source: str, option: str) -> list[Any]:
     """The JSON list a list option names: a file's, or stdin's for ``-``.
+    A file that cannot be read, or a text that is not a JSON list, is a
+    usage error, exit 2.
 
     Args:
         source (str): the file, or ``-``.
@@ -70,11 +72,17 @@ def json_list(source: str, option: str) -> list[Any]:
     Returns:
         list[Any]: the list.
     """
-    text = (
-        sys.stdin.read()
-        if source == "-"
-        else Path(source).read_text(encoding="utf-8")
-    )
+    try:
+        text = (
+            sys.stdin.read()
+            if source == "-"
+            else Path(source).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        why = exc.strerror if isinstance(exc, OSError) else str(exc)
+        raise typer.BadParameter(
+            f"cannot read {source}: {why}", param_hint=option
+        ) from exc
     try:
         value = json.loads(text)
     except json.JSONDecodeError as exc:

@@ -14,6 +14,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, cast, overload
 
 from mirage.cache.write_batch import WriteBatch
@@ -130,6 +131,11 @@ class Files:
     A command's own files (its ``Context.vfs``) keep no op log: calls go
     straight to the dispatcher, which does the line's accounting. They
     carry the line's operand resolution (``follow``) for its globs.
+
+    ``admit`` is the workspace's write admission past a capture, which
+    ``batch_write`` takes once for all its files; the host's facades
+    carry it, and a command's files, whose writes its line already let
+    in, do not.
     """
 
     def __init__(
@@ -143,8 +149,11 @@ class Files:
         follow: FollowOperands | None = None,
         log_ops: bool = True,
         clock: Clock | None = None,
+        admit: Callable[[Caller], AbstractAsyncContextManager[Caller]]
+        | None = None,
     ) -> None:
         self._clock: Clock = clock if clock is not None else SystemClock()
+        self._admit = admit
         self._namespace = namespace
         self._observer = observer
         self._session_id = session_id
@@ -182,6 +191,7 @@ class Files:
             bind=self._bind,
             records=self._records,
             clock=self._clock,
+            admit=self._admit,
         )
 
     def _over(self, dispatch: DispatchFn) -> "Files":
@@ -662,7 +672,9 @@ class Files:
         its own; the files a store writes as a batch (``batch_write``)
         go to it in one request, where they land together or not at all,
         and every other file lands on its own. A file whose name another
-        write holds lands on its own after it.
+        write holds lands on its own after it. The batch is let in past
+        a capture (a snapshot, a copy) once, as one write, so a capture
+        never lets in some of its files and holds the rest.
 
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
@@ -688,9 +700,22 @@ class Files:
                     seat.leave()
             return None
 
-        return list(
-            await asyncio.gather(*(one(path, data) for path, data in files))
-        )
+        if batch is None or self._admit is None:
+            return list(
+                await asyncio.gather(
+                    *(one(path, data) for path, data in files)
+                )
+            )
+        async with self._admit(current_caller()) as held:
+            token = bind_caller(held)
+            try:
+                return list(
+                    await asyncio.gather(
+                        *(one(path, data) for path, data in files)
+                    )
+                )
+            finally:
+                reset_caller(token)
 
     async def append(
         self,

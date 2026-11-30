@@ -1295,6 +1295,29 @@ class TestBatchWrite:
             await ws.close()
 
     @pytest.mark.asyncio
+    async def test_a_batch_is_let_in_past_a_capture_once(self):
+        # Its files count as one write under way: a capture that starts
+        # between two of them never holds one back while the other waits
+        # on the batch, which would stall both until the capture gave up.
+        vfs = RAMVFS()
+        ws = Workspace({"/": vfs}, mode=MountMode.WRITE)
+        under_way: list[int] = []
+        batch_write = vfs.batch_write
+
+        async def counting(files: list[tuple[PathSpec, bytes]]) -> None:
+            under_way.append(ws._writes)
+            await batch_write(files)
+
+        vfs.batch_write = counting  # type: ignore[method-assign]
+        try:
+            failures = await ws.vfs.batch_write([("/x", b"x"), ("/y", b"y")])
+            assert failures == [None, None]
+            assert under_way == [1]
+            assert ws._writes == 0
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
     async def test_each_file_meets_every_check_of_its_own(self):
         # A read-only mount and a policy's refusal fail their own files
         # before the request; the rest of the batch still lands.

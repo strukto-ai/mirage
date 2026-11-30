@@ -194,56 +194,55 @@ export async function write(
   record(op, path.virtual, VFSName.SQL, written, timer)
 }
 
-// What a walk found at its file, to tell whether another writer changed it
-// since: the inode with its size and time, null for none.
-function seen(w: Walk): string | null {
-  const node = target(w)
+// What a file's inode held when read, to tell whether another writer changed
+// it since: its size and time, null for no inode.
+function seen(node: Inode | null): string | null {
   return node === null
     ? null
-    : `${String(node.ino)}:${String(node.size)}:${String(node.mtime)}:${String(node.mtimeNsec)}`
+    : `${String(node.size)}:${String(node.mtime)}:${String(node.mtimeNsec)}`
 }
 
 /**
  * Replace several whole files in one transaction. Every file is walked and
  * checked first, so a refusal sends nothing; then every file's statements go
  * in one batch, which lands whole or not at all. When another writer changed
- * one of the files since its walk (a guard in `resizedFrom` failed the batch
- * whole), every file is walked again and the batch built afresh, as
- * `landFresh` does for one file; a failure that finds every file as it was is
- * thrown. `files` names no path twice. Mirrors Python's `batch_write`.
+ * one of the files since it was read (a guard in `resizedFrom` failed the
+ * batch whole), each replaced file's inode is read again, wherever it went,
+ * and the batch built afresh, as `landFresh` does for one file; a file the
+ * batch makes is made again, so a name another writer took in between fails
+ * the batch, as it fails a single write. A failure that finds every inode as
+ * it was, or one gone, is thrown. `files` names no path twice. Mirrors
+ * Python's `batch_write`.
  */
 export async function batchWrite(
   accessor: SqlAccessor,
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
-  const walkAll = async () => {
-    const walks: (readonly [PathSpec, Uint8Array, Walk])[] = []
-    for (const [spec, data] of files) walks.push([spec, data, await walk(accessor, spec)])
-    return walks
-  }
-  let walks = await walkAll()
-  for (const [spec, , w] of walks) {
+  let walked: (readonly [Uint8Array, Walk, Inode | null])[] = []
+  for (const [spec, data] of files) {
+    const w = await walk(accessor, spec)
     checkDestParents(w, spec)
     checkWriteTarget(w, spec)
+    walked.push([data, w, target(w)])
   }
   for (let tries = 1; ; tries++) {
     const statements: SqlStatement[] = []
-    for (const [, data, w] of walks) {
-      statements.push(...(await landing(accessor, w, target(w), data, false)))
+    for (const [data, w, node] of walked) {
+      statements.push(...(await landing(accessor, w, node, data, false)))
     }
     try {
       await accessor.batch(statements)
       break
     } catch (err) {
-      const fresh = await walkAll()
-      const before = walks.map(([, , w]) => seen(w)).join('\n')
-      if (tries === TRIES || fresh.map(([, , w]) => seen(w)).join('\n') === before) throw err
-      for (const [spec, , w] of fresh) {
-        checkDestParents(w, spec)
-        checkWriteTarget(w, spec)
+      const fresh: (Inode | null)[] = []
+      for (const [, , node] of walked) {
+        fresh.push(node === null ? null : await inodeAt(accessor, node.ino))
       }
-      walks = fresh
+      const gone = walked.some(([, , node], i) => node !== null && fresh[i] === null)
+      const before = walked.map(([, , node]) => seen(node)).join('\n')
+      if (tries === TRIES || gone || fresh.map(seen).join('\n') === before) throw err
+      walked = walked.map(([data, w], i) => [data, w, fresh[i] ?? null] as const)
     }
   }
   for (const [spec, data] of files) {

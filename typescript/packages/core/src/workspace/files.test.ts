@@ -1367,6 +1367,33 @@ describe('Files.batchWrite', () => {
     ).toEqual(['/a/x', '/a/z', '/b/y', '/p/w'])
   })
 
+  it('is let in past a capture once', async () => {
+    // Its files count as one write under way: a capture that starts between
+    // two of them never holds one back while the other waits on the batch,
+    // which would stall both until the capture gave up. Mirrors Python.
+    const vfs = new RAMVFS()
+    const ws = new Workspace({ '/': vfs }, { mode: MountMode.WRITE })
+    const writes = (): number => (ws as unknown as { writes: number }).writes
+    const underWay: number[] = []
+    const batchWrite = vfs.batchWrite.bind(vfs)
+    vfs.batchWrite = (files) => {
+      underWay.push(writes())
+      return batchWrite(files)
+    }
+    try {
+      expect(
+        await ws.vfs.batchWrite([
+          ['/x', ENC.encode('x')],
+          ['/y', ENC.encode('y')],
+        ]),
+      ).toEqual([null, null])
+      expect(underWay).toEqual([1])
+      expect(writes()).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('holds each file to every check of its own', async () => {
     // A read-only mount and a policy's refusal fail their own files before
     // the request; the rest of the batch still lands.

@@ -407,12 +407,28 @@ export class UpstashRedisStore implements RedisStoreLike {
     // A request carries one file's raw bytes, so each lands on a staging key
     // first and one transaction renames them all in, with their times: a
     // reader sees every file or none, and a failed send leaves no file
-    // changed.
-    const staged: (readonly [string, string])[] = []
+    // changed. That transaction is one request, so a batch whose transaction
+    // would pass the request limit is refused before any file is sent.
+    const staged = files.map(
+      ([path, data]) =>
+        [path, data, `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`] as const,
+    )
+    const body = JSON.stringify(
+      staged.flatMap(([path, , staging]) => [
+        ['RENAME', staging, this.fk(path)],
+        ['SET', this.mk(path), ts],
+      ]),
+    )
+    const size = new TextEncoder().encode(body).byteLength
+    if (size > this.maxRequestBytes) {
+      throw new Error(
+        `upstash: a batch of ${String(files.length)} files commits in ${String(size)} bytes, past maxRequestBytes (${String(this.maxRequestBytes)})`,
+      )
+    }
+    let sent = 0
     try {
-      for (const [path, data] of files) {
-        const staging = `${this.keyPrefix}tmp:${path}:${crypto.randomUUID()}`
-        staged.push([path, staging])
+      for (const [, data, staging] of staged) {
+        sent += 1
         if (data.byteLength === 0) await this.command(['SET', staging, ''])
         else await this.raw('set', staging, data.subarray(0, this.maxRequestBytes))
         for (
@@ -423,20 +439,14 @@ export class UpstashRedisStore implements RedisStoreLike {
           await this.raw('append', staging, data.subarray(offset, offset + this.maxRequestBytes))
         }
       }
-      const commands = staged.flatMap(([path, staging]) => [
-        ['RENAME', staging, this.fk(path)],
-        ['SET', this.mk(path), ts],
-      ])
-      const replies = await this.request(
-        '/multi-exec',
-        JSON.stringify(commands),
-        'application/json',
-        false,
-      )
+      const replies = await this.request('/multi-exec', body, 'application/json', false)
       if (!Array.isArray(replies)) throw new Error('upstash: multi-exec did not answer an array')
       for (const reply of replies) unwrap(reply)
     } catch (err) {
-      if (staged.length > 0) await this.command(['DEL', ...staged.map(([, staging]) => staging)])
+      const keys = staged.slice(0, sent).map(([, , staging]) => staging)
+      for (const run of packJson(keys, this.maxRequestBytes - '"DEL",'.length)) {
+        await this.command(['DEL', ...run])
+      }
       throw err
     }
   }

@@ -567,7 +567,7 @@ async def test_a_batch_write_builds_again_when_a_file_moves_under_it(
     vfs: SqlVFS,
 ):
     # Another writer resizes a file after the batch walked it: the guard
-    # fails the batch whole, every file is walked again and the batch
+    # fails the batch whole, the file's inode is read again and the batch
     # lands on the file as it is now.
     top = vfs.accessor.root_ino()
     await vfs.write(at("/x"), b"one")
@@ -582,6 +582,49 @@ async def test_a_batch_write_builds_again_when_a_file_moves_under_it(
     await vfs.batch_write([(at("/x"), b"mine"), (at("/y"), b"too")])
     assert await whole(vfs, "/x") == b"mine"
     assert await whole(vfs, "/y") == b"too"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_follows_a_file_moved_away_under_it(vfs: SqlVFS):
+    # Another writer renames /x and touches it after the batch read it: the
+    # batch lands on its inode where it went, as a single write follows
+    # its inode, and makes no new /x.
+    top = vfs.accessor.root_ino()
+    await vfs.write(at("/x"), b"one")
+    racing(
+        vfs,
+        [
+            "UPDATE fs_inode SET mtime = mtime + 1 WHERE ino = (SELECT ino"
+            f" FROM fs_dentry WHERE parent_ino = {top} AND name = 'x')",
+            f"UPDATE fs_dentry SET name = 'moved' WHERE parent_ino = {top}"
+            " AND name = 'x'",
+        ],
+    )
+    await vfs.batch_write([(at("/x"), b"mine"), (at("/y"), b"too")])
+    assert await whole(vfs, "/moved") == b"mine"
+    assert not await vfs.exists(at("/x"))
+    assert await whole(vfs, "/y") == b"too"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_never_takes_a_name_made_under_it(vfs: SqlVFS):
+    # Another writer makes /y after the batch found it absent: the batch
+    # fails whole on the database's unique name, as a single write making
+    # /y would, rather than writing over the other writer's file.
+    top = vfs.accessor.root_ino()
+    await vfs.write(at("/x"), b"one")
+    racing(
+        vfs,
+        [
+            "INSERT INTO fs_dentry (name, parent_ino, ino) SELECT 'y',"
+            f" parent_ino, ino FROM fs_dentry WHERE parent_ino = {top}"
+            " AND name = 'x'"
+        ],
+    )
+    with pytest.raises(Exception, match="(?i)unique"):
+        await vfs.batch_write([(at("/x"), b"mine"), (at("/y"), b"too")])
+    assert await whole(vfs, "/x") == b"one"
+    assert await whole(vfs, "/y") == b"one"
 
 
 @pytest.mark.asyncio

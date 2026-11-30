@@ -182,6 +182,9 @@ def test_a_list_option_refuses_the_one_change_form_or_a_text_no_list(client):
         _tools("edit", "--edits", "-", stdin='{"path": "/a"}').exit_code == 2
     )
     assert _tools("edit", "--edits", "-", stdin="not json").exit_code == 2
+    missing = _tools("write", "--files", "/nonexistent/files.json")
+    assert missing.exit_code == 2
+    assert "cannot read /nonexistent/files.json" in missing.output
     assert _tools("edit", "/a").exit_code == 2
     assert _tools("write").exit_code == 2
     assert client.calls == []

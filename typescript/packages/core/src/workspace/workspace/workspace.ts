@@ -689,6 +689,7 @@ export class Workspace {
       {
         clock: this.clock,
         records: this.opLog,
+        admitWrite: (write) => this.admitWrite(write),
         bind: (sessionId, run) => this.bindSession(sessionId, run),
         // A facade that bound its own session dispatches as that owner,
         // so on the fallback storage a newer binding cannot judge its op.

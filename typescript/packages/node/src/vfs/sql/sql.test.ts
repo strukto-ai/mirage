@@ -159,8 +159,8 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
 
   it('builds a batch write again when a file moves under it', async () => {
     // Another writer resizes a file after the batch walked it: the guard
-    // fails the batch whole, every file is walked again and the batch lands
-    // on the file as it is now.
+    // fails the batch whole, the file's inode is read again and the batch
+    // lands on the file as it is now.
     await ops(vfs).write(at('/x'), enc.encode('one'))
     racing(driver, [
       'UPDATE fs_inode SET size = size + 1, mtime = mtime + 1' +
@@ -172,6 +172,44 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     ])
     expect(dec.decode(await bytes(vfs, '/x'))).toBe('mine')
     expect(dec.decode(await bytes(vfs, '/y'))).toBe('too')
+  })
+
+  it('follows a file of a batch write moved away under it', async () => {
+    // Another writer renames /x and touches it after the batch read it: the
+    // batch lands on its inode where it went, as a single write follows its
+    // inode, and makes no new /x. Mirrors Python's test.
+    await ops(vfs).write(at('/x'), enc.encode('one'))
+    racing(driver, [
+      'UPDATE fs_inode SET mtime = mtime + 1 WHERE ino = (SELECT ino' +
+        ` FROM fs_dentry WHERE parent_ino = ${String(top)} AND name = 'x')`,
+      `UPDATE fs_dentry SET name = 'moved' WHERE parent_ino = ${String(top)} AND name = 'x'`,
+    ])
+    await vfs.batchWrite([
+      [at('/x'), enc.encode('mine')],
+      [at('/y'), enc.encode('too')],
+    ])
+    expect(dec.decode(await bytes(vfs, '/moved'))).toBe('mine')
+    expect(await vfs.exists(at('/x'))).toBe(false)
+    expect(dec.decode(await bytes(vfs, '/y'))).toBe('too')
+  })
+
+  it('never takes a name made under a batch write', async () => {
+    // Another writer makes /y after the batch found it absent: the batch
+    // fails whole on the database's unique name, as a single write making /y
+    // would, rather than writing over the other writer's file.
+    await ops(vfs).write(at('/x'), enc.encode('one'))
+    racing(driver, [
+      "INSERT INTO fs_dentry (name, parent_ino, ino) SELECT 'y'," +
+        ` parent_ino, ino FROM fs_dentry WHERE parent_ino = ${String(top)} AND name = 'x'`,
+    ])
+    await expect(
+      vfs.batchWrite([
+        [at('/x'), enc.encode('mine')],
+        [at('/y'), enc.encode('too')],
+      ]),
+    ).rejects.toThrow(/unique/i)
+    expect(dec.decode(await bytes(vfs, '/x'))).toBe('one')
+    expect(dec.decode(await bytes(vfs, '/y'))).toBe('one')
   })
 
   it('answers a batch read in a few queries however many files it names', async () => {

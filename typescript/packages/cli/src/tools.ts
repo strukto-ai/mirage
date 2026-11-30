@@ -48,19 +48,27 @@ async function callTool(
 }
 
 /**
- * The JSON list a list option names: a file's, or stdin's for `-`. A text
- * that is not a JSON list is a usage error, exit 2. Mirrors Python's
- * `json_list`.
+ * The JSON list a list option names: a file's, or stdin's for `-`. A file that
+ * cannot be read, or a text that is not a JSON list, is a usage error, exit 2.
+ * Mirrors Python's `json_list`.
  */
 export async function jsonList(
   source: string,
   option: string,
   command: Command,
 ): Promise<unknown[]> {
-  const text =
-    source === '-'
-      ? (await buffer(process.stdin)).toString('utf-8')
-      : await readFile(source, 'utf-8')
+  let text = ''
+  try {
+    text =
+      source === '-'
+        ? (await buffer(process.stdin)).toString('utf-8')
+        : await readFile(source, 'utf-8')
+  } catch (err) {
+    command.error(
+      `error: ${option}: cannot read ${source}: ${err instanceof Error ? err.message : String(err)}`,
+      { exitCode: 2 },
+    )
+  }
   let value: unknown
   try {
     value = JSON.parse(text)

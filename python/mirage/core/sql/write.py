@@ -222,17 +222,16 @@ async def write(
     record(op, path.virtual, VFSName.SQL, written, timer)
 
 
-def _seen(w: Walk) -> tuple[int, int, int, int] | None:
-    """What a walk found at its file, to tell whether another writer
-    changed it since: the inode with its size and time, None for none.
+def _seen(node: Inode | None) -> tuple[int, int, int] | None:
+    """What a file's inode held when read, to tell whether another writer
+    changed it since: its size and time, None for no inode.
 
     Args:
-        w (Walk): the destination as walked.
+        node (Inode | None): the inode as read.
     """
-    node = target(w)
     if node is None:
         return None
-    return node.ino, node.size, node.mtime, node.mtime_nsec
+    return node.size, node.mtime, node.mtime_nsec
 
 
 async def batch_write(
@@ -242,11 +241,14 @@ async def batch_write(
 
     Every file is walked and checked first, so a refusal sends nothing;
     then every file's statements go in one batch, which lands whole or
-    not at all. When another writer changed one of the files since its
-    walk (a guard in ``resized_from`` failed the batch whole), every
-    file is walked again and the batch built afresh, as ``land_fresh``
-    does for one file; a failure that finds every file as it was is
-    raised. Mirrors TypeScript's ``batchWrite``.
+    not at all. When another writer changed one of the files since it
+    was read (a guard in ``resized_from`` failed the batch whole), each
+    replaced file's inode is read again, wherever it went, and the batch
+    built afresh, as ``land_fresh`` does for one file; a file the batch
+    makes is made again, so a name another writer took in between fails
+    the batch, as it fails a single write. A failure that finds every
+    inode as it was, or one gone, is raised. Mirrors TypeScript's
+    ``batchWrite``.
 
     Args:
         accessor (SqlAccessor): the database.
@@ -261,23 +263,30 @@ async def batch_write(
         check_dest_parents(w, spec)
         check_write_target(w, spec)
         walks.append(w)
+    nodes = [target(w) for w in walks]
     while True:
         statements: list[SqlStatement] = []
-        for (_, data), w in zip(files, walks, strict=True):
-            statements += await _landing(accessor, w, target(w), data, False)
+        for (_, data), w, node in zip(files, walks, nodes, strict=True):
+            statements += await _landing(accessor, w, node, data, False)
         try:
             await accessor.batch(statements)
             break
         except Exception:
-            fresh = [await walk(accessor, spec) for spec, _ in files]
-            if tries == _TRIES or [_seen(w) for w in fresh] == [
-                _seen(w) for w in walks
-            ]:
+            fresh = [
+                None if node is None else await inode_at(accessor, node.ino)
+                for node in nodes
+            ]
+            gone = any(
+                node is not None and now is None
+                for node, now in zip(nodes, fresh, strict=True)
+            )
+            if (
+                tries == _TRIES
+                or gone
+                or [_seen(n) for n in fresh] == [_seen(n) for n in nodes]
+            ):
                 raise
-            for (spec, _), w in zip(files, fresh, strict=True):
-                check_dest_parents(w, spec)
-                check_write_target(w, spec)
-            walks = fresh
+            nodes = fresh
             tries += 1
     for spec, data in files:
         record("write", spec.virtual, VFSName.SQL, len(data), timer)
