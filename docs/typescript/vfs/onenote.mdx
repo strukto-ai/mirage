@@ -39,8 +39,8 @@ With no `userId`, the mount is the signed-in user's notebooks (`/me`).
 <ResponseField name="accessToken" type={"string | function"} required post={["secret"]}>
   Microsoft Graph bearer token, or a function (sync or async) that returns one; it is called for each request and again after a `401`.
 </ResponseField>
-<ResponseField name="graphBaseUrl" type={"string"}>
-  Full Graph service root, version segment included, for any deployment but the worldwide one: a sovereign cloud, a private endpoint or a test server. Unset uses `https://graph.microsoft.com/v1.0`.
+<ResponseField name="graphBaseUrl" required>
+  Full Graph service root, version segment included, for a private endpoint or a test server; Microsoft serves the OneNote API only in the worldwide cloud. Unset uses `https://graph.microsoft.com/v1.0`.
 </ResponseField>
 <ResponseField name="timeout" type={"number"} default={"DEFAULT_TIMEOUT"}>
   Seconds a Graph request may wait to connect, or between two reads of its answer, before it fails; also how long a server-side copy is polled before it fails as unconfirmed.

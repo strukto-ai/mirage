@@ -19,6 +19,10 @@ from mirage.core.msgraph.config import MsGraphConfig, optional_text
 
 
 class OneNoteConfig(MsGraphConfig):
+    graph_base_url: str | None = None
+    """Full Graph service root, version segment included, for a private
+    endpoint or a test server; Microsoft serves the OneNote API only in
+    the worldwide cloud. Unset uses `https://graph.microsoft.com/v1.0`."""
     user_id: str | None = None
     """User ID or UPN whose notebooks the mount reads, ones the signed-in
     user may open; unset reads the signed-in user's."""

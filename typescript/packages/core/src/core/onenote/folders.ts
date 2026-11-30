@@ -58,13 +58,21 @@ export async function getFolder(
 
 /**
  * A notebook's, section group's or section's directory name: its display
- * name, with `/` made safe. One named like a page file would read as a page,
- * so it takes its id after a `__`.
+ * name, with `/` made safe, cut to NAME_MAX. One named like a page file would
+ * read as a page, so it takes its id after a `__`, cut further to leave the id
+ * room.
  */
 export function folderName(item: OneNoteItem): string {
   const display = item.displayName
-  const name = pathSafeName(typeof display === 'string' ? display : '')
-  if (detectScope(`/folder/${name}`).kind === 'page') return `${name}__${String(item.id)}`
+  const name = truncateBytes(
+    pathSafeName(typeof display === 'string' ? display : ''),
+    NAME_MAX_BYTES,
+  )
+  if (detectScope(`/folder/${name}`).kind === 'page') {
+    const suffix = `__${String(item.id)}`
+    const room = Math.max(NAME_MAX_BYTES - byteLength(suffix), 0)
+    return `${truncateBytes(name, room)}${suffix}`
+  }
   return name
 }
 

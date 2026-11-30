@@ -47,20 +47,23 @@ const OWNERS = ['/me/onenote', '/users/:user/onenote']
 // What a notebook or a section group can be answered with.
 const CHILDREN = ['sections', 'sectionGroups'] as const
 
-// The OneNote root the request came in under, run prefix included, so a
+// The OneNote root the request came in under, `/me/onenote` or
+// `/users/<user>/onenote` as the owner was spelled, run prefix included, so a
 // self link the client follows comes back to the same run.
 function base(ctx: Ctx<C>): string {
-  const path = ctx.url.pathname
-  const at = path.indexOf('/onenote')
-  return `${ctx.url.origin}${ctx.runPrefix}${path.slice(0, at + '/onenote'.length)}`
+  const segments = ctx.url.pathname.split('/')
+  const owner = segments.slice(0, segments[1] === 'users' ? 4 : 3).join('/')
+  return `${ctx.url.origin}${ctx.runPrefix}${owner}`
 }
 
+// One page of a collection. Only a request that names no $top is answered
+// with a next link, as Graph answers a section's pages.
 function page(ctx: Ctx<C>, items: Json[], fallback: number | null, most: number | null): Reply {
   const top = pageSize(ctx.query.get('$top'), fallback, most)
   const skip = skipped(ctx.query.get('$skip'))
   const end = top === null ? items.length : skip + top
   const body: Json = { value: items.slice(skip, end) }
-  if (end < items.length) {
+  if (end < items.length && ctx.query.get('$top') === null) {
     const next = new URL(ctx.url.href)
     next.pathname = `${ctx.runPrefix}${ctx.url.pathname}`
     next.searchParams.set('$skip', String(end))

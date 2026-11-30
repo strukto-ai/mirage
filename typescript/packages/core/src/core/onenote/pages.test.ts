@@ -24,7 +24,7 @@ import {
 } from '../../../tests/fixtures/onenote_notebooks.ts'
 import { FileType } from '../../types.ts'
 import { GraphError } from '../msgraph/client.ts'
-import { listPages, pageContent, pageFilename, pageRows } from './pages.ts'
+import { PAGE_ORDER, listPages, pageContent, pageFilename, pageRows } from './pages.ts'
 
 const DEC = new TextDecoder()
 
@@ -98,6 +98,32 @@ describe('onenote pages', () => {
     ])
     expect(await listPages(accessor, SCRATCH)).toEqual([])
     expect(await notebooks.routes()).toEqual([`GET ${PAGES}`, `GET ${PAGES}`])
+  })
+
+  it('walks a section past one answer by skip', async () => {
+    // 130 pages, each made before the last and edited after it, so the
+    // oldest-first walk answers them in the reverse of Graph's default.
+    await notebooks.run.execute(
+      'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n' +
+        ' WHERE i < 130) INSERT INTO OneNotePage (tenant, id, sectionId,' +
+        ' title, createdDateTime, lastModifiedDateTime, seq)' +
+        " SELECT s.tenant, printf('0-bulk!1-%03d', i), s.id," +
+        " printf('Bulk %03d', i)," +
+        " printf('2025-01-01T00:%02d:%02dZ', (200 - i) / 60, (200 - i) % 60)," +
+        " printf('2026-01-01T00:%02d:%02dZ', i / 60, i % 60), 1000 + i" +
+        ' FROM n, OneNoteSection s WHERE s.id = ?',
+      SCRATCH,
+    )
+    await notebooks.run.recordRequests()
+    const pages = await listPages(notebooks.accessor(), SCRATCH)
+    expect(pages.map((p) => p.title)).toEqual(
+      Array.from({ length: 130 }, (_, i) => `Bulk ${String(130 - i).padStart(3, '0')}`),
+    )
+    const asked = await notebooks.run.params('GET', PAGES)
+    expect(asked.map((p) => [p.$skip, p.$top, p.$orderby])).toEqual([
+      ['0', '100', PAGE_ORDER],
+      ['100', '100', PAGE_ORDER],
+    ])
   })
 
   it('reads a page as OneNote HTML', async () => {

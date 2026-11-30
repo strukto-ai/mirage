@@ -66,6 +66,14 @@ def test_a_folder_named_like_a_page_takes_its_id():
     )
 
 
+def test_a_long_name_is_cut_to_name_max_and_leaves_its_id_room():
+    # A notebook name may hold 128 characters, 384 bytes of CJK.
+    assert folder_name({"id": "1-l", "displayName": "界" * 128}) == "界" * 85
+    folder_id = "1-" + "x" * 36
+    shaped = {"id": folder_id, "displayName": "界" * 74 + "__x.html"}
+    assert folder_name(shaped) == "界" * 71 + f"__{folder_id}"
+
+
 def test_a_sibling_whose_name_is_taken_takes_its_id():
     rows = folder_rows(
         [
@@ -171,7 +179,11 @@ async def test_a_notebook_and_a_group_come_expanded(
 
 @pytest.mark.asyncio
 async def test_a_named_user_is_read_under_users(notebooks: OneNoteNotebooks):
-    accessor = notebooks.accessor(user_id="ann@contoso.com")
+    accessor = notebooks.accessor(user_id="onenote@contoso.com")
     await notebooks.run.record_requests()
-    assert len(await list_notebooks(accessor)) == 3
+    listed = await list_notebooks(accessor)
+    assert len(listed) == 3
+    assert listed[0]["self"].endswith(
+        f"/users/onenote@contoso.com/onenote/notebooks/{RESEARCH}"
+    )
     assert await notebooks.routes() == [f"GET {USER_NOTEBOOKS}"]

@@ -95,6 +95,35 @@ async def test_a_section_lists_every_page(notebooks: OneNoteNotebooks):
 
 
 @pytest.mark.asyncio
+async def test_a_section_past_one_answer_is_walked_by_skip(
+    notebooks: OneNoteNotebooks,
+):
+    # 130 pages, each made before the last and edited after it, so the
+    # oldest-first walk answers them in the reverse of Graph's default.
+    await notebooks.run.execute(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n"
+        " WHERE i < 130) INSERT INTO OneNotePage (tenant, id, sectionId,"
+        " title, createdDateTime, lastModifiedDateTime, seq)"
+        " SELECT s.tenant, printf('0-bulk!1-%03d', i), s.id,"
+        " printf('Bulk %03d', i),"
+        " printf('2025-01-01T00:%02d:%02dZ', (200 - i) / 60, (200 - i) % 60),"
+        " printf('2026-01-01T00:%02d:%02dZ', i / 60, i % 60), 1000 + i"
+        " FROM n, OneNoteSection s WHERE s.id = ?",
+        SCRATCH,
+    )
+    await notebooks.run.record_requests()
+    pages = await list_pages(notebooks.accessor(), SCRATCH)
+    assert [p["title"] for p in pages] == [
+        f"Bulk {i:03d}" for i in range(130, 0, -1)
+    ]
+    asked = await notebooks.run.params("GET", PAGES)
+    assert [(p["$skip"], p["$top"], p["$orderby"]) for p in asked] == [
+        ("0", "100", "createdDateTime"),
+        ("100", "100", "createdDateTime"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_a_page_reads_as_onenote_html(notebooks: OneNoteNotebooks):
     accessor = notebooks.accessor()
     await notebooks.run.record_requests()
