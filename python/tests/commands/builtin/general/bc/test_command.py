@@ -369,3 +369,9 @@ async def test_remainder_scale_growth_refuses_and_recovers():
     assert await materialize(io.stderr) == (
         b"Runtime error (func=(main), adr=3): Arithmetic limit exceeded\n"
     )
+
+
+def test_bc_l(env):
+    data = b"sqrt(2)\n"
+    result = env.run("bc -l", stdin=data)
+    assert "1.41" in result

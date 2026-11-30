@@ -79,3 +79,25 @@ async def test_rmdir_reports_a_refused_stat_and_removes_the_rest():
         "rmdir: failed to remove '/m/locked/sub': Permission denied\n",
     )
     assert removed == ["/m/empty"]
+
+
+def test_rmdir_removes_empty_dir(env):
+    env.run("mkdir /data/d")
+    assert "d" in env.run("ls /data")
+    out = env.run("rmdir /data/d")
+    assert out == ""
+    assert "d" not in env.run("ls /data").split()
+
+
+def test_rmdir_verbose(env):
+    env.run("mkdir /data/dv")
+    out = env.run("rmdir -v /data/dv")
+    assert out == "rmdir: removing directory, '/data/dv'\n"
+
+
+def test_unlink_removes_file(env):
+    env.create_file("f.txt", b"bytes\n")
+    assert "f.txt" in env.run("ls /data").split()
+    out = env.run("unlink /data/f.txt")
+    assert out == ""
+    assert "f.txt" not in env.run("ls /data").split()

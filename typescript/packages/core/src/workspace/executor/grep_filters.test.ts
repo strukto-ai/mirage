@@ -18,8 +18,9 @@ import { MountMode } from '../../types.ts'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { Workspace } from '../workspace/workspace.ts'
 
-// Direct port of tests/commands/native/test_grep_filters.py, pinned
-// against GNU grep 3.11 on debian:stable-slim.
+// Direct port of the grep filter tests in
+// tests/commands/builtin/generic/test_grep.py, pinned against GNU grep
+// 3.11 on debian:stable-slim.
 
 const ENC = new TextEncoder()
 

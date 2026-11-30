@@ -498,3 +498,15 @@ async def test_default_layout_names_a_device_type():
     assert lines[2] == (
         "Device: ?\tInode: ?           Links: 1     Device type: 1,3"
     )
+
+
+def test_stat_c(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("stat -c '%s' /data/f.txt")
+    assert result.strip() == "5"
+
+
+def test_stat_f(env):
+    env.create_file("f.txt", b"hello")
+    result = env.run("stat -f -c '%n %T' /data/f.txt")
+    assert result.strip() == f"/data/f.txt {env.resource_type}"

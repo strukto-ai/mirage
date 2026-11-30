@@ -15,8 +15,8 @@ PY = REPO / "python"
 # noise. This one class is a real rule violation every time: the callee
 # reads `.mount_path` or `.virtual`, so a bare string is an
 # AttributeError waiting for the branch to be reached -- which is
-# exactly how it survived in tests/e2e/test_snapshot_drift_live.py,
-# skipped without a live versioned bucket.
+# exactly how one survived in a live S3 test that skipped without a
+# versioned bucket.
 PATTERN = re.compile(
     r"^(?P<loc>[^:]+:\d+): error: Argument .*? has "
     r'incompatible type "str"; expected "PathSpec'

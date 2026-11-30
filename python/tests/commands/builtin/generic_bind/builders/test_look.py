@@ -31,3 +31,9 @@ async def test_a_file_without_a_prefix_is_bad_usage():
     assert io.exit_code == 1
     assert io.stderr.startswith(b"look: bad usage\n")
     await ws.close()
+
+
+def test_look_f(env):
+    env.create_file("dict.txt", b"Apple\nbanana\nCherry\n")
+    result = env.run("look -f apple /data/dict.txt")
+    assert "Apple" in result

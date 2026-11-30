@@ -150,3 +150,22 @@ def test_many_empty_scripts_are_not_retained_in_the_write_cache():
     assert not _writes({"expression": ["# small"]}, [])
     assert len(sed_module._write_checks) == 1
     sed_module._write_checks.clear()
+
+
+def test_sed_i(env):
+    env.create_file("f.txt", b"hello world\n")
+    env.run("sed -i s/hello/bye/ /data/f.txt")
+    result = env.run("cat /data/f.txt")
+    assert "bye" in result
+
+
+def test_sed_e(env):
+    data = b"hello world\n"
+    result = env.run("sed -e s/hello/bye/", stdin=data)
+    assert "bye" in result
+
+
+def test_sed_f_multiple_commands(env):
+    env.create_file("prog2.sed", b"s/hello/HI/\ns/world/EARTH/\n")
+    env.create_file("inf2.txt", b"hello world\n")
+    assert env.run("sed -f /data/prog2.sed /data/inf2.txt") == "HI EARTH\n"

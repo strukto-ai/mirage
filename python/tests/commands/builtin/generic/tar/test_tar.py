@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import gzip
 import io
 import tarfile
@@ -230,3 +231,183 @@ async def test_a_mount_root_on_a_names_list_is_refused_like_an_operand():
         b"tar: /m: Cannot open: Device or resource busy\n"
         b"tar: Error is not recoverable: exiting now\n",
     )
+
+
+def test_tar_cz_tf(env):
+    env.create_file("a.txt", b"aaa\n")
+    env.create_file("b.txt", b"bbb\n")
+    env.run("tar -c -z -f /data/out.tar.gz /data/a.txt /data/b.txt")
+    listing = env.run("tar -t -f /data/out.tar.gz")
+    names = listing.strip().splitlines()
+    assert "a.txt" in " ".join(names)
+    assert "b.txt" in " ".join(names)
+
+
+def test_tar_j_create_list(env):
+    env.create_file("a.txt", b"aaa\n")
+    env.create_file("b.txt", b"bbb\n")
+    env.run("tar -c -j -f /data/out.tar.bz2 /data/a.txt /data/b.txt")
+    listing = env.run("tar -t -f /data/out.tar.bz2")
+    names = listing.strip().splitlines()
+    assert "a.txt" in " ".join(names)
+    assert "b.txt" in " ".join(names)
+
+
+def test_tar_J_create_list(env):
+    env.create_file("a.txt", b"aaa\n")
+    env.create_file("b.txt", b"bbb\n")
+    env.run("tar -c -J -f /data/out.tar.xz /data/a.txt /data/b.txt")
+    listing = env.run("tar -t -f /data/out.tar.xz")
+    names = listing.strip().splitlines()
+    assert "a.txt" in " ".join(names)
+    assert "b.txt" in " ".join(names)
+
+
+def test_tar_strip_components(env):
+    env.create_file("extracted/.keep", b"")
+    env.create_file("a.txt", b"aaa\n")
+    env.run("tar -c -z -f /data/out.tar.gz /data/a.txt")
+    env.run(
+        "tar -x -z -f /data/out.tar.gz --strip-components 1 -C /data/extracted"
+    )
+    content = env.run("cat /data/extracted/a.txt")
+    assert "aaa" in content
+
+
+def test_tar_exclude(env):
+    env.create_file("a.txt", b"aaa\n")
+    env.create_file("b.txt", b"bbb\n")
+    env.run(
+        "tar -c -z -f /data/out.tar.gz --exclude b.txt /data/a.txt /data/b.txt"
+    )
+    listing = env.run("tar -t -f /data/out.tar.gz")
+    names = listing.strip().splitlines()
+    assert "b.txt" not in " ".join(names)
+    assert "a.txt" in " ".join(names)
+
+
+def test_tar_v(env):
+    env.create_file("a.txt", b"aaa\n")
+    env.run("tar -c -v -z -f /data/out.tar.gz /data/a.txt")
+    listing = env.run("tar -t -f /data/out.tar.gz")
+    assert "a.txt" in listing
+
+
+def test_tar_old_style_cluster_create_list_extract(env):
+    env.create_file("ex/.keep", b"")
+    env.create_file("a.txt", b"aaa\n")
+    env.run("tar czf /data/out.tar.gz /data/a.txt")
+    listing = env.run("tar tzf /data/out.tar.gz")
+    assert "a.txt" in listing
+    env.run("tar xzf /data/out.tar.gz -C /data/ex")
+    assert "aaa" in env.run("cat /data/ex/data/a.txt")
+
+
+def test_tar_old_style_value_letter_before_bool_letter_compresses(env):
+    # GNU: `tar cfz a.tgz f` gzips, so -f takes the archive and z stays
+    # a flag; listing it back with -z proves the stream is gzip.
+    env.create_file("a.txt", b"aaa\n")
+    env.run("tar cfz /data/out.tar.gz /data/a.txt")
+    assert "a.txt" in env.run("tar tzf /data/out.tar.gz")
+
+
+def test_tar_old_style_two_value_letters_bind_in_letter_order(env):
+    env.create_file("ex/.keep", b"")
+    env.create_file("a.txt", b"aaa\n")
+    env.run("tar czf /data/out.tar.gz /data/a.txt")
+    env.run("tar xzCf /data/ex /data/out.tar.gz")
+    assert "aaa" in env.run("cat /data/ex/data/a.txt")
+
+
+def test_tar_old_style_verbose_lists_members(env):
+    env.create_file("a.txt", b"aaa\n")
+    assert "a.txt" in env.run("tar cvzf /data/out.tar.gz /data/a.txt")
+
+
+def _tgz_bytes() -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        folder = tarfile.TarInfo(name="./memory")
+        folder.type = tarfile.DIRTYPE
+        tf.addfile(folder)
+        for name in ("./memory/memory.json", "./other.txt"):
+            info = tarfile.TarInfo(name=name)
+            data = f"content:{name}\n".encode()
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return gzip.compress(buf.getvalue())
+
+
+def _seed_archive(env) -> None:
+    env.run("tee /data/files.tar.gz", stdin=_tgz_bytes())
+
+
+def test_tar_t_selector_lists_only_the_member(env):
+    _seed_archive(env)
+    out = env.run("tar -tzf /data/files.tar.gz ./memory/memory.json")
+    assert out == "./memory/memory.json\n"
+
+
+def test_tar_t_dir_selector_takes_the_subtree(env):
+    _seed_archive(env)
+    out = env.run("tar -tzf /data/files.tar.gz ./memory")
+    assert out == "./memory/\n./memory/memory.json\n"
+
+
+def test_tar_t_selector_matches_stored_spelling_only(env):
+    _seed_archive(env)
+    result = asyncio.run(
+        env.ws.shell("tar -tzf /data/files.tar.gz memory/memory.json")
+    )
+    assert result.exit_code == 2
+    stderr = result.stderr.decode()
+    assert "tar: memory/memory.json: Not found in archive" in stderr
+    assert "Exiting with failure status due to previous errors" in stderr
+
+
+def test_tar_xO_streams_member_bytes_to_stdout(env):
+    _seed_archive(env)
+    out = env.run("tar -xOzf /data/files.tar.gz ./memory/memory.json")
+    assert out == "content:./memory/memory.json\n"
+    listing = env.run("find /data -name 'memory.json'")
+    assert listing.strip() == ""
+
+
+def test_tar_xvO_lists_names_on_stderr(env):
+    _seed_archive(env)
+    result = asyncio.run(
+        env.ws.shell("tar -xvOzf /data/files.tar.gz ./memory/memory.json")
+    )
+    assert result.exit_code == 0
+    assert result.stderr.decode() == "./memory/memory.json\n"
+
+
+def test_tar_x_selector_extracts_only_the_member(env):
+    _seed_archive(env)
+    env.run("mkdir -p /data/out")
+    env.run("tar -xzf /data/files.tar.gz -C /data/out ./other.txt")
+    assert env.run("cat /data/out/other.txt") == "content:./other.txt\n"
+    assert env.run("find /data/out -name 'memory.json'").strip() == ""
+
+
+def test_tar_x_mixed_hit_and_miss_extracts_and_exits_2(env):
+    _seed_archive(env)
+    env.run("mkdir -p /data/out2")
+    result = asyncio.run(
+        env.ws.shell(
+            "tar -xzf /data/files.tar.gz -C /data/out2 ./other.txt nope"
+        )
+    )
+    assert result.exit_code == 2
+    assert "tar: nope: Not found in archive" in result.stderr.decode()
+    assert env.run("cat /data/out2/other.txt") == "content:./other.txt\n"
+
+
+def test_tar_x_extracts_into_cwd_with_dot_components_cleaned(env):
+    _seed_archive(env)
+    env.run("tar -xzf /data/files.tar.gz")
+    assert (
+        env.run("cat /data/memory/memory.json")
+        == "content:./memory/memory.json\n"
+    )
+    assert "/data/./memory" not in env.run("find /data")

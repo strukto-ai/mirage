@@ -1318,3 +1318,49 @@ async def test_unreadable_destination_mtime_preserves_both_files(
         assert await ws.vfs.read("/db/dst/file") == b"old"
     finally:
         await ws.close()
+
+
+def test_cp_basic(env):
+    env.create_file("src.txt", b"hello")
+    env.run("cp /data/src.txt /data/dst.txt")
+    assert env.run("cat /data/dst.txt") == "hello"
+
+
+def test_cp_a(env):
+    env.create_file("src/a.txt", b"aaa")
+    env.run("cp -a /data/src/ /data/dst/")
+    assert env.run("cat /data/dst/a.txt") == "aaa"
+
+
+def test_cp_n(env):
+    env.create_file("src.txt", b"new")
+    env.create_file("dst.txt", b"old")
+    env.run("cp -n /data/src.txt /data/dst.txt")
+    assert env.run("cat /data/dst.txt") == "old"
+
+
+def test_cp_v(env):
+    env.create_file("src.txt", b"hello")
+    result = env.run("cp -v /data/src.txt /data/dst.txt")
+    assert "src.txt" in result and "->" in result and "dst.txt" in result
+
+
+def test_cp_f(env):
+    env.create_file("src.txt", b"hello")
+    env.create_file("dst.txt", b"old")
+    env.run("cp -f /data/src.txt /data/dst.txt")
+    assert env.run("cat /data/dst.txt") == "hello"
+
+
+def test_cp_r(env):
+    env.create_file("src/a.txt", b"hello")
+    env.run("cp -r /data/src /data/dst")
+    result = env.run("cat /data/dst/a.txt")
+    assert "hello" in result
+
+
+def test_cp_R(env):
+    env.create_file("src/a.txt", b"hello")
+    env.run("cp -R /data/src /data/dst2")
+    result = env.run("cat /data/dst2/a.txt")
+    assert "hello" in result

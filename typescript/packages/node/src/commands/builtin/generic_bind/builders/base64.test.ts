@@ -1,0 +1,55 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it } from 'vitest'
+import { makeEnv, BACKENDS } from '../../../../../tests/fixtures/backend_env.ts'
+
+const ENC = new TextEncoder()
+
+describe.each(BACKENDS)('base64 (%s backend)', (kind) => {
+  it('base64 -w line wrapping', async () => {
+    const env = makeEnv(kind)
+    try {
+      const data = ENC.encode('hello world this is a longer string for wrapping')
+      const result = await env.run('base64 -w 20', data)
+      const lines = result.trim().split('\n')
+      for (const line of lines.slice(0, -1)) {
+        expect(line.length).toBeLessThanOrEqual(20)
+      }
+    } finally {
+      await env.cleanup()
+    }
+  })
+
+  it('base64 -D decodes', async () => {
+    const env = makeEnv(kind)
+    try {
+      const data = ENC.encode('aGVsbG8=\n')
+      const result = await env.run('base64 -D', data)
+      expect(result).toBe('hello')
+    } finally {
+      await env.cleanup()
+    }
+  })
+
+  it('supports wrapping and ignore-garbage aliases', async () => {
+    const env = makeEnv(kind)
+    try {
+      expect(await env.run('base64 -w 4', ENC.encode('abcdef'))).toBe('YWJj\nZGVm\n')
+      expect(await env.run('base64 --decode --ignore-garbage', ENC.encode('YWJj$\n'))).toBe('abc')
+    } finally {
+      await env.cleanup()
+    }
+  })
+})

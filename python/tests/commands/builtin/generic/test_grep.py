@@ -668,3 +668,168 @@ async def test_false_flags_turn_nothing_on():
     )
     assert await _drain_async(output) == b""
     assert await _drain_async(io.stderr) == b"grep: /data: Is a directory\n"
+
+
+def test_grep_r(env):
+    env.create_file("f.txt", b"hello\nworld\n")
+    result = env.run("grep -r -l hello /data")
+    assert "f.txt" in result
+
+
+def test_grep_l(env):
+    env.create_file("a.txt", b"hello\n")
+    result = env.run("grep -r -l hello /data")
+    assert "a.txt" in result
+
+
+def test_grep_q(env):
+    env.create_file("f.txt", b"hello\n")
+    result = env.run("grep -q hello /data/f.txt")
+    assert result == ""
+
+
+def test_grep_R(env):
+    env.create_file("f.txt", b"hello\n")
+    result = env.run("grep -R hello /data")
+    assert "hello" in result
+
+
+def test_grep_H(env):
+    env.create_file("f.txt", b"hello\n")
+    result = env.run("grep -H hello /data/f.txt")
+    assert "hello" in result
+
+
+def test_grep_h(env):
+    env.create_file("f.txt", b"hello\n")
+    result = env.run("grep -r -h hello /data")
+    assert "hello" in result
+
+
+def _seed(env) -> None:
+    env.create_file("notes.tex", b"score 9\n")
+    env.create_file("notes.txt", b"score 8\n")
+    env.create_file("sub/inner.tex", b"score 7\n")
+
+
+def test_include_filters_the_recursive_walk(env):
+    _seed(env)
+    out = env.run("grep -RInE --include='*.tex' score /data")
+    assert out == (
+        "/data/notes.tex:1:score 9\n/data/sub/inner.tex:1:score 7\n"
+    )
+
+
+def test_a_later_exclude_overrides_an_earlier_include(env):
+    _seed(env)
+    result = asyncio.run(
+        env.ws.shell(
+            "grep -r --include='*.tex' --exclude='notes.*' score /data"
+        )
+    )
+    assert result.exit_code == 0
+    assert result.stdout == b"/data/sub/inner.tex:score 7\n"
+
+
+def test_a_later_include_overrides_an_earlier_exclude(env):
+    # GNU 3.11 resolves the two kinds by line order, so the reversed
+    # spelling searches what the previous test skipped.
+    _seed(env)
+    result = asyncio.run(
+        env.ws.shell(
+            "grep -r --exclude='notes.*' --include='*.tex' score /data"
+        )
+    )
+    assert result.exit_code == 0
+    assert result.stdout == (
+        b"/data/notes.tex:score 9\n/data/sub/inner.tex:score 7\n"
+    )
+
+
+def test_same_pattern_resolves_by_line_order(env):
+    # Pinned GNU 3.11: include-then-exclude of one pattern skips the
+    # file, exclude-then-include searches it. The reversed order also
+    # flips the no-match default, which is what admits notes.txt below.
+    _seed(env)
+    skipped = asyncio.run(
+        env.ws.shell("grep -r --include='*.tex' --exclude='*.tex' score /data")
+    )
+    assert skipped.exit_code == 1
+    searched = asyncio.run(
+        env.ws.shell("grep -r --exclude='*.tex' --include='*.tex' score /data")
+    )
+    assert searched.exit_code == 0
+    assert searched.stdout == (
+        b"/data/notes.tex:score 9\n"
+        b"/data/notes.txt:score 8\n"
+        b"/data/sub/inner.tex:score 7\n"
+    )
+
+
+def test_no_match_default_follows_the_first_kind(env):
+    # GNU 3.11: a file matching no rule is searched when the first
+    # filter option is an exclude, skipped when it is an include.
+    _seed(env)
+    exclude_first = asyncio.run(
+        env.ws.shell("grep -r --exclude='*.log' --include='*.zzz' score /data")
+    )
+    assert exclude_first.exit_code == 0
+    include_first = asyncio.run(
+        env.ws.shell("grep -r --include='*.zzz' --exclude='*.log' score /data")
+    )
+    assert include_first.exit_code == 1
+
+
+def test_explicit_operand_follows_the_order_rule(env):
+    _seed(env)
+    admitted = asyncio.run(
+        env.ws.shell(
+            "grep --exclude='*.txt' --include='*.txt' score /data/notes.txt"
+        )
+    )
+    assert admitted.exit_code == 0
+    skipped = asyncio.run(
+        env.ws.shell(
+            "grep --include='*.txt' --exclude='*.txt' score /data/notes.txt"
+        )
+    )
+    assert skipped.exit_code == 1
+
+
+def test_exclude_dir_prunes_the_walk(env):
+    _seed(env)
+    out = env.run("grep -r --include='*.tex' --exclude-dir=sub score /data")
+    assert out == "/data/notes.tex:score 9\n"
+
+
+def test_include_with_a_slash_matches_nothing(env):
+    _seed(env)
+    result = asyncio.run(
+        env.ws.shell("grep -r --include='sub/*.tex' score /data")
+    )
+    assert result.exit_code == 1
+    assert result.stdout in (None, b"", b"\n") or not result.stdout
+
+
+def test_include_filters_an_explicit_operand_in_silence(env):
+    _seed(env)
+    result = asyncio.run(
+        env.ws.shell("grep --include='*.tex' -n score /data/notes.txt")
+    )
+    assert result.exit_code == 1
+    assert not result.stderr
+
+
+def test_dash_a_reads_binary_extensions_in_the_walk(env):
+    _seed(env)
+    env.create_file("data.parquet", b"score binary\n")
+    without = env.run("grep -r score /data")
+    assert "data.parquet" not in without
+    with_a = env.run("grep -ra score /data")
+    assert "/data/data.parquet:score binary" in with_a
+
+
+def test_dash_a_is_accepted_on_an_explicit_operand(env):
+    _seed(env)
+    out = env.run("grep -aoiE 'SCORE' /data/notes.tex")
+    assert out == "score\n"

@@ -162,3 +162,24 @@ async def test_a_d_inside_a_temp_path_does_not_lift_the_root_refusal():
         b"rc=1\n",
         b"zip: cannot read '/m': Device or resource busy\n",
     )
+
+
+def test_zip_j(env):
+    env.create_file("sub/a.txt", b"hello")
+    env.run("zip -j /data/out.zip /data/sub/a.txt")
+    result = env.run("unzip -l /data/out.zip")
+    assert "a.txt" in result
+    assert "sub" not in result.replace("a.txt", "")
+
+
+def test_zip_q(env):
+    env.create_file("a.txt", b"hello")
+    result = env.run("zip -q /data/out.zip /data/a.txt")
+    assert result.strip() == ""
+
+
+def test_zip_r(env):
+    env.create_file("sub/a.txt", b"hello")
+    env.run("zip -r /data/out.zip /data/sub/a.txt")
+    result = env.run("unzip -l /data/out.zip")
+    assert "a.txt" in result

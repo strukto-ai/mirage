@@ -1486,3 +1486,15 @@ async def test_a_zero_stat_size_does_not_hide_streamed_bytes(flags):
     )
     assert await _drain(source) == b"last"
     assert io.exit_code == 0
+
+
+def test_tail_q(env):
+    env.create_file("a.txt", b"aaa\n")
+    result = env.run("tail -q /data/a.txt")
+    assert "aaa" in result
+
+
+def test_tail_v(env):
+    env.create_file("a.txt", b"aaa\n")
+    result = env.run("tail -v /data/a.txt")
+    assert "aaa" in result

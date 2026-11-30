@@ -353,3 +353,13 @@ async def test_a_listed_file_is_read_whatever_the_mount_counts():
     flags = {"lines": True, "files0_from": PathSpec.from_str_path("/l")}
     body, io = await wc_generic([], [], Context(flags=flags), read, line_count)
     assert (await materialize(body), io.exit_code) == (b"2 /a\n", 0)
+
+
+def test_wc_L(env):
+    env.create_file("f.txt", b"short\na much longer line\nmed\n")
+    assert env.run("wc -L /data/f.txt").split()[0] == "18"
+
+
+def test_wc_L_of_an_empty_file(env):
+    env.create_file("f.txt", b"")
+    assert env.run("wc -L /data/f.txt") == "0 /data/f.txt\n"

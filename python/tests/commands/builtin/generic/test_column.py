@@ -109,3 +109,15 @@ async def test_column_refuses_as_the_real_one_does(
     words: list[str], stderr: bytes
 ) -> None:
     assert await _column(words) == (b"", stderr, 1)
+
+
+def test_column_o(env):
+    data = b"a b c\nd e f\n"
+    result = env.run("column -t -o '|'", stdin=data)
+    assert result == "a|b|c\nd|e|f\n"
+
+
+def test_column_s(env):
+    data = b"a:b:c\nd:e:f\n"
+    result = env.run("column -t -s :", stdin=data)
+    assert result == "a  b  c\nd  e  f\n"

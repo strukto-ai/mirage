@@ -379,3 +379,10 @@ async def test_a_read_only_mount_runs_tee_and_refuses_its_file_operand():
         named.stderr,
     ) == (1, b"x\n", b"tee: /ro/out.txt: Read-only file system\n")
     assert vfs._store.files == {}
+
+
+def test_tee_a(env):
+    env.create_file("f.txt", b"first\n")
+    env.run("tee -a /data/f.txt", stdin=b"second\n")
+    result = env.run("cat /data/f.txt")
+    assert "first" in result and "second" in result

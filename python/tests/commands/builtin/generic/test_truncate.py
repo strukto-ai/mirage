@@ -136,3 +136,11 @@ async def test_no_create_reaches_the_mutation_after_a_successful_stat():
     )
     assert result.exit_code == 0
     assert calls == ["stat", ("/file", 2, True)]
+
+
+def test_truncate_absolute_and_relative_sizes(env):
+    env.create_file("f.txt", b"abcdef")
+    env.run("truncate -s 3 /data/f.txt")
+    assert env.run("cat /data/f.txt") == "abc"
+    env.run("truncate --size=+2 /data/f.txt")
+    assert env.run("wc -c /data/f.txt").split()[0] == "5"

@@ -173,3 +173,16 @@ async def test_the_create_error_outlives_timing_cleanup():
         )
     finally:
         await ws.close()
+
+
+def test_mkdir_v(env):
+    result = env.run("mkdir -v /data/newdir")
+    assert "newdir" in result
+
+
+def test_mkdir_p(env):
+    if env.resource_type == "s3":
+        pytest.skip("S3 virtual directories not listable after mkdir -p")
+    env.run("mkdir -p /data/a/b/c")
+    result = env.run("ls /data/a/b")
+    assert "c" in result
