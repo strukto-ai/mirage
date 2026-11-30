@@ -906,7 +906,7 @@ describe('realpath and readlink -f over link loops', () => {
     // the 1,025th is refused as a loop, as is a link that grows its path.
     const ws = makeWs()
     await ws.shell('echo z > /data/c0')
-    for (let i = 1; i <= 1025; i++) await ws.vfs.symlink(`/data/c${i}`, `c${i - 1}`)
+    for (let i = 1; i <= 1025; i++) await ws.vfs.symlink(`/data/c${String(i)}`, `c${String(i - 1)}`)
     await ws.vfs.symlink('/data/g', 'g/x')
     const r = await ws.shell(
       'cd /data; realpath c300 c1024; readlink -f /data/c300; realpath -m c300/x; realpath c1025 g; echo rc=$?',

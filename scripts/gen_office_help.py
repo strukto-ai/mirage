@@ -148,7 +148,8 @@ def generate(binary: Path) -> None:
     with tempfile.TemporaryDirectory(dir=OUT) as temp:
         staged = Path(temp) / "catalog"
         with staged.open("wb") as out:
-            out.write(header + b"\n")
+            out.write(len(header).to_bytes(4, "little"))
+            out.write(header)
             out.write(payload)
         staged.replace(OUT / "catalog.bin")
 

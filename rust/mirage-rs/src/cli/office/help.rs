@@ -47,10 +47,11 @@ fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
         let bytes = include_bytes!("help/catalog.bin");
-        let end = memchr::memchr(b'\n', bytes).expect("office help header");
+        let (length, rest) = bytes.split_first_chunk::<4>().expect("office help header");
+        let (header, data) = rest.split_at(u32::from_le_bytes(*length) as usize);
         Catalog {
-            index: serde_json::from_slice(&bytes[..end]).expect("office help index"),
-            data: &bytes[end + 1..],
+            index: serde_json::from_slice(header).expect("office help index"),
+            data,
         }
     })
 }
