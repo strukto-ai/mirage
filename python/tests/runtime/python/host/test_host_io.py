@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator
 import pytest
 
 from mirage import MountMode, Workspace
+from mirage.bridge.sync import run_async_from_sync
 from mirage.runtime.python.host.host_io import (
     host_io,
     in_host_io,
@@ -58,6 +59,73 @@ async def main():
 
 
 asyncio.run(main())
+"""
+
+
+# What a tracer does the first time a line of a file runs, as coverage
+# resolves the file's path: a host lookup made by the workspace's own code,
+# on the loop serving the block's call. Under a mount at `/` it is spelled
+# like a mounted path, and routing it sent that loop back into the
+# workspace to wait on itself. Run in a child process, because a
+# regression hangs instead of raising.
+OWN_HOST_CALL = """
+import os
+
+from mirage import MountMode, Workspace
+from mirage.policy.base import Policy
+from mirage.vfs.ram import RAMVFS
+
+found = []
+
+
+class Looks(Policy):
+    def pre_vfs(self, ctx):
+        found.append(os.lstat(os.__file__).st_size > 0)
+
+
+mounts = {"/": RAMVFS()}
+with Workspace(mounts, mode=MountMode.WRITE, policies=[Looks()]) as ws:
+    print("exists", os.path.exists("/nothing"))
+print("found", bool(found) and all(found))
+"""
+
+
+# The same lookup made where no code of the workspace's runs: a tracer
+# resolves a file's path the first time one of its lines runs, on every
+# thread, the loop's own frames and the first line of a thread the loop
+# lent a call included. That thread asked the loop it was lent by, which
+# waited on it.
+TRACED_BLOCK = """
+import os
+import sys
+import threading
+
+from mirage import MountMode, Workspace
+from mirage.vfs.ram import RAMVFS
+
+seen = set()
+
+
+def tracer(frame, event, arg):
+    name = frame.f_code.co_filename
+    if event == "call" and name not in seen:
+        seen.add(name)
+        os.path.realpath(name)
+    return None
+
+
+threading.settrace(tracer)
+sys.settrace(tracer)
+try:
+    with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        print("exists", os.path.exists("/nothing"))
+        with open("/a.txt", "w") as f:
+            f.write("kept")
+        with open("/a.txt") as f:
+            print("read", f.read())
+finally:
+    sys.settrace(None)
+    threading.settrace(None)
 """
 
 
@@ -124,6 +192,39 @@ class TestPatchedFunctions:
             "mkdir True",
             "cat hello",
         ]
+
+
+class TestServing:
+    def test_a_call_run_for_a_synchronous_caller_is_the_workspaces_own(self):
+        # The coroutine the bridge runs for a call is the workspace
+        # serving it, so the entry points answer nothing to what runs in
+        # it; the caller's own code, once the call returns, is routed.
+        async def asked() -> bool:
+            return in_host_io()
+
+        assert in_host_io() is False
+        assert run_async_from_sync(asked()) is True
+        assert in_host_io() is False
+
+    def test_the_workspace_reaches_the_host_while_it_serves_a_call(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", OWN_HOST_CALL],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["exists False", "found True"]
+
+    def test_a_tracer_that_resolves_paths_does_not_stop_the_block(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", TRACED_BLOCK],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["exists False", "read kept"]
 
 
 class TestStreams:

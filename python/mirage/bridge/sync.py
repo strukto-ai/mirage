@@ -32,6 +32,10 @@ T = TypeVar("T")
 AUXILIARY_LOOP: ContextVar[bool] = ContextVar(
     "mirage_auxiliary_loop", default=False
 )
+# Set in a coroutine run for a synchronous caller: what runs there is the
+# workspace's own code, on whichever loop and thread serve the call, and
+# the caller's only once it returns.
+SERVING: ContextVar[bool] = ContextVar("mirage_serving", default=False)
 BLOCKED: WeakSet[asyncio.AbstractEventLoop] = WeakSet()
 # Whether the garbage collector is running on this thread now, which
 # ``gc.callbacks`` reports at a collection's start and stop, and the work
@@ -151,7 +155,11 @@ def blocking() -> Iterator[None]:
 
 
 async def _await_result(awaitable: Awaitable[T]) -> T:
-    return await awaitable
+    token = SERVING.set(True)
+    try:
+        return await awaitable
+    finally:
+        SERVING.reset(token)
 
 
 def _run_in_new_loop(awaitable: Awaitable[T]) -> T:
@@ -182,6 +190,10 @@ def run_async_from_sync(
     run takes its stop), and waiting on it can block on itself. A file's
     finalizer hands its close to the loop instead (``soon``).
 
+    A loop that waits on a thread it lent a call cannot serve what that
+    thread asks of it: the call gets a loop of its own, as a kernel
+    mount's does while its loop waits (``blocking``).
+
     Args:
         awaitable (Awaitable[T]): The asynchronous operation to run.
         loop (asyncio.AbstractEventLoop | None): Shared event loop.
@@ -205,6 +217,9 @@ def run_async_from_sync(
             "interrupted"
         )
 
+    if loop is not None and loop is not running_loop and loop in BLOCKED:
+        loop = None
+
     if loop is not None and loop is not running_loop:
         if loop.is_running():
             future = asyncio.run_coroutine_threadsafe(
@@ -213,18 +228,22 @@ def run_async_from_sync(
             return future.result()
         if running_loop is None:
             return loop.run_until_complete(_await_result(awaitable))
-        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        with blocking(), concurrent.futures.ThreadPoolExecutor(1) as pool:
             return pool.submit(
                 loop.run_until_complete, _await_result(awaitable)
             ).result()
     if running_loop is None:
         return _run_in_new_loop(awaitable)
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    with blocking(), concurrent.futures.ThreadPoolExecutor(1) as pool:
         return pool.submit(_run_in_new_loop, awaitable).result()
 
 
 async def _invoke(factory: Callable[[], Awaitable[T]]) -> T:
-    return await factory()
+    token = SERVING.set(True)
+    try:
+        return await factory()
+    finally:
+        SERVING.reset(token)
 
 
 async def on_auxiliary_loop(factory: Callable[[], Awaitable[T]]) -> T:
@@ -262,6 +281,7 @@ class SyncBridge:
         self._ambiguous = False
         self._closing = False
         self._stop_requested = False
+        self._teardowns: set[concurrent.futures.Future[Any]] = set()
         self._lock = threading.Lock()
         self._shutdown_lock = threading.Lock()
 
@@ -367,10 +387,14 @@ class SyncBridge:
                 raise RuntimeError("Workspace is closing")
         pending = _invoke(factory)
         try:
-            return asyncio.run_coroutine_threadsafe(pending, loop)
+            queued = asyncio.run_coroutine_threadsafe(pending, loop)
         except BaseException:
             pending.close()
             raise
+        if teardown:
+            self._teardowns.add(queued)
+            queued.add_done_callback(self._teardowns.discard)
+        return queued
 
     def run(self, factory: Callable[[], Awaitable[T]], async_name: str) -> T:
         """Invoke a tool without blocking its owner or racing loop shutdown.
@@ -501,16 +525,30 @@ class SyncBridge:
             await settle(completion)
             raise
 
-    def _stop_after_task(self, task: asyncio.Future[Any]) -> None:
-        self._request_stop()
+    def _stop_after_task(
+        self, task: asyncio.Future[Any] | concurrent.futures.Future[Any]
+    ) -> None:
+        """Stop the owner once no teardown is queued on it: its runner
+        cancels what is left, and a caller whose teardown it cut short
+        would take the cancellation for the teardown's own answer.
 
-    def _request_stop(self) -> None:
+        Args:
+            task (Future): what just settled, the calling task or a
+                queued teardown.
+        """
         with self._lock:
-            assert self._loop is not None
-            self._closing = True
-            if not self._stop_requested and not self._loop.is_closed():
-                self._stop_requested = True
-                self._loop.call_soon_threadsafe(self._loop.stop)
+            queued = list(self._teardowns)
+            if not queued:
+                self._stop_locked()
+                return
+        queued[0].add_done_callback(self._stop_after_task)
+
+    def _stop_locked(self) -> None:
+        assert self._loop is not None
+        self._closing = True
+        if not self._stop_requested and not self._loop.is_closed():
+            self._stop_requested = True
+            self._loop.call_soon_threadsafe(self._loop.stop)
 
     async def ashutdown(self) -> None:
         """Join off-loop, or stop an owned loop once its calling task settles."""
@@ -522,14 +560,21 @@ class SyncBridge:
             await run_blocking(self.shutdown)
 
     def shutdown(self) -> None:
-        """Stop only a loop this bridge created; its runner drains tasks."""
+        """Stop only a loop this bridge created, once the teardowns
+        queued on it have ended; its runner cancels the tasks left."""
         thread = self._thread
         if thread is None:
             return
         if threading.current_thread() is thread:
             raise RuntimeError("Cannot join the workspace owner from itself")
         with self._shutdown_lock:
-            self._request_stop()
+            while True:
+                with self._lock:
+                    queued = list(self._teardowns)
+                    if not queued:
+                        self._stop_locked()
+                        break
+                concurrent.futures.wait(queued)
             thread.join()
 
 
