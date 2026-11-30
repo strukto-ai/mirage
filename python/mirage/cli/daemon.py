@@ -105,7 +105,7 @@ def status_cmd() -> None:
         try:
             r = client.request("GET", "/v1/health")
             health = r.json() if r.status_code == 200 else None
-        except httpx.RequestError as e:
+        except (httpx.RequestError, ValueError) as e:
             logger.debug("the daemon did not answer its health check: %s", e)
             health = None
     if health is None:

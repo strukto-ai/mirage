@@ -234,8 +234,17 @@ def test_kill_reports_no_daemon_and_a_gone_one(daemon, home):
     }
 
 
-def test_status_of_a_daemon_whose_health_check_errs_exits_1(daemon):
-    daemon.answers["/v1/health"] = _Answer(503, {})
+def _garbled() -> _Answer:
+    answer = _Answer(200, {})
+    answer.text = "{not json"
+    return answer
+
+
+@pytest.mark.parametrize(
+    "answer", [_Answer(503, {}), _garbled()], ids=["503", "garbled body"]
+)
+def test_status_of_a_daemon_whose_health_check_errs_exits_1(daemon, answer):
+    daemon.answers["/v1/health"] = answer
     result = _run("status")
     assert result.exit_code == 1
     assert json.loads(result.output)["running"] is False

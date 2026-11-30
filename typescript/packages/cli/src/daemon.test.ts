@@ -297,8 +297,13 @@ describe('the daemon commands on a terminal', () => {
 })
 
 describe('mirage daemon status of a daemon that answers its health check with an error', () => {
-  it('exits 1', async () => {
-    const server = createServer((_req, res) => res.writeHead(503).end())
+  it.each([
+    ['503', 503, ''],
+    ['garbled body', 200, '{not json'],
+  ])('reports not running and exits 1 (%s)', async (_name, status, body) => {
+    const server = createServer((_req, res) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(body),
+    )
     servers.push(server)
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
