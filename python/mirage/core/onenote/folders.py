@@ -80,15 +80,19 @@ async def get_folder(
 
 def folder_name(item: OneNoteItem) -> str:
     """A notebook's, section group's or section's directory name: its
-    display name, with ``/`` made safe. One named like a page file would
-    read as a page, so it takes its id after a ``__``.
+    display name, with ``/`` made safe, cut to NAME_MAX. One named like a
+    page file would read as a page, so it takes its id after a ``__``,
+    cut further to leave the id room.
 
     Args:
         item (dict[str, Any]): the item Graph answered.
     """
-    name = path_safe_name(str(item.get("displayName") or ""))
+    safe = path_safe_name(str(item.get("displayName") or ""))
+    name = truncate_bytes(safe, NAME_MAX_BYTES)
     if detect_scope(f"/folder/{name}").kind == "page":
-        return f"{name}__{item['id']}"
+        suffix = f"__{item['id']}"
+        room = max(NAME_MAX_BYTES - byte_length(suffix), 0)
+        return f"{truncate_bytes(name, room)}{suffix}"
     return name
 
 

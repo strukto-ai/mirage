@@ -141,6 +141,7 @@ describe('VFSName', () => {
       'notion',
       'oci',
       'onedrive',
+      'onenote',
       'opfs',
       'outlook',
       'postgres',

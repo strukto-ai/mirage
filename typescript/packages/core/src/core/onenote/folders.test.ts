@@ -61,6 +61,14 @@ describe('onenote folder names', () => {
     expect(folderName({ id: '1-e', displayName: 'notes.html' })).toBe('notes.html')
   })
 
+  it('cuts a long name to NAME_MAX and leaves its id room', () => {
+    // A notebook name may hold 128 characters, 384 bytes of CJK.
+    expect(folderName({ id: '1-l', displayName: '界'.repeat(128) })).toBe('界'.repeat(85))
+    const folderId = `1-${'x'.repeat(36)}`
+    const shaped = { id: folderId, displayName: `${'界'.repeat(74)}__x.html` }
+    expect(folderName(shaped)).toBe(`${'界'.repeat(71)}__${folderId}`)
+  })
+
   it('gives a sibling whose name is taken its id', () => {
     const rows = folderRows([
       [SECTION, { id: '1-s', displayName: 'Meetings' }],
@@ -157,9 +165,13 @@ describe('onenote folder listing', () => {
   })
 
   it('reads a named user under users', async () => {
-    const accessor = notebooks.accessor({ userId: 'ann@contoso.com' })
+    const accessor = notebooks.accessor({ userId: 'onenote@contoso.com' })
     await notebooks.run.recordRequests()
-    expect(await listNotebooks(accessor)).toHaveLength(3)
+    const listed = await listNotebooks(accessor)
+    expect(listed).toHaveLength(3)
+    expect(String(listed[0]?.self)).toMatch(
+      new RegExp(`/users/onenote%40contoso\\.com/onenote/notebooks/${RESEARCH}$`),
+    )
     expect(await notebooks.routes()).toEqual([`GET ${USER_NOTEBOOKS}`])
   })
 })

@@ -15,25 +15,43 @@
 import type { OneNoteAccessor } from '../../accessor/onenote.ts'
 import { FileStat, FileType } from '../../types.ts'
 import { NAME_MAX_BYTES, byteLength, sanitizeLabel } from '../../utils/sanitize.ts'
-import { graphGetBytes, graphList } from '../msgraph/client.ts'
+import { graphGet, graphGetBytes } from '../msgraph/client.ts'
 import { onenoteRoot } from './folders.ts'
 
 export type OneNotePage = Record<string, unknown>
 
 export const PAGE_FIELDS = 'id,title,createdDateTime,lastModifiedDateTime'
-// The most pages Graph answers in one page of a section's listing.
 export const PAGE_TOP = 100
+export const PAGE_ORDER = 'createdDateTime'
 
 const TITLE_MAX = 80
 export const PAGE_SUFFIX = '.html'
 
-/** Every page of a section, subpages included, as Graph lists them. */
+/**
+ * Every page of a section, subpages included, oldest first. Graph answers at
+ * most `PAGE_TOP` pages a request and sends no next link once `$top` is set,
+ * so the listing asks again with `$skip` until an answer comes back short.
+ * Pages are ordered by when they were made, which an edit does not change, so
+ * a page edited during the walk keeps its place. Mirrors Python's
+ * `list_pages`.
+ */
 export async function listPages(
   accessor: OneNoteAccessor,
   sectionId: string,
 ): Promise<OneNotePage[]> {
   const url = `${onenoteRoot(accessor)}/sections/${encodeURIComponent(sectionId)}/pages`
-  return graphList(accessor.config, url, { $select: PAGE_FIELDS, $top: PAGE_TOP })
+  const pages: OneNotePage[] = []
+  for (;;) {
+    const payload = await graphGet(accessor.config, url, {
+      $select: PAGE_FIELDS,
+      $top: PAGE_TOP,
+      $skip: pages.length,
+      $orderby: PAGE_ORDER,
+    })
+    const window = Array.isArray(payload.value) ? (payload.value as OneNotePage[]) : []
+    pages.push(...window)
+    if (window.length < PAGE_TOP) return pages
+  }
 }
 
 /** A page's content, the HTML OneNote answers for it. */

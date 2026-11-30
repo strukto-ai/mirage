@@ -15,7 +15,7 @@
 from typing import Any
 
 from mirage.accessor.onenote import OneNoteAccessor
-from mirage.core.msgraph.client import graph_get_bytes, graph_list, id_segment
+from mirage.core.msgraph.client import graph_get, graph_get_bytes, id_segment
 from mirage.core.onenote.folders import onenote_root
 from mirage.types import FileStat, FileType
 from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, sanitize_label
@@ -23,8 +23,8 @@ from mirage.utils.sanitize import NAME_MAX_BYTES, byte_length, sanitize_label
 OneNotePage = dict[str, Any]
 
 PAGE_FIELDS = "id,title,createdDateTime,lastModifiedDateTime"
-# The most pages Graph answers in one page of a section's listing.
 PAGE_TOP = 100
+PAGE_ORDER = "createdDateTime"
 
 TITLE_MAX = 80
 PAGE_SUFFIX = ".html"
@@ -33,16 +33,31 @@ PAGE_SUFFIX = ".html"
 async def list_pages(
     accessor: OneNoteAccessor, section_id: str
 ) -> list[OneNotePage]:
-    """Every page of a section, subpages included, as Graph lists them.
+    """Every page of a section, subpages included, oldest first.
+
+    Graph answers at most ``PAGE_TOP`` pages a request and sends no next
+    link once ``$top`` is set, so the listing asks again with ``$skip``
+    until an answer comes back short. Pages are ordered by when they were
+    made, which an edit does not change, so a page edited during the walk
+    keeps its place.
 
     Args:
         accessor (OneNoteAccessor): the notebooks' owner.
         section_id (str): the section's id.
     """
     url = f"{onenote_root(accessor)}/sections/{id_segment(section_id)}/pages"
-    return await graph_list(
-        accessor, url, {"$select": PAGE_FIELDS, "$top": PAGE_TOP}
-    )
+    pages: list[OneNotePage] = []
+    while True:
+        params = {
+            "$select": PAGE_FIELDS,
+            "$top": PAGE_TOP,
+            "$skip": len(pages),
+            "$orderby": PAGE_ORDER,
+        }
+        window = (await graph_get(accessor, url, params)).get("value", [])
+        pages.extend(window)
+        if len(window) < PAGE_TOP:
+            return pages
 
 
 async def page_content(accessor: OneNoteAccessor, page_id: str) -> bytes:
