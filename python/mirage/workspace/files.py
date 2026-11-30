@@ -674,7 +674,9 @@ class Files:
         and every other file lands on its own. A file whose name another
         write holds lands on its own after it. The batch is let in past
         a capture (a snapshot, a copy) once, as one write, so a capture
-        never lets in some of its files and holds the rest.
+        never lets in some of its files and holds the rest, and it stays
+        let in until every file is done: a file cancelled under it is
+        raised only once the others finish.
 
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
@@ -700,22 +702,26 @@ class Files:
                     seat.leave()
             return None
 
+        async def every() -> list[Exception | None]:
+            answers = await asyncio.gather(
+                *(one(path, data) for path, data in files),
+                return_exceptions=True,
+            )
+            outcomes: list[Exception | None] = []
+            for answer in answers:
+                if answer is not None and not isinstance(answer, Exception):
+                    raise answer
+                outcomes.append(answer)
+            return outcomes
+
         if batch is None:
             return [await one(path, data) for path, data in files]
         if self._admit is None:
-            return list(
-                await asyncio.gather(
-                    *(one(path, data) for path, data in files)
-                )
-            )
+            return await every()
         async with self._admit(current_caller()) as held:
             token = bind_caller(held)
             try:
-                return list(
-                    await asyncio.gather(
-                        *(one(path, data) for path, data in files)
-                    )
-                )
+                return await every()
             finally:
                 reset_caller(token)
 

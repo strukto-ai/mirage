@@ -1318,6 +1318,51 @@ class TestBatchWrite:
             await ws.close()
 
     @pytest.mark.asyncio
+    async def test_a_cancelled_file_holds_the_batch_until_the_rest_land(self):
+        # One store's request is cancelled while another's still runs: the
+        # batch is raised only once that one lands, so its write counts as
+        # under way the whole time and a capture can never start between.
+        cut, slow = RAMVFS(), RAMVFS()
+        ws = Workspace({"/cut/": cut, "/slow/": slow}, mode=MountMode.WRITE)
+        gate = asyncio.Event()
+        started = asyncio.Event()
+        slow_write = slow.batch_write
+
+        async def cancelled(files: list[tuple[PathSpec, bytes]]) -> None:
+            raise asyncio.CancelledError
+
+        async def waiting(files: list[tuple[PathSpec, bytes]]) -> None:
+            started.set()
+            await gate.wait()
+            await slow_write(files)
+
+        cut.batch_write = cancelled  # type: ignore[method-assign]
+        slow.batch_write = waiting  # type: ignore[method-assign]
+        try:
+            batch = asyncio.ensure_future(
+                ws.vfs.batch_write(
+                    [
+                        ("/cut/a", b"a"),
+                        ("/cut/b", b"b"),
+                        ("/slow/c", b"c"),
+                        ("/slow/d", b"d"),
+                    ]
+                )
+            )
+            await started.wait()
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not batch.done()
+            assert ws._writes == 1
+            gate.set()
+            with pytest.raises(asyncio.CancelledError):
+                await batch
+            assert ws._writes == 0
+            assert await ws.vfs.read("/slow/c") == b"c"
+        finally:
+            await ws.close()
+
+    @pytest.mark.asyncio
     async def test_each_file_meets_every_check_of_its_own(self):
         # A read-only mount and a policy's refusal fail their own files
         # before the request; the rest of the batch still lands.
