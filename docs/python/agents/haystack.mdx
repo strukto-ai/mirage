@@ -43,7 +43,16 @@ profile: agent
 mirage workspace create workspace.yaml --id haystack
 ```
 
-`profile: agent` is the profile the agent's session runs under. The examples below assume `/Users/me/project/data` holds `notes.txt` and `.env`. The workspace keeps the config it was created with: to change a rule, run `mirage workspace delete haystack` and create it again.
+`profile: agent` is the profile the agent's session runs under. The examples below assume `/Users/me/project/data` holds `notes.txt` and `.env`.
+
+The workspace keeps the config it was created with. To change the agent's rules while it runs, replace its session's profile with a profile document, the `agent:` block as a file of its own; its cwd, env and history stay:
+
+```bash
+mirage workspace session list -w haystack
+mirage workspace session update -w haystack -s SESSION_ID --profile-file agent.yaml
+```
+
+A new session still starts from the YAML. Deleting the workspace and creating it again changes the YAML too, and drops its sessions and history.
 
 ## Usage
 
@@ -67,7 +76,7 @@ tools.close()
 
 `mirage mcp` starts the Mirage server when it is not running.
 
-For a server elsewhere, add the URL's host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server), create `haystack` there after [`mirage login https://mirage.example.com`](/home/access/cli#log-in), and connect by URL with a [token](/home/access/mcp#auth):
+For a server elsewhere, add the URL's host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server), create `haystack` there after [`mirage login https://mirage.example.com`](/home/access/cli#log-in) (on a server with a shared token, `mirage login https://mirage.example.com --token -` with that token), and connect by URL with the same [token](/home/access/mcp#auth) in `MIRAGE_TOKEN`:
 
 ```python
 from haystack.utils import Secret
