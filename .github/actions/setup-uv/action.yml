@@ -41,7 +41,7 @@ runs:
     # share and save.
     - uses: ./.github/actions/setup-rust
       with:
-        shared-key: mirage-rs
+        shared-key: mirage-rs-wasm
         save: "false"
 
     # Compiling mirage._rs was nearly all of each `uv sync`, two to three

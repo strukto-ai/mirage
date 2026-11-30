@@ -25,10 +25,12 @@ runs:
     # with cargo, so every job that sets up either language gets Rust too.
     # Building the wasm is the only use these jobs make of rust/target, so
     # they share one entry, not one each: 32 entries had held 2.8 GB. Only a
-    # job that compiles the modules saves it (below).
+    # job that compiles the modules saves it (below). embed-rs builds each
+    # module in a target directory of its own, and an entry is saved once
+    # per lockfile, so the name moved with that layout.
     - uses: ./.github/actions/setup-rust
       with:
-        shared-key: mirage-rs
+        shared-key: mirage-rs-wasm
         save: "false"
 
     - name: Install pnpm
