@@ -295,16 +295,23 @@ describe('a job writing through its redirect', () => {
     expect(result.stdoutText).toBe('next=1\n')
   })
 
+  // The abort comes once the job runs, and the read once the job has ended,
+  // with no clock between them. An abort 50 ms in ended a line that a slow
+  // runner had not got as far as its job: no job, no file.
   it('writes the file after its redirect is aborted', async () => {
     const ws = buildWs()
     const abort = new AbortController()
-    setTimeout(() => {
-      abort.abort()
-    }, 50)
-    await expect(
-      ws.shell('{ { sleep .1; echo late; } & sleep 5; } > /m/out', { signal: abort.signal }),
-    ).rejects.toThrow()
-    expect((await ws.shell('sleep .3; cat /m/out')).stdoutText).toBe('late\n')
+    const watching = setInterval(() => {
+      if (ws.jobTable.get(1, ws.sessionManager.defaultId) !== null) abort.abort()
+    }, 5)
+    try {
+      await expect(
+        ws.shell('{ { sleep .5; echo late; } & sleep 5; } > /m/out', { signal: abort.signal }),
+      ).rejects.toThrow()
+    } finally {
+      clearInterval(watching)
+    }
+    expect((await ws.shell('wait; cat /m/out')).stdoutText).toBe('late\n')
   })
 })
 
