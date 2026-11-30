@@ -34,6 +34,32 @@ FORMATS = ("docx", "xlsx", "pptx")
 VERBS = ("add", "set", "get", "query", "remove")
 
 
+def page_parts(pages: dict[str, bytes]) -> dict[str, list[bytes]]:
+    """Share each format's native export records with the combined export."""
+    parts = {key: [data] for key, data in pages.items()}
+    for mode, start, end in (
+        ("text", b"\n\n", b""),
+        ("--jsonl", b"\n", b""),
+        ("--json", b'"data": [\n', b"\n  ]\n"),
+    ):
+        key = f"all/{mode}"
+        remaining = pages[key]
+        combined = []
+        for fmt in FORMATS:
+            subset = f"{fmt}/all/{mode}"
+            data = pages[subset]
+            first = data.index(start) + len(start)
+            last = data.rindex(end) if end else len(data)
+            records = data[first:last]
+            parts[subset] = [data[:first], records, data[last:]]
+            # Keep the upstream header, separators and trailer byte-for-byte.
+            pos = remaining.index(records)
+            combined.extend((remaining[:pos], records))
+            remaining = remaining[pos + len(records) :]
+        parts[key] = [*combined, remaining]
+    return parts
+
+
 def generate(binary: Path) -> None:
     env = dict(
         os.environ,
@@ -101,15 +127,20 @@ def generate(binary: Path) -> None:
             key = "/".join((*args, flag or "text"))
             pages[key] = help_text(*args, *((flag,) if flag else ())).encode()
 
-    # One independently compressed member per topic. A cell lookup never
-    # inflates the flat export or another element's reference pages.
+    # Element lookups only inflate their own topic. Full and filtered exports
+    # stream the same compressed records with their respective wrappers.
     OUT.mkdir(exist_ok=True)
     offsets = {}
+    members: dict[bytes, tuple[int, int]] = {}
     with (OUT / "pages.zlib").open("wb") as out:
-        for key, data in sorted(pages.items()):
-            member = zlib.compress(data, level=9)
-            offsets[key] = (out.tell(), len(member))
-            out.write(member)
+        for key, parts in sorted(page_parts(pages).items()):
+            offsets[key] = []
+            for part in filter(None, parts):
+                if part not in members:
+                    member = zlib.compress(part, level=9)
+                    members[part] = (out.tell(), len(member))
+                    out.write(member)
+                offsets[key].append(members[part])
     (OUT / "index.json").write_text(
         json.dumps({"pages": offsets, "elements": elements}, indent=2) + "\n"
     )

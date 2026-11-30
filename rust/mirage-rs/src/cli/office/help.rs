@@ -35,7 +35,7 @@ struct Config {
 #[derive(Deserialize)]
 struct Index {
     elements: BTreeMap<String, BTreeMap<String, String>>,
-    pages: BTreeMap<String, (usize, usize)>,
+    pages: BTreeMap<String, Vec<(usize, usize)>>,
 }
 
 fn index() -> &'static Index {
@@ -45,10 +45,14 @@ fn index() -> &'static Index {
     })
 }
 
-fn page(key: &str) -> ZlibDecoder<&'static [u8]> {
-    let (offset, length) = index().pages[key];
+fn page(key: &str) -> Box<dyn Read + Send> {
     let data = include_bytes!("help/pages.zlib");
-    ZlibDecoder::new(&data[offset..offset + length])
+    let mut page: Box<dyn Read + Send> = Box::new(std::io::empty());
+    for &(offset, length) in &index().pages[key] {
+        let member = ZlibDecoder::new(&data[offset..offset + length]);
+        page = Box::new(page.chain(member));
+    }
+    page
 }
 
 pub(crate) fn open(bytes: &[u8]) -> Result<Box<dyn Stream>, StreamError> {

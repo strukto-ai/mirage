@@ -33,7 +33,8 @@ function commands(node: Node.CommandSpec, parents: readonly string[] = []): stri
   ]
 }
 
-const specs = Object.values(Node).filter(
+// Compatibility exports can point to the same installed command tree.
+const specs = [...new Set(Object.values(Node))].filter(
   (value): value is Node.CLI => value instanceof Node.CLI && !UNLISTED.has(value.spec.name),
 )
 assert.ok(specs.length > 0, 'No bundled CLI specs were loaded')
