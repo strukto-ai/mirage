@@ -194,9 +194,6 @@ export async function write(
   record(op, path.virtual, VFSName.SQL, written, timer)
 }
 
-// A file of a batch write with its content and the walk that found it.
-type Walked = readonly [PathSpec, Uint8Array, Walk]
-
 // What a walk found at its file, to tell whether another writer changed it
 // since: the inode with its size and time, null for none.
 function seen(w: Walk): string | null {
@@ -220,8 +217,8 @@ export async function batchWrite(
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
-  const walkAll = async (): Promise<Walked[]> => {
-    const walks: Walked[] = []
+  const walkAll = async () => {
+    const walks: (readonly [PathSpec, Uint8Array, Walk])[] = []
     for (const [spec, data] of files) walks.push([spec, data, await walk(accessor, spec)])
     return walks
   }
