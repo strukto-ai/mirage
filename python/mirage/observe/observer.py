@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -49,6 +50,7 @@ from mirage.observe.log_entry import (
 )
 from mirage.observe.record import OpRecord
 from mirage.observe.store import ObserverStore, RAMObserverStore
+from mirage.utils.abort import ABORT_JOIN_SECONDS
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.dates import utc_date_folder
 
@@ -495,13 +497,16 @@ class Observer:
         standalone: list[OpRecord] = []
 
         async def flush() -> None:
-            nonlocal size
-            await self._store.append(f"/{day}/{file}", b"".join(lines))
-            for rec in standalone:
-                _call_span(self._workspace_id, self._machine, rec, session)
-            lines.clear()
-            standalone.clear()
+            nonlocal lines, size, standalone
+            data = b"".join(lines)
+            records = standalone
+            # An interrupted append may already have committed this chunk.
+            lines = []
+            standalone = []
             size = 0
+            await self._store.append(f"/{day}/{file}", data)
+            for rec in records:
+                _call_span(self._workspace_id, self._machine, rec, session)
 
         async def stage(entry: LogEntry, rec: OpRecord | None = None) -> None:
             nonlocal day, size
@@ -522,18 +527,29 @@ class Observer:
                 standalone.append(rec)
 
         budget = YieldBudget()
-        for rec in op_records:
-            await budget.run()
-            await stage(
-                LogEntry.from_op_record(rec, session, cwd, line),
-                rec if line is None else None,
-            )
         try:
+            for rec in op_records:
+                await budget.run()
+                await stage(
+                    LogEntry.from_op_record(rec, session, cwd, line),
+                    rec if line is None else None,
+                )
             stdout = await io.materialize_stdout()
             stderr = await io.materialize_stderr()
-        except Exception:
+        except (asyncio.CancelledError, Exception) as error:
             if lines:
-                await flush()
+                try:
+                    grace = (
+                        ABORT_JOIN_SECONDS
+                        if isinstance(error, asyncio.CancelledError)
+                        else None
+                    )
+                    async with asyncio.timeout(grace):
+                        await flush()
+                except Exception:
+                    logger.debug(
+                        "failed to flush staged operations", exc_info=True
+                    )
             raise
         out = stdout.decode(errors="replace")[:STDOUT_TRUNCATE]
         err = stderr.decode(errors="replace")[:STDOUT_TRUNCATE]
