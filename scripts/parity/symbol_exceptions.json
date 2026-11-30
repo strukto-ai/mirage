@@ -157,6 +157,9 @@
    }
   },
   "utils/abort": {
+   "python_only": {
+    "run_abort_cleanup": "Python's abort grace cancels and joins the awaited cleanup at its deadline. TypeScript uses settledWithin to bound the wait for a promise."
+   },
    "typescript_only": {
     "SignalStop": "Python's timeout cancels its run and joins it whole; a JavaScript promise cannot be cancelled, so a stop that names a signal carries it as the abort reason, for the line and the handler to give the stopped run a stop's grace.",
     "stopSignal": "Python's timeout cancels its run and joins it whole; a JavaScript promise cannot be cancelled, so a stop that names a signal carries it as the abort reason, for the line and the handler to give the stopped run a stop's grace.",

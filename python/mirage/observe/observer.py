@@ -51,7 +51,7 @@ from mirage.observe.log_entry import (
 )
 from mirage.observe.record import OpRecord
 from mirage.observe.store import ObserverStore, RAMObserverStore
-from mirage.utils.abort import ABORT_JOIN_SECONDS
+from mirage.utils.abort import ABORT_JOIN_SECONDS, run_abort_cleanup
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.dates import utc_date_folder
 
@@ -514,8 +514,7 @@ class Observer:
                     _call_span(self._workspace_id, self._machine, rec, session)
 
             if recovering:
-                async with asyncio.timeout(ABORT_JOIN_SECONDS):
-                    await append()
+                await run_abort_cleanup(append(), ABORT_JOIN_SECONDS)
                 return
 
             pending = owned_task(append())
@@ -529,8 +528,7 @@ class Observer:
                     else ABORT_JOIN_SECONDS
                 )
                 try:
-                    async with asyncio.timeout(grace):
-                        await pending
+                    await run_abort_cleanup(pending, grace)
                 except Exception:
                     logger.debug(
                         "failed to settle the observer append", exc_info=True

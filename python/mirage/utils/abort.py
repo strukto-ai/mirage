@@ -14,7 +14,7 @@
 
 import asyncio
 import logging
-from collections.abc import Coroutine
+from collections.abc import Awaitable, Coroutine
 from typing import Any, TypeVar
 
 from mirage.concurrency.limiter import FirstDone, owned_task
@@ -42,6 +42,20 @@ ABORT_JOIN_SECONDS = 0.25
 
 # How often a join that both cancels failed to end is reported.
 ABORT_STALL_WARN_SECONDS = 5.0
+
+
+async def run_abort_cleanup(work: Awaitable[_T], seconds: float) -> _T:
+    """Bound cleanup on the event loop that delivers line cancellation.
+
+    A workspace clock can advance when asked to sleep. Cleanup must get
+    the same grace as the line's cancellation path while I/O settles.
+
+    Args:
+        work (Awaitable[_T]): cleanup owned by the caller.
+        seconds (float): grace before cancelling the cleanup.
+    """
+    async with asyncio.timeout(seconds):
+        return await work
 
 
 async def _cancel_and_join(task: "asyncio.Task[Any]") -> None:
