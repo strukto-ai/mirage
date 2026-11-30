@@ -14,6 +14,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import type * as ChildProcessModule from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -48,7 +49,7 @@ import {
 // Lets a test act the moment a child is created, before the caller resumes.
 const afterSpawn = vi.hoisted(() => ({ hook: (): void => undefined }))
 vi.mock('node:child_process', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('node:child_process')>()
+  const actual = await importOriginal<typeof ChildProcessModule>()
   return {
     ...actual,
     spawn: (...args: Parameters<typeof actual.spawn>) => {
