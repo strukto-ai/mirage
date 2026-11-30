@@ -3,7 +3,14 @@ title: OpenAI Agents SDK in Python
 sidebarTitle: OpenAI Agents SDK
 description: Run the OpenAI Agents SDK's shell, patch and sandbox tools against a Mirage workspace.
 icon: /images/openai-logo.svg
+"og:image": "https://docs.mirage.strukto.ai/images/openai-agents-og.png"
+"og:image:alt": "Mirage and OpenAI Agents SDK"
+"twitter:image": "https://docs.mirage.strukto.ai/images/openai-agents-og.png"
+"twitter:image:alt": "Mirage and OpenAI Agents SDK"
 ---
+
+<img noZoom src="/images/openai-agents-banner-light.svg" alt="Mirage and OpenAI Agents SDK" className="block dark:hidden w-full rounded-xl" />
+<img noZoom src="/images/openai-agents-banner-dark.svg" alt="Mirage and OpenAI Agents SDK" className="hidden dark:block w-full rounded-xl" />
 
 The [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/) gives an agent a local `ShellTool` and `ApplyPatchTool`, and a `SandboxAgent` that works inside a sandbox session. Mirage backs each of them with a `Workspace`, so every command, patch and file read the agent makes runs in the workspace's mounts, not on the host.
 
