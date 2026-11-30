@@ -6,6 +6,7 @@ This list is generated from Mirage's registered command tree.
 
 | Command | Description |
 | --- | --- |
+| `office help` | Show the OfficeCLI schema reference for docx, xlsx and pptx |
 | `office create` | Create a blank Office document |
 | `office get` | Get a document node by path |
 | `office query` | Query document elements with CSS-like selectors |
@@ -18,6 +19,21 @@ This list is generated from Mirage's registered command tree.
 {/* END GENERATED CLI COMMANDS */}
 
 ## Usage
+
+### Browse the OfficeCLI schema
+
+An empty query prints a help command for that document format. Follow it to
+list queryable elements, then pass an element name to inspect its selectors,
+properties and examples. A leading help flag accepts the same topics, for
+example `office --help docx query`. These pages describe OfficeCLI 1.0.161. The editing
+operations implemented in Mirage are listed below.
+
+```bash
+office help docx query
+office help docx query paragraph
+office help excel set cell --json
+office help pptx all --jsonl | head -n 2
+```
 
 ### Edit a workbook
 

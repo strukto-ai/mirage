@@ -42,11 +42,12 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
     **`office`**
 
     ```text
-    usage: office [-h] {create,get,query,set,add,remove,move,swap,batch} ...
+    usage: office [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
 
     office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
 
     commands:
+      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
       create  Create a blank Office document
       get     Get a document node by path
       query   Query document elements with CSS-like selectors
@@ -59,6 +60,8 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
 
     options:
       -h, --help  Show this help and exit
+
+    Schema reference: office help <format> [verb] [element] [--json]
     ```
   </Tab>
   <Tab title="Raw">
@@ -75,11 +78,12 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
     ## `office`
 
     ```text
-    usage: office [-h] {create,get,query,set,add,remove,move,swap,batch} ...
+    usage: office [-h] {help,create,get,query,set,add,remove,move,swap,batch} ...
 
     office: AI-friendly CLI for Office documents (.docx, .xlsx, .pptx)
 
     commands:
+      help    Show the OfficeCLI schema reference for docx, xlsx and pptx
       create  Create a blank Office document
       get     Get a document node by path
       query   Query document elements with CSS-like selectors
@@ -92,6 +96,8 @@ The [SKILL.md](/home/setup/cli/skill-md) an agent reads with `office` installed.
 
     options:
       -h, --help  Show this help and exit
+
+    Schema reference: office help <format> [verb] [element] [--json]
     ```
     ````
   </Tab>

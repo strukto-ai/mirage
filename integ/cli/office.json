@@ -592,6 +592,188 @@
         "stderr": ""
       },
       "conformance_skip": "OfficeCLI runs under no workspace memory cap"
+    },
+    {
+      "id": "office_help_after_empty_query",
+      "seq": 13600045,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office query /docs/memo.docx 'paragraph:contains(MISSING-NAME)' ; office help docx query",
+      "expect": {
+        "exit": 0,
+        "stdout": "Elements for docx supporting 'query':\n  abstractNum\n  body\n  document\n  footer\n  header\n  num\n  numbering\n  paragraph\n    bookmark\n    bookmarkEnd\n    chart\n    comment\n    endnote\n    equation\n    field\n    fieldchar\n    footnote\n    formfield\n    hyperlink\n    instrtext\n    ole\n    pagebreak\n    picture\n    ptab\n    revision\n    sdt\n    toc\n  section\n  style\n  styles\n  table\n    table-row\n      table-cell\n  watermark\n\nRun 'office help docx query <element>' for verb-filtered detail.\n",
+        "stderr": "No matches. Run 'office help docx query' for selector syntax.\n"
+      }
+    },
+    {
+      "id": "office_help_alias_filtered_detail",
+      "seq": 13600046,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help word query p | head -n 6",
+      "expect": {
+        "exit": 0,
+        "stdout": "docx query paragraph\n--------------------\nPaths: /body/p[@paraId=ID]  /body/p[N]\nOperations: add set get query remove\n\nUsage:\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_cell_json",
+      "seq": 13600047,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help EXCEL set cell --json | jq -r '.format, .element, .operations.set'",
+      "expect": {
+        "exit": 0,
+        "stdout": "xlsx\ncell\ntrue\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_deck_root",
+      "seq": 13600048,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help powerpoint / | head -n 3",
+      "expect": {
+        "exit": 0,
+        "stdout": "pptx presentation\n-----------------\nRead-only container (never created or removed via CLI).\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_unknown_element",
+      "seq": 13600049,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help docx paragrpah",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: error: unknown element 'paragrpah' for format 'docx'.\nDid you mean: paragraph?\nUse: office help docx\n"
+      }
+    },
+    {
+      "id": "office_help_wrong_argument_order",
+      "seq": 13600050,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help xlsx cell set",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "error: unknown verb 'cell'. Valid: add, set, get, query, remove.\n"
+      }
+    },
+    {
+      "id": "office_help_invalid_json",
+      "seq": 13600051,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help docz --json",
+      "expect": {
+        "exit": 1,
+        "stdout": "{\n  \"success\": false,\n  \"error\": {\n    \"error\": \"error: unknown format 'docz'. Did you mean: docx?\\nUse: office help\",\n    \"code\": \"internal_error\"\n  }\n}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_flat_jsonl",
+      "seq": 13600052,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help ppt all --jsonl | head -n 2",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"kind\":\"meta\",\"ops_legend\":{\"a\":\"add\",\"s\":\"set\",\"g\":\"get\",\"q\":\"query\",\"r\":\"remove\",\"-\":\"not supported\"}}\n{\"format\":\"pptx\",\"element\":\"animation\",\"kind\":\"ELEM\",\"ops\":\"asgqr\",\"paths\":[\"/slide[N]/shape[M]/animation[K]\",\"/slide[N]/chart[M]/animation[K]\"]}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_flat_json",
+      "seq": 13600053,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help xlsx all --json | jq '.success, (.data | length)'",
+      "expect": {
+        "exit": 0,
+        "stdout": "true\n736\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_conflicting_modes",
+      "seq": 13600054,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help all --json --jsonl",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "error: --json and --jsonl are mutually exclusive.\n"
+      }
+    },
+    {
+      "id": "office_help_case_sensitive_verb",
+      "seq": 13600055,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help DOCX QUERY",
+      "expect": {
+        "exit": 0,
+        "stdout": "No elements in docx support 'QUERY'.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_root_and_query_usage",
+      "seq": 13600056,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help > /scratch/help-root && office --help > /scratch/flag-root && cmp /scratch/help-root /scratch/flag-root && office help query > /scratch/help-query && office query --help > /scratch/flag-query && cmp /scratch/help-query /scratch/flag-query",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_format_command",
+      "seq": 13600057,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office help docx move | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "'move' is a command, not a docx element — showing command help. Element reference: office help docx <element>\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_help_flag_topics",
+      "seq": 13600058,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "office --help docx query p | head -n 1 ; office excel -h set cell --json | jq -r .element ; office '-?' pptx | head -n 1",
+      "expect": {
+        "exit": 0,
+        "stdout": "docx query paragraph\ncell\nElements for pptx:\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -1,0 +1,817 @@
+{
+  "pages": {
+    "all/--json": [
+      0,
+      131754
+    ],
+    "all/--jsonl": [
+      131754,
+      125338
+    ],
+    "all/text": [
+      257092,
+      99237
+    ],
+    "docx": [
+      356329,
+      302
+    ],
+    "docx/add": [
+      356631,
+      284
+    ],
+    "docx/all/--json": [
+      356915,
+      53470
+    ],
+    "docx/all/--jsonl": [
+      410385,
+      51079
+    ],
+    "docx/all/text": [
+      461464,
+      40471
+    ],
+    "docx/element/abstractNum": [
+      501935,
+      3527
+    ],
+    "docx/element/body": [
+      505462,
+      592
+    ],
+    "docx/element/bookmark": [
+      506054,
+      1172
+    ],
+    "docx/element/bookmarkEnd": [
+      507226,
+      1397
+    ],
+    "docx/element/chart": [
+      508623,
+      15443
+    ],
+    "docx/element/chart-axis": [
+      524066,
+      1913
+    ],
+    "docx/element/chart-series": [
+      525979,
+      3266
+    ],
+    "docx/element/comment": [
+      529245,
+      2270
+    ],
+    "docx/element/diagram": [
+      531515,
+      3365
+    ],
+    "docx/element/document": [
+      534880,
+      6218
+    ],
+    "docx/element/endnote": [
+      541098,
+      1840
+    ],
+    "docx/element/equation": [
+      542938,
+      1061
+    ],
+    "docx/element/field": [
+      543999,
+      3576
+    ],
+    "docx/element/fieldchar": [
+      547575,
+      1016
+    ],
+    "docx/element/footer": [
+      548591,
+      2176
+    ],
+    "docx/element/footnote": [
+      550767,
+      1889
+    ],
+    "docx/element/formfield": [
+      552656,
+      1362
+    ],
+    "docx/element/header": [
+      554018,
+      2347
+    ],
+    "docx/element/hyperlink": [
+      556365,
+      2153
+    ],
+    "docx/element/instrtext": [
+      558518,
+      1125
+    ],
+    "docx/element/level": [
+      559643,
+      2563
+    ],
+    "docx/element/markdown": [
+      562206,
+      1885
+    ],
+    "docx/element/num": [
+      564091,
+      2102
+    ],
+    "docx/element/numbering": [
+      566193,
+      1012
+    ],
+    "docx/element/ole": [
+      567205,
+      2146
+    ],
+    "docx/element/pagebreak": [
+      569351,
+      1163
+    ],
+    "docx/element/paragraph": [
+      570514,
+      17541
+    ],
+    "docx/element/permStart": [
+      588055,
+      1295
+    ],
+    "docx/element/picture": [
+      589350,
+      4273
+    ],
+    "docx/element/ptab": [
+      593623,
+      1047
+    ],
+    "docx/element/raw": [
+      594670,
+      1189
+    ],
+    "docx/element/revision": [
+      595859,
+      5058
+    ],
+    "docx/element/run": [
+      600917,
+      9473
+    ],
+    "docx/element/sdt": [
+      610390,
+      2774
+    ],
+    "docx/element/section": [
+      613164,
+      7100
+    ],
+    "docx/element/shape": [
+      620264,
+      2357
+    ],
+    "docx/element/style": [
+      622621,
+      8469
+    ],
+    "docx/element/styles": [
+      631090,
+      714
+    ],
+    "docx/element/tab": [
+      631804,
+      1610
+    ],
+    "docx/element/table": [
+      633414,
+      4537
+    ],
+    "docx/element/table-cell": [
+      637951,
+      6054
+    ],
+    "docx/element/table-column": [
+      644005,
+      1044
+    ],
+    "docx/element/table-row": [
+      645049,
+      2391
+    ],
+    "docx/element/textbox": [
+      647440,
+      2867
+    ],
+    "docx/element/toc": [
+      650307,
+      1032
+    ],
+    "docx/element/watermark": [
+      651339,
+      1345
+    ],
+    "docx/get": [
+      652684,
+      303
+    ],
+    "docx/query": [
+      652987,
+      267
+    ],
+    "docx/remove": [
+      653254,
+      283
+    ],
+    "docx/set": [
+      653537,
+      279
+    ],
+    "pptx": [
+      653816,
+      250
+    ],
+    "pptx/add": [
+      654066,
+      250
+    ],
+    "pptx/all/--json": [
+      654316,
+      43799
+    ],
+    "pptx/all/--jsonl": [
+      698115,
+      41890
+    ],
+    "pptx/all/text": [
+      740005,
+      31746
+    ],
+    "pptx/element/animation": [
+      771751,
+      4607
+    ],
+    "pptx/element/chart": [
+      776358,
+      18244
+    ],
+    "pptx/element/chart-axis": [
+      794602,
+      2218
+    ],
+    "pptx/element/chart-series": [
+      796820,
+      3813
+    ],
+    "pptx/element/comment": [
+      800633,
+      1422
+    ],
+    "pptx/element/connector": [
+      802055,
+      4488
+    ],
+    "pptx/element/diagram": [
+      806543,
+      3127
+    ],
+    "pptx/element/equation": [
+      809670,
+      1255
+    ],
+    "pptx/element/group": [
+      810925,
+      2162
+    ],
+    "pptx/element/hyperlink": [
+      813087,
+      1065
+    ],
+    "pptx/element/linebreak": [
+      814152,
+      712
+    ],
+    "pptx/element/media": [
+      814864,
+      1659
+    ],
+    "pptx/element/model3d": [
+      816523,
+      1295
+    ],
+    "pptx/element/moderncomment": [
+      817818,
+      1618
+    ],
+    "pptx/element/notes": [
+      819436,
+      1028
+    ],
+    "pptx/element/ole": [
+      820464,
+      1958
+    ],
+    "pptx/element/paragraph": [
+      822422,
+      3135
+    ],
+    "pptx/element/picture": [
+      825557,
+      5272
+    ],
+    "pptx/element/placeholder": [
+      830829,
+      2938
+    ],
+    "pptx/element/presentation": [
+      833767,
+      4848
+    ],
+    "pptx/element/raw": [
+      838615,
+      1166
+    ],
+    "pptx/element/run": [
+      839781,
+      4610
+    ],
+    "pptx/element/shape": [
+      844391,
+      32470
+    ],
+    "pptx/element/slide": [
+      876861,
+      3729
+    ],
+    "pptx/element/slidelayout": [
+      880590,
+      2202
+    ],
+    "pptx/element/slidemaster": [
+      882792,
+      2307
+    ],
+    "pptx/element/table": [
+      885099,
+      4655
+    ],
+    "pptx/element/table-cell": [
+      889754,
+      5918
+    ],
+    "pptx/element/table-column": [
+      895672,
+      871
+    ],
+    "pptx/element/table-row": [
+      896543,
+      1074
+    ],
+    "pptx/element/textbox": [
+      897617,
+      4028
+    ],
+    "pptx/element/theme": [
+      901645,
+      1861
+    ],
+    "pptx/element/transition": [
+      903506,
+      2123
+    ],
+    "pptx/element/zoom": [
+      905629,
+      1213
+    ],
+    "pptx/get": [
+      906842,
+      264
+    ],
+    "pptx/query": [
+      907106,
+      244
+    ],
+    "pptx/remove": [
+      907350,
+      248
+    ],
+    "pptx/set": [
+      907598,
+      256
+    ],
+    "xlsx": [
+      907854,
+      291
+    ],
+    "xlsx/add": [
+      908145,
+      277
+    ],
+    "xlsx/all/--json": [
+      908422,
+      35370
+    ],
+    "xlsx/all/--jsonl": [
+      943792,
+      33540
+    ],
+    "xlsx/all/text": [
+      977332,
+      28793
+    ],
+    "xlsx/element/aboveaverage": [
+      1006125,
+      1466
+    ],
+    "xlsx/element/autofilter": [
+      1007591,
+      1221
+    ],
+    "xlsx/element/cell": [
+      1008812,
+      10583
+    ],
+    "xlsx/element/cellis": [
+      1019395,
+      1627
+    ],
+    "xlsx/element/cfextended": [
+      1021022,
+      1551
+    ],
+    "xlsx/element/chart": [
+      1022573,
+      16553
+    ],
+    "xlsx/element/chart-axis": [
+      1039126,
+      2370
+    ],
+    "xlsx/element/chart-series": [
+      1041496,
+      3680
+    ],
+    "xlsx/element/colbreak": [
+      1045176,
+      899
+    ],
+    "xlsx/element/colorscale": [
+      1046075,
+      1408
+    ],
+    "xlsx/element/column": [
+      1047483,
+      2069
+    ],
+    "xlsx/element/comment": [
+      1049552,
+      947
+    ],
+    "xlsx/element/conditionalformatting": [
+      1050499,
+      3648
+    ],
+    "xlsx/element/containstext": [
+      1054147,
+      1324
+    ],
+    "xlsx/element/databar": [
+      1055471,
+      1826
+    ],
+    "xlsx/element/dateoccurring": [
+      1057297,
+      1474
+    ],
+    "xlsx/element/detectedtable": [
+      1058771,
+      1013
+    ],
+    "xlsx/element/duplicatevalues": [
+      1059784,
+      1236
+    ],
+    "xlsx/element/formulacf": [
+      1061020,
+      1597
+    ],
+    "xlsx/element/hyperlink": [
+      1062617,
+      1181
+    ],
+    "xlsx/element/iconset": [
+      1063798,
+      1345
+    ],
+    "xlsx/element/namedrange": [
+      1065143,
+      1283
+    ],
+    "xlsx/element/ole": [
+      1066426,
+      1883
+    ],
+    "xlsx/element/pagebreak": [
+      1068309,
+      970
+    ],
+    "xlsx/element/picture": [
+      1069279,
+      4279
+    ],
+    "xlsx/element/pivottable": [
+      1073558,
+      5177
+    ],
+    "xlsx/element/range": [
+      1078735,
+      1602
+    ],
+    "xlsx/element/raw": [
+      1080337,
+      1364
+    ],
+    "xlsx/element/row": [
+      1081701,
+      2594
+    ],
+    "xlsx/element/rowbreak": [
+      1084295,
+      909
+    ],
+    "xlsx/element/run": [
+      1085204,
+      1478
+    ],
+    "xlsx/element/shape": [
+      1086682,
+      4593
+    ],
+    "xlsx/element/sheet": [
+      1091275,
+      4733
+    ],
+    "xlsx/element/slicer": [
+      1096008,
+      1640
+    ],
+    "xlsx/element/sort": [
+      1097648,
+      882
+    ],
+    "xlsx/element/sparkline": [
+      1098530,
+      2306
+    ],
+    "xlsx/element/table": [
+      1100836,
+      2605
+    ],
+    "xlsx/element/topn": [
+      1103441,
+      1524
+    ],
+    "xlsx/element/uniquevalues": [
+      1104965,
+      1232
+    ],
+    "xlsx/element/validation": [
+      1106197,
+      1938
+    ],
+    "xlsx/element/workbook": [
+      1108135,
+      4640
+    ],
+    "xlsx/get": [
+      1112775,
+      303
+    ],
+    "xlsx/query": [
+      1113078,
+      219
+    ],
+    "xlsx/remove": [
+      1113297,
+      202
+    ],
+    "xlsx/set": [
+      1113499,
+      224
+    ]
+  },
+  "elements": {
+    "docx": {
+      "abstractnum": "abstractNum",
+      "body": "body",
+      "bookmark": "bookmark",
+      "bookmarkend": "bookmarkEnd",
+      "chart": "chart",
+      "chart-axis": "chart-axis",
+      "chart-series": "chart-series",
+      "comment": "comment",
+      "diagram": "diagram",
+      "document": "document",
+      "endnote": "endnote",
+      "equation": "equation",
+      "field": "field",
+      "fieldchar": "fieldchar",
+      "footer": "footer",
+      "footnote": "footnote",
+      "formfield": "formfield",
+      "header": "header",
+      "hyperlink": "hyperlink",
+      "instrtext": "instrtext",
+      "level": "level",
+      "markdown": "markdown",
+      "num": "num",
+      "numbering": "numbering",
+      "ole": "ole",
+      "pagebreak": "pagebreak",
+      "paragraph": "paragraph",
+      "permstart": "permStart",
+      "picture": "picture",
+      "ptab": "ptab",
+      "raw": "raw",
+      "revision": "revision",
+      "run": "run",
+      "sdt": "sdt",
+      "section": "section",
+      "shape": "shape",
+      "style": "style",
+      "styles": "styles",
+      "tab": "tab",
+      "table": "table",
+      "table-cell": "table-cell",
+      "table-column": "table-column",
+      "table-row": "table-row",
+      "textbox": "textbox",
+      "toc": "toc",
+      "watermark": "watermark",
+      "flowchart": "diagram",
+      "formula": "equation",
+      "math": "equation",
+      "link": "hyperlink",
+      "lvl": "level",
+      "md": "markdown",
+      "embed": "ole",
+      "object": "ole",
+      "oleobject": "ole",
+      "break": "pagebreak",
+      "columnbreak": "pagebreak",
+      "p": "paragraph",
+      "permend": "permStart",
+      "image": "picture",
+      "img": "picture",
+      "positionaltab": "ptab",
+      "ins": "revision",
+      "del": "revision",
+      "moveto": "revision",
+      "movefrom": "revision",
+      "r": "run",
+      "contentcontrol": "sdt",
+      "sectionbreak": "section",
+      "sp": "shape",
+      "tabstop": "tab",
+      "tbl": "table",
+      "tc": "table-cell",
+      "col": "table-column",
+      "tr": "table-row",
+      "txbx": "textbox",
+      "tableofcontents": "toc"
+    },
+    "xlsx": {
+      "aboveaverage": "aboveaverage",
+      "autofilter": "autofilter",
+      "cell": "cell",
+      "cellis": "cellis",
+      "cfextended": "cfextended",
+      "chart": "chart",
+      "chart-axis": "chart-axis",
+      "chart-series": "chart-series",
+      "colbreak": "colbreak",
+      "colorscale": "colorscale",
+      "column": "column",
+      "comment": "comment",
+      "conditionalformatting": "conditionalformatting",
+      "containstext": "containstext",
+      "databar": "databar",
+      "dateoccurring": "dateoccurring",
+      "detectedtable": "detectedtable",
+      "duplicatevalues": "duplicatevalues",
+      "formulacf": "formulacf",
+      "hyperlink": "hyperlink",
+      "iconset": "iconset",
+      "namedrange": "namedrange",
+      "ole": "ole",
+      "pagebreak": "pagebreak",
+      "picture": "picture",
+      "pivottable": "pivottable",
+      "range": "range",
+      "raw": "raw",
+      "row": "row",
+      "rowbreak": "rowbreak",
+      "run": "run",
+      "shape": "shape",
+      "sheet": "sheet",
+      "slicer": "slicer",
+      "sort": "sort",
+      "sparkline": "sparkline",
+      "table": "table",
+      "topn": "topn",
+      "uniquevalues": "uniquevalues",
+      "validation": "validation",
+      "workbook": "workbook",
+      "series": "chart-series",
+      "chartseries": "chart-series",
+      "col": "column",
+      "note": "comment",
+      "cf": "conditionalformatting",
+      "formula": "formulacf",
+      "expression": "formulacf",
+      "definedname": "namedrange",
+      "name": "namedrange",
+      "embed": "ole",
+      "object": "ole",
+      "oleobject": "ole",
+      "image": "picture",
+      "img": "picture",
+      "pivot": "pivottable",
+      "textbox": "shape",
+      "listobject": "table",
+      "datavalidation": "validation"
+    },
+    "pptx": {
+      "animation": "animation",
+      "chart": "chart",
+      "chart-axis": "chart-axis",
+      "chart-series": "chart-series",
+      "comment": "comment",
+      "connector": "connector",
+      "diagram": "diagram",
+      "equation": "equation",
+      "group": "group",
+      "hyperlink": "hyperlink",
+      "linebreak": "linebreak",
+      "media": "media",
+      "model3d": "model3d",
+      "moderncomment": "moderncomment",
+      "notes": "notes",
+      "ole": "ole",
+      "paragraph": "paragraph",
+      "picture": "picture",
+      "placeholder": "placeholder",
+      "presentation": "presentation",
+      "raw": "raw",
+      "run": "run",
+      "shape": "shape",
+      "slide": "slide",
+      "slidelayout": "slidelayout",
+      "slidemaster": "slidemaster",
+      "table": "table",
+      "table-cell": "table-cell",
+      "table-column": "table-column",
+      "table-row": "table-row",
+      "textbox": "textbox",
+      "theme": "theme",
+      "transition": "transition",
+      "zoom": "zoom",
+      "animate": "animation",
+      "series": "chart-series",
+      "chartseries": "chart-series",
+      "note-comment": "comment",
+      "connection": "connector",
+      "flowchart": "diagram",
+      "formula": "equation",
+      "math": "equation",
+      "hlink": "hyperlink",
+      "br": "linebreak",
+      "line-break": "linebreak",
+      "video": "media",
+      "audio": "media",
+      "glb": "model3d",
+      "model": "model3d",
+      "3dmodel": "model3d",
+      "note": "notes",
+      "embed": "ole",
+      "object": "ole",
+      "oleobject": "ole",
+      "p": "paragraph",
+      "para": "paragraph",
+      "image": "picture",
+      "img": "picture",
+      "ph": "placeholder",
+      "r": "run",
+      "tc": "table-cell",
+      "col": "table-column",
+      "tr": "table-row",
+      "slidezoom": "zoom",
+      "slide-zoom": "zoom"
+    }
+  }
+}

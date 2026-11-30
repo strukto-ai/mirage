@@ -87,6 +87,15 @@ async def run_command(
             config["input_absolute"] = byte_view(source.virtual)
         elif source is not None:
             config["input"] = "-"
+    return office_stream("office", config, operands, ctx)
+
+
+def office_stream(
+    kind: str,
+    config: dict[str, JsonValue],
+    operands: list[PathSpec],
+    ctx: Context,
+) -> tuple[ByteSource, IOResult]:
     files = command_files(ctx, operands)
     host = StreamHost(
         operands,
@@ -97,4 +106,4 @@ async def run_command(
         dash=False,
     )
     io = IOResult()
-    return hosted_stream("office", config, host, io), io
+    return hosted_stream(kind, config, host, io), io

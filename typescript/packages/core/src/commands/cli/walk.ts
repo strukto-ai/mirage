@@ -29,6 +29,7 @@ import { COBRA_EXIT, cobraRefusal, groupMessage, unknownCommand } from './cobra.
 import { COMMANDER_EXIT, excessArguments, missingValue, unknownOption } from './commander.ts'
 import {
   DefaultCommandRoot,
+  HelpCommandRoot,
   WalkResult,
   WalkWord,
   type CLI,
@@ -996,6 +997,12 @@ export function walk(
   const paths = new Map<number, PathSpec>()
   const present: string[] = []
   let i = 0
+  if (spec instanceof HelpCommandRoot && argv[0] !== undefined) {
+    const helpFlags = ['--help', '-h', '-?']
+    if (helpFlags.includes(argv[0])) argv = ['help', ...argv.slice(1)]
+    else if (argv[1] !== undefined && helpFlags.includes(argv[1]))
+      argv = ['help', argv[0], ...argv.slice(2)]
+  }
   const first = argv[0]
   if (
     spec instanceof DefaultCommandRoot &&

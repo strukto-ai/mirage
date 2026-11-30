@@ -61,7 +61,7 @@ function resolveBinary(): string | null {
 /** What the real tool printed, with `home` gone and its hints naming the
  * command as mirage installs it, `office`. */
 function asOffice(text: string, home: string): string {
-  return text.replaceAll(home, '').replaceAll("'officecli ", "'office ")
+  return text.replaceAll(home, '').replaceAll(/\bofficecli(?= )/g, 'office')
 }
 
 function main(): void {

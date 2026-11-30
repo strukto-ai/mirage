@@ -18,6 +18,7 @@ mod blank;
 mod book;
 mod document;
 mod errors;
+pub(crate) mod help;
 mod media;
 mod node;
 mod package;

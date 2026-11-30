@@ -186,6 +186,7 @@ pub fn open(kind: &str, config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         "gh" => cli::gh::open(config),
         "git_diff" => cli::git::diff::open(config),
         "git_pack" => cli::git::pack::open(config),
+        "office-help" => cli::office::help::open(config),
         "office" => cli::office::stream::open(config),
         #[cfg(feature = "pdf")]
         "pdfinfo" => cli::pdf::open_info(config),

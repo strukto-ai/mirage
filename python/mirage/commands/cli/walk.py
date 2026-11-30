@@ -40,6 +40,7 @@ from mirage.commands.cli.refusal import HELP_SWITCH, git_option_refusal
 from mirage.commands.cli.types import (
     CLI,
     DefaultCommandRoot,
+    HelpCommandRoot,
     LeafParse,
     WalkFlagBag,
     WalkResult,
@@ -1186,6 +1187,13 @@ def walk(
     paths: dict[int, PathSpec] = {}
     present: list[str] = []
     i = 0
+
+    if isinstance(spec, HelpCommandRoot) and argv:
+        help_flags = ("--help", "-h", "-?")
+        if argv[0] in help_flags:
+            argv = ("help", *argv[1:])
+        elif len(argv) > 1 and argv[1] in help_flags:
+            argv = ("help", argv[0], *argv[2:])
 
     if (
         isinstance(spec, DefaultCommandRoot)

@@ -38,6 +38,10 @@ from mirage.types import Limit, PathSpec
 WalkFlagBag = FlagBag[FlagValue]
 
 
+class HelpCommandRoot(CommandSpec):
+    """A CLI where leading help flags dispatch to the help command with its topics."""
+
+
 class DefaultCommandRoot(CommandSpec):
     """A CLI whose first subcommand handles options supplied at the root."""
 
