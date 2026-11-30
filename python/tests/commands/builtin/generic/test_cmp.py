@@ -333,4 +333,6 @@ def test_cmp_b(env):
     env.create_file("a.txt", b"abc")
     env.create_file("b.txt", b"axc")
     result = env.run("cmp -b /data/a.txt /data/b.txt")
-    assert "differ" in result
+    assert result == (
+        "/data/a.txt /data/b.txt differ: byte 2, line 1 is 142 b 170 x\n"
+    )

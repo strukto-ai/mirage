@@ -18,23 +18,24 @@ import { makeEnv, BACKENDS } from '../../../../tests/fixtures/backend_env.ts'
 const ENC = new TextEncoder()
 
 describe.each(BACKENDS)('tail (%s backend)', (kind) => {
-  it('tail -q quiet includes content', async () => {
+  it('tail -q leaves out the headers of several files', async () => {
     const env = makeEnv(kind)
     try {
       env.createFile('a.txt', ENC.encode('aaa\n'))
-      const result = await env.run('tail -q /data/a.txt')
-      expect(result).toContain('aaa')
+      env.createFile('b.txt', ENC.encode('bbb\n'))
+      const result = await env.run('tail -q /data/a.txt /data/b.txt')
+      expect(result).toBe('aaa\nbbb\n')
     } finally {
       await env.cleanup()
     }
   })
 
-  it('tail -v verbose includes content', async () => {
+  it('tail -v heads even one file', async () => {
     const env = makeEnv(kind)
     try {
       env.createFile('a.txt', ENC.encode('aaa\n'))
       const result = await env.run('tail -v /data/a.txt')
-      expect(result).toContain('aaa')
+      expect(result).toBe('==> /data/a.txt <==\naaa\n')
     } finally {
       await env.cleanup()
     }

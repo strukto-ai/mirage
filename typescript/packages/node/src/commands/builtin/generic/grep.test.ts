@@ -67,7 +67,7 @@ describe.each(BACKENDS)('grep (%s backend)', (kind) => {
     try {
       env.createFile('f.txt', ENC.encode('hello\n'))
       const result = await env.run('grep -H hello /data/f.txt')
-      expect(result).toContain('hello')
+      expect(result).toBe('/data/f.txt:hello\n')
     } finally {
       await env.cleanup()
     }
@@ -78,7 +78,7 @@ describe.each(BACKENDS)('grep (%s backend)', (kind) => {
     try {
       env.createFile('f.txt', ENC.encode('hello\n'))
       const result = await env.run('grep -r -h hello /data')
-      expect(result).toContain('hello')
+      expect(result).toBe('hello\n')
     } finally {
       await env.cleanup()
     }

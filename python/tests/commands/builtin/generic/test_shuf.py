@@ -276,7 +276,8 @@ def test_shuf_e(env):
 def test_shuf_z(env):
     data = b"a\x00b\x00c\x00"
     result = env.run("shuf -z", stdin=data)
-    assert "\x00" in result or len(result) > 0
+    assert result.endswith("\x00")
+    assert sorted(result[:-1].split("\x00")) == ["a", "b", "c"]
 
 
 def test_shuf_input_range_and_output(env):

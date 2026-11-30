@@ -211,10 +211,10 @@ def test_unzip_p(env):
 
 def test_unzip_o(env):
     env.create_file("a.txt", b"hello")
-    env.run("zip /data/out.zip /data/a.txt")
-    env.run("unzip -o /data/out.zip")
-    result = env.run("ls /data")
-    assert "a.txt" in result
+    env.run("zip out.zip a.txt")
+    env.create_file("a.txt", b"changed")
+    env.run("unzip -o out.zip")
+    assert env.run("cat /data/a.txt") == "hello"
 
 
 def test_unzip_p_member_selects_only_that_member(env):

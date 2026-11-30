@@ -120,4 +120,4 @@ def test_column_o(env):
 def test_column_s(env):
     data = b"a:b:c\nd:e:f\n"
     result = env.run("column -t -s :", stdin=data)
-    assert "a" in result and "b" in result
+    assert result == "a  b  c\nd  e  f\n"

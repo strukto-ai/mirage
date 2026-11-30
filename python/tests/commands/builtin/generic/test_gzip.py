@@ -285,9 +285,9 @@ def test_gzip_c(env):
 
 def test_gzip_level(env):
     data = b"hello world " * 100
-    r1 = env.run("gzip -1 -c", stdin=data)
-    r9 = env.run("gzip -9 -c", stdin=data)
-    assert len(r9) <= len(r1)
+    r1 = int(env.run("gzip -1 -c | wc -c", stdin=data))
+    r9 = int(env.run("gzip -9 -c | wc -c", stdin=data))
+    assert 0 < r9 <= r1
 
 
 def test_gzip_d(env):

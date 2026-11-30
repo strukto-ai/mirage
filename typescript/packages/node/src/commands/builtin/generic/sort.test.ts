@@ -23,8 +23,7 @@ describe.each(BACKENDS)('sort (%s backend)', (kind) => {
     try {
       env.createFile('f.txt', ENC.encode('B\na\nC\nb\n'))
       const result = await env.run('sort -f /data/f.txt')
-      expect(result).toContain('a')
-      expect(result).toContain('B')
+      expect(result).toBe('a\nB\nb\nC\n')
     } finally {
       await env.cleanup()
     }

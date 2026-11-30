@@ -722,7 +722,7 @@ def test_diff_e(env):
     env.create_file("a.txt", b"hello\n")
     env.create_file("b.txt", b"world\n")
     result = env.run("diff -e /data/a.txt /data/b.txt")
-    assert "c" in result or "d" in result or "a" in result
+    assert result == "1c\nworld\n.\n"
 
 
 def test_diff_r(env):
