@@ -618,6 +618,10 @@ class Workspace:
         self._write_default = coerce_write_policy(write)
         self._registry.set_default_write(self._write_default)
         self._registry.attach_file_cache(self._cache)
+        if cache is not None:
+            self._registry.staged_room.limit = parse_limit(
+                cache.staged_limit, "staged_limit"
+            )
         self._namespace = Namespace(self._registry, store=stores.namespace)
         self._dispatcher = Dispatcher(
             self._namespace,
@@ -676,6 +680,8 @@ class Workspace:
             records=self._op_log,
             clock=self._clock,
             admit=self._admit_write,
+            open_stage=self._registry.open_stage,
+            write_out=self._registry.write_out,
         )
         self._kernel_mounts = KernelMounts(
             self._files, self._session_mgr, lambda: self._sync_bridge.loop

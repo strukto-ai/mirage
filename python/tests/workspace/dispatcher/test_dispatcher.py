@@ -4812,9 +4812,7 @@ async def test_a_held_write_is_refused_as_the_store_would_refuse_it():
                 "write", _path("/data/none/f"), caller=unit, data=b"x"
             )
         with pytest.raises(NotADirectoryError):
-            await dispatch(
-                "write", _path("/data/f/g"), caller=unit, data=b"x"
-            )
+            await dispatch("write", _path("/data/f/g"), caller=unit, data=b"x")
         with pytest.raises(FileNotFoundError):
             await dispatch(
                 "truncate",
@@ -4859,9 +4857,7 @@ async def test_a_store_shortcut_read_gives_way_to_what_a_unit_holds():
     await ws.vfs.write("/data/a", b"old\n")
     _, unit = _unit(ws)
     try:
-        await dispatch(
-            "write", _path("/data/a"), caller=unit, data=b"1\n2\n"
-        )
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"1\n2\n")
         first, _ = await dispatch(
             "first_lines", _path("/data/a"), caller=unit, n=1
         )

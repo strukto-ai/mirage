@@ -3502,6 +3502,9 @@ class Dispatcher:
             mark (VfsCall): the op's declaration.
         """
         name, kwargs = call.name, call.kwargs
+        if call.seat is not None:
+            # A held write joins no batch: the unit lands it with the rest.
+            call.seat.leave()
         path = call.path
         data = kwargs.get("data", b"")
         if name == "copy":

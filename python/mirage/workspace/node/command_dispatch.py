@@ -1138,34 +1138,33 @@ async def _run_argv(
         # answer the event its subtree runs under and its line's stop; a
         # subtree that runs under none keeps what is above it: a command's
         # events (a line a command runs), a job's none.
-        # The command is one unit: what it writes on a staged mount is
-        # held until its result settles, then lands together.
-        stage = registry.open_stage()
         outer = current_caller()
-        unit = outer.changed(
-            {
-                "stage": stage,
-                "gate": admitted if admitted is not None else outer.gate,
-                "aborts": (
-                    outer.aborts
-                    if deps.cancel is None and outer.aborts is not None
-                    else tuple(
-                        event
-                        for event in (deps.cancel, outer.stop)
-                        if event is not None
-                    )
-                ),
-                "command": argv.name,
-                "invocation": (admitted.ctx if admitted is not None else None),
-                "declared": None,
-                "output_file": (
-                    output_target(diverted_file(context.session, output))
-                    if isinstance(output, Recorder)
-                    else None
-                ),
-            }
+        token = bind_caller(
+            outer.changed(
+                {
+                    "gate": admitted if admitted is not None else outer.gate,
+                    "aborts": (
+                        outer.aborts
+                        if deps.cancel is None and outer.aborts is not None
+                        else tuple(
+                            event
+                            for event in (deps.cancel, outer.stop)
+                            if event is not None
+                        )
+                    ),
+                    "command": argv.name,
+                    "invocation": (
+                        admitted.ctx if admitted is not None else None
+                    ),
+                    "declared": None,
+                    "output_file": (
+                        output_target(diverted_file(context.session, output))
+                        if isinstance(output, Recorder)
+                        else None
+                    ),
+                }
+            )
         )
-        token = bind_caller(unit)
         # A pre_command route places this command, and what it runs, over
         # the line's placement for its run alone: the lines it runs
         # (`eval`) keep the command's placement, not the line's.
@@ -1256,19 +1255,9 @@ async def _run_argv(
                     call_stack,
                     row,
                 )
-        except asyncio.CancelledError:
-            if stage is not None:
-                stage.drop()
-            raise
-        except Exception:
-            if stage is not None:
-                await _land_failed(registry, stage, unit)
-            raise
         finally:
             context.frame.routing = line_routing
             reset_caller(token)
-        if stage is not None:
-            result = await _landed(registry, stage, unit, result)
         if not watched:
             return result
         stdout, io, node = result
@@ -1459,25 +1448,37 @@ async def _run_argv(
                 if held is None or held.runtime is None
                 else held.runtime.machine
             )
-        staged = (
-            bind_caller(
-                caller.changed(
-                    {"machine": machine, "preferred_machine": preferred}
-                )
-            )
-            if (machine, preferred)
-            != (caller.machine, caller.preferred_machine)
-            else None
-        )
+        # The command and its redirects are one unit: what they write on a
+        # staged mount is held until its result settles, then lands
+        # together.
+        stage = registry.open_stage()
+        changes: dict[str, Any] = {}
+        if (machine, preferred) != (caller.machine, caller.preferred_machine):
+            changes.update(machine=machine, preferred_machine=preferred)
+        if stage is not None:
+            changes["stage"] = stage
+        placed = bind_caller(caller.changed(changes)) if changes else None
+        unit = current_caller()
         try:
-            if runner is not None:
-                return await runner(
-                    run_redirected, guard, name, tuple(argv.args)
-                )
-            return await run_redirected(stdin, sink, redirects)
+            result = (
+                await runner(run_redirected, guard, name, tuple(argv.args))
+                if runner is not None
+                else await run_redirected(stdin, sink, redirects)
+            )
+        except asyncio.CancelledError:
+            if stage is not None:
+                stage.drop()
+            raise
+        except Exception:
+            if stage is not None:
+                await _land_failed(registry, stage, unit)
+            raise
         finally:
-            if staged is not None:
-                reset_caller(staged)
+            if placed is not None:
+                reset_caller(placed)
+        if stage is None:
+            return result
+        return await _landed(registry, stage, unit, result)
     finally:
         context.frame.routing = unplaced
 

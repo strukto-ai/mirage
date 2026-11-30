@@ -1262,3 +1262,21 @@ async def test_each_command_in_a_loop_is_a_unit_of_its_own():
         assert [h for h, _ in landings if h] == [["/data/1"], ["/data/2"]]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_command_s_redirects_are_held_with_it():
+    # The redirect is part of its command: the file it writes lands when
+    # the command does, in the same landing as the command's own writes.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write="staged")
+    landings = _staged_landings(ws)
+    try:
+        done = await ws.shell("echo hi | tee /data/t > /data/r")
+        assert done.exit_code == 0
+        assert [sorted(h) for h, _ in landings if h] == [
+            ["/data/r", "/data/t"]
+        ]
+        assert not any(early for _, early in landings)
+        assert await ws.vfs.read("/data/r") == b"hi\n"
+    finally:
+        await ws.close()

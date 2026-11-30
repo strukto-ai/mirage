@@ -13,10 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
     Caller,
@@ -27,6 +28,7 @@ from mirage.context import (
     session_visibility,
 )
 from mirage.context.session_context import calls_as, effective_path_mode
+from mirage.errors.constants import FS_ERRORS
 from mirage.errors.types import NoMountError
 from mirage.io import IOResult, OpReport
 from mirage.io.stream import close_quietly, ensure_stream
@@ -151,9 +153,13 @@ class Files:
         clock: Clock | None = None,
         admit: Callable[[Caller], AbstractAsyncContextManager[Caller]]
         | None = None,
+        open_stage: Callable[[], Stage | None] | None = None,
+        write_out: Callable[[Stage, Caller], Awaitable[None]] | None = None,
     ) -> None:
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._admit = admit
+        self._open_stage = open_stage
+        self._write_out = write_out
         self._namespace = namespace
         self._observer = observer
         self._session_id = session_id
@@ -192,6 +198,8 @@ class Files:
             records=self._records,
             clock=self._clock,
             admit=self._admit,
+            open_stage=self._open_stage,
+            write_out=self._write_out,
         )
 
     def _over(self, dispatch: DispatchFn) -> "Files":
@@ -678,6 +686,11 @@ class Files:
         let in until every file is done: a file cancelled under it is
         raised only once the others finish.
 
+        Outside a command, the call is one unit of its own: what it writes
+        on a staged mount is held and lands once every file is written,
+        checked against the versions the session read, so a file that
+        changed since fails every file and none lands.
+
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
                 path with its whole content; no file twice.
@@ -686,6 +699,54 @@ class Files:
         Returns:
             list[Exception | None]: one answer per file, in order: None
             for a file written, else why it was not.
+        """
+        outer = current_caller().stage
+        stage = (
+            self._open_stage()
+            if self._open_stage is not None
+            and (outer is None or not outer.open)
+            else None
+        )
+        write_out = self._write_out
+        if stage is None or write_out is None:
+            return await self._write_batch(files, session_id)
+        token = bind_caller(current_caller().changed({"stage": stage}))
+        try:
+            outcomes = await self._write_batch(files, session_id)
+        except asyncio.CancelledError:
+            stage.drop()
+            raise
+        finally:
+            reset_caller(token)
+
+        async def land() -> None:
+            await write_out(stage, current_caller())
+
+        try:
+            if self._bind is None:
+                await land()
+            else:
+                await self._bind(
+                    self._session_id if session_id is None else session_id,
+                    land,
+                )
+        except FS_ERRORS as exc:
+            return [
+                exc if outcome is None else outcome for outcome in outcomes
+            ]
+        return outcomes
+
+    async def _write_batch(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        session_id: str | None,
+    ) -> list[Exception | None]:
+        """Write the files of a ``batch_write`` together, as it describes.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content.
+            session_id (str | None): Session to run as outside a line.
         """
         batch = WriteBatch(len(files)) if len(files) > 1 else None
 

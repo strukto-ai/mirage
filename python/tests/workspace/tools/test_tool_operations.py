@@ -9,7 +9,7 @@ from mirage.context.session_context import (
 )
 from mirage.policy import VfsContext
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
-from mirage.types import Limit
+from mirage.types import Limit, PathSpec
 from mirage.vfs.disk import DiskVFS
 from mirage.workspace.files import Files
 from mirage.workspace.store.ram import RAMWorkspaceStateStore
@@ -727,3 +727,31 @@ async def test_glob_past_the_walk_limit_says_why():
         "/*.py: matches more than 2 files (walk_limit); narrow the path",
         True,
     )
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_on_a_staged_mount_lands_as_one_unit():
+    # The call is one unit: its files are held until every one is written,
+    # then land in one request on a store that writes a batch.
+    ram = RAMVFS()
+    ws = Workspace({"/d/": ram}, mode=MountMode.WRITE, write="staged")
+    requests: list[int] = []
+    batch_write = ram.batch_write
+
+    async def counted(files: list[tuple[PathSpec, bytes]]) -> None:
+        requests.append(len(files))
+        await batch_write(files)
+
+    ram.batch_write = counted  # type: ignore[method-assign]
+    try:
+        result = await ws.tools.batch_write(
+            [("/d/a.txt", "a"), ("/d/b.txt", "b"), ("/d/c.txt", "c")]
+        )
+        assert not result.is_error, result.text
+        assert requests == [3]
+        await ws.tools.call("read", {"path": "/d/a.txt"})
+        edited = await ws.tools.edit("/d/a.txt", "a", "z")
+        assert not edited.is_error, edited.text
+        assert await ws.vfs.read("/d/a.txt") == b"z"
+    finally:
+        await ws.close()
