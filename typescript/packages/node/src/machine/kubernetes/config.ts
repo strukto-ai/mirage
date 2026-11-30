@@ -30,8 +30,9 @@ export interface KubernetesConfig extends MachineConfig {
   /** The kubeconfig context; unset keeps the current one. Refused with `server`. */
   context?: string
   /**
-   * The cluster's API server, an `https://` URL; with `token`, kubectl
-   * reads no `~/.kube/config`.
+   * The cluster's API server, an `https://` URL as given (a redirect it
+   * answers with is kubectl's to follow); with `token`, kubectl reads no
+   * `~/.kube/config`.
    */
   server?: string
   /**

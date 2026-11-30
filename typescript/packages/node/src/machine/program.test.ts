@@ -44,6 +44,20 @@ import {
   hostSignal,
   mirageSignal,
 } from './program.ts'
+
+// Lets a test act the moment a child is created, before the caller resumes.
+const afterSpawn = vi.hoisted(() => ({ hook: (): void => undefined }))
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>()
+  return {
+    ...actual,
+    spawn: (...args: Parameters<typeof actual.spawn>) => {
+      const child = actual.spawn(...args)
+      afterSpawn.hook()
+      return child
+    },
+  }
+})
 import { runWithSystemClock, ShiftedClock, SystemClock } from '@struktoai/mirage-core/utils/clock'
 import { FAKETIME_LIBRARIES } from '@struktoai/mirage-core/machine/constants'
 import { ConnectionLostError } from '@struktoai/mirage-core/machine/errors'
@@ -1051,6 +1065,21 @@ describe.skipIf(process.platform === 'win32')('extraInput', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  it('an abort as the relay starts still stops the run', async () => {
+    const aborting = new AbortController()
+    afterSpawn.hook = () => {
+      afterSpawn.hook = () => undefined
+      aborting.abort()
+    }
+    const run = runProgram('sh', null, [], null, {
+      output: sink,
+      errors: sink,
+      signal: aborting.signal,
+      extraInput: ['', new TextEncoder().encode('sleep 30')],
+    })
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   it('a missing program still answers with its hint', async () => {
