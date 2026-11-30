@@ -299,6 +299,7 @@ function later(a: number | null, b: number | null): number | null {
 export class Observer {
   private readonly _store: ObserverStore
   private readonly clock: Clock
+  private readonly pendingAppends = new Set<Promise<void>>()
   private readonly newest = new Map<string, number | null>()
   // Each open line's start (epoch ms, then monotonic) and span.
   private readonly started = new Map<string, [number, number, Span]>()
@@ -333,6 +334,11 @@ export class Observer {
 
   get store(): ObserverStore {
     return this._store
+  }
+
+  /** Drain cleanup writes before replacing or releasing their storage. */
+  async settle(): Promise<void> {
+    while (this.pendingAppends.size > 0) await Promise.allSettled(this.pendingAppends)
   }
 
   /**
@@ -709,9 +715,14 @@ export class Observer {
       err = await io.materializeStderr()
     } catch (error) {
       if (lines.length > 0) {
-        const append = flush().catch((failure: unknown) => {
-          logger.debug?.(`failed to flush staged operations: ${String(failure)}`)
-        })
+        const append = flush()
+          .catch((failure: unknown) => {
+            logger.debug?.(`failed to flush staged operations: ${String(failure)}`)
+          })
+          .finally(() => {
+            this.pendingAppends.delete(append)
+          })
+        this.pendingAppends.add(append)
         if (!(await settledWithin(append, ABORT_JOIN_MS / 1000))) {
           logger.debug?.('timed out flushing staged operations')
         }
@@ -875,6 +886,7 @@ export class Observer {
    * the views filter by `type` so they are unusable here anyway.
    */
   async loadEvents(events: JsonObject[]): Promise<void> {
+    await this.settle()
     await this._store.clear()
     const written = Math.max(
       this.nowMs(),

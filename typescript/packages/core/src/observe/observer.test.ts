@@ -312,6 +312,46 @@ describe('Observer', () => {
     }
   })
 
+  it('drains a late cleanup append before restoring history', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommandText('saved', 's')
+    const snapshot = await o.events('s')
+    const failure = new Error('failed to read output')
+    let release = (): void => undefined
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const persist = store.append.bind(store)
+    const append = vi.spyOn(store, 'append').mockImplementationOnce(async (path, data) => {
+      await stalled
+      await persist(path, data)
+    })
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = expect(
+        o.logResult(new IOResult({ stdout: stdout() }), [readOp('/old', NEW_YEAR * 1000)], 's'),
+      ).rejects.toBe(failure)
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      await result
+
+      const restore = o.loadEvents(snapshot)
+      await vi.advanceTimersByTimeAsync(0)
+      release()
+      await Promise.all([restore, append.mock.results[0]?.value])
+      expect(await o.events('s')).toEqual(snapshot)
+    } finally {
+      release()
+      vi.useRealTimers()
+    }
+  })
+
   it('batches entries by their stamped UTC day', async () => {
     const store = new RAMObserverStore()
     const o = new Observer(store, new ManualClock(NEW_YEAR - 1))

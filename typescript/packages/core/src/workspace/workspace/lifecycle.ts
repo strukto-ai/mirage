@@ -29,6 +29,7 @@ export interface CloseDeps {
   ownsStateStore: boolean
   stateStore: WorkspaceStateStore
   closers: (() => Promise<void>)[]
+  settleObserver: () => Promise<void>
   jobTable: JobTable
   sessions: SessionManager
   registry: MountRegistry
@@ -125,6 +126,7 @@ export async function closeWorkspace(deps: CloseDeps): Promise<void> {
   )
   const stores = new Set(deps.registry.allMounts().map((mount) => mount.indexStore))
   await settle([...stores].map((store) => () => store.close()))
+  await settle([deps.settleObserver])
   // Nothing writes the state any more, so it can go before its store
   // closes. A failed drop must not skip the rest of teardown; it is raised
   // with the other failures once everything is released.
