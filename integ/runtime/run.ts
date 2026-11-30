@@ -1264,6 +1264,39 @@ function bashAnswer(command: string, stdin: string | undefined): Promise<Expect>
   })
 }
 
+/**
+ * Print what a step still running after STUCK_STEP_MS waits on: the event
+ * loop's active resources and the processes running on the workspace's
+ * machines. A step that then hits its line deadline says where it hung.
+ * Node keeps no stack of a pending promise, so the resources stand in for
+ * the await chains the python runner prints.
+ */
+async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
+  process.stderr.write(
+    `--- ${where}: still running after ${String(STUCK_STEP_MS / 1000)}s\n` +
+      `--- ${where}: active resources ${process.getActiveResourcesInfo().join(' ')}\n`,
+  )
+  let answered: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    answered = setTimeout(() => {
+      resolve(null)
+    }, STUCK_SCAN_MS)
+  })
+  const running = await Promise.race([ws.processes({ state: 'running' }), late])
+  clearTimeout(answered)
+  if (running === null) {
+    process.stderr.write(
+      `--- ${where}: the machines' scan did not answer in ${String(STUCK_SCAN_MS / 1000)}s\n`,
+    )
+    return
+  }
+  for (const record of running) {
+    process.stderr.write(
+      `--- ${where}: running ${String(record.id.pid)} on ${record.machine}: ${record.command}\n`,
+    )
+  }
+}
+
 async function runStep(
   ws: Workspace,
   caseId: string,
@@ -1278,7 +1311,18 @@ async function runStep(
       : given
   const before = backendReads(ws)
   const nativeBefore = nativeCalls(ws).length
-  const problems = await performStep(ws, caseId, label, step, sessionId, handles)
+  const stuck = setTimeout(() => {
+    sayWhereStuck(ws, `${caseId} ${label}`).catch((error: unknown) => {
+      process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
+    })
+  }, STUCK_STEP_MS)
+  stuck.unref()
+  let problems: string[]
+  try {
+    problems = await performStep(ws, caseId, label, step, sessionId, handles)
+  } finally {
+    clearTimeout(stuck)
+  }
   if (step.expect?.native_calls !== undefined) {
     const actual = nativeCalls(ws).slice(nativeBefore)
     if (JSON.stringify(actual) !== JSON.stringify(step.expect.native_calls))
@@ -1530,6 +1574,12 @@ const LANGUAGES = new Set(['python', 'js', 'node'])
 const HOST_RUNTIME = 'host'
 // The expect keys that read the workspace's op log.
 const OP_LOG_CHECKS = new Set(['ops_contain', 'ops_absent', 'ops_count'])
+// How long a step runs before the runner prints what it waits on, well inside
+// a line's 600 s deadline, so a step that then hangs says where.
+const STUCK_STEP_MS = 240_000
+// How long that print waits for the processes running on the machines, since
+// a hung machine may not answer the scan either.
+const STUCK_SCAN_MS = 20_000
 // What a `runtimes` entry needs on this host before it can run. A runtime
 // missing here does not exist on this host (wasi is python's), so its
 // variant is not listed at all. e2b is left out: E2B's sandbox proxy drops

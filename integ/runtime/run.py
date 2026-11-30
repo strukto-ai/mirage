@@ -23,6 +23,7 @@ import asyncio  # noqa: E402
 import builtins  # noqa: E402
 import copy  # noqa: E402
 import dataclasses  # noqa: E402
+import faulthandler  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
 import io  # noqa: E402
@@ -50,6 +51,7 @@ from mirage.commands.cli.types import CLI  # noqa: E402
 from mirage.commands.config import Context  # noqa: E402
 from mirage.commands.spec.types import CommandSpec  # noqa: E402
 from mirage.errors import classify  # noqa: E402
+from mirage.execution.process.types import ProcessState  # noqa: E402
 from mirage.fuse.fs import MirageFS  # noqa: E402
 from mirage.mount.core import MountCore  # noqa: E402
 from mirage.observe.record import OpRecord  # noqa: E402
@@ -133,6 +135,12 @@ LANGUAGES = frozenset({"python", "js", "node"})
 HOST_RUNTIME = "host"
 # The expect keys that read the workspace's op log.
 OP_LOG_CHECKS = frozenset({"ops_contain", "ops_absent", "ops_count"})
+# How long a step runs before the runner prints what it waits on, well inside
+# a line's 600 s deadline, so a step that then hangs says where.
+STUCK_STEP_SECONDS = 240.0
+# How long that print waits for the processes running on the machines, since
+# a hung machine may not answer the scan either.
+STUCK_SCAN_SECONDS = 20.0
 # What a `runtimes` entry needs on this host before it can run. A runtime
 # missing here does not exist on this host (pyodide is typescript's), so
 # its variant is not listed at all.
@@ -1296,6 +1304,79 @@ async def _bash_answer(command: str, stdin: str | None) -> dict[str, Any]:
     }
 
 
+def _await_chain(task: asyncio.Task[Any]) -> list[str]:
+    """Where a task waits: each coroutine it awaits, innermost last, then
+    what the innermost awaits, which ``Task.print_stack`` leaves out for a
+    suspended task.
+
+    Args:
+        task (asyncio.Task[Any]): the task.
+    """
+    lines: list[str] = []
+    awaited: Any = task.get_coro()
+    while awaited is not None:
+        frame = (
+            getattr(awaited, "cr_frame", None)
+            or getattr(awaited, "gi_frame", None)
+            or getattr(awaited, "ag_frame", None)
+        )
+        if frame is None:
+            lines.append(f"    waiting on {awaited!r}")
+            break
+        code = frame.f_code
+        lines.append(
+            f"    {code.co_filename}:{frame.f_lineno} in {code.co_name}"
+        )
+        awaited = (
+            getattr(awaited, "cr_await", None)
+            or getattr(awaited, "gi_yieldfrom", None)
+            or getattr(awaited, "ag_await", None)
+        )
+    return lines
+
+
+async def _say_where_stuck(ws: Workspace, where: str) -> None:
+    """Print what a step still running after ``STUCK_STEP_SECONDS`` waits
+    on: every task's await chain, every thread's stack and the processes
+    running on the workspace's machines. A step that then hits its line
+    deadline says where it hung. It writes to the process's own stderr,
+    since a host program may hold ``sys.stderr`` meanwhile.
+
+    Args:
+        ws (Workspace): the case's workspace.
+        where (str): the case and step.
+    """
+    await asyncio.sleep(STUCK_STEP_SECONDS)
+    err = sys.__stderr__
+    assert err is not None
+    lines = [f"--- {where}: still running after {STUCK_STEP_SECONDS:g}s"]
+    for task in asyncio.all_tasks():
+        if task is not asyncio.current_task():
+            lines.append(f"  task {task.get_name()}")
+            lines.extend(_await_chain(task))
+    print("\n".join(lines), file=err, flush=True)
+    faulthandler.dump_traceback(file=err, all_threads=True)
+    try:
+        running = await asyncio.wait_for(
+            ws.processes(state=ProcessState.RUNNING), STUCK_SCAN_SECONDS
+        )
+    except TimeoutError:
+        print(
+            f"--- {where}: the machines' scan did not answer in "
+            f"{STUCK_SCAN_SECONDS:g}s",
+            file=err,
+            flush=True,
+        )
+        return
+    for record in running:
+        print(
+            f"--- {where}: running {record.id.pid} on {record.machine}: "
+            f"{record.command}",
+            file=err,
+            flush=True,
+        )
+
+
 async def _run_step(
     ws: Workspace,
     case_id: str,
@@ -1311,9 +1392,13 @@ async def _run_step(
         }
     before = _backend_reads(ws)
     native_before = len(_native_calls(ws))
-    problems = await _perform_step(
-        ws, case_id, label, step, session_id, handles
-    )
+    stuck = asyncio.create_task(_say_where_stuck(ws, f"{case_id} {label}"))
+    try:
+        problems = await _perform_step(
+            ws, case_id, label, step, session_id, handles
+        )
+    finally:
+        stuck.cancel()
     native_expected = step.get("expect", {}).get("native_calls")
     if native_expected is not None:
         actual = _native_calls(ws)[native_before:]
