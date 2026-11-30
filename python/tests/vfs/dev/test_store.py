@@ -55,6 +55,13 @@ def test_set_on_active_device_is_discarded():
     assert files["/zero"] == b""
 
 
+def test_set_many_stores_each_key_as_a_lone_set_would():
+    files = DevFiles()
+    files.set_many([("/x", b"kept"), ("/null", b"gone")])
+    assert files["/x"] == b"kept"
+    assert files["/null"] == b""
+
+
 def test_delete_tombstones_a_synthetic_device():
     files = DevFiles()
     del files["/null"]

@@ -197,14 +197,13 @@ async def batch_write(
 ) -> None:
     """Replace several whole files in one step.
 
-    Every file is checked first (its parents, what is in its place, a
-    terminal refused), then the files land under ``store.lock`` with no
-    await between, their growth checked together against the store's
-    capacity and the workspace's ``max_memory``, so a refusal leaves
-    every file as it was and a reader sees all of them or none. A pipe
-    or device among them is written after, as ``write`` writes it: its
-    bytes go to a reader or nowhere, never into the store, and a reader
-    that fails then leaves the files landed.
+    Every file is checked first (its parents, what is in its place),
+    then the files land under ``store.lock`` in one change to the file
+    table, their growth checked together against the store's capacity
+    and the workspace's ``max_memory``, so a refusal leaves every file as
+    it was and a reader, on any thread, sees all of them or none. The
+    store holds no pipe or device: ``/dev``, which does, writes no batch
+    (``DevVFS.supports``).
 
     Args:
         accessor (RAMAccessor): the RAM store.
@@ -214,24 +213,13 @@ async def batch_write(
     store = accessor.store
     timer = start_op()
     landing: list[tuple[PathSpec, bytes, str]] = []
-    others: list[tuple[PathSpec, bytes]] = []
     for spec, data in files:
         p = norm(spec.mount_path)
-        if active_pipe(accessor, p) is not None:
-            others.append((spec, data))
-            continue
         check_dest_parents(store, spec, p)
         check_write_target(store, spec, p)
-        device = active_device(accessor, p)
-        refuse_tty(device, spec.virtual)
-        if device is None:
-            landing.append((spec, data, p))
-        else:
-            others.append((spec, data))
+        landing.append((spec, data, p))
     if landing:
         _land(accessor, landing, timer)
-    for spec, data in others:
-        await write(accessor, spec, data)
 
 
 def _admit(store: RAMStore, spec: PathSpec, growth: int) -> None:
@@ -268,8 +256,7 @@ def _land(
             for (spec, _, _), upto in zip(files, growths, strict=True):
                 _admit(store, spec, upto)
             raise
-        for _, data, p in files:
-            store.files[p] = data
+        store.files.set_many([(p, data) for _, data, p in files])
     now = stamp_iso(accessor.stamped())
     for (spec, data, p), new in zip(files, made, strict=True):
         store.modified[p] = now

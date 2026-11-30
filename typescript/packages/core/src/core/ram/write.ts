@@ -163,36 +163,27 @@ export async function write(
 
 /**
  * Replace several whole files in one step. Every file is checked first (its
- * parents, what is in its place, a terminal refused), then the files land
- * with no await between, their growth checked together against the store's
- * capacity and the workspace's `max_memory`, so a refusal leaves every file
- * as it was and a reader sees all of them or none. A pipe or device among
- * them is written after, as `write` writes it: its bytes go to a reader or
- * nowhere, never into the store, and a reader that fails then leaves the
- * files landed. `files` names no path twice. Mirrors Python's `batch_write`.
+ * parents, what is in its place), then the files land with no await between,
+ * their growth checked together against the store's capacity and the
+ * workspace's `max_memory`, so a refusal leaves every file as it was and a
+ * reader sees all of them or none. The store holds no pipe or device:
+ * `/dev`, which does, writes no batch (`DevVFS.supports`). `files` names no
+ * path twice. Mirrors Python's `batch_write`.
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function batchWrite(
   accessor: RAMAccessor,
   files: readonly (readonly [PathSpec, Uint8Array])[],
 ): Promise<void> {
   const timer = startOp()
   const landing: (readonly [PathSpec, Uint8Array, string])[] = []
-  const others: (readonly [PathSpec, Uint8Array])[] = []
   for (const [spec, data] of files) {
     const p = norm(spec.mountPath)
-    if (activePipe(accessor, p) !== null) {
-      others.push([spec, data])
-      continue
-    }
     checkDestParents(accessor, spec, p)
     checkWriteTarget(accessor, spec, p)
-    const device = activeDevice(accessor, p)
-    refuseTty(device, spec.virtual)
-    if (device === null) landing.push([spec, data, p])
-    else others.push([spec, data])
+    landing.push([spec, data, p])
   }
   if (landing.length > 0) land(accessor, landing, timer)
-  for (const [spec, data] of others) await write(accessor, spec, data)
 }
 
 function admit(store: RAMStore, spec: PathSpec, growth: number): void {

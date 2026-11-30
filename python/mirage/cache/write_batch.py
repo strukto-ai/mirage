@@ -27,6 +27,7 @@ class _Joined:
     virtual: str
     data: bytes
     answer: "asyncio.Future[list[OpRecord]]"
+    waiter: "asyncio.Future[list[OpRecord]]"
     sent: bool = False
 
 
@@ -40,10 +41,11 @@ class WriteBatch:
     Once every seat has joined or left, each store is handed what joined
     on it in one ``batch_write``, and each joined write goes on with its
     own share of the answer. The handing runs as a task of its own, so a
-    write cancelled while it waits never strands the others: one cancelled
-    before its store's request took its bytes is left out of it, and one
-    cancelled after waits for that request to settle before it goes, so
-    its bytes never land after its caller let the file go.
+    write cancelled while it waits never strands the others: one whose
+    cancel reached it before its store's request took its bytes is left
+    out of it, even when it has not run since, and one cancelled after
+    waits for that request to settle before it goes, so its bytes never
+    land after its caller let the file go.
 
     Args:
         size (int): the number of writes, one seat each.
@@ -64,11 +66,11 @@ class WriteBatch:
         answer: asyncio.Future[list[OpRecord]] = (
             asyncio.get_running_loop().create_future()
         )
-        joined = _Joined(virtual, data, answer)
+        joined = _Joined(virtual, data, answer, asyncio.shield(answer))
         self._groups.setdefault(group, (flush, []))[1].append(joined)
         self._arrive()
         try:
-            return await asyncio.shield(answer)
+            return await joined.waiter
         except asyncio.CancelledError:
             if not joined.sent:
                 answer.cancel()
@@ -99,20 +101,31 @@ class WriteBatch:
 async def _flush_group(flush: BatchFlush, joined: list[_Joined]) -> None:
     """Hand one store the writes that joined on it and answer each.
 
-    A write cancelled while it waited is left out; the failure of the
-    request is every write's.
+    A write cancelled while it waited is left out: a cancel cancels
+    the shield it waits on at once, before the write runs again. The
+    failure of the request is every write's; a cancelled request cancels
+    every write's answer, so none waits on it for ever.
 
     Args:
         flush (BatchFlush): the store's batch write.
         joined (list[_Joined]): the writes that joined on it.
     """
-    live = [one for one in joined if not one.answer.done()]
+    live = [
+        one
+        for one in joined
+        if not (one.answer.done() or one.waiter.cancelled())
+    ]
     if not live:
         return
     for one in live:
         one.sent = True
     try:
         records = await flush([(one.virtual, one.data) for one in live])
+    except asyncio.CancelledError:
+        logger.debug("batch write of %d files was cancelled", len(live))
+        for one in live:
+            one.answer.cancel()
+        raise
     except Exception as exc:
         logger.debug("batch write of %d files failed: %s", len(live), exc)
         for one in live:

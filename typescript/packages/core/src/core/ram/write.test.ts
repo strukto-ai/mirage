@@ -542,44 +542,4 @@ describe('batchWrite', () => {
     expect(acc.store.files.get('/b')?.byteLength).toBe(10)
     expect([usage.used, tableBytes(acc)]).toEqual([10, 10])
   })
-
-  it('keeps nothing a discarding device takes', async () => {
-    const store = new DevStore(new DevFiles('owner'))
-    const nul = new PathSpec({ virtual: '/dev/null', directory: '/dev/', vfsPath: 'null' })
-    await batchWrite(new RAMAccessor(store), [[nul, ENC.encode('gone')]])
-    expect(store.files.get('/null')?.byteLength ?? 0).toBe(0)
-  })
-
-  it('checks every file first beside a device', async () => {
-    // A device's bytes go nowhere, but a file the batch cannot write still
-    // refuses it before any file lands, a terminal's included.
-    const acc = new RAMAccessor(new DevStore(new DevFiles('owner')))
-    const dev = (path: string): PathSpec =>
-      new PathSpec({ virtual: `/dev${path}`, directory: '/dev/', vfsPath: path.slice(1) })
-    await write(acc, dev('/x'), ENC.encode('kept'))
-    expect(
-      await codeOf(() =>
-        batchWrite(acc, [
-          [dev('/x'), ENC.encode('lost')],
-          [dev('/null'), ENC.encode('gone')],
-          [dev('/gone/y'), ENC.encode('y')],
-        ]),
-      ),
-    ).toBe('ENOENT')
-    expect(
-      await codeOf(() =>
-        batchWrite(acc, [
-          [dev('/x'), ENC.encode('lost')],
-          [dev('/tty'), ENC.encode('gone')],
-        ]),
-      ),
-    ).toBe('ENXIO')
-    expect(new TextDecoder().decode(acc.store.files.get('/x'))).toBe('kept')
-    await batchWrite(acc, [
-      [dev('/x'), ENC.encode('new')],
-      [dev('/null'), ENC.encode('x')],
-    ])
-    expect(new TextDecoder().decode(acc.store.files.get('/x'))).toBe('new')
-    expect(acc.store.files.get('/null')?.byteLength ?? 0).toBe(0)
-  })
 })

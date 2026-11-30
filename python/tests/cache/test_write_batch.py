@@ -143,6 +143,48 @@ async def test_a_write_cancelled_after_its_request_took_it_waits_for_it():
 
 
 @pytest.mark.asyncio
+async def test_a_write_cancelled_before_the_request_ran_is_left_out():
+    # The last seat leaves, which queues the request, and the waiting
+    # write is cancelled once the request has queued its store's share,
+    # so the share runs before the write does: its bytes stay out of the
+    # request all the same, and its caller's cancel leaves the file as it
+    # was.
+    batch = WriteBatch(2)
+    store = _Store()
+    seats = [batch.seat() for _ in range(2)]
+    write = asyncio.ensure_future(seats[0].join("a", store.flush, "/x", b"x"))
+    await asyncio.sleep(0)
+    seats[1].leave()
+    await asyncio.sleep(0)
+    write.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+    await asyncio.sleep(0)
+    assert store.requests == []
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_request_lets_every_write_on_it_go():
+    # Each write's answer is cancelled with it, so none waits for an
+    # answer that would never come, the ones already sent included.
+    async def flush(
+        files: list[tuple[str, bytes]],
+    ) -> Mapping[str, list[OpRecord]]:
+        raise asyncio.CancelledError
+
+    batch = WriteBatch(2)
+    seats = [batch.seat() for _ in range(2)]
+    joins = [
+        asyncio.ensure_future(seats[0].join("a", flush, "/x", b"x")),
+        asyncio.ensure_future(seats[1].join("a", flush, "/y", b"y")),
+    ]
+    answers = await asyncio.wait_for(
+        asyncio.gather(*joins, return_exceptions=True), timeout=5
+    )
+    assert all(isinstance(a, asyncio.CancelledError) for a in answers)
+
+
+@pytest.mark.asyncio
 async def test_a_seat_joins_or_leaves_once():
     batch = WriteBatch(1)
     seat = batch.seat()

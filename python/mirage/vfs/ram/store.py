@@ -43,6 +43,7 @@ class _FileStore(Protocol):
     def __iter__(self) -> Iterator[str]: ...
     def __getitem__(self, key: str, /) -> bytes: ...
     def __setitem__(self, key: str, value: bytes, /) -> None: ...
+    def set_many(self, files: list[tuple[str, bytes]], /) -> None: ...
     def __delitem__(self, key: str, /) -> None: ...
     def keys(self) -> Iterable[str]: ...
     def clear(self) -> None: ...
@@ -189,6 +190,23 @@ class RAMFiles(MutableMapping[str, bytes]):
             if key not in self._data:
                 self.index.ordered = None
             self._data[key] = bytes(value)
+        self._count(delta)
+
+    def set_many(self, files: list[tuple[str, bytes]]) -> None:
+        """Store several keys as one change, so a reader on another thread
+        sees all of them or none.
+
+        Args:
+            files (list[tuple[str, bytes]]): each key with its bytes; no
+                key twice.
+        """
+        delta = 0
+        with self._lock:
+            for key, value in files:
+                delta += len(value) - self.size(key)
+                if key not in self._data:
+                    self.index.ordered = None
+                self._data[key] = bytes(value)
         self._count(delta)
 
     def read_window(self, key: str, offset: int, size: int | None) -> bytes:
