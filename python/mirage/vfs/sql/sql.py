@@ -249,21 +249,19 @@ class SqlVFS(BaseVFS):
         await self._land(path, data, True, False)
 
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
-        keys = [self._key(spec) for spec, _ in files]
-        named = {key.vfs_path: spec for key, (spec, _) in zip(keys, files)}
-
-        async def size_of(key: PathSpec) -> int:
-            return await _size_of(self.accessor, named[key.vfs_path])
-
         async with charge_batch(
             self.usage,
-            [(key, len(data)) for key, (_, data) in zip(keys, files)],
-            size_of,
+            [
+                (
+                    self._key(spec),
+                    len(data),
+                    partial(_size_of, self.accessor, spec),
+                )
+                for spec, data in files
+            ],
             partial(_count, self.accessor),
-        ) as held:
+        ):
             await _batch_write(self.accessor, files)
-            for one, (_, data) in zip(held, files, strict=True):
-                one.after = len(data)
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):

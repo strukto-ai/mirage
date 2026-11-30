@@ -1434,6 +1434,28 @@ async def test_mounts_on_one_driver_count_against_one_capacity():
 
 
 @pytest.mark.asyncio
+async def test_a_capped_batch_moves_room_between_files_through_a_folder():
+    # A batch fills the database, counting it first; then a batch through
+    # a mount on /w that fills one file and empties another fits, and is
+    # counted as measured; one past the cap writes nothing.
+    driver = SqliteDriver()
+    whole_db = SqlVFS(driver=driver, capacity=10)
+    folder = SqlVFS(driver=driver, root="/w", capacity=10)
+    await folder.batch_write([(at("/a"), b"1234567890")])
+    assert (await whole_db.capacity()).used == 10
+    await folder.batch_write([(at("/b"), b"abcdefghij"), (at("/a"), b"")])
+    assert await whole(folder, "/b") == b"abcdefghij"
+    assert (await whole_db.capacity()).used == 10
+    with pytest.raises(OSError) as raised:
+        await folder.batch_write([(at("/a"), b"1"), (at("/c"), b"2")])
+    assert raised.value.errno == errno.EDQUOT
+    assert await whole(folder, "/a") == b""
+    assert not await folder.exists(at("/c"))
+    assert (await whole_db.capacity()).used == 10
+    driver.close()
+
+
+@pytest.mark.asyncio
 async def test_a_folder_snapshots_and_restores_alone():
     driver = SqliteDriver()
     whole_db = SqlVFS(driver=driver)

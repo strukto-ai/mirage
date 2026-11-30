@@ -135,13 +135,13 @@ class RedisVFS(BaseVFS):
     async def batch_write(self, files: list[tuple[PathSpec, bytes]]) -> None:
         async with charge_batch(
             self.usage,
-            [(spec, len(data)) for spec, data in files],
-            partial(_size_of, self.accessor),
+            [
+                (spec, len(data), partial(_size_of, self.accessor, spec))
+                for spec, data in files
+            ],
             partial(_count, self.accessor),
-        ) as held:
+        ):
             await _batch_write(self.accessor, files)
-            for one, (_, data) in zip(held, files, strict=True):
-                one.after = len(data)
 
     async def append(self, path: PathSpec, data: ByteSource) -> None:
         async with self._charge(path) as held:

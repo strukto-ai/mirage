@@ -1009,6 +1009,32 @@ describe('SqlVFS folders', () => {
     expect(await all.capacity()).toMatchObject({ used: 10, available: 0 })
   })
 
+  it('move room between files in a capped batch through a folder', async () => {
+    // A batch fills the database, counting it first; then a batch through a
+    // mount on /w that fills one file and empties another fits, and is
+    // counted as measured; one past the cap writes nothing. Mirrors Python's
+    // test.
+    const all = new SqlVFS({ driver, capacity: 10 })
+    const folder = new SqlVFS({ driver, root: '/w', capacity: 10 })
+    await folder.batchWrite([[at('/a'), enc.encode('1234567890')]])
+    expect((await all.capacity()).used).toBe(10)
+    await folder.batchWrite([
+      [at('/b'), enc.encode('abcdefghij')],
+      [at('/a'), new Uint8Array(0)],
+    ])
+    expect(dec.decode(await bytes(folder, '/b'))).toBe('abcdefghij')
+    expect((await all.capacity()).used).toBe(10)
+    await expect(
+      folder.batchWrite([
+        [at('/a'), enc.encode('1')],
+        [at('/c'), enc.encode('2')],
+      ]),
+    ).rejects.toMatchObject({ code: 'EDQUOT' })
+    expect(dec.decode(await bytes(folder, '/a'))).toBe('')
+    expect(await folder.exists(at('/c'))).toBe(false)
+    expect((await all.capacity()).used).toBe(10)
+  })
+
   it('snapshot and restore their own folder, and the database keeps the rest', async () => {
     const all = new SqlVFS({ driver })
     const folder = new SqlVFS({ driver, root: '/w' })

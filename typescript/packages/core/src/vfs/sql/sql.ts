@@ -215,17 +215,14 @@ export class SqlVFS extends BaseVFS<SqlAccessor> {
   }
 
   override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
-    const keyed = files.map(([spec, data]) => [this.key(spec), spec, data] as const)
-    const named = new Map(keyed.map(([key, spec]) => [key.vfsPath, spec]))
     return chargeBatch(
       this.usage,
-      keyed.map(([key, , data]) => [key, data.byteLength] as const),
-      (key) => sqlSizeOf(this.accessor, named.get(key.vfsPath) ?? key),
+      files.map(
+        ([spec, data]) =>
+          [this.key(spec), data.byteLength, () => sqlSizeOf(this.accessor, spec)] as const,
+      ),
       () => sqlCount(this.accessor),
-      async (held) => {
-        await sqlBatchWrite(this.accessor, files)
-        for (const [i, one] of held.entries()) one.after = files[i]?.[1].byteLength ?? null
-      },
+      () => sqlBatchWrite(this.accessor, files),
     )
   }
 

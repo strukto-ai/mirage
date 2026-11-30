@@ -275,40 +275,39 @@ export async function charge<T>(
  * really changed in one step. Every file is measured before the batch, which
  * reserves what it adds to the store as a whole: a file it shrinks makes room
  * for one it grows. After the batch, however it ended, the change lands at
- * once: the sizes the files name (each charge's `after`) when it ended well
- * with no other write over any of them, else every file measured again.
- * Landing at once never counts a shrink before the growth beside it, which a
- * writer in parallel could otherwise take. `files` names each file as the
- * usage does, with the bytes it is replaced with, and no path twice. An
- * uncapped store gets inert charges and measures nothing. Mirrors Python's
- * `charge_batch`.
+ * once: the sizes the files are replaced with when it ended well with no
+ * other write over any of them, else every file measured again. Landing at
+ * once never counts a shrink before the growth beside it, which a writer in
+ * parallel could otherwise take. `files` names each file as the usage does,
+ * with the bytes it is replaced with and what measures the bytes it holds (0
+ * for none), and no path twice. An uncapped store measures nothing. Mirrors
+ * Python's `charge_batch`.
  */
 export async function chargeBatch<T>(
   usage: StorageUsage | null,
-  files: readonly (readonly [PathSpec, number])[],
-  sizeOf: SizeOf,
+  files: readonly (readonly [PathSpec, number, () => Promise<number>])[],
   count: CountAll,
-  write: (held: readonly Charge[]) => Promise<T>,
+  write: () => Promise<T>,
 ): Promise<T> {
-  if (usage === null) return write(files.map(([path]) => new Charge(null, path)))
+  if (usage === null) return write()
   await usage.counted(count)
-  const held = files.map(([path]) => new Charge(usage, path))
-  for (const one of held) usage.enter(one)
+  const held = files.map(
+    ([path, size, measure]) => [new Charge(usage, path), size, measure] as const,
+  )
+  for (const [one] of held) usage.enter(one)
   try {
     let before = 0
-    for (const one of held) {
-      one.before = await sizeOf(one.path)
+    for (const [one, , measure] of held) {
+      one.before = await measure()
       before += one.before
     }
-    const reserved = holdGrowth(
-      usage,
-      held,
-      files.map(([, size]) => size),
-    )
-    const settle = async (known: readonly (number | null)[]): Promise<void> => {
+    const reserved = holdGrowth(usage, held)
+    const settle = async (measured: boolean): Promise<void> => {
       let after = 0
       try {
-        for (const [i, one] of held.entries()) after += known[i] ?? (await sizeOf(one.path))
+        for (const [one, size, measure] of held) {
+          after += measured || one.contended ? await measure() : size
+        }
       } catch (err) {
         usage.land(reserved, 0)
         usage.stale()
@@ -318,33 +317,33 @@ export async function chargeBatch<T>(
     }
     let result: T
     try {
-      result = await write(held)
+      result = await write()
     } catch (err) {
-      await settle([])
+      await settle(true)
       throw err
     }
-    await settle(held.map((one) => (one.contended ? null : one.after)))
+    await settle(false)
     return result
   } finally {
-    for (const one of held) usage.leave(one)
+    for (const [one] of held) usage.leave(one)
   }
 }
 
 /**
  * Hold what a batch adds to the store, or refuse it with EDQUOT naming the
  * file whose write would pass the capacity, were the files written one by one
- * in order. A charge overlapping another write in flight is not credited with
- * its bytes. Returns the bytes held. Mirrors Python's `_hold_growth`.
+ * in order. Each charge comes measured, with the bytes its file is replaced
+ * with; one overlapping another write in flight is not credited with its
+ * bytes. Returns the bytes held. Mirrors Python's `_hold_growth`.
  */
 function holdGrowth(
   usage: StorageUsage,
-  held: readonly Charge[],
-  sizes: readonly number[],
+  held: readonly (readonly [Charge, number, unknown])[],
 ): number {
   const steps: (readonly [PathSpec, number])[] = []
   let growth = 0
-  for (const [i, one] of held.entries()) {
-    growth += (sizes[i] ?? 0) - (one.contended ? 0 : one.before)
+  for (const [one, size] of held) {
+    growth += size - (one.contended ? 0 : one.before)
     steps.push([one.path, growth])
   }
   const whole = steps.at(-1)

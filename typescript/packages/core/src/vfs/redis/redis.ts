@@ -173,13 +173,11 @@ export class RedisVFS extends BaseVFS {
   override batchWrite(files: readonly (readonly [PathSpec, Uint8Array])[]): Promise<void> {
     return chargeBatch(
       this.usage,
-      files.map(([spec, data]) => [spec, data.byteLength] as const),
-      (path) => redisSizeOf(this.accessor, path),
+      files.map(
+        ([spec, data]) => [spec, data.byteLength, () => redisSizeOf(this.accessor, spec)] as const,
+      ),
       () => redisCount(this.accessor),
-      async (held) => {
-        await redisBatchWrite(this.accessor, files)
-        for (const [i, one] of held.entries()) one.after = files[i]?.[1].byteLength ?? null
-      },
+      () => redisBatchWrite(this.accessor, files),
     )
   }
 
