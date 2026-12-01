@@ -26,7 +26,7 @@ An [agent-env](https://github.com/scaleapi/agentenv-framework) env, `vfs`, that 
 | `daemon.py`                                | `Daemon`, the Mirage daemon's HTTP API, and `Daemon.spawn`, which runs one      |
 | `settings.py`                              | `Settings`, from `VFS_` environment variables or a `.env` file                  |
 | `main.py`                                  | spawns the daemon and serves the env                                            |
-| `test_vfs_environment.py`                  | the env against a stand-in gateway, through agent-env's clients                 |
+| `tests/test_vfs_environment.py`            | the env against a stand-in gateway, through agent-env's clients                 |
 | `pyproject.toml`, `Dockerfile`, `env.toml` | the env's dependencies and image                                                |
 
 The workspaces live on a Mirage daemon that `main.py` runs beside the env, with its own home and token. agent-env serves envs on `mcp<2`, and Mirage builds MCP CLIs on `mcp>=2.3`, so the two can't share a process.
