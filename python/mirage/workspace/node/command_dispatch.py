@@ -2224,6 +2224,14 @@ async def bind_command(
     if "/" in name or isinstance(argv.found, FoundFile):
         held, _ = await _held_machine(argv, deps, context, stdin)
         if held is not None:
+            if isinstance(argv.found, FoundFile):
+                # bash execs the found file under the word typed, which a
+                # program names itself by (`xargs: nosuch: ...`); the
+                # machine's own search over the PATH the run carries finds
+                # the same file. The search takes only a word without a
+                # slash, so the found path ends in it.
+                typed = argv.found.path.rpartition("/")[2]
+                argv = dataclasses.replace(argv, name=typed, prefix=(typed,))
             return ResolvedCommand(argv, held)
         absent = None
         if placed is not None and name.startswith("/"):

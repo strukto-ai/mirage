@@ -1812,7 +1812,15 @@ async function bindCommand(
   const found = argv.found !== null && argv.found !== OffPath.MISSING ? argv.found : null
   if (name.includes('/') || found !== null) {
     const [held] = await heldMachine(argv, deps, context, stdin)
-    if (held !== null) return { argv, target: held }
+    if (held !== null) {
+      if (found === null) return { argv, target: held }
+      // bash execs the found file under the word typed, which a program names
+      // itself by (`xargs: nosuch: ...`); the machine's own search over the
+      // PATH the run carries finds the same file. The search takes only a
+      // word without a slash, so the found path ends in it.
+      const typed = found.path.slice(found.path.lastIndexOf('/') + 1)
+      return { argv: new Argv(typed, args, argv.operands, [typed], found), target: held }
+    }
     const target =
       routing !== undefined && name.startsWith('/')
         ? resolveTarget(name, args, session, registry, routing)

@@ -28,6 +28,20 @@ async def test_a_program_named_by_a_path_the_machine_holds_runs_there():
 
 
 @pytest.mark.asyncio
+async def test_a_program_the_search_finds_on_the_machine_runs_as_typed():
+    # bash execs the file its PATH search found under the word typed, which
+    # a program names itself by (`xargs: nosuch: ...`), so the machine is
+    # handed that word and its own search over the run's PATH finds the
+    # same file.
+    files = FakeFiles({"/tmp/bin/tool": b"\x7fELF\x00"})
+    ws = one(files, mounts={"/tmp": "@box"})
+    assert await out(ws, "PATH=/tmp/bin tool -V") == "ran\n"
+    assert await out(ws, "export PATH=/tmp/bin:$PATH; tool -V") == "ran\n"
+    assert files.ran == ["tool -V", "tool -V"]
+    await ws.close()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "commands",
     [{"*": "deny", "ls": "allow"}, {"perl": "deny"}],
