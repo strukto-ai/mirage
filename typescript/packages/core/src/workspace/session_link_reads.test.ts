@@ -185,6 +185,9 @@ function wholeTableReads(): string[] {
 }
 
 describe('session link reads', () => {
+  // It reads and scans every source file: under 1 s on a laptop, 2.8 to 3.8 s
+  // on a CI shard under coverage, and 5.5 s on a loaded one, past vitest's 5 s
+  // default.
   it('links above the dispatcher are the session’s', () => {
     expect(
       wholeTableReads(),
@@ -192,5 +195,5 @@ describe('session link reads', () => {
         "session's instead (`namespace.sessionLinks(session)`), which answers " +
         'as the session sees each link.',
     ).toEqual([])
-  })
+  }, 30_000)
 })
