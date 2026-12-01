@@ -20,23 +20,23 @@ from clock import GatewayClock
 from daemon import Daemon
 
 
-class Workspaces:
-    """One Mirage workspace per user the CLIs act as, on the gateway's
-    clock: RAM at ``/`` and each agent-env env an MCP CLI of its name
-    that calls the gateway as that user, reaching the envs' hosts and
-    nothing else.
+class MirageWorkspace:
+    """One Mirage workspace per user the gateway's tools are called as,
+    on the gateway's clock: RAM at ``/`` and the gateway an MCP CLI that
+    calls it as that user, reaching its host and nothing else.
 
     Args:
-        envs (dict[str, str]): each env's name and its gateway's MCP
-            endpoint.
-        daemon (Daemon): the daemon they live on.
+        cli (str): the name the agent calls the gateway's tools by.
+        gateway_url (str): the env gateway's MCP endpoint.
+        daemon (Daemon): the daemon the workspaces live on.
         clock (GatewayClock): the clock they follow.
     """
 
     def __init__(
-        self, envs: dict[str, str], daemon: Daemon, clock: GatewayClock
+        self, cli: str, gateway_url: str, daemon: Daemon, clock: GatewayClock
     ) -> None:
-        self.envs = envs
+        self.cli = cli
+        self.gateway_url = gateway_url
         self.daemon = daemon
         self.clock = clock
         self.held: dict[str, str] = {}
@@ -44,34 +44,31 @@ class Workspaces:
         self.lock = asyncio.Lock()
 
     def clis(self, user: str) -> dict:
-        """The ``clis`` entries whose MCP CLIs call the gateway as
+        """The ``clis`` entry whose MCP CLI calls the gateway as
         ``user``.
 
         Args:
-            user (str): the agent-env role they call as.
+            user (str): the agent-env role it calls as.
         """
         auth = {"type": "header", "name": ROLE_HEADER, "token": user}
+        config = {"url": self.gateway_url, "auth": auth}
         return {
-            name: {
-                "cli": "mcp",
-                "machine": "in_process",
-                "config": {"url": url, "auth": auth},
-            }
-            for name, url in self.envs.items()
+            self.cli: {"cli": "mcp", "machine": "in_process", "config": config}
         }
 
     def config(self, user: str, now: str | None) -> dict:
         """The config of ``user``'s workspace, starting at ``now``.
 
         Args:
-            user (str): the agent-env role its CLIs call as.
+            user (str): the agent-env role its CLI calls as.
             now (str | None): the gateway's time, None for the host's.
         """
-        hosts = sorted({urlparse(url).hostname for url in self.envs.values()})
         config: dict = {
             "mounts": {"/": {"vfs": "ram", "mode": "write"}},
             "clis": self.clis(user),
-            "network": {"allowed_domains": hosts},
+            "network": {
+                "allowed_domains": [urlparse(self.gateway_url).hostname]
+            },
         }
         if now is not None:
             config["system_time"] = now
@@ -83,7 +80,7 @@ class Workspaces:
         """Hold ``workspace_id`` as ``user``'s, started at ``now``.
 
         Args:
-            user (str): who its CLIs act as.
+            user (str): who its CLI calls as.
             workspace_id (str): the workspace.
             now (str | None): the gateway's time it started at.
         """
@@ -97,7 +94,7 @@ class Workspaces:
         cloned onto the gateway's clock when it drifted off it.
 
         Args:
-            user (str): who its CLIs act as.
+            user (str): who its CLI calls as.
         """
         async with self.lock:
             now = await self.clock.now()
@@ -116,11 +113,11 @@ class Workspaces:
 
     async def load(self, user: str, tar: bytes) -> None:
         """Load a Mirage snapshot as ``user``'s workspace, on the
-        gateway's clock, its CLIs given back the auth the snapshot
+        gateway's clock, its CLI given back the auth the snapshot
         redacted.
 
         Args:
-            user (str): who its CLIs act as.
+            user (str): who its CLI calls as.
             tar (bytes): the snapshot.
         """
         async with self.lock:

@@ -1,0 +1,211 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+
+import asyncio
+import base64
+import os
+import socket
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+import uvicorn
+from agentenv_protocol import (
+    DATA_OBJECTS_EXTENSION_URI,
+    ROLE_HEADER,
+    SKILL_EXTENSION_URI,
+    FilePart,
+    ToolSession,
+)
+from agentenv_protocol.client import (
+    add_data,
+    get_card,
+    get_data,
+    invoke_extension,
+    reset_data,
+)
+from agentenv_protocol.types import FileWithBytes
+from constants import ACTING_USER, CLOCK, SNAPSHOT
+from daemon import Daemon
+from mcp.server.fastmcp import Context, FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from vfs_environment import VFSEnvironment
+
+MIRAGE_PYTHON = os.environ.get(
+    "VFS_MIRAGE_PYTHON",
+    str(Path(__file__).parents[4] / "python" / ".venv" / "bin" / "python"),
+)
+USER = "pat@example.com"
+CLOCK_TIME = {"now": "2026-07-01T21:58:17Z"}
+gateway = FastMCP("gateway")
+
+
+@gateway.tool()
+def echo(message: str, ctx: Context) -> str:
+    """The message, with the role it was sent as."""
+    role = ctx.request_context.request.headers[ROLE_HEADER]
+    return f"{role}: {message}"
+
+
+@gateway.custom_route("/clock/time", methods=["GET"])
+async def clock_time(request: Request) -> JSONResponse:
+    return JSONResponse({"virtual_time": CLOCK_TIME["now"]})
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@asynccontextmanager
+async def served(app: object) -> AsyncIterator[str]:
+    port = free_port()
+    config = uvicorn.Config(app, port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    try:
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        server.should_exit = True
+        await task
+
+
+@pytest.fixture(scope="module")
+def daemon() -> Daemon:
+    if not Path(MIRAGE_PYTHON).exists():
+        pytest.skip(f"no Mirage at {MIRAGE_PYTHON}; set VFS_MIRAGE_PYTHON")
+    with Daemon.spawn(MIRAGE_PYTHON, free_port()) as daemon:
+        yield daemon
+
+
+@pytest.fixture(scope="module")
+async def gateway_url() -> str:
+    async with served(gateway.streamable_http_app()) as url:
+        yield url
+
+
+@pytest.fixture
+async def env(daemon: Daemon, gateway_url: str) -> str:
+    CLOCK_TIME["now"] = "2026-07-01T21:58:17Z"
+    vfs = VFSEnvironment(daemon, "gateway", f"{gateway_url}/mcp")
+    async with served(vfs.create_app().streamable_http_app()) as url:
+        yield url
+        await reset_data(url)
+
+
+async def shell(env: str, command: str) -> str:
+    async with ToolSession(mcp_url=f"{env}/mcp", role="solver") as session:
+        result = await session.call_tool("shell", {"command": command})
+    return result.text.strip()
+
+
+async def extension(
+    env: str, uri: str, params: dict, method: str | None = None
+):
+    return await invoke_extension(
+        env, await get_card(env), uri, params, method=method
+    )
+
+
+def file_part(path: str, data: bytes) -> FilePart:
+    return FilePart(
+        file=FileWithBytes(bytes=base64.b64encode(data).decode()),
+        metadata={DATA_OBJECTS_EXTENSION_URI: {"path": path}},
+    )
+
+
+async def test_shell_calls_the_gateway_as_the_caller(env: str) -> None:
+    assert (
+        await shell(env, 'gateway echo \'{"message": "hi"}\'') == "solver: hi"
+    )
+
+
+async def test_set_acting_user_calls_the_gateway_as_that_user(
+    env: str,
+) -> None:
+    await extension(env, ACTING_USER, {"user_email": USER})
+
+    said = await shell(env, 'gateway echo \'{"message": "hi"}\'')
+
+    assert said == f"{USER}: hi"
+
+
+async def test_the_workspace_follows_the_gateway_clock(
+    gateway_url: str, env: str
+) -> None:
+    clock_url = f"{gateway_url}/clock/time"
+    await extension(
+        env,
+        CLOCK,
+        {"env_get_time_url": clock_url, "timezone": "America/Chicago"},
+    )
+
+    started = await shell(env, "date '+%F %H:%M %Z'; echo kept > /notes.txt")
+    CLOCK_TIME["now"] = "2026-07-02T15:00:00Z"
+    moved = await shell(env, "date '+%F %H:%M %Z'; cat /notes.txt")
+
+    assert started == "2026-07-01 16:58 CDT"
+    assert moved.splitlines() == ["2026-07-02 10:00 CDT", "kept"]
+
+
+async def test_data_add_and_get_carry_the_acting_users_files(env: str) -> None:
+    await extension(env, ACTING_USER, {"user_email": USER})
+    await add_data(env, [file_part("inbox/seed.txt", b"seed\n")])
+
+    got = await get_data(env, paths=["inbox"])
+
+    assert await shell(env, "cat /inbox/seed.txt") == "seed"
+    [part] = got.parts
+    assert part.metadata == {
+        DATA_OBJECTS_EXTENSION_URI: {"path": "inbox/seed.txt"}
+    }
+    assert base64.b64decode(part.file.bytes) == b"seed\n"
+
+
+async def test_data_get_and_add_carry_the_acting_users_workspace_as_a_snapshot(
+    env: str,
+) -> None:
+    await extension(env, ACTING_USER, {"user_email": USER})
+    await shell(env, "echo kept > /notes.txt")
+
+    snapshot = await get_data(env)
+    await shell(env, "rm /notes.txt")
+    await add_data(env, snapshot.parts)
+
+    assert snapshot.parts[0].file.mimeType == SNAPSHOT
+    assert await shell(env, "cat /notes.txt") == "kept"
+
+
+async def test_the_skill_is_the_workspace_skill_md(env: str) -> None:
+    skill = await extension(
+        env, SKILL_EXTENSION_URI, {"name": "vfs"}, method="get"
+    )
+
+    assert skill["name"] == "vfs"
+    assert "gateway" in skill["skill_md"]
+    assert "VFS.md" in skill["files"]
+
+
+async def test_data_reset_starts_a_fresh_workspace(env: str) -> None:
+    await shell(env, "echo kept > /notes.txt")
+
+    await reset_data(env)
+
+    assert "No such file" in await shell(env, "cat /notes.txt")
