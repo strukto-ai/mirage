@@ -488,6 +488,37 @@ impl Grid {
             .and_then(|r| r.cells.iter().find(|c| c.col == col))
     }
 
+    pub(super) fn parsed_cost(&self) -> u64 {
+        self.xml.len() as u64 + super::book::opening_tags(&self.xml) * super::package::TAG_COST
+    }
+
+    // The calculator retains an address, input, and any memoized result.
+    // Shared strings and translated shared formulas can be much larger than
+    // the references that name them in this sheet's XML.
+    pub(super) fn input_cost(&self, doc: &Doc) -> u64 {
+        self.cells()
+            .filter(|c| !c.is_blank())
+            .map(|c| {
+                let formula = c.f.as_ref().map_or(0, |f| {
+                    if f.text.is_empty() && f.kind.as_deref() == Some("shared") {
+                        f.si.and_then(|si| self.shared_masters.get(&si))
+                            .and_then(|&(r, col)| self.rows[r].cells[col].f.as_ref())
+                            .map_or(0, |master| master.text.len().saturating_mul(8))
+                    } else {
+                        f.text.len()
+                    }
+                });
+                let text = doc
+                    .item(c)
+                    .map(|v| v.text.len())
+                    .or_else(|| c.inline.as_ref().map(String::len))
+                    .or_else(|| c.v.as_ref().map(String::len))
+                    .unwrap_or(0);
+                256 + (text + formula) as u64
+            })
+            .sum()
+    }
+
     /// The row indices the sheet holds, each once.
     pub(super) fn distinct_rows(&self) -> usize {
         let mut seen: Vec<u32> = self.rows.iter().map(|r| r.r).filter(|r| *r != 0).collect();

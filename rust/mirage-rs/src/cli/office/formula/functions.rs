@@ -4,7 +4,10 @@ use super::{Parser, decimal_round};
 use crate::jq::time::{civil, days_from_civil};
 
 fn number(v: &Values) -> Option<f64> {
-    v.first().number().ok()
+    match v.first() {
+        Cell::Error(_) => None,
+        c => Some(c.number().unwrap_or(0.)),
+    }
 }
 fn error(e: &'static str) -> Option<Values> {
     Some(Values::one(Cell::Error(e)))
@@ -15,7 +18,7 @@ fn scalar(n: f64) -> Option<Values> {
 
 impl Parser<'_, '_, '_> {
     pub(super) fn function(&mut self, name: &str, args: &[Values]) -> Option<Values> {
-        if matches!(
+        let lift = matches!(
             name,
             "ABS"
                 | "MOD"
@@ -31,11 +34,29 @@ impl Parser<'_, '_, '_> {
                 | "WEEKDAY"
                 | "ISOWEEKNUM"
                 | "CHAR"
-        ) && let Some(e) = args.iter().find_map(|v| match v.first() {
-            Cell::Error(e) => Some(*e),
-            _ => None,
-        }) {
+        );
+        if (lift
+            || matches!(
+                name,
+                "INDIRECT"
+                    | "MATCH"
+                    | "LOOKUP"
+                    | "INDEX"
+                    | "OFFSET"
+                    | "MMULT"
+                    | "COUNTIF"
+                    | "COUNTIFS"
+                    | "SUMIF"
+                    | "SUMIFS"
+                    | "AND"
+                    | "OR"
+            ))
+            && let Some(e) = scalar_error(args)
+        {
             return error(e);
+        }
+        if lift && args.iter().any(|v| v.cells.len() > 1) {
+            return self.lift(name, args);
         }
         match (name, args) {
             ("TRUE" | "FALSE", []) => Some(Values::one(Cell::Bool(name == "TRUE"))),
@@ -129,17 +150,11 @@ impl Parser<'_, '_, '_> {
             ("AND" | "OR", [_, ..]) => {
                 let mut truth = name == "AND";
                 for v in args.iter().flat_map(|v| &v.cells) {
-                    match v {
-                        Cell::Error(e) => return error(e),
-                        Cell::Blank | Cell::Text(_) => continue,
-                        _ => {
-                            let b = v.number().ok()? != 0.;
-                            if name == "AND" {
-                                truth &= b
-                            } else {
-                                truth |= b
-                            }
-                        }
+                    let b = v.number().unwrap_or(0.) != 0.;
+                    if name == "AND" {
+                        truth &= b;
+                    } else {
+                        truth |= b;
                     }
                 }
                 Some(Values::one(Cell::Bool(truth)))
@@ -167,7 +182,10 @@ impl Parser<'_, '_, '_> {
                     char::from(n as u8).to_string().into(),
                 )))
             }
-            ("VALUE", [a]) => scalar(number(a)?),
+            ("VALUE", [a]) => match a.first().number() {
+                Ok(n) => scalar(n),
+                Err(e) => error(e),
+            },
             ("DATE" | "WEEKDAY" | "ISOWEEKNUM" | "YEAR" | "MONTH" | "DAY" | "EDATE", _) => {
                 date(name, args)
             }
@@ -216,33 +234,7 @@ impl Parser<'_, '_, '_> {
                     origin: a.origin.map(|(s, i, j)| (s, i + r as u32, j + c as u32)),
                 })
             }
-            ("OFFSET", [base, dr, dc, ..]) if args.len() <= 5 => {
-                let (sheet, row, col) = base.origin?;
-                let y = f64::from(row) + number(dr)?.trunc();
-                let x = f64::from(col) + number(dc)?.trunc();
-                let height = match args.get(3) {
-                    Some(v) => number(v)?.trunc(),
-                    None => base.rows as f64,
-                };
-                let width = match args.get(4) {
-                    Some(v) => number(v)?.trunc(),
-                    None => base.cols as f64,
-                };
-                if y < 1.
-                    || x < 1.
-                    || height < 1.
-                    || width < 1.
-                    || y + height - 1. > 1_048_576.
-                    || x + width - 1. > 16384.
-                {
-                    return error("#REF!");
-                }
-                self.calc.range(
-                    sheet,
-                    (y as u32, x as u32),
-                    ((y + height - 1.) as u32, (x + width - 1.) as u32),
-                )
-            }
+            ("OFFSET", [base, rest @ ..]) => self.offset(base.origin?, base.rows, base.cols, rest),
             ("ROUNDUP", [a, b]) => {
                 let a = number(a)?;
                 let digits = number(b)?.trunc();
@@ -275,6 +267,90 @@ impl Parser<'_, '_, '_> {
             _ => None,
         }
     }
+    fn lift(&mut self, name: &str, args: &[Values]) -> Option<Values> {
+        let rows = args.iter().map(|v| v.rows).max()?;
+        let cols = args.iter().map(|v| v.cols).max()?;
+        let size = rows.checked_mul(cols)?;
+        self.calc.budget = self
+            .calc
+            .budget
+            .checked_sub(size.checked_mul(args.len())?)?;
+        let mut cells = Vec::with_capacity(size);
+        let mut elements: Vec<_> = args.iter().map(|_| Values::one(Cell::Blank)).collect();
+        for r in 0..rows {
+            for c in 0..cols {
+                let mut present = true;
+                for (a, element) in args.iter().zip(&mut elements) {
+                    let row = if a.rows == 1 { 0 } else { r };
+                    let col = if a.cols == 1 { 0 } else { c };
+                    if row >= a.rows || col >= a.cols {
+                        present = false;
+                        break;
+                    }
+                    element.cells[0] = a.get(row, col).clone();
+                }
+                cells.push(if present {
+                    self.function(name, &elements)?.cells.pop()?
+                } else {
+                    Cell::Error("#N/A")
+                });
+            }
+        }
+        Some(Values {
+            cells,
+            rows,
+            cols,
+            origin: None,
+        })
+    }
+    pub(super) fn offset(
+        &mut self,
+        (sheet, row, col): super::Address,
+        rows: usize,
+        cols: usize,
+        args: &[Values],
+    ) -> Option<Values> {
+        let [dr, dc, ..] = args else {
+            return None;
+        };
+        if args.len() > 4 {
+            return None;
+        }
+        if let Some(e) = scalar_error(args) {
+            return error(e);
+        }
+        let y = f64::from(row) + number(dr)?.trunc();
+        let x = f64::from(col) + number(dc)?.trunc();
+        let height = match args.get(2) {
+            Some(v) => number(v)?.trunc(),
+            None => rows as f64,
+        };
+        let width = match args.get(3) {
+            Some(v) => number(v)?.trunc(),
+            None => cols as f64,
+        };
+        if y < 1.
+            || x < 1.
+            || height < 1.
+            || width < 1.
+            || y + height - 1. > 1_048_576.
+            || x + width - 1. > 16384.
+        {
+            return error("#REF!");
+        }
+        self.calc.range(
+            sheet,
+            (y as u32, x as u32),
+            ((y + height - 1.) as u32, (x + width - 1.) as u32),
+        )
+    }
+}
+
+fn scalar_error(args: &[Values]) -> Option<&'static str> {
+    args.iter().find_map(|v| match v.cells.as_slice() {
+        [Cell::Error(e)] => Some(*e),
+        _ => None,
+    })
 }
 
 fn aggregate(name: &str, args: &[Values]) -> Option<Values> {
@@ -404,15 +480,19 @@ fn ifs(name: &str, args: &[Values], budget: &mut usize) -> Option<Values> {
     if pairs.len() == 0 || !pairs.remainder().is_empty() {
         return None;
     }
-    let range = &criteria[0];
-    if pairs.any(|p| p[0].rows != range.rows || p[0].cols != range.cols || p[1].cells.len() != 1)
-        || sum.is_some_and(|s| s.rows != range.rows || s.cols != range.cols)
-    {
+    if pairs.clone().any(|p| p[1].cells.len() != 1) {
         return None;
     }
-    *budget = budget.checked_sub(range.cells.len().checked_mul(criteria.len() / 2)?)?;
+    // Native SUMIF(S) and COUNTIFS compare matching positions in the
+    // flattened ranges; a shorter range contributes no rows beyond its end.
+    let size = pairs
+        .by_ref()
+        .map(|p| p[0].cells.len())
+        .chain(sum.map(|s| s.cells.len()))
+        .min()?;
+    *budget = budget.checked_sub(size.checked_mul(criteria.len() / 2)?)?;
     let mut n = 0.;
-    'rows: for i in 0..range.cells.len() {
+    'rows: for i in 0..size {
         for pair in criteria.chunks_exact(2) {
             if !matches(&pair[0].cells[i], pair[1].first())? {
                 continue 'rows;
@@ -421,7 +501,7 @@ fn ifs(name: &str, args: &[Values], budget: &mut usize) -> Option<Values> {
         n += match sum.map(|s| &s.cells[i]) {
             None => 1.,
             Some(Cell::Number(v)) => *v,
-            Some(Cell::Error(e)) => return error(e),
+            Some(Cell::Bool(v)) => f64::from(u8::from(*v)),
             _ => 0.,
         };
     }

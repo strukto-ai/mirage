@@ -1061,6 +1061,34 @@
         "stdout": "0.25\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_reference_arguments_and_array_functions",
+      "seq": 13600081,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/references.xlsx >/dev/null && officecli set /scratch/references.xlsx /Sheet1/A1 --prop 'value=2' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/A2 --prop 'value=-3' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B1 --prop 'formula=SUMPRODUCT(ABS(A1:A2))' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B2 --prop 'formula=IFERROR(MATCH(1/0,A1:A2,0),42)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B3 --prop 'formula=ROW(B3)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B4 --prop 'formula=OFFSET(B4,-3,-1)' >/dev/null && officecli set /scratch/references.xlsx /Sheet1/B5 --prop 'formula=MMULT(1/0,1)' >/dev/null && mkdir -p /scratch/referenceparts/xl/worksheets && cd /scratch/referenceparts && unzip -p /scratch/references.xlsx xl/worksheets/sheet1.xml | sed -E 's#(</([[:alnum:]_]+:)?f>)<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>#\\1#g' > xl/worksheets/sheet1.xml && zip -q /scratch/references.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/references.xlsx /Sheet1/B1:B5 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "5\n42\n3\n2\n#DIV/0!\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_formula_dependencies_respect_workspace_memory",
+      "seq": 13600082,
+      "targets": [
+        "cli-office-capped"
+      ],
+      "note": "Reading Sheet1/A1 requires the second worksheet. Its XML fits the workspace, but its parsed rows and cells exceed the 16 MiB limit.",
+      "command": "officecli create /docs/cap.xlsx >/dev/null && officecli add /docs/cap.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/cap-parts/xl/worksheets && cd /docs/cap-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>Data!A1</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData>\"; for (i=1;i<=20000;i++) printf \"<row><c><v>1</v></c></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet2.xml && zip -q /docs/cap.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/cap.xlsx /Sheet1/A1",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "officecli get: memory exhausted\n"
+      },
+      "conformance_skip": "OfficeCLI runs under no workspace memory cap"
     }
   ]
 }

@@ -8,6 +8,12 @@ mod functions;
 mod value;
 use value::{Address, Cell, Values, binary};
 
+struct Reference {
+    sheet: usize,
+    from: (u32, u32),
+    to: (u32, u32),
+}
+
 enum Input {
     Value(Cell),
     Formula(Arc<str>),
@@ -32,14 +38,22 @@ impl Grid {
         sheet: usize,
         target: Option<(u32, u32)>,
     ) {
+        if !self
+            .cells()
+            .any(|c| c.uncached() && target.is_none_or(|p| p == (c.row, c.col)))
+        {
+            return;
+        }
+        let held = book.held;
+        let tag_cost = book.tag_cost;
+        book.tag_cost = super::package::TAG_COST;
+        book.reserve(self.parsed_cost()).await;
         let positions: Vec<_> = self
             .cells()
             .filter(|c| c.uncached() && target.is_none_or(|p| p == (c.row, c.col)))
             .map(|c| (sheet, c.row, c.col))
             .collect();
-        if positions.is_empty() {
-            return;
-        }
+
         let mut calc = Calculator {
             sheets: &doc.sheets,
             loaded: HashMap::new(),
@@ -50,9 +64,11 @@ impl Grid {
             budget: 1_000_000,
             frames: 0,
         };
-        calc.load(doc, sheet, self);
+
         // Resolve only referenced workbook parts. A refused part stays unknown.
-        let held = book.held;
+        let mut dependency_bytes = 0;
+        book.reserve(self.input_cost(doc)).await;
+        calc.load(doc, sheet, self);
         let mut pending = positions;
         let mut seen = HashSet::new();
         loop {
@@ -64,15 +80,17 @@ impl Grid {
                 let part = &doc.sheets[index].part;
                 if seen.len() >= 64
                     || !seen.insert(index)
-                    || book.size(part).is_none_or(|n| n > 8 * 1024 * 1024)
+                    || book.size(part).is_none_or(|n| {
+                        n > 8 * 1024 * 1024 || dependency_bytes + n > 32 * 1024 * 1024
+                    })
                 {
                     continue;
                 }
                 if let Some(xml) = book.keep(part).await {
-                    if book.held - held > 32 * 1024 * 1024 {
-                        break;
-                    }
-                    calc.load(doc, index, &Grid::read(xml));
+                    dependency_bytes += xml.len() as u64;
+                    let grid = Grid::read(xml);
+                    book.reserve(grid.input_cost(doc)).await;
+                    calc.load(doc, index, &grid);
                     progress = true;
                 }
             }
@@ -81,6 +99,7 @@ impl Grid {
             }
         }
         book.held = held;
+        book.tag_cost = tag_cost;
         for row in &mut self.rows {
             for c in &mut row.cells {
                 if c.uncached()
@@ -213,15 +232,18 @@ impl<'f> Parser<'f, '_, '_> {
     }
     fn expression_inner(&mut self, min: u8) -> Option<Values> {
         let mut v = if self.take("-") {
-            self.expression(6)?
-                .map(|x| binary("*", x, &Cell::Number(-1.)))
+            self.expression(6)?.map(&mut self.calc.budget, |x| {
+                binary("*", x, &Cell::Number(-1.))
+            })?
         } else if self.take("+") {
             self.expression(6)?
         } else {
             self.atom()?
         };
         while self.take("%") {
-            v = v.map(|x| binary("/", x, &Cell::Number(100.)));
+            v = v.map(&mut self.calc.budget, |x| {
+                binary("/", x, &Cell::Number(100.))
+            })?;
         }
         loop {
             let text = self.rest.trim_start();
@@ -281,7 +303,7 @@ impl<'f> Parser<'f, '_, '_> {
         self.rest = r;
         Some(s.into())
     }
-    fn reference(&mut self, first: String) -> Option<Values> {
+    fn bounds(&mut self, first: String) -> Option<Reference> {
         let (sheet, first) = if self.take("!") {
             (self.calc.sheet(&first)?, self.word()?)
         } else {
@@ -295,7 +317,11 @@ impl<'f> Parser<'f, '_, '_> {
                 self.calc.needed.insert(sheet);
                 return None;
             };
-            return self.calc.range(sheet, (1, c1), (last_row, c2));
+            return Some(Reference {
+                sheet,
+                from: (1, c1),
+                to: (last_row, c2),
+            });
         }
         let from = cell_ref(&first)?;
         let to = if self.take(":") {
@@ -303,7 +329,29 @@ impl<'f> Parser<'f, '_, '_> {
         } else {
             from
         };
-        self.calc.range(sheet, from, to)
+        Some(Reference { sheet, from, to })
+    }
+    fn reference(&mut self, first: String) -> Option<Values> {
+        let r = self.bounds(first)?;
+        self.calc.range(r.sheet, r.from, r.to)
+    }
+    // Direct address arguments only need their coordinates. Other expressions
+    // (such as INDEX) still go through the regular value-returning dispatch.
+    fn direct_reference(&mut self) -> Option<Reference> {
+        let rest = self.rest;
+        self.rest = self.rest.trim_start();
+        let first = if self.rest.starts_with('\'') {
+            self.quoted('\'')
+        } else {
+            self.word()
+        };
+        let bounds = first.and_then(|name| self.bounds(name));
+        if bounds.is_some() && self.rest.trim_start().starts_with([',', ')']) {
+            bounds
+        } else {
+            self.rest = rest;
+            None
+        }
     }
     fn eval_arg(&mut self, text: &str) -> Option<Values> {
         let mut sub = Parser {
@@ -388,8 +436,18 @@ impl<'f> Parser<'f, '_, '_> {
             if name.eq_ignore_ascii_case("IF") || name.eq_ignore_ascii_case("IFERROR") {
                 return self.conditional(&name);
             }
+            let upper = name.to_ascii_uppercase();
+            let name = upper.strip_prefix("_XLFN.").unwrap_or(&upper);
+            let reference = if matches!(name, "ROW" | "COLUMN" | "ROWS" | "COLUMNS" | "OFFSET") {
+                self.direct_reference()
+            } else {
+                None
+            };
             let mut args = Vec::new();
             if !self.take(")") {
+                if reference.is_some() && !self.take(",") {
+                    return None;
+                }
                 loop {
                     if args.len() >= 255 {
                         return None;
@@ -403,8 +461,27 @@ impl<'f> Parser<'f, '_, '_> {
                     }
                 }
             }
-            let upper = name.to_ascii_uppercase();
-            return self.function(upper.strip_prefix("_XLFN.").unwrap_or(&upper), &args);
+            if let Some(r) = reference {
+                let row = r.from.0.min(r.to.0);
+                let col = r.from.1.min(r.to.1);
+                let rows = r.from.0.abs_diff(r.to.0) as usize + 1;
+                let cols = r.from.1.abs_diff(r.to.1) as usize + 1;
+                if name == "OFFSET" {
+                    return self.offset((r.sheet, row, col), rows, cols, &args);
+                }
+                if !args.is_empty() {
+                    return None;
+                }
+                let n = match name {
+                    "ROW" => row as usize,
+                    "COLUMN" => col as usize,
+                    "ROWS" => rows,
+                    "COLUMNS" => cols,
+                    _ => return None,
+                };
+                return Some(Values::one(Cell::Number(n as f64)));
+            }
+            return self.function(name, &args);
         }
         if name.eq_ignore_ascii_case("TRUE") || name.eq_ignore_ascii_case("FALSE") {
             return Some(Values::one(Cell::Bool(name.eq_ignore_ascii_case("TRUE"))));
@@ -565,6 +642,61 @@ mod tests {
         );
         assert_eq!(formula(&mut c, 8, "1E-9").unwrap().cell_text(), "1E-09");
     }
+    #[test]
+    fn reviewed_formula_previews_match_officecli() {
+        let mut c = calculator(&[]);
+        for (r, n) in [(1, 2.), (2, -3.)] {
+            c.inputs.insert((0, r, 2), Input::Value(Cell::Number(n)));
+        }
+        c.inputs
+            .insert((0, 1, 3), Input::Value(Cell::Text("Retail".into())));
+        c.inputs.insert((0, 2, 4), Input::Value(Cell::Number(0.)));
+        c.inputs
+            .insert((0, 1, 4), Input::Value(Cell::Text("Retail".into())));
+        c.loaded.insert(0, 2);
+        for (i, (f, want)) in [
+            (r#"COUNTIF(C1:C2,"")"#, "2"),
+            ("COUNTIF(D1:D2,0)", "2"),
+            ("COUNTIF(B1:B2,1/0)", "#DIV/0!"),
+            ("SUMPRODUCT(ABS(B1:B2))", "5"),
+            ("ROUNDUP(1.1,2)", "1.11"),
+            ("ROWS(B:B)", "2"),
+            ("MATCH(1/0,B1:B2,0)", "#DIV/0!"),
+            ("INDEX(B1:B2,1/0)", "#DIV/0!"),
+            ("MMULT(1/0,1)", "#DIV/0!"),
+            ("AND(C1:C2)", "0"),
+            ("OR(C1:C2)", "0"),
+            (r#"SUMIFS(B1:B2,C1:C3,"")"#, "-1"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            assert_eq!(
+                formula(&mut c, 10 + i as u32, f).unwrap().cell_text(),
+                *want,
+                "{f}"
+            );
+        }
+        for (row, f, want) in [
+            (30, "ROW(A30)", 30.),
+            (31, "COLUMN(A31)", 1.),
+            (32, "ROWS(A32:A33)", 2.),
+            (33, "COLUMNS(A33:B33)", 2.),
+            (34, "OFFSET(A34,-33,1)", 2.),
+        ] {
+            assert_eq!(formula(&mut c, row, f), Some(Cell::Number(want)), "{f}");
+        }
+    }
+
+    #[test]
+    fn each_unary_array_pass_uses_the_workbook_budget() {
+        let mut c = calculator(&[]);
+        c.budget = 20;
+        assert!(formula(&mut c, 1, "SUM(B1:B4%%%%)").is_none());
+        c.budget = 30;
+        assert_eq!(formula(&mut c, 2, "SUM(B1:B4%%%%)"), Some(Cell::Number(0.)));
+    }
+
     #[test]
     fn cross_sheet_criteria_indirect_dates_and_matrix_errors() {
         let sheets = ["Summary", "Sales 22"].map(|s| super::super::read::Entry {
