@@ -447,11 +447,13 @@ those a pull request already ran on the same tree. A pull request run tests
 the pull request merged into main, and its `changes` job keeps a record of
 that tree and of the filters that matched. When main has not moved before
 the merge, the push holds the same tree: its `changes` job finds the record
-of a green run and leaves those jobs out (`scripts/ci_tested_tree.py`). A job
-the pull request's filters skipped still runs, and so do `typescript-build`,
-`integ-fuse-windows` and `integ-fskit-macos`, which save the Rust builds pull
-requests restore from main's cache. A push that changes a lockfile or
-anything under `.github/` runs every job, and so does a run started by hand.
+of a green run and leaves those jobs out (`scripts/ci_tested_tree.py`). Only
+a run of the pull request the push merged counts, at the commit it merged
+at. A job the pull request's filters skipped still runs, and so do
+`typescript-build`, `integ-fuse-windows` and `integ-fskit-macos`, which save
+the Rust builds pull requests restore from main's cache. A push that changes
+a lockfile, that script or anything under `.github/` runs every job, and so
+does a run started by hand.
 
 A pull request runs only the jobs whose path filter matches a changed file;
 the filters live in that workflow's `changes` job, and `typescript-build`

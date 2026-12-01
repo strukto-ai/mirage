@@ -21,6 +21,12 @@ path filters selected. `lookup` runs in the same job on a push to main and
 names the groups a green record of main's tree covers; everything else runs
 as it always has. A group the pull request's filters left out never counts,
 so main still runs it.
+
+A record is what a pull request's own run wrote, so `lookup` takes one only
+from a green run of the pull request the push merged, at the commit it
+merged at, which GitHub's own data names. A push that changes this script
+or `.github/` skips nothing, so the record it reads was written by the
+script and workflows main already held.
 """
 
 import argparse
@@ -46,7 +52,12 @@ GROUPS = (
     "shared_full",
     "ts",
 )
-KEYED_PATHS = ("python/uv.lock", "typescript/pnpm-lock.yaml", ".github")
+NO_SKIP_PATHS = (
+    "python/uv.lock",
+    "typescript/pnpm-lock.yaml",
+    ".github",
+    "scripts/ci_tested_tree.py",
+)
 RECORD_FILE = "record.json"
 NO_COMMIT = "0" * 40
 FILTER_EXTRAS = ("changes",)
@@ -138,26 +149,51 @@ def groups_that_ran(outputs: dict[str, str]) -> list[str]:
     return sorted(name for name in names if outputs[name] == "true")
 
 
-def refusal(run: dict[str, Any], repository: str, workflow: str) -> str | None:
+def merged_head(pulls: list[dict[str, Any]], commit: str) -> str | None:
+    """Find the last commit of the pull request that merged as a commit.
+
+    Args:
+        pulls (list[dict[str, Any]]): the pull requests the API ties to it.
+        commit (str): the commit main holds.
+
+    Returns:
+        That pull request's head, or None when none merged as this commit.
+    """
+    for pull in pulls:
+        if pull.get("merged_at") and pull.get("merge_commit_sha") == commit:
+            head: str = pull["head"]["sha"]
+            return head
+    return None
+
+
+def refusal(
+    run: dict[str, Any], repository: str, workflow: str, head: str
+) -> str | None:
     """Say why a run does not prove a tree was tested.
 
     Args:
         run (dict[str, Any]): the run as the API reports it.
         repository (str): this repository, `owner/name`.
         workflow (str): the workflow that is asking.
+        head (str): the last commit of the pull request the push merged.
 
     Returns:
         The reason, or None when the run counts.
     """
+    if run.get("head_sha") != head:
+        return (
+            f"it ran {run.get('head_sha')}, and the pull request merged "
+            f"at {head}"
+        )
     if run.get("event") != "pull_request":
         return f"a {run.get('event')} run"
     if run.get("conclusion") != "success":
         return f"its conclusion is {run.get('conclusion')}"
     if run.get("path") != workflow:
         return f"a run of {run.get('path')}"
-    head = (run.get("head_repository") or {}).get("full_name")
-    if head != repository:
-        return f"its branch is in {head}"
+    branch_in = (run.get("head_repository") or {}).get("full_name")
+    if branch_in != repository:
+        return f"its branch is in {branch_in}"
     return None
 
 
@@ -239,7 +275,7 @@ def look() -> list[str]:
     )
     moved = (
         output_of(
-            "git", "diff", "--name-only", before, "HEAD", "--", *KEYED_PATHS
+            "git", "diff", "--name-only", before, "HEAD", "--", *NO_SKIP_PATHS
         )
         .decode()
         .split()
@@ -247,9 +283,16 @@ def look() -> list[str]:
     if moved:
         print(
             f"the push changes {' '.join(moved[:5])}: every job runs, since "
-            "main saves the caches keyed on the lockfiles and .github/ says "
-            "what the jobs do"
+            "main saves the caches keyed on the lockfiles, and .github/ and "
+            "this script decide what runs"
         )
+        return []
+    commit = os.environ["GITHUB_SHA"]
+    head = merged_head(
+        api(f"repos/{repository}/commits/{commit}/pulls"), commit
+    )
+    if head is None:
+        print(f"no pull request merged as {commit}: every job runs")
         return []
     tree = tree_of("HEAD")
     name = record_name(workflow, tree)
@@ -263,7 +306,7 @@ def look() -> list[str]:
         run = api(
             f"repos/{repository}/actions/runs/{artifact['workflow_run']['id']}"
         )
-        why = refusal(run, repository, workflow)
+        why = refusal(run, repository, workflow, head)
         if why:
             print(f"{run['html_url']} does not count: {why}")
             continue
@@ -319,27 +362,45 @@ def selftest() -> None:
     else:
         raise AssertionError("an unknown group passed")
 
+    merged = {
+        "merged_at": "2026-12-01T01:26:45Z",
+        "merge_commit_sha": "onmain",
+        "head": {"sha": "last"},
+    }
+    assert merged_head([merged], "onmain") == "last"
+    assert merged_head([merged | {"merged_at": None}], "onmain") is None
+    assert merged_head([merged], "another") is None
+    assert merged_head([], "onmain") is None
+
     green = {
         "event": "pull_request",
         "conclusion": "success",
         "path": workflow,
+        "head_sha": "last",
         "head_repository": {"full_name": repository},
     }
-    assert refusal(green, repository, workflow) is None
-    assert refusal(green | {"event": "push"}, repository, workflow)
-    assert refusal(green | {"conclusion": "failure"}, repository, workflow)
-    assert refusal(green | {"conclusion": None}, repository, workflow)
+    assert refusal(green, repository, workflow, "last") is None
+    assert refusal(green, repository, workflow, "later")
+    assert refusal(green | {"event": "push"}, repository, workflow, "last")
+    assert refusal(
+        green | {"conclusion": "failure"}, repository, workflow, "last"
+    )
+    assert refusal(green | {"conclusion": None}, repository, workflow, "last")
     assert refusal(
         green | {"path": ".github/workflows/test_cli.yml"},
         repository,
         workflow,
+        "last",
     )
     assert refusal(
         green | {"head_repository": {"full_name": "fork/mirage"}},
         repository,
         workflow,
+        "last",
     )
-    assert refusal(green | {"head_repository": None}, repository, workflow)
+    assert refusal(
+        green | {"head_repository": None}, repository, workflow, "last"
+    )
 
     records = [
         {"tree": "abc", "ran": ["battery"]},
