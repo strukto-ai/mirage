@@ -13,6 +13,11 @@ icon: /images/pydantic-logo.svg
 
 [Pydantic AI](https://pydantic.dev/docs/ai/) gives every run a [workspace](https://pydantic.dev/docs/ai/workspace/): the environment its tools reach through `ctx.workspace`. Mirage's `MirageWorkspace` capability supplies a Mirage session as that workspace, so workspace tools read, write and run commands across every mount.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-pydantic-ai-light.svg" alt="Pydantic AI's workspace tools run through MirageWorkspace, which supplies a Mirage session as ctx.workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-pydantic-ai-dark.svg" alt="Pydantic AI's workspace tools run through MirageWorkspace, which supplies a Mirage session as ctx.workspace." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 ```bash

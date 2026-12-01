@@ -14,6 +14,11 @@ icon: /images/claude-logo.svg
 
 The [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) builds agents on the same loop as Claude Code. Mirage hands it a `Workspace` as an in-process MCP server, so every file and shell call the agent makes runs in the workspace, not on the host. To run the `claude` CLI itself on a workspace, see [Claude Code](/home/agents/claude-code).
 
+<div className="my-6">
+  <img noZoom src="/images/agent-claude-agent-sdk-light.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-agent-sdk-dark.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 ```bash

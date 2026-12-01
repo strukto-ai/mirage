@@ -10,12 +10,10 @@ such as Zed, a JetBrains IDE or t3code drives a coding agent: the app starts the
 agent and the two talk JSON-RPC over the agent's stdin and stdout.
 `mirage acp` goes in place of the agent's command and starts the agent itself:
 
-```text
-ACP client ◀── ACP ──▶ mirage acp ◀── ACP ──▶ agent
-                           │                    │
-                     file requests          MCP tools
-                           └───▶ workspace ◀────┘
-```
+<div className="my-6">
+  <img noZoom src="/images/agent-acp-light.svg" alt="mirage acp sits between the ACP client and the agent and answers the agent's file requests from the workspace, while the agent calls the workspace's tools through mirage mcp." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-acp-dark.svg" alt="mirage acp sits between the ACP client and the agent and answers the agent's file requests from the workspace, while the agent calls the workspace's tools through mirage mcp." className="hidden dark:block w-full" />
+</div>
 
 ACP carries the conversation: prompts, replies, tool calls and permission
 requests, which pass through unchanged. The agent reaches the workspace two
