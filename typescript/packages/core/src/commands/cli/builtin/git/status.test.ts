@@ -14,6 +14,7 @@
 
 import { execFileSync } from 'node:child_process'
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -42,10 +43,16 @@ const BUILDER = fileURLToPath(
 const DEC = new TextDecoder()
 
 let tmp: string
+let fixture: string
 const roots: string[] = []
 
+// The fixture is built once and each test copies it. A build runs 15 git
+// commands in one blocking call, and its repack fsyncs three files: on a busy
+// runner that wait can hold a test past its 5 s.
 beforeAll(() => {
   tmp = mkdtempSync(join(tmpdir(), 'mirage-git-status-'))
+  fixture = join(tmp, 'fixture')
+  execFileSync('bash', [BUILDER, fixture], { stdio: 'ignore' })
 })
 
 afterEach(() => {
@@ -77,7 +84,7 @@ async function stage(
 ): Promise<[Workspace, string]> {
   const repo = mkdtempSync(join(tmp, 'repo-'))
   roots.push(repo)
-  execFileSync('bash', [BUILDER, repo], { stdio: 'ignore' })
+  cpSync(fixture, repo, { recursive: true, preserveTimestamps: true })
   setup(repo)
 
   const ram = new RAMVFS()

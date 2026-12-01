@@ -230,11 +230,20 @@ def _redirector(target: str) -> ThreadingHTTPServer:
     return server
 
 
-@pytest.fixture
-def repos(tmp_path) -> tuple[Path, Path]:
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    """The working repository and its bare clone, built once per module.
+
+    Building takes six real git processes; each test copies the result.
+
+    Args:
+        tmp_path_factory (pytest.TempPathFactory): pytest's temporary
+            directory maker for wider scopes.
+    """
     if shutil.which("git") is None:
         pytest.skip("git is not installed")
-    work, root = tmp_path / "work", tmp_path / "srv"
+    base = tmp_path_factory.mktemp("transport")
+    work, root = base / "work", base / "srv"
     subprocess.run(
         [
             "bash",
@@ -248,6 +257,14 @@ def repos(tmp_path) -> tuple[Path, Path]:
         capture_output=True,
         env=ENV,
     )
+    return base
+
+
+@pytest.fixture
+def repos(built, tmp_path) -> tuple[Path, Path]:
+    work, root = tmp_path / "work", tmp_path / "srv"
+    shutil.copytree(built / "work", work, symlinks=True)
+    shutil.copytree(built / "srv", root, symlinks=True)
     return work, root
 
 
