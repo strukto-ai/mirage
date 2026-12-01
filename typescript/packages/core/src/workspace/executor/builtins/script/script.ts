@@ -19,7 +19,11 @@ import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
-import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS } from '../../../../shell/constants.ts'
+import {
+  CANNOT_EXECUTE_STATUS,
+  NOT_FOUND_STATUS,
+  STDIN_PATHS,
+} from '../../../../shell/constants.ts'
 import { FileType } from '../../../../types.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -76,6 +80,15 @@ export async function readScriptBytes(
   const [data] = await dispatch('read', scope)
   if (data === null || data === undefined) return new Uint8Array()
   return materialize(data as ByteSource)
+}
+
+/**
+ * Whether a script operand names the shell's own input (`/dev/stdin`,
+ * `/dev/fd/0`), which bash reads the script from. Mirrors Python's
+ * `names_stdin`.
+ */
+export function namesStdin(path: string, cwd: string): boolean {
+  return STDIN_PATHS.has(resolvePath(path, cwd))
 }
 
 /** Read a script file as text, a byte UTF-8 cannot read replaced. */

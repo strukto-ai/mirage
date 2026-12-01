@@ -46,6 +46,7 @@ from mirage.workspace.executor.builtins.script.constants import (
     BASH_UNSUPPORTED_LONG_OPTIONS,
 )
 from mirage.workspace.executor.builtins.script.script import (
+    names_stdin,
     read_script_file,
     script_error,
 )
@@ -225,11 +226,17 @@ async def handle_bash(
     positional = parsed.argv[1:] if script is not None else parsed.argv
     if script is None and parsed.path is not None:
         script_name = parsed.path
-        script, failure = await read_script_file(
-            dispatch, name, parsed.path, session
-        )
-        if failure is not None:
-            return failure
+        if names_stdin(parsed.path, session.cwd):
+            script = decode_text(
+                b"" if stdin is None else await materialize(stdin)
+            )
+            stdin = None
+        else:
+            script, failure = await read_script_file(
+                dispatch, name, parsed.path, session
+            )
+            if failure is not None:
+                return failure
     if script is None and stdin is not None:
         stdin_data = await materialize(stdin)
         if stdin_data:
@@ -263,6 +270,7 @@ async def handle_bash(
         io = ended(sig)
         return None, io, ExecutionNode(command=name, exit_code=io.exit_code)
     session.shell_nesting = cs.nesting + 1
+    session.reads_input = parsed.script is None
     label = f"{name} {parsed.path}" if parsed.path else f"{name} -c {script}"
     # A nested shell is its own process, with its own jobs: its `jobs` and
     # `wait` see only them, its EXIT action's included, and they are not

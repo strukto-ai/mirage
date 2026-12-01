@@ -377,7 +377,9 @@ export async function runSignalTraps(
         const action = session.signalTraps.get(signal)
         if (action === undefined || action === '' || session.signalTrapsInherited) continue
         try {
-          written.push(...(await runAction(executeFn, action, 'trap', session, stdin, callStack)))
+          written.push(
+            ...(await runAction(executeFn, action, 'trap', session, stdin, callStack, true)),
+          )
         } catch (err) {
           if (err instanceof ExitSignal || err instanceof ReturnSignal) await leadWith(err, written)
           throw err
@@ -434,7 +436,9 @@ async function leadWith(err: ExitSignal | ReturnSignal, written: Written[]): Pro
  * acts on in it ends the shell with its status, and an `exit` or `return` in
  * it leaves with what it wrote, for the redirects of its statement to route.
  * A syntax error in it leads with `bash: <name>: `, `name` being `error
- * trap`, `return trap` or `trap` for a signal's.
+ * trap`, `return trap` or `trap` for a signal's. A signal's action counts its
+ * own lines from 1 (`ownLines`), as bash numbers it; an ERR or RETURN action
+ * is numbered where its command stands.
  */
 async function runAction(
   executeFn: ExecuteFn,
@@ -443,11 +447,14 @@ async function runAction(
   session: SessionState,
   stdin: ByteSource | null,
   callStack: CallStack | null,
+  ownLines = false,
 ): Promise<Written[]> {
   const held = snapshotStatus(session)
   const immune = session.errexitImmune
   const outerHead = session.parseHead
+  const outerFrom = session.parseFrom
   session.parseHead = `${voiceName(session)}: ${name}: `
+  if (ownLines) session.parseFrom = 0
   let io: IOResult
   try {
     io = await executeFn(action, {
@@ -462,6 +469,7 @@ async function runAction(
   } finally {
     session.errexitImmune = immune
     session.parseHead = outerHead
+    session.parseFrom = outerFrom
   }
   const stdout = await materialize(io.stdout)
   const stderr = await io.materializeStderr()
@@ -558,7 +566,9 @@ async function runExitAction(
   const saved = session.trapStatus
   session.trapStatus = status
   const outerHead = session.parseHead
+  const outerFrom = session.parseFrom
   session.parseHead = `${voiceName(session)}: exit trap: `
+  session.parseFrom = 0
   const exiting = session.errexitExiting
   session.errexitExiting = false
   let final = status
@@ -591,6 +601,7 @@ async function runExitAction(
   } finally {
     session.trapStatus = saved
     session.parseHead = outerHead
+    session.parseFrom = outerFrom
     session.errexitExiting = exiting
     session.exitTrap = null
     session.exitTrapInherited = false

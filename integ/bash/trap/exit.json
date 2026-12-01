@@ -1429,10 +1429,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "x=$(trap 'echo sub' EXIT; exit 3 >&2); echo \"[$x]\"; (trap 'echo paren' EXIT; exit 3 >&2) 2>/dev/null; bash -c 'f() { exit 4 >&2; }; trap \"echo func\" EXIT; f' 2>/dev/null; bash -c 'trap \"echo group\" EXIT; { exit 5; } >&2' 2>/dev/null; trap 'echo cleanup' EXIT; exit 7 >&2",
+      "command": "x=$(trap 'echo sub' EXIT; exit 3 >&2); echo \"[$x]\"; (trap 'echo paren' EXIT; exit 3 >&2) 2>/dev/null; bash -c 'f() { exit 4 >&2; }; trap \"echo func\" EXIT; f' 2>/dev/null; bash -c 'trap \"echo group\" EXIT; { exit 5; } >&2' 2>/dev/null; printf 'trap \"echo file\" EXIT\\nexit 6 >&2\\n' | bash 2>/dev/null; echo \"file=$?\"; trap 'echo cleanup' EXIT; exit 7 >&2",
       "expect": {
         "exit": 7,
-        "stdout": "[sub]\ngroup\ncleanup\n",
+        "stdout": "[sub]\ngroup\nfile=6\ncleanup\n",
         "stderr": ""
       }
     },
@@ -1499,11 +1499,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(trap 'echo sub:$?' EXIT; set -e; false; echo BAD); echo status:$?",
+      "command": "(trap 'echo sub:$?' EXIT; set -e; false; echo BAD); echo status:$?\n( trap 'echo L=$LINENO\nnosuchT' EXIT; : )",
       "expect": {
         "exit": 0,
-        "stdout": "sub:1\nstatus:1\n",
-        "stderr": ""
+        "stdout": "sub:1\nstatus:1\nL=1\n",
+        "stderr": "bash: line 2: nosuchT: command not found\n"
       }
     },
     {

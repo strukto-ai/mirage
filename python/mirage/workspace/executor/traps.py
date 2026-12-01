@@ -449,7 +449,13 @@ async def run_signal_traps(
                     continue
                 try:
                     written += await _run_action(
-                        execute_fn, action, "trap", session, stdin, call_stack
+                        execute_fn,
+                        action,
+                        "trap",
+                        session,
+                        stdin,
+                        call_stack,
+                        own_lines=True,
                     )
                 except (ExitSignal, ReturnSignal) as sig:
                     await _lead_with(sig, written)
@@ -509,6 +515,7 @@ async def _run_action(
     session: SessionState,
     stdin: ByteSource | None,
     call_stack: CallStack | None,
+    own_lines: bool = False,
 ) -> list[Written]:
     """Run a trap action as a line of the shell and collect its output.
 
@@ -518,7 +525,9 @@ async def _run_action(
     answers as it was. A failure ``set -e`` acts on in it ends the shell
     with its status, and an ``exit`` or ``return`` in it leaves with
     what it wrote, for the redirects of its statement to route. A
-    syntax error in it leads with ``bash: <name>: ``.
+    syntax error in it leads with ``bash: <name>: ``. A signal's action
+    counts its own lines from 1 (``own_lines``), as bash numbers it; an
+    ERR or RETURN action is numbered where its command stands.
 
     Args:
         execute_fn (Callable[..., Any]): runs a line in the caller's
@@ -529,11 +538,15 @@ async def _run_action(
         session (SessionState): the shell running it.
         stdin (ByteSource | None): the shell's standard input.
         call_stack (CallStack | None): the frames it runs in.
+        own_lines (bool): number the action's lines from 1.
     """
     held = snapshot_status(session)
     immune = session.errexit_immune
     outer_head = session._parse_head
+    outer_from = session._parse_from
     session._parse_head = f"{voice_name(session)}: {name}: "
+    if own_lines:
+        session._parse_from = 0
     try:
         io = await execute_fn(
             action,
@@ -551,6 +564,7 @@ async def _run_action(
     finally:
         session.errexit_immune = immune
         session._parse_head = outer_head
+        session._parse_from = outer_from
     stdout = await materialize(io.stdout)
     stderr = await materialize(io.stderr)
     if session.errexit_exiting:
@@ -670,7 +684,9 @@ async def _run_exit_action(
     saved = session._trap_status
     session._trap_status = status
     outer_head = session._parse_head
+    outer_from = session._parse_from
     session._parse_head = f"{voice_name(session)}: exit trap: "
+    session._parse_from = 0
     exiting = session.errexit_exiting
     session.errexit_exiting = False
     final = status
@@ -705,6 +721,7 @@ async def _run_exit_action(
     finally:
         session._trap_status = saved
         session._parse_head = outer_head
+        session._parse_from = outer_from
         session.errexit_exiting = exiting
         session.exit_trap = None
         session.exit_trap_inherited = False

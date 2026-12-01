@@ -52,3 +52,21 @@ async def test_source_reports_a_missing_file():
     r = await ws.shell("source /data/nope.sh")
     assert r.exit_code == 1
     assert b"No such file or directory" in r.stderr
+
+
+@pytest.mark.asyncio
+async def test_source_and_bash_read_a_script_from_dev_stdin():
+    # bash reads the script from its own input when the operand names it
+    # (/dev/stdin, /dev/fd/0), a here-string or a pipe alike.
+    ws = Workspace(
+        {"/data": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
+    )
+    r = await ws.shell(
+        ". /dev/stdin S1 <<< 'echo \"s=$1 $#\"'; . /dev/fd/0 <<< 'echo fd';"
+        " echo 'echo piped' | . /dev/stdin; echo 'echo b' | bash /dev/stdin"
+    )
+    assert (r.exit_code, r.stdout, r.stderr or b"") == (
+        0,
+        b"s=S1 1\nfd\npiped\nb\n",
+        b"",
+    )

@@ -19,7 +19,11 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
-from mirage.shell.constants import CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS
+from mirage.shell.constants import (
+    CANNOT_EXECUTE_STATUS,
+    NOT_FOUND_STATUS,
+    STDIN_PATHS,
+)
 from mirage.types import FileType
 from mirage.utils.path import resolve_path
 from mirage.workspace.executor.builtins.scope import _to_scope
@@ -85,6 +89,17 @@ async def read_script_bytes(
     if data is None:
         return b""
     return await materialize(data)
+
+
+def names_stdin(path: str, cwd: str) -> bool:
+    """Whether a script operand names the shell's own input
+    (``/dev/stdin``, ``/dev/fd/0``), which bash reads the script from.
+
+    Args:
+        path (str): the script operand, as typed.
+        cwd (str): working directory a relative operand resolves against.
+    """
+    return resolve_path(path, cwd) in STDIN_PATHS
 
 
 async def read_script_text(dispatch: DispatchFn, path: str, cwd: str) -> str:

@@ -15,8 +15,9 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { enoent, fsStrerror, isMissingPath } from '../../../../errors/fs.ts'
-import type { ByteSource, IOResult } from '../../../../io/types.ts'
+import { type ByteSource, type IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 import { CallStack } from '../../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../../shell/console/index.ts'
 import { ExitSignal, ReturnSignal } from '../../../../shell/errors.ts'
@@ -31,7 +32,7 @@ import { scopePath } from '../scope.ts'
 import { builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
-import { readScriptText, scriptError } from './script.ts'
+import { namesStdin, readScriptText, scriptError } from './script.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
 /**
@@ -91,7 +92,13 @@ export async function handleSource(
   let origin: string
   let script: string
   try {
-    ;[origin, script] = await sourceFile(dispatch, session, path)
+    if (namesStdin(raw, session.cwd)) {
+      origin = wordText(path)
+      script = decodeText(stdin === null ? new Uint8Array() : await materialize(stdin))
+      stdin = null
+    } else {
+      ;[origin, script] = await sourceFile(dispatch, session, path)
+    }
   } catch (err) {
     const strerror = fsStrerror(err)
     if (strerror === null) throw err

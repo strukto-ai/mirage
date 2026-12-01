@@ -199,6 +199,11 @@ it.each([
     'ERROR: sub/locked: Permission denied (os error 13)\n',
   ],
   [
+    "cd /data && ast-grep run -p 'print($A)' sub/locked a.py",
+    'a.py:2:    print(1)\n',
+    'ERROR: sub/locked: Permission denied (os error 13)\n',
+  ],
+  [
     'cd /data && ast-grep outline a.py b.py',
     'a.py\n1: def f():\n',
     'ERROR: Cannot extract outline from b.py: Cannot read file b.py: Permission denied (os error 13)\n',

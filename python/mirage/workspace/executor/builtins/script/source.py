@@ -19,8 +19,10 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.types import NoMountError
 from mirage.io import IOResult
+from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
+from mirage.shell.bytes import decode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole
 from mirage.shell.errors import ExitSignal, ReturnSignal
@@ -28,6 +30,7 @@ from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec, word_text
 from mirage.workspace.executor.builtins.scope import _scope_path
 from mirage.workspace.executor.builtins.script.script import (
+    names_stdin,
     read_script_text,
     script_error,
 )
@@ -128,7 +131,14 @@ async def handle_source(
             shell_voice(), "No such file or directory", 1, command="source "
         )
     try:
-        origin, script = await _source_file(dispatch, session, path)
+        if names_stdin(raw, session.cwd):
+            origin = word_text(path)
+            script = decode_text(
+                b"" if stdin is None else await materialize(stdin)
+            )
+            stdin = None
+        else:
+            origin, script = await _source_file(dispatch, session, path)
     except IsADirectoryError:
         return script_error(
             f"{shell_voice()}{name}",

@@ -42,6 +42,44 @@ async def test_chmod_bad_mode_fails_without_touching_files():
 
 
 @pytest.mark.asyncio
+async def test_chmod_reads_a_dashed_word_as_a_mode():
+    """GNU chmod 9.7 takes ``-x`` as a mode, joins two dashed modes with
+    a comma, refuses a word mixing in an option letter as one invalid
+    mode and a dashed mode beside --reference, and reads every other
+    word as a file."""
+    ws = _make_ws()
+    hint = "Try 'chmod --help' for more information.\n"
+    await _run(ws, "chmod 755 /data/f.txt")
+    assert await _run(ws, "chmod -x /data/f.txt") == (0, "", "")
+    assert await _stat_mode(ws, "/data/f.txt") == 0o644
+    assert await _run(ws, "chmod -w -x /data/f.txt") == (0, "", "")
+    assert await _stat_mode(ws, "/data/f.txt") == 0o444
+    assert await _run(ws, "chmod -w,+x /data/f.txt") == (0, "", "")
+    assert await _stat_mode(ws, "/data/f.txt") == 0o555
+    assert await _run(ws, "chmod -xc /data/f.txt") == (
+        1,
+        "",
+        f"chmod: invalid mode: '-xc'\n{hint}",
+    )
+    assert await _run(ws, "chmod -x --reference=/data/f.txt /data/f.txt") == (
+        1,
+        "",
+        f"chmod: cannot combine mode and --reference options\n{hint}",
+    )
+    assert await _run(ws, "chmod -x") == (
+        1,
+        "",
+        f"chmod: missing operand\n{hint}",
+    )
+    assert await _run(ws, "chmod u+w -x /data/f.txt") == (
+        1,
+        "",
+        "chmod: cannot access 'u+w': No such file or directory\n",
+    )
+    assert await _stat_mode(ws, "/data/f.txt") == 0o444
+
+
+@pytest.mark.asyncio
 async def test_chmod_missing_file_reports_enoent():
     ws = _make_ws()
     code, _, err = await _run(ws, "chmod 644 /data/nope.txt")

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
+import posixpath
 from dataclasses import replace
 
 import pytest
@@ -419,3 +421,55 @@ async def test_a_walk_budget_asks_the_mount_table_once_a_listing():
         assert len(listed) == 40
     assert asked == ["/m", "/m/a"]
     assert budget.spent == {"/m": 80}
+
+
+class SealedRAM(RAMVFS):
+    """A RAM mount whose ``locked`` directory cannot be listed, as mode 000
+    seals it from its owner, and which reads no subtree in one call."""
+
+    async def read_tree(self, path, limit=None, index=NULL_INDEX):
+        return None
+
+    async def readdir(self, path: PathSpec, index=NULL_INDEX):
+        if posixpath.basename(path.virtual.rstrip("/")) == "locked":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().readdir(path)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line, said, code",
+    [
+        (
+            "cd /s && tar -cf /out/t.tar locked",
+            "tar: locked: Cannot open: Permission denied\n"
+            "tar: Exiting with failure status due to previous errors\n",
+            2,
+        ),
+        (
+            "cd /s && cp -r locked /out/c",
+            "cp: cannot access 'locked': Permission denied\n",
+            1,
+        ),
+    ],
+)
+async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
+    line, said, code
+):
+    # The guard leaves a directory it cannot list to the command's own walk,
+    # which names it in GNU's words (tar 1.35 and coreutils 9.7 over a mode
+    # 000 directory on debian:stable-slim).
+    vfs = SealedRAM()
+    vfs._store.dirs.update({"/locked"})
+    vfs._store.files.update({"/locked/x.txt": b"x\n"})
+    ws = Workspace({"/s/": vfs, "/out/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        result = await ws.shell(line)
+        assert (result.stderr or b"", result.exit_code) == (
+            said.encode(),
+            code,
+        )
+    finally:
+        await ws.close()

@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
 import { parseBashArgs } from './bash.ts'
 import type { BashArgs } from './types.ts'
 
@@ -179,4 +182,34 @@ describe('parseBashArgs', () => {
       expect(parseBashArgs(args)[field]).toEqual(expected)
     },
   )
+})
+
+// bash reads the script from its own input when the operand names it
+// (/dev/stdin, /dev/fd/0), a here-string or a pipe alike.
+describe('a script read from /dev/stdin', () => {
+  it('runs for source, . and bash', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(
+      ". /dev/stdin S1 <<< 'echo \"s=$1 $#\"'; . /dev/fd/0 <<< 'echo fd';" +
+        " echo 'echo piped' | . /dev/stdin; echo 'echo b' | bash /dev/stdin",
+    )
+    expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([0, 's=S1 1\nfd\npiped\nb\n', ''])
+    await ws.close()
+  })
+})
+
+// bash's reader of a file or its input runs the EXIT action where `exit`
+// stands, its redirection still in place, where `-c`, `eval` and a
+// substitution undo the redirection first.
+describe("a script shell's exit", () => {
+  it('keeps its redirect for the EXIT action', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(
+      'printf \'trap "echo file" EXIT\\nexit 6 > /data/o\\n\' | bash;' +
+        ' echo "rc=$? [$(cat /data/o)]";' +
+        ' bash -c \'trap "echo c" EXIT; exit 4 > /data/o\'; echo "[$(cat /data/o)]"',
+    )
+    expect([io.stdoutText, io.exitCode]).toEqual(['rc=6 [file]\nc\n[]\n', 0])
+    await ws.close()
+  })
 })

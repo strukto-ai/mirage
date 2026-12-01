@@ -202,6 +202,40 @@ describe('chmod/chown/touch (namespace-routed metadata commands)', () => {
     await ws.close()
   })
 
+  it('chmod reads a dashed word as a mode', async () => {
+    // GNU chmod 9.7 takes -x as a mode, joins two dashed modes with a
+    // comma, refuses a word mixing in an option letter as one invalid mode
+    // and a dashed mode beside --reference, and reads every other word as
+    // a file.
+    const [ws] = makeWs()
+    const hint = "Try 'chmod --help' for more information.\n"
+    await run(ws, 'chmod 755 /data/f.txt')
+    expect(await run(ws, 'chmod -x /data/f.txt')).toEqual([0, '', ''])
+    expect((await statOf(ws, '/data/f.txt')).mode).toBe(0o644)
+    expect(await run(ws, 'chmod -w -x /data/f.txt')).toEqual([0, '', ''])
+    expect((await statOf(ws, '/data/f.txt')).mode).toBe(0o444)
+    expect(await run(ws, 'chmod -w,+x /data/f.txt')).toEqual([0, '', ''])
+    expect((await statOf(ws, '/data/f.txt')).mode).toBe(0o555)
+    expect(await run(ws, 'chmod -xc /data/f.txt')).toEqual([
+      1,
+      '',
+      `chmod: invalid mode: '-xc'\n${hint}`,
+    ])
+    expect(await run(ws, 'chmod -x --reference=/data/f.txt /data/f.txt')).toEqual([
+      1,
+      '',
+      `chmod: cannot combine mode and --reference options\n${hint}`,
+    ])
+    expect(await run(ws, 'chmod -x')).toEqual([1, '', `chmod: missing operand\n${hint}`])
+    expect(await run(ws, 'chmod u+w -x /data/f.txt')).toEqual([
+      1,
+      '',
+      "chmod: cannot access 'u+w': No such file or directory\n",
+    ])
+    expect((await statOf(ws, '/data/f.txt')).mode).toBe(0o444)
+    await ws.close()
+  })
+
   it('chmod reports missing files', async () => {
     const [ws] = makeWs()
     const [code, , err] = await run(ws, 'chmod 644 /data/nope.txt')

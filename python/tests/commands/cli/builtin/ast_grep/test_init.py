@@ -229,6 +229,11 @@ class _SealedRAMVFS(RAMVFS):
             "ERROR: sub/locked: Permission denied (os error 13)\n",
         ),
         (
+            "cd /data && ast-grep run -p 'print($A)' sub/locked a.py",
+            "a.py:2:    print(1)\n",
+            "ERROR: sub/locked: Permission denied (os error 13)\n",
+        ),
+        (
             "cd /data && ast-grep outline a.py b.py",
             "a.py\n1: def f():\n",
             "ERROR: Cannot extract outline from b.py: Cannot read file b.py: "
@@ -244,7 +249,8 @@ class _SealedRAMVFS(RAMVFS):
 async def test_what_cannot_be_read_is_passed_over(
     line: str, stdout: str, stderr: str
 ) -> None:
-    # ast-grep's walker reports a directory it cannot list and goes on, and
+    # ast-grep's walker reports a directory it cannot list, named or met on
+    # the way, and goes on, and
     # skips a file it cannot read, naming it only for the outline it cannot
     # give; a walk with no path starts at ``.``, which outline prints
     # (outputs from ast-grep 0.51.3 with a directory and a file mode 000).
