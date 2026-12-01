@@ -848,6 +848,24 @@ fn large_numeric_values_prepare_before_reads_updates_and_formatting() {
     );
 }
 
+// A long ARGC set by an operand is scanned once, where it lives, and every
+// later operand reads the number found: the run takes about one scan's
+// worth of drains however many operands follow.
+#[test]
+fn a_long_argc_from_an_operand_is_scanned_once() {
+    let scan = crate::constants::DRAIN_STEPS * 4;
+    let argc = format!("ARGC={}9", "0".repeat(scan));
+    let assignments: Vec<String> = (0..6).map(|i| format!("v{i}={i}")).collect();
+    let mut operands = vec![argc.as_str()];
+    operands.extend(assignments.iter().map(String::as_str));
+    let config = json!({"program": "END{print v0 v5, ARGC+0}", "operands": operands});
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let mut host = Host::with(&[], "");
+    assert_eq!(host.drive(stream.as_mut()), 0);
+    assert_eq!(String::from_utf8_lossy(&host.out), "05 9\n");
+    assert!(host.drains < 12, "{} drains", host.drains);
+}
+
 #[test]
 fn control_formats_preserve_numeric_identity_and_assignment_results() {
     let program = br#"

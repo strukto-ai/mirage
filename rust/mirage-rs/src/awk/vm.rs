@@ -1975,12 +1975,23 @@ impl Machine {
             if *work == 0 {
                 return Ok(true);
             }
-            let mut argc = self.load(Var::Global(ARGC))?;
-            if !argc.prepare_number(&mut self.number, work) {
+            let ready = scalar(
+                &mut self.globals,
+                &mut self.locals,
+                &self.frames,
+                Var::Global(ARGC),
+            )
+            .is_none_or(|value| value.prepare_number(&mut self.number, work));
+            if !ready {
                 return Ok(true);
             }
             *work = work.saturating_sub(1);
-            let argc = to_int(argc.num());
+            let argc = to_int(
+                self.globals[ARGC as usize]
+                    .scalar
+                    .as_ref()
+                    .map_or(0.0, Value::num),
+            );
             if (self.arg_index as i128) + 1 >= argc {
                 break;
             }
