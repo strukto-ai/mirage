@@ -8,7 +8,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use super::xml::{Kind, Tag, element_end, escape, retag, tags};
+use super::xml::{Kind, Tag, element_end, element_text, escape, retag, tags};
 
 /// What a cell is set to.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +183,10 @@ impl Coordinates {
     }
 }
 
+pub(super) fn shared_index(tag: &Tag<'_>) -> Option<u32> {
+    tag.attr("si")?.trim().parse().ok()
+}
+
 fn shared_formulas(xml: &[u8]) -> impl Iterator<Item = ((u32, u32), Tag<'_>)> {
     let mut coords = Coordinates::default();
     let mut in_data = false;
@@ -346,7 +350,9 @@ pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
                 }
             }
         }
-        if !matches!(tokens.get(after), Some(&"!" | &"(" | &"["))
+        if tokens.get(after) != Some(&"!")
+            && tokens.get(i + 1) != Some(&"(")
+            && !tokens.get(i + 1).is_some_and(|t| t.starts_with('['))
             && let Some((Reference::Cell, value)) = shifted_ref(token, rows, cols)
         {
             out.push_str(&value);
@@ -369,17 +375,10 @@ fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
         if tag.kind == Kind::Start {
             if let Some(edit) = edits.get(&r).and_then(|cells| cells.get(&c)) {
                 if !matches!(edit, Val::Format(_)) && tag.attr("ref").is_some() {
-                    let id = tag
-                        .attr("si")
+                    let id = shared_index(&tag)
                         .ok_or_else(|| Refused::Shared(format!("{}{r}", col_name(c))))?;
-                    let end = xml[tag.end..]
-                        .iter()
-                        .position(|b| *b == b'<')
-                        .ok_or(Refused::NoSheetData)?;
-                    masters.insert(
-                        id,
-                        ((r, c), super::xml::unescape(&xml[tag.end..tag.end + end])),
-                    );
+                    let formula = element_text(xml, &tag).ok_or(Refused::NoSheetData)?;
+                    masters.insert(id, ((r, c), formula));
                 }
             }
         }
@@ -390,7 +389,7 @@ fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
     let mut output = Vec::with_capacity(xml.len());
     let mut last = 0;
     for ((r, c), tag) in shared_formulas(xml) {
-        let Some(((row, col), formula)) = tag.attr("si").and_then(|id| masters.get(&id)) else {
+        let Some(((row, col), formula)) = shared_index(&tag).and_then(|id| masters.get(&id)) else {
             continue;
         };
         let formula = shift(
@@ -615,7 +614,7 @@ pub(super) fn rewrite(
 /// by id, and the date format a set date adds.
 pub(super) struct Styles {
     pub(super) xml: Vec<u8>,
-    xf_fmt: Vec<u32>,
+    xf_fmt: Vec<Option<u32>>,
     custom: BTreeMap<u32, String>,
     added: BTreeMap<(u32, u32), u32>,
     pub(super) dirty: bool,
@@ -677,11 +676,15 @@ impl Styles {
                 Kind::Start if tag.is("cellXfs") => (in_xfs, depth) = (true, 0),
                 Kind::End if tag.is("cellXfs") => in_xfs = false,
                 Kind::Start | Kind::Empty if in_xfs && depth == 0 && tag.is("xf") => {
-                    self.xf_fmt.push(
-                        tag.attr("numFmtId")
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(0),
+                    let id = tag
+                        .attr("numFmtId")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(0);
+                    let applied = !matches!(
+                        tag.attr("applyNumberFormat").as_deref().map(str::trim),
+                        Some("false" | "0")
                     );
+                    self.xf_fmt.push(applied.then_some(id));
                     if tag.kind == Kind::Start {
                         depth += 1;
                     }
@@ -704,7 +707,7 @@ impl Styles {
     /// The number format a cell format shows, by id and code; None for
     /// General.
     pub(super) fn number_format(&self, style: u32) -> Option<(u32, String)> {
-        let id = *self.xf_fmt.get(style as usize)?;
+        let id = (*self.xf_fmt.get(style as usize)?)?;
         if id == 0 {
             return None;
         }
@@ -745,7 +748,7 @@ impl Styles {
             self.add_format(id, code);
             id
         };
-        if self.xf_fmt.get(base as usize) == Some(&id) {
+        if self.xf_fmt.get(base as usize) == Some(&Some(id)) {
             return base;
         }
         if let Some(index) = self.added.get(&(base, id)) {
@@ -877,7 +880,7 @@ impl Styles {
             &self.xml[close.start..],
         ]
         .concat();
-        self.xf_fmt.push(fmt);
+        self.xf_fmt.push(Some(fmt));
         index
     }
 }

@@ -191,20 +191,50 @@ pub(super) fn element_end(data: &[u8], open: &Tag<'_>) -> Option<usize> {
     None
 }
 
+/// Read a simple-content element, including text separated by XML comments,
+/// processing instructions or CDATA. Entity references are literal inside CDATA.
+pub(super) fn element_text(data: &[u8], tag: &Tag<'_>) -> Option<String> {
+    if tag.kind == Kind::Empty {
+        return Some(String::new());
+    }
+    let mut rest = &data[tag.end..];
+    let mut text = String::new();
+    loop {
+        let next = memchr::memchr(b'<', rest)?;
+        text.push_str(&unescape(&rest[..next]));
+        rest = &rest[next..];
+        if rest.starts_with(b"</") {
+            return Some(text);
+        }
+        let (body, close, cdata): (&[u8], &[u8], bool) =
+            if let Some(body) = rest.strip_prefix(b"<![CDATA[") {
+                (body, b"]]>", true)
+            } else if let Some(body) = rest.strip_prefix(b"<!--") {
+                (body, b"-->", false)
+            } else {
+                (rest.strip_prefix(b"<?")?, b"?>", false)
+            };
+        let end = memchr::memmem::find(body, close)?;
+        if cdata {
+            text.push_str(&line_ends(&String::from_utf8_lossy(&body[..end])));
+        }
+        rest = &body[end + close.len()..];
+    }
+}
+
 /// The character data of every `t` element inside `data`, joined, as a
 /// string item or a comment holds its text in runs; phonetic runs are not
 /// its text.
 pub(super) fn runs_text(data: &[u8]) -> String {
     let mut out = String::new();
     let mut phonetic = 0usize;
-    let all: Vec<Tag<'_>> = tags(data).collect();
-    for (i, tag) in all.iter().enumerate() {
+    for tag in tags(data) {
         match (tag.kind, tag.local()) {
             (Kind::Start, b"rPh") => phonetic += 1,
             (Kind::End, b"rPh") => phonetic = phonetic.saturating_sub(1),
             (Kind::Start, b"t") if phonetic == 0 => {
-                if let Some(next) = all.get(i + 1) {
-                    out.push_str(&unescape(&data[tag.end..next.start]));
+                if let Some(text) = element_text(data, &tag) {
+                    out.push_str(&text);
                 }
             }
             _ => {}

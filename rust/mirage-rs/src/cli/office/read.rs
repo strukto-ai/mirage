@@ -9,9 +9,9 @@
 
 use super::book::{Book, relationships, rels_of};
 use super::node::{Json, Node, Value, number_text};
-use super::sheet::{cell_ref, col_name};
+use super::sheet::{cell_ref, col_name, shared_index};
 use super::style::{self, hex, theme_name};
-use super::xml::{Kind, Tag, element_end, runs_text, tags, unescape, unescape_attribute};
+use super::xml::{Kind, Tag, element_end, runs_text, tags, unescape_attribute};
 
 /// A sheet as the workbook lists it.
 #[derive(Clone, Debug)]
@@ -52,11 +52,8 @@ pub(super) struct Doc {
     workbook: Vec<u8>,
 }
 
-/// A part's text after `tag`, up to the next tag.
 fn text_after(xml: &[u8], tag: &Tag<'_>) -> String {
-    let rest = &xml[tag.end..];
-    let end = memchr::memchr(b'<', rest).unwrap_or(rest.len());
-    unescape(&rest[..end])
+    super::xml::element_text(xml, tag).unwrap_or_default()
 }
 
 fn truthy(v: &str) -> bool {
@@ -250,7 +247,7 @@ pub(super) struct Formula {
     text: String,
     kind: Option<String>,
     reference: Option<String>,
-    si: Option<String>,
+    si: Option<u32>,
 }
 
 /// A stored cell.
@@ -317,7 +314,7 @@ struct Link {
 #[derive(Debug, Default)]
 pub(super) struct Grid {
     pub(super) rows: Vec<RowData>,
-    shared_masters: std::collections::HashMap<String, (usize, usize)>,
+    shared_masters: std::collections::HashMap<u32, (usize, usize)>,
     merges: Vec<String>,
     links: Vec<Link>,
     targets: Vec<(String, String)>,
@@ -429,7 +426,7 @@ impl Grid {
                             text,
                             kind: tag.attr("t"),
                             reference: tag.attr("ref"),
-                            si: tag.attr("si"),
+                            si: shared_index(&tag),
                         });
                     }
                 }
@@ -470,9 +467,9 @@ impl Grid {
                 if let Some(f) = &cell.f
                     && f.kind.as_deref() == Some("shared")
                     && !f.text.is_empty()
-                    && let Some(id) = &f.si
+                    && let Some(id) = f.si
                 {
-                    grid.shared_masters.entry(id.clone()).or_insert((r, c));
+                    grid.shared_masters.entry(id).or_insert((r, c));
                 }
             }
         }
@@ -505,8 +502,7 @@ impl Grid {
         if !f.text.is_empty() || f.kind.as_deref() != Some("shared") {
             return Some(f.text.clone());
         }
-        let si = f.si.as_deref()?;
-        let &(row, col) = self.shared_masters.get(si)?;
+        let &(row, col) = self.shared_masters.get(&f.si?)?;
         let master = &self.rows[row].cells[col];
         let text = &master.f.as_ref()?.text;
         Some(super::sheet::shift(
