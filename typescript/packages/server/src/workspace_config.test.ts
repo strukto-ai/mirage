@@ -15,6 +15,7 @@
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Outcome, type AskHandler, type Decision } from '@struktoai/mirage-node'
 import { afterEach, describe, expect, it } from 'vitest'
 import { buildWorkspaceFromConfig, resolveWorkspaceConfig } from './workspace_config.ts'
 
@@ -79,5 +80,30 @@ describe('buildWorkspaceFromConfig', () => {
     // 30s, not vitest's 5s default: `buildWorkspaceFromConfig` loads the
     // mirage-node barrel through `await import()`, so that ~4.5s of module
     // load is charged to this test body instead of the file's import phase.
+  }, 30_000)
+
+  it('answers the YAML rules through an ask handler', async () => {
+    const dir = mkTempDir()
+    const path = join(dir, 'workspace.yaml')
+    writeFileSync(
+      path,
+      'mounts:\n  /:\n    vfs: ram\n    mode: WRITE\n' +
+        'profiles:\n  default:\n    commands:\n      rm:\n' +
+        '        decision: ask\n        reason: sign-off\n',
+    )
+    const seen: Decision[] = []
+    const onAsk: AskHandler = (record) => {
+      seen.push(record)
+      return Promise.resolve({ ...record, outcome: Outcome.ALLOW })
+    }
+
+    const workspace = await buildWorkspaceFromConfig(path, { onAsk })
+    try {
+      await workspace.vfs.write('/a.txt', 'hi')
+      expect((await workspace.shell('rm /a.txt')).exitCode).toBe(0)
+      expect(seen.map((record) => [record.command, record.reason])).toEqual([['rm', 'sign-off']])
+    } finally {
+      await workspace.close()
+    }
   }, 30_000)
 })
