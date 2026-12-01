@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 
 use super::buffer::Buffer;
 use super::text::no_memory;
 use super::text::{RecordSearch, Regexes, take_record};
-use super::value::Text;
+use super::value::{INLINE, Text};
 use crate::constants::{FLUSH, KEPT, MAX_HELD};
 use crate::request::{Opening, Reply, Request, WriteMode, bytes};
 
@@ -136,8 +137,17 @@ pub(super) enum Next {
 struct RecordCopy {
     start: usize,
     end: usize,
-    out: Vec<u8>,
+    out: Arc<Vec<u8>>,
 }
+
+/// How many handed-out record buffers a reader keeps an eye on: the
+/// one in use and the one before it, free again once the next record
+/// replaced it.
+const HANDED: usize = 2;
+
+/// The unused room any reused record buffer may carry, so records of
+/// varying short lengths share one buffer instead of each growing anew.
+const SLACK: usize = 128;
 
 pub(super) struct Reader {
     pub(super) fd: u32,
@@ -145,6 +155,9 @@ pub(super) struct Reader {
     buf: Buffer<u8>,
     incoming: Option<(Vec<u8>, usize)>,
     copying: Option<RecordCopy>,
+    /// The buffers of the records handed out last, oldest first; the
+    /// next record is copied into one that nothing else holds any more.
+    handed: Vec<Arc<Vec<u8>>>,
     start: usize,
     search: RecordSearch,
     pub(super) ended: bool,
@@ -160,6 +173,7 @@ impl Reader {
             buf: Buffer::default(),
             incoming: None,
             copying: None,
+            handed: Vec::new(),
             start: 0,
             search: RecordSearch::default(),
             ended: false,
@@ -230,11 +244,8 @@ impl Reader {
                 }
                 self.start = next;
                 self.search.reset(next);
-                self.copying = Some(RecordCopy {
-                    start,
-                    end,
-                    out: Vec::with_capacity(end - start),
-                });
+                let out = self.record_buffer(end - start);
+                self.copying = Some(RecordCopy { start, end, out });
                 return Ok(self.copy_record(budget));
             }
             crate::regex::Step::Done(None) => {}
@@ -250,15 +261,52 @@ impl Reader {
 
     fn copy_record(&mut self, budget: &mut u64) -> Next {
         let record = self.copying.as_mut().unwrap();
-        let from = record.start + record.out.len();
+        let out = Arc::get_mut(&mut record.out).expect("a record being copied is held once");
+        let from = record.start + out.len();
         let count = (record.end - from).min(*budget as usize);
-        record.out.extend_from_slice(&self.buf[from..from + count]);
+        out.extend_from_slice(&self.buf[from..from + count]);
         *budget -= count as u64;
         if from + count == record.end {
-            Next::Record(self.copying.take().unwrap().out.into())
+            let out = self.copying.take().unwrap().out;
+            Next::Record(self.hand(out))
         } else {
             Next::Busy
         }
+    }
+
+    /// A buffer for a record of `len` bytes: a handed-out one nothing else
+    /// holds any more, or a new one. A record kept in place leaves the
+    /// buffer free again; a longer one holds it for as long as the record
+    /// lives, so it takes one only when the room it leaves unused is at
+    /// most its own length or `SLACK`.
+    fn record_buffer(&mut self, len: usize) -> Arc<Vec<u8>> {
+        let free = self
+            .handed
+            .iter_mut()
+            .position(|bytes| Arc::get_mut(bytes).is_some());
+        if let Some(at) = free {
+            let mut bytes = self.handed.remove(at);
+            let out = Arc::get_mut(&mut bytes).expect("nothing else holds it");
+            if len <= INLINE || out.capacity().saturating_sub(len) <= len.max(SLACK) {
+                out.clear();
+                out.reserve_exact(len);
+                return bytes;
+            }
+        }
+        Arc::new(Vec::with_capacity(len))
+    }
+
+    /// The record copied into `bytes`, its buffer kept for reuse unless it
+    /// grew past what is worth holding.
+    fn hand(&mut self, bytes: Arc<Vec<u8>>) -> Text {
+        let text = Text::shared(Arc::clone(&bytes));
+        if bytes.capacity() <= KEPT {
+            if self.handed.len() == HANDED {
+                self.handed.remove(0);
+            }
+            self.handed.push(bytes);
+        }
+        text
     }
 
     /// The read to ask for, unless one is out; and whether it opens a
@@ -698,5 +746,72 @@ mod tests {
             Next::Record(record) => assert_eq!(record.as_slice(), b"next"),
             _ => panic!("the next buffered record remains available"),
         }
+    }
+
+    // A record is copied into the buffer of an earlier one only once
+    // nothing holds that record any more, so a kept `$0` never changes.
+    #[test]
+    fn record_buffers_return_only_once_released() {
+        let mut input = Vec::new();
+        for byte in b'a'..=b'e' {
+            input.extend(std::iter::repeat_n(byte, 40));
+            input.push(b'\n');
+        }
+        let mut reader = Reader::new(1, None);
+        reader.answer(&Reply::decode(b"{}").unwrap(), &input);
+        let mut regexes = Regexes::default();
+        let mut next =
+            |reader: &mut Reader| match reader.next(b"\n", &mut regexes, &mut 1_000_000).unwrap() {
+                Next::Record(record) => record,
+                _ => panic!("every record is buffered"),
+            };
+        let first = next(&mut reader);
+        let second = next(&mut reader);
+        assert_ne!(second.as_ptr(), first.as_ptr());
+        let freed = first.as_ptr();
+        drop(first);
+        let third = next(&mut reader);
+        assert_eq!(third.as_ptr(), freed);
+        let fourth = next(&mut reader);
+        assert_ne!(fourth.as_ptr(), second.as_ptr());
+        assert_ne!(fourth.as_ptr(), third.as_ptr());
+        let fifth = next(&mut reader);
+        assert_eq!(second.as_slice(), [b'b'; 40]);
+        assert_eq!(third.as_slice(), [b'c'; 40]);
+        assert_eq!(fourth.as_slice(), [b'd'; 40]);
+        assert_eq!(fifth.as_slice(), [b'e'; 40]);
+    }
+
+    // A record that keeps its buffer never takes one with far more room
+    // than it needs, so a short line kept after a long one does not hold
+    // the long one's memory; a line short enough to be kept in place may.
+    #[test]
+    fn short_records_do_not_keep_a_long_records_buffer() {
+        let mut input = vec![b'L'; 2000];
+        input.push(b'\n');
+        input.extend_from_slice(&[b's'; 40]);
+        input.extend_from_slice(b"\nshort\n");
+        input.extend_from_slice(&[b't'; 40]);
+        input.push(b'\n');
+        let mut reader = Reader::new(1, None);
+        reader.answer(&Reply::decode(b"{}").unwrap(), &input);
+        let mut regexes = Regexes::default();
+        let mut next =
+            |reader: &mut Reader| match reader.next(b"\n", &mut regexes, &mut 1_000_000).unwrap() {
+                Next::Record(record) => record,
+                _ => panic!("every record is buffered"),
+            };
+        let long = next(&mut reader);
+        assert_eq!(long.len(), 2000);
+        drop(long);
+        let kept = next(&mut reader);
+        assert_eq!(kept.as_slice(), [b's'; 40]);
+        assert!(reader.handed.iter().all(|bytes| bytes.capacity() <= 80));
+        let short = next(&mut reader);
+        assert_eq!(short.as_slice(), b"short");
+        let last = next(&mut reader);
+        assert_eq!(last.as_slice(), [b't'; 40]);
+        assert_ne!(last.as_ptr(), kept.as_ptr());
+        assert!(reader.handed.iter().all(|bytes| bytes.capacity() <= 80));
     }
 }

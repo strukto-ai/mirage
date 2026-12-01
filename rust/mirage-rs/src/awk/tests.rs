@@ -848,6 +848,76 @@ fn large_numeric_values_prepare_before_reads_updates_and_formatting() {
     );
 }
 
+// A long ARGC set by an operand is scanned once, where it lives, and every
+// later operand reads the number found: the run takes about one scan's
+// worth of drains however many operands follow.
+#[test]
+fn a_long_argc_from_an_operand_is_scanned_once() {
+    let scan = crate::constants::DRAIN_STEPS * 4;
+    let argc = format!("ARGC={}9", "0".repeat(scan));
+    let assignments: Vec<String> = (0..6).map(|i| format!("v{i}={i}")).collect();
+    let mut operands = vec![argc.as_str()];
+    operands.extend(assignments.iter().map(String::as_str));
+    let config = json!({"program": "END{print v0 v5, ARGC+0}", "operands": operands});
+    let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+    let mut host = Host::with(&[], "");
+    assert_eq!(host.drive(stream.as_mut()), 0);
+    assert_eq!(String::from_utf8_lossy(&host.out), "05 9\n");
+    assert!(host.drains < 12, "{} drains", host.drains);
+}
+
+// A long number read again and again is scanned once, whether a
+// variable, an element, two elements read together, the field itself, a
+// function's argument or a string constant holds it: the scan's result
+// goes back to each, so fifty reads take about one scan's worth of
+// drains, not fifty.
+#[test]
+fn a_long_number_read_repeatedly_is_scanned_once() {
+    let scan = crate::constants::DRAIN_STEPS * 4;
+    let digits = format!("{}1", "0".repeat(scan));
+    let input = format!("{digits} x\n");
+    let programs = [
+        "{n=$1; for(i=0;i<50;i++) s+=n} END{print s}".to_owned(),
+        "{a[1]=$1; for(i=0;i<50;i++) s+=a[1]} END{print s}".to_owned(),
+        "{a[1]=$1; a[2]=$1; for(i=0;i<25;i++) s+=a[1]+a[2]} END{print s}".to_owned(),
+        "{for(i=0;i<50;i++) s+=$1} END{print s}".to_owned(),
+        "function f(x) {return x+0} {n=$1; for(i=0;i<50;i++) s+=f(n)} END{print s}".to_owned(),
+        "function g(x) {for(i=0;i<50;i++) s+=x} {g($1)} END{print s}".to_owned(),
+        format!("END{{for(i=0;i<50;i++) s+=\"{digits}\"; print s}}"),
+    ];
+    for program in &programs {
+        let name = &program[..program.len().min(60)];
+        let config = json!({"program": program});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], &input);
+        host.chunk = Some(input.len());
+        assert_eq!(host.drive(stream.as_mut()), 0, "{name}");
+        assert_eq!(String::from_utf8_lossy(&host.out), "50\n", "{name}");
+        assert!(host.drains < 40, "{} drains: {name}", host.drains);
+    }
+}
+
+// A long number only copied, stored and printed is never scanned: the
+// scan waits for a numeric read, so the copies cost no more drains than
+// reading the record does, and one numeric read adds a scan's worth.
+#[test]
+fn a_long_number_only_copied_is_never_scanned() {
+    let scan = crate::constants::DRAIN_STEPS * 40;
+    let input = format!("{}1\n", "0".repeat(scan));
+    let drains = |program: &str, expected: &str| {
+        let config = json!({"program": program});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], &input);
+        host.chunk = Some(input.len());
+        assert_eq!(host.drive(stream.as_mut()), 0, "{program}");
+        assert_eq!(String::from_utf8_lossy(&host.out), expected, "{program}");
+        host.drains
+    };
+    let copied = drains("{a[1]=$0; s=$0; t=s; u=a[1]; print \"ok\"}", "ok\n");
+    let read = drains("{a[1]=$0; s=$0; t=s; u=a[1]; print \"ok\", t+0}", "ok 1\n");
+    assert!(read > copied + 30, "copied {copied}, read {read}");
+}
+
 #[test]
 fn control_formats_preserve_numeric_identity_and_assignment_results() {
     let program = br#"
