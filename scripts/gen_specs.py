@@ -36,6 +36,7 @@ from mirage.commands.spec.shell import SHELL_SPECS
 from mirage.commands.spec.synopsis import SHELL_SYNOPSES, SYNOPSES
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.core.mcp.config import MCPAuth, MCPConfig
+from mirage.core.openapi.config import OpenAPIAuth, OpenAPIConfig
 from mirage.server.app import build_app
 from mirage.types import LineFacts
 from mirage.vfs.base import BaseVFS
@@ -263,9 +264,12 @@ def _cli_specs() -> dict[str, Any]:
     return programs
 
 
-def _mcp_config() -> dict[str, Any]:
-    """The fields a ``cli: mcp`` entry's config takes, per model: what an
-    MCP CLI can be told, gated as a VFS config is.
+def _cli_config(*models: type[BaseModel]) -> dict[str, Any]:
+    """The fields a ``cli: mcp`` or ``cli: openapi`` entry's config takes,
+    per model: what such a CLI can be told, gated as a VFS config is.
+
+    Args:
+        *models (type[BaseModel]): the config model and its nested ones.
 
     Returns:
         dict[str, Any]: per model, each field's wire name mapped to
@@ -283,7 +287,7 @@ def _mcp_config() -> dict[str, Any]:
             }
             for name, field in model.model_fields.items()
         }
-        for model in (MCPConfig, MCPAuth)
+        for model in models
     }
 
 
@@ -522,7 +526,8 @@ def _emit_vfs_names(registry: dict[str, list[Command]]) -> None:
         "capabilities": _capabilities(),
         "configs": _configs(),
         "cli_specs": _cli_specs(),
-        "mcp_config": _mcp_config(),
+        "mcp_config": _cli_config(MCPConfig, MCPAuth),
+        "openapi_config": _cli_config(OpenAPIConfig, OpenAPIAuth),
         "shell_specs": {
             name: _spec_payload(spec)
             for name, spec in sorted(SHELL_SPECS.items())

@@ -14,7 +14,9 @@
 
 import { cliSpecFor, knownCliNames } from '@struktoai/mirage-core/commands/cli/specs'
 import { NAME as MCP_CLI } from '@struktoai/mirage-core/commands/cli/mcp/constants'
+import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
 import { MCPConfig } from '@struktoai/mirage-core/core/mcp/config'
+import { OpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
 import { MachineConfig } from '@struktoai/mirage-core/machine/config'
 import { knownProviders, machineClass } from '@struktoai/mirage-core/machine/registry'
 import type { EntryKind } from '@struktoai/mirage-core/resources/types'
@@ -155,9 +157,12 @@ async function vfsTypes(schemas: ServerHost['vfsSchemas']): Promise<TypeTable> {
   return out
 }
 
-/** Every registered CLI that takes a config, and `mcp`, with its fields. */
+/** Every registered CLI that takes a config, and `mcp` and `openapi`, with its fields. */
 function cliTypes(): TypeTable {
-  const out: TypeTable = { [MCP_CLI]: modelFields(MCPConfig) }
+  const out: TypeTable = {
+    [MCP_CLI]: modelFields(MCPConfig),
+    [OPENAPI_CLI]: modelFields(OpenAPIConfig),
+  }
   for (const name of knownCliNames()) {
     const model = cliSpecFor(name).configModel
     if (model instanceof z.ZodObject) out[name] = modelFields(model)

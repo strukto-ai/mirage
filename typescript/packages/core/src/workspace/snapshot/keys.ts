@@ -94,6 +94,20 @@ export const MCPKey = Object.freeze({
   ANNOTATIONS: 'annotations',
 } as const)
 
+/** An OpenAPI CLI's operations as a snapshot carries them, spelled as Python's. */
+export const OpenAPIKey = Object.freeze({
+  TITLE: 'title',
+  OPERATIONS: 'operations',
+  NAME: 'name',
+  OPERATION_ID: 'operation_id',
+  DESCRIPTION: 'description',
+  METHOD: 'method',
+  PATH: 'path',
+  INPUT_SCHEMA: 'input_schema',
+  BINDINGS: 'bindings',
+  BODY: 'body',
+} as const)
+
 export const VFSStateKey = Object.freeze({
   TYPE: 'type',
   CONFIG: 'config',
@@ -118,6 +132,7 @@ export const CLIKey = Object.freeze({
   MACHINE: 'machine',
   RUNTIME: 'runtime',
   MCP: 'mcp',
+  OPENAPI: 'openapi',
 } as const)
 
 export const ScriptKey = Object.freeze({

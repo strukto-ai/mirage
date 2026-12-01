@@ -18,7 +18,9 @@ import { CacheEntry } from '../../cache/file/entry.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
-import { buildCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as buildMcpCli } from '../../commands/cli/mcp/build.ts'
+import { buildCli as buildOpenapiCli } from '../../commands/cli/openapi/build.ts'
+import type { Location } from '../../core/openapi/types.ts'
 import { CLI } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
@@ -94,7 +96,7 @@ import { SessionState, varsFromFields, varsToFields } from '../session/session.t
 import { setCwd } from '../session/shell_dirs.ts'
 import type { MountArgs } from './config.ts'
 import { indexConfigDump, restoreIndexConfig } from './config.ts'
-import { MCPKey } from './keys.ts'
+import { MCPKey, OpenAPIKey } from './keys.ts'
 import { captureFingerprints, liveOnlyMountPrefixes } from './drift.ts'
 import { readRegular } from './fs.ts'
 import type {
@@ -283,13 +285,35 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
 function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
   const source = entry.mcp
   if (source !== undefined) {
-    return buildCli({
+    return buildMcpCli({
       title: source[MCPKey.TITLE],
       tools: source[MCPKey.TOOLS].map((tool) => ({
         name: tool[MCPKey.NAME],
         description: tool[MCPKey.DESCRIPTION],
         inputSchema: tool[MCPKey.INPUT_SCHEMA],
         annotations: tool[MCPKey.ANNOTATIONS],
+      })),
+    })
+  }
+  const described = entry.openapi
+  if (described !== undefined) {
+    return buildOpenapiCli({
+      title: described[OpenAPIKey.TITLE],
+      operations: described[OpenAPIKey.OPERATIONS].map((op) => ({
+        name: op[OpenAPIKey.NAME],
+        operationId: op[OpenAPIKey.OPERATION_ID],
+        description: op[OpenAPIKey.DESCRIPTION],
+        method: op[OpenAPIKey.METHOD],
+        path: op[OpenAPIKey.PATH],
+        inputSchema: op[OpenAPIKey.INPUT_SCHEMA],
+        bindings: op[OpenAPIKey.BINDINGS].map(([key, location, name, style, explode]) => ({
+          key,
+          location: location as Location,
+          name,
+          style,
+          explode,
+        })),
+        body: op[OpenAPIKey.BODY],
       })),
     })
   }
@@ -351,6 +375,30 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
         [MCPKey.DESCRIPTION]: tool.description,
         [MCPKey.INPUT_SCHEMA]: { ...tool.inputSchema },
         [MCPKey.ANNOTATIONS]: { ...tool.annotations },
+      })),
+    }
+  }
+  const described = install.cli.openapi
+  if (described !== null) {
+    entry[CLIKey.OPENAPI] = {
+      [OpenAPIKey.TITLE]: described.title,
+      [OpenAPIKey.OPERATIONS]: described.operations.map((op) => ({
+        [OpenAPIKey.NAME]: op.name,
+        [OpenAPIKey.OPERATION_ID]: op.operationId,
+        [OpenAPIKey.DESCRIPTION]: op.description,
+        [OpenAPIKey.METHOD]: op.method,
+        [OpenAPIKey.PATH]: op.path,
+        [OpenAPIKey.INPUT_SCHEMA]: { ...op.inputSchema },
+        [OpenAPIKey.BINDINGS]: op.bindings.map(
+          (b): [string, string, string, string | null, boolean] => [
+            b.key,
+            b.location,
+            b.name,
+            b.style,
+            b.explode,
+          ],
+        ),
+        [OpenAPIKey.BODY]: op.body,
       })),
     }
   }

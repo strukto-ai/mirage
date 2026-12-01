@@ -2292,3 +2292,79 @@ describe('clis cli: mcp', () => {
     }
   })
 })
+
+// Mirrors test_loader.py's openapi entries.
+describe('clis cli: openapi', () => {
+  interface Fixture {
+    SPEC: Record<string, unknown>
+    servedOpenapi: () => Promise<{
+      url: string
+      specUrl: string
+      specAuth: unknown[]
+      close: () => Promise<void>
+    }>
+  }
+  const FIXTURE = pathToFileURL(
+    resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/openapi_server.ts'),
+  ).href
+
+  function block(config: Record<string, unknown>): Record<string, unknown> {
+    return { mounts: {}, clis: { items: { cli: 'openapi', machine: 'in_process', config } } }
+  }
+
+  it('builds from its URL', async () => {
+    const { servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec: fake.specUrl, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const result = await ws.shell(`items list-items '{"limit": 1}'`)
+        expect(result.exitCode).toBe(0)
+        expect((JSON.parse(result.stdoutText) as { query: unknown }).query).toEqual([['limit', '1']])
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('reads a spec path', async () => {
+    const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'items.json')
+    writeFileSync(spec, JSON.stringify(SPEC))
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('items list-items')).exitCode).toBe(0)
+        expect(fake.specAuth).toEqual([])
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads its spec only where its network lets it', async () => {
+    const { servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig({
+        ...block({ spec: fake.specUrl, base_url: fake.url }),
+        network: false,
+      })
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot read the spec/)
+      expect(fake.specAuth).toEqual([])
+    } finally {
+      await fake.close()
+    }
+  })
+})
