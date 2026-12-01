@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Server } from 'node:net'
 import { debuglog } from 'node:util'
 import { TiDBFilesystemAccessor } from '../../../src/accessor/tidb_filesystem.ts'
 import { PathSpec } from '../../../src/types.ts'
@@ -57,18 +57,23 @@ function listenOn(
   host: string,
 ): Promise<string | null> {
   return new Promise((resolve) => {
+    const listening = (): void => {
+      server.off('error', refused)
+      resolve(null)
+    }
     const refused = (err: NodeJS.ErrnoException): void => {
+      server.off('listening', listening)
       resolve(err.code ?? String(err))
     }
     server.once('error', refused)
-    server.listen(port, host, () => {
-      server.off('error', refused)
-      resolve(null)
-    })
+    server.once('listening', listening)
+    server.listen(port, host)
   })
 }
 
-function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
+export const PORT_ATTEMPTS = 20
+
+export function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) =>
     server.close(() => {
       resolve()
@@ -126,16 +131,19 @@ export class FakeDrive9 {
   // The objects' `localhost` resolves to ::1 first on most hosts, so the fake
   // listens there too, at the same port: a listener another process holds on
   // [::1] at that port would otherwise take the object requests and reset
-  // them. A port taken on ::1 is given up for another; a host with no IPv6
-  // loopback has only 127.0.0.1. Mirrors Python's serve.
+  // them. A port taken on ::1 is given up for another, PORT_ATTEMPTS times at
+  // most; a host with no IPv6 loopback has only 127.0.0.1. Mirrors Python's
+  // serve.
   private readonly loopback6 = createServer(this.handle)
 
   async start(): Promise<this> {
-    for (;;) {
+    for (let attempt = 1; ; attempt++) {
       await listenOn(this.server, 0, '127.0.0.1')
       const { port } = this.server.address() as AddressInfo
+      this.url = `http://127.0.0.1:${String(port)}`
+      this.objectUrl = `http://localhost:${String(port)}`
       const refused = await listenOn(this.loopback6, port, '::1')
-      if (refused === 'EADDRINUSE') {
+      if (refused === 'EADDRINUSE' && attempt < PORT_ATTEMPTS) {
         await closeServer(this.server)
         continue
       }
@@ -143,8 +151,6 @@ export class FakeDrive9 {
         await closeServer(this.server)
         throw new Error(`the drive9 fake cannot listen on [::1]:${String(port)}: ${refused}`)
       }
-      this.url = `http://127.0.0.1:${String(port)}`
-      this.objectUrl = `http://localhost:${String(port)}`
       return this
     }
   }
