@@ -1055,7 +1055,7 @@
       "targets": [
         "cli-office"
       ],
-      "command": "officecli create /scratch/uncached-style.xlsx >/dev/null && officecli set /scratch/uncached-style.xlsx /Sheet1/A1 --prop formula=1/4 --prop numberformat=0% >/dev/null && mkdir -p /scratch/styleparts/xl/worksheets && cd /scratch/styleparts && unzip -p /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml | sed -E 's#<v>[^<]*</v>##g' > xl/worksheets/sheet1.xml && zip -q /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/uncached-style.xlsx /Sheet1/A1 | cut -d'\"' -f2",
+      "command": "officecli create /scratch/uncached-style.xlsx >/dev/null && officecli set /scratch/uncached-style.xlsx /Sheet1/A1 --prop formula=1/4 --prop numberformat=0% >/dev/null && mkdir -p /scratch/styleparts/xl/worksheets && cd /scratch/styleparts && unzip -p /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml | sed -E 's#<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>##g' > xl/worksheets/sheet1.xml && zip -q /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/uncached-style.xlsx /Sheet1/A1 | cut -d'\"' -f2",
       "expect": {
         "exit": 0,
         "stdout": "0.25\n",
