@@ -14,10 +14,17 @@
 
 import base64
 import json
+import os
+import secrets
+import subprocess
+import tempfile
+import time
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import httpx
-from constants import DOCUMENTS, SNAPSHOT
+from constants import DAEMON_PORT, DOCUMENTS, SNAPSHOT, STARTUP_SECONDS
 
 
 class Daemon:
@@ -35,6 +42,69 @@ class Daemon:
             base_url=url, headers=self.headers, timeout=None
         )
 
+    @classmethod
+    @contextmanager
+    def spawn(cls, python: str, port: int = DAEMON_PORT) -> Iterator["Daemon"]:
+        """Run a Mirage daemon on a loopback ``port`` while the context
+        lasts, in a home and with a token of its own. It never exits
+        idle: ``data/reset`` deletes every workspace, and the next task
+        still needs it.
+
+        Args:
+            python (str): a Python with ``mirage-ai``.
+            port (int): the port it listens on.
+        """
+        token = secrets.token_hex(16)
+        url = f"http://127.0.0.1:{port}"
+        with tempfile.TemporaryDirectory(prefix="mirage-") as home:
+            process = subprocess.Popen(
+                [
+                    python,
+                    "-m",
+                    "uvicorn",
+                    "mirage.server.daemon:app",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--log-level",
+                    "warning",
+                ],
+                env={
+                    **os.environ,
+                    "MIRAGE_HOME": home,
+                    "MIRAGE_AUTH_TOKEN": token,
+                    "MIRAGE_IDLE_GRACE_SECONDS": "inf",
+                },
+            )
+            try:
+                deadline = time.monotonic() + STARTUP_SECONDS
+                while not cls.healthy(url):
+                    if (
+                        process.poll() is not None
+                        or time.monotonic() > deadline
+                    ):
+                        raise RuntimeError(
+                            f"no Mirage daemon answered at {url}"
+                        )
+                    time.sleep(0.2)
+                yield cls(url, token)
+            finally:
+                process.terminate()
+                process.wait()
+
+    @staticmethod
+    def healthy(url: str) -> bool:
+        """Whether the daemon at ``url`` answers ``/v1/health``.
+
+        Args:
+            url (str): the daemon's address.
+        """
+        try:
+            return httpx.get(f"{url}/v1/health").is_success
+        except httpx.TransportError:
+            return False
+
     @staticmethod
     def new_id() -> str:
         """A fresh workspace id."""
@@ -51,7 +121,7 @@ class Daemon:
             "/v1/workspaces", json={"id": workspace_id, "config": config}
         )
         response.raise_for_status()
-        await self.documents(workspace_id)
+        await self.expose_documents(workspace_id)
         return workspace_id
 
     async def clone(self, source: str, override: dict) -> str:
@@ -67,7 +137,7 @@ class Daemon:
             json={"id": workspace_id, "override": override},
         )
         response.raise_for_status()
-        await self.documents(workspace_id)
+        await self.expose_documents(workspace_id)
         return workspace_id
 
     async def load(self, tar: bytes, override: dict) -> str:
@@ -91,12 +161,12 @@ class Daemon:
             },
         )
         response.raise_for_status()
-        await self.documents(workspace_id)
+        await self.expose_documents(workspace_id)
         return workspace_id
 
-    async def documents(self, workspace_id: str) -> None:
-        """Write Mirage's ``/VFS.md`` and ``/SKILL.md`` in a workspace,
-        which a clone or a load does not carry.
+    async def expose_documents(self, workspace_id: str) -> None:
+        """Expose Mirage's ``/VFS.md`` and ``/SKILL.md`` as live files in
+        a workspace, which a clone or a load does not carry.
 
         Args:
             workspace_id (str): the workspace.
@@ -107,6 +177,19 @@ class Daemon:
                 json={"path": path},
             )
             response.raise_for_status()
+
+    async def document(self, workspace_id: str, kind: str) -> str:
+        """A workspace's Mirage document, ``vfs`` or ``skill``.
+
+        Args:
+            workspace_id (str): the workspace.
+            kind (str): the document.
+        """
+        response = await self.http.get(
+            f"/v1/workspaces/{workspace_id}/{kind}-md"
+        )
+        response.raise_for_status()
+        return response.text
 
     async def shell(self, workspace_id: str, command: str) -> dict:
         """One shell line in a workspace, as the daemon answers it.

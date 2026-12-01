@@ -12,43 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import argparse
-import os
 
-import httpx
-from constants import DAEMON
+from daemon import Daemon
+from settings import Settings
 from vfs_environment import VFSEnvironment
 
 
-def parse_env(value: str) -> tuple[str, str]:
-    """``NAME=URL`` as ``(name, url)``.
-
-    Args:
-        value (str): an env's name and its gateway's MCP endpoint.
-    """
-    name, sep, url = value.partition("=")
-    if not sep or not name or not url:
-        raise argparse.ArgumentTypeError(f"{value!r} is not NAME=URL")
-    return name, url
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Serve agent-env MCP envs as a Mirage workspace."
-    )
-    parser.add_argument("envs", nargs="+", type=parse_env, metavar="NAME=URL")
-    parser.add_argument("--daemon", default=DAEMON)
-    args = parser.parse_args()
-    token = os.environ.get("MIRAGE_AUTH_TOKEN")
-    env = VFSEnvironment(dict(args.envs), args.daemon, token)
-    try:
-        env.serve()
-    finally:
-        for workspace_id in env.workspaces.held.values():
-            httpx.delete(
-                f"{args.daemon}/v1/workspaces/{workspace_id}",
-                headers=env.daemon.headers,
-            )
+    settings = Settings()
+    with Daemon.spawn(settings.mirage_python) as daemon:
+        VFSEnvironment(daemon, settings.cli, settings.gateway_url).serve()
 
 
 if __name__ == "__main__":
