@@ -23,6 +23,7 @@ import { parseShell } from '../../../../rs/shell.ts'
 import type { ShellTree } from '../../../../rs/shell.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { endsEscaped } from '../../../../shell/escapes.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   NOT_FOUND_STATUS,
@@ -185,9 +186,11 @@ export const ARRAY_REFUSAL_STATUS = 1
  * `$LINENO` count from the script's first line. A command bash cannot parse
  * ends the shell after its refusal, as `exit` and `set -e` do; a blank or
  * comment line leaves `$?`. Inside a heredoc's body only a line that could
- * end it is parsed again, and the command read so far counts against the
- * memory budget as reading the whole input did; `signal` stops a read that
- * waits for input. `execute` runs one command in the shell, on
+ * end it is parsed again: one starting with its delimiter, or one a line
+ * continuation joins on. The command read so far, and the output the
+ * commands return when no sink takes it, count against the memory budget;
+ * `signal` stops a read that waits for input. Each probe parse is released
+ * as soon as the reader is done with it. `execute` runs one command in the shell, on
  * `source`. The result carries the status of the last command that ran and
  * the latest policy decision that refused one, as merging the results of a
  * `-c` string keeps it. Mirrors Python's run_input.
@@ -203,6 +206,7 @@ export async function runInput(
   let decision: PolicyDecision | null = null
   const stdout: Uint8Array[] = []
   const stderr: Uint8Array[] = []
+  let kept = 0
   session.shellExited = false
   // What it runs sets the flag as the shell ends, so each read is live.
   const exited = (): boolean => session.shellExited
@@ -213,6 +217,7 @@ export async function runInput(
     let parsed = 0
     let tree: ShellTree | null = null
     let awaited: ShellTree['awaits'] = null
+    let escaped = false
     for (;;) {
       const line = await source.lines.readline(signal ?? undefined)
       if (line === null) break
@@ -221,27 +226,38 @@ export async function runInput(
       const decoded = decodeText(line)
       text += `${decoded}\n`
       rows += 1
-      if (awaited !== null && !closesBody(decoded, awaited)) continue
+      const joined = escaped
+      escaped = endsEscaped(decoded)
+      if (awaited !== null && !joined && !closesBody(decoded, awaited)) continue
+      tree?.dispose()
       tree = parseInput(text, session)
       parsed = rows
       awaited = tree.awaits
       if (!tree.readsOn) break
     }
     if (tree === null) break
-    if (parsed !== rows) tree = parseInput(text, session)
+    if (parsed !== rows) {
+      tree.dispose()
+      tree = parseInput(text, session)
+    }
     const commands = tree.rootNode.children.some(
       (child) => child.isNamed && child.type !== NT.COMMENT,
     )
     const held = snapshotStatus(session)
     session.parseFrom = row
     const io = await execute(text)
-    stdout.push(await io.materializeStdout())
-    stderr.push(await io.materializeStderr())
+    const out = await io.materializeStdout()
+    const err = await io.materializeStderr()
+    stdout.push(out)
+    stderr.push(err)
+    kept += out.byteLength + err.byteLength
+    checkMemory(kept)
     row += rows
     if (commands || exited()) status = io.exitCode
     else restoreStatus(session, held, session.statusWriter)
     if (io.decision !== null) decision = io.decision
     const refusal = tree.error
+    tree.dispose()
     if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
   }
   const out = concat(stdout)
