@@ -355,11 +355,19 @@ async def _files(
         cwd (PathSpec): the directory globs are relative to.
         globs (Overrides): the ``--globs`` overrides.
         walk (_Walk): the ignore sources and how entries are read.
-        report (Callable[[str], None] | None): takes a directory that
-            cannot be listed, as ast-grep's walker goes on past it, and
-            an entry gone since its listing is skipped; None raises.
+        report (Callable[[str], None] | None): takes a root gone when
+            the walk starts and a directory that cannot be listed, as
+            ast-grep's walker goes on past both, and an entry gone since
+            its listing is skipped; None raises.
     """
-    if (await vfs.stat(root)).type == FileType.FILE:
+    try:
+        top = await vfs.stat(root)
+    except FS_ERRORS as exc:
+        if report is None:
+            raise
+        report(f"ERROR: {shown}: {os_error_text(exc)}\n")
+        return
+    if top.type == FileType.FILE:
         yield root, shown
         return
     pending = [
@@ -372,11 +380,7 @@ async def _files(
     while pending:
         path, display, stack = pending.pop()
         try:
-            stat = (
-                await vfs.stat(path)
-                if path == root
-                else await walk.lstat(path)
-            )
+            stat = top if path == root else await walk.lstat(path)
         except FS_ERRORS as exc:
             if report is None:
                 raise

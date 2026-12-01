@@ -259,9 +259,9 @@ function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number): Walk {
 
 /**
  * The files under `root` the walk keeps, with their shown path. `report`
- * takes a directory that cannot be listed, as ast-grep's walker goes on
- * past it, and an entry gone since its listing is skipped; without it
- * both throw.
+ * takes a root gone when the walk starts and a directory that cannot be
+ * listed, as ast-grep's walker goes on past both, and an entry gone since
+ * its listing is skipped; without it they throw.
  */
 async function* files(
   vfs: Files,
@@ -273,7 +273,15 @@ async function* files(
   walk: Walk,
   report: ((text: string) => void) | null = null,
 ): AsyncGenerator<[PathSpec, string]> {
-  if ((await vfs.stat(root)).type === FileType.FILE) {
+  let top: FileStat
+  try {
+    top = await vfs.stat(root)
+  } catch (error) {
+    if (!isFsError(error) || report === null) throw error
+    report(`ERROR: ${shown}: ${osErrorText(error)}\n`)
+    return
+  }
+  if (top.type === FileType.FILE) {
     yield [root, shown]
     return
   }
@@ -286,7 +294,7 @@ async function* files(
     const [path, display, stack] = entry
     let stat: FileStat
     try {
-      stat = path === root ? await vfs.stat(path) : await walk.lstat(path, true)
+      stat = path === root ? top : await walk.lstat(path, true)
     } catch (error) {
       if (!isFsError(error) || report === null) throw error
       console.debug(`ast-grep: ${path.virtual} is gone: ${String(error)}`)
