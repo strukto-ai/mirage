@@ -28,6 +28,18 @@ pub(super) struct Rel {
     pub(super) external: bool,
 }
 
+pub(super) fn relationships(root: E<'_>) -> Vec<Rel> {
+    root.children(REL, "Relationship")
+        .into_iter()
+        .map(|r| Rel {
+            id: r.attr("Id").unwrap_or_default().to_string(),
+            kind: r.attr("Type").unwrap_or_default().to_string(),
+            target: r.attr("Target").unwrap_or_default().to_string(),
+            external: r.attr("TargetMode") == Some("External"),
+        })
+        .collect()
+}
+
 struct Slot {
     name: String,
     bytes: Vec<u8>,
@@ -37,7 +49,7 @@ struct Slot {
 const CONTENT_TYPES: &str = "/[Content_Types].xml";
 /// What one parsed element costs, as measured on a document of empty
 /// paragraphs, rounded up.
-const TAG_COST: u64 = 300;
+pub(super) const TAG_COST: u64 = 300;
 
 fn key(name: &str) -> String {
     name.trim_start_matches('/').to_ascii_lowercase()
@@ -525,16 +537,7 @@ impl<'h> Pkg<'h> {
         let Some(t) = self.xml(&rels_name(owner)) else {
             return Vec::new();
         };
-        t.root()
-            .children(REL, "Relationship")
-            .into_iter()
-            .map(|r| Rel {
-                id: r.attr("Id").unwrap_or_default().to_string(),
-                kind: r.attr("Type").unwrap_or_default().to_string(),
-                target: r.attr("Target").unwrap_or_default().to_string(),
-                external: r.attr("TargetMode") == Some("External"),
-            })
-            .collect()
+        relationships(t.root())
     }
 
     pub(super) fn rel(&self, owner: &str, id: &str) -> Option<Rel> {

@@ -135,6 +135,14 @@ fn overwriting_a_shared_master_preserves_the_followers() {
 fn shared_ranges_preserve_anchors_and_sheet_qualifiers() {
     use super::sheet::shift;
     assert_eq!(
+        shift(
+            "SUM('Data'!A1:'Data'!A3,Data! B1 : Data! B3,Data!A1:Q1!B2,Q1:Q2!A1)",
+            1,
+            0
+        ),
+        "SUM('Data'!A2:'Data'!A4,Data! B2 : Data! B4,Data!A2:Q1!B3,Q1:Q2!A2)"
+    );
+    assert_eq!(
         shift("SUM(A1 (A1:A2))+LOG10(100)", 0, 1),
         "SUM(B1 (B1:B2))+LOG10(100)"
     );

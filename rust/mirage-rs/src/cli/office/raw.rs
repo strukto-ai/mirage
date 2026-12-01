@@ -110,12 +110,6 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
     let file = text(&cfg.file).to_ascii_lowercase();
     let path = cfg.path.as_deref().unwrap_or("/document");
     let leaf = path.trim_start_matches('/');
-    if file.ends_with(".pptx")
-        && let Some((kind, n)) = indexed(leaf)
-        && matches!(kind, "slide" | "slideMaster" | "slideLayout")
-    {
-        return super::slides::api::raw_numbered(host, cfg, kind, n).await;
-    }
     let mut book = Book::open(host, &cfg.file).await.map_err(|f| match f {
         Refusal::Missing => Fail::missing(&cfg.absolute),
         Refusal::Host(why) => Fail::of(text(&why)),
@@ -127,10 +121,22 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
         .find(|(_, k, _)| k.ends_with("/officeDocument"))
         .ok_or_else(|| Fail::of("Missing officeDocument relationship".into()))?
         .2;
+    if file.ends_with(".pptx")
+        && let Some((kind, n)) = indexed(leaf)
+        && matches!(kind, "slide" | "slideMaster" | "slideLayout")
+    {
+        book.tag_cost = super::package::TAG_COST;
+        let part = super::slides::api::raw_numbered(&mut book, &main, kind, n).await?;
+        let root = book
+            .part(&part)
+            .await
+            .and_then(|xml| tree::parse(&xml).ok())
+            .ok_or_else(|| Fail::of(format!("Missing part: {part}")))?;
+        return Ok(tree::part_xml(root.root()));
+    }
     let uri = leaf.trim().split(['?', '#']).next().unwrap_or("");
     let ext = uri.to_ascii_lowercase();
     let literal = ext.ends_with(".xml") || ext.ends_with(".rels");
-    let relations = rels(&mut book, &main).await;
     let excel = file.ends_with(".xlsx");
     let word = file.ends_with(".docx");
     let available = if excel {
@@ -157,6 +163,7 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
     {
         target = Some(main.clone());
     } else {
+        let relations = rels(&mut book, &main).await;
         if excel {
             let wb = book.part(&main).await.ok_or_else(unknown)?;
             let (sheet, sub) = leaf.split_once('/').unwrap_or((leaf, ""));
