@@ -628,6 +628,51 @@ describe('staged writes on an S3 mount', () => {
       }
     })
 
+    it.each([['read'], ['replay'], ['claimed']] as const)(
+      'keeps recorded a landing a restart cannot finish (%s)',
+      async (fault) => {
+        // The record cannot be read, the replay fails, or another start took
+        // the landing: this start writes nothing of it and leaves the record
+        // for the start that can, warning where something failed.
+        shared = new RAMFileCacheStore()
+        shared.outlivesProcess = true
+        const store = new LastingStore()
+        await crashAfterOneFile(store)
+        const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const finishing = Dispatcher.prototype as unknown as {
+          finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
+        }
+        const broken =
+          fault === 'read'
+            ? vi
+                .spyOn(WorkspaceMeta.prototype, 'lapsedLandings')
+                .mockRejectedValueOnce(new Error('record unreadable'))
+            : fault === 'replay'
+              ? vi.spyOn(finishing, 'finishLanding').mockRejectedValue(new Error('store down'))
+              : vi.spyOn(WorkspaceMeta.prototype, 'claimLanding').mockResolvedValue(false)
+        try {
+          const ws = restarted(store)
+          built.push(ws)
+          await run(ws, 'true')
+          broken.mockRestore()
+          expect(stored('n')).toBeNull()
+          expect(await lapsed(store)).toHaveLength(1)
+          const warned = {
+            read: 'could not read the staged writes',
+            replay: 'the next start tries again',
+            claimed: null,
+          }[fault]
+          const said = warn.mock.calls.some(([message]) => String(message).includes(warned ?? ''))
+          expect(warned === null || said).toBe(true)
+        } finally {
+          broken.mockRestore()
+          stopped.mockRestore()
+          warn.mockRestore()
+        }
+      },
+    )
+
     it('leaves a file whose prefix mounts another store after the restart', async () => {
       // /s3 mounts another bucket after the restart: the landing's files were
       // bound for the first one, so none is written to the second.

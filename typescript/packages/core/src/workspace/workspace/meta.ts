@@ -367,7 +367,7 @@ export class WorkspaceMeta implements MachineMemory, LandingMemory {
     await this.update((fields) => {
       const landings = fields.staged_landings
       const entry = isRecord(landings) ? landings[unit] : undefined
-      claimed = isRecord(entry) && JSON.stringify(entry.owner) === lapsed
+      claimed = isRecord(landings) && isRecord(entry) && JSON.stringify(entry.owner) === lapsed
       if (!claimed || !isRecord(landings) || !isRecord(entry)) return false
       fields.staged_landings = { ...landings, [unit]: { ...entry, owner: mine } }
       return true

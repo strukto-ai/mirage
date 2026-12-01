@@ -473,10 +473,12 @@ class WorkspaceMeta:
             nonlocal claimed
             claimed = False
             landings = fields.get("staged_landings")
-            if not isinstance(landings, dict):
-                return False
-            entry = landings.get(unit)
-            if not isinstance(entry, dict) or entry.get("owner") != lapsed:
+            entry = landings.get(unit) if isinstance(landings, dict) else None
+            if (
+                not isinstance(landings, dict)
+                or not isinstance(entry, dict)
+                or entry.get("owner") != lapsed
+            ):
                 return False
             claimed = True
             taken = dict(landings)

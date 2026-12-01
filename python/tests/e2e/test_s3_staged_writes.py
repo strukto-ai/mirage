@@ -678,6 +678,54 @@ async def test_no_pass_finishes_a_cut_off_landing_once_closing_began(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["read", "replay", "claimed"])
+async def test_a_landing_a_restart_cannot_finish_stays_recorded(
+    fake, monkeypatch, tmp_path, caplog, fault
+):
+    """The record cannot be read, the replay fails, or another start took
+    the landing: this start writes nothing of it and leaves the record for
+    the start that can, warning where something failed."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    lapsed = WorkspaceMeta.lapsed_landings
+
+    async def unreadable(self):
+        raise OSError("record unreadable")
+
+    async def failing(self, landing, caller):
+        raise OSError("store down")
+
+    async def taken(self, unit):
+        return False
+
+    with monkeypatch.context() as m:
+        if fault == "read":
+            m.setattr(WorkspaceMeta, "lapsed_landings", unreadable)
+        elif fault == "replay":
+            m.setattr(Dispatcher, "finish_landing", failing)
+        else:
+            m.setattr(WorkspaceMeta, "claim_landing", taken)
+        ws = _restarted(str(tmp_path))
+        with caplog.at_level(logging.WARNING):
+            await ws.ensure_sessions_loaded()
+    assert "n" not in fake.buckets["b"]
+    assert len(await lapsed(ws._meta)) == 1
+    warned = {
+        "read": "could not read the staged writes",
+        "replay": "the next start tries again",
+        "claimed": None,
+    }[fault]
+    assert (warned is None) or warned in caplog.text
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_restart_leaves_a_file_whose_prefix_mounts_another_store(
     fake, monkeypatch, tmp_path, caplog
 ):

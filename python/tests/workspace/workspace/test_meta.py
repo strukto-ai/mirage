@@ -210,6 +210,7 @@ async def test_one_start_alone_claims_a_lapsed_landing():
             return owner
 
         async def runs(other: MachineOwner) -> bool:
+            await asyncio.sleep(0)
             return other.pid in running
 
         meta.owner = mine  # type: ignore[method-assign]
@@ -226,6 +227,52 @@ async def test_one_start_alone_claims_a_lapsed_landing():
     running.clear()
     assert await restart(13).claim_landing("u1") is True
     assert await restart(14).claim_landing("u2") is False
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_landing_entry_is_passed_over(tmp_path):
+    # Only an entry naming a process and whole files is a landing; any
+    # other shape (a damaged or a newer record) is left alone, neither
+    # finished nor claimed.
+    owner = {"host": "h", "pid": 1, "started": 1.0}
+    file = {
+        "path": "/s3/a",
+        "prefix": "/s3/",
+        "before": "etag-a",
+        "location": "s3:aws:b",
+        "kept": None,
+    }
+    entries = {
+        "not-a-dict": "x",
+        "no-files": {"owner": owner},
+        "file-not-a-dict": {"owner": owner, "files": ["x"]},
+        "no-path": {"owner": owner, "files": [{**file, "path": 1}]},
+        "no-location": {"owner": owner, "files": [{**file, "location": 1}]},
+        "bad-before": {"owner": owner, "files": [{**file, "before": 1}]},
+        "bad-kept": {"owner": owner, "files": [{**file, "kept": 1}]},
+        "owner-not-a-dict": {"owner": "x", "files": [file]},
+        "bad-pid": {"owner": {**owner, "pid": "1"}, "files": [file]},
+        "bad-started": {"owner": {**owner, "started": "1"}, "files": [file]},
+        "good": {"owner": owner, "files": [file]},
+    }
+    store = DiskWorkspaceStateStore(str(tmp_path))
+    await store.replace_meta(
+        "ws1",
+        {
+            "workspace_id": "ws1",
+            "default_session_id": "default",
+            "staged_landings": entries,
+        },
+    )
+    meta = _meta(str(tmp_path))
+
+    async def gone(other: MachineOwner) -> bool:
+        return False
+
+    meta.owner_runs = gone  # type: ignore[method-assign]
+    assert [each.unit for each in await meta.lapsed_landings()] == ["good"]
+    assert await meta.claim_landing("not-a-dict") is False
+    assert await meta.claim_landing("bad-pid") is False
 
 
 def test_only_a_store_that_outlives_the_process_keeps_landings(tmp_path):

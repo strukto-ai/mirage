@@ -186,7 +186,10 @@ describe('WorkspaceMeta staged landings', () => {
     const restart = (pid: number): WorkspaceMeta =>
       new WorkspaceMeta('ws1', store, new SessionManager('default'), false, {
         owner: () => Promise.resolve({ host: 'host:boot', pid, started: 100 }),
-        ownerRuns: (other) => Promise.resolve(running.has(other.pid)),
+        ownerRuns: async (other) => {
+          await Promise.resolve()
+          return running.has(other.pid)
+        },
       })
     running.add(11).add(12)
     const claims = await Promise.all([
@@ -198,6 +201,42 @@ describe('WorkspaceMeta staged landings', () => {
     running.clear()
     expect(await restart(13).claimLanding('u1')).toBe(true)
     expect(await restart(14).claimLanding('u2')).toBe(false)
+  })
+
+  it('passes over a malformed landing entry', async () => {
+    // Only an entry naming a process and whole files is a landing; any other
+    // shape (a damaged or a newer record) is left alone, neither finished nor
+    // claimed.
+    const owner = { host: 'h', pid: 1, started: 1 }
+    const file = {
+      path: '/s3/a',
+      prefix: '/s3/',
+      before: 'etag-a',
+      location: 's3:aws:b',
+      kept: null,
+    }
+    const store = new RAMWorkspaceStateStore()
+    await store.replaceMeta('ws1', {
+      workspace_id: 'ws1',
+      default_session_id: 'default',
+      staged_landings: {
+        'not-a-dict': 'x',
+        'no-files': { owner },
+        'file-not-a-dict': { owner, files: ['x'] },
+        'no-path': { owner, files: [{ ...file, path: 1 }] },
+        'no-location': { owner, files: [{ ...file, location: 1 }] },
+        'bad-before': { owner, files: [{ ...file, before: 1 }] },
+        'bad-kept': { owner, files: [{ ...file, kept: 1 }] },
+        'owner-not-a-dict': { owner: 'x', files: [file] },
+        'bad-pid': { owner: { ...owner, pid: '1' }, files: [file] },
+        'bad-started': { owner: { ...owner, started: '1' }, files: [file] },
+        good: { owner, files: [file] },
+      },
+    })
+    const record = stopped(store, false)
+    expect((await record.lapsedLandings()).map((each) => each.unit)).toEqual(['good'])
+    expect(await record.claimLanding('not-a-dict')).toBe(false)
+    expect(await record.claimLanding('bad-pid')).toBe(false)
   })
 
   it('keeps landings only where the sessions group outlives the process', () => {
