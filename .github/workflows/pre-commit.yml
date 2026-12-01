@@ -323,6 +323,11 @@ jobs:
           node --experimental-strip-types typescript/scripts/gen-doc-tables.ts --selftest
           node --experimental-strip-types typescript/scripts/gen-doc-tables.ts --check
 
+      # What decides that a push to main may skip a job a pull request ran
+      # on the same tree; the lookup itself only runs on main.
+      - name: Tested tree selftest
+        run: ./python/.venv/bin/python scripts/ci_tested_tree.py --selftest
+
       # The Test (TypeScript) leg table is split across two files -- the
       # `test:leg:*` scripts carry the package selections, the workflow matrix
       # decides which of them run -- so either half can drift into silence: a
