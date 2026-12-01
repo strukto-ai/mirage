@@ -44,6 +44,7 @@ import {
   FD_STDIN,
   FD_STDOUT,
   OUTPUT_ONLY_BUILTINS,
+  SIGPIPE,
   SIGPIPE_STATUS,
 } from '../../shell/constants.ts'
 import {
@@ -88,7 +89,9 @@ import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
 import { createFile, openRead, soleStream, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
+import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
+import { ignoredSignals } from './traps.ts'
 
 // What these return streams into a redirect's file as it is read; a file one
 // reads or writes meanwhile (awk's `print > f`, sed's `w f`, tee's operands)
@@ -1363,9 +1366,22 @@ async function runRedirects(
       } catch (error) {
         if (!(error instanceof PipeClosed)) throw error
         // SIGPIPE ends a forked writer alone; a builtin's write, in a
-        // function or a group too, is the shell's, which dies.
-        if (!forked) throw new ExitSignal(SIGPIPE_STATUS)
-        io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        // function or a group too, is the shell's, which dies, unless the
+        // shell ignores PIPE: then the write fails, the builtin says so on
+        // its own stderr and ends with 1.
+        if (forked) {
+          io = new IOResult({ exitCode: SIGPIPE_STATUS })
+        } else if (name !== '' && ignoredSignals(session).has(SIGPIPE)) {
+          try {
+            await recorder.emit(Channel.STDERR, builtinError(name, 'write error: Broken pipe'))
+          } catch (failed) {
+            if (!(failed instanceof PipeClosed)) throw failed
+            logger.debug(`${name}: its stderr is the closed pipe`)
+          }
+          io = new IOResult({ exitCode: 1 })
+        } else {
+          throw new ExitSignal(SIGPIPE_STATUS)
+        }
         await recorder.finishWriter()
       }
     }

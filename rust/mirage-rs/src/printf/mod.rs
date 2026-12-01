@@ -1071,6 +1071,8 @@ fn escape(raw: &Input, at: usize, argument: bool) -> (Vec<u8>, usize, bool, Opti
         b'b' => Some(8),
         b'f' => Some(12),
         b'v' => Some(11),
+        b'e' | b'E' => Some(27),
+        b'"' | b'?' | b'\'' if !argument => Some(byte),
         _ => None,
     };
     if let Some(byte) = simple {

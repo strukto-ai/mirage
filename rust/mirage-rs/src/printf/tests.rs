@@ -159,6 +159,22 @@ fn byte_precision_escapes_and_quoting() {
 }
 
 #[test]
+fn the_format_takes_quote_escapes_and_both_take_escape() {
+    // bash 5.2.37's builtin: the format reads `\"`, `\?` and `\'` as the
+    // character and `\e`, `\E` as ESC; `%b` reads only the ESC pair, and
+    // an unknown escape stays as typed in both.
+    let escapes: &[u8] = b"\\\"|\\?|\\'|\\e|\\E|\\q|\\$";
+    assert_eq!(
+        run(&[escapes, b"\n"].concat(), &[], false, 1).0,
+        b"\"|?|'|\x1b|\x1b|\\q|\\$\n"
+    );
+    assert_eq!(
+        run(b"%b\n", &[escapes], false, 1).0,
+        b"\\\"|\\?|\\'|\x1b|\x1b|\\q|\\$\n"
+    );
+}
+
+#[test]
 fn scans_large_numeric_tokens_without_losing_late_digits() {
     let integer = [vec![b'0'; STEP * 3], b"7".to_vec()].concat();
     let float = [b"0.".to_vec(), vec![b'0'; STEP * 3], b"25e49154".to_vec()].concat();

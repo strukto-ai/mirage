@@ -430,3 +430,22 @@ it("streams a stage's stderr as it is written", async () => {
     await ws.close()
   }
 })
+
+// The last stage writes to the shell's own fds as bash's does, so under a
+// `2>&1` around the pipeline what it prints keeps its order (bash 5.2.37 on
+// debian:stable-slim). Mirrors Python's
+// test_the_last_stage_keeps_its_stdout_and_stderr_in_order.
+it.each([
+  '{ echo 1; echo e >&2; echo 3; }',
+  '( echo 1; echo e >&2; echo 3 )',
+  '{ cat /dev/null; echo 1; echo e >&2; echo 3; }',
+  'while :; do echo 1; echo e >&2; echo 3; break; done',
+])('keeps the last stage stdout and stderr in order: %s', async (stage) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(`{ true | ${stage}; } 2>&1`)
+    expect(io.stdoutText).toBe('1\ne\n3\n')
+  } finally {
+    await ws.close()
+  }
+})
