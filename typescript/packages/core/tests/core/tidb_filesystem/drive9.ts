@@ -68,6 +68,8 @@ function listenOn(
   })
 }
 
+const PORT_ATTEMPTS = 20
+
 function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
   return new Promise((resolve) =>
     server.close(() => {
@@ -126,16 +128,19 @@ export class FakeDrive9 {
   // The objects' `localhost` resolves to ::1 first on most hosts, so the fake
   // listens there too, at the same port: a listener another process holds on
   // [::1] at that port would otherwise take the object requests and reset
-  // them. A port taken on ::1 is given up for another; a host with no IPv6
-  // loopback has only 127.0.0.1. Mirrors Python's serve.
+  // them. A port taken on ::1 is given up for another, PORT_ATTEMPTS times at
+  // most; a host with no IPv6 loopback has only 127.0.0.1. Mirrors Python's
+  // serve.
   private readonly loopback6 = createServer(this.handle)
 
   async start(): Promise<this> {
-    for (;;) {
+    for (let attempt = 1; ; attempt++) {
       await listenOn(this.server, 0, '127.0.0.1')
       const { port } = this.server.address() as AddressInfo
+      this.url = `http://127.0.0.1:${String(port)}`
+      this.objectUrl = `http://localhost:${String(port)}`
       const refused = await listenOn(this.loopback6, port, '::1')
-      if (refused === 'EADDRINUSE') {
+      if (refused === 'EADDRINUSE' && attempt < PORT_ATTEMPTS) {
         await closeServer(this.server)
         continue
       }
@@ -143,8 +148,6 @@ export class FakeDrive9 {
         await closeServer(this.server)
         throw new Error(`the drive9 fake cannot listen on [::1]:${String(port)}: ${refused}`)
       }
-      this.url = `http://127.0.0.1:${String(port)}`
-      this.objectUrl = `http://localhost:${String(port)}`
       return this
     }
   }

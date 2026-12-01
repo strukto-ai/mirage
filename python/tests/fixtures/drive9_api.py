@@ -28,6 +28,7 @@ from multidict import MultiDictProxy
 MTIME = 1792965402
 TOKEN = "fs-token"
 MIN_PART_SIZE = 5 * 1024 * 1024
+PORT_ATTEMPTS = 20
 
 
 def _parent(path: str) -> str:
@@ -528,7 +529,8 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
     the fake listens there too, at the same port: a listener another
     process holds on ``[::1]`` at that port would otherwise take the
     object requests and reset them. A port taken on ``::1`` is given up
-    for another; a host with no IPv6 loopback has only ``127.0.0.1``,
+    for another, ``PORT_ATTEMPTS`` times at most; a host with no IPv6
+    loopback has only ``127.0.0.1``,
     whether asyncio says so with ``EADDRNOTAVAIL``, ``EAFNOSUPPORT`` or,
     having skipped the address, no errno at all (which Python 3.12 patch
     releases differ on). A fake that cannot start raises here rather than
@@ -545,16 +547,18 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
 
     async def start() -> None:
         await runner.setup()
-        while True:
+        for attempt in range(1, PORT_ATTEMPTS + 1):
             site = web.TCPSite(runner, "127.0.0.1", 0)
             await site.start()
             port = site._server.sockets[0].getsockname()[1]
+            fake.url = f"http://127.0.0.1:{port}"
+            fake.object_url = f"http://localhost:{port}"
             loopback6 = web.TCPSite(runner, "::1", port)
             try:
                 await loopback6.start()
             except OSError as exc:
                 await loopback6.stop()
-                if exc.errno == errno.EADDRINUSE:
+                if exc.errno == errno.EADDRINUSE and attempt < PORT_ATTEMPTS:
                     await site.stop()
                     continue
                 if exc.errno not in (
@@ -563,9 +567,7 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
                     errno.EAFNOSUPPORT,
                 ):
                     raise
-            break
-        fake.url = f"http://127.0.0.1:{port}"
-        fake.object_url = f"http://localhost:{port}"
+            return
 
     def run() -> None:
         asyncio.set_event_loop(loop)
