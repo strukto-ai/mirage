@@ -73,6 +73,8 @@ impl Scan {
     /// Walk the automaton from where the scan stands to the edge of
     /// `input` or a dead state, a step for each byte and one for the edge,
     /// keeping where the last match ended; `earliest` stops at the first.
+    /// At the edge it reads the byte beyond, which the look-arounds see,
+    /// and the end of the text only where the text ends.
     /// Bytes go through a tight loop that notes where each match ends, and
     /// only a dead, quit or start state, the first match when `earliest`,
     /// or the edge leave it.
@@ -145,12 +147,14 @@ impl Scan {
             }
             let from = self.at;
             let mut tagged = None;
+            let mut failed = false;
             if reverse {
                 let floor = input.start().max(self.at.saturating_sub(room));
                 while self.at > floor {
-                    let next = dfa
-                        .next_state(cache, state, hay[self.at - 1])
-                        .map_err(|_| ())?;
+                    let Ok(next) = dfa.next_state(cache, state, hay[self.at - 1]) else {
+                        failed = true;
+                        break;
+                    };
                     if next.is_tagged() {
                         if earliest || !next.is_match() || next.is_start() {
                             tagged = Some(next);
@@ -164,7 +168,10 @@ impl Scan {
             } else {
                 let ceiling = input.end().min(self.at.saturating_add(room));
                 while self.at < ceiling {
-                    let next = dfa.next_state(cache, state, hay[self.at]).map_err(|_| ())?;
+                    let Ok(next) = dfa.next_state(cache, state, hay[self.at]) else {
+                        failed = true;
+                        break;
+                    };
                     if next.is_tagged() {
                         if earliest || !next.is_match() || next.is_start() {
                             tagged = Some(next);
@@ -177,15 +184,24 @@ impl Scan {
                 }
             }
             *budget -= from.abs_diff(self.at) as u64;
+            if failed {
+                return Err(());
+            }
             if *budget == 0 {
                 self.state = Some(state);
                 return Ok(Step::Paused);
             }
             *budget -= 1;
             let edge = tagged.is_none();
-            state = match tagged {
-                Some(next) => next,
-                None => dfa.next_eoi_state(cache, state).map_err(|_| ())?,
+            let beyond = if reverse {
+                self.at.checked_sub(1).map(|at| hay[at])
+            } else {
+                hay.get(self.at).copied()
+            };
+            state = match (tagged, beyond) {
+                (Some(next), _) => next,
+                (None, Some(byte)) => dfa.next_state(cache, state, byte).map_err(|_| ())?,
+                (None, None) => dfa.next_eoi_state(cache, state).map_err(|_| ())?,
             };
             if state.is_quit() {
                 return Err(());

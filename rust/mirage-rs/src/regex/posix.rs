@@ -76,9 +76,7 @@ pub(crate) struct Posix {
     /// The text a pattern of literal units alone spells, found by a
     /// substring search: a long fixed interval (`a\{32767\}`) makes an
     /// automaton too large to run fast.
-    literal: Option<Finder<'static>>,
-    /// Where a substring search that ran out of steps goes on.
-    literal_at: usize,
+    literal: Option<Literal>,
     automata: Option<Automata>,
     program: Program,
     /// The program `test` runs when it reads the pattern otherwise: a
@@ -174,11 +172,10 @@ impl Posix {
         } else {
             fixed_text(ast)
                 .filter(|text| !text.is_empty())
-                .map(|text| Finder::new(&text).into_owned())
+                .map(|text| Literal::new(&text))
         };
         Ok(Posix {
             literal,
-            literal_at: 0,
             automata,
             program,
             tester,
@@ -219,12 +216,13 @@ impl Posix {
     /// Where the leftmost-longest match at or after `at` lies.
     fn extent(&mut self, hay: &[u8], at: usize, budget: &mut u64) -> Step<Option<(usize, usize)>> {
         let call = Pause::Extent { at, len: hay.len() };
-        if !self.resumes(call) {
-            self.literal_at = at;
-        }
+        let resumed = self.resumes(call);
         let end = hay.len();
-        if let Some(literal) = &self.literal {
-            let found = find_literal(literal, hay, &mut self.literal_at, budget);
+        if let Some(literal) = &mut self.literal {
+            if !resumed {
+                literal.start(at);
+            }
+            let found = literal.find(hay, budget);
             if found == Step::Paused {
                 self.paused = Some(call);
             }
@@ -344,7 +342,7 @@ impl Posix {
         budget: &mut u64,
     ) -> Result<Option<(usize, usize)>, usize> {
         if let Some(literal) = &self.literal {
-            let literal = literal.needle();
+            let literal = literal.finder.needle();
             let stop = (to + literal.len() - 1).min(hay.len());
             let found = memchr::memmem::rfind(&hay[from..stop], literal);
             return Ok(found.map(|at| (from + at, from + at + literal.len())));
@@ -412,12 +410,14 @@ impl Posix {
             if self.literal.is_none() && !walks {
                 return self.extent(hay, 0, budget).map(|found| found.is_some());
             }
-            if !self.resumes(call) {
-                self.literal_at = 0;
-            }
-            let found = match (&self.literal, &mut self.automata) {
-                (Some(literal), _) => find_literal(literal, hay, &mut self.literal_at, budget)
-                    .map(|found| found.is_some()),
+            let resumed = self.resumes(call);
+            let found = match (&mut self.literal, &mut self.automata) {
+                (Some(literal), _) => {
+                    if !resumed {
+                        literal.start(0);
+                    }
+                    literal.find(hay, budget).map(|found| found.is_some())
+                }
                 (None, Some(automata)) => match automata.test(hay, budget) {
                     Ok(found) => found,
                     Err(()) => {
@@ -538,32 +538,85 @@ impl Posix {
     }
 }
 
-/// The first place at or after `*at` that `literal` occurs in `hay`, a step
-/// for each place a match could start that the search passes over and for
-/// the one it finds; out of steps, `*at` is where the search goes on.
-fn find_literal(
-    literal: &Finder<'_>,
-    hay: &[u8],
-    at: &mut usize,
-    budget: &mut u64,
-) -> Step<Option<(usize, usize)>> {
-    let width = literal.needle().len();
-    loop {
-        let starts = (hay.len() + 1).saturating_sub(*at + width);
-        if starts == 0 {
-            return Step::Done(None);
+/// A fixed text and where a search for it stands: the next byte it reads
+/// and how much of the text the bytes before that one spell.
+struct Literal {
+    finder: Finder<'static>,
+    /// For each length of the text spelled so far, the longest shorter
+    /// start of the text that also ends there.
+    failure: Vec<usize>,
+    at: usize,
+    matched: usize,
+}
+
+impl Literal {
+    fn new(text: &[u8]) -> Literal {
+        let mut failure = vec![0; text.len()];
+        let mut prefix = 0;
+        for at in 1..text.len() {
+            while prefix > 0 && text[at] != text[prefix] {
+                prefix = failure[prefix - 1];
+            }
+            if text[at] == text[prefix] {
+                prefix += 1;
+            }
+            failure[at] = prefix;
         }
-        if *budget == 0 {
-            return Step::Paused;
+        Literal {
+            finder: Finder::new(text).into_owned(),
+            failure,
+            at: 0,
+            matched: 0,
         }
-        let tried = starts.min(usize::try_from(*budget).unwrap_or(usize::MAX));
-        if let Some(found) = literal.find(&hay[*at..*at + tried + width - 1]) {
-            *budget -= found as u64 + 1;
-            let start = *at + found;
-            return Step::Done(Some((start, start + width)));
+    }
+
+    fn start(&mut self, at: usize) {
+        self.at = at;
+        self.matched = 0;
+    }
+
+    /// The first place at or after where the search started that the text
+    /// occurs in `hay`, a step for each byte read. With steps for the
+    /// whole text, a substring search reads a window as long as the steps
+    /// left; with fewer, the bytes go one at a time, keeping how much of
+    /// the text the last ones spell, so a text longer than a call's steps
+    /// still moves on. Out of steps, the search goes on where it stopped.
+    fn find(&mut self, hay: &[u8], budget: &mut u64) -> Step<Option<(usize, usize)>> {
+        let text = self.finder.needle();
+        let width = text.len();
+        loop {
+            let from = self.at - self.matched;
+            if hay.len().saturating_sub(from) < width {
+                return Step::Done(None);
+            }
+            if *budget == 0 {
+                return Step::Paused;
+            }
+            let room = usize::try_from(*budget).unwrap_or(usize::MAX);
+            if room >= width {
+                let window = (hay.len() - from).min(room);
+                self.matched = 0;
+                if let Some(found) = self.finder.find(&hay[from..from + window]) {
+                    *budget -= (found + width) as u64;
+                    return Step::Done(Some((from + found, from + found + width)));
+                }
+                *budget -= window as u64;
+                self.at = from + window - width + 1;
+                continue;
+            }
+            let byte = hay[self.at];
+            while self.matched > 0 && text[self.matched] != byte {
+                self.matched = self.failure[self.matched - 1];
+            }
+            if text[self.matched] == byte {
+                self.matched += 1;
+            }
+            self.at += 1;
+            *budget -= 1;
+            if self.matched == width {
+                return Step::Done(Some((self.at - width, self.at)));
+            }
         }
-        *budget -= tried as u64;
-        *at += tried;
     }
 }
 
@@ -840,9 +893,13 @@ mod tests {
             .collect()
     }
 
-    // A test asks only whether `find` would find something, so it answers
-    // the same at every budget, a literal's overlapping starts and a match
-    // that could be empty included.
+    // The fast searches find what the backtracker finds from every start
+    // and walk the same global matches at every budget, so an anchor or a
+    // word edge holds only where the text before a start allows it. A test
+    // asks only whether `find` would find something, so it answers the
+    // same, a literal's overlapping starts and a match that could be empty
+    // included. A fixed text longer than a call's steps spends a step for
+    // each byte it reads, even where it matches at once.
     #[test]
     fn fast_searches_resume_at_every_state_and_preserve_leftmost_longest() {
         let patterns = [
@@ -855,6 +912,7 @@ mod tests {
             "b|a.*z",
             "a*",
             "^a|b$",
+            "^a*b|b",
             "(ab|a)*",
             "[ab]+",
             "a?b*",
@@ -876,19 +934,38 @@ mod tests {
                     let mut reference = compile(pattern, true, "");
                     reference.automata = None;
                     reference.literal = None;
-                    let expected = unbounded(|work| reference.find(&subject, 0, work));
+                    let expected: Vec<_> = (0..=subject.len())
+                        .map(|from| unbounded(|work| reference.find(&subject, from, work)))
+                        .collect();
+                    let walk = all(&mut reference, &subject);
                     for quantum in [1, 7] {
                         let mut regex = compile(pattern, true, "");
-                        let found = loop {
+                        for (from, expected) in expected.iter().enumerate() {
+                            let found = loop {
+                                let mut work = quantum;
+                                match regex.find(&subject, from, &mut work) {
+                                    Step::Paused => assert_eq!(work, 0),
+                                    Step::Done(found) => break found,
+                                }
+                            };
+                            assert_eq!(
+                                found, *expected,
+                                "{pattern:?} over {subject:?} from {from}, budget {quantum}"
+                            );
+                        }
+                        let mut walked = Vec::new();
+                        let mut state = Walk::default();
+                        loop {
                             let mut work = quantum;
-                            match regex.find(&subject, 0, &mut work) {
+                            match regex.next(&subject, &mut state, &mut work) {
                                 Step::Paused => assert_eq!(work, 0),
-                                Step::Done(found) => break found,
+                                Step::Done(Some(found)) => walked.push(found),
+                                Step::Done(None) => break,
                             }
-                        };
+                        }
                         assert_eq!(
-                            found, expected,
-                            "{pattern:?} over {subject:?}, budget {quantum}"
+                            walked, walk,
+                            "walk {pattern:?} over {subject:?}, budget {quantum}"
                         );
                         let tested = loop {
                             let mut work = quantum;
@@ -899,7 +976,7 @@ mod tests {
                         };
                         assert_eq!(
                             tested,
-                            expected.is_some(),
+                            expected[0].is_some(),
                             "test {pattern:?} over {subject:?}, budget {quantum}"
                         );
                     }
@@ -907,7 +984,8 @@ mod tests {
             }
         }
         let long = format!("{}b{}z", "a".repeat(131073), "a".repeat(131073));
-        for pattern in ["ab", "a.*z|b", "b|a.*z", "z+", "no-match"] {
+        let prefix = &long[..50_000];
+        for pattern in ["ab", "a.*z|b", "b|a.*z", "z+", "no-match", prefix] {
             let mut regex = compile(pattern, true, "");
             let mut turns = 0;
             let found = loop {
@@ -929,13 +1007,14 @@ mod tests {
                 }
             };
             assert_eq!(tested, pattern != "no-match", "test {pattern}");
-            if matches!(pattern, "z+" | "no-match") {
+            if matches!(pattern, "z+" | "no-match") || pattern == prefix {
                 assert!(turns > 10, "test {pattern}");
             }
             let expected = match pattern {
                 "ab" => Some((131072, 131074)),
                 "a.*z|b" | "b|a.*z" => Some((0, long.len())),
                 "z+" => Some((long.len() - 1, long.len())),
+                _ if pattern == prefix => Some((0, prefix.len())),
                 _ => None,
             };
             assert_eq!(found, expected);
