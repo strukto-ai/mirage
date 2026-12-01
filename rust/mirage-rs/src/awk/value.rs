@@ -12,8 +12,9 @@ use crate::printf::number::{Rendered, render_float, render_integer};
 /// target and 14 on a 32-bit one.
 pub(super) const INLINE: usize = 4 * size_of::<usize>() - 2;
 
-/// The longest text read as a number each time it is read; a longer one
-/// is scanned once within the work budget and keeps its number.
+/// How far into a text reading its number may go and still be done each
+/// time it is used; a text whose number may read further is scanned once
+/// within the work budget and keeps its number.
 const QUICK: usize = 64;
 
 #[derive(Clone, Debug)]
@@ -26,9 +27,10 @@ enum Store {
         bytes: Arc<Vec<u8>>,
         range: Range<usize>,
     },
-    /// A long text whose number was worked out within the budget, boxed
-    /// so the rare case costs the common ones no room.
-    Numbered(Box<Numbered>),
+    /// A long text whose number was worked out within the budget, behind
+    /// a pointer so the rare case costs the common ones no room, and
+    /// shared so its copies keep the number without an allocation.
+    Numbered(Arc<Numbered>),
 }
 
 #[derive(Clone, Debug)]
@@ -146,13 +148,32 @@ impl Text {
         self
     }
 
-    /// Work out the number ahead of use, within `work`: a long text
-    /// resumes `scan` across calls and keeps what it finds; a short one is
-    /// read when it is used.
+    /// Whether reading the number is cheap enough to do on each use: the
+    /// text is short, or within its first `QUICK` bytes comes a byte that
+    /// can be no part of a number or the blanks around it, where the
+    /// reading must stop.
+    #[inline]
+    fn reads_quickly(&self) -> bool {
+        self.len() <= QUICK
+            || self[..QUICK].iter().any(|&byte| {
+                !is_blank(byte) && !matches!(byte, b'0'..=b'9' | b'+' | b'-' | b'.' | b'e' | b'E')
+            })
+    }
+
+    /// Work out the number ahead of use, within `work`: a text whose
+    /// number may read past `QUICK` bytes resumes `scan` across calls and
+    /// keeps what it finds; any other is read when it is used.
+    #[inline]
     pub(super) fn prepare_number(&mut self, scan: &mut Option<NumberScan>, work: &mut u64) -> bool {
-        if self.len() <= QUICK || matches!(self.store, Store::Numbered(_)) {
-            return true;
+        match self.store {
+            Store::Inline { .. } | Store::Numbered(_) => true,
+            Store::Shared { .. } => self.reads_quickly() || self.scan_number(scan, work),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn scan_number(&mut self, scan: &mut Option<NumberScan>, work: &mut u64) -> bool {
         let pending = scan.get_or_insert_with(NumberScan::default);
         let Some(numeric) = pending.step(self, work) else {
             return false;
@@ -161,7 +182,7 @@ impl Text {
         let Store::Shared { bytes, range } = std::mem::take(&mut self.store) else {
             unreachable!("a text longer than the inline room is shared");
         };
-        self.store = Store::Numbered(Box::new(Numbered {
+        self.store = Store::Numbered(Arc::new(Numbered {
             bytes,
             range,
             numeric,
@@ -169,8 +190,8 @@ impl Text {
         true
     }
 
-    /// The number: a long text's as prepared, a short one's read now. A
-    /// long copy taken before preparation reads its own.
+    /// The number: as prepared, or read now. A copy taken before
+    /// preparation reads its own.
     #[inline]
     fn number(&self) -> Numeric {
         match &self.store {
@@ -237,6 +258,19 @@ fn number_len(raw: &[u8]) -> usize {
         }
     }
     at
+}
+
+/// Where reading a number from `raw` stops: past the blanks before it,
+/// the number and the blanks after it.
+#[cfg(test)]
+fn number_end(raw: &[u8]) -> usize {
+    let start = raw.iter().position(|&c| !is_blank(c)).unwrap_or(raw.len());
+    let len = number_len(&raw[start..]);
+    if len == 0 {
+        return start;
+    }
+    let end = start + len;
+    end + raw[end..].iter().take_while(|&&c| is_blank(c)).count()
 }
 
 #[cfg(test)]
@@ -434,6 +468,7 @@ pub(super) fn to_int(value: f64) -> i128 {
 }
 
 impl Value {
+    #[inline]
     pub(super) fn prepare_number(&mut self, scan: &mut Option<NumberScan>, work: &mut u64) -> bool {
         match self {
             Value::Str(raw) | Value::Strnum(raw) => raw.prepare_number(scan, work),
@@ -731,9 +766,13 @@ mod tests {
         }
     }
 
-    // Short texts are read in one go and long ones scanned within the
-    // budget; both must agree with the scan for every split of the work,
-    // and a clone taken before preparation still reads the number.
+    // A text whose number may read past QUICK bytes is scanned within the
+    // budget and keeps the result; any other is read in one go. Both must
+    // agree with the scan for every split of the work, and a clone taken
+    // before preparation still reads the number. A text judged quick from
+    // its first QUICK bytes must truly stop reading within them, an
+    // exponent or fraction cut at the boundary included, and an ordinary
+    // line must be judged quick.
     #[test]
     fn prepared_numbers_match_the_scan_for_short_and_long_texts() {
         let mut cases: Vec<String> = [
@@ -771,11 +810,26 @@ mod tests {
         cases.push(format!("{}1", "0".repeat(64)));
         cases.push(format!("1{}", " ".repeat(70)));
         cases.push(format!("{}7", " ".repeat(70)));
+        cases.push(format!("12abc{}", "x".repeat(100)));
+        cases.push(format!("{}x", " ".repeat(100)));
+        for pad in 58..64 {
+            cases.push(format!("{}1e{}", " ".repeat(pad), "5".repeat(10)));
+            cases.push(format!("{}1e+{}", " ".repeat(pad), "5".repeat(10)));
+            cases.push(format!("{}1ex{}", " ".repeat(pad), "y".repeat(10)));
+            cases.push(format!("{}+.5{}", " ".repeat(pad), "5".repeat(10)));
+            cases.push(format!("{}+.x{}", " ".repeat(pad), "y".repeat(10)));
+            cases.push(format!("{}7 x{}", " ".repeat(pad), "y".repeat(10)));
+        }
         for raw in cases {
             let mut expected_scan = NumberScan::default();
             let expected = expected_scan
                 .step(raw.as_bytes(), &mut { u64::MAX })
                 .expect("an unbounded scan finishes");
+            let quick = Text::from(raw.as_bytes().to_vec()).reads_quickly();
+            assert!(
+                !quick || raw.len() <= QUICK || number_end(raw.as_bytes()) < QUICK,
+                "{raw:?}"
+            );
             for budget in [1, 2, 7, 20000] {
                 let mut text: Text = raw.as_bytes().to_vec().into();
                 let early = text.clone();
@@ -790,12 +844,15 @@ mod tests {
                     assert!(turns < raw.len() + 16);
                 }
                 assert!(scan.is_none());
+                assert_eq!(matches!(text.store, Store::Numbered(_)), !quick, "{raw:?}");
                 for value in [Value::Strnum(text), Value::Strnum(early)] {
                     assert_eq!(value.num().to_bits(), expected.value.to_bits(), "{raw:?}");
                     assert_eq!(value.numeric(), expected.whole, "{raw:?}");
                 }
             }
         }
+        let line = format!("2026-11-30T12:00:00 GET /index {}", "x".repeat(100));
+        assert!(Text::from(line.into_bytes()).reads_quickly());
     }
 
     // A text takes no more room than the shared form, so arrays and the

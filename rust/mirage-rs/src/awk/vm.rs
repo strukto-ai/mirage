@@ -451,6 +451,13 @@ struct Coercion {
     target: CoerceTarget,
 }
 
+/// Where a load reads from, kept while its number is prepared there.
+enum Source {
+    Var(Var),
+    Field(i128),
+    Elem { id: usize, key: Text },
+}
+
 enum Pending {
     Coerce(Box<Coercion>),
     Store {
@@ -458,6 +465,7 @@ enum Pending {
         value: Value,
         scan: Option<NumberScan>,
     },
+    Load(Source),
     Compare {
         left: Text,
         right: Text,
@@ -896,6 +904,9 @@ impl Machine {
                     self.pending = Some(Pending::Store { var, value, scan });
                 }
             }
+            Pending::Load(Source::Var(var)) => self.load_var(var, work)?,
+            Pending::Load(Source::Field(index)) => self.load_field(index, work),
+            Pending::Load(Source::Elem { id, key }) => self.load_elem(id, key, work),
             Pending::Compare {
                 left,
                 right,
@@ -1334,6 +1345,45 @@ impl Machine {
         self.record.set(text, fs, paragraph);
     }
 
+    /// Push variable `var`, its number prepared where it lives first, so
+    /// later reads and every copy keep what one scan found. Done in the
+    /// load rather than ahead of it so the source is looked up once; a
+    /// scan the budget cuts short resumes on the next turn.
+    fn load_var(&mut self, var: Var, work: &mut u64) -> Step {
+        let Some(value) = scalar(&mut self.globals, &mut self.locals, &self.frames, var) else {
+            let value = self.load(var)?;
+            self.stack.push(value);
+            return Ok(());
+        };
+        if value.prepare_number(&mut self.number, work) {
+            self.stack.push(value.clone());
+        } else {
+            self.pending = Some(Pending::Load(Source::Var(var)));
+        }
+        Ok(())
+    }
+
+    /// Push field `index`, prepared where it lives as `load_var` does.
+    fn load_field(&mut self, index: i128, work: &mut u64) {
+        let text = self.record.field_text_mut(index);
+        if text.prepare_number(&mut self.number, work) {
+            self.stack.push(strnum(text.clone()));
+        } else {
+            self.pending = Some(Pending::Load(Source::Field(index)));
+        }
+    }
+
+    /// Push element `key` of array `id`, prepared where it lives as
+    /// `load_var` does, with the key looked up once.
+    fn load_elem(&mut self, id: usize, key: Text, work: &mut u64) {
+        let slot = self.arrays.items[id].entry(&key, || Value::Uninit);
+        if slot.prepare_number(&mut self.number, work) {
+            self.stack.push(slot.clone());
+        } else {
+            self.pending = Some(Pending::Load(Source::Elem { id, key }));
+        }
+    }
+
     fn get_field(&mut self, index: i128) -> Result<Value, Vec<u8>> {
         if index < 0 {
             return Err(format!("awk: trying to access field {index}").into_bytes());
@@ -1420,10 +1470,7 @@ impl Machine {
                 self.regexes.get(&self.code.strings[at as usize])?;
                 self.pending = Some(Pending::MatchRecord(at as usize));
             }
-            Op::Load(var) => {
-                let value = self.load(var)?;
-                self.stack.push(value);
-            }
+            Op::Load(var) => self.load_var(var, work)?,
             Op::Store(var) => {
                 let value = self.pop();
                 self.store(var, value.clone())?;
@@ -1437,8 +1484,10 @@ impl Machine {
             }
             Op::LoadField => {
                 let index = to_int(self.pop().num());
-                let value = self.get_field(index)?;
-                self.stack.push(value);
+                if index < 0 {
+                    return Err(format!("awk: trying to access field {index}").into_bytes());
+                }
+                self.load_field(index, work);
             }
             Op::StoreField => {
                 let value = self.pop();
@@ -1486,8 +1535,7 @@ impl Machine {
             Op::LoadElem(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                let value = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
-                self.stack.push(value);
+                self.load_elem(id, key, work);
             }
             Op::StoreElem(arr) => {
                 let value = self.pop();
@@ -1605,7 +1653,7 @@ impl Machine {
                     self.pc = to as usize;
                 }
             }
-            Op::Arg(var) => self.arg(var)?,
+            Op::Arg(var) => self.arg(var, work)?,
             Op::Call(function, count) => self.call(function, count as usize)?,
             Op::Return => {
                 let value = self.pop();
@@ -1895,21 +1943,20 @@ impl Machine {
 
     /// A bare name passed to a function: its array when it holds one or
     /// was never assigned (the callee may subscript it), else its value.
-    fn arg(&mut self, var: Var) -> Step {
+    fn arg(&mut self, var: Var, work: &mut u64) -> Step {
         let array = match self.slot(var) {
             Some(slot) => slot.array.is_some() || slot.scalar.is_none(),
             None => false,
         };
-        let value = if array {
-            let arr = match var {
-                Var::Local(index) => Arr::Local(index),
-                Var::Global(index) => Arr::Global(index),
-                _ => unreachable!("counters hold no array"),
-            };
-            Value::Array(self.array(arr))
-        } else {
-            self.load(var)?
+        if !array {
+            return self.load_var(var, work);
+        }
+        let arr = match var {
+            Var::Local(index) => Arr::Local(index),
+            Var::Global(index) => Arr::Global(index),
+            _ => unreachable!("counters hold no array"),
         };
+        let value = Value::Array(self.array(arr));
         self.stack.push(value);
         Ok(())
     }
