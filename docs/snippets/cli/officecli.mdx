@@ -218,6 +218,8 @@ position, and a warning when another shape starts at the same spot.
   same-sheet arithmetic and common numeric aggregates. An unsupported formula
   with no stored value shows `#OCLI_NOTEVAL!` and `evaluated=false`.
 - Editing a shared formula's master expands its followers into individual formulas.
+  Clearing the master preserves each follower's address and cached value.
+  OfficeCLI 1.0.161 can leave an implicitly addressed follower without its master.
 - `query` reads cells, rows, comments and sheets; charts, tables, pivot tables
   and other elements return no matches.
 - `batch` runs `get`, `query`, `set`, `add`, `remove`, `move` and `swap`

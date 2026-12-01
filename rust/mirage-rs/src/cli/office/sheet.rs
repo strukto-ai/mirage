@@ -209,88 +209,150 @@ fn shared_formulas(xml: &[u8]) -> impl Iterator<Item = ((u32, u32), Tag<'_>)> {
     })
 }
 
-/// A formula with each relative reference moved by `rows` and `cols`.
-pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
-    let chars: Vec<char> = formula.chars().collect();
-    let mut out = String::with_capacity(formula.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '"' || c == '\'' {
-            let quote = c;
-            out.push(c);
-            i += 1;
-            while i < chars.len() {
-                out.push(chars[i]);
-                i += 1;
-                if chars[i - 1] == quote {
-                    if chars.get(i) == Some(&quote) {
-                        out.push(quote);
-                        i += 1;
-                        continue;
-                    }
+// Keep strings, sheet names and structured references intact. Everything else is
+// a name/number, whitespace, or one operator. Slices retain the authored spelling.
+fn formula_tokens(mut formula: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    while !formula.is_empty() {
+        let mut chars = formula.char_indices().peekable();
+        let (_, first) = chars.next().unwrap();
+        let word = |c: char| c.is_alphanumeric() || matches!(c, '$' | '_' | '.' | '\\');
+        if matches!(first, '"' | '\'') {
+            while let Some((_, c)) = chars.next() {
+                if c == first && chars.next_if(|(_, next)| *next == first).is_none() {
                     break;
                 }
             }
-            continue;
-        }
-        let boundary =
-            i == 0 || !(chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | '.'));
-        if boundary && (c == '$' || c.is_ascii_alphabetic()) {
-            let start = i;
-            let mut j = i;
-            let col_abs = chars[j] == '$';
-            if col_abs {
-                j += 1;
-            }
-            let letters_start = j;
-            while j < chars.len() && chars[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            let letters: String = chars[letters_start..j].iter().collect();
-            let row_abs = chars.get(j) == Some(&'$');
-            let mut k = if row_abs { j + 1 } else { j };
-            let digits_start = k;
-            while k < chars.len() && chars[k].is_ascii_digit() {
-                k += 1;
-            }
-            let digits: String = chars[digits_start..k].iter().collect();
-            let next = chars.get(k);
-            let ends =
-                !next.is_some_and(|n| n.is_alphanumeric() || matches!(n, '_' | '(' | '.' | '!'));
-            if (1..=3).contains(&letters.len()) && !digits.is_empty() && ends {
-                if let Some((row, col)) = cell_ref(&format!("{letters}{digits}")) {
-                    let col = if col_abs {
-                        i64::from(col)
-                    } else {
-                        i64::from(col) + cols
-                    };
-                    let row = if row_abs {
-                        i64::from(row)
-                    } else {
-                        i64::from(row) + rows
-                    };
-                    if col >= 1 && row >= 1 {
-                        out.push_str(&format!(
-                            "{}{}{}{}",
-                            if col_abs { "$" } else { "" },
-                            col_name(col as u32),
-                            if row_abs { "$" } else { "" },
-                            row
-                        ));
-                        i = k;
-                        continue;
+        } else if first == '[' {
+            let mut depth = 1usize;
+            while let Some((_, c)) = chars.next() {
+                match c {
+                    '\'' => {
+                        chars.next();
                     }
+                    '[' => depth += 1,
+                    ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
                 }
             }
-            let word_end = (start + 1..chars.len())
-                .find(|&p| !(chars[p].is_alphanumeric() || matches!(chars[p], '_' | '.')))
-                .unwrap_or(chars.len());
-            out.extend(&chars[start..word_end]);
-            i = word_end;
-            continue;
+        } else if word(first) {
+            while chars.next_if(|(_, c)| word(*c)).is_some() {}
+        } else if first.is_whitespace() {
+            while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
         }
-        out.push(c);
+        let n = chars.peek().map_or(formula.len(), |(i, _)| *i);
+        let (token, rest) = formula.split_at(n);
+        tokens.push(token);
+        formula = rest;
+    }
+    tokens
+}
+
+#[derive(PartialEq, Eq)]
+enum Reference {
+    Cell,
+    Column,
+    Row,
+}
+
+// Return a reference only when the original token is a valid worksheet address.
+fn shifted_ref(token: &str, rows: i64, cols: i64) -> Option<(Reference, String)> {
+    let bare = token.strip_prefix('$').unwrap_or(token);
+    let letters = bare.bytes().take_while(u8::is_ascii_alphabetic).count();
+    let (col, row) = bare.split_at(letters);
+    let digits = row.strip_prefix('$').unwrap_or(row);
+    let kind = match (col.is_empty(), row.is_empty()) {
+        (false, true) => Reference::Column,
+        (true, false) => Reference::Row,
+        (false, false) => Reference::Cell,
+        _ => return None,
+    };
+    let address = format!(
+        "{}{}",
+        if col.is_empty() { "A" } else { col },
+        if row.is_empty() { "1" } else { digits }
+    );
+    let (r, c) = cell_ref(&address)?;
+    let mut out = String::new();
+    if !col.is_empty() {
+        let abs = token.starts_with('$');
+        let c = i64::from(c) + if abs { 0 } else { cols };
+        if !(1..=16_384).contains(&c) {
+            return Some((kind, "#REF!".into()));
+        }
+        if abs {
+            out.push('$');
+        }
+        out.push_str(&col_name(c as u32));
+    }
+    if !row.is_empty() {
+        let abs = row.starts_with('$') || (col.is_empty() && token.starts_with('$'));
+        let r = i64::from(r) + if abs { 0 } else { rows };
+        if !(1..=1_048_576).contains(&r) {
+            return Some((kind, "#REF!".into()));
+        }
+        if abs {
+            out.push('$');
+        }
+        out.push_str(&r.to_string());
+    }
+    Some((kind, out))
+}
+
+/// Translate cell addresses and both endpoints of whole-row or whole-column ranges.
+pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
+    if rows == 0 && cols == 0 {
+        return formula.to_string();
+    }
+    let tokens = formula_tokens(formula);
+    let next = |mut i: usize| {
+        if tokens.get(i).is_some_and(|s| s.trim().is_empty()) {
+            i += 1;
+        }
+        i
+    };
+    let mut out = String::with_capacity(formula.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = tokens[i];
+        let after = next(i + 1);
+        if tokens.get(after) == Some(&":") {
+            let end = next(after + 1);
+            if let Some(right) = tokens.get(end) {
+                // Both names in a 3D sheet qualifier precede the exclamation mark.
+                if tokens.get(next(end + 1)) == Some(&"!") {
+                    for item in &tokens[i..=end] {
+                        out.push_str(item);
+                    }
+                    i = end + 1;
+                    continue;
+                }
+                if let Some((left_kind, left)) = shifted_ref(token, rows, cols)
+                    && let Some((right_kind, right)) = shifted_ref(right, rows, cols)
+                    && left_kind == right_kind
+                {
+                    out.push_str(&left);
+                    for item in &tokens[i + 1..end] {
+                        out.push_str(item);
+                    }
+                    out.push_str(&right);
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+        if !matches!(tokens.get(after), Some(&"!" | &"(" | &"["))
+            && let Some((Reference::Cell, value)) = shifted_ref(token, rows, cols)
+        {
+            out.push_str(&value);
+        } else {
+            out.push_str(token);
+        }
         i += 1;
     }
     out
@@ -504,7 +566,12 @@ pub(super) fn rewrite(
                             .format_style(style.unwrap_or(0), code)
                             .to_string();
                         out.extend_from_slice(&xml[last..tag.start]);
-                        out.extend(retag(&tag, &[("s", Some(&index))], tag.kind));
+                        let address = format!("{}{r}", col_name(c));
+                        out.extend(retag(
+                            &tag,
+                            &[("s", Some(&index)), ("r", Some(&address))],
+                            tag.kind,
+                        ));
                         last = tag.end;
                         skip_until = end;
                         continue;
@@ -523,6 +590,12 @@ pub(super) fn rewrite(
                     out.extend(cell_xml(&p, r, c, style, &v, styles).into_bytes());
                     last = end;
                     skip_until = end;
+                } else if tag.attr("r").is_none() {
+                    // Clearing an earlier cell can move an implicitly addressed sibling.
+                    let address = format!("{}{r}", col_name(c));
+                    out.extend_from_slice(&xml[last..tag.start]);
+                    out.extend(retag(&tag, &[("r", Some(&address))], tag.kind));
+                    last = tag.end;
                 }
             }
             _ => {}
