@@ -163,6 +163,18 @@ const CASES: [string, number, string, string][] = [
     '{\n  "success": true,\n  "data": {\n    "matches": 1,\n    "results": [\n      {\n        "path": "/Sheet1/E1",\n        "type": "cell",\n        "text": "8",\n        "preview": "E1",\n        "childCount": 0,\n        "format": {\n          "type": "Number"\n        },\n        "children": []\n      }\n    ]\n  }\n}\n',
     '',
   ],
+  [
+    'raw /w/t.xlsx',
+    1,
+    '',
+    'Error: Unknown part: /document. Available: /workbook, /styles, /sharedstrings, /theme, /<SheetName>, /<SheetName>/drawing, /<SheetName>/chart[N], /chart[N], /<SheetName>/<relId>\n',
+  ],
+  [
+    `raw /w/t.xlsx /Sheet1 --start 1 --end 1 --cols B | grep -o 'r="[^"]*"'`,
+    0,
+    'r="1"\nr="B1"\n',
+    '',
+  ],
 ]
 
 // What OfficeCLI 1.0.161 answers, as integ's office_docx_set_move_swap_remove
