@@ -533,10 +533,13 @@ jobs:
         env:
           HERMES_REF: v0.23.3
           PYTHONSAFEPATH: "1"
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/hermes"
-          curl -fsSL "https://github.com/NousResearch/hermes-agent/archive/refs/tags/$HERMES_REF.tar.gz" \
-            | tar xz -C "$RUNNER_TEMP/hermes" --strip-components 1
+          # github.com answers an unauthenticated archive download from a shared runner with 429 at times; the API takes the job's token.
+          curl -fsSL --retry 5 -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/hermes.tar.gz" \
+            "https://api.github.com/repos/NousResearch/hermes-agent/tarball/$HERMES_REF"
+          tar xzf "$RUNNER_TEMP/hermes.tar.gz" -C "$RUNNER_TEMP/hermes" --strip-components 1
           uv sync --frozen --project "$RUNNER_TEMP/hermes"
           HERMES_PYTHON="$RUNNER_TEMP/hermes/.venv/bin/python"
           # hermes resolves a plugin inside its own locked versions, so a pin mirage-ai cannot meet fails here.
