@@ -14,18 +14,24 @@
 
 import codecs
 import json
+import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import quote
 
+import httpx
 import typer
 import yaml
 
-from mirage.cli.client import make_client
+from mirage.cli.client import DaemonClient, make_client
+from mirage.cli.credentials import LoginError
 from mirage.cli.output import (
     emit,
+    error_message,
     fail,
     format_age,
     format_table,
@@ -37,6 +43,8 @@ from mirage.cli.settings import header, is_local_url, resolve_workspace
 from mirage.cli.vfs import WORKSPACE
 from mirage.utils.ids import new_workspace_id
 from mirage.utils.yaml import parse_yaml
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True, help="Manage workspaces.")
 
@@ -453,20 +461,86 @@ def get_cmd(
 
 
 @app.command("delete")
-def delete_cmd(workspace_id: str = typer.Argument(...)) -> None:
-    """Stop and remove a workspace."""
+def delete_cmd(
+    workspace_ids: list[str] = typer.Argument(..., help="Workspace ids."),
+) -> None:
+    """Stop and remove one or more workspaces.
+
+    Deletes up to ``DELETE_CONCURRENCY`` at a time and goes on past a
+    failure. Results and failures are reported in the order the ids were
+    given; any failure makes the command exit 2.
+    """
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
+        with ThreadPoolExecutor(max_workers=DELETE_CONCURRENCY) as pool:
+            outcomes = list(
+                pool.map(partial(_delete_one, client), workspace_ids)
+            )
+    deleted = [o for o in outcomes if isinstance(o, dict)]
+    for error in (o for o in outcomes if isinstance(o, str)):
+        typer.echo(error, err=True)
+    if deleted:
+        header(f"deleted {_deleted_names(deleted)}")
+    emit({"items": deleted}, human=_format_deleted)
+    if len(deleted) < len(outcomes):
+        raise typer.Exit(code=2)
+
+
+DELETE_CONCURRENCY = 10
+
+
+def _delete_one(
+    client: DaemonClient, workspace_id: str
+) -> dict[str, Any] | str:
+    """Delete one workspace: its item when deleted, else the line to
+    report on stderr.
+
+    Args:
+        client (DaemonClient): the client every delete shares.
+        workspace_id (str): the workspace to delete.
+    """
+    try:
         r = client.request(
             "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
         )
-    # A delete answers 204 with no body, so the id is the one given.
-    deleted = cast(dict[str, Any], handle_response(r))
-    header(f"deleted {workspace_id}")
-    emit(
-        {"id": workspace_id, **deleted},
-        human=lambda _: f"Deleted workspace {workspace_id}.",
-    )
+    except (httpx.HTTPError, LoginError) as exc:
+        return f"{workspace_id}: {exc}"
+    if not 200 <= r.status_code < 300:
+        return (
+            f"{workspace_id}: error {r.status_code}: {error_message(r.text)}"
+        )
+    return {"id": workspace_id, **_deleted_body(r)}
+
+
+def _deleted_body(r: httpx.Response) -> dict[str, Any]:
+    """The fields a delete answered with, or none when its body is empty
+    or not a JSON object, such as a proxy's page: the delete succeeded
+    either way.
+
+    Args:
+        r (httpx.Response): the delete's 2xx answer.
+    """
+    if not r.content:
+        return {}
+    try:
+        body = r.json()
+    except ValueError as exc:
+        logger.debug("delete answer is not JSON: %s", exc)
+        return {}
+    return cast(dict[str, Any], body) if isinstance(body, dict) else {}
+
+
+def _deleted_names(deleted: list[dict[str, Any]]) -> str:
+    if len(deleted) == 1:
+        return cast(str, deleted[0]["id"])
+    return f"{len(deleted)} workspaces"
+
+
+def _format_deleted(answer: dict[str, Any]) -> str:
+    items = cast(list[dict[str, Any]], answer["items"])
+    if not items:
+        return "No workspace deleted."
+    return "\n".join(f"Deleted workspace {d['id']}." for d in items)
 
 
 @app.command("stop")

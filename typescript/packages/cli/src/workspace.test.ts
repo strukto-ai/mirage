@@ -209,6 +209,24 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         }
         return
       }
+      if (req.method === 'DELETE' && url.endsWith('/missing')) {
+        res
+          .writeHead(404, { 'content-type': 'application/json' })
+          .end('{"error":{"code":"not_found","message":"no workspace missing"}}')
+        return
+      }
+      if (req.method === 'DELETE' && url.endsWith('/dropped')) {
+        req.socket.destroy()
+        return
+      }
+      if (req.method === 'DELETE' && url.endsWith('/moved')) {
+        res.writeHead(302, { 'content-type': 'text/html' }).end('<html></html>')
+        return
+      }
+      if (req.method === 'DELETE' && url.endsWith('/proxied')) {
+        res.writeHead(200, { 'content-type': 'text/html' }).end('<html>ok</html>')
+        return
+      }
       // As the console answers a delete: no body.
       if (req.method === 'DELETE') {
         res.writeHead(204).end()
@@ -360,7 +378,106 @@ describe('mirage workspace delete', () => {
       })
       expect(code).toBe(0)
       expect(seen[0]).toMatchObject({ method: 'DELETE', url: '/v1/workspaces/my-ws' })
-      expect(JSON.parse(stdout)).toEqual({ id: 'my-ws' })
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'my-ws' }] })
+    } finally {
+      server.close()
+    }
+  })
+
+  it('deletes every id given, goes on past a failure and exits 2', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(['workspace', 'delete', 'a', 'missing', 'b'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(2)
+      expect(seen.map((s) => s.url)).toEqual([
+        '/v1/workspaces/a',
+        '/v1/workspaces/missing',
+        '/v1/workspaces/b',
+      ])
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'b' }] })
+      expect(stderr).toBe('missing: error 404: no workspace missing\n')
+    } finally {
+      server.close()
+    }
+  })
+
+  it('goes on past a dropped connection and counts a non-JSON answer as deleted', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(
+        ['workspace', 'delete', 'a', 'dropped', 'proxied', 'b'],
+        { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url },
+      )
+      expect(code).toBe(2)
+      expect(seen.map((s) => s.url)).toContain('/v1/workspaces/b')
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'proxied' }, { id: 'b' }] })
+      expect(stderr).toMatch(/^dropped: fetch failed: .+\n$/)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('reports a redirect as a failure', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(['workspace', 'delete', 'a', 'moved'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(2)
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }] })
+      expect(stderr).toBe('moved: error 302: <html></html>\n')
+    } finally {
+      server.close()
+    }
+  })
+
+  it('sends ten at once and keeps the given order', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const ids = Array.from({ length: 12 }, (_, i) => `w${String(i)}`)
+    const held = new Map<string, () => void>()
+    let inFlight = 0
+    let peak = 0
+    const server = createServer((req, res) => {
+      if (req.method !== 'DELETE') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}')
+        return
+      }
+      const id = (req.url ?? '').split('/').at(-1) ?? ''
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      const answer = (): void => {
+        inFlight -= 1
+        res.writeHead(204).end()
+      }
+      if (Number(id.slice(1)) >= 10) {
+        answer()
+        if (id === 'w11') held.get('w0')?.()
+        return
+      }
+      held.set(id, answer)
+      if (held.size === 10) for (const [k, release] of held) if (k !== 'w0') release()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+    try {
+      const { code, stdout } = await runCli(['workspace', 'delete', ...ids], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(0)
+      expect(peak).toBe(10)
+      expect(JSON.parse(stdout)).toEqual({ items: ids.map((id) => ({ id })) })
     } finally {
       server.close()
     }
@@ -638,6 +755,7 @@ const ROUTES: Record<string, unknown> = {
     answers: [{ kind: 'deny', reason: 'no disk mounts', policy: 'NoDisk' }],
   },
   'DELETE /v1/workspaces/w': {},
+  'DELETE /v1/workspaces/v': {},
   'GET /v1/workspaces/w/snapshot': 'TAR',
   'POST /v1/workspaces/w/snapshot': { id: 'w', key: 'a.tar', size: 3 },
 }
@@ -798,6 +916,7 @@ describe('the workspace commands on a terminal', () => {
         '[deny: no disk mounts]\n  NoDisk: deny: no disk mounts\n',
       )
       expect(await out('delete', 'w')).toBe('Deleted workspace w.\n')
+      expect(await out('delete', 'w', 'v')).toBe('Deleted workspace w.\nDeleted workspace v.\n')
       const tar = join(dir, 'w.tar')
       expect(await out('snapshot', 'w', tar)).toBe(`Snapshot w -> ${tar} (3 bytes).\n`)
       expect(readFileSync(tar, 'utf-8')).toBe('TAR')

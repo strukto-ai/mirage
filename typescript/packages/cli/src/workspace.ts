@@ -17,10 +17,19 @@ import { dirname, resolve } from 'node:path'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { Command } from 'commander'
-import { makeClient } from './client.ts'
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
+import { type DaemonClient, makeClient } from './client.ts'
 import { keepPolicyNames } from './policy.ts'
 import { header, isLocalUrl, resolveWorkspace } from './settings.ts'
-import { emit, fail, formatAge, formatTable, handleList, handleResponse } from './output.ts'
+import {
+  emit,
+  errorMessage,
+  fail,
+  formatAge,
+  formatTable,
+  handleList,
+  handleResponse,
+} from './output.ts'
 import { WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
 
 // A config handed to `load` or `clone`: env-interpolated, and with its
@@ -402,8 +411,8 @@ export function app(program: Command): Command {
     .action(getCmd)
 
   ws.command('delete')
-    .description('Stop and remove a workspace.')
-    .argument('<id>')
+    .description('Stop and remove one or more workspaces.')
+    .argument('<ids...>', 'Workspace ids.')
     .action(deleteCmd)
 
   ws.command('stop')
@@ -593,15 +602,65 @@ async function getCmd(id: string, opts: { verbose?: boolean }): Promise<void> {
   )
 }
 
-async function deleteCmd(id: string): Promise<void> {
+/**
+ * Delete up to `DELETE_CONCURRENCY` workspaces at a time, going on past a
+ * failure. Results and failures are reported in the order the ids were
+ * given; any failure makes the command exit 2.
+ */
+async function deleteCmd(ids: string[]): Promise<void> {
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: false })
-  // A delete answers 204 with no body, so the id is the one given.
-  const deleted = (await handleResponse(
-    await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`),
-  )) as Record<string, unknown>
-  header(`deleted ${id}`)
-  emit({ id, ...deleted }, () => `Deleted workspace ${id}.`)
+  const outcomes = await boundedMap(ids, (id) => deleteOne(c, id), DELETE_CONCURRENCY)
+  const deleted = outcomes.filter((o): o is Record<string, unknown> => typeof o !== 'string')
+  for (const o of outcomes) if (typeof o === 'string') process.stderr.write(`${o}\n`)
+  if (deleted.length > 0) header(`deleted ${deletedNames(deleted)}`)
+  emit({ items: deleted }, formatDeleted)
+  if (deleted.length < outcomes.length) process.exitCode = 2
+}
+
+const DELETE_CONCURRENCY = 10
+
+/** Delete one workspace: its item when deleted, else the line to report on stderr. */
+async function deleteOne(c: DaemonClient, id: string): Promise<Record<string, unknown> | string> {
+  let r: Response
+  let text: string
+  try {
+    r = await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`)
+    text = await r.text()
+  } catch (e) {
+    const err = e as Error
+    const reason = err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message
+    return `${id}: ${reason}`
+  }
+  if (!r.ok) return `${id}: error ${String(r.status)}: ${errorMessage(text)}`
+  return { id, ...deletedBody(text) }
+}
+
+/**
+ * The fields a delete answered with, or none when its body is empty or not a
+ * JSON object, such as a proxy's page: the delete succeeded either way.
+ */
+function deletedBody(text: string): Record<string, unknown> {
+  if (text === '') return {}
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return {}
+  }
+  return typeof body === 'object' && body !== null && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {}
+}
+
+function deletedNames(deleted: Record<string, unknown>[]): string {
+  if (deleted.length === 1) return String(deleted[0]?.id)
+  return `${String(deleted.length)} workspaces`
+}
+
+function formatDeleted(answer: { items: Record<string, unknown>[] }): string {
+  if (answer.items.length === 0) return 'No workspace deleted.'
+  return answer.items.map((d) => `Deleted workspace ${String(d.id)}.`).join('\n')
 }
 
 async function stopCmd(id: string): Promise<void> {
