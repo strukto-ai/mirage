@@ -106,12 +106,12 @@ describe('Stage room and turns', () => {
     const stage = new Stage(room)
     stage.hold(p('/d/a'), '/d/', ENC.encode('123456'), null)
     stage.ensureRoom(p('/d/a'), 10)
-    expect(() => { stage.ensureRoom(p('/d/a'), 11); }).toThrow(
-      expect.objectContaining({ code: 'EDQUOT' }),
-    )
-    expect(() => { stage.ensureRoom(p('/d/b'), 5); }).toThrow(
-      expect.objectContaining({ code: 'EDQUOT' }),
-    )
+    expect(() => {
+      stage.ensureRoom(p('/d/a'), 11)
+    }).toThrow(expect.objectContaining({ code: 'EDQUOT' }))
+    expect(() => {
+      stage.ensureRoom(p('/d/b'), 5)
+    }).toThrow(expect.objectContaining({ code: 'EDQUOT' }))
     expect(room.held).toBe(6)
   })
 
