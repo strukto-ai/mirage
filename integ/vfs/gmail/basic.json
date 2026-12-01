@@ -739,7 +739,7 @@
       "targets": [
         "gmail"
       ],
-      "command": "R=$(printf 'To: lila@example.com\\r\\nSubject: report.gmail.json\\r\\nMIME-Version: 1.0\\r\\nContent-Type: multipart/mixed; boundary=b\\r\\n\\r\\n--b\\r\\nContent-Type: text/plain\\r\\n\\r\\nrows attached\\r\\n--b\\r\\nContent-Type: text/plain\\r\\nContent-Disposition: attachment; filename=\"rows.txt\"\\r\\n\\r\\nalpha\\r\\n--b--\\r\\n' | base64 | tr -d '\\n=' | tr '/+' '_-') && gws gmail users messages send --params '{\"userId\": \"me\"}' --json \"{\\\"raw\\\": \\\"$R\\\"}\" | jq -r '.labelIds[0]'",
+      "command": "R=$(printf 'To: lila@example.com\\r\\nSubject: =?UTF-8?B?5a6a5pe2?=\\r\\n =?UTF-8?Q?=E4=BB=BB=E5=8A=A1.gmail.json?=\\r\\nMIME-Version: 1.0\\r\\nContent-Type: multipart/mixed; boundary=b\\r\\n\\r\\n--b\\r\\nContent-Type: text/plain\\r\\n\\r\\nrows attached\\r\\n--b\\r\\nContent-Type: text/plain\\r\\nContent-Disposition: attachment; filename=\"rows.txt\"\\r\\n\\r\\nalpha\\r\\n--b--\\r\\n' | base64 | tr -d '\\n=' | tr '/+' '_-') && gws gmail users messages send --params '{\"userId\": \"me\"}' --json \"{\\\"raw\\\": \\\"$R\\\"}\" | jq -r '.labelIds[0]'",
       "expect": {
         "exit": 0,
         "stdout": "SENT\n",
@@ -753,10 +753,51 @@
         "gmail"
       ],
       "clear_cache": true,
-      "command": "ls /mail/SENT/2026-02-01 | grep '^report' | sed 's/msg[0-9]*/ID/'; cat /mail/SENT/2026-02-01/report.gmail.json__msg*/rows.txt; echo",
+      "command": "ls /mail/SENT/2026-02-01 | grep '^定时任务' | sed 's/msg[0-9]*/ID/'; cat /mail/SENT/2026-02-01/定时任务.gmail.json__msg*/rows.txt; echo",
       "expect": {
         "exit": 0,
-        "stdout": "report.gmail.json__ID\nreport.gmail.json__ID.gmail.json\nalpha\n",
+        "stdout": "定时任务.gmail.json__ID\n定时任务.gmail.json__ID.gmail.json\nalpha\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gm_reopen_message_by_decoded_folded_subject",
+      "seq": 530214,
+      "targets": [
+        "gmail"
+      ],
+      "clear_cache": true,
+      "command": "jq -r .subject /mail/SENT/2026-02-01/定时任务.gmail.json__msg*.gmail.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "定时任务.gmail.json\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gm_send_subject_with_invalid_ascii_word",
+      "seq": 530215,
+      "targets": [
+        "gmail"
+      ],
+      "command": "R=$(printf 'To: lila@example.com\\r\\nSubject: Fallback =?us-ascii?Q?=FF?=\\r\\n\\r\\nhello\\r\\n' | base64 | tr -d '\\n=' | tr '/+' '_-') && gws gmail users messages send --params '{\"userId\": \"me\"}' --json \"{\\\"raw\\\": \\\"$R\\\"}\" | jq -r '.labelIds[0]'",
+      "expect": {
+        "exit": 0,
+        "stdout": "SENT\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "gm_invalid_ascii_word_round_trips_through_the_mount",
+      "seq": 530216,
+      "targets": [
+        "gmail"
+      ],
+      "clear_cache": true,
+      "command": "jq -r .subject /mail/SENT/2026-02-01/Fallback_us-ascii_Q_FF__msg*.gmail.json",
+      "expect": {
+        "exit": 0,
+        "stdout": "Fallback =?us-ascii?Q?=FF?=\n",
         "stderr": ""
       }
     }
