@@ -120,22 +120,29 @@ def view_of(session: SessionState) -> tuple[JsonValue, ...]:
     session it first served runs there too, and that session stays the one
     compared against.
 
-    Its decisions are the grants it holds: every session-scope allow, by
-    rule, and every unspent once allow asked about an op, by rule and path,
-    which a served op could spend. A question, a denial and a once allow
-    for a command or a line grant nothing lasting.
+    Its decisions are the answers a served op could meet: each
+    session-scope allow, by rule, and each once answer to an op, by the
+    session holding it, so no sibling shares a view while one is unspent.
+    Questions, session-scope denials and once answers to a command or a
+    line never answer a served op.
 
     Args:
         session (SessionState): the session a line runs as.
     """
     grants = {
         json.dumps(
-            [rule_to_dict(d.rule), [] if d.scope is Scope.SESSION else d.argv],
+            rule_to_dict(d.rule)
+            if d.scope is Scope.SESSION
+            else [d.session_id, d.id],
             sort_keys=True,
         )
         for d in session.decisions
-        if d.outcome is Outcome.ALLOW
-        and (d.scope is Scope.SESSION or not (d.command or d.cwd))
+        if (d.scope is Scope.SESSION and d.outcome is Outcome.ALLOW)
+        or (
+            d.scope is Scope.ONCE
+            and d.outcome is not None
+            and not (d.command or d.cwd)
+        )
     }
     record = session.to_dict(variables=False)
     record["decisions"] = sorted(grants)
