@@ -263,9 +263,14 @@ pub(super) struct CellData {
     v: Option<String>,
     inline: Option<String>,
     f: Option<Formula>,
+    computed: Option<String>,
 }
 
 impl CellData {
+    pub(super) fn uncached(&self) -> bool {
+        self.f.is_some() && self.v.as_deref().unwrap_or_default().is_empty()
+    }
+
     pub(super) fn has_formula(&self) -> bool {
         self.f.is_some()
     }
@@ -328,6 +333,23 @@ fn attrs_of(tag: &Tag<'_>) -> Vec<(String, String)> {
 }
 
 impl Grid {
+    pub(super) fn calculate(&mut self, doc: &Doc) {
+        if !self.cells().any(CellData::uncached) {
+            return;
+        }
+        let values = super::formula::evaluate(doc, self);
+        for row in &mut self.rows {
+            for cell in &mut row.cells {
+                if let Some(value) = values.get(&(cell.row, cell.col)) {
+                    cell.computed = Some(match value {
+                        Ok(n) => number_text(format!("{n:.14e}").parse().unwrap_or(*n)),
+                        Err(error) => error.to_string(),
+                    });
+                }
+            }
+        }
+    }
+
     pub(super) async fn load(book: &mut Book<'_>, part: &str) -> Grid {
         let xml = book.part(part).await.unwrap_or_default();
         let mut grid = Grid::read(xml);
@@ -483,7 +505,7 @@ impl Grid {
     }
 
     /// The text of a shared formula's member, shifted from its master.
-    fn formula_text(&self, cell: &CellData) -> Option<String> {
+    pub(super) fn formula_text(&self, cell: &CellData) -> Option<String> {
         let f = cell.f.as_ref()?;
         if !f.text.is_empty() || f.kind.as_deref() != Some("shared") {
             return Some(f.text.clone());
@@ -520,7 +542,7 @@ fn charts(xml: &[u8]) -> usize {
 }
 
 /// A formula with each relative reference moved by `rows` and `cols`.
-fn shift(formula: &str, rows: i64, cols: i64) -> String {
+pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
     let chars: Vec<char> = formula.chars().collect();
     let mut out = String::with_capacity(formula.len());
     let mut i = 0;
@@ -640,12 +662,35 @@ impl Doc {
             .get(cell.v.as_deref()?.trim().parse::<usize>().ok()?)
     }
 
+    pub(super) fn numeric_input(&self, cell: &CellData) -> Option<Result<f64, &'static str>> {
+        let v = cell.v.as_deref().unwrap_or_default();
+        if cell.t.as_deref() == Some("e") {
+            return Some(Err(match v {
+                "#DIV/0!" => "#DIV/0!",
+                "#N/A" => "#N/A",
+                "#REF!" => "#REF!",
+                "#NUM!" => "#NUM!",
+                "#NAME?" => "#NAME?",
+                "#NULL!" => "#NULL!",
+                _ => "#VALUE!",
+            }));
+        }
+        if matches!(cell.t.as_deref(), None | Some("n")) {
+            return numeric(v).map(Ok);
+        }
+        None
+    }
+
     /// What the cell shows.
     pub(super) fn display(&self, cell: &CellData) -> String {
         if cell.t.as_deref() == Some("inlineStr") {
             return cell.inline.clone().unwrap_or_default();
         }
-        let value = cell.v.clone().unwrap_or_default();
+        let value = cell
+            .computed
+            .clone()
+            .or_else(|| cell.v.clone())
+            .unwrap_or_default();
         if let Some(item) = self.item(cell) {
             return item.text.clone();
         }
@@ -701,7 +746,13 @@ impl Doc {
             if !raw.is_empty() {
                 node.str("cachedValue", raw.clone());
             }
-            node.set("evaluated", Value::Bool(!raw.is_empty()));
+            if let Some(value) = &cell.computed {
+                node.str("computedValue", value.clone());
+            }
+            node.set(
+                "evaluated",
+                Value::Bool(!raw.is_empty() || cell.computed.is_some()),
+            );
         }
         if let Some(f) = cell
             .f
@@ -1193,7 +1244,10 @@ impl Doc {
             }
         }
         for entry in &self.sheets {
-            let grid = Grid::load(book, &entry.part).await;
+            let mut grid = Grid::load(book, &entry.part).await;
+            if depth > 1 {
+                grid.calculate(self);
+            }
             let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
             sheet.preview = Some(entry.name.clone());
             sheet.child_count = grid.distinct_rows() + grid.charts;

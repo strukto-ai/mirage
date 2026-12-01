@@ -40,16 +40,15 @@
       }
     },
     {
-      "id": "office_formula_not_evaluated",
+      "id": "office_formula_with_blank_reference",
       "seq": 13600003,
       "targets": [
         "cli-office"
       ],
-      "conformance_skip": "office does not evaluate formulas; OfficeCLI does",
-      "command": "officecli create /scratch/o4.xlsx >/dev/null && officecli set /scratch/o4.xlsx /Sheet1/B1 --prop formula=A1*2 && officecli get /scratch/o4.xlsx /Sheet1",
+      "command": "officecli create /scratch/o4.xlsx >/dev/null && officecli set /scratch/o4.xlsx /Sheet1/B1 --prop formula=A1*2 && officecli get /scratch/o4.xlsx /Sheet1 | sed -E 's/ cachedValue=[^ ]+//g'",
       "expect": {
         "exit": 0,
-        "stdout": "Updated /Sheet1/B1: formula=A1*2\n/Sheet1 (sheet)\n/Sheet1/row[1] (row)\n/Sheet1/B1 (cell) \"#OCLI_NOTEVAL!\" type=Number formula=A1*2 evaluated=false\n",
+        "stdout": "Updated /Sheet1/B1: formula=A1*2\n/Sheet1 (sheet)\n/Sheet1/row[1] (row)\n/Sheet1/B1 (cell) \"0\" type=Number formula=A1*2 computedValue=0 evaluated=true\n",
         "stderr": ""
       }
     },
@@ -150,12 +149,12 @@
       "targets": [
         "cli-office"
       ],
-      "conformance_skip": "office sets value, formula and type only",
+      "conformance_skip": "OfficeCLI lists additional cell properties in this error",
       "command": "officecli create /scratch/o12.xlsx >/dev/null && officecli set /scratch/o12.xlsx /Sheet1/A1 --prop bogus=1",
       "expect": {
         "exit": 2,
         "stdout": "Error: No properties applied to /Sheet1/A1\n",
-        "stderr": "UNSUPPORTED props: bogus (valid cell props: value, formula, type). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n"
+        "stderr": "UNSUPPORTED props: bogus (valid cell props: value, formula, type, clear, numberformat, numfmt, format). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n"
       }
     },
     {
@@ -352,7 +351,7 @@
         "stdout": "Created: /scratch/w2.xlsx\nAdded sheet at /Data\nUpdated /Sheet1/A1: formula=Data!B2\nUpdated /Data: name=My Data\n/Sheet1/A1 (cell) \"#OCLI_NOTEVAL!\" type=Number formula='My Data'!B2 evaluated=false\n",
         "stderr": ""
       },
-      "conformance_skip": "office does not evaluate formulas; OfficeCLI does"
+      "conformance_skip": "This cross-sheet formula has no Mirage preview"
     },
     {
       "id": "office_docx_paragraphs_runs_tables",
@@ -837,6 +836,58 @@
       "expect": {
         "exit": 0,
         "stdout": "",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_uncached_formula_preview",
+      "seq": 13600064,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/preview.xlsx >/dev/null && officecli set /scratch/preview.xlsx /Sheet1/A1 --prop value=2 >/dev/null && officecli set /scratch/preview.xlsx /Sheet1/B1 --prop 'formula=$A$1*3' >/dev/null && officecli get /scratch/preview.xlsx /Sheet1/B1 | sed -E 's/ cachedValue=[^ ]+//g'",
+      "expect": {
+        "exit": 0,
+        "stdout": "/Sheet1/B1 (cell) \"6\" type=Number formula=$A$1*3 computedValue=6 evaluated=true\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_add_cell_and_format",
+      "seq": 13600065,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/style.xlsx >/dev/null && officecli add /scratch/style.xlsx /Sheet1 --type cell --prop ref=C1 --prop value=7 && officecli set /scratch/style.xlsx /Sheet1/C1 --prop numberformat=0.00 && officecli get /scratch/style.xlsx /Sheet1/C1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Added cell at /Sheet1/C1\nUpdated /Sheet1/C1: numberformat=0.00\n/Sheet1/C1 (cell) \"7\" type=Number numFmtId=2 numberformat=0.00\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_raw_sheet_filtered",
+      "seq": 13600066,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/raw.xlsx >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/A1 --prop value=1 >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/B2 --prop value=2 >/dev/null && officecli raw /scratch/raw.xlsx /Sheet1 --start 2 --end 2 --cols B | grep -o 'r=\"[^\"]*\"'",
+      "expect": {
+        "exit": 0,
+        "stdout": "r=\"2\"\nr=\"B2\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_append_empty_and_populated_rows",
+      "seq": 13600067,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/rows.xlsx >/dev/null && officecli add /scratch/rows.xlsx /Sheet1 --type row && officecli add /scratch/rows.xlsx /Sheet1 --type row --prop cols=2 --prop c2=County && officecli get /scratch/rows.xlsx /Sheet1/B2",
+      "expect": {
+        "exit": 0,
+        "stdout": "Added row at /Sheet1/row[1]\nAdded row at /Sheet1/row[2]\n/Sheet1/B2 (cell) \"County\" type=String\n",
         "stderr": ""
       }
     }

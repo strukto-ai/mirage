@@ -60,6 +60,12 @@ export function runCommand(
   }
   if (name === 'move') config.to = flags.asStr('to') ?? null
   if (name === 'swap') config.path2 = texts[1] ?? ''
+  if (name === 'raw') {
+    config.path = texts[0] ?? '/document'
+    config.start = flags.asInt('start') ?? null
+    config.end = flags.asInt('end') ?? null
+    config.cols = flags.asStr('cols') ?? null
+  }
   if (name === 'get') config.depth = flags.asInt('depth') ?? null
   if (name === 'query') config.find = flags.asStr('find') ?? null
   if (name === 'batch') {

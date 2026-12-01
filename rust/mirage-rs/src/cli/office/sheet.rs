@@ -5,6 +5,7 @@
 //! column order, each replaced cell keeping its style, and reading cells,
 //! number formats and comments the way `get` reports them.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::xml::{Kind, Tag, element_end, escape, retag, tags};
@@ -19,6 +20,8 @@ pub(super) enum Val {
     Date(f64),
     Formula(String),
     Clear,
+    Blank,
+    Format(String),
 }
 
 pub(super) type Edits = BTreeMap<u32, BTreeMap<u32, Val>>;
@@ -141,10 +144,89 @@ fn cell_xml(
             s(style),
             escape(f)
         ),
+        Val::Format(code) => {
+            let index = styles.as_mut().map_or(style.unwrap_or(0), |st| {
+                st.format_style(style.unwrap_or(0), code)
+            });
+            format!("<{p}c r=\"{r}\" s=\"{index}\"/>")
+        }
+        Val::Blank => format!("<{p}c r=\"{r}\"{}/>", s(style)),
         Val::Clear => style
             .map(|st| format!("<{p}c r=\"{r}\" s=\"{st}\"/>"))
             .unwrap_or_default(),
     }
+}
+
+/// Expand the followers of a shared master before overwriting it. Preserve the
+/// original cache, style and metadata of every untouched cell.
+fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
+    if !xml.windows(6).any(|word| word == b"shared") {
+        return Ok(Cow::Borrowed(xml));
+    }
+    let mut masters = BTreeMap::new();
+    let mut at = None;
+    for tag in tags(xml) {
+        if tag.is("c") {
+            at = (tag.kind != Kind::End)
+                .then(|| tag.attr("r").and_then(|r| cell_ref(&r)))
+                .flatten();
+        }
+        if tag.kind == Kind::Start && tag.is("f") && tag.attr("t").as_deref() == Some("shared") {
+            let Some((r, c)) = at else { continue };
+            if let Some(edit) = edits.get(&r).and_then(|cells| cells.get(&c)) {
+                if !matches!(edit, Val::Format(_)) && tag.attr("ref").is_some() {
+                    let id = tag
+                        .attr("si")
+                        .ok_or_else(|| Refused::Shared(format!("{}{r}", col_name(c))))?;
+                    let end = xml[tag.end..]
+                        .iter()
+                        .position(|b| *b == b'<')
+                        .ok_or(Refused::NoSheetData)?;
+                    masters.insert(
+                        id,
+                        ((r, c), super::xml::unescape(&xml[tag.end..tag.end + end])),
+                    );
+                }
+            }
+        }
+    }
+    if masters.is_empty() {
+        return Ok(Cow::Borrowed(xml));
+    }
+    let mut output = Vec::with_capacity(xml.len());
+    let mut last = 0;
+    for tag in tags(xml) {
+        if tag.is("c") {
+            at = (tag.kind != Kind::End)
+                .then(|| tag.attr("r").and_then(|r| cell_ref(&r)))
+                .flatten();
+        }
+        if tag.kind == Kind::End || !tag.is("f") || tag.attr("t").as_deref() != Some("shared") {
+            continue;
+        }
+        let Some(((row, col), formula)) = tag.attr("si").and_then(|id| masters.get(&id)) else {
+            continue;
+        };
+        let (r, c) = at.ok_or(Refused::NoSheetData)?;
+        let formula = super::read::shift(
+            formula,
+            i64::from(r) - i64::from(*row),
+            i64::from(c) - i64::from(*col),
+        );
+        output.extend_from_slice(&xml[last..tag.start]);
+        output.extend(retag(
+            &tag,
+            &[("t", None), ("si", None), ("ref", None)],
+            Kind::Start,
+        ));
+        output.extend_from_slice(escape(&formula).as_bytes());
+        output.extend_from_slice(b"</");
+        output.extend_from_slice(tag.name);
+        output.push(b'>');
+        last = element_end(xml, &tag).ok_or(Refused::NoSheetData)?;
+    }
+    output.extend_from_slice(&xml[last..]);
+    Ok(Cow::Owned(output))
 }
 
 /// The worksheet with `edits` applied; every byte outside the edited cells
@@ -154,6 +236,8 @@ pub(super) fn rewrite(
     mut edits: Edits,
     styles: &mut Option<Styles>,
 ) -> Result<Rewritten, Refused> {
+    let source = unshare(xml, &edits)?;
+    let xml = source.as_ref();
     let (mut min_r, mut min_c, mut max_r, mut max_c) = (u32::MAX, u32::MAX, 0, 0);
     for (r, cells) in &edits {
         for c in cells.keys() {
@@ -185,7 +269,7 @@ pub(super) fn rewrite(
             p = String::from_utf8_lossy(tag.prefix()).into_owned();
         }
         match (tag.kind, tag.local()) {
-            (Kind::Empty | Kind::Start, b"dimension") if !edits.is_empty() => {
+            (Kind::Empty | Kind::Start, b"dimension") if max_r > 0 => {
                 if let Some(range) = tag.attr("ref") {
                     let mut ends = range.split(':');
                     let a = ends.next().and_then(cell_ref).unwrap_or((1, 1));
@@ -215,7 +299,7 @@ pub(super) fn rewrite(
                 out.extend(retag(&tag, &[], Kind::Start));
                 for (r, cells) in std::mem::take(&mut edits) {
                     let body = row_cells(&p, r, &cells, styles);
-                    if !body.is_empty() {
+                    if cells.is_empty() || !body.is_empty() {
                         out.extend(format!("<{p}row r=\"{r}\">{body}</{p}row>").into_bytes());
                     }
                 }
@@ -228,7 +312,7 @@ pub(super) fn rewrite(
                 out.extend_from_slice(&xml[last..tag.start]);
                 for (r, cells) in std::mem::take(&mut edits) {
                     let body = row_cells(&p, r, &cells, styles);
-                    if !body.is_empty() {
+                    if cells.is_empty() || !body.is_empty() {
                         out.extend(format!("<{p}row r=\"{r}\">{body}</{p}row>").into_bytes());
                     }
                 }
@@ -298,6 +382,18 @@ pub(super) fn rewrite(
                 if let Some(v) = cells.remove(&c) {
                     let style = tag.attr("s").and_then(|s| s.parse().ok());
                     let end = element_end(xml, &tag).ok_or(Refused::NoSheetData)?;
+                    if let Val::Format(code) = &v {
+                        let index = styles
+                            .as_mut()
+                            .ok_or(Refused::NoSheetData)?
+                            .format_style(style.unwrap_or(0), code)
+                            .to_string();
+                        out.extend_from_slice(&xml[last..tag.start]);
+                        out.extend(retag(&tag, &[("s", Some(&index))], tag.kind));
+                        last = tag.end;
+                        skip_until = end;
+                        continue;
+                    }
                     for inner in tags(&xml[tag.end.min(end)..end]) {
                         if inner.kind != Kind::End && inner.is("f") {
                             formula_replaced = true;
@@ -333,7 +429,7 @@ pub(super) struct Styles {
     pub(super) xml: Vec<u8>,
     xf_fmt: Vec<u32>,
     custom: BTreeMap<u32, String>,
-    added: BTreeMap<u32, u32>,
+    added: BTreeMap<(u32, u32), u32>,
     pub(super) dirty: bool,
 }
 
@@ -436,41 +532,53 @@ impl Styles {
     /// The cell format a set date takes: `base` when it already shows
     /// `yyyy-mm-dd`, else a copy of it that does, added once.
     pub(super) fn date_style(&mut self, base: u32) -> u32 {
-        if self
-            .number_format(base)
-            .is_some_and(|(_, code)| code == DATE_FORMAT)
-        {
+        self.format_style(base, DATE_FORMAT)
+    }
+
+    fn format_style(&mut self, base: u32, code: &str) -> u32 {
+        if self.number_format(base).is_some_and(|(_, fmt)| fmt == code) {
             return base;
         }
-        if let Some(&s) = self.added.get(&base) {
-            return s;
-        }
-        let id = match self.custom.iter().find(|(_, code)| *code == DATE_FORMAT) {
-            Some((id, _)) => *id,
-            None => {
-                let id = self
-                    .custom
-                    .keys()
-                    .copied()
-                    .max()
-                    .map_or(164, |m| m.max(163) + 1);
-                self.add_format(id);
-                id
-            }
+        let id = if code.eq_ignore_ascii_case("General") {
+            0
+        } else if let Some((id, _)) = BUILTIN.iter().find(|(_, fmt)| *fmt == code) {
+            *id
+        } else if let Some((id, _)) = self.custom.iter().find(|(_, fmt)| *fmt == code) {
+            *id
+        } else {
+            let id = self
+                .custom
+                .keys()
+                .next_back()
+                .copied()
+                .unwrap_or(163)
+                .max(163)
+                + 1;
+            self.add_format(id, code);
+            id
         };
+        if self.xf_fmt.get(base as usize) == Some(&id) {
+            return base;
+        }
+        if let Some(index) = self.added.get(&(base, id)) {
+            return *index;
+        }
         let index = self.add_xf(base, id);
-        self.added.insert(base, index);
+        self.added.insert((base, id), index);
         self.dirty = true;
         index
     }
 
-    fn add_format(&mut self, id: u32) {
+    fn add_format(&mut self, id: u32, code: &str) {
         let all: Vec<Tag<'_>> = tags(&self.xml).collect();
         let root = all.iter().find(|t| t.kind == Kind::Start).copied();
         let p = root
             .map(|t| String::from_utf8_lossy(t.prefix()).into_owned())
             .unwrap_or_default();
-        let entry = format!("<{p}numFmt numFmtId=\"{id}\" formatCode=\"{DATE_FORMAT}\"/>");
+        let entry = format!(
+            "<{p}numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
+            escape(code)
+        );
         let open = all
             .iter()
             .find(|t| t.kind == Kind::Start && t.is("numFmts"))
@@ -513,7 +621,7 @@ impl Styles {
             _ => return,
         };
         self.xml = xml;
-        self.custom.insert(id, DATE_FORMAT.to_string());
+        self.custom.insert(id, code.to_string());
     }
 
     fn add_xf(&mut self, base: u32, fmt: u32) -> u32 {
@@ -532,6 +640,7 @@ impl Styles {
         let mut index = 0u32;
         let mut depth = 0usize;
         let mut copy: Option<Vec<u8>> = None;
+        let mut existing = Vec::new();
         let mut close = None;
         for tag in &all[open + 1..] {
             match tag.kind {
@@ -540,8 +649,9 @@ impl Styles {
                     break;
                 }
                 Kind::Start | Kind::Empty if depth == 0 && tag.is("xf") => {
+                    let end = element_end(&self.xml, tag).unwrap_or(tag.end);
+                    existing.push((tag.start, end));
                     if index == base {
-                        let end = element_end(&self.xml, tag).unwrap_or(tag.end);
                         copy = Some(
                             [
                                 retag(tag, &changes, tag.kind),
@@ -564,6 +674,12 @@ impl Styles {
         let Some(close) = close else { return base };
         let p = String::from_utf8_lossy(open_tag.prefix()).into_owned();
         let new_xf = copy.unwrap_or_else(|| format!("<{p}xf numFmtId=\"{fmt}\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>").into_bytes());
+        if let Some(found) = existing
+            .iter()
+            .position(|&(start, end)| self.xml[start..end] == new_xf)
+        {
+            return found as u32;
+        }
         let count = (index + 1).to_string();
         self.xml = [
             &self.xml[..open_tag.start],

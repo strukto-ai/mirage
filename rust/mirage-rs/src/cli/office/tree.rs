@@ -872,6 +872,12 @@ pub(super) fn serialize(t: &Tree) -> Vec<u8> {
     out.into_bytes()
 }
 
+pub(super) fn part_xml(e: E<'_>) -> String {
+    let mut xml = String::new();
+    write_part(e, &[], &mut xml);
+    xml
+}
+
 fn write_part(e: E<'_>, scope: &[(String, String)], out: &mut String) {
     let el = &e.t.nodes[e.id];
     let mut local: Vec<(String, String)> = scope.to_vec();

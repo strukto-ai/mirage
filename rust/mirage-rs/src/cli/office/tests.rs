@@ -107,7 +107,23 @@ fn overwriting_a_formula_or_a_shared_master() {
     let shared = r#"<worksheet><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A3" si="0">B1</f><v>1</v></c></row></sheetData></worksheet>"#;
     let mut edits = Edits::new();
     edits.entry(1).or_default().insert(1, Val::Num("5".into()));
-    assert!(rewrite(shared.as_bytes(), edits, &mut None).is_err());
+    assert!(
+        rewrite(shared.as_bytes(), edits, &mut None)
+            .unwrap()
+            .formula_replaced
+    );
+}
+
+#[test]
+fn overwriting_a_shared_master_preserves_the_followers() {
+    let xml = br#"<x:worksheet xmlns:x="m"><x:sheetData><x:row r="1"><x:c r="B1"><x:f t="shared" ref="B1:B2" si="3">A1+$C$3</x:f><x:v>2</x:v></x:c></x:row><x:row r="2"><x:c r="B2" s="4"><x:f t="shared" si="3"/><x:v>9</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
+    let mut edits = Edits::new();
+    edits.entry(1).or_default().insert(2, Val::Num("8".into()));
+    let out = rewrite(xml, edits, &mut None).unwrap();
+    assert!(out.formula_replaced);
+    let text = String::from_utf8(out.xml).unwrap();
+    assert!(text.contains(r#"<x:c r="B1"><x:v>8</x:v></x:c>"#));
+    assert!(text.contains(r#"<x:c r="B2" s="4"><x:f>A2+$C$3</x:f><x:v>9</x:v></x:c>"#));
 }
 
 #[test]

@@ -129,6 +129,34 @@ OFFICECLI = CLI(
                 ),
             ),
             CommandSpec(
+                name="raw",
+                description="View raw XML of a document part",
+                arguments=(
+                    FILE,
+                    Argument(
+                        "PART",
+                        nargs="?",
+                        metavar="part",
+                        help="Document part or package XML path",
+                    ),
+                    Argument(
+                        "--start",
+                        type="int",
+                        help="Start row number (Excel sheets only)",
+                    ),
+                    Argument(
+                        "--end",
+                        type="int",
+                        help="End row number (Excel sheets only)",
+                    ),
+                    Argument(
+                        "--cols",
+                        help="Column filter, comma-separated (Excel only)",
+                    ),
+                    JSON_FLAG,
+                ),
+            ),
+            CommandSpec(
                 name="get",
                 description="Get a document node by path",
                 arguments=(
@@ -417,6 +445,7 @@ OFFICECLI = CLI(
     handlers={
         "help": CLIHandler(fn=run_help),
         "create": CLIHandler(fn=run_command, write=True),
+        "raw": CLIHandler(fn=run_command),
         "get": CLIHandler(fn=run_command),
         "query": CLIHandler(fn=run_command),
         "set": CLIHandler(fn=run_command, write=True),

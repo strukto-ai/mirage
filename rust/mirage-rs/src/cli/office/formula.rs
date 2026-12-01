@@ -1,0 +1,305 @@
+use std::collections::{HashMap, HashSet};
+
+use super::read::{Doc, Grid};
+use super::sheet::cell_ref;
+
+type Position = (u32, u32);
+type Number = Result<f64, &'static str>;
+
+// An unsupported expression or a dependency cycle leaves the preview unknown.
+// Excel errors, including errors from a referenced cell, are values.
+pub(super) fn evaluate(doc: &Doc, grid: &Grid) -> HashMap<Position, Number> {
+    let mut cells = HashMap::new();
+    let mut formulas = HashMap::new();
+    let mut positions = Vec::new();
+    for cell in grid.cells() {
+        let pos = (cell.row, cell.col);
+        if cell.uncached() {
+            if let Some(formula) = grid.formula_text(cell) {
+                formulas.insert(pos, formula);
+                positions.push(pos);
+            } else {
+                cells.insert(pos, None);
+            }
+        } else {
+            cells.insert(pos, doc.numeric_input(cell));
+        }
+    }
+    let mut calc = Calculator {
+        cells,
+        formulas,
+        active: HashSet::new(),
+        budget: 1_000_000,
+    };
+    let mut result = HashMap::new();
+    for pos in positions {
+        if let Some(value) = calc.value(pos) {
+            result.insert(pos, value);
+        }
+    }
+    result
+}
+
+struct Calculator {
+    cells: HashMap<Position, Option<Number>>,
+    formulas: HashMap<Position, String>,
+    active: HashSet<Position>,
+    budget: usize,
+}
+
+impl Calculator {
+    fn value(&mut self, pos: Position) -> Option<Number> {
+        if let Some(value) = self.cells.get(&pos) {
+            return *value;
+        }
+        let Some(formula) = self.formulas.get(&pos) else {
+            return Some(Ok(0.0));
+        };
+        if self.budget == 0 || self.active.len() >= 48 || !self.active.insert(pos) {
+            return None;
+        }
+        let formula = formula.clone();
+        let mut parser = Parser {
+            rest: formula.as_bytes(),
+            calc: self,
+            depth: 0,
+        };
+        let value = parser.expression(0).filter(|_| parser.peek().is_none());
+        self.active.remove(&pos);
+        self.cells.insert(pos, value);
+        value
+    }
+}
+
+struct Parser<'a> {
+    rest: &'a [u8],
+    calc: &'a mut Calculator,
+    depth: usize,
+}
+
+impl Parser<'_> {
+    fn peek(&mut self) -> Option<u8> {
+        self.rest = self.rest.trim_ascii_start();
+        self.rest.first().copied()
+    }
+
+    fn take(&mut self, token: u8) -> bool {
+        if self.peek() == Some(token) {
+            self.rest = &self.rest[1..];
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expression(&mut self, minimum: u8) -> Option<Number> {
+        if self.depth >= 48 || self.calc.budget == 0 {
+            return None;
+        }
+        self.depth += 1;
+        self.calc.budget -= 1;
+        let mut left = if self.take(b'-') {
+            self.expression(5)?.map(|x| -x)
+        } else if self.take(b'+') {
+            self.expression(5)?
+        } else {
+            self.atom()?
+        };
+        while self.take(b'%') {
+            left = left.map(|x| x / 100.0);
+        }
+        while let Some(op) = self.peek() {
+            let prec = match op {
+                b'+' | b'-' => 1,
+                b'*' | b'/' => 2,
+                b'^' => 3,
+                _ => break,
+            };
+            if prec < minimum {
+                break;
+            }
+            self.rest = &self.rest[1..];
+            let right = self.expression(prec + 1)?;
+            left = left.and_then(|a| {
+                right.and_then(|b| {
+                    let n = match op {
+                        b'+' => a + b,
+                        b'-' => a - b,
+                        b'*' => a * b,
+                        b'/' if b == 0.0 => return Err("#DIV/0!"),
+                        b'/' => a / b,
+                        _ => a.powf(b),
+                    };
+                    if n.is_finite() { Ok(n) } else { Err("#NUM!") }
+                })
+            });
+        }
+        self.depth -= 1;
+        Some(left)
+    }
+
+    fn token(&mut self) -> Option<String> {
+        self.peek()?;
+        let count = self
+            .rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'$' | b'_' | b'.'))
+            .count();
+        if count == 0 {
+            return None;
+        }
+        let token = std::str::from_utf8(&self.rest[..count])
+            .ok()?
+            .to_ascii_uppercase();
+        self.rest = &self.rest[count..];
+        Some(token)
+    }
+
+    fn atom(&mut self) -> Option<Number> {
+        if self.take(b'(') {
+            let value = self.expression(0)?;
+            return self.take(b')').then_some(value);
+        }
+        let start = self.peek()?;
+        if start.is_ascii_digit() || start == b'.' {
+            let mut n = self
+                .rest
+                .iter()
+                .take_while(|b| b.is_ascii_digit() || **b == b'.')
+                .count();
+            if matches!(self.rest.get(n), Some(b'e' | b'E')) {
+                n += 1;
+                if matches!(self.rest.get(n), Some(b'+' | b'-')) {
+                    n += 1;
+                }
+                n += self.rest[n..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+            }
+            let value = std::str::from_utf8(&self.rest[..n])
+                .ok()?
+                .parse::<f64>()
+                .ok()?;
+            self.rest = &self.rest[n..];
+            return value.is_finite().then_some(Ok(value));
+        }
+        let name = self.token()?;
+        if self.take(b'(') {
+            return self.aggregate(&name);
+        }
+        self.calc.value(cell_ref(&name.replace('$', ""))?)
+    }
+
+    fn aggregate(&mut self, name: &str) -> Option<Number> {
+        if !matches!(
+            name,
+            "SUM" | "AVERAGE" | "MIN" | "MAX" | "COUNT" | "ABS" | "ROUND"
+        ) {
+            return None;
+        }
+        let mut args = Vec::new();
+        if !self.take(b')') {
+            loop {
+                let start = self.rest;
+                let from = self.token().and_then(|s| cell_ref(&s.replace('$', "")));
+                let aggregate_ref = matches!(name, "SUM" | "COUNT" | "AVERAGE" | "MIN" | "MAX");
+                let range = if let Some(first) = from {
+                    if self.take(b':') {
+                        if !aggregate_ref {
+                            return None;
+                        }
+                        let last = cell_ref(&self.token()?.replace('$', ""))?;
+                        Some((first, last))
+                    } else if aggregate_ref && matches!(self.peek(), Some(b',' | b')')) {
+                        Some((first, first))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(((r1, c1), (r2, c2))) = range {
+                    let count = (r2.abs_diff(r1) as u64 + 1) * (c2.abs_diff(c1) as u64 + 1);
+                    if count > self.calc.budget as u64 {
+                        return None;
+                    }
+                    self.calc.budget -= count as usize;
+                    for r in r1.min(r2)..=r1.max(r2) {
+                        for c in c1.min(c2)..=c1.max(c2) {
+                            let p = (r, c);
+                            if self.calc.formulas.contains_key(&p)
+                                || self.calc.cells.get(&p).is_some_and(Option::is_some)
+                            {
+                                args.push(self.calc.value(p)?);
+                            }
+                        }
+                    }
+                } else {
+                    self.rest = start;
+                    args.push(self.expression(0)?);
+                }
+                if self.take(b')') {
+                    break;
+                }
+                if !self.take(b',') {
+                    return None;
+                }
+            }
+        }
+        if name == "COUNT" {
+            return Some(Ok(args.iter().filter(|v| v.is_ok()).count() as f64));
+        }
+        let values = match args.into_iter().collect::<NumberList>() {
+            Ok(v) => v,
+            Err(error) => return Some(Err(error)),
+        };
+        let value = match name {
+            "SUM" => values.iter().sum(),
+            "AVERAGE" if values.is_empty() => return Some(Err("#DIV/0!")),
+            "AVERAGE" => values.iter().sum::<f64>() / values.len() as f64,
+            "MIN" => values.into_iter().reduce(f64::min).unwrap_or(0.0),
+            "MAX" => values.into_iter().reduce(f64::max).unwrap_or(0.0),
+            "ABS" if values.len() == 1 => values[0].abs(),
+            "ROUND" if values.len() == 2 => {
+                let scale = 10f64.powf(values[1].trunc());
+                (values[0] * scale).round() / scale
+            }
+            _ => return None,
+        };
+        Some(if value.is_finite() {
+            Ok(value)
+        } else {
+            Err("#NUM!")
+        })
+    }
+}
+
+type NumberList = Result<Vec<f64>, &'static str>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_arithmetic_errors_blank_references_and_cycles() {
+        let mut calc = Calculator {
+            cells: HashMap::from([((1, 1), Some(Ok(4.0))), ((1, 2), None)]),
+            formulas: HashMap::from([
+                ((2, 1), "ROUND(SUM(A1:B1)/3,2)".into()),
+                ((3, 1), "AVERAGE(B1,C1)".into()),
+                ((4, 1), "A1/0".into()),
+                ((5, 1), "A6".into()),
+                ((6, 1), "A5".into()),
+                ((7, 1), "Other!A1".into()),
+            ]),
+            active: HashSet::new(),
+            budget: 1000,
+        };
+        assert_eq!(calc.value((2, 1)), Some(Ok(1.33)));
+        assert_eq!(calc.value((3, 1)), Some(Err("#DIV/0!")));
+        assert_eq!(calc.value((4, 1)), Some(Err("#DIV/0!")));
+        assert_eq!(calc.value((5, 1)), None);
+        assert_eq!(calc.value((7, 1)), None);
+    }
+}

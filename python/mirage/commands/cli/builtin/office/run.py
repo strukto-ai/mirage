@@ -73,6 +73,11 @@ async def run_command(
         config["to"] = flags.as_str("to")
     if name == "swap":
         config["path2"] = texts[1] if len(texts) > 1 else ""
+    if name == "raw":
+        config["path"] = texts[0] if texts else "/document"
+        config["start"] = flags.as_int("start")
+        config["end"] = flags.as_int("end")
+        config["cols"] = flags.as_str("cols")
     if name == "get":
         config["depth"] = flags.as_int("depth")
     if name == "query":
