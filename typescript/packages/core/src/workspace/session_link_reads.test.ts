@@ -71,32 +71,57 @@ function sourceFiles(dir: string): string[] {
   return out.sort()
 }
 
+// What may open a string or a comment, and what may end each kind of string.
+const OPENER = /['"`/]/g
+const STRING_END: Record<string, RegExp> = {
+  "'": /[\\']/g,
+  '"': /[\\"]/g,
+  '`': /[\\`]/g,
+}
+
 /**
  * The source with its comments blanked out, newlines kept, so a word in a
- * comment is no read and an apostrophe there opens no string.
+ * comment is no read and an apostrophe there opens no string. It jumps from
+ * one quote or slash to the next and copies the runs between them whole,
+ * since a walk of every character is most of this test's time, more so
+ * under coverage.
  */
 function code(text: string): string {
-  let out = ''
-  for (let i = 0; i < text.length; i += 1) {
+  const parts: string[] = []
+  let from = 0
+  OPENER.lastIndex = 0
+  for (let found = OPENER.exec(text); found !== null; found = OPENER.exec(text)) {
+    const i = found.index
     const ch = text[i] ?? ''
-    if (ch === "'" || ch === '"' || ch === '`') {
+    const stringEnd = STRING_END[ch]
+    if (stringEnd !== undefined) {
       let end = i + 1
-      while (end < text.length && text[end] !== ch) end += text[end] === '\\' ? 2 : 1
-      out += text.slice(i, end + 1)
-      i = end
+      for (;;) {
+        stringEnd.lastIndex = end
+        const stop = stringEnd.exec(text)
+        if (stop === null) {
+          end = text.length
+          break
+        }
+        if (text[stop.index] === ch) {
+          end = stop.index
+          break
+        }
+        end = stop.index + 2
+      }
+      OPENER.lastIndex = end + 1
       continue
     }
     const close = text.startsWith('//', i) ? '\n' : text.startsWith('/*', i) ? '*/' : null
-    if (close === null) {
-      out += ch
-      continue
-    }
+    if (close === null) continue
     const end = text.indexOf(close, i + 2)
     const stop = end < 0 ? text.length : close === '\n' ? end : end + 2
-    out += text.slice(i, stop).replace(/[^\n]/g, ' ')
-    i = stop - 1
+    parts.push(text.slice(from, i), text.slice(i, stop).replace(/[^\n]/g, ' '))
+    from = stop
+    OPENER.lastIndex = stop
   }
-  return out
+  parts.push(text.slice(from))
+  return parts.join('')
 }
 
 /**
@@ -185,9 +210,9 @@ function wholeTableReads(): string[] {
 }
 
 describe('session link reads', () => {
-  // It reads and scans every source file: under 1 s on a laptop, 2.8 to 3.8 s
-  // on a CI shard under coverage, and 5.5 s on a loaded one, past vitest's 5 s
-  // default.
+  // It reads and scans every source file, about 0.2 s on a laptop with or
+  // without coverage. A loaded CI shard under coverage has run it six times
+  // slower than a laptop, so it keeps room past vitest's 5 s default.
   it('links above the dispatcher are the session’s', () => {
     expect(
       wholeTableReads(),
