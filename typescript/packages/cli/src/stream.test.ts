@@ -140,6 +140,37 @@ describe('stream response', () => {
 })
 
 describe('stream HTTP lifecycle', () => {
+  it('times out if a remote peer never sends response headers', async () => {
+    vi.useFakeTimers()
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          const fallback = setTimeout(() => {
+            reject(new Error('the request was not aborted'))
+          }, 61_000)
+          init?.signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(fallback)
+              reject(new DOMException('aborted', 'AbortError'))
+            },
+            { once: true },
+          )
+        }),
+    )
+    const url = 'https://mirage.invalid'
+    const client = new DaemonClient({ context: 'local', url, authToken: '', idleGraceSeconds: 30 })
+    try {
+      const task = streamShell(client, '/shell?stream=true', { command: 'cat' }, false)
+      const failure = expect(task).rejects.toThrow(`Request to ${url} failed`)
+      await vi.advanceTimersByTimeAsync(61_000)
+      await failure
+    } finally {
+      fetch.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('ends when the line does while stdin stays open', async () => {
     let hungUp!: () => void
     const hangUp = new Promise<void>((resolve) => {

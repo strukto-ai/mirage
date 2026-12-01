@@ -14,6 +14,7 @@
 
 import os
 
+import httpx
 import typer
 
 from mirage.cli import acp as acp_module
@@ -31,9 +32,10 @@ from mirage.cli import ssh as ssh_module
 from mirage.cli import tools as tools_module
 from mirage.cli import vfs as vfs_module
 from mirage.cli import workspace as workspace_module
-from mirage.cli.client import DaemonUnreachable
+from mirage.cli.client import DaemonUnreachable, request_failed
 from mirage.cli.credentials import ContextError, LoginError
 from mirage.cli.env import ENV_CONTEXT
+from mirage.cli.settings import is_local_url
 from mirage.server.daemon_config import DaemonConfigError
 
 app = typer.Typer(
@@ -94,8 +96,7 @@ app.command("whoami")(login_module.whoami_cmd)
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point that turns config and context errors into clean
-    exit-2 lines and
-    an unreachable daemon or an ended login into a clean exit-1 line.
+    exit-2 lines and daemon, transport, and login failures into exit-1 lines.
 
     Args:
         argv (list[str] | None): the arguments after the program name;
@@ -108,6 +109,12 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(2) from e
     except (DaemonUnreachable, LoginError) as e:
         typer.echo(str(e), err=True)
+        raise SystemExit(1) from e
+    except httpx.TransportError as e:
+        url = e.request.url
+        if is_local_url(str(url)):
+            raise
+        typer.echo(str(request_failed(url)), err=True)
         raise SystemExit(1) from e
 
 

@@ -5,8 +5,10 @@ import type { PolicyDecision } from '@struktoai/mirage-core/types'
 import { decisionLine } from '@struktoai/mirage-core/workspace/tools/io_text'
 import type { DaemonClient } from './client.ts'
 import { exitCodeFromResponse, handleResponse } from './output.ts'
+import { isLocalUrl } from './settings.ts'
 
 const MAX_RECORD_BYTES = 1024 * 1024
+const REMOTE_OPEN_TIMEOUT_SECONDS = 60
 
 interface Completion {
   status: 'done' | 'failed' | 'canceled'
@@ -131,19 +133,29 @@ export async function streamShell(
   process.stderr.on('error', outputFailure)
   process.on('SIGINT', interrupt)
   try {
-    const response = piped
-      ? await client.requestUpload(
-          'POST',
-          path,
-          payload,
-          { name: 'stdin', data: process.stdin },
-          stop.signal,
-        )
-      : await client.request('POST', path, {
-          body: JSON.stringify(payload),
-          signal: stop.signal,
-          timeoutMs: null,
-        })
+    const opening = isLocalUrl(client.settings.url)
+      ? undefined
+      : setTimeout(() => {
+          stop.abort()
+        }, REMOTE_OPEN_TIMEOUT_SECONDS * 1000)
+    let response: Response
+    try {
+      response = piped
+        ? await client.requestUpload(
+            'POST',
+            path,
+            payload,
+            { name: 'stdin', data: process.stdin },
+            stop.signal,
+          )
+        : await client.request('POST', path, {
+            body: JSON.stringify(payload),
+            signal: stop.signal,
+            timeoutMs: null,
+          })
+    } finally {
+      clearTimeout(opening)
+    }
     if (response.status === 499) return INTERRUPTED_STATUS
     if (!response.ok) await handleResponse(response)
     if (response.body === null) throw new Error('daemon stream ended without a completion record')

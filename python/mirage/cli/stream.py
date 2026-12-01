@@ -12,8 +12,9 @@ from urllib.request import getproxies_environment, proxy_bypass
 
 import aiohttp
 
-from mirage.cli.client import DaemonClient
+from mirage.cli.client import DaemonClient, request_failed
 from mirage.cli.output import error_message, exit_code_from_response
+from mirage.cli.settings import is_local_url
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.types import Matched, PolicyDecision
@@ -22,6 +23,7 @@ from mirage.workspace.tools.io_text import decision_line
 logger = logging.getLogger(__name__)
 
 MAX_RECORD_BYTES = 1024 * 1024
+REMOTE_OPEN_TIMEOUT_SECONDS = 60
 
 
 async def _ready(fd: int, writing: bool) -> None:
@@ -265,19 +267,24 @@ async def stream_shell(
             await _write(stderr_fd, data)
 
     url = client.settings.url.rstrip("/") + path
+    remote = not is_local_url(client.settings.url)
     proxy, proxy_auth = proxy_for(url)
     try:
         async with aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=None),
         ) as session:
-            async with session.post(
-                url,
-                headers=headers,
-                data=body,
-                proxy=proxy,
-                proxy_auth=proxy_auth,
-                json=payload if body is None else None,
-            ) as response:
+            async with asyncio.timeout(
+                REMOTE_OPEN_TIMEOUT_SECONDS if remote else None
+            ):
+                response = await session.post(
+                    url,
+                    headers=headers,
+                    data=body,
+                    proxy=proxy,
+                    proxy_auth=proxy_auth,
+                    json=payload if body is None else None,
+                )
+            async with response:
                 if response.status == 499:
                     return INTERRUPTED_STATUS
                 if response.status >= 400:
@@ -286,7 +293,9 @@ async def stream_shell(
                 terminal = await consume_stream(
                     response.content.iter_chunked(CHUNK_SIZE), stdout, stderr
                 )
-    except aiohttp.ClientError as exc:
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        if remote:
+            raise request_failed(url) from exc
         raise RuntimeError(f"daemon stream failed: {exc}") from exc
     if terminal["status"] == "failed":
         raise RuntimeError(f"shell failed: {terminal['error']}")

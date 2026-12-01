@@ -1440,6 +1440,11 @@
     "PlainLoader": "PyYAML drops a resolver by subclassing its loader; the TypeScript yaml package filters its tags in the parse options."
    }
   },
+  "cli/client": {
+   "typescript_only": {
+    "withResponseBody": "Node fetch exposes the Response before its body is read. The wrapper translates transport failures from body reads while keeping the Fetch Response interface. Python handles read failures through HTTPX and aiohttp."
+   }
+  },
   "cli/main": {
    "python_only": {
     "root": "The Typer callback that takes the root --context option; commander takes it with a preAction hook in buildProgram."

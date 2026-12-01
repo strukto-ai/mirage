@@ -15,7 +15,7 @@
 import { fstatSync, statSync } from 'node:fs'
 import { devNull } from 'node:os'
 import type { Command } from 'commander'
-import { makeClient } from './client.ts'
+import { DaemonUnreachable, makeClient } from './client.ts'
 import { resolveWorkspace } from './settings.ts'
 import { emit, fail } from './output.ts'
 import { answer, post, WORKSPACE_FLAGS, WORKSPACE_HELP } from './vfs.ts'
@@ -142,6 +142,7 @@ export function registerShellCommand(parent: Command): void {
             opts.json === true,
           )
         } catch (error) {
+          if (error instanceof DaemonUnreachable) throw error
           fail(error instanceof Error ? error.message : String(error), 2)
         }
       },

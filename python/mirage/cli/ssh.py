@@ -17,7 +17,7 @@ from urllib.parse import quote
 
 import typer
 
-from mirage.cli.client import DaemonUnreachable, make_client
+from mirage.cli.client import DaemonUnreachable, make_client, request_failed
 from mirage.cli.output import fail
 
 
@@ -45,6 +45,7 @@ def ssh_proxy_cmd(
     )
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     from mirage.server.ssh.relay import (  # noqa: PLC0415 - cold start
+        TunnelConnectFailed,
         TunnelRefused,
         relay_ssh,
     )
@@ -53,6 +54,8 @@ def ssh_proxy_cmd(
         asyncio.run(relay_ssh(url, headers))
     except TunnelRefused as e:
         fail(f"ssh-proxy: {e}")
+    except TunnelConnectFailed as e:
+        raise request_failed(base) from e
 
 
 def codex_exec_cmd(

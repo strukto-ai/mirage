@@ -76,6 +76,7 @@ class _Daemon:
     reachable, and the calls it got."""
 
     def __init__(self) -> None:
+        self.url = URL
         self.answers: dict[str, _Answer | Exception] = {}
         self.reachable = False
         self.calls: list[tuple[str, str]] = []
@@ -88,7 +89,7 @@ class _Daemon:
 class _Client:
     def __init__(self, daemon: _Daemon) -> None:
         self.daemon = daemon
-        self.settings = SimpleNamespace(url=URL)
+        self.settings = SimpleNamespace(url=daemon.url)
 
     def __enter__(self) -> "_Client":
         return self
@@ -202,6 +203,18 @@ def test_restart_leaves_the_spawn_to_the_next_command(daemon):
     assert result.exit_code == 0
     assert json.loads(result.output)["spawned_fresh"] is False
     assert daemon.calls == [("POST", "/v1/daemon/shutdown")]
+    assert daemon.spawned == 0
+
+
+@pytest.mark.parametrize("flags", [(), ("--eager",)])
+def test_restart_refuses_a_remote_context(daemon, flags):
+    daemon.url = "https://mirage.invalid"
+    result = _run("restart", *flags)
+    assert result.exit_code == 1
+    assert result.stderr == (
+        "Switch to a local context before restarting the daemon.\n"
+    )
+    assert daemon.calls == []
     assert daemon.spawned == 0
 
 

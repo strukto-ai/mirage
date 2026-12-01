@@ -25,6 +25,11 @@ export class TunnelRefused extends Error {
   }
 }
 
+/** The transport failed before opening the tunnel. */
+export class TunnelConnectFailed extends Error {
+  override readonly name = 'TunnelConnectFailed'
+}
+
 /**
  * The message of an upgrade's error body, or the body's text when it is
  * not the server's JSON error. Mirrors Python's `refusal_message`.
@@ -46,7 +51,7 @@ export function refusalMessage(body: string): string {
  * over the server's HTTPS port, logged in by the bearer token instead of a
  * key. `url` is the workspace's `/v1/workspaces/:id/ssh` URL as `ws://` or
  * `wss://`. Rejects with `TunnelRefused` when the server answers the
- * upgrade with an error.
+ * upgrade with an error, and `TunnelConnectFailed` on a transport failure.
  */
 export async function relaySsh(url: string, headers: Record<string, string>): Promise<void> {
   const ws = new WebSocket(url, { headers, perMessageDeflate: false })
@@ -71,22 +76,35 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
     }
   })
   await new Promise<void>((resolve, reject) => {
+    const fail = (error: TunnelConnectFailed | TunnelRefused): void => {
+      clearTimeout(deadline)
+      reject(error)
+    }
+    const transportFailed = (cause: Error): void => {
+      fail(new TunnelConnectFailed(cause.message, { cause }))
+    }
+    const deadline = setTimeout(() => {
+      fail(new TunnelConnectFailed('Opening handshake has timed out'))
+      ws.terminate()
+    }, 10_000)
     ws.once('open', () => {
+      clearTimeout(deadline)
       resolve()
     })
     ws.once('unexpected-response', (req, res) => {
       let body = ''
       res.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      res.once('error', transportFailed)
       res.on('end', () => {
         req.destroy()
-        reject(
+        fail(
           new TunnelRefused(
             `the server refused: ${String(res.statusCode)} ${refusalMessage(body)}`,
           ),
         )
       })
     })
-    ws.once('error', reject)
+    ws.once('error', transportFailed)
   })
   const forward = (chunk: Buffer): void => {
     process.stdin.pause()
