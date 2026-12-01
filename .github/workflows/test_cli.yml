@@ -62,14 +62,17 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     permissions:
+      contents: read
+      actions: read
       pull-requests: read
     outputs:
-      hit: ${{ steps.filter.outputs.hit }}
+      hit: ${{ steps.filter.outputs.hit || steps.tested.outputs.hit }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           # A '!' rule drops a file even when another rule matched it.
           predicate-quantifier: some-with-excludes
@@ -107,9 +110,26 @@ jobs:
               - '!python/**/README.md'
               - '!typescript/**/README.md'
 
+      # A pull request run keeps a record of the tree it tests and the groups
+      # above that its filter selected. A push to main looks for a green
+      # record of the tree it holds and answers `tested` for each group that
+      # ran on it, which the jobs below then leave out; a group the pull
+      # request did not run, or a push with no such record, runs as before.
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/tested-tree
+            scripts/ci_tested_tree.py
+      - uses: ./.github/actions/tested-tree
+        id: tested
+        with:
+          groups: ${{ toJSON(steps.filter.outputs) }}
+
   typescript-build:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: TypeScript build bootstrap
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -151,7 +171,7 @@ jobs:
   # drives the most CLI invocations of any battery, sits alone on its own leg.
   cross-parity:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: CLI feature parity
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -463,7 +483,7 @@ jobs:
     # In run 37896684397 the bootstrap queued for 4m08s, built for 1m44s,
     # then these jobs queued again. Build locally on these longest legs.
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: Access (${{ matrix.deployment }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -484,7 +504,7 @@ jobs:
 
   cross-snapshot:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: Cross-language snapshot and store interop
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -570,7 +590,7 @@ jobs:
 
   cross-ref-fuse:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: CLI, VFS and runtime ref, env and FUSE batteries
     runs-on: ubuntu-latest
     timeout-minutes: 30

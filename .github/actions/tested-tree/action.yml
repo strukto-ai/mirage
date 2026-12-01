@@ -1,0 +1,85 @@
+name: Tested tree
+description: >-
+  Lets a push to main skip the job groups a pull request ran on the same
+  tree. In a pull request run it keeps a record of the tree under test and
+  the groups the path filter selected; on a push to main it looks for a
+  green record of main's tree and names the groups it covers. The job
+  checks out this action and scripts/ci_tested_tree.py first.
+inputs:
+  groups:
+    description: >-
+      The path filter's outputs as JSON (`toJSON(steps.filter.outputs)`).
+      Read in a pull request run only.
+    default: "{}"
+# One output per group name any workflow's path filter uses: a composite
+# action cannot declare them from its input. Each is `tested` or empty.
+# scripts/ci_tested_tree.py holds the same list and fails a pull request
+# whose filter has a name missing from it.
+outputs:
+  battery:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.battery }}
+  cloudflare:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.cloudflare }}
+  database:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.database }}
+  fuse:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.fuse }}
+  hit:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.hit }}
+  hosting:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.hosting }}
+  installer:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.installer }}
+  observability:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.observability }}
+  runtime:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.runtime }}
+  shared_full:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.shared_full }}
+  ts:
+    description: "`tested` when a green pull request run covered it on this tree."
+    value: ${{ steps.tested.outputs.ts }}
+runs:
+  using: composite
+  steps:
+    - name: Record the tree this run tests
+      if: github.event_name == 'pull_request'
+      id: record
+      shell: bash
+      env:
+        FILTER_OUTPUTS: ${{ inputs.groups }}
+      run: python3 scripts/ci_tested_tree.py record --groups "$FILTER_OUTPUTS" --out "$RUNNER_TEMP/tested-tree"
+
+    # A record that fails to upload costs main one run of what it would have
+    # skipped, so it does not fail the pull request.
+    - name: Keep the record
+      if: github.event_name == 'pull_request'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.record.outputs.name }}
+        path: ${{ runner.temp }}/tested-tree/record.json
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
+
+    # The script answers nothing when anything is in doubt, and a group with
+    # no answer runs.
+    - name: Look for a green pull request run of this tree
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      id: tested
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BEFORE: ${{ github.event.before }}
+      run: python3 scripts/ci_tested_tree.py lookup

@@ -33,15 +33,18 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     permissions:
+      contents: read
+      actions: read
       pull-requests: read
     outputs:
-      hit: ${{ steps.filter.outputs.hit }}
-      installer: ${{ steps.filter.outputs.installer }}
+      hit: ${{ steps.filter.outputs.hit || steps.tested.outputs.hit }}
+      installer: ${{ steps.filter.outputs.installer || steps.tested.outputs.installer }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           # A '!' rule drops a file even when another rule matched it.
           predicate-quantifier: some-with-excludes
@@ -64,9 +67,26 @@ jobs:
               - '!python/**/README.md'
               - '!typescript/**/README.md'
 
+      # A pull request run keeps a record of the tree it tests and the groups
+      # above that its filter selected. A push to main looks for a green
+      # record of the tree it holds and answers `tested` for each group that
+      # ran on it, which the jobs below then leave out; a group the pull
+      # request did not run, or a push with no such record, runs as before.
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/tested-tree
+            scripts/ci_tested_tree.py
+      - uses: ./.github/actions/tested-tree
+        id: tested
+        with:
+          groups: ${{ toJSON(steps.filter.outputs) }}
+
   installer:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.installer == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.installer != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.installer == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -89,6 +109,8 @@ jobs:
             exit 1
           fi
 
+  # Runs on every push to main, whatever the record of its tree says: it
+  # saves the release build of mirage._rs that pull requests restore.
   python-install:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
@@ -223,7 +245,7 @@ jobs:
 
   ts-install:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

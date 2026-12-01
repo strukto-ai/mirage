@@ -59,14 +59,17 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     permissions:
+      contents: read
+      actions: read
       pull-requests: read
     outputs:
-      hit: ${{ steps.filter.outputs.hit }}
+      hit: ${{ steps.filter.outputs.hit || steps.tested.outputs.hit }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           # A '!' rule drops a file even when another rule matched it.
           predicate-quantifier: some-with-excludes
@@ -95,6 +98,23 @@ jobs:
               - '!integ/README.md'
               - '!integ/runtime/**/README.md'
 
+      # A pull request run keeps a record of the tree it tests and the groups
+      # above that its filter selected. A push to main looks for a green
+      # record of the tree it holds and answers `tested` for each group that
+      # ran on it, which the jobs below then leave out; a group the pull
+      # request did not run, or a push with no such record, runs as before.
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/tested-tree
+            scripts/ci_tested_tree.py
+      - uses: ./.github/actions/tested-tree
+        id: tested
+        with:
+          groups: ${{ toJSON(steps.filter.outputs) }}
+
   # Two halves of the test files (tests/conftest.py's --shard): coverage
   # tracing more than doubles pytest's time, which one runner took past 22
   # minutes. A half imports only its own files; importing all of them to run
@@ -102,7 +122,7 @@ jobs:
   # mypy, the cleanup check and the examples run once, in the first half.
   test:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: test (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -351,7 +371,7 @@ jobs:
   # own spends setting up.
   runtime:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hit != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hit == 'true') }}
     name: runtime, isolated installs and audit
     runs-on: ubuntu-latest
     timeout-minutes: 30

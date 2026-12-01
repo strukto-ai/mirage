@@ -56,22 +56,25 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'workflow_dispatch'
     permissions:
+      contents: read
+      actions: read
       pull-requests: read
     outputs:
-      ts: ${{ steps.filter.outputs.ts }}
-      battery: ${{ steps.filter.outputs.battery }}
-      hosting: ${{ steps.filter.outputs.hosting }}
-      cloudflare: ${{ steps.filter.outputs.cloudflare }}
-      database: ${{ steps.filter.outputs.database }}
-      fuse: ${{ steps.filter.outputs.fuse }}
-      observability: ${{ steps.filter.outputs.observability }}
-      runtime: ${{ steps.filter.outputs.runtime }}
-      shared_full: ${{ steps.filter.outputs.shared_full }}
+      ts: ${{ steps.filter.outputs.ts || steps.tested.outputs.ts }}
+      battery: ${{ steps.filter.outputs.battery || steps.tested.outputs.battery }}
+      hosting: ${{ steps.filter.outputs.hosting || steps.tested.outputs.hosting }}
+      cloudflare: ${{ steps.filter.outputs.cloudflare || steps.tested.outputs.cloudflare }}
+      database: ${{ steps.filter.outputs.database || steps.tested.outputs.database }}
+      fuse: ${{ steps.filter.outputs.fuse || steps.tested.outputs.fuse }}
+      observability: ${{ steps.filter.outputs.observability || steps.tested.outputs.observability }}
+      runtime: ${{ steps.filter.outputs.runtime || steps.tested.outputs.runtime }}
+      shared_full: ${{ steps.filter.outputs.shared_full || steps.tested.outputs.shared_full }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
+        if: github.event_name == 'pull_request'
         with:
           # A filter with no '!' rule matches exactly as under 'some'; a '!'
           # rule drops a file even when another rule of its filter matched it.
@@ -498,6 +501,26 @@ jobs:
               - '!python/mirage/{server,cli,agents}/**'
               - '!typescript/packages/{server,cli,cloudflare,claude-agent-sdk,claude-managed-agents,dsh,langchain,mastra,openai-agents,opencode,pi,pi-durable,vercel}/**'
 
+      # A pull request run keeps a record of the tree it tests and the groups
+      # above that its filter selected. A push to main looks for a green
+      # record of the tree it holds and answers `tested` for each group that
+      # ran on it, which the jobs below then leave out; a group the pull
+      # request did not run, or a push with no such record, runs as before.
+      - uses: actions/checkout@v7
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions/tested-tree
+            scripts/ci_tested_tree.py
+      - uses: ./.github/actions/tested-tree
+        id: tested
+        with:
+          groups: ${{ toJSON(steps.filter.outputs) }}
+
+  # Runs on every push to main, whatever the record of its tree says: after
+  # a change under rust/ it saves the wasm modules and the Linux build of
+  # mirage._rs that pull requests restore from main's cache.
   typescript-build:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.hosting == 'true' || needs.changes.outputs.cloudflare == 'true' || needs.changes.outputs.database == 'true' || needs.changes.outputs.fuse == 'true' || needs.changes.outputs.observability == 'true' || needs.changes.outputs.runtime == 'true') }}
@@ -566,7 +589,7 @@ jobs:
   # Redis: they took a minute of a runner that spent another on setup.
   integ-hosting:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.hosting != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.hosting == 'true') }}
     name: integ-hosting and integ-interrupt
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -687,7 +710,7 @@ jobs:
 
   integ-cloudflare:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.cloudflare == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.cloudflare != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.cloudflare == 'true') }}
     name: integ-cloudflare (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -730,7 +753,7 @@ jobs:
 
   integ-ts:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.ts != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.ts == 'true') }}
     runs-on: ubuntu-latest
     # A cold build of the embedded WASM modules takes about 15 minutes
     # before the Nextcloud battery can start.
@@ -995,7 +1018,7 @@ jobs:
   # battery, and new core targets automatically run in exactly one shard.
   integ-shared-py:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -1107,7 +1130,7 @@ jobs:
   # checks start their own fakes; they do not need the shared service fleet.
   integ-selftests:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true' || needs.changes.outputs.runtime == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1268,7 +1291,7 @@ jobs:
 
   integ-shared-ts:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -1397,7 +1420,7 @@ jobs:
   # single-language regression still reports both languages.
   integ-database:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.database == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.database != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.database == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -1532,7 +1555,7 @@ jobs:
 
   integ-data:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -1591,7 +1614,7 @@ jobs:
   # load. The notion battery rides with them for its node fake.
   integ-tidb-filesystem:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     name: integ-tidb-filesystem and integ-events
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1874,7 +1897,7 @@ jobs:
 
   integ-fuse:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.fuse == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.fuse != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.fuse == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1940,6 +1963,11 @@ jobs:
             | tee /dev/stderr \
             | ../python/.venv/bin/python check_json.py fuse/truth_fuse.json
 
+  # This one and integ-fskit-macos run on every push to main, whatever the
+  # record of its tree says: they save the Windows and macOS builds of
+  # mirage._rs. A pull request reads only main's cache and its own, so
+  # without main's entry each one would build both again, eight minutes
+  # apiece.
   integ-fuse-windows:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.fuse == 'true') }}
@@ -2126,7 +2154,7 @@ jobs:
   # integ/runtime joins a leg instead of leaving CI.
   integ-runtime:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -2556,7 +2584,7 @@ jobs:
   # four minutes was setup.
   integ-sandboxes:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.runtime != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.runtime == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -2783,7 +2811,7 @@ jobs:
 
   integ-observability:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.observability == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.observability != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.observability == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -2876,7 +2904,7 @@ jobs:
   # starts only the fake servers that family needs rather than the whole fleet.
   integ-facets:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One job for the six small facets and W&B: each leg of the old matrix
@@ -3179,7 +3207,7 @@ jobs:
 
   integ-shell-coverage:
     needs: [changes, typescript-build]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
+    if: ${{ !cancelled() && needs.changes.outputs.battery != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.battery == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
