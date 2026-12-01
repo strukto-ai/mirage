@@ -14,6 +14,7 @@
 
 import asyncio
 import importlib
+import json
 import logging
 import re
 import uuid
@@ -67,6 +68,7 @@ from mirage.machine.constants import (
 from mirage.machine.types import MachinePipe, MountType, Transport
 from mirage.mount.changes import SERVED_BY
 from mirage.mount.types import ServedPrefix
+from mirage.policy.types import Outcome, Scope
 from mirage.rs.policy import rule_table
 from mirage.runtime.binding import (
     WorkspaceBinding,
@@ -79,6 +81,7 @@ from mirage.types import FileType, JsonValue
 from mirage.utils.quote import single_quote
 from mirage.workspace.files import Files, reader_of
 from mirage.workspace.session import SessionState
+from mirage.workspace.session.serialize import rule_to_dict
 from mirage.workspace.types import MountRow
 
 logger = logging.getLogger(__name__)
@@ -117,10 +120,28 @@ def view_of(session: SessionState) -> tuple[JsonValue, ...]:
     session it first served runs there too, and that session stays the one
     compared against.
 
+    Its decisions are the answers a served op could meet: each
+    session-scope allow, by rule, and each question or once answer about
+    an op, by the session holding it, so no sibling shares a view while
+    one is open. Session-scope denials and asks about a command or a line
+    never answer a served op.
+
     Args:
         session (SessionState): the session a line runs as.
     """
+    grants = {
+        json.dumps(
+            rule_to_dict(d.rule)
+            if d.scope is Scope.SESSION
+            else [d.session_id, d.id],
+            sort_keys=True,
+        )
+        for d in session.decisions
+        if (d.scope is Scope.SESSION and d.outcome is Outcome.ALLOW)
+        or (d.scope is Scope.ONCE and not (d.command or d.cwd))
+    }
     record = session.to_dict(variables=False)
+    record["decisions"] = sorted(grants)
     return tuple(record.get(key) for key in VIEW_KEYS)
 
 
