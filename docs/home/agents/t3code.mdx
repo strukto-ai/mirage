@@ -37,10 +37,11 @@ lists each agent's command and what `mirage acp` changes.
 ## MCP
 
 t3code's built-in providers load MCP servers from their own config on the
-environment. Add the workspace there, as for Claude Code:
+environment. Add the workspace there for every project, with Claude Code's
+user scope:
 
 ```bash
-claude mcp add mirage -- mirage mcp -w demo
+claude mcp add -s user mirage -- mirage mcp -w demo
 ```
 
 The provider keeps its own tools as well, so it also works on the

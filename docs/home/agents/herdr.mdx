@@ -86,7 +86,11 @@ mounts:
   /tmp: { vfs: ram, mode: write }
 ```
 
-To mount more, press `e`, add them, then press `n`.
+To mount more, press `e`, add them, then press `n`. A workspace keeps the
+config it was created with, so to change one that exists, delete it with `d`
+first. Deleting drops its sessions, history and the files in its `ram` mounts,
+such as `/tmp`; files on `disk` mounts stay on the host. Copy what you need
+from a `ram` mount to a `disk` mount first.
 
 Codex reads its environment from `CODEX_HOME`, so each workspace gets its
 own under herdr's plugin state folder. It links your `auth.json`,
@@ -106,8 +110,9 @@ The plugin sends an agent's commands to the workspace. The other two ways
 in need no plugin:
 
 - **MCP.** Add `mirage mcp -w <workspace>` to the agent
-  ([Claude Code](/home/agents/claude-code#mcp), [Codex](/home/agents/codex#mcp)),
-  and every pane that runs it gets that workspace's tools. Mirage's agent
+  ([Claude Code](/home/agents/claude-code#mcp) with `claude mcp add -s user`,
+  [Codex](/home/agents/codex#mcp)), and every pane that runs it gets that
+  workspace's tools. Mirage's agent
   plugins serve their own workspace from `.mirage/workspace.yaml` instead.
 - **FUSE.** Mount the workspace as a folder
   ([Claude Code](/home/agents/claude-code#fuse), [Codex](/home/agents/codex#fuse))

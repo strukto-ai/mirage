@@ -166,8 +166,9 @@ Writes a file, creating missing parent directories. To replace a file that
 exists, `read` all of it first; the write fails if it changed since. Use
 [`edit`](#edit) to change part of a file.
 
-<ParamField body="path" type="string" required>Absolute path of the file.</ParamField>
-<ParamField body="content" type="string" required>The text to write.</ParamField>
+<ParamField body="path" type="string">Absolute path of the file.</ParamField>
+<ParamField body="content" type="string">The text to write.</ParamField>
+<ParamField body="files" type="object[]">Several files in one call, each `{path, content}`, in place of `path` and `content`. Every file is checked first, and none is written if a check fails. A write that fails after the checks leaves the others written; the answer names each file written and each not.</ParamField>
 
 ```text
 Written: /data/a.py
@@ -178,10 +179,11 @@ Written: /data/a.py
 Replaces a string in a file. Fails if the file changed since it was read, or if
 `old_string` is missing or appears more than once without `replace_all`.
 
-<ParamField body="path" type="string" required>Absolute path of the file.</ParamField>
-<ParamField body="old_string" type="string" required>The exact text to replace.</ParamField>
-<ParamField body="new_string" type="string" required>The text to put in its place.</ParamField>
+<ParamField body="path" type="string">Absolute path of the file.</ParamField>
+<ParamField body="old_string" type="string">The exact text to replace.</ParamField>
+<ParamField body="new_string" type="string">The text to put in its place.</ParamField>
 <ParamField body="replace_all" type="boolean" default="false">Replace every occurrence.</ParamField>
+<ParamField body="edits" type="object[]">Several edits in one call, in one file or many, each `{path, old_string, new_string, replace_all}`, in place of the fields above. Edits to one file apply in order. A changed file or an edit that does not match writes nothing; a write that fails after that leaves the others written, and the answer names each file.</ParamField>
 
 ```text
 Edited: /data/a.py (1 occurrence(s))

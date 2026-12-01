@@ -81,9 +81,11 @@ print(result["messages"][-1].text)
 tools.close()
 ```
 
-`mirage mcp` starts the Mirage server when it is not running.
+`mirage mcp` starts the Mirage server on this machine when it is not running. A restarted server keeps its workspaces stopped: start this one again with `mirage workspace start haystack`.
 
-For a server elsewhere, add the URL's host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server), create `haystack` there after [`mirage login https://mirage.example.com`](/home/access/cli#log-in) (on a server with a shared token, `mirage login https://mirage.example.com --token -` with that token), and connect by URL with the same [token](/home/access/mcp#auth) in `MIRAGE_TOKEN`:
+For a server elsewhere, add the URL's host name to the server's [`MIRAGE_ALLOWED_HOSTS`](/home/access/http#launch-a-server), and create `haystack` there after [`mirage login https://mirage.example.com`](/home/access/cli#log-in) (on a server with a shared token, `mirage login https://mirage.example.com --token -` with that token). The same `StdioServerInfo` then reaches it: `mirage mcp` sends the login's [token](/home/access/mcp#auth).
+
+To connect by URL instead, from a machine without the Mirage CLI, put a token the server accepts in `MIRAGE_TOKEN`: its shared token, or in [`jwt` mode](/home/access/http#jwt) a JWT for the account that created `haystack`:
 
 ```python
 from haystack.utils import Secret

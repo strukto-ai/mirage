@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import io
 import os
 import shlex
 
@@ -84,14 +85,15 @@ async def main():
     print((find_all.stdout or b"").decode())
 
     # ── persist/hydrate via the OpenAI Agents sandbox API ──────────
-    # MirageSandboxSession.persist_workspace returns a BytesIO with a
-    # tar; hydrate_workspace mutates an existing session's workspace
-    # in place. Build a fresh session (with the same mount shape) and
-    # restore the snapshot into it.
+    # MirageSandboxSession.persist_workspace returns a temporary file
+    # holding the snapshot; hydrate_workspace mutates an existing
+    # session's workspace in place. Build a fresh session (with the
+    # same mount shape) and restore the snapshot into it.
     print("\n--- persist / hydrate via sandbox API ---")
     session = await client.create()
     snapshot = await session.persist_workspace()
-    snapshot_size = snapshot.getbuffer().nbytes
+    snapshot_size = snapshot.seek(0, io.SEEK_END)
+    snapshot.seek(0)
     print(f"  persisted snapshot: {snapshot_size:,} bytes")
 
     # Fresh client with the same mount shape — required so hydrate
