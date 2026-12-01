@@ -19,6 +19,7 @@ from mirage.cache.file.constants import DEFAULT_KEY_PREFIX
 from mirage.cache.file.invalidation import Invalidation, with_fill_guard
 from mirage.cache.file.mixin import FileCacheMixin, validate_max_drain_bytes
 from mirage.cache.file.utils import glob_escape
+from mirage.cache.staged.constants import KEPT_KEY
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import under_path
 from mirage.utils.size import parse_limit
@@ -219,6 +220,9 @@ class RedisFileCacheStore(RedisVFS, FileCacheMixin):
         return ttl == -1
 
     async def clear(self) -> None:
+        """Drop every entry but the bytes a staged landing kept for a
+        restart (``KEPT_KEY``): its record still names them until a start
+        finishes it, which a graceful close must not undo."""
         self._invalidation.invalidate_all()
         await self._drop_matching("")
 
@@ -253,7 +257,8 @@ class RedisFileCacheStore(RedisVFS, FileCacheMixin):
                 return
 
     def _owned(self, raw: bytes | str, excluded: tuple[str, ...]) -> bool:
-        """Whether a SCAN match is this cache's entry and not excluded.
+        """Whether a SCAN match is this cache's entry and not excluded,
+        nor bytes a staged landing kept for a restart.
 
         The MATCH class ``[dm][ae]ta:`` also admits ``deta:`` and
         ``mata:``, which are not the cache's. A shared server may hold any
@@ -272,7 +277,9 @@ class RedisFileCacheStore(RedisVFS, FileCacheMixin):
         for base in (self._data_prefix, self._meta_prefix):
             if name.startswith(base):
                 key = name[len(base) :]
-                return not any(under_path(key, p) for p in excluded)
+                return not key.startswith(KEPT_KEY) and not any(
+                    under_path(key, p) for p in excluded
+                )
         return False
 
     async def close(self) -> None:

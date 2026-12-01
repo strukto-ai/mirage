@@ -491,6 +491,7 @@ class Workspace:
         self._meta_lock = asyncio.Lock()
         self._meta_loop: asyncio.AbstractEventLoop | None = None
         self._landings_lock = asyncio.Lock()
+        self._landings_task: asyncio.Task[None] | None = None
         self._landings_loop: asyncio.AbstractEventLoop | None = None
         self._landings_finished = False
         self._sync_bridge = SyncBridge()
@@ -3462,23 +3463,43 @@ class Workspace:
 
     async def _finish_landings(self) -> None:
         """Finish, once per process, the staged landings a crash cut off
-        in lapsed instances of the workspace. A pass cancelled part way
-        is not done: the next call takes it up again. None starts once
-        the workspace is closing; closing waits out one under way."""
+        in lapsed instances of the workspace. The pass runs as a task of
+        its own, which a waiter's cancellation does not stop: a landing it
+        claimed is replayed to its end, and a later call waits for the
+        same pass. One that failed outright runs again on the next call.
+        None starts once the workspace is closing; closing waits out one
+        under way."""
         async with self._landings_lock:
             if self._landings_finished or self._closing:
                 return
-            self._landings_loop = asyncio.get_running_loop()
-            try:
-                await self._finish_lapsed()
-            finally:
-                self._landings_loop = None
-            self._landings_finished = True
+            task = self._landings_task
+            if task is None or (
+                task.done()
+                and (task.cancelled() or task.exception() is not None)
+            ):
+                loop = asyncio.get_running_loop()
+                task = loop.create_task(self._finish_lapsed())
+                task.add_done_callback(self._landings_ended)
+                self._landings_task = task
+                self._landings_loop = loop
+        await asyncio.shield(task)
+        self._landings_finished = True
+
+    def _landings_ended(self, task: asyncio.Task[None]) -> None:
+        """Forget the loop a finished pass ran on, so closing never hops
+        to a loop that may be gone.
+
+        Args:
+            task (asyncio.Task[None]): the pass that ended.
+        """
+        if self._landings_task is task:
+            self._landings_loop = None
 
     async def _landings_settled(self) -> None:
         """Wait out a pass finishing crashed landings under way."""
-        async with self._landings_lock:
-            pass
+        task = self._landings_task
+        if task is not None and not task.done():
+            await asyncio.wait({task})
 
     async def _finish_lapsed(self) -> None:
         """Finish the staged landings a crash cut off, as the default

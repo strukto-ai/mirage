@@ -735,7 +735,10 @@ class Files:
     ) -> list[Exception | None]:
         """Write the files of a ``batch_write`` that is a unit of its own,
         then land what ``stage`` held of them; a landing that fails fails
-        only the files it held and did not write.
+        only the files it held and did not write. Each write notes the key
+        the dispatcher held its file under (``Caller.held_as``), so the
+        answer follows the file the write reached, whatever a link or a
+        ``..`` in its path did.
 
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
@@ -745,35 +748,15 @@ class Files:
             write_out (Callable[[Stage, Caller], Awaitable[None]]): lands
                 what a stage holds.
         """
+        receipts: list[list[str]] = [[] for _ in files]
         token = bind_caller(current_caller().changed({"stage": stage}))
         try:
-            outcomes = await self._write_batch(files, session_id)
+            outcomes = await self._write_batch(files, session_id, receipts)
         except BaseException:
             stage.drop()
             raise
         finally:
             reset_caller(token)
-        pending: list[str | None] = []
-        try:
-            reader = (
-                None
-                if self._namespace is None
-                else self._namespace(session_id)
-            )
-            for (path, _), outcome in zip(files, outcomes, strict=True):
-                if outcome is not None:
-                    pending.append(None)
-                    continue
-                virtual = PathSpec.from_str_path(path, cwd="/").virtual
-                followed = (
-                    virtual if reader is None else reader.follow(virtual)
-                )
-                pending.append(
-                    followed if stage.held(followed) is not None else None
-                )
-        except BaseException:
-            stage.drop()
-            raise
 
         async def land() -> None:
             await write_out(stage, current_caller())
@@ -788,8 +771,11 @@ class Files:
                 )
         except FS_ERRORS as exc:
             return [
-                exc if held is not None and not stage.landed(held) else outcome
-                for outcome, held in zip(outcomes, pending, strict=True)
+                exc
+                if outcome is None
+                and any(not stage.landed(key) for key in receipt)
+                else outcome
+                for outcome, receipt in zip(outcomes, receipts, strict=True)
             ]
         return outcomes
 
@@ -797,6 +783,7 @@ class Files:
         self,
         files: Sequence[tuple[str | PathSpec, bytes]],
         session_id: str | None,
+        receipts: list[list[str]] | None = None,
     ) -> list[Exception | None]:
         """Write the files of a ``batch_write`` together, as it describes.
 
@@ -804,11 +791,22 @@ class Files:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
                 path with its whole content.
             session_id (str | None): Session to run as outside a line.
+            receipts (list[list[str]] | None): one per file, where its
+                write notes the key a staged mount held it under.
         """
         batch = WriteBatch(len(files)) if len(files) > 1 else None
 
-        async def one(path: str | PathSpec, data: bytes) -> Exception | None:
+        async def one(
+            path: str | PathSpec, data: bytes, receipt: list[str] | None
+        ) -> Exception | None:
             seat = None if batch is None else batch.seat()
+            token = (
+                None
+                if receipt is None
+                else bind_caller(
+                    current_caller().changed({"held_as": receipt})
+                )
+            )
             try:
                 await self._call(
                     "write", path, session_id, data=data, batch=seat
@@ -816,13 +814,18 @@ class Files:
             except Exception as exc:
                 return exc
             finally:
+                if token is not None:
+                    reset_caller(token)
                 if seat is not None:
                     seat.leave()
             return None
 
         async def every() -> list[Exception | None]:
             answers = await asyncio.gather(
-                *(one(path, data) for path, data in files),
+                *(
+                    one(path, data, None if receipts is None else receipts[at])
+                    for at, (path, data) in enumerate(files)
+                ),
                 return_exceptions=True,
             )
             outcomes: list[Exception | None] = []
@@ -833,7 +836,12 @@ class Files:
             return outcomes
 
         if batch is None:
-            return [await one(path, data) for path, data in files]
+            return [
+                await one(
+                    path, data, None if receipts is None else receipts[at]
+                )
+                for at, (path, data) in enumerate(files)
+            ]
         if self._admit is None:
             return await every()
         async with self._admit(current_caller()) as held:

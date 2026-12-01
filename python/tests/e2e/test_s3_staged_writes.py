@@ -383,6 +383,24 @@ async def test_a_change_during_the_writes_fails_only_its_own_file(
 
 
 @pytest.mark.asyncio
+async def test_a_refused_landing_fails_a_file_reached_through_a_link(
+    fake, workspaces
+):
+    # /s3/alias/../f reaches /s3/nested/f through the link, not /s3/f: the
+    # answer follows the file the write held.
+    fake.buckets["b"]["nested/f"] = b"one\n"
+    fake.buckets["b"]["nested/dir/x"] = b"x"
+    ws = workspaces()
+    await ws.vfs.symlink("/s3/alias", "/s3/nested/dir")
+    assert await ws.vfs.read("/s3/nested/f") == b"one\n"
+    fake.buckets["b"]["nested/f"] = b"theirs\n"
+    outcomes = await ws.vfs.batch_write([("/s3/alias/../f", b"mine\n")])
+    assert [type(o).__name__ for o in outcomes] == ["StaleWriteError"]
+    assert fake.buckets["b"]["nested/f"] == b"theirs\n"
+    assert fake.buckets["b"]["f"] == b"one\n"
+
+
+@pytest.mark.asyncio
 async def test_a_refused_landing_fails_a_file_named_from_the_root(
     fake, workspaces
 ):
@@ -615,13 +633,48 @@ async def test_a_close_waits_for_a_pass_finishing_a_cut_off_landing(
     monkeypatch.setattr(cache, "close", closed)
     ws = _restarted(str(tmp_path))
     loading = asyncio.create_task(ws.ensure_sessions_loaded())
-    await entered.wait()
+    reached = asyncio.create_task(entered.wait())
+    await asyncio.wait({reached, loading}, return_when=asyncio.FIRST_COMPLETED)
+    if not reached.done():
+        reached.cancel()
+        await ws.close()
+        pytest.fail("recovery never reached the dispatcher")
     closing = asyncio.create_task(ws.close())
     await asyncio.wait({closing}, timeout=0.2)
     release.set()
     await asyncio.gather(loading, closing)
     assert order == ["replayed", "cache closed"]
     assert fake.buckets["b"]["n"] == b"new\n"
+
+
+@pytest.mark.asyncio
+async def test_no_pass_finishes_a_cut_off_landing_once_closing_began(
+    fake, monkeypatch, tmp_path
+):
+    """Recovery writes through what teardown closes: once closing began,
+    none starts, and the landing waits for the next start."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    replayed: list[str] = []
+
+    async def counted(self, landing, caller):
+        replayed.append(landing.unit)
+        return []
+
+    monkeypatch.setattr(Dispatcher, "finish_landing", counted)
+    ws = _restarted(str(tmp_path))
+    closing = asyncio.create_task(ws.close())
+    await asyncio.sleep(0)
+    await ws._finish_landings()
+    await closing
+    assert replayed == []
+    assert "n" not in fake.buckets["b"]
 
 
 @pytest.mark.asyncio
@@ -698,9 +751,13 @@ async def test_a_restart_names_a_file_whose_version_it_cannot_read(
 
 
 @pytest.mark.asyncio
-async def test_a_recovery_cancelled_part_way_runs_again(
+async def test_a_cancelled_waiter_leaves_a_claimed_replay_to_finish(
     fake, monkeypatch, tmp_path
 ):
+    """The waiter is cancelled after the landing was claimed: the replay
+    goes on, so the claim ends with it, and the next call waits for that
+    same pass rather than find the landing owned by a process that
+    runs."""
     cache = RAMFileCacheStore()
     cache.outlives_process = True
     monkeypatch.setattr(
@@ -708,27 +765,38 @@ async def test_a_recovery_cancelled_part_way_runs_again(
         lambda *args, **kwargs: cache,
     )
     await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
-    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
-    lapsed = WorkspaceMeta.lapsed_landings
-    asked = asyncio.Event()
+    me = MachineOwner("host:boot", 99999, 1.0)
 
-    async def stuck(self):
-        asked.set()
-        await asyncio.Event().wait()
-        return await lapsed(self)
+    async def mine(self) -> MachineOwner:
+        return me
 
+    async def runs(self, owner: MachineOwner) -> bool:
+        return owner == me
+
+    monkeypatch.setattr(WorkspaceMeta, "owner", mine)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", runs)
+    finish = Dispatcher.finish_landing
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def held(self, landing, caller):
+        entered.set()
+        await release.wait()
+        return await finish(self, landing, caller)
+
+    monkeypatch.setattr(Dispatcher, "finish_landing", held)
     ws = _restarted(str(tmp_path))
-    with monkeypatch.context() as m:
-        m.setattr(WorkspaceMeta, "lapsed_landings", stuck)
-        first = asyncio.ensure_future(ws.ensure_sessions_loaded())
-        await asked.wait()
-        assert not ws.sessions_loaded
-        first.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await first
+    first = asyncio.ensure_future(ws.ensure_sessions_loaded())
+    await entered.wait()
+    assert not ws.sessions_loaded
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
     await ws.ensure_sessions_loaded()
     assert ws.sessions_loaded
     assert fake.buckets["b"]["n"] == b"new\n"
+    assert await ws._meta.lapsed_landings() == []
     await ws.close()
 
 

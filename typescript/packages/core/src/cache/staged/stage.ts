@@ -35,6 +35,12 @@ declare module '../../context/session_context.ts' {
      * session's; null outside a landing.
      */
     readonly landingVersions: ReadonlyMap<string, Measured | null> | null
+    /**
+     * Where one write of a staged `batchWrite` notes the key its file was held
+     * under, as the dispatcher reached it, so a failed landing is told to the
+     * write that held it; null elsewhere.
+     */
+    readonly heldAs: string[] | null
   }
 }
 

@@ -592,28 +592,12 @@ export class Files {
     stage: Stage,
     writeOut: (stage: Stage, caller: Caller) => Promise<void>,
   ): Promise<(Error | null)[]> {
+    const receipts: string[][] = files.map(() => [])
     let outcomes: (Error | null)[]
     try {
       outcomes = await bindCaller({ ...currentCaller(), stage }, () =>
-        this.writeBatch(files, sessionId),
+        this.writeBatch(files, sessionId, receipts),
       )
-    } catch (err) {
-      stage.drop()
-      throw err
-    }
-    // A failed file is not followed again: its write already said why. Paths
-    // resolve against the root, as the writes resolved them.
-    let pending: (string | null)[]
-    try {
-      const reader = this.namespace === null ? null : this.namespace(sessionId ?? this.sessionId)
-      pending = files.map(([path], at) => {
-        if (outcomes[at] !== null) return null
-        const virtual = (
-          path instanceof PathSpec ? path : PathSpec.fromStrPath(path, undefined, '/')
-        ).virtual
-        const followed = reader === null ? virtual : reader.follow(virtual)
-        return stage.held(followed) !== null ? followed : null
-      })
     } catch (err) {
       stage.drop()
       throw err
@@ -625,11 +609,13 @@ export class Files {
     } catch (err) {
       if (!isFsError(err)) throw err
       const failure = err instanceof Error ? err : new Error(String(err))
-      // A file the landing wrote before it failed is not that file's failure.
-      return outcomes.map((outcome, at) => {
-        const held = pending[at] ?? null
-        return held !== null && !stage.landed(held) ? failure : outcome
-      })
+      // A file the landing wrote before it failed is not that file's failure;
+      // each write noted the key its file was held under (`Caller.heldAs`).
+      return outcomes.map((outcome, at) =>
+        outcome === null && (receipts[at] ?? []).some((key) => !stage.landed(key))
+          ? failure
+          : outcome,
+      )
     }
     return outcomes
   }
@@ -638,20 +624,20 @@ export class Files {
   private async writeBatch(
     files: readonly (readonly [string | PathSpec, Uint8Array])[],
     sessionId?: string,
+    receipts: readonly string[][] | null = null,
   ): Promise<(Error | null)[]> {
     const batch = files.length > 1 ? new WriteBatch(files.length) : null
     const all = (): Promise<(Error | null)[]> =>
       Promise.all(
-        files.map(async ([path, data]) => {
+        files.map(async ([path, data], at) => {
           const seat = batch?.seat() ?? null
+          const receipt = receipts?.[at] ?? null
+          const write = (): Promise<unknown> =>
+            this.through('write', path, [data], seat === null ? {} : { batch: seat }, sessionId)
           try {
-            await this.through(
-              'write',
-              path,
-              [data],
-              seat === null ? {} : { batch: seat },
-              sessionId,
-            )
+            await (receipt === null
+              ? write()
+              : bindCaller({ ...currentCaller(), heldAs: receipt }, write))
             return null
           } catch (err) {
             return err instanceof Error ? err : new Error(String(err))

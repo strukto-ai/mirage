@@ -4866,6 +4866,77 @@ describe('a staged mount', () => {
     }
   })
 
+  it('keeps each chunk of a streamed write as it came', async () => {
+    // A producer that reuses its buffer does not change what is held.
+    const [ws] = staged()
+    const [, inUnit] = unit(ws)
+    const buffer = ENC.encode('A')
+    const body = async function* (): AsyncIterable<Uint8Array> {
+      await Promise.resolve()
+      yield buffer
+      buffer.set(ENC.encode('B'))
+      yield buffer
+    }
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/a', [body()]))
+      expect(text(await inUnit(() => ws.dispatch('read', '/data/a')))).toBe('AB')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands at once a streamed write its unit outlived', async () => {
+    // The unit ended while the stream was read: the write is late, so it
+    // lands at once and holds nothing in the ended unit.
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    let pulled!: () => void
+    const reached = new Promise<void>((resolve) => {
+      pulled = resolve
+    })
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => {
+      open = resolve
+    })
+    const body = async function* (): AsyncIterable<Uint8Array> {
+      yield ENC.encode('a')
+      pulled()
+      await gate
+      yield ENC.encode('b')
+    }
+    try {
+      const writing = inUnit(() => ws.dispatch('write', '/data/a', [body()]))
+      await reached
+      stage.close()
+      await ws.registry.writeOut(stage, currentCaller())
+      open()
+      await writing
+      expect([text(await ws.dispatch('read', '/data/a')), stage.size]).toEqual(['ab', 0])
+    } finally {
+      open()
+      await ws.close()
+    }
+  })
+
+  it('writes a held file once for two landings of it', async () => {
+    // Under its name a landing writes only a file the stage still holds, and
+    // gives it up before the name, so the second finds it gone.
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('append', '/data/log', [ENC.encode('x\n')]))
+      const files = stage.files()
+      const { dispatcher } = ws as unknown as { dispatcher: Dispatcher }
+      await Promise.all([
+        dispatcher.writeOut(stage, currentCaller(), files),
+        dispatcher.writeOut(stage, currentCaller(), files),
+      ])
+      expect(text(await ws.dispatch('read', '/data/log'))).toBe('x\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('notes each file a landing writes', async () => {
     // A read-ahead batch built after the write was held still holds the
     // store's old bytes; the landing's note keeps it from handing them out.

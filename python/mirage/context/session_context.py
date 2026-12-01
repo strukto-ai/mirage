@@ -185,6 +185,10 @@ class Caller:
             versions the files of the staged landing running were based
             on, by virtual path, which their writes send as a conditional
             write sends the session's; None outside a landing.
+        held_as (list[str] | None): where one write of a staged
+            ``batch_write`` notes the key its file was held under, as the
+            dispatcher reached it, so a failed landing is told to the
+            write that held it; None elsewhere.
         command_started (int | None): when the running command started.
         command (str | None): the running command's name, which its walks
             resolve their ``walk_limit`` by.
@@ -263,6 +267,7 @@ class Caller:
     write_context: WriteContext | None = None
     stage: Stage | None = None
     landing_versions: Mapping[str, Measured | None] | None = None
+    held_as: list[str] | None = None
     command_started: int | None = None
     command: str | None = None
     declared: Limit | None = None

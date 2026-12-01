@@ -579,7 +579,8 @@ _UNHELD = _Unheld.UNHELD
 async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
     """A streamed write's bytes, whole, for a unit to hold: a stream
     longer than every unit may hold together refuses the write with
-    EDQUOT before the rest is read.
+    EDQUOT before the rest is read. Each chunk is copied as it comes, so a
+    producer that reuses its buffer does not change what is held.
 
     Args:
         data (ByteSource): the write's bytes.
@@ -595,7 +596,7 @@ async def _collected(data: ByteSource, limit: int, path: PathSpec) -> bytes:
             size += len(chunk)
             if size > limit:
                 raise edquot(path)
-            chunks.append(chunk)
+            chunks.append(bytes(chunk))
     finally:
         await close_quietly(data)
     return b"".join(chunks)
@@ -3636,6 +3637,13 @@ class Dispatcher:
             data = await _collected(data, stage.limit, path)
         async with stage.writing(path.virtual):
             await self._hold_one(call, mount, stage, name, path, data)
+        receipt = call.caller.held_as
+        if receipt is not None:
+            receipt.append(path.virtual)
+        if not stage.open:
+            # The unit ended while the stream was read: a write it makes
+            # late lands at once.
+            await self._land_touched(stage, call.caller, [path])
         _memory_answered(call.report)
         return await boundary.complete(mark, call.path, call.write, None)
 
@@ -3814,7 +3822,9 @@ class Dispatcher:
         Each file's name is held for the whole landing. The files are
         checked first against the versions their writes were based on,
         and a file that moved since refuses them all with STALE_WRITE,
-        before any lands. Then each mount takes its files at once: the
+        before any lands. A file lands once: under its name, only a file
+        the stage still holds is written, and it is given up before the
+        name is. Then each mount takes its files at once: the
         whole ones together, in one request where its store writes a
         batch, and the appended ones as appends. A landing that takes more
         than one request is recorded while it runs (``_commit``), so a
@@ -3852,24 +3862,50 @@ class Dispatcher:
                     names,
                     [(h.path.virtual, mounts[h.prefix]) for h in landing],
                 )
-                await self._unchanged(landing, mounts)
-                recorded = await self._commit(landing, mounts)
+                chosen = [
+                    h for h in landing if stage.held(h.path.virtual) is h
+                ]
                 try:
-                    await _await_all(
-                        self._land(
-                            mount,
-                            [h for h in landing if h.prefix == prefix],
-                            caller,
-                            stage,
-                        )
-                        for prefix, mount in mounts.items()
-                    )
+                    if chosen:
+                        await self._land_chosen(stage, caller, chosen, mounts)
                 finally:
-                    if recorded is not None:
-                        await self._uncommit(recorded)
+                    stage.release(chosen)
         finally:
             reset_caller(token)
             stage.release(landing)
+
+    async def _land_chosen(
+        self,
+        stage: Stage,
+        caller: Caller,
+        chosen: list[StagedFile],
+        mounts: dict[str, MountEntry],
+    ) -> None:
+        """Check, record and write the files a landing still holds, under
+        their names.
+
+        Args:
+            stage (Stage): the unit's stage.
+            caller (Caller): the unit's caller, its stage unbound.
+            chosen (list[StagedFile]): the files to land.
+            mounts (dict[str, MountEntry]): their mounts, by prefix.
+        """
+        await self._unchanged(chosen, mounts)
+        recorded = await self._commit(chosen, mounts)
+        try:
+            await _await_all(
+                self._land(
+                    mount,
+                    [h for h in chosen if h.prefix == prefix],
+                    caller,
+                    stage,
+                )
+                for prefix, mount in mounts.items()
+                if any(h.prefix == prefix for h in chosen)
+            )
+        finally:
+            if recorded is not None:
+                await self._uncommit(recorded)
 
     async def _hold_names(
         self, names: AsyncExitStack, paths: list[tuple[str, MountEntry]]

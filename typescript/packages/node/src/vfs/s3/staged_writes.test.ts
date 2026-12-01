@@ -340,13 +340,26 @@ describe('staged writes on an S3 mount', () => {
         ['/s3/f', ENC.encode('mine\n')],
         ['/s3/g', ENC.encode('mine\n')],
       ])
-      expect(
-        outcomes.map((outcome) => (outcome as { code?: string } | null)?.code ?? null),
-      ).toEqual([null, 'STALE_WRITE'])
+      expect(outcomes[0]).toBeNull()
+      expect(outcomes[1]).toMatchObject({ code: 'STALE_WRITE' })
       expect([stored('f'), stored('g')]).toEqual(['mine\n', 'theirs\n'])
     } finally {
       racing.mockRestore()
     }
+  })
+
+  it('fails a refused file reached through a link', async () => {
+    // /s3/alias/../f reaches /s3/nested/f through the link, not /s3/f: the
+    // answer follows the file the write held.
+    mock.store.set('b', 'nested/f', ENC.encode('one\n'))
+    mock.store.set('b', 'nested/dir/x', ENC.encode('x'))
+    const ws = workspace()
+    await ws.vfs.symlink('/s3/alias', '/s3/nested/dir')
+    expect(DEC.decode(await ws.vfs.read('/s3/nested/f'))).toBe('one\n')
+    mock.store.set('b', 'nested/f', ENC.encode('theirs\n'))
+    const outcomes = await ws.vfs.batchWrite([['/s3/alias/../f', ENC.encode('mine\n')]])
+    expect(outcomes[0]).toMatchObject({ code: 'STALE_WRITE' })
+    expect([stored('nested/f'), stored('f')]).toEqual(['theirs\n', 'one\n'])
   })
 
   it('fails a refused file named from the root', async () => {
@@ -569,8 +582,13 @@ describe('staged writes on an S3 mount', () => {
       })
       try {
         const ws = restarted(store)
+        built.push(ws)
         const loaded = ws.ensureSessionsLoaded()
-        await started
+        const first = await Promise.race([
+          started.then(() => 'entered'),
+          loaded.then(() => 'loaded'),
+        ])
+        expect(first).toBe('entered')
         const closing = ws.close()
         await Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 200))])
         release()
@@ -581,6 +599,31 @@ describe('staged writes on an S3 mount', () => {
         release()
         held.mockRestore()
         closedCache.mockRestore()
+        stopped.mockRestore()
+      }
+    })
+
+    it('starts no pass finishing a cut-off landing once closing began', async () => {
+      // Recovery writes through what teardown closes: once closing began, none
+      // starts, and the landing waits for the next start.
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = true
+      const store = new LastingStore()
+      await crashAfterOneFile(store)
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const finishing = Dispatcher.prototype as unknown as {
+        finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
+      }
+      const counted = vi.spyOn(finishing, 'finishLanding').mockResolvedValue([])
+      try {
+        const ws = restarted(store)
+        const closing = ws.close()
+        await ws.ensureSessionsLoaded().catch(() => undefined)
+        await closing
+        expect(counted).not.toHaveBeenCalled()
+        expect(stored('n')).toBeNull()
+      } finally {
+        counted.mockRestore()
         stopped.mockRestore()
       }
     })

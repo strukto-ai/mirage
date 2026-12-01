@@ -5033,6 +5033,78 @@ async def test_a_held_append_lands_once_for_changes_at_once():
 
 
 @pytest.mark.asyncio
+async def test_a_streamed_write_keeps_each_chunk_as_it_came():
+    # A producer that reuses its buffer does not change what is held.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    _, unit = _unit(ws)
+    buffer = bytearray(b"A")
+
+    async def body():
+        yield buffer
+        buffer[0] = ord("B")
+        yield buffer
+
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=body())
+        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
+        assert got == b"AB"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_write_its_unit_outlived_lands_at_once():
+    # The unit ended while the stream was read: the write is late, so it
+    # lands at once and holds nothing in the ended unit.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    pulled = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def body():
+        yield b"a"
+        pulled.set()
+        await gate.wait()
+        yield b"b"
+
+    try:
+        writing = asyncio.create_task(
+            dispatch("write", _path("/data/a"), caller=unit, data=body())
+        )
+        await pulled.wait()
+        stage.close()
+        await ws._registry.write_out(stage, unit)
+        gate.set()
+        await writing
+        got, _ = await dispatch("read", _path("/data/a"))
+        assert (got, bool(stage)) == (b"ab", False)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_two_landings_of_one_held_file_write_it_once():
+    # Under its name a landing writes only a file the stage still holds,
+    # and gives it up before the name, so the second finds it gone.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
+        files = stage.files()
+        await asyncio.gather(
+            ws._dispatcher.write_out(stage, unit, files),
+            ws._dispatcher.write_out(stage, unit, files),
+        )
+        got, _ = await dispatch("read", _path("/data/log"))
+        assert got == b"x\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_landing_notes_each_file_it_writes():
     # A read-ahead batch built after the write was held still holds the
     # store's old bytes; the landing's note keeps it from handing them out.

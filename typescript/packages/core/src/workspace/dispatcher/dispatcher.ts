@@ -382,7 +382,8 @@ function cutShort(files: readonly StagedFile[], mounts: ReadonlyMap<string, Moun
 /**
  * A streamed write's bytes, whole, for a unit to hold: a stream longer than
  * every unit may hold together refuses the write with EDQUOT before the rest
- * is read. Mirrors Python's `_collected`.
+ * is read. Each chunk is copied as it comes, so a producer that reuses its
+ * buffer does not change what is held. Mirrors Python's `_collected`.
  */
 async function collected(data: unknown, limit: number, path: PathSpec): Promise<Uint8Array> {
   if (data instanceof Uint8Array) return data
@@ -392,7 +393,7 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
     for await (const chunk of data as AsyncIterable<Uint8Array>) {
       size += chunk.byteLength
       if (size > limit) throw edquot(path)
-      chunks.push(chunk)
+      chunks.push(new Uint8Array(chunk))
     }
   } finally {
     await closeQuietly(data as ByteSource)
@@ -3709,6 +3710,10 @@ export class Dispatcher {
     const bytes = await collected(data, stage.limit, path)
     const own = name === 'write' && bytes === data ? new Uint8Array(bytes) : bytes
     await stage.writing(path.virtual, () => this.holdOne(call, mount, stage, name, path, own))
+    call.caller?.heldAs?.push(path.virtual)
+    // The unit ended while the stream was read: a write it makes late lands
+    // at once.
+    if (!stage.open) await this.landTouched(stage, call.caller ?? currentCaller(), [path])
     memoryAnswered(call.report)
     return boundary.complete(mark, call.path, call.write, null, call.issuer)
   }
@@ -3889,8 +3894,10 @@ export class Dispatcher {
    * Land what a unit holds: every file of its stage, or `files`. Each file's
    * name is held for the whole landing. The files are checked first against
    * the versions their writes were based on, and a file that moved since
-   * refuses them all with STALE_WRITE, before any lands. Then each mount
-   * takes its files at once: the whole ones together, in one request where
+   * refuses them all with STALE_WRITE, before any lands. A file lands once:
+   * under its name, only a file the stage still holds is written, and it is
+   * given up before the name is. Then each mount takes its files at once:
+   * the whole ones together, in one request where
    * its store writes a batch, and the appended ones as appends. A landing
    * that takes more than one request is recorded while it runs (`commit`),
    * so a restart after a crash can finish it. The stage gives the files up
@@ -3920,26 +3927,46 @@ export class Dispatcher {
           named.push([held.path.virtual, mount])
         }
         await this.holdNames(named, async () => {
-          await this.unchanged(landing, mounts)
-          const recorded = await this.commit(landing, mounts)
+          const chosen = landing.filter((held) => stage.held(held.path.virtual) === held)
           try {
-            await awaitAll(
-              [...mounts].map(([prefix, mount]) =>
-                this.land(
-                  mount,
-                  landing.filter((held) => held.prefix === prefix),
-                  unit,
-                  stage,
-                ),
-              ),
-            )
+            if (chosen.length > 0) await this.landChosen(stage, unit, chosen, mounts)
           } finally {
-            if (recorded !== null) await this.uncommit(recorded)
+            stage.release(chosen)
           }
         })
       })
     } finally {
       stage.release(landing)
+    }
+  }
+
+  /**
+   * Check, record and write the files a landing still holds, under their
+   * names. Mirrors Python's `_land_chosen`.
+   */
+  private async landChosen(
+    stage: Stage,
+    unit: Caller,
+    chosen: readonly StagedFile[],
+    mounts: ReadonlyMap<string, MountEntry>,
+  ): Promise<void> {
+    await this.unchanged(chosen, mounts)
+    const recorded = await this.commit(chosen, mounts)
+    try {
+      await awaitAll(
+        [...mounts]
+          .filter(([prefix]) => chosen.some((held) => held.prefix === prefix))
+          .map(([prefix, mount]) =>
+            this.land(
+              mount,
+              chosen.filter((held) => held.prefix === prefix),
+              unit,
+              stage,
+            ),
+          ),
+      )
+    } finally {
+      if (recorded !== null) await this.uncommit(recorded)
     }
   }
 
