@@ -254,6 +254,20 @@ CASES = [
         '        "children": []\n      }\n    ]\n  }\n}\n',
         "",
     ),
+    (
+        "raw /w/t.xlsx",
+        1,
+        "",
+        "Error: Unknown part: /document. Available: /workbook, /styles, "
+        "/sharedstrings, /theme, /<SheetName>, /<SheetName>/drawing, "
+        "/<SheetName>/chart[N], /chart[N], /<SheetName>/<relId>\n",
+    ),
+    (
+        """raw /w/t.xlsx /Sheet1 --start 1 --end 1 --cols B | grep -o 'r="[^"]*"'""",
+        0,
+        'r="1"\nr="B1"\n',
+        "",
+    ),
 ]
 
 
