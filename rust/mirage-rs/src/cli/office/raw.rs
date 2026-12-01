@@ -140,7 +140,14 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
     } else {
         "/presentation, /theme, /slide[N], /slideMaster[N], /slideLayout[N]"
     };
-    let unknown = || Fail::of(format!("Unknown part: {path}. Available: {available}"));
+    let unknown = || {
+        if excel && literal {
+            return Fail::of(format!(
+                "Unknown part: {path}. The path was treated as a zip-internal URI but no matching part exists in the package. Use semantic paths (/workbook, /Sheet1, /chart[N]) for stable identification."
+            ));
+        }
+        Fail::of(format!("Unknown part: {path}. Available: {available}"))
+    };
     let mut target = None;
     if literal {
         target = Some(uri.to_owned());

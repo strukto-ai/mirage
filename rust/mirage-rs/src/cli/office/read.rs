@@ -616,10 +616,14 @@ impl Doc {
 
     /// The value a filter compares: the stored number, else what shows.
     pub(super) fn compared(&self, cell: &CellData) -> String {
-        if cell.t.is_none() {
-            if let Some(raw) = cell.v.as_deref().filter(|v| numeric(v).is_some()) {
-                return raw.to_string();
-            }
+        if matches!(cell.t.as_deref(), None | Some("n"))
+            && let Some(raw) = cell
+                .computed
+                .as_deref()
+                .or(cell.v.as_deref())
+                .filter(|v| numeric(v).is_some())
+        {
+            return raw.to_string();
         }
         self.display(cell)
     }
@@ -637,7 +641,9 @@ impl Doc {
         let formula = grid.formula_text(cell);
         let raw = cell.v.clone().unwrap_or_default();
         let mut kind = type_name(cell);
-        if cell.t.is_none() && formula.is_some() && !raw.is_empty() && numeric(&raw).is_none() {
+        let result = cell.computed.as_deref().unwrap_or(&raw);
+        if cell.t.is_none() && formula.is_some() && !result.is_empty() && numeric(result).is_none()
+        {
             kind = "String";
         }
         let shown = self.display(cell);
