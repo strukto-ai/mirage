@@ -574,6 +574,7 @@ async def _attempt(
     read: ReadMode,
     window: ByteWindow | None,
     max_body_bytes: int,
+    allow_redirects: bool,
 ) -> Any:
     if json_body_present and json_body is None:
         request = session.request(
@@ -582,6 +583,7 @@ async def _attempt(
             headers=headers,
             params=params,
             data=JsonPayload(None),
+            allow_redirects=allow_redirects,
         )
     elif json_body_present:
         request = session.request(
@@ -591,6 +593,7 @@ async def _attempt(
             params=params,
             json=json_body,
             data=data,
+            allow_redirects=allow_redirects,
         )
     else:
         request = session.request(
@@ -599,6 +602,7 @@ async def _attempt(
             headers=headers,
             params=params,
             data=data,
+            allow_redirects=allow_redirects,
         )
     async with request as resp:
         if resp.status in retry.statuses:
@@ -658,6 +662,7 @@ async def api_request(
     session: SessionArg = None,
     timeout: float = DEFAULT_TIMEOUT,
     sleep: Callable[[float], Awaitable[None]] | None = None,
+    allow_redirects: bool = True,
 ) -> Any:
     """One round-trip against an HTTP API, with retry and error mapping.
 
@@ -702,6 +707,8 @@ async def api_request(
         sleep (Callable[[float], Awaitable[None]] | None): the wait
             between attempts, in seconds, injectable so a test or a
             simulated clock spends no real time; None is ``asyncio.sleep``.
+        allow_redirects (bool): follow a 3xx answer; when False it comes
+            back as the answer.
     """
 
     if max_body_bytes is None:
@@ -767,6 +774,7 @@ async def api_request(
                 read,
                 window,
                 max_body_bytes,
+                allow_redirects,
             )
         except _RetryableStatus as exhausted:
             # retries ran dry: the final retryable response maps through

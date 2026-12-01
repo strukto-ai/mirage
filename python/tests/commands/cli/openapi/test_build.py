@@ -1,0 +1,127 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import copy
+
+import pytest
+
+from mirage.commands.cli.openapi import build_cli, openapi_cli
+from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.spec import build_source
+from tests.fixtures.openapi_server import SPEC, TITLE, served_openapi
+
+
+def test_each_operation_becomes_a_leaf_with_its_schema():
+    cli = build_cli(build_source(SPEC))
+    assert cli.spec.name == "openapi"
+    assert cli.spec.description == TITLE
+    leaves = {leaf.name: leaf for leaf in cli.spec.subcommands}
+    assert list(leaves) == ["list-items", "create-item", "replace-item"]
+    assert leaves["create-item"].description == "Create an item."
+    assert leaves["create-item"].epilog.startswith(
+        "Stores it.\n\nJSON arguments (schema):\n"
+    )
+    assert leaves["list-items"].arguments[0].help == (
+        "the operation's arguments as one object"
+    )
+
+
+def test_only_a_reading_method_is_not_a_write():
+    cli = build_cli(build_source(SPEC))
+    assert {name: h.write for name, h in cli.handlers.items()} == {
+        "list-items": False,
+        "create-item": True,
+        "replace-item": True,
+    }
+
+
+def test_two_operations_that_become_one_command_are_refused():
+    spec = copy.deepcopy(SPEC)
+    spec["paths"]["/items"]["get"]["operationId"] = "create_item"
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_cli(build_source(spec))
+    assert str(caught.value) == (
+        "operations 'create_item' and 'createItem' both become 'create-item'"
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_spec_is_read_from_its_url():
+    async with served_openapi() as fake:
+        cli = await openapi_cli(
+            {"spec": fake.spec_url, "base_url": fake.url, "tags": None}
+        )
+    assert cli.openapi is not None
+    assert [op.name for op in cli.openapi.operations] == [
+        "list-items",
+        "create-item",
+        "replace-item",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_given_document_is_used_as_is():
+    cli = await openapi_cli(
+        {
+            "spec": "./items.yaml",
+            "base_url": "http://x",
+            "operations": ["listItems"],
+        },
+        document=SPEC,
+    )
+    assert [leaf.name for leaf in cli.spec.subcommands] == ["list-items"]
+
+
+@pytest.mark.asyncio
+async def test_a_path_without_its_document_is_refused():
+    with pytest.raises(OpenAPISpecError) as caught:
+        await openapi_cli({"spec": "./items.yaml", "base_url": "http://x"})
+    assert str(caught.value) == (
+        "spec './items.yaml' is not an http(s) URL; pass the parsed document"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_spec_that_cannot_be_fetched_is_refused():
+    async with served_openapi() as fake:
+        with pytest.raises(OpenAPISpecError) as caught:
+            await openapi_cli(
+                {"spec": f"{fake.url}/gone/missing", "base_url": fake.url}
+            )
+    assert str(caught.value).startswith("cannot read the spec: HTTP 404")
+
+
+@pytest.mark.asyncio
+async def test_a_spec_past_the_cap_is_refused():
+    async with served_openapi() as fake:
+        with pytest.raises(OpenAPISpecError) as caught:
+            await openapi_cli(
+                {"spec": f"{fake.url}/items/huge", "base_url": fake.url}
+            )
+    assert str(caught.value).startswith("cannot read the spec: ")
+
+
+def test_a_large_schema_is_cut_in_help():
+    spec = copy.deepcopy(SPEC)
+    body = spec["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"]["properties"]["name"]["description"] = (
+        "n" * 20000
+    )
+    leaf = next(
+        leaf
+        for leaf in build_cli(build_source(spec)).spec.subcommands
+        if leaf.name == "create-item"
+    )
+    assert "JSON arguments (schema, cut at 16384 of " in leaf.epilog
+    assert len(leaf.epilog) < 16384 + 200

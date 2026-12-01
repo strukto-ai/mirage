@@ -1,0 +1,178 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from typing import Any
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+
+from mirage.core.openapi.constants import MAX_REPLY
+
+TITLE = "Fixture Items"
+# Where a path ending in /moved redirects: a port nothing listens on.
+MOVED_TO = "http://127.0.0.1:9/elsewhere"
+# What a path ending in /binary answers: bytes that are not UTF-8.
+BINARY = b"%PDF\xff\xfe\x00"
+ECHOED = ("authorization", "x-api-key", "x-trace", "x-tenant", "content-type")
+
+SPEC: dict[str, Any] = {
+    "openapi": "3.0.3",
+    "info": {"title": TITLE, "version": "1"},
+    "servers": [{"url": "https://elsewhere.example"}],
+    "paths": {
+        "/items": {
+            "get": {
+                "operationId": "listItems",
+                "summary": "List the items.",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "How many.",
+                        "schema": {"type": "integer"},
+                    },
+                    {
+                        "name": "X-Trace",
+                        "in": "header",
+                        "description": "A trace id.",
+                        "schema": {"type": "string"},
+                    },
+                ],
+            },
+            "post": {
+                "operationId": "createItem",
+                "summary": "Create an item.",
+                "description": "Stores it.",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "tags": {
+                                        "type": "array",
+                                        "items": {"type": "string"},
+                                    },
+                                },
+                            }
+                        }
+                    },
+                },
+            },
+        },
+        "/items/{id}": {
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": True,
+                    "schema": {"type": "string"},
+                }
+            ],
+            "put": {
+                "operationId": "replaceItem",
+                "description": "Replace an item.",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "metadata": {"type": "object"},
+                                },
+                            }
+                        }
+                    }
+                },
+            },
+        },
+    },
+}
+
+
+@dataclass
+class FakeAPI:
+    """A served copy of ``SPEC``: every call answers with what it received.
+
+    Args:
+        url (str): the server's origin.
+        requests (list[dict[str, Any]]): every request but the spec's.
+        spec_auth (list[str | None]): the Authorization each spec fetch
+            carried.
+        spec_tenant (list[str | None]): the X-Tenant each spec fetch
+            carried.
+    """
+
+    url: str
+    requests: list[dict[str, Any]] = field(default_factory=list)
+    spec_auth: list[str | None] = field(default_factory=list)
+    spec_tenant: list[str | None] = field(default_factory=list)
+
+    @property
+    def spec_url(self) -> str:
+        return f"{self.url}/openapi.json"
+
+
+@asynccontextmanager
+async def served_openapi() -> AsyncIterator[FakeAPI]:
+    """A fake API on a free local port, its spec at ``/openapi.json``; a
+    path ending in ``/missing`` answers 404."""
+    fake = FakeAPI(url="")
+
+    async def spec(request: web.Request) -> web.Response:
+        fake.spec_auth.append(request.headers.get("authorization"))
+        fake.spec_tenant.append(request.headers.get("x-tenant"))
+        return web.json_response(SPEC)
+
+    async def echo(request: web.Request) -> web.Response:
+        seen = {
+            "method": request.method,
+            "path": request.raw_path.split("?", 1)[0],
+            "query": [list(pair) for pair in request.query.items()],
+            "headers": {
+                name: request.headers[name]
+                for name in ECHOED
+                if name in request.headers
+            },
+            "body": await request.text(),
+        }
+        fake.requests.append(seen)
+        if seen["path"].endswith("/binary"):
+            return web.Response(body=BINARY)
+        if seen["path"].endswith("/huge"):
+            return web.Response(body=b"x" * (MAX_REPLY + 1))
+        if seen["path"].endswith("/moved"):
+            raise web.HTTPFound(MOVED_TO)
+        if seen["path"].endswith("/missing"):
+            return web.Response(status=404, text='{"error":"no such item"}')
+        return web.Response(text=json.dumps(seen, separators=(",", ":")))
+
+    app = web.Application()
+    app.router.add_get("/openapi.json", spec)
+    app.router.add_route("*", "/{tail:.*}", echo)
+    server = TestServer(app)
+    await server.start_server()
+    fake.url = str(server.make_url("")).rstrip("/")
+    try:
+        yield fake
+    finally:
+        await server.close()

@@ -1,0 +1,79 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import logging
+
+from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.commands.cli.operand import json_object
+from mirage.commands.config import Context
+from mirage.core.openapi.errors import OpenAPIHTTPError
+from mirage.core.openapi.request import request_of
+from mirage.core.openapi.types import OpenAPIOperation
+from mirage.io.types import IOResult
+from mirage.types import PathSpec
+
+logger = logging.getLogger(__name__)
+
+
+def _refuse(message: str, code: int) -> tuple[None, IOResult]:
+    return None, IOResult(exit_code=code, stderr=f"{message}\n".encode())
+
+
+async def call_operation(
+    operation: OpenAPIOperation,
+    accessor: OpenAPIAccessor,
+    paths: list[PathSpec],
+    texts: list[str],
+    ctx: Context,
+) -> tuple[bytes | None, IOResult]:
+    """Call one operation with the JSON object given as its operand.
+
+    Args:
+        operation (OpenAPIOperation): the operation.
+        accessor (OpenAPIAccessor): the install's API.
+        paths (list[PathSpec]): unused; an operation takes no path.
+        texts (list[str]): at most one JSON object.
+        ctx (Context): the command context.
+    """
+    try:
+        request = request_of(operation, json_object(texts))
+    except ValueError as error:
+        return _refuse(f"{operation.name}: {error}", 2)
+    try:
+        body = await accessor.send(operation, request)
+    except OpenAPIHTTPError as error:
+        return _refuse(f"{operation.name}: {error}", 1)
+    except Exception as error:
+        logger.debug("%s failed", operation.name, exc_info=True)
+        return _refuse(
+            f"{operation.name}: request failed: {type(error).__name__}: {error}",
+            1,
+        )
+    if body and not body.endswith(b"\n") and _is_text(body):
+        body += b"\n"
+    return body, IOResult()
+
+
+def _is_text(body: bytes) -> bool:
+    """Whether an answer reads as UTF-8 text, which ends with a newline;
+    other bytes, a file the API returns, print as they came.
+
+    Args:
+        body (bytes): the answer.
+    """
+    try:
+        body.decode("utf-8")
+    except UnicodeDecodeError:
+        logger.debug("the answer is not UTF-8; printed as it came")
+        return False
+    return True

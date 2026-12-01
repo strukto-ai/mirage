@@ -1,0 +1,141 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import base64
+
+import aiohttp
+from multidict import MultiDict
+from yarl import URL
+
+from mirage.accessor.base import SessionAccessor
+from mirage.core.api.client import ApiResponse, api_request
+from mirage.core.openapi.config import OpenAPIConfig
+from mirage.core.openapi.constants import MAX_REPLY
+from mirage.core.openapi.errors import OpenAPIHTTPError
+from mirage.core.openapi.form import is_form
+from mirage.core.openapi.types import OpenAPIOperation, OpenAPIRequest
+from mirage.core.render.json import compact_json_bytes
+
+
+def _error_of(resp: aiohttp.ClientResponse, text: str) -> Exception:
+    return OpenAPIHTTPError(resp.status, text.rstrip("\n"))
+
+
+class OpenAPIAccessor(SessionAccessor):
+    """An API an OpenAPI spec describes: its calls go to the configured
+    ``base_url`` with the configured auth; ``fetch_spec`` reads the spec
+    URL with neither."""
+
+    def __init__(self, config: OpenAPIConfig) -> None:
+        """Args:
+        config (OpenAPIConfig): the spec, base URL and auth.
+        """
+        super().__init__()
+        self.config = config
+
+    def auth(self) -> tuple[dict[str, str], list[tuple[str, str]]]:
+        """The headers and query pairs ``auth`` adds to every call."""
+        auth = self.config.auth
+        if auth is None:
+            return {}, []
+        token = auth.token.get_secret_value()
+        if auth.type == "bearer":
+            return {"Authorization": f"Bearer {token}"}, []
+        if auth.type == "header":
+            return {str(auth.name): token}, []
+        if auth.type == "query":
+            return {}, [(str(auth.name), token)]
+        pair = base64.b64encode(f"{auth.username}:{token}".encode()).decode()
+        return {"Authorization": f"Basic {pair}"}, []
+
+    def headers(self) -> dict[str, str]:
+        """The configured headers, read out of their secrets."""
+        return {
+            name: value.get_secret_value()
+            for name, value in (self.config.headers or {}).items()
+        }
+
+    async def fetch_spec(self) -> str:
+        """The spec's text from its URL, fetched without credentials, and
+        with the configured headers only on ``base_url``'s origin.
+
+        Raises:
+            OpenAPIHTTPError: the URL answered an error status.
+        """
+        text: str = await api_request(
+            "GET",
+            self.config.spec,
+            error_of=_error_of,
+            headers=(
+                self.headers()
+                if URL(self.config.spec).origin()
+                == URL(self.config.base_url).origin()
+                else {}
+            ),
+            read="text",
+            max_body_bytes=MAX_REPLY,
+            session=self.pool,
+        )
+        return text
+
+    async def send(
+        self, operation: OpenAPIOperation, request: OpenAPIRequest
+    ) -> bytes:
+        """Send one call and return the answer's body.
+
+        Args:
+            operation (OpenAPIOperation): the operation called.
+            request (OpenAPIRequest): its path, query, headers and body.
+
+        Raises:
+            OpenAPIHTTPError: the service answered an error status or a
+                redirect, which is never followed: it could carry the
+                credentials to another origin.
+            ValueError: the request's URL leaves ``base_url``'s origin.
+        """
+        url = self.config.base_url.rstrip("/") + request.path
+        if URL(url).origin() != URL(self.config.base_url).origin():
+            raise ValueError(f"{url} is outside base_url")
+        headers, query = self.auth()
+        json = request.json_body is not None and not is_form(operation.body)
+        data: bytes | list[tuple[str, str]] | None = (
+            compact_json_bytes(request.json_body)
+            if json
+            else list(request.form)
+            if request.form is not None
+            else None
+        )
+        answer: ApiResponse = await api_request(
+            operation.method,
+            url,
+            error_of=_error_of,
+            headers={
+                **request.headers,
+                **({"Content-Type": str(operation.body)} if json else {}),
+                **self.headers(),
+                **headers,
+            },
+            params=MultiDict([*request.query, *query]),
+            data=data,
+            read="bytes_response",
+            max_body_bytes=MAX_REPLY,
+            session=self.pool,
+            allow_redirects=False,
+        )
+        if 300 <= answer.status < 400:
+            location = answer.headers.get("location", "")
+            raise OpenAPIHTTPError(
+                answer.status, f"redirect to {location} not followed"
+            )
+        body: bytes = answer.data
+        return body

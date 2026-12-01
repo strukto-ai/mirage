@@ -1,0 +1,459 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import json
+import logging
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any
+from urllib.parse import unquote
+
+import yaml
+
+from mirage.core.openapi.constants import (
+    FORM_MEDIA,
+    JSON_MEDIA,
+    MAX_OPERATIONS,
+    METHODS,
+    RESERVED_HEADERS,
+    STYLES,
+)
+from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.form import is_form
+from mirage.core.openapi.types import (
+    Location,
+    OpenAPIBinding,
+    OpenAPIOperation,
+    OpenAPISource,
+)
+from mirage.types import JsonValue
+from mirage.utils.yaml import parse_yaml
+
+logger = logging.getLogger(__name__)
+
+_Found = tuple[str, str, Mapping[str, Any], Mapping[str, Any]]
+_Entry = tuple[str, Location, str, Any, bool]
+
+
+def load_document(text: str) -> dict[str, Any]:
+    """A spec's text, JSON or YAML, as a mapping.
+
+    Args:
+        text (str): the spec as fetched or read.
+
+    Raises:
+        OpenAPISpecError: the text is not a JSON or YAML mapping.
+    """
+    try:
+        document = json.loads(text)
+    except ValueError:
+        logger.debug("the spec is not JSON; reading it as YAML", exc_info=True)
+    else:
+        if not isinstance(document, dict):
+            raise OpenAPISpecError("the spec is not a JSON or YAML mapping")
+        return document
+    try:
+        document = parse_yaml(text)
+    except yaml.YAMLError as error:
+        raise OpenAPISpecError(
+            "the spec is not a JSON or YAML mapping"
+        ) from error
+    if not isinstance(document, dict):
+        raise OpenAPISpecError("the spec is not a JSON or YAML mapping")
+    return document
+
+
+def command_name(operation_id: str | None, method: str, path: str) -> str:
+    """The subcommand an operation becomes: its operationId, else its
+    method and path, in lower-case words joined by dashes.
+
+    Args:
+        operation_id (str | None): the operation's operationId.
+        method (str): its HTTP method.
+        path (str): its path template.
+    """
+    name = _slug(operation_id) if isinstance(operation_id, str) else ""
+    return name or _slug(f"{method} {path}")
+
+
+def _slug(text: str) -> str:
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", text)
+    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", "-", text)
+    return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+
+
+def build_source(
+    document: Mapping[str, Any],
+    tags: Sequence[str] | None = None,
+    operations: Sequence[str] | None = None,
+) -> OpenAPISource:
+    """The operations of an OpenAPI 3 document as commands.
+
+    With neither ``tags`` nor ``operations`` every operation is selected;
+    with either, the union of what they select.
+
+    Args:
+        document (Mapping[str, Any]): the parsed spec.
+        tags (Sequence[str] | None): select operations with any of these
+            tags.
+        operations (Sequence[str] | None): select these operations, by
+            operationId or command name.
+
+    Raises:
+        OpenAPISpecError: not an OpenAPI 3 document, a selection that is
+            empty, unknown or too large, a ``$ref`` outside the document
+            or to nothing, or any selected operation without a summary or
+            description or that the CLI cannot send.
+    """
+    version = document.get("openapi")
+    if not isinstance(version, str) or not version.startswith("3."):
+        if "swagger" in document:
+            raise OpenAPISpecError(
+                "Swagger 2.0 is not supported; convert the spec to OpenAPI 3"
+            )
+        raise OpenAPISpecError("not an OpenAPI 3 document")
+    selected = _select(_found(document), tags, operations)
+    if not selected:
+        raise OpenAPISpecError("no operations selected")
+    if len(selected) > MAX_OPERATIONS:
+        raise OpenAPISpecError(
+            f"more than {MAX_OPERATIONS} operations selected; narrow them "
+            "with tags or operations"
+        )
+    built: list[OpenAPIOperation] = []
+    problems: list[str] = []
+    for path, method, item, op in selected:
+        name = command_name(op.get("operationId"), method, path)
+        text = "\n".join(
+            part
+            for part in (
+                str(op.get("summary") or "").strip(),
+                str(op.get("description") or "").strip(),
+            )
+            if part
+        )
+        if not text:
+            problems.append(f"{name} (no summary or description)")
+            continue
+        if _own_servers(document, item, op):
+            problems.append(f"{name} (names its own servers)")
+            continue
+        params = _params_of(document, item, op)
+        body = _expand(document, op.get("requestBody") or {}, ())
+        content = body.get("content") or {}
+        unsendable = _unsendable(path, params, content)
+        if unsendable is not None:
+            problems.append(f"{name} ({unsendable})")
+            continue
+        operation_id = op.get("operationId")
+        operation = _operation(
+            name,
+            operation_id if isinstance(operation_id, str) else None,
+            text,
+            method,
+            path,
+            params,
+            body,
+            content,
+        )
+        keys = [binding.key for binding in operation.bindings]
+        doubled = next((key for key in keys if keys.count(key) > 1), None)
+        if doubled is not None:
+            problems.append(f"{name} (two inputs become {doubled!r})")
+            continue
+        built.append(operation)
+    if problems:
+        raise OpenAPISpecError(
+            "operations that cannot become commands: " + ", ".join(problems)
+        )
+    return OpenAPISource(
+        title=str((document.get("info") or {}).get("title") or ""),
+        operations=tuple(built),
+    )
+
+
+def _own_servers(
+    document: Mapping[str, Any],
+    item: Mapping[str, Any],
+    op: Mapping[str, Any],
+) -> bool:
+    """Whether an operation's or its path's servers name a URL the spec's
+    own do not: its calls belong elsewhere, never at ``base_url``."""
+    shared = {
+        server.get("url")
+        for server in document.get("servers") or ()
+        if isinstance(server, dict)
+    }
+    servers = op.get("servers") or item.get("servers") or ()
+    return any(
+        not isinstance(server, dict) or server.get("url") not in shared
+        for server in servers
+    )
+
+
+def _found(document: Mapping[str, Any]) -> list[_Found]:
+    found: list[_Found] = []
+    for path, item in (document.get("paths") or {}).items():
+        if path.startswith("x-"):
+            continue
+        if not isinstance(item, dict):
+            raise OpenAPISpecError(f"path {path!r} is not a mapping")
+        if "$ref" in item:
+            item = _expand(document, item, ())
+        for method in METHODS:
+            op = item.get(method)
+            if op is None:
+                continue
+            if not isinstance(op, dict):
+                raise OpenAPISpecError(
+                    f"{method.upper()} {path} is not an operation"
+                )
+            found.append((path, method, item, op))
+    return found
+
+
+def _select(
+    found: list[_Found],
+    tags: Sequence[str] | None,
+    operations: Sequence[str] | None,
+) -> list[_Found]:
+    if tags is None and operations is None:
+        return found
+    wanted = set(operations or ())
+    tagged = set(tags or ())
+    known: set[str] = set()
+    seen_tags: set[str] = set()
+    selected: list[_Found] = []
+    for entry in found:
+        path, method, _, op = entry
+        operation_id = op.get("operationId")
+        names = {command_name(operation_id, method, path)}
+        if isinstance(operation_id, str):
+            names.add(operation_id)
+        known |= names
+        op_tags = {str(tag) for tag in op.get("tags") or ()}
+        seen_tags |= op_tags
+        if names & wanted or tagged & op_tags:
+            selected.append(entry)
+    for name in operations or ():
+        if name not in known:
+            raise OpenAPISpecError(f"no operation named {name!r}")
+    for tag in tags or ():
+        if tag not in seen_tags:
+            raise OpenAPISpecError(f"no operation tagged {tag!r}")
+    return selected
+
+
+def _params_of(
+    document: Mapping[str, Any],
+    item: Mapping[str, Any],
+    op: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    merged: dict[tuple[str, str], dict[str, Any]] = {}
+    for raw in [
+        *(item.get("parameters") or ()),
+        *(op.get("parameters") or ()),
+    ]:
+        param = _expand(document, raw, ())
+        merged[(str(param.get("in")), str(param.get("name")))] = param
+    return [
+        param
+        for param in merged.values()
+        if not (
+            param.get("in") == "header"
+            and str(param.get("name")).lower() in RESERVED_HEADERS
+        )
+    ]
+
+
+def _media_of(content: Mapping[str, Any]) -> tuple[str, Any] | None:
+    for media, value in content.items():
+        base = media.split(";")[0].strip().lower()
+        if base in (JSON_MEDIA, "text/json", FORM_MEDIA) or base.endswith(
+            "+json"
+        ):
+            return media, value
+    return None
+
+
+def _unsendable(
+    path: str, params: list[dict[str, Any]], content: Mapping[str, Any]
+) -> str | None:
+    if not path.startswith("/"):
+        return f"path {path!r} does not start with /"
+    for param in params:
+        name = param.get("name")
+        if not isinstance(name, str) or not name:
+            return "parameter without a name"
+        if param.get("in") not in ("path", "query", "header", "cookie"):
+            return (
+                f"parameter {name!r} is not in path, query, header or cookie"
+            )
+        if param.get("in") == "cookie":
+            return f"cookie parameter {name!r}"
+        if "content" in param:
+            return f"parameter {name!r} in {param['in']} is written as content"
+        style, _ = _style_of(param)
+        if style not in STYLES[param["in"]]:
+            return f"parameter {name!r} in {param['in']} uses style {style!r}"
+    named = {p["name"] for p in params if p["in"] == "path"}
+    for placeholder in re.findall(r"\{([^}]+)\}", path):
+        if placeholder not in named:
+            return f"path placeholder {placeholder!r} has no path parameter"
+    media = _media_of(content)
+    if content and media is None:
+        return f"{next(iter(content))} body"
+    if media is not None and is_form(media[0]):
+        schema = (media[1] or {}).get("schema") or {}
+        if schema.get("type", "object") != "object":
+            return "form body that is not an object"
+    return None
+
+
+def _style_of(param: Mapping[str, Any]) -> tuple[str, bool]:
+    style = str(
+        param.get("style") or ("form" if param["in"] == "query" else "simple")
+    )
+    return style, bool(param.get("explode", style == "form"))
+
+
+def _operation(
+    name: str,
+    operation_id: str | None,
+    text: str,
+    method: str,
+    path: str,
+    params: list[dict[str, Any]],
+    body: Mapping[str, Any],
+    content: Mapping[str, Any],
+) -> OpenAPIOperation:
+    styles = {
+        (param["in"], str(param["name"])): _style_of(param) for param in params
+    }
+    entries: list[_Entry] = []
+    for param in params:
+        schema = dict(param.get("schema") or {})
+        if param.get("description"):
+            schema["description"] = param["description"]
+        entries.append(
+            (
+                str(param["name"]),
+                param["in"],
+                str(param["name"]),
+                schema,
+                bool(param.get("required")) or param["in"] == "path",
+            )
+        )
+    media = _media_of(content)
+    kind = media[0] if media is not None else None
+    if media is not None:
+        schema = (media[1] or {}).get("schema") or {}
+        needed = bool(body.get("required"))
+        props = schema.get("properties")
+        if (
+            isinstance(props, dict)
+            and schema.get("type", "object") == "object"
+            and schema.get("additionalProperties") in (None, False)
+        ):
+            wanted = set(schema.get("required") or ()) if needed else set()
+            entries += [
+                (prop, "body", prop, value, prop in wanted)
+                for prop, value in props.items()
+            ]
+        else:
+            entries.append(("body", "body_whole", "body", schema, needed))
+    counts: dict[str, int] = {}
+    for key, *_ in entries:
+        counts[key] = counts.get(key, 0) + 1
+    entries = [
+        (
+            f"{key}__{location}"
+            if counts[key] > 1 and location not in ("body", "body_whole")
+            else key,
+            location,
+            own,
+            schema,
+            required,
+        )
+        for key, location, own, schema, required in entries
+    ]
+    input_schema: dict[str, JsonValue] = {
+        "type": "object",
+        "properties": {key: schema for key, _, _, schema, _ in entries},
+    }
+    required_keys: list[JsonValue] = [
+        key for key, *_, required in entries if required
+    ]
+    if required_keys:
+        input_schema["required"] = required_keys
+    return OpenAPIOperation(
+        name=name,
+        operation_id=operation_id,
+        description=text,
+        method=method.upper(),
+        path=path,
+        input_schema=input_schema,
+        bindings=tuple(
+            OpenAPIBinding(
+                key, location, own, *styles.get((location, own), (None, False))
+            )
+            for key, location, own, _, _ in entries
+        ),
+        body=kind,
+    )
+
+
+def _expand(
+    document: Mapping[str, Any], node: Any, stack: tuple[str, ...]
+) -> Any:
+    """``node`` with every local ``$ref`` replaced by what it points at; a
+    ref already being expanded (a cycle) keeps only its sibling keys.
+    """
+    if isinstance(node, list):
+        return [_expand(document, item, stack) for item in node]
+    if not isinstance(node, dict):
+        return node
+    ref = node.get("$ref")
+    if ref is None:
+        return {
+            key: _expand(document, value, stack) for key, value in node.items()
+        }
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
+    siblings = {
+        key: _expand(document, value, stack)
+        for key, value in node.items()
+        if key != "$ref"
+    }
+    if ref in stack:
+        return siblings
+    target = _expand(document, _pointer(document, ref), (*stack, ref))
+    return {**target, **siblings} if isinstance(target, dict) else target
+
+
+def _pointer(document: Mapping[str, Any], ref: str) -> Any:
+    current: Any = document
+    for part in ref[2:].split("/"):
+        key = unquote(part).replace("~1", "/").replace("~0", "~")
+        if isinstance(current, dict) and key in current:
+            current = current[key]
+        elif (
+            isinstance(current, list)
+            and key.isdigit()
+            and int(key) < len(current)
+        ):
+            current = current[int(key)]
+        else:
+            raise OpenAPISpecError(f"$ref {ref!r} points at nothing")
+    return current

@@ -1,0 +1,402 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { parse } from 'yaml'
+import type { JsonValue } from '../../types.ts'
+import {
+  FORM_MEDIA,
+  JSON_MEDIA,
+  MAX_OPERATIONS,
+  METHODS,
+  RESERVED_HEADERS,
+  STYLES,
+} from './constants.ts'
+import { OpenAPISpecError } from './errors.ts'
+import { isForm } from './form.ts'
+import type { Location, OpenAPIOperation, OpenAPISource } from './types.ts'
+
+type Doc = Record<string, unknown>
+type Found = readonly [string, string, Doc, Doc]
+type Entry = [string, Location, string, JsonValue, boolean]
+
+function isDoc(value: unknown): value is Doc {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function docOf(value: unknown): Doc {
+  return isDoc(value) ? value : {}
+}
+
+function listOf(value: unknown): unknown[] {
+  return Array.isArray(value) ? (value as unknown[]) : []
+}
+
+function operationIdOf(op: Doc): string | null {
+  return typeof op.operationId === 'string' ? op.operationId : null
+}
+
+/** A string as it is, a number or boolean printed, anything else empty. */
+function textOf(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
+/** A spec's text, JSON or YAML, as a mapping. Throws OpenAPISpecError for anything else. */
+export function loadDocument(text: string): Doc {
+  let document: unknown
+  try {
+    document = JSON.parse(text)
+  } catch {
+    document = undefined
+  }
+  if (document !== undefined) {
+    if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
+    return document
+  }
+  try {
+    document = parse(text)
+  } catch (error) {
+    throw new OpenAPISpecError('the spec is not a JSON or YAML mapping', { cause: error })
+  }
+  if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
+  return document
+}
+
+function slug(text: string): string {
+  return text
+    .replace(/(?<=[a-z0-9])(?=[A-Z])/g, '-')
+    .replace(/(?<=[A-Z])(?=[A-Z][a-z]{2})/g, '-')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+}
+
+/**
+ * The subcommand an operation becomes: its operationId, else its method and
+ * path, in lower-case words joined by dashes.
+ */
+export function commandName(
+  operationId: string | null | undefined,
+  method: string,
+  path: string,
+): string {
+  const name = typeof operationId === 'string' ? slug(operationId) : ''
+  return name !== '' ? name : slug(`${method} ${path}`)
+}
+
+/**
+ * The operations of an OpenAPI 3 document as commands. With neither `tags`
+ * nor `operations` every operation is selected; with either, the union of
+ * what they select.
+ *
+ * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
+ * empty, unknown or too large, a `$ref` outside the document or to nothing,
+ * or any selected operation without a summary or description or that the CLI
+ * cannot send.
+ */
+export function buildSource(
+  document: Doc,
+  tags: readonly string[] | null = null,
+  operations: readonly string[] | null = null,
+): OpenAPISource {
+  const version = document.openapi
+  if (typeof version !== 'string' || !version.startsWith('3.')) {
+    if ('swagger' in document) {
+      throw new OpenAPISpecError('Swagger 2.0 is not supported; convert the spec to OpenAPI 3')
+    }
+    throw new OpenAPISpecError('not an OpenAPI 3 document')
+  }
+  const selected = select(found(document), tags, operations)
+  if (selected.length === 0) throw new OpenAPISpecError('no operations selected')
+  if (selected.length > MAX_OPERATIONS) {
+    throw new OpenAPISpecError(
+      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
+    )
+  }
+  const built: OpenAPIOperation[] = []
+  const problems: string[] = []
+  for (const [path, method, item, op] of selected) {
+    const name = commandName(operationIdOf(op), method, path)
+    const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
+      .filter((part) => part !== '')
+      .join('\n')
+    if (text === '') {
+      problems.push(`${name} (no summary or description)`)
+      continue
+    }
+    if (ownServers(document, item, op)) {
+      problems.push(`${name} (names its own servers)`)
+      continue
+    }
+    const params = paramsOf(document, item, op)
+    const body = docOf(expand(document, op.requestBody ?? {}, []))
+    const content = docOf(body.content)
+    const reason = unsendable(path, params, content)
+    if (reason !== null) {
+      problems.push(`${name} (${reason})`)
+      continue
+    }
+    const made = operation(name, operationIdOf(op), text, method, path, params, body, content)
+    const keys = made.bindings.map((binding) => binding.key)
+    const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
+    if (doubled !== undefined) {
+      problems.push(`${name} (two inputs become '${doubled}')`)
+      continue
+    }
+    built.push(made)
+  }
+  if (problems.length > 0) {
+    throw new OpenAPISpecError(`operations that cannot become commands: ${problems.join(', ')}`)
+  }
+  return { title: textOf(docOf(document.info).title), operations: built }
+}
+
+/** Whether an operation's or its path's servers name a URL the spec's own do not: its calls belong elsewhere, never at `baseUrl`. */
+function ownServers(document: Doc, item: Doc, op: Doc): boolean {
+  const shared = new Set(listOf(document.servers).map((server) => textOf(docOf(server).url)))
+  const servers = listOf(op.servers).length > 0 ? listOf(op.servers) : listOf(item.servers)
+  return servers.some((server) => !isDoc(server) || !shared.has(textOf(server.url)))
+}
+
+function found(document: Doc): Found[] {
+  const out: Found[] = []
+  for (const [path, item] of Object.entries(docOf(document.paths))) {
+    if (path.startsWith('x-')) continue
+    if (!isDoc(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
+    const resolved = '$ref' in item ? docOf(expand(document, item, [])) : item
+    for (const method of METHODS) {
+      const op = resolved[method]
+      if (op === undefined || op === null) continue
+      if (!isDoc(op)) {
+        throw new OpenAPISpecError(`${method.toUpperCase()} ${path} is not an operation`)
+      }
+      out.push([path, method, resolved, op])
+    }
+  }
+  return out
+}
+
+function select(
+  all: Found[],
+  tags: readonly string[] | null,
+  operations: readonly string[] | null,
+): Found[] {
+  if (tags === null && operations === null) return all
+  const wanted = new Set(operations ?? [])
+  const tagged = new Set(tags ?? [])
+  const known = new Set<string>()
+  const seenTags = new Set<string>()
+  const out: Found[] = []
+  for (const entry of all) {
+    const [path, method, , op] = entry
+    const id = operationIdOf(op)
+    const names = [commandName(id, method, path), ...(id === null ? [] : [id])]
+    for (const name of names) known.add(name)
+    const opTags = listOf(op.tags).map(textOf)
+    for (const tag of opTags) seenTags.add(tag)
+    const hit = names.some((name) => wanted.has(name)) || opTags.some((tag) => tagged.has(tag))
+    if (hit) out.push(entry)
+  }
+  for (const name of operations ?? []) {
+    if (!known.has(name)) throw new OpenAPISpecError(`no operation named '${name}'`)
+  }
+  for (const tag of tags ?? []) {
+    if (!seenTags.has(tag)) throw new OpenAPISpecError(`no operation tagged '${tag}'`)
+  }
+  return out
+}
+
+function paramsOf(document: Doc, item: Doc, op: Doc): Doc[] {
+  const merged = new Map<string, Doc>()
+  for (const raw of [...listOf(item.parameters), ...listOf(op.parameters)]) {
+    const param = docOf(expand(document, raw, []))
+    merged.set(JSON.stringify([textOf(param.in), textOf(param.name)]), param)
+  }
+  return [...merged.values()].filter(
+    (param) => !(param.in === 'header' && RESERVED_HEADERS.has(textOf(param.name).toLowerCase())),
+  )
+}
+
+function mediaOf(content: Doc): [string, Doc] | null {
+  for (const [media, value] of Object.entries(content)) {
+    const base = (media.split(';')[0] ?? '').trim().toLowerCase()
+    if (
+      base === JSON_MEDIA ||
+      base === 'text/json' ||
+      base === FORM_MEDIA ||
+      base.endsWith('+json')
+    ) {
+      return [media, docOf(value)]
+    }
+  }
+  return null
+}
+
+function unsendable(path: string, params: Doc[], content: Doc): string | null {
+  if (!path.startsWith('/')) return `path '${path}' does not start with /`
+  for (const param of params) {
+    const name = param.name
+    if (typeof name !== 'string' || name === '') return 'parameter without a name'
+    if (!['path', 'query', 'header', 'cookie'].includes(textOf(param.in))) {
+      return `parameter '${name}' is not in path, query, header or cookie`
+    }
+    if (param.in === 'cookie') return `cookie parameter '${name}'`
+    if ('content' in param)
+      return `parameter '${name}' in ${textOf(param.in)} is written as content`
+    const [style] = styleOf(param)
+    if (STYLES[textOf(param.in)]?.has(style) !== true) {
+      return `parameter '${name}' in ${textOf(param.in)} uses style '${style}'`
+    }
+  }
+  const named = new Set(params.filter((p) => p.in === 'path').map((p) => textOf(p.name)))
+  for (const [, placeholder] of path.matchAll(/\{([^}]+)\}/g)) {
+    if (placeholder !== undefined && !named.has(placeholder)) {
+      return `path placeholder '${placeholder}' has no path parameter`
+    }
+  }
+  const medias = Object.keys(content)
+  const media = mediaOf(content)
+  if (medias.length > 0 && media === null) return `${medias[0] ?? ''} body`
+  if (
+    media !== null &&
+    isForm(media[0]) &&
+    (docOf(media[1].schema).type ?? 'object') !== 'object'
+  ) {
+    return 'form body that is not an object'
+  }
+  return null
+}
+
+function styleOf(param: Doc): [string, boolean] {
+  const style = textOf(param.style) || (param.in === 'query' ? 'form' : 'simple')
+  return [style, typeof param.explode === 'boolean' ? param.explode : style === 'form']
+}
+
+function operation(
+  name: string,
+  operationId: string | null,
+  text: string,
+  method: string,
+  path: string,
+  params: Doc[],
+  body: Doc,
+  content: Doc,
+): OpenAPIOperation {
+  const styles = new Map(
+    params.map((param) => [`${textOf(param.in)} ${textOf(param.name)}`, styleOf(param)]),
+  )
+  let entries: Entry[] = params.map((param) => {
+    const schema: Doc = { ...docOf(param.schema) }
+    if (textOf(param.description) !== '') schema.description = param.description
+    return [
+      textOf(param.name),
+      textOf(param.in) as Location,
+      textOf(param.name),
+      schema as JsonValue,
+      param.required === true || param.in === 'path',
+    ]
+  })
+  const media = mediaOf(content)
+  if (media !== null) {
+    const schema = docOf(media[1].schema)
+    const needed = body.required === true
+    const props = schema.properties
+    const extra = schema.additionalProperties
+    if (
+      isDoc(props) &&
+      (schema.type ?? 'object') === 'object' &&
+      (extra === undefined || extra === null || extra === false)
+    ) {
+      const wanted = new Set(needed ? listOf(schema.required).map(textOf) : [])
+      for (const [prop, value] of Object.entries(props)) {
+        entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
+      }
+    } else {
+      entries.push(['body', 'body_whole', 'body', schema as JsonValue, needed])
+    }
+  }
+  const counts = new Map<string, number>()
+  for (const [key] of entries) counts.set(key, (counts.get(key) ?? 0) + 1)
+  entries = entries.map(([key, location, own, schema, required]) => [
+    (counts.get(key) ?? 0) > 1 && location !== 'body' && location !== 'body_whole'
+      ? `${key}__${location}`
+      : key,
+    location,
+    own,
+    schema,
+    required,
+  ])
+  const inputSchema: Record<string, JsonValue> = {
+    type: 'object',
+    properties: Object.fromEntries(entries.map(([key, , , schema]) => [key, schema])),
+  }
+  const required = entries.filter((entry) => entry[4]).map(([key]) => key)
+  if (required.length > 0) inputSchema.required = required
+  return {
+    name,
+    operationId,
+    description: text,
+    method: method.toUpperCase(),
+    path,
+    inputSchema,
+    bindings: entries.map(([key, location, own]) => {
+      const [style, explode] = styles.get(`${location} ${own}`) ?? [null, false]
+      return { key, location, name: own, style, explode }
+    }),
+    body: media === null ? null : media[0],
+  }
+}
+
+/** `node` with every local `$ref` replaced by what it points at; a ref already being expanded (a cycle) keeps only its sibling keys. */
+function expand(document: Doc, node: unknown, stack: readonly string[]): unknown {
+  if (Array.isArray(node)) return (node as unknown[]).map((item) => expand(document, item, stack))
+  if (!isDoc(node)) return node
+  const ref = node.$ref
+  const siblings: Doc = {}
+  for (const [key, value] of Object.entries(node)) {
+    if (ref === undefined || key !== '$ref') siblings[key] = expand(document, value, stack)
+  }
+  if (ref === undefined) return siblings
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) {
+    throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
+  }
+  if (stack.includes(ref)) return siblings
+  const target = expand(document, pointer(document, ref), [...stack, ref])
+  return isDoc(target) ? { ...target, ...siblings } : target
+}
+
+/** A pointer part percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */
+function decodedPart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+function pointer(document: Doc, ref: string): unknown {
+  let current: unknown = document
+  for (const part of ref.slice(2).split('/')) {
+    const key = decodedPart(part).replaceAll('~1', '/').replaceAll('~0', '~')
+    if (isDoc(current) && key in current) {
+      current = current[key]
+    } else if (Array.isArray(current) && /^\d+$/.test(key) && Number(key) < current.length) {
+      current = (current as unknown[])[Number(key)]
+    } else {
+      throw new OpenAPISpecError(`$ref '${ref}' points at nothing`)
+    }
+  }
+  return current
+}
