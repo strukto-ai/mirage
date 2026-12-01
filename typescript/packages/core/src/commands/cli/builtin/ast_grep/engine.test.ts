@@ -14,6 +14,7 @@
 
 import { expect, it } from 'vitest'
 import { MemoryExhausted } from '../../../../io/errors.ts'
+import { INITIAL, PAGE } from './config.ts'
 import { EngineError, processor } from './engine.ts'
 
 it('uses the room available for each file processed by the same command', async () => {
@@ -152,6 +153,27 @@ it('refuses a request the room cannot hold before it runs', async () => {
   await expect(
     processor(CEILING)({ verb: 'config' }, ENC.encode('ruleDirs: []\n'), 1024),
   ).rejects.toBeInstanceOf(MemoryExhausted)
+})
+
+// The guest gets its first pages and a few bytes more, which no reply fits in
+// four times over once it has run.
+it('refuses a reply the room cannot hold after it runs', async () => {
+  const options = { verb: 'config' }
+  const data = ENC.encode('ruleDirs: [rules]\n')
+  const room = ENC.encode(JSON.stringify(options)).length * 3 + data.length + INITIAL * PAGE + 8
+  await expect(processor(CEILING)(options, data, room)).rejects.toBeInstanceOf(MemoryExhausted)
+})
+
+// A refusal that names no causes, no failed part and no missing capability
+// has none of them.
+it('reads a bare refusal as one with no causes, part or missing capability', () => {
+  const error = new EngineError({ error: 'bad' })
+  expect([error.message, error.lines, error.part, error.unsupported]).toEqual([
+    'bad',
+    ['bad'],
+    null,
+    false,
+  ])
 })
 
 it.each([

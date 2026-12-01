@@ -20,7 +20,9 @@ import pytest
 
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
 from mirage.io.types import ByteSource
-from mirage.types import FileStat, MountMode, PathSpec
+from mirage.policy.builtin.output_cap import ALL_COMMANDS
+from mirage.types import FileStat, Limit, MountMode, PathSpec
+from mirage.utils.key_prefix import mounted_path
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -121,6 +123,40 @@ async def test_debug_query_prints_the_pattern_before_the_search() -> None:
             "ERROR: gone.py: No such file or directory (os error 2)\n",
             1,
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("operands", "stdout"),
+    [
+        ("conf.json", "conf.json\nnothing found\n"),
+        (
+            "a.py conf.json",
+            "a.py\n1: def f():\n\nconf.json\nnothing found\n",
+        ),
+    ],
+    ids=["alone", "after-another-file"],
+)
+async def test_a_file_it_cannot_parse_is_outlined_as_nothing_found(
+    operands: str, stdout: str
+) -> None:
+    # A file named on the line in a language ast-grep cannot outline (JSON
+    # here) is printed as nothing found, a blank line apart from the file
+    # before it. ast-grep 0.51.3 prints the one file so; for two it prints
+    # each block as its parallel walk finishes it, in an order that varies
+    # between runs, and Mirage keeps the line's.
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "printf 'def f():\\n    pass\\n' > /data/a.py"
+            " && printf '{}\\n' > /data/conf.json"
+        )
+        result = await ws.shell(f"cd /data && ast-grep outline {operands}")
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (stdout, "", 0)
 
 
 @pytest.mark.asyncio
@@ -227,3 +263,107 @@ async def test_what_cannot_be_read_is_passed_over(
             await result.stderr_str(),
             result.exit_code,
         ) == (stdout, stderr, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_walk_stops_at_a_crossed_mount_walk_limit() -> None:
+    # A walk that crosses into a mount whose walk limit is 2 stops there
+    # once that mount holds more: the guard before the walk counts only the
+    # outer mount's files, and the walk lists no further than the limit and
+    # names the inner mount, exit 1, before it searches anything there.
+    limits = {ALL_COMMANDS: Limit(walk_limit=2)}
+    with Workspace(
+        {
+            "/data": (RAMVFS(), MountMode.WRITE),
+            "/data/inner": (RAMVFS(), MountMode.WRITE, limits),
+        }
+    ) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "printf 'print(1)\\n' > /data/inner/a.py"
+            " && printf 'print(2)\\n' > /data/inner/b.py"
+            " && printf 'print(3)\\n' > /data/inner/c.py"
+        )
+        result = await ws.shell("ast-grep run -l py -p 'print($A)' /data")
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (
+            "",
+            "ast-grep: /data/inner: stopped after 2 files (walk_limit); "
+            "narrow the path\n",
+            1,
+        )
+
+
+class _SearchableRAMVFS(RAMVFS):
+    """A RAM folder whose search answers which files hold a text, as a
+    service's content search does, and which records each file it reads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.reads: list[str] = []
+
+    async def files_containing(
+        self,
+        path: PathSpec,
+        text: str,
+        *,
+        whole_word: bool,
+        ignore_case: bool,
+    ) -> list[PathSpec] | None:
+        under = path.mount_path.rstrip("/") + "/"
+        return [
+            mounted_path(path, key)
+            for key, data in self.accessor.store.files.items()
+            if key.startswith(under) and text.encode() in bytes(data)
+        ]
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        self.reads.append(path.mount_path)
+        return super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("pattern", "stdout", "reads"),
+    [
+        ("'value = $V'", "src/b.py:1:value = 1\n", ["/src/b.py"]),
+        (
+            "\"'é'\"",
+            "src/c.py:1:y = 'é'\n",
+            ["/src/a.py", "/src/b.py", "/src/c.py"],
+        ),
+    ],
+    ids=["ruled-out", "not-plain"],
+)
+async def test_a_run_reads_only_the_files_the_mount_search_leaves(
+    pattern: str, stdout: str, reads: list[str]
+) -> None:
+    # A run under a folder asks the mount's search for its pattern's fixed
+    # text, the text ast-grep rules a file out by before it parses it, and
+    # never reads a file the search rules out (only b.py holds ``value``); a
+    # fixed text that is not plain ASCII is not asked, so every file is
+    # read.
+    vfs = _SearchableRAMVFS()
+    with Workspace({"/data": vfs}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "mkdir -p /data/src"
+            " && printf 'print(1)\\n' > /data/src/a.py"
+            " && printf 'value = 1\\n' > /data/src/b.py"
+            " && printf \"y = '\\303\\251'\\n\" > /data/src/c.py"
+        )
+        vfs.reads.clear()
+        result = await ws.shell(
+            f"cd /data && ast-grep run -l py -p {pattern} src"
+        )
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (stdout, "", 0)
+        assert sorted(k for k in vfs.reads if k.endswith(".py")) == reads

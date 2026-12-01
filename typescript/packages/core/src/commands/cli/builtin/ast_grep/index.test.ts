@@ -15,9 +15,12 @@
 import { expect, it } from 'vitest'
 import { fsError } from '../../../../errors/fs.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { MountMode, type FileStat, type PathSpec } from '../../../../types.ts'
+import { ALL_COMMANDS } from '../../../../policy/builtin/output_cap.ts'
+import { Limit, MountMode, type FileStat, type PathSpec } from '../../../../types.ts'
+import { mountedPath } from '../../../../utils/key_prefix.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import type { Handed } from '../../../../vfs/types.ts'
+import { Mount } from '../../../../workspace/mount/spec.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { AST_GREP } from './index.ts'
 
@@ -94,6 +97,33 @@ it('prints --debug-query before the search', async () => {
       'Debug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list))))\n' +
         'ERROR: gone.py: No such file or directory (os error 2)\n',
       1,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A file named on the line in a language ast-grep cannot outline (JSON here)
+// is printed as nothing found, a blank line apart from the file before it.
+// ast-grep 0.51.3 prints the one file so; for two it prints each block as its
+// parallel walk finishes it, in an order that varies between runs, and Mirage
+// keeps the line's.
+it.each([
+  ['conf.json', 'conf.json\nnothing found\n'],
+  ['a.py conf.json', 'a.py\n1: def f():\n\nconf.json\nnothing found\n'],
+])('outlines a file it cannot parse as nothing found: %s', async (operands, stdout) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    await ws.shell(
+      "printf 'def f():\\n    pass\\n' > /data/a.py && printf '{}\\n' > /data/conf.json",
+    )
+    const dec = new TextDecoder()
+    const result = await ws.shell(`cd /data && ast-grep outline ${operands}`)
+    expect([dec.decode(result.stdout), dec.decode(result.stderr), result.exitCode]).toEqual([
+      stdout,
+      '',
+      0,
     ])
   } finally {
     await ws.close()
@@ -196,6 +226,96 @@ it.each([
       stderr,
       0,
     ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A walk that crosses into a mount whose walk limit is 2 stops there once that
+// mount holds more: the guard before the walk counts only the outer mount's
+// files, and the walk lists no further than the limit and names the inner
+// mount, exit 1, before it searches anything there.
+it('stops a walk at a crossed mount walk limit', async () => {
+  const commandLimits = { [ALL_COMMANDS]: new Limit({ walkLimit: 2 }) }
+  const ws = new Workspace(
+    {
+      '/data': new Mount(new RAMVFS(), { mode: MountMode.WRITE }),
+      '/data/inner': new Mount(new RAMVFS(), { mode: MountMode.WRITE, commandLimits }),
+    },
+    {},
+  )
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    await ws.shell(
+      "printf 'print(1)\\n' > /data/inner/a.py" +
+        " && printf 'print(2)\\n' > /data/inner/b.py" +
+        " && printf 'print(3)\\n' > /data/inner/c.py",
+    )
+    const dec = new TextDecoder()
+    const result = await ws.shell("ast-grep run -l py -p 'print($A)' /data")
+    expect([dec.decode(result.stdout), dec.decode(result.stderr), result.exitCode]).toEqual([
+      '',
+      'ast-grep: /data/inner: stopped after 2 files (walk_limit); narrow the path\n',
+      1,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A RAM folder whose search answers which files hold a text, as a service's
+// content search does, and which records each file it reads.
+class SearchableRAMVFS extends RAMVFS {
+  readonly reads: string[] = []
+
+  override filesContaining(path: PathSpec, text: string): Promise<PathSpec[] | null> {
+    const under = `${path.mountPath.replace(/\/$/, '')}/`
+    const dec = new TextDecoder()
+    const found = [...this.store.files.entries()]
+      .filter(([key, data]) => key.startsWith(under) && dec.decode(data).includes(text))
+      .map(([key]) => mountedPath(path, key))
+    return Promise.resolve(found)
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    this.reads.push(path.mountPath)
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+// A run under a folder asks the mount's search for its pattern's fixed text,
+// the text ast-grep rules a file out by before it parses it, and never reads
+// a file the search rules out (only b.py holds `value`); a fixed text that is
+// not plain ASCII is not asked, so every file is read.
+it.each([
+  ["'value = $V'", 'src/b.py:1:value = 1\n', ['/src/b.py']],
+  [`"'é'"`, "src/c.py:1:y = 'é'\n", ['/src/a.py', '/src/b.py', '/src/c.py']],
+])('reads only the files the mount search leaves: %s', async (pattern, stdout, reads) => {
+  const vfs = new SearchableRAMVFS()
+  const ws = new Workspace({ '/data': vfs }, { mode: MountMode.WRITE })
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    await ws.shell(
+      'mkdir -p /data/src' +
+        " && printf 'print(1)\\n' > /data/src/a.py" +
+        " && printf 'value = 1\\n' > /data/src/b.py" +
+        ' && printf "y = \'\\303\\251\'\\n" > /data/src/c.py',
+    )
+    vfs.reads.length = 0
+    const dec = new TextDecoder()
+    const result = await ws.shell(`cd /data && ast-grep run -l py -p ${pattern} src`)
+    expect([dec.decode(result.stdout), dec.decode(result.stderr), result.exitCode]).toEqual([
+      stdout,
+      '',
+      0,
+    ])
+    expect(vfs.reads.filter((key) => key.endsWith('.py')).sort()).toEqual(reads)
   } finally {
     await ws.close()
   }

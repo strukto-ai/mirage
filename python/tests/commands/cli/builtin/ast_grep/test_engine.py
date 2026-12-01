@@ -12,8 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 import pytest
 
+from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
 from mirage.commands.cli.builtin.ast_grep.engine import EngineError, process
 from mirage.commands.errors import UsageError
 from mirage.io.errors import MemoryExhausted
@@ -165,6 +168,29 @@ def test_a_request_the_room_cannot_hold_is_refused_before_it_runs() -> None:
 
 
 CEILING = 32 * 1024**2
+
+
+def test_a_reply_the_room_cannot_hold_is_refused_after_it_runs() -> None:
+    # The guest gets its first pages and a few bytes more, which no reply
+    # fits in four times over once it has run.
+    options: dict[str, JsonValue] = {"verb": "config"}
+    data = b"ruleDirs: [rules]\n"
+    header = len(json.dumps(options).encode())
+    room = header * 3 + len(data) + INITIAL * PAGE + 8
+    with pytest.raises(MemoryExhausted):
+        process(options, data, room, CEILING)
+
+
+def test_a_bare_refusal_has_no_causes_part_or_missing_capability() -> None:
+    # A refusal that names no causes, no failed part and no missing
+    # capability has none of them.
+    error = EngineError({"error": "bad"})
+    assert (str(error), error.lines, error.part, error.unsupported) == (
+        "bad",
+        ["bad"],
+        None,
+        False,
+    )
 
 
 @pytest.mark.parametrize(
