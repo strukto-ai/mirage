@@ -111,20 +111,15 @@ fn truthy(v: &str) -> bool {
     )
 }
 
-/// The prefix `xml`'s root binds to the relationships namespace, with its
-/// colon.
-fn rel_prefix(xml: &[u8]) -> String {
-    let Some(root) = tags(xml).find(|t| t.kind != Kind::End) else {
-        return "r:".to_string();
+// A relationship declaration on an existing sheet is outside the new sheet's
+// scope. Bind the prefix locally, without shadowing the sheet element's prefix.
+fn sheet_relationship(xml: &[u8], id: &str) -> String {
+    let prefix = if tags(xml).any(|tag| tag.is("sheets") && tag.prefix() == b"r:") {
+        "rel"
+    } else {
+        "r"
     };
-    root.attrs()
-        .into_iter()
-        .find_map(|(name, value)| {
-            let name = std::str::from_utf8(name).ok()?;
-            let prefix = name.strip_prefix("xmlns:")?;
-            (value == REL.as_bytes()).then(|| format!("{prefix}:"))
-        })
-        .unwrap_or_else(|| "r:".to_string())
+    format!(r#"xmlns:{prefix}="{REL}" {prefix}:id="{id}""#)
 }
 
 /// A part name under `dir` not yet in the package: `{dir}{stem}{n}.xml`.
@@ -228,11 +223,11 @@ pub(super) async fn add(
         .max()
         .unwrap_or(0)
         + 1;
-    let r = rel_prefix(&workbook);
+    let relation = sheet_relationship(&workbook, &id);
     let hidden = get("hidden").is_some_and(|v| truthy(&v));
     let state = if hidden { " state=\"hidden\"" } else { "" };
     let attrs = format!(
-        "name=\"{}\" sheetId=\"{sheet_id}\"{state} {r}id=\"{id}\"",
+        "name=\"{}\" sheetId=\"{sheet_id}\"{state} {relation}",
         escape(&name)
     );
     let position = get("position")
@@ -297,7 +292,10 @@ fn insert_sheet_at(workbook: &[u8], pos: usize, attrs: &str) -> Result<Vec<u8>, 
         .filter(|t| t.kind != Kind::End && t.is("sheet"))
         .nth(pos)
         .ok_or_else(missing_sheets)?;
-    let prefix = String::from_utf8_lossy(anchor.prefix()).into_owned();
+    let container = tags(workbook)
+        .find(|tag| tag.kind == Kind::Start && tag.is("sheets"))
+        .ok_or_else(missing_sheets)?;
+    let prefix = String::from_utf8_lossy(container.prefix());
     let entry = format!("<{prefix}sheet {attrs}/>");
     Ok([
         &workbook[..anchor.start],
@@ -983,4 +981,23 @@ fn without_stale_values(xml: &[u8], sheet: &str) -> Option<Vec<u8>> {
         out.extend_from_slice(&xml[last..]);
         out
     })
+}
+
+#[cfg(test)]
+mod namespace_tests {
+    use super::*;
+
+    #[test]
+    fn new_sheet_binds_its_own_relationship_namespace() {
+        let parent = br#"<sheets><sheet xmlns:r="local" r:id="rId1"/></sheets>"#;
+        assert_eq!(
+            sheet_relationship(parent, "rId2"),
+            format!(r#"xmlns:r="{REL}" r:id="rId2""#)
+        );
+        let parent = br#"<r:sheets xmlns:r="main"></r:sheets>"#;
+        assert_eq!(
+            sheet_relationship(parent, "rId2"),
+            format!(r#"xmlns:rel="{REL}" rel:id="rId2""#)
+        );
+    }
 }

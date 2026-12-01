@@ -16,6 +16,9 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
 /// A Word document or a deck runs on its package; anything else is a
 /// workbook.
 async fn run(host: Host, config: Config) -> i32 {
+    if config.command == "raw" {
+        return super::raw::run(&host, &config).await;
+    }
     if let Some(kind) = Kind::of(&text(&config.file)) {
         return document::run(&host, &config, kind).await;
     }

@@ -33,6 +33,12 @@ pub(super) struct Config {
     #[serde(default)]
     pub(super) depth: Option<i64>,
     #[serde(default)]
+    pub(super) start: Option<i64>,
+    #[serde(default)]
+    pub(super) end: Option<i64>,
+    #[serde(default)]
+    pub(super) cols: Option<String>,
+    #[serde(default)]
     pub(super) find: Option<String>,
     #[serde(default)]
     pub(super) commands: Option<String>,

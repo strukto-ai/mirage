@@ -8,6 +8,7 @@ This list is generated from Mirage's registered command tree.
 | --- | --- |
 | `officecli help` | Show the OfficeCLI schema reference for docx, xlsx and pptx |
 | `officecli create` | Create a blank Office document |
+| `officecli raw` | View raw XML of a document part |
 | `officecli get` | Get a document node by path |
 | `officecli query` | Query document elements with CSS-like selectors |
 | `officecli set` | Modify a document node's properties |
@@ -54,8 +55,10 @@ the workbook's and each sheet's own properties.
 
 | Command | Props |
 | --- | --- |
-| `set` on a cell | `value`, `type` (`string` or `number`), `formula` |
+| `set` on a cell | `value`, `type` (`string` or `number`), `formula`, `clear`, `numberformat` (aliases `numfmt`, `format`) |
 | `set` on a sheet | `name`, `hidden` |
+| `add --type row` | appends a row with optional `cols` and `c1`, `c2`, … text values |
+| `add --type cell` | cell props and an optional `ref` or `address` |
 | `add --type sheet` | `name`, `position`, `hidden`, `tabColor` |
 | `remove` | a sheet or a comment |
 
@@ -209,11 +212,10 @@ position, and a warning when another shape starts at the same spot.
   zooms, 3D models or animations.
 - A document part that is not well-formed XML reads as absent, where
   OfficeCLI refuses the file.
-- A formula is stored without a computed value, and Excel calculates it on
-  open. A formula cell with no stored value shows `#OCLI_NOTEVAL!` and
-  `evaluated=false`.
-- `set` takes the props above; overwriting the first cell of a shared formula
-  is refused.
+- New formulas are saved for recalculation on open. The preview evaluates
+  same-sheet arithmetic and common numeric aggregates. An unsupported formula
+  with no stored value shows `#OCLI_NOTEVAL!` and `evaluated=false`.
+- Editing a shared formula's master expands its followers into individual formulas.
 - `query` reads cells, rows, comments and sheets; charts, tables, pivot tables
   and other elements return no matches.
 - `batch` runs `get`, `query`, `set`, `add`, `remove`, `move` and `swap`

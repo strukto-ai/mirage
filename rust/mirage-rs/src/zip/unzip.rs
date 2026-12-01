@@ -174,9 +174,9 @@ fn select<'e>(
     let first = |specs: &[Vec<u8>], name: &[u8]| {
         specs.iter().position(|p| {
             if ignore_case {
-                wildcard(&p.to_ascii_lowercase(), &name.to_ascii_lowercase(), false)
+                wildcard(&p.to_ascii_lowercase(), &name.to_ascii_lowercase(), true)
             } else {
-                wildcard(p, name, false)
+                wildcard(p, name, true)
             }
         })
     };

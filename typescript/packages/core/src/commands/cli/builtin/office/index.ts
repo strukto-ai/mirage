@@ -83,6 +83,22 @@ export const OFFICECLI = new CLI({
         ],
       }),
       new CommandSpec({
+        name: 'raw',
+        description: 'View raw XML of a document part',
+        arguments: [
+          FILE,
+          new Argument('PART', {
+            nargs: '?',
+            metavar: 'part',
+            help: 'Document part or package XML path',
+          }),
+          new Argument('--start', { type: 'int', help: 'Start row number (Excel sheets only)' }),
+          new Argument('--end', { type: 'int', help: 'End row number (Excel sheets only)' }),
+          new Argument('--cols', { help: 'Column filter, comma-separated (Excel only)' }),
+          JSON_FLAG,
+        ],
+      }),
+      new CommandSpec({
         name: 'get',
         description: 'Get a document node by path',
         arguments: [
@@ -252,6 +268,7 @@ export const OFFICECLI = new CLI({
   handlers: {
     help: new CLIHandler({ fn: runHelp }),
     create: new CLIHandler({ fn: runCommand, write: true }),
+    raw: new CLIHandler({ fn: runCommand }),
     get: new CLIHandler({ fn: runCommand }),
     query: new CLIHandler({ fn: runCommand }),
     set: new CLIHandler({ fn: runCommand, write: true }),

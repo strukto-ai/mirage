@@ -8,7 +8,7 @@
 //! `/Sheet/comment[N]`), its selectors, output lines, `--json` envelopes,
 //! messages and exit codes. A command rewrites only the parts it changes
 //! and copies every other part from the spool as it stands. Divergences: a
-//! formula is stored and shown without a computed value, `query` reads
+//! formula without a cached or supported computed value shows a placeholder, `query` reads
 //! cells, rows, comments and sheets only, and `batch` runs `get`, `query`,
 //! `set` and `remove` items. A .docx or .pptx goes to `package`, which reads
 //! it as OfficeCLI's Word and PowerPoint handlers do.
@@ -18,11 +18,13 @@ mod blank;
 mod book;
 mod document;
 mod errors;
+mod formula;
 pub(crate) mod help;
 mod media;
 mod node;
 mod package;
 mod query;
+mod raw;
 mod read;
 mod sheet;
 mod slides;
@@ -427,6 +429,149 @@ fn added(
 /// The element types `add` makes in a workbook, as OfficeCLI lists them.
 const XLSX_TYPES: &str = "sheet, row, cell, col, namedrange, comment, validation, autofilter, cf, databar, colorscale, iconset, formulacf, cellis, ole, picture, shape, slicer, sparkline, table, chart, pivottable";
 
+async fn add_cell(
+    book: &mut Book<'_>,
+    doc: &Doc,
+    parent: &str,
+    props: &[(String, String)],
+) -> Result<(String, Vec<String>), Fail> {
+    let (sheet, tail) = parent
+        .trim_start_matches('/')
+        .split_once('/')
+        .unwrap_or((parent.trim_start_matches('/'), ""));
+    let (_, entry) = resolve_sheet(doc, sheet, None)?;
+    let row = tail
+        .strip_prefix("row[")
+        .and_then(|s| s.strip_suffix(']'))
+        .and_then(|s| s.parse::<u32>().ok());
+    let path_ref = cell_ref(tail).or_else(|| {
+        tail.strip_prefix("cell[")
+            .and_then(|s| s.strip_suffix(']'))
+            .and_then(cell_ref)
+    });
+    if !tail.is_empty() && path_ref.is_none() && row.is_none() {
+        return Err(Fail::of(format!("Invalid cell parent path: {parent}")));
+    }
+    let specified = props
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("ref"))
+        .or_else(|| {
+            props
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("address"))
+        });
+    let pos = if let Some((_, address)) = specified {
+        cell_ref(address).ok_or_else(|| Fail::of(format!("Invalid cell reference: '{address}'")))?
+    } else if let Some(pos) = path_ref {
+        pos
+    } else {
+        let row = row.unwrap_or(1);
+        if !(1..=1_048_576).contains(&row) {
+            return Err(Fail::of(format!("Invalid row index: {row}")));
+        }
+        let grid = Grid::load(book, &entry.part).await;
+        let col = (1..=16_384)
+            .find(|&col| grid.find(row, col).is_none())
+            .ok_or_else(|| Fail::of(format!("Row {row} is full")))?;
+        (row, col)
+    };
+    let path = format!("/{}/{}{}", entry.name, col_name(pos.1), pos.0);
+    let goal = Target::Cell(entry.name.clone(), pos);
+    let mut applied = Vec::new();
+    let mut unread = Vec::new();
+    for (k, v) in props {
+        let key = k.to_ascii_lowercase();
+        if matches!(key.as_str(), "ref" | "address") {
+            continue;
+        }
+        if CELL_PROPS.contains(&key.as_str()) {
+            applied.push((k.clone(), v.clone()));
+        } else {
+            unread.push(k.clone());
+        }
+    }
+    if applied.is_empty() {
+        let xml = book
+            .part(&entry.part)
+            .await
+            .ok_or_else(|| Fail::of("worksheet part missing".into()))?;
+        if Grid::read(xml.clone()).find(pos.0, pos.1).is_none() {
+            let mut edits = Edits::new();
+            edits.entry(pos.0).or_default().insert(pos.1, Val::Blank);
+            let changed = sheet::rewrite(&xml, edits, &mut None)
+                .map_err(|_| Fail::of("worksheet has no sheetData".into()))?;
+            book.put(&entry.part, changed.xml);
+        }
+        return Ok((path, unread));
+    }
+    match set(book, doc, &goal, &path, &applied).await {
+        Err(SetFail::Fail(f)) => return Err(f),
+        Err(_) => return Err(Fail::of(format!("Could not add cell at {path}"))),
+        Ok(_) => {}
+    }
+    Ok((path, unread))
+}
+
+/// Append a row and fill the columns named by c1, c2, etc.
+async fn append_row(
+    book: &mut Book<'_>,
+    doc: &Doc,
+    parent: &str,
+    props: &[(String, String)],
+    positioned: bool,
+) -> Result<(String, Vec<String>), Fail> {
+    if positioned {
+        return Err(Fail::of(
+            "Positional row insertion is unavailable. Append a row using its sheet path.".into(),
+        ));
+    }
+    let (_, entry) = resolve_sheet(doc, parent.trim_start_matches('/'), None)?;
+    let xml = book
+        .part(&entry.part)
+        .await
+        .ok_or_else(|| Fail::of("worksheet part missing".into()))?;
+    let grid = Grid::read(xml.clone());
+    let row = grid
+        .rows
+        .iter()
+        .map(|r| r.r)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .filter(|r| *r <= 1_048_576)
+        .ok_or_else(|| Fail::of("Worksheet row limit exceeded".into()))?;
+    let cols = match props.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case("cols")) {
+        Some((_, value)) => value.parse::<u32>().ok().filter(|n| (1..=16_384).contains(n))
+            .ok_or_else(|| Fail::of(format!("Invalid 'cols' value: '{value}'. Expected a positive integer (number of columns to create).")))?,
+        None => 0,
+    };
+    let mut edits = Edits::new();
+    let cells = edits.entry(row).or_default();
+    let mut unread = Vec::new();
+    for (key, value) in props {
+        let key_lower = key.to_ascii_lowercase();
+        if key_lower == "cols" {
+            continue;
+        }
+        if let Some(col) = key_lower
+            .strip_prefix('c')
+            .and_then(|c| c.parse::<u32>().ok())
+            .filter(|c| (1..=cols).contains(c))
+        {
+            if let Some(fault) = cell_text_fault(value, &format!("{}{row}", col_name(col))) {
+                return Err(Fail::of(fault));
+            }
+            cells.insert(col, Val::Str(value.clone()));
+        } else {
+            unread.push(key.clone());
+        }
+    }
+    let changed = sheet::rewrite(&xml, edits, &mut None)
+        .map_err(|_| Fail::of("worksheet has no sheetData".into()))?;
+    book.put(&entry.part, changed.xml);
+    Ok((format!("/{}/row[{row}]", entry.name), unread))
+}
+
 async fn add_command(out: &Out<'_>, config: &Config, parent: &str) -> i32 {
     if let Some(fail) = add_usage(config) {
         return out.fail(&fail);
@@ -456,6 +601,17 @@ async fn add_command(out: &Out<'_>, config: &Config, parent: &str) -> i32 {
     let props = pairs(&config.props);
     let done = match lower.as_str() {
         "sheet" => workbook::add(&mut book, &doc, parent, &props).await,
+        "row" => {
+            append_row(
+                &mut book,
+                &doc,
+                parent,
+                &props,
+                config.index.is_some() || config.before.is_some() || config.after.is_some(),
+            )
+            .await
+        }
+        "cell" => add_cell(&mut book, &doc, parent, &props).await,
         t if XLSX_TYPES.split(", ").any(|v| v == t) => Err(Fail::of(format!(
             "add --type {kind} on .xlsx is not available yet"
         ))),
@@ -653,7 +809,8 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
     } else {
         typed.clone()
     };
-    let grid = Grid::load(book, &entry.part).await;
+    let mut grid = Grid::load(book, &entry.part).await;
+    grid.calculate(doc);
     Ok(match goal {
         Target::Workbook => unreachable!("the workbook is answered above"),
         Target::Sheet(_) => doc.sheet_node(&grid, index, &format!("/{shown}"), depth),
@@ -720,7 +877,9 @@ async fn scope<'d>(book: &mut Book<'_>, doc: &'d Doc) -> Scope<'d> {
     let mut notes = Vec::new();
     let mut tables = Vec::new();
     for entry in &doc.sheets {
-        grids.push(Grid::load(book, &entry.part).await);
+        let mut grid = Grid::load(book, &entry.part).await;
+        grid.calculate(doc);
+        grids.push(grid);
         notes.push(sheet_comments(book, &entry.part).await);
         tables.push(read::tables(book, &entry.part).await);
     }
@@ -855,7 +1014,15 @@ fn cell_text_fault(value: &str, at: &str) -> Option<String> {
     None
 }
 
-const CELL_PROPS: &[&str] = &["value", "formula", "type"];
+const CELL_PROPS: &[&str] = &[
+    "value",
+    "formula",
+    "type",
+    "clear",
+    "numberformat",
+    "numfmt",
+    "format",
+];
 const SHEET_PROPS: &[&str] = &["hidden", "name"];
 
 /// The line office prints once the change is saved, or why nothing
@@ -948,6 +1115,19 @@ async fn set(
                 return Err(Fail::of(fault).into());
             }
             let kind = get("type").map(|t| t.to_ascii_lowercase());
+            let format = pairs
+                .iter()
+                .rev()
+                .find(|(key, _)| {
+                    matches!(
+                        key.to_ascii_lowercase().as_str(),
+                        "numberformat" | "numfmt" | "format"
+                    )
+                })
+                .map(|(_, code)| code.clone());
+            let clear = get("clear").is_some_and(|value| {
+                matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
+            });
             let val = match (get("formula"), get("value")) {
                 (Some(f), _) => Val::Formula(f.trim_start_matches('=').to_string()),
                 (None, Some(v)) if v.is_empty() => Val::Clear,
@@ -964,6 +1144,8 @@ async fn set(
                         .or_else(|| date_serial(&v, doc.date1904).map(Val::Date))
                         .unwrap_or(Val::Str(v)),
                 },
+                (None, None) if clear => Val::Clear,
+                (None, None) if format.is_some() => Val::Format(format.clone().unwrap_or_default()),
                 (None, None) => {
                     return Err(Fail::of(format!(
                         "No properties to set at {path}. Pass at least one --prop key=value."
@@ -971,9 +1153,16 @@ async fn set(
                     .into());
                 }
             };
-            let mut styles = match val {
-                Val::Date(_) => styles_or_new(book, &doc.wb_part).await.map(|(_, s)| s),
-                _ => None,
+            let style_only = matches!(val, Val::Format(_));
+            let mut styles = if format.is_some() || matches!(val, Val::Date(_)) {
+                Some(
+                    styles_or_new(book, &doc.wb_part)
+                        .await
+                        .ok_or_else(|| Fail::of("workbook styles are unavailable".to_string()))?
+                        .1,
+                )
+            } else {
+                None
             };
             let Some(xml) = book.part(&entry.part).await else {
                 return Err(Fail::of("worksheet part missing".to_string()).into());
@@ -985,7 +1174,20 @@ async fn set(
                 Err(Refused::Shared(cell)) => return Err(Fail::of(format!("{cell} is the master of a shared formula that other cells use, which 'office' here does not rewrite")).into()),
                 Err(Refused::NoSheetData) => return Err(Fail::of("worksheet has no sheetData".to_string()).into()),
             };
-            book.put(&entry.part, rewritten.xml);
+            let formatted = match &format {
+                Some(code) if !style_only => {
+                    let mut edits = Edits::new();
+                    edits
+                        .entry(*row)
+                        .or_default()
+                        .insert(*col, Val::Format(code.clone()));
+                    sheet::rewrite(&rewritten.xml, edits, &mut styles)
+                        .map_err(|_| Fail::of("worksheet has no sheetData".to_string()))?
+                        .xml
+                }
+                _ => rewritten.xml,
+            };
+            book.put(&entry.part, formatted);
             if let Some(st) = styles.filter(|s| s.dirty) {
                 if let Some((part, _)) = styles_of(book, &doc.wb_part).await {
                     book.put(&part, st.xml);
@@ -1244,16 +1446,30 @@ async fn run_item(
             if kind.is_empty() && item.field("from").is_none_or(|f| f.is_empty()) {
                 return Err(("'add' command requires 'type' or 'from' field. Example: {\"command\": \"add\", \"parent\": \"/\", \"type\": \"slide\"}".to_string(), None));
             }
-            if !kind.eq_ignore_ascii_case("sheet") {
-                return Err((
-                    format!("add --type {kind} on .xlsx is not available yet"),
-                    None,
-                ));
-            }
             let props = item.props.clone().unwrap_or_default();
-            let (at, unread) = workbook::add(book, &doc, &parent, &props)
-                .await
-                .map_err(fail)?;
+            let (at, unread) = match kind.to_ascii_lowercase().as_str() {
+                "cell" => add_cell(book, &doc, &parent, &props).await,
+                "row" => {
+                    append_row(
+                        book,
+                        &doc,
+                        &parent,
+                        &props,
+                        ["index", "before", "after"]
+                            .iter()
+                            .any(|key| item.field(key).is_some()),
+                    )
+                    .await
+                }
+                "sheet" => workbook::add(book, &doc, &parent, &props).await,
+                _ => {
+                    return Err((
+                        format!("add --type {kind} on .xlsx is not available yet"),
+                        None,
+                    ));
+                }
+            }
+            .map_err(fail)?;
             let mut message = format!("Added {kind} at {at}");
             if !unread.is_empty() {
                 message.push_str(&format!(
