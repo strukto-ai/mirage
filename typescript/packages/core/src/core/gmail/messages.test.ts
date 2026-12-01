@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { getAttachment } from './messages.ts'
+import { extractHeader, getAttachment } from './messages.ts'
 import { TokenManager } from '../google/client.ts'
 
 it('sizes an attachment JSON cap from its decoded size', async () => {
@@ -17,4 +17,16 @@ it('sizes an attachment JSON cap from its decoded size', async () => {
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('decodes adjacent encoded subject words for listing and display', () => {
+  expect(
+    extractHeader(
+      [{ name: 'Subject', value: 'Re: =?utf-8?B?5pel?=\r\n =?utf-8?Q?=E6=9C=AC?=' }],
+      'subject',
+    ),
+  ).toBe('Re: 日本')
+  expect(extractHeader([{ name: 'Subject', value: '=?unknown?Q?word?=' }], 'Subject')).toBe(
+    '=?unknown?Q?word?=',
+  )
 })

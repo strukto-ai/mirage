@@ -113,11 +113,57 @@ export function decodeBody(payload: GmailPayload | undefined): string {
   return ''
 }
 
+function decodedSubject(value: string): string {
+  let end = -1
+  return value.replace(
+    /([ \t\r\n]*)=\?([^?\s]+)\?([bq])\?([^?\s]+)\?=/gi,
+    (
+      word: string,
+      space: string,
+      charset: string,
+      encoding: string,
+      payload: string,
+      offset: number,
+    ) => {
+      if (
+        /[^!-~]/.test(payload) ||
+        (encoding.toLowerCase() === 'q'
+          ? /=(?![0-9a-f]{2})/i.test(payload)
+          : payload.length % 4 !== 0)
+      )
+        return word
+      try {
+        const bytes =
+          encoding.toLowerCase() === 'b'
+            ? decodeBase64(payload)
+            : Uint8Array.from(
+                payload
+                  .replace(/_/g, ' ')
+                  .replace(/=([0-9a-f]{2})/gi, (_, hex: string) =>
+                    String.fromCharCode(Number.parseInt(hex, 16)),
+                  ),
+                (c) => c.charCodeAt(0),
+              )
+        const decoded = new TextDecoder(charset, { fatal: true }).decode(bytes)
+        if (decoded.includes('\r') || decoded.includes('\n') || decoded.includes('\0')) return word
+        const prefix = end === offset ? '' : space
+        end = offset + word.length
+        return prefix + decoded
+      } catch {
+        return word
+      }
+    },
+  )
+}
+
 export function extractHeader(headers: GmailPayload['headers'], name: string): string {
   if (headers === undefined) return ''
   const lower = name.toLowerCase()
   for (const h of headers) {
-    if ((h.name ?? '').toLowerCase() === lower) return h.value ?? ''
+    if ((h.name ?? '').toLowerCase() === lower) {
+      const value = h.value ?? ''
+      return lower === 'subject' && value.includes('=?') ? decodedSubject(value) : value
+    }
   }
   return ''
 }

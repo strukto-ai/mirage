@@ -122,6 +122,14 @@ async def test_readdir_label(mailbox, accessor):
 
 
 @pytest.mark.asyncio
+async def test_encoded_subject_filename(mailbox, accessor):
+    encoded = "=?UTF-8?B?5pel?= =?UTF-8?Q?=E6=9C=AC?="
+    message = await mailbox.message(encoded, "hello", date=NOON_27)
+    names = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    assert names == [f"/gmail/INBOX/2026-04-27/日本__{message}.gmail.json"]
+
+
+@pytest.mark.asyncio
 async def test_readdir_not_found(accessor):
     with pytest.raises(FileNotFoundError):
         await readdir(accessor, spec("/gmail/NONEXISTENT"))

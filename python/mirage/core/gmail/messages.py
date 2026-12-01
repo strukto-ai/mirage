@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import base64
+import quopri
+import re
 from typing import Any, NotRequired, TypedDict, cast
 
 from mirage.core.google.client import (
@@ -145,10 +147,50 @@ def _decode_body(payload: GmailPayload) -> str:
     return ""
 
 
+def _decoded_subject(value: str) -> str:
+    """Decode RFC 2047 words for display, preserving unrecognized text."""
+    end = -1
+
+    def word(match: re.Match[str]) -> str:
+        nonlocal end
+        space, charset, encoding, payload = match.groups()
+        if not payload.isascii() or (
+            encoding.lower() == "q"
+            and re.search(r"=(?![0-9a-fA-F]{2})", payload)
+        ):
+            return match[0]
+        try:
+            data = (
+                base64.b64decode(payload, validate=True)
+                if encoding.lower() == "b"
+                else quopri.decodestring(payload.replace("_", " "))
+            )
+            decoded = data.decode(charset)
+        except (ValueError, LookupError):
+            return match[0]
+        if any(ch in decoded for ch in "\r\n\0"):
+            return match[0]
+        prefix = "" if end == match.start() else space
+        end = match.end()
+        return prefix + decoded
+
+    return re.sub(
+        r"([ \t\r\n]*)=\?([^?\s]+)\?([bq])\?([^?\s]+)\?=",
+        word,
+        value,
+        flags=re.I,
+    )
+
+
 def _extract_header(headers: list[dict[str, str]], name: str) -> str:
     for h in headers:
         if h.get("name", "").lower() == name.lower():
-            return h.get("value", "")
+            value = h.get("value", "")
+            return (
+                _decoded_subject(value)
+                if name.lower() == "subject" and "=?" in value
+                else value
+            )
     return ""
 
 

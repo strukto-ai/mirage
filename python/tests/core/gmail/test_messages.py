@@ -156,7 +156,7 @@ async def test_get_message_processed(token_manager):
             "headers": [
                 {"name": "From", "value": "alice@example.com"},
                 {"name": "To", "value": "bob@example.com"},
-                {"name": "Subject", "value": "Test"},
+                {"name": "Subject", "value": "=?utf-8?B?5pel5pys?="},
                 {"name": "Date", "value": "Mon, 1 Apr 2026 00:00:00 +0000"},
             ],
         },
@@ -168,7 +168,7 @@ async def test_get_message_processed(token_manager):
     ):
         result = await get_message_processed(token_manager, "msg1")
         assert result["id"] == "msg1"
-        assert result["subject"] == "Test"
+        assert result["subject"] == "日本"
         assert result["body_text"] == body_text
         assert result["from"]["email"] == "alice@example.com"
         assert result["attachments"] == []
@@ -210,3 +210,19 @@ async def test_get_message_processed_includes_attachment_paths(token_manager):
                 "size": 4096,
             }
         ]
+
+
+def test_folded_subject_and_unknown_encoding():
+    headers = [
+        {
+            "name": "Subject",
+            "value": "Re: =?utf-8?B?5pel?=\r\n =?utf-8?Q?=E6=9C=AC?=",
+        }
+    ]
+    assert _extract_header(headers, "subject") == "Re: 日本"
+    assert (
+        _extract_header(
+            [{"name": "Subject", "value": "=?unknown?Q?word?="}], "Subject"
+        )
+        == "=?unknown?Q?word?="
+    )
