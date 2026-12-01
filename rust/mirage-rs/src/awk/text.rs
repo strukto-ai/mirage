@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
+use foldhash::fast::RandomState;
+
 use crate::constants::MAX_HELD;
+use crate::number::is_blank;
 use crate::regex::Step;
 use crate::regex::parse::Dialect;
 use crate::regex::posix::{Options, Posix};
@@ -110,22 +113,45 @@ pub(super) fn compile_ere(pattern: &[u8]) -> Result<Posix, Vec<u8>> {
 /// The most expressions a run keeps compiled.
 const CACHED: usize = 256;
 
-/// The expressions a run has compiled, by their source.
+/// The expressions a run has compiled, by their source. The two used last
+/// are found by comparing their source, since a program mostly matches a
+/// record against the same one or two, and the rest through a map.
 #[derive(Default)]
 pub(super) struct Regexes {
-    cache: HashMap<Vec<u8>, Posix>,
+    compiled: Vec<(Vec<u8>, Posix)>,
+    index: HashMap<Vec<u8>, usize, RandomState>,
+    recent: [usize; 2],
 }
 
 impl Regexes {
     pub(super) fn get(&mut self, pattern: &[u8]) -> Result<&mut Posix, Vec<u8>> {
-        if !self.cache.contains_key(pattern) {
-            let compiled = compile_ere(pattern)?;
-            if self.cache.len() >= CACHED {
-                self.cache.clear();
+        let compiled = &self.compiled;
+        let recent = self.recent.into_iter().find(|&at| {
+            compiled
+                .get(at)
+                .is_some_and(|(source, _)| source.as_slice() == pattern)
+        });
+        let at = match recent {
+            Some(at) => at,
+            None => {
+                let at = match self.index.get(pattern) {
+                    Some(&at) => at,
+                    None => {
+                        let regex = compile_ere(pattern)?;
+                        if self.compiled.len() >= CACHED {
+                            self.compiled.clear();
+                            self.index.clear();
+                        }
+                        self.index.insert(pattern.to_vec(), self.compiled.len());
+                        self.compiled.push((pattern.to_vec(), regex));
+                        self.compiled.len() - 1
+                    }
+                };
+                self.recent = [at, self.recent[0]];
+                at
             }
-            self.cache.insert(pattern.to_vec(), compiled);
-        }
-        Ok(self.cache.get_mut(pattern).expect("just compiled"))
+        };
+        Ok(&mut self.compiled[at].1)
     }
 }
 
@@ -150,77 +176,122 @@ impl SplitScan {
         if self.done || record.is_empty() {
             return Ok(Step::Done(None));
         }
+        match fs {
+            b"" => {
+                if *work == 0 {
+                    return Ok(Step::Paused);
+                }
+                *work -= 1;
+                if self.at == record.len() {
+                    self.done = true;
+                    return Ok(Step::Done(None));
+                }
+                let at = self.at;
+                self.at += 1;
+                return Ok(Step::Done(Some((at, at + 1))));
+            }
+            b" " => return Ok(self.next_blank_run(record, work)),
+            &[sep] => return Ok(self.next_separated(record, sep, paragraph, work)),
+            _ => {}
+        }
         loop {
             if *work == 0 {
                 return Ok(Step::Paused);
             }
-            match fs {
-                b"" => {
-                    *work -= 1;
-                    if self.at == record.len() {
-                        self.done = true;
-                        return Ok(Step::Done(None));
-                    }
-                    let at = self.at;
-                    self.at += 1;
-                    return Ok(Step::Done(Some((at, at + 1))));
+            if self.at > record.len() {
+                self.done = true;
+                return Ok(Step::Done(Some((self.start, record.len()))));
+            }
+            match regexes.get(fs)?.find(record, self.at, work) {
+                Step::Paused => return Ok(Step::Paused),
+                Step::Done(Some((from, to))) if from == to => {
+                    *work = work.saturating_sub(1);
+                    self.at = from + 1;
                 }
-                b" " => {
-                    *work -= 1;
-                    if self.at == record.len() {
-                        self.done = true;
-                        return Ok(Step::Done(self.active.then_some((self.start, self.at))));
-                    }
-                    let at = self.at;
-                    self.at += 1;
-                    if crate::number::is_blank(record[at]) {
-                        if self.active {
-                            self.active = false;
-                            return Ok(Step::Done(Some((self.start, at))));
-                        }
-                    } else if !self.active {
-                        self.active = true;
-                        self.start = at;
-                    }
+                Step::Done(Some((from, to))) => {
+                    let start = self.start;
+                    self.start = to;
+                    self.at = to;
+                    return Ok(Step::Done(Some((start, from))));
                 }
-                &[sep] => {
-                    *work -= 1;
-                    if self.at == record.len() {
-                        self.done = true;
-                        return Ok(Step::Done(Some((self.start, self.at))));
-                    }
-                    let at = self.at;
-                    self.at += 1;
-                    if record[at] == sep || (paragraph && record[at] == b'\n') {
-                        let start = self.start;
-                        self.start = self.at;
-                        return Ok(Step::Done(Some((start, at))));
-                    }
-                }
-                _ => {
-                    if self.at > record.len() {
-                        self.done = true;
-                        return Ok(Step::Done(Some((self.start, record.len()))));
-                    }
-                    match regexes.get(fs)?.find(record, self.at, work) {
-                        Step::Paused => return Ok(Step::Paused),
-                        Step::Done(Some((from, to))) if from == to => {
-                            *work = work.saturating_sub(1);
-                            self.at = from + 1;
-                        }
-                        Step::Done(Some((from, to))) => {
-                            let start = self.start;
-                            self.start = to;
-                            self.at = to;
-                            return Ok(Step::Done(Some((start, from))));
-                        }
-                        Step::Done(None) => {
-                            self.done = true;
-                            return Ok(Step::Done(Some((self.start, record.len()))));
-                        }
-                    }
+                Step::Done(None) => {
+                    self.done = true;
+                    return Ok(Step::Done(Some((self.start, record.len()))));
                 }
             }
+        }
+    }
+
+    /// The next field between runs of blanks, a byte of work for each byte
+    /// read: a run of blanks is skipped and a field's bytes read up to the
+    /// next blank, each as far as the work left reaches.
+    fn next_blank_run(&mut self, record: &[u8], work: &mut u64) -> Step<Option<(usize, usize)>> {
+        loop {
+            if *work == 0 {
+                return Step::Paused;
+            }
+            if self.at == record.len() {
+                *work -= 1;
+                self.done = true;
+                return Step::Done(self.active.then_some((self.start, self.at)));
+            }
+            let reach = (record.len() - self.at).min(usize::try_from(*work).unwrap_or(usize::MAX));
+            let window = &record[self.at..self.at + reach];
+            if self.active {
+                if let Some(offset) = memchr::memchr3(b' ', b'\t', b'\n', window) {
+                    *work -= offset as u64 + 1;
+                    let end = self.at + offset;
+                    self.at = end + 1;
+                    self.active = false;
+                    return Step::Done(Some((self.start, end)));
+                }
+            } else if let Some(offset) = window.iter().position(|&byte| !is_blank(byte)) {
+                *work -= offset as u64 + 1;
+                self.start = self.at + offset;
+                self.at = self.start + 1;
+                self.active = true;
+                continue;
+            }
+            *work -= reach as u64;
+            self.at += reach;
+        }
+    }
+
+    /// The next field before a one-byte separator, or before a newline too
+    /// in paragraph mode, a byte of work for each byte read.
+    fn next_separated(
+        &mut self,
+        record: &[u8],
+        separator: u8,
+        paragraph: bool,
+        work: &mut u64,
+    ) -> Step<Option<(usize, usize)>> {
+        loop {
+            if *work == 0 {
+                return Step::Paused;
+            }
+            if self.at == record.len() {
+                *work -= 1;
+                self.done = true;
+                return Step::Done(Some((self.start, self.at)));
+            }
+            let reach = (record.len() - self.at).min(usize::try_from(*work).unwrap_or(usize::MAX));
+            let window = &record[self.at..self.at + reach];
+            let found = if paragraph {
+                memchr::memchr2(separator, b'\n', window)
+            } else {
+                memchr::memchr(separator, window)
+            };
+            if let Some(offset) = found {
+                *work -= offset as u64 + 1;
+                let end = self.at + offset;
+                let start = self.start;
+                self.at = end + 1;
+                self.start = self.at;
+                return Step::Done(Some((start, end)));
+            }
+            *work -= reach as u64;
+            self.at += reach;
         }
     }
 }

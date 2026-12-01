@@ -1011,3 +1011,131 @@ fn missing_fields_update_from_zero_and_keep_string_comparison_rules() {
         "0\n1 1\n1\n3  1\n-1 -1 2\n0 1\n"
     );
 }
+
+// Each separator's fast path splits a record as reading it a byte at a time
+// does, at every budget: blank runs, one byte, and one byte or a newline in
+// paragraph mode, over every record of up to seven bytes from five.
+#[test]
+fn a_split_takes_the_same_fields_at_every_budget() {
+    let split = |record: &[u8], fs: &[u8], paragraph: bool, budget: u64| {
+        let mut scan = super::text::SplitScan::default();
+        let mut regexes = super::text::Regexes::default();
+        let mut fields = Vec::new();
+        loop {
+            let mut work = budget;
+            match scan
+                .next(record, fs, paragraph, &mut regexes, &mut work)
+                .expect("splits")
+            {
+                crate::regex::Step::Paused => assert_eq!(work, 0),
+                crate::regex::Step::Done(Some(range)) => fields.push(range),
+                crate::regex::Step::Done(None) => break fields,
+            }
+        }
+    };
+    let alphabet = b"a ,\n\t";
+    for size in 0..=7u32 {
+        for code in 0..5usize.pow(size) {
+            let mut code = code;
+            let record: Vec<u8> = (0..size)
+                .map(|_| {
+                    let byte = alphabet[code % 5];
+                    code /= 5;
+                    byte
+                })
+                .collect();
+            let pieces = |separator: &dyn Fn(u8) -> bool| {
+                let mut out = Vec::new();
+                let mut start = 0;
+                for (at, &byte) in record.iter().enumerate() {
+                    if separator(byte) {
+                        out.push((start, at));
+                        start = at + 1;
+                    }
+                }
+                if !record.is_empty() {
+                    out.push((start, record.len()));
+                }
+                out
+            };
+            let blank = |byte: u8| matches!(byte, b' ' | b'\t' | b'\n');
+            let runs: Vec<_> = pieces(&blank)
+                .into_iter()
+                .filter(|(from, to)| from < to)
+                .collect();
+            let comma = pieces(&|byte| byte == b',');
+            let paragraph = pieces(&|byte| byte == b',' || byte == b'\n');
+            for budget in [1, 2, 3, 7, u64::MAX] {
+                assert_eq!(
+                    split(&record, b" ", false, budget),
+                    runs,
+                    "{record:?} {budget}"
+                );
+                assert_eq!(
+                    split(&record, b",", false, budget),
+                    comma,
+                    "{record:?} {budget}"
+                );
+                assert_eq!(
+                    split(&record, b",", true, budget),
+                    paragraph,
+                    "{record:?} {budget}"
+                );
+            }
+        }
+    }
+}
+
+// A field read splits the record only as far as that field; NF, a field
+// past the end, a field store and a new `$0` still see every field.
+#[test]
+fn a_field_read_splits_only_as_far_as_it_reads() {
+    let cases = [
+        ("{print $2; print NF}", "a b c\n", "b\n3\n"),
+        ("{print $5; print NF}", "a b\n", "\n2\n"),
+        ("{x = $1; print NF; print $3}", "a b c d\n", "4\nc\n"),
+        (
+            "{y = $1; $3 = \"z\"; print; print NF}",
+            "a b c d\n",
+            "a b z d\n4\n",
+        ),
+        ("{y = $2; $0 = \"x y z w\"; print $4, NF}", "a b\n", "w 4\n"),
+        ("{$2++; print; print NF}", "1 2 3\n", "1 3 3\n3\n"),
+        (
+            "BEGIN{FS=\"[,;]+\"} {print $2; print $3; print NF}",
+            "a,,b;c\n",
+            "b\nc\n3\n",
+        ),
+        (
+            "NR==1{print $1} NR==2{print NF, $2}",
+            "a b c\nd e\n",
+            "a\n2 e\n",
+        ),
+        ("{print $1; print $3; print $2}", "a b c\n", "a\nc\nb\n"),
+    ];
+    for (program, input, expected) in cases {
+        assert_eq!(run(program, input), expected, "{program}");
+    }
+}
+
+// Reading `$1` of a record of many fields stops at the first: it takes a
+// small part of the drains reading NF does, which splits every field.
+#[test]
+fn reading_the_first_field_leaves_the_rest_unsplit() {
+    let input = format!("{}\n", "a ".repeat(crate::constants::DRAIN_STEPS * 20));
+    let drains = |program: &str, expected: &str| {
+        let config = json!({"program": program});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], &input);
+        host.chunk = Some(input.len());
+        assert_eq!(host.drive(stream.as_mut()), 0, "{program}");
+        assert_eq!(String::from_utf8_lossy(&host.out), expected, "{program}");
+        host.drains
+    };
+    let first = drains("{print $1}", "a\n");
+    let count = drains(
+        "{print NF}",
+        &format!("{}\n", crate::constants::DRAIN_STEPS * 20),
+    );
+    assert!(first * 4 < count, "first {first}, count {count}");
+}

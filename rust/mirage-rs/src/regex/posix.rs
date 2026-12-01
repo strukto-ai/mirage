@@ -1,3 +1,4 @@
+use memchr::memmem::Finder;
 use regex_automata::{Anchored, Input};
 
 use super::backtrack::{Program, Scratch, Shape, unit_at};
@@ -75,9 +76,9 @@ pub(crate) struct Posix {
     /// The text a pattern of literal units alone spells, found by a
     /// substring search: a long fixed interval (`a\{32767\}`) makes an
     /// automaton too large to run fast.
-    literal: Option<Vec<u8>>,
-    literal_failure: Vec<usize>,
-    literal_scan: (usize, usize),
+    literal: Option<Finder<'static>>,
+    /// Where a substring search that ran out of steps goes on.
+    literal_at: usize,
     automata: Option<Automata>,
     program: Program,
     /// The program `test` runs when it reads the pattern otherwise: a
@@ -171,25 +172,13 @@ impl Posix {
         {
             None
         } else {
-            fixed_text(ast).filter(|text| !text.is_empty())
+            fixed_text(ast)
+                .filter(|text| !text.is_empty())
+                .map(|text| Finder::new(&text).into_owned())
         };
-        let mut literal_failure = vec![0; literal.as_ref().map_or(0, Vec::len)];
-        if let Some(text) = &literal {
-            let mut prefix = 0;
-            for at in 1..text.len() {
-                while prefix > 0 && text[at] != text[prefix] {
-                    prefix = literal_failure[prefix - 1];
-                }
-                if text[at] == text[prefix] {
-                    prefix += 1;
-                }
-                literal_failure[at] = prefix;
-            }
-        }
         Ok(Posix {
             literal,
-            literal_failure,
-            literal_scan: (0, 0),
+            literal_at: 0,
             automata,
             program,
             tester,
@@ -231,30 +220,15 @@ impl Posix {
     fn extent(&mut self, hay: &[u8], at: usize, budget: &mut u64) -> Step<Option<(usize, usize)>> {
         let call = Pause::Extent { at, len: hay.len() };
         if !self.resumes(call) {
-            self.literal_scan = (at, 0);
+            self.literal_at = at;
         }
         let end = hay.len();
         if let Some(literal) = &self.literal {
-            let (offset, matched) = &mut self.literal_scan;
-            while *offset < hay.len() {
-                if *budget == 0 {
-                    self.paused = Some(call);
-                    return Step::Paused;
-                }
-                *budget -= 1;
-                if hay[*offset] == literal[*matched] {
-                    *offset += 1;
-                    *matched += 1;
-                    if *matched == literal.len() {
-                        return Step::Done(Some((*offset - literal.len(), *offset)));
-                    }
-                } else if *matched > 0 {
-                    *matched = self.literal_failure[*matched - 1];
-                } else {
-                    *offset += 1;
-                }
+            let found = find_literal(literal, hay, &mut self.literal_at, budget);
+            if found == Step::Paused {
+                self.paused = Some(call);
             }
-            return Step::Done(None);
+            return found;
         }
         if let Some(automata) = &mut self.automata {
             match automata.find(hay, at, self.utf8, budget) {
@@ -370,6 +344,7 @@ impl Posix {
         budget: &mut u64,
     ) -> Result<Option<(usize, usize)>, usize> {
         if let Some(literal) = &self.literal {
+            let literal = literal.needle();
             let stop = (to + literal.len() - 1).min(hay.len());
             let found = memchr::memmem::rfind(&hay[from..stop], literal);
             return Ok(found.map(|at| (from + at, from + at + literal.len())));
@@ -424,12 +399,41 @@ impl Posix {
     }
 
     /// Whether the pattern matches anywhere in `hay`, as sed's addresses
-    /// ask.
+    /// and awk's `/re/` ask. A fixed text is looked for as one, and the
+    /// automata stop where the first match ends, unless an empty match
+    /// could fall inside a character, which the full search passes over.
     pub(crate) fn test(&mut self, hay: &[u8], budget: &mut u64) -> Step<bool> {
-        if self.tester.is_none() {
-            return self.extent(hay, 0, budget).map(|found| found.is_some());
-        }
         let call = Pause::Test { len: hay.len() };
+        if self.tester.is_none() {
+            let walks = self
+                .automata
+                .as_ref()
+                .is_some_and(|automata| !self.utf8 || automata.nonempty());
+            if self.literal.is_none() && !walks {
+                return self.extent(hay, 0, budget).map(|found| found.is_some());
+            }
+            if !self.resumes(call) {
+                self.literal_at = 0;
+            }
+            let found = match (&self.literal, &mut self.automata) {
+                (Some(literal), _) => find_literal(literal, hay, &mut self.literal_at, budget)
+                    .map(|found| found.is_some()),
+                (None, Some(automata)) => match automata.test(hay, budget) {
+                    Ok(found) => found,
+                    Err(()) => {
+                        self.automata = None;
+                        return self.extent(hay, 0, budget).map(|found| found.is_some());
+                    }
+                },
+                (None, None) => {
+                    return self.extent(hay, 0, budget).map(|found| found.is_some());
+                }
+            };
+            if found == Step::Paused {
+                self.paused = Some(call);
+            }
+            return found;
+        }
         self.resumes(call);
         let found = match &self.tester {
             Some(tester) => tester.find(hay, 0, hay.len(), 0, false, &mut self.scratch, budget),
@@ -531,6 +535,35 @@ impl Posix {
             tally.begin = end + 1;
         }
         Step::Done(tally.count)
+    }
+}
+
+/// The first place at or after `*at` that `literal` occurs in `hay`, a step
+/// for each place a match could start that the search passes over and for
+/// the one it finds; out of steps, `*at` is where the search goes on.
+fn find_literal(
+    literal: &Finder<'_>,
+    hay: &[u8],
+    at: &mut usize,
+    budget: &mut u64,
+) -> Step<Option<(usize, usize)>> {
+    let width = literal.needle().len();
+    loop {
+        let starts = (hay.len() + 1).saturating_sub(*at + width);
+        if starts == 0 {
+            return Step::Done(None);
+        }
+        if *budget == 0 {
+            return Step::Paused;
+        }
+        let tried = starts.min(usize::try_from(*budget).unwrap_or(usize::MAX));
+        if let Some(found) = literal.find(&hay[*at..*at + tried + width - 1]) {
+            *budget -= found as u64 + 1;
+            let start = *at + found;
+            return Step::Done(Some((start, start + width)));
+        }
+        *budget -= tried as u64;
+        *at += tried;
     }
 }
 
@@ -807,11 +840,16 @@ mod tests {
             .collect()
     }
 
+    // A test asks only whether `find` would find something, so it answers
+    // the same at every budget, a literal's overlapping starts and a match
+    // that could be empty included.
     #[test]
     fn fast_searches_resume_at_every_state_and_preserve_leftmost_longest() {
         let patterns = [
             "a",
             "abab",
+            "aab",
+            "ba",
             "a+",
             "a.*z|b",
             "b|a.*z",
@@ -821,6 +859,8 @@ mod tests {
             "[ab]+",
             "a?b*",
             "[[:alpha:]]*",
+            "\\bb",
+            "\\Bb",
         ];
         for pattern in patterns {
             for size in 0..=5 {
@@ -850,6 +890,18 @@ mod tests {
                             found, expected,
                             "{pattern:?} over {subject:?}, budget {quantum}"
                         );
+                        let tested = loop {
+                            let mut work = quantum;
+                            match regex.test(&subject, &mut work) {
+                                Step::Paused => assert_eq!(work, 0),
+                                Step::Done(found) => break found,
+                            }
+                        };
+                        assert_eq!(
+                            tested,
+                            expected.is_some(),
+                            "test {pattern:?} over {subject:?}, budget {quantum}"
+                        );
                     }
                 }
             }
@@ -867,6 +919,19 @@ mod tests {
                 }
             };
             assert!(turns > 10, "{pattern}");
+            let mut turns = 0;
+            let tested = loop {
+                let mut work = 4096;
+                turns += 1;
+                match regex.test(long.as_bytes(), &mut work) {
+                    Step::Paused => assert_eq!(work, 0),
+                    Step::Done(found) => break found,
+                }
+            };
+            assert_eq!(tested, pattern != "no-match", "test {pattern}");
+            if matches!(pattern, "z+" | "no-match") {
+                assert!(turns > 10, "test {pattern}");
+            }
             let expected = match pattern {
                 "ab" => Some((131072, 131074)),
                 "a.*z|b" | "b|a.*z" => Some((0, long.len())),

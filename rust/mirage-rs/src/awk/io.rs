@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
+use foldhash::fast::RandomState;
+
 use super::buffer::Buffer;
 use super::text::no_memory;
 use super::text::{RecordSearch, Regexes, take_record};
@@ -10,7 +12,7 @@ use crate::request::{Opening, Reply, Request, WriteMode, bytes};
 
 /// Values keyed by byte strings, in the order the keys were first inserted.
 pub(super) struct Ordered<T> {
-    index: HashMap<Text, u64>,
+    index: HashMap<Text, u64, RandomState>,
     slots: BTreeMap<u64, (Text, T)>,
     next: u64,
 }
@@ -18,7 +20,7 @@ pub(super) struct Ordered<T> {
 impl<T> Default for Ordered<T> {
     fn default() -> Self {
         Ordered {
-            index: HashMap::new(),
+            index: HashMap::default(),
             slots: BTreeMap::new(),
             next: 0,
         }
