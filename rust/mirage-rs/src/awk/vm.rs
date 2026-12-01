@@ -509,9 +509,9 @@ pub(super) struct Machine {
     pending: Option<Pending>,
     retirement: Option<Retirement>,
     number: Option<NumberScan>,
-    /// The array and key of the element last loaded, the one element a
-    /// finished scan gives its number back to.
-    last_elem: Option<(usize, Text)>,
+    /// The elements whose copies may be on the stack, by stack slot, array
+    /// and key: the elements a finished scan gives its number back to.
+    loaded: Vec<(usize, usize, Text)>,
     pc: usize,
     stage: u8,
     stack: Vec<Value>,
@@ -560,7 +560,7 @@ impl Machine {
             pending: None,
             retirement: None,
             number: None,
-            last_elem: None,
+            loaded: Vec::new(),
             pc: 0,
             stage: 0,
             stack: Vec::new(),
@@ -1362,7 +1362,7 @@ impl Machine {
 
     /// Put `prepared` in place of every unprepared text sharing its bytes:
     /// on the stack, in the scalars, in the record, among the string
-    /// constants and in the element last loaded.
+    /// constants and in each element whose copy may be on the stack.
     fn share_number(&mut self, prepared: &Text) {
         let adopt = |text: &mut Text| {
             if text.same_place(prepared) && text.needs_scan() {
@@ -1378,7 +1378,7 @@ impl Machine {
         }
         self.record.texts_mut().for_each(adopt);
         self.code.strings.iter_mut().for_each(adopt);
-        if let Some((id, key)) = &self.last_elem {
+        for (_, id, key) in &self.loaded {
             let element = self
                 .arrays
                 .items
@@ -1543,8 +1543,12 @@ impl Machine {
                 let key = self.pop_text();
                 let id = self.array(arr);
                 let value = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                let at = self.stack.len();
                 self.stack.push(value);
-                self.last_elem = Some((id, key));
+                while self.loaded.last().is_some_and(|(slot, ..)| *slot >= at) {
+                    self.loaded.pop();
+                }
+                self.loaded.push((at, id, key));
             }
             Op::StoreElem(arr) => {
                 let value = self.pop();
