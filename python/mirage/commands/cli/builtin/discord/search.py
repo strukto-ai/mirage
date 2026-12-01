@@ -30,8 +30,8 @@ async def search(
     fl = FlagView(ctx.flags, ctx.spec)
     results = await search_guild(
         accessor,
-        fl.as_str("guild") or "",
-        fl.as_str("query") or "",
+        fl.as_str("guild", ""),
+        fl.as_str("query", ""),
         channel_id=fl.as_str("channel"),
     )
     return compact_json_bytes(results), IOResult()

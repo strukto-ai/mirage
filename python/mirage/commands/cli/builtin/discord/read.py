@@ -30,7 +30,7 @@ async def read(
     fl = FlagView(ctx.flags, ctx.spec)
     messages = await fetch_recent_messages(
         accessor,
-        fl.as_str("channel") or "",
+        fl.as_str("channel", ""),
         fl.as_int("limit", 20),
     )
     return compact_json_bytes(messages), IOResult()

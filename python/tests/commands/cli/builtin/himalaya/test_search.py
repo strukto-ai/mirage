@@ -154,3 +154,21 @@ async def test_search_results_are_header_only_like_list(patched):
     data = json.loads(await materialize(out))["envelopes"]
     assert [d["subject"] for d in data] == ["alpha", "beta"]
     assert all("body_text" not in d and "body_html" not in d for d in data)
+
+
+@pytest.mark.asyncio
+async def test_nothing_matched_skips_the_header_fetch(patched, monkeypatch):
+    async def no_uids(accessor, folder, criteria, budget=None):
+        return []
+
+    async def boom(accessor, folder, uids):
+        raise AssertionError("fetch_headers must not run for zero uids")
+
+    monkeypatch.setitem(
+        search_envelopes.__globals__, "list_message_uids", no_uids
+    )
+    monkeypatch.setitem(search_envelopes.__globals__, "fetch_headers", boom)
+    out, _ = await search_envelopes(
+        EMAIL, [], ["subject", "nothing"], Context(flags={"json": True})
+    )
+    assert json.loads(await materialize(out))["envelopes"] == []

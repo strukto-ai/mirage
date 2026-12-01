@@ -180,7 +180,8 @@ class _Grammar:
             if char == "\\":
                 following = self.at(pos + 1)
                 if following is None or following not in stops:
-                    self.fail(pos + 1, "something else")
+                    for stop in stops:
+                        self.fail(pos + 1, f"'{stop}'")
                     break
                 chars.append(following)
                 pos += 2
@@ -433,10 +434,10 @@ def _drawn(line: str) -> tuple[str, list[int]]:
     """
     shown: list[str] = []
     columns = [0]
-    for char in line:
+    for index, char in enumerate(line):
         column = columns[-1]
         if char == "\t":
-            cells = (column // TAB_WIDTH + 1) * TAB_WIDTH - column
+            cells = TAB_WIDTH - index % TAB_WIDTH
             shown.append(" " * cells)
         elif char in WHITE_SPACE:
             cells = 1

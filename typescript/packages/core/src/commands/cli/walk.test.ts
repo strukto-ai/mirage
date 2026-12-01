@@ -18,12 +18,19 @@ import { CLI, CLIHandler } from './types.ts'
 import { Argument, CommandSpec, UsageStyle } from '../spec/types.ts'
 import { parseCommand } from '../spec/parser.ts'
 import '../../clis/gh.ts'
+import { AST_GREP } from './builtin/ast_grep/index.ts'
+import { GH } from './builtin/gh/index.ts'
+import { GIT } from './builtin/git/index.ts'
+import { HIMALAYA } from './builtin/himalaya/index.ts'
+import { NTN } from './builtin/ntn/index.ts'
+import { TVLY } from './builtin/tvly/index.ts'
 import { cliSpecFor } from './specs.ts'
 import {
   envNames,
   findChild,
   findNode,
   invokedEnvNames,
+  leafOptions,
   leafParse,
   nodeHelp,
   ownsArgv,
@@ -883,6 +890,206 @@ it('tracks supplied environment values across group argument widths', () => {
   expect(suppliedEnvNames(ARITY_TREE, ['--output=x', 'run', '--token', 'secret'])).toEqual(
     new Set(['OUTPUT', 'TOKEN']),
   )
+})
+
+const KIND_TREE = new CommandSpec({
+  name: 'tool',
+  arguments: [
+    new Argument(['-v', '--verbose'], { action: 'store_true', env: 'VERBOSE' }),
+    new Argument(['-n', '--name'], { env: 'NAME' }),
+    new Argument(['-c', '--color'], { nargs: '?', env: 'COLOR' }),
+    new Argument('-d', { nargs: '?', env: 'DIGITS' }),
+  ],
+  subcommands: [
+    new CommandSpec({ name: 'run' }),
+    new CommandSpec({
+      name: 'exec',
+      arguments: [
+        new Argument('--token', { env: 'TOKEN' }),
+        new Argument('ARGS', { nargs: 'REMAINDER' }),
+      ],
+    }),
+  ],
+})
+
+// A variable is claimed only when its option is certainly consumed, and
+// the scan stops at a word that ends option parsing: a verb that matches
+// nothing, or an operand under a remainder leaf.
+it.each([
+  [['--verbose', 'run'], ['VERBOSE']],
+  [['--name=x', 'run'], ['NAME']],
+  [['--color', 'auto', 'run'], ['COLOR']],
+  [['--color=auto', 'run'], ['COLOR']],
+  [['-d5', 'run'], ['DIGITS']],
+  [['-c', 'auto', 'run'], ['COLOR']],
+  [['-v', 'run'], ['VERBOSE']],
+  [['--name', 'x', 'nope', '--verbose'], ['NAME']],
+  [['exec', '--token', 't', 'ls', '--verbose'], ['TOKEN']],
+  [['--verbose', 'run', 'x'], ['VERBOSE']],
+])('suppliedEnvNames reads each option kind: %j', (argv, claimed) => {
+  expect(suppliedEnvNames(KIND_TREE, argv)).toEqual(new Set(claimed))
+})
+
+it.each([[['--verbose=x', 'run']], [['-x', 'run']], [['--name']], [['--help', 'run']]])(
+  'suppliedEnvNames claims nothing for a word in doubt: %j',
+  (argv) => {
+    expect(suppliedEnvNames(KIND_TREE, argv)).toEqual(new Set())
+  },
+)
+
+const CLAP_FOOTER = "\n\nFor more information, try '--help'.\n"
+const CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were expected\n\n"
+
+// Each line and what the real program answers it with, as integ's
+// hm_unknown_verb, hm_unknown_group_verb, hm_help_takes_no_value_at_the_root,
+// hm_flag_value_names_the_root_group, ast_grep_unknown_verb,
+// ast_grep_help_takes_no_value, git_stash_refuses_an_unknown_option and
+// gh_help_unknown_topic pin it: clap's usage line says [COMMAND] at a root
+// whose verb may be left out and <COMMAND> everywhere else, while the word
+// refused stays as typed even when it spells that slot, a value on a
+// group's flag names what the group took and the groups it opened, git words
+// a group's option in parse-options' words, and cobra suggests the verb a
+// typo is closest to.
+it.each([
+  [
+    'himalaya',
+    ['bogus'],
+    2,
+    "error: unrecognized subcommand 'bogus'\n\nUsage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+  ],
+  [
+    'himalaya',
+    ['--bogus'],
+    2,
+    "error: unexpected argument '--bogus' found\n\nUsage: himalaya [OPTIONS] [COMMAND]" +
+      CLAP_FOOTER,
+  ],
+  [
+    'himalaya',
+    ['<COMMAND>'],
+    2,
+    "error: unrecognized subcommand '<COMMAND>'\n\nUsage: himalaya [OPTIONS] [COMMAND]" +
+      CLAP_FOOTER,
+  ],
+  [
+    'himalaya',
+    ['--<COMMAND>'],
+    2,
+    "error: unexpected argument '--<COMMAND>' found\n\nUsage: himalaya [OPTIONS] [COMMAND]" +
+      CLAP_FOOTER,
+  ],
+  ['himalaya', ['--help=x'], 2, CLAP_VALUE + 'Usage: himalaya --help' + CLAP_FOOTER],
+  [
+    'himalaya',
+    ['--json', '--help=x'],
+    2,
+    CLAP_VALUE + 'Usage: himalaya --help <--json>' + CLAP_FOOTER,
+  ],
+  [
+    'himalaya',
+    ['envelope', '--help=x'],
+    2,
+    CLAP_VALUE + 'Usage: himalaya envelope --help <COMMAND>' + CLAP_FOOTER,
+  ],
+  [
+    'ast-grep',
+    ['frob'],
+    2,
+    "error: unrecognized subcommand 'frob'\n\nUsage: ast-grep [OPTIONS] <COMMAND>" + CLAP_FOOTER,
+  ],
+  ['ast-grep', ['--help=x'], 2, CLAP_VALUE + 'Usage: ast-grep --help <COMMAND>' + CLAP_FOOTER],
+  [
+    'himalaya',
+    ['envelope', 'bogus'],
+    2,
+    "error: unrecognized subcommand 'bogus'\n\nUsage: himalaya envelope [OPTIONS] <COMMAND>" +
+      CLAP_FOOTER,
+  ],
+  [
+    'git',
+    ['stash', '--bogus'],
+    129,
+    "error: unknown option `bogus'\nusage: git stash list\n" +
+      '   or: git stash show [<diff-options>] [<stash>]\n\n',
+  ],
+  [
+    'gh',
+    ['pr', 'lizt'],
+    1,
+    'unknown command "lizt" for "gh pr"\n\nDid you mean this?\n\tlist\n\n' +
+      'Usage:  gh pr <command> [flags]\n\nAvailable commands:\n  checks\n  close\n  comment\n' +
+      '  create\n  diff\n  edit\n  list\n  lock\n  merge\n  ready\n  reopen\n  revert\n' +
+      '  review\n  status\n  unlock\n  update-branch\n  view\n\n',
+  ],
+])('a %s group refusal of %j answers as the real program does', (cli, words, code, message) => {
+  const spec = { himalaya: HIMALAYA, 'ast-grep': AST_GREP, git: GIT, gh: GH }[cli]?.spec
+  if (spec === undefined) throw new Error(`no ${cli}`)
+  const result = walk(cli, spec, words)
+  expect(result.leaf).toBeNull()
+  expect([result.exitCode, result.stream, text(result.output)]).toEqual([code, 'stderr', message])
+})
+
+// A bare clap root answers by whether its verb may be left out: himalaya
+// prints its help on stdout and exits 0, ntn refuses the line with its help on
+// stderr and exit 2, as each real program does. The help's usage line names the
+// verb slot as the refusals do, [COMMAND] where it may be left out, as
+// `himalaya --help` and `ntn --help` print it.
+it.each([
+  ['himalaya', 'stdout', 0, 'Usage: himalaya [OPTIONS] [COMMAND]'],
+  ['ntn', 'stderr', 2, 'Usage: ntn [OPTIONS] <COMMAND>'],
+])('a bare %s root answers on %s with exit %i', (cli, stream, code, usage) => {
+  const spec = { himalaya: HIMALAYA, ntn: NTN }[cli]?.spec
+  if (spec === undefined) throw new Error(`no ${cli}`)
+  const result = walk(cli, spec, [])
+  expect(result.leaf).toBeNull()
+  expect([result.stream, result.exitCode]).toEqual([stream, code])
+  expect(text(result.output)).toBe(nodeHelp(cli, spec, UsageStyle.CLAP))
+  expect(text(result.output).split('\n')[2]).toBe(usage)
+})
+
+// ast-grep runs `run` when the line opens with an option no verb owns, as
+// `ast-grep -p PATTERN` does; a verb or the root's own help still wins.
+it('a default-command root hands a leading option to its first verb', () => {
+  const run = walk('ast-grep', AST_GREP.spec, ['-p', 'foo', 'a.py'])
+  expect([run.path, run.leaf?.name, run.argv]).toEqual([['run'], 'run', ['-p', 'foo', 'a.py']])
+  expect(walk('ast-grep', AST_GREP.spec, ['scan']).path).toEqual(['scan'])
+  expect(walk('ast-grep', AST_GREP.spec, ['--help']).leaf).toBeNull()
+})
+
+// ast-grep 0.51.3 picks `run` only when the line opens with an option and
+// names a trigger, `--pattern` or `--kind`, in any spelling clap reads.
+it.each([
+  ['long-with-value', ['--pattern=foo', 'src'], 'run'],
+  ['short-after-another', ['-l', 'ts', '-k', 'call_expression', 'src'], 'run'],
+  ['no-trigger', ['-l', 'ts', 'src'], null],
+  ['operand-first', ['src', '-p', 'foo'], null],
+  ['attached-short', ['-l', 'ts', '-pfoo', 'src'], null],
+])('a default-command root runs its verb only on a trigger: %s', (_name, argv, leaf) => {
+  expect(walk('ast-grep', AST_GREP.spec, argv).leaf?.name ?? null).toBe(leaf)
+})
+
+// What a leaf's writeWhen is read against: a clustered short option counts as
+// the long one it spells, so `-Ul` is a write as `-U` is.
+it('reads every option of a clustered word into what a leaf carries', () => {
+  const result = walk('ast-grep', AST_GREP.spec, ['run', '-p', 'x', '-r', 'y', '-Ul', 'ts', 'src'])
+  expect(new Set(leafOptions(AST_GREP, result, '/'))).toEqual(
+    new Set(['--pattern', '--rewrite', '--update-all', '--lang']),
+  )
+})
+
+// commander reads the rest of the line before it counts a group's
+// operands, so a --help after a stray word still prints the help.
+it('a commander group prints its help for --help after a stray operand', () => {
+  const help = walk('tvly', TVLY.spec, ['--help'])
+  const late = walk('tvly', TVLY.spec, ['frob', '--json', '--help'])
+  expect([late.leaf, late.exitCode, late.stream]).toEqual([null, 0, 'stdout'])
+  expect(text(late.output)).toBe(text(help.output))
+})
+
+it('git -h at the root prints the help', () => {
+  const result = walk('git', GIT.spec, ['-h'])
+  expect([result.exitCode, result.stream]).toEqual([0, 'stdout'])
+  expect(text(result.output).split('\n')[0]).toBe('git: Content tracker')
 })
 
 it('honors addHelp and allowAbbrev on groups', () => {

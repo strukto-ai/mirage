@@ -18,6 +18,7 @@ import { NotionAccessor } from '../../../../accessor/notion.ts'
 import { HttpNotionTransport } from '../../../../core/notion/client.ts'
 import type { NotionConfig } from '../../../../core/notion/config.ts'
 import { valueText } from '../../../../core/render/json.ts'
+import { MemoryExhausted } from '../../../../io/errors.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
@@ -195,7 +196,12 @@ export function parseJsonText(text: string, flag: string): Record<string, unknow
   return parsed as Record<string, unknown>
 }
 
+// A verb's refusal of its own line, exit 2 with the message. An object that
+// outgrew the workspace's memory is not the line's fault: it goes on to the
+// workspace, which reports it as it does for every command, as Python's verbs
+// let it.
 export function usageError(err: unknown): CommandFnResult {
+  if (err instanceof MemoryExhausted) throw err
   const msg = err instanceof Error ? err.message : String(err)
   return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]
 }

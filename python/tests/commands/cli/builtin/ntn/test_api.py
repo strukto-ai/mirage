@@ -19,11 +19,15 @@ import pytest
 from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.api import (
     InlineRefusal,
+    Padding,
     api,
     classify,
 )
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
 from mirage.core.notion.config import NotionConfig
+from mirage.io.errors import MemoryExhausted
+from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import yield_bytes
 from mirage.io.types import materialize
 from mirage.types import JsonValue
@@ -44,13 +48,14 @@ def sorted_inputs(*tokens: str) -> Sorted:
     """Run tokens through classify and return the three accumulators.
 
     Args:
-        *tokens (str): raw `ntn api` inputs.
+        *tokens (str): raw `ntn api` inputs, one line's.
     """
     body: dict[str, JsonValue] = {}
     params: dict[str, str] = {}
     headers: dict[str, str] = {}
+    padding = Padding()
     for token in tokens:
-        classify(token, body, params, headers)
+        classify(token, body, params, headers, padding)
     return body, params, headers
 
 
@@ -86,6 +91,159 @@ def test_an_input_with_no_separator_is_named_unexpected():
     with pytest.raises(InlineRefusal) as caught:
         sorted_inputs("foo")
     assert caught.value.detail == 'unexpected input: "foo"'
+
+
+# What the real ntn 0.21.9 sent for these inputs, as a server saw it.
+@pytest.mark.parametrize(
+    "tokens,body",
+    [
+        (
+            [
+                "children[]=a",
+                "children[]=b",
+                "rows[0][x]=1",
+                "rows[0][y]=2",
+                "rows[1]=z",
+                "rows[0][x]=3",
+            ],
+            {"children": ["a", "b"], "rows": [{"x": "3", "y": "2"}, "z"]},
+        ),
+        (["rows[5]=z"], {"rows": [None, None, None, None, None, "z"]}),
+        (["rows[]=a", "rows[3]=b"], {"rows": ["a", None, None, "b"]}),
+        (["a:=null", "a[b]=2"], {"a": {"b": "2"}}),
+        (
+            ["rows[3]=b", "rows[1][x]=1"],
+            {"rows": [None, {"x": "1"}, None, "b"]},
+        ),
+        (["rows[01]=x"], {"rows": [None, "x"]}),
+        (["rows[١]=x"], {"rows": {"١": "x"}}),
+        (["rows[+1]=x"], {"rows": {"+1": "x"}}),
+    ],
+    ids=[
+        "append-and-nest",
+        "pad-with-nulls",
+        "append-then-pad",
+        "null-is-absent",
+        "fill-a-padded-null",
+        "leading-zero-index",
+        "arabic-digit-is-a-key",
+        "signed-digit-is-a-key",
+    ],
+)
+def test_brackets_build_bodies_like_ntn(tokens, body):
+    assert sorted_inputs(*tokens)[0] == body
+
+
+async def padded_rows(index: int) -> list[JsonValue]:
+    """The rows array `rows[index]=x` builds.
+
+    Args:
+        index (int): the index typed.
+    """
+    rows = sorted_inputs(f"rows[{index}]=x")[0]["rows"]
+    assert isinstance(rows, list)
+    return rows
+
+
+# A short line can name an index far past the end (rows[100000000]=x), and
+# ntn pads the array with nulls up to it. Each slot is counted as the
+# `null,` the body carries against the workspace's memory budget before
+# any is made: 20,000 slots of 5 bytes fit 100,000 bytes of room, 20,001
+# do not.
+@pytest.mark.asyncio
+async def test_padding_past_the_memory_budget_is_refused():
+    budget = MemoryBudget(100_000, lambda: 0)
+    assert len(await run_with_memory(budget, padded_rows(19_999))) == 20_000
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(budget, padded_rows(20_000))
+
+
+async def padded_body(*tokens: str) -> dict[str, JsonValue]:
+    """The body one line's inputs build.
+
+    Args:
+        *tokens (str): the line's inputs.
+    """
+    return sorted_inputs(*tokens)[0]
+
+
+# Each padding alone fitting the room says nothing of a line's paddings
+# together, so they are counted as one body's nulls: two arrays of 10,000
+# slots fill 100,000 bytes of room exactly, and one slot more refuses the
+# line, in another array or in one grown twice.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tokens",
+    [
+        ("a[9999]=x", "b[10000]=x"),
+        ("a[9999]=x", "a[20000]=x"),
+    ],
+    ids=["two-arrays", "one-array-grown-twice"],
+)
+async def test_a_lines_paddings_are_counted_together(tokens):
+    budget = MemoryBudget(100_000, lambda: 0)
+    fits = await run_with_memory(budget, padded_body("a[9999]=x", "b[9999]=x"))
+    assert fits["a"] == [None] * 9999 + ["x"]
+    assert fits["b"] == [None] * 9999 + ["x"]
+    with pytest.raises(MemoryExhausted):
+        await run_with_memory(budget, padded_body(*tokens))
+
+
+# And the clause after its "Failed to parse inline request input: " lead
+# when a step goes into the wrong kind of value.
+@pytest.mark.parametrize(
+    "tokens,detail",
+    [
+        (["a=1", "a[b]=2"], 'key of non-object (string): "1"'),
+        (["a=1", "a[b][c]=2"], 'key of non-object (string): "1"'),
+        (["a=1", "a[b]:=2"], 'key of non-object (string): "1"'),
+        (["a:=1", "a[b]=2"], "key of non-object (number): 1"),
+        (["a:=true", "a[b]=2"], "key of non-object (bool): true"),
+        (["a:=[1]", "a[b]=2"], "key of non-object (array): [1]"),
+        (["a:=[1]", "a[b][c]=2"], "key of non-object (array): [1]"),
+        (["a:={}", "a[0]=2"], "index of non-array (object): {}"),
+        (["a=x", "a[0]=2"], 'index of non-array (string): "x"'),
+        (["a=x", "a[]=2"], 'end of non-array (string): "x"'),
+        (["rows[2]=b", "rows[2][x]=1"], 'key of non-object (string): "b"'),
+    ],
+    ids=repr,
+)
+def test_a_step_into_the_wrong_kind_is_refused_like_ntn(tokens, detail):
+    with pytest.raises(InlineRefusal) as caught:
+        sorted_inputs(*tokens)
+    assert caught.value.detail == f"attempted to access {detail}"
+
+
+@pytest.mark.asyncio
+async def test_a_wrong_kind_refusal_exits_five_with_the_hint():
+    _out, io = await api(NOTION, [], ["v1/search", "a=x", "a[]=2"], Context())
+    assert io.exit_code == 5
+    assert io.stderr.decode() == (
+        "error: Failed to parse inline request input: attempted to access "
+        'end of non-array (string): "x"\n'
+        "  hint: Use `Header:Value`, `name==value`, `path=value`, or "
+        "`path:=json`.\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_empty_method_names_its_own_refusal():
+    _out, io = await api(
+        NOTION, [], ["v1/users/me"], Context(flags={"method": ""})
+    )
+    assert io.exit_code == 5
+    assert io.stderr.decode() == (
+        "error: Invalid HTTP method ``.\n  hint: Use a standard method "
+        "such as GET, POST, PATCH, PUT, or DELETE.\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_method_outside_the_api_is_refused():
+    with pytest.raises(UsageError, match="unsupported method: TRACE"):
+        await api(
+            NOTION, [], ["v1/users/me"], Context(flags={"method": "trace"})
+        )
 
 
 @pytest.mark.asyncio

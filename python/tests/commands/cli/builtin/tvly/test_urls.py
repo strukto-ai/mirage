@@ -36,6 +36,25 @@ def test_the_default_port_is_dropped_from_the_host():
     assert host_of("http://example.com:80") == "example.com"
 
 
+def test_a_bracketed_host_keeps_its_brackets_and_port():
+    parsed = parse_url("http://[::1]:8080/p")
+    assert parsed is not None
+    assert (parsed.hostname, parsed.host) == ("[::1]", "[::1]:8080")
+
+
+def test_a_unicode_host_reads_as_punycode():
+    assert hostname_of("https://bücher.example/") == "xn--bcher-kva.example"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["gopher://x/", "http://[::1/", "http://h:abc/", "http://:80/"],
+    ids=["unknown-scheme", "unclosed-bracket", "port-not-digits", "no-host"],
+)
+def test_a_url_that_would_not_parse_is_none(url):
+    assert parse_url(url) is None
+
+
 def test_text_that_is_no_url_keeps_its_fallbacks():
     assert parse_url("not a url") is None
     assert hostname_of("not a url") == ""

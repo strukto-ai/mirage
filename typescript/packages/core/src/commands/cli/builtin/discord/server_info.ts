@@ -26,7 +26,7 @@ export async function serverInfo(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const guild = fl.asStr('guild') ?? ''
+  const guild = fl.asStr('guild', '')
   const result = await accessor.transport.call('GET', `/guilds/${guild}`)
   return [compactJsonBytes(result), new IOResult()]
 }

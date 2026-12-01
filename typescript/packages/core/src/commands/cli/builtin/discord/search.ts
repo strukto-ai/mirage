@@ -29,8 +29,8 @@ export async function search(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const results = await searchGuild(
     accessor,
-    fl.asStr('guild') ?? '',
-    fl.asStr('query') ?? '',
+    fl.asStr('guild', ''),
+    fl.asStr('query', ''),
     fl.asStr('channel') ?? undefined,
   )
   return [compactJsonBytes(results), new IOResult()]

@@ -421,7 +421,7 @@ async def comment_update(
         comments = await list_issue_comments(accessor, issue_id)
         for item in comments:
             if item.get("id") == comment_id:
-                return item
+                return {**item, "issue": issue}
     return comment
 
 

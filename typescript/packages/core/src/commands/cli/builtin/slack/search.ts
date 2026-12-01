@@ -28,7 +28,7 @@ export async function search(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const out: ByteSource = await searchMessages(
     accessor,
-    fl.asStr('query') ?? '',
+    fl.asStr('query', ''),
     fl.asInt('count', 20),
     fl.asInt('page', 1),
   )

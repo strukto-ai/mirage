@@ -153,6 +153,8 @@ async def test_a_range_past_the_end_is_refused():
         ("pdftotext /w/plan.pdf - extra", 99),
         ("pdftotext -h", 0),
         ("pdfinfo", 99),
+        ("pdfinfo -h", 0),
+        ("pdfinfo -f x /w/plan.pdf", 99),
     ],
 )
 async def test_help_goes_to_stderr(line, status):
@@ -172,6 +174,13 @@ async def test_pdfinfo_prints_the_field_block():
     ]
     assert "Page    2 size:  612 x 792 pts (letter)" in out
     assert out.endswith("Optimized:       no\nPDF version:     1.4\n")
+
+
+# A file with no encryption opens whatever password the line gives.
+@pytest.mark.asyncio
+async def test_a_file_with_no_encryption_reads_whatever_password_is_given():
+    plain = await shell("pdfinfo /w/plan.pdf")
+    assert await shell("pdfinfo -opw a -upw b /w/plan.pdf") == plain
 
 
 FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"

@@ -72,5 +72,36 @@ async def test_counts_add_two_columns():
     out, _ = await mailbox_list(
         EMAIL, [], [], _ctx("mailbox", "list", counts=True)
     )
-    header = (await materialize(out)).decode().splitlines()[2]
-    assert "TOTAL ┆ UNREAD" in header
+    lines = (await materialize(out)).decode().splitlines()
+    assert "TOTAL ┆ UNREAD" in lines[2]
+    assert lines[4] == "│ Inbox ┆ Inbox ┆ inbox ┆ 9     ┆ 2      │"
+
+
+@pytest.mark.asyncio
+async def test_the_accounts_trash_and_sent_folders_get_their_roles(
+    monkeypatch,
+):
+    async def fake_entries(accessor):
+        return [("Bin", []), ("Outbox", [])]
+
+    monkeypatch.setitem(
+        mailbox_list.__globals__, "list_folder_entries", fake_entries
+    )
+    named = EmailAccessor(
+        EmailConfig(
+            imap_host="h",
+            smtp_host="h",
+            username="u",
+            password="p",
+            trash_folder="Bin",
+            sent_folder="Outbox",
+        )
+    )
+    out, _ = await mailbox_list(
+        named, [], [], _ctx("mailbox", "list", json=True)
+    )
+    document = json.loads(await materialize(out))
+    assert [entry["role"] for entry in document["mailboxes"]] == [
+        "trash",
+        "sent",
+    ]

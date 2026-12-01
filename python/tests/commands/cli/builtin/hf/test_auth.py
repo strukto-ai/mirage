@@ -93,3 +93,21 @@ async def test_auth_list_reports_the_one_install_credential(mock_whoami):
 async def test_auth_list_is_just_a_header_without_a_token():
     text = await _text(await list_cmd(*leaf_args(config=ANON)))
     assert len(text.splitlines()) == 1
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.auth.whoami")
+async def test_whoami_prints_an_unnamed_account_and_only_named_orgs(
+    mock_whoami,
+):
+    mock_whoami.return_value = {"orgs": ["acme", {}, {"name": "widgets"}]}
+    assert await _text(await whoami_cmd(*leaf_args())) == "\norgs:  widgets\n"
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.auth.whoami")
+async def test_auth_list_names_an_unnamed_account_the_install(mock_whoami):
+    mock_whoami.return_value = {}
+    assert await _text(await list_cmd(*leaf_args())) == (
+        f"{'NAME':<20} TOKEN\n{'install':<20} ********\n"
+    )

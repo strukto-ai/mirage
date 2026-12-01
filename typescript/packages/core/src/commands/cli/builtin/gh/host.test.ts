@@ -25,9 +25,12 @@ import type { GhConfig } from '../../../../core/github/config.ts'
 import { MemoryExhausted } from '../../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import { materialize, type IOResult } from '../../../../io/types.ts'
+import { MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../../config.ts'
 import { CommandSpec } from '../../../spec/types.ts'
-import { runLeaf } from './host.ts'
+import { GhHost, checkHost, readCliFile, runLeaf, webOrigin } from './host.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -105,6 +108,102 @@ async function run(
   return [DEC.decode(await materialize(out)), io]
 }
 
+describe('the install origin', () => {
+  function withBase(baseUrl: string | undefined): GitHubAccount {
+    return new GitHubAccount(
+      { token: 't', ...(baseUrl !== undefined ? { baseUrl } : {}) } as GhConfig,
+      new FakeTransport({}),
+    )
+  }
+
+  it.each([
+    [undefined, 'https://github.com'],
+    ['https://api.github.com/', 'https://github.com'],
+    ['https://ghe.example/api/v3', 'https://ghe.example'],
+    ['https://ghe.example:443/api/v3', 'https://ghe.example'],
+    ['http://ghe.example:8080/api', 'http://ghe.example:8080'],
+    ['http://[::1]:8080/api', 'http://[::1]:8080'],
+  ])('follows the API base %s', (base, origin) => {
+    expect(webOrigin(withBase(base))).toBe(origin)
+  })
+
+  it.each(['ftp://ghe.example/api', 'https:///api', 'http://[bad/api'])(
+    'calls a base that is no http URL invalid (%s)',
+    (base) => {
+      expect(() => webOrigin(withBase(base))).toThrow('Invalid URL')
+    },
+  )
+
+  it("takes GitHub's hosts and the install's own, and refuses any other", () => {
+    const account = withBase('https://ghe.example/api/v3')
+    for (const host of [null, 'github.com', 'GitHub.com', 'api.github.com', 'GHE.example']) {
+      expect(() => {
+        checkHost(account, host)
+      }).not.toThrow()
+    }
+    expect(() => {
+      checkHost(account, 'other.example')
+    }).toThrow(
+      'error connecting to other.example\ncheck your internet connection or https://githubstatus.com',
+    )
+  })
+})
+
+// Twin of test_the_host_answers_the_clock_and_a_sleep_and_refuses_the_rest.
+describe('the gh host', () => {
+  it('answers the clock and a sleep, and refuses the rest', async () => {
+    const host = new GhHost(account(new FakeTransport({})), ctx())
+    const now = await host.serve({ op: 'now' }, new Uint8Array())
+    expect(typeof now.reply.now).toBe('number')
+    expect((await host.serve({ op: 'sleep', seconds: 0 }, new Uint8Array())).reply).toEqual({})
+    expect(() => host.serve({ op: 'nope' }, new Uint8Array())).toThrow(
+      /^gh: unknown host request nope$/,
+    )
+  })
+
+  it('needs a transport that can make a raw call', async () => {
+    const host = new GhHost(
+      account({
+        get: () => Promise.reject(new Error('unused')),
+        request: () => Promise.reject(new Error('unused')),
+      }),
+      ctx(),
+    )
+    await expect(
+      host.serve(
+        { op: 'http', method: 'GET', path: '/x', params: [], headers: [] },
+        new Uint8Array(),
+      ),
+    ).rejects.toThrow('gh: this transport cannot run gh')
+  })
+})
+
+// Twin of test_a_file_option_refuses_a_value_that_is_no_path_or_no_workspace.
+describe('readCliFile', () => {
+  it('refuses a value that is no path, and a path outside a workspace', async () => {
+    await expect(readCliFile(context(), true, '--body-file')).rejects.toThrow(
+      /^--body-file expects a file$/,
+    )
+    await expect(readCliFile(context(), '/data/body.md', '--body-file')).rejects.toThrow(
+      /^--body-file needs a workspace to read files from$/,
+    )
+  })
+
+  it('words a missing file as gh does, and lets any other failure through', async () => {
+    const ws = new Workspace({ '/data/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('mkdir -p /data/dir')
+      const files = { ...context(), vfs: ws.vfs }
+      await expect(readCliFile(files, '/data/absent.md', '--body-file')).rejects.toThrow(
+        /^open \/data\/absent\.md: no such file or directory$/,
+      )
+      await expect(readCliFile(files, '/data/dir', '--body-file')).rejects.toThrow(/^\/data\/dir$/)
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 describe('runLeaf', () => {
   it('runs a subcommand through the host call', async () => {
     const transport = new FakeTransport({
@@ -154,6 +253,38 @@ describe('runLeaf', () => {
     expect(out).toBe('1\n')
     expect(io.exitCode).toBe(1)
     expect(DEC.decode(io.stderr as Uint8Array)).toBe('error: no\n')
+  })
+
+  it('runs a leaf whose context carries no argv or env, for an install without a repo', async () => {
+    const transport = new FakeTransport({ a: 1 })
+    const result = await runLeaf(
+      'api',
+      new GitHubAccount({ token: 't' } as GhConfig, transport),
+      [],
+      ['/x'],
+      {
+        cwd: PathSpec.fromStrPath('/'),
+        stdin: null,
+        flags: { jq: '.a' },
+        spec: new CommandSpec({ name: 'leaf' }),
+      },
+    )
+    expect(DEC.decode(await materialize(result?.[0] ?? null))).toBe('1\n')
+    expect(transport.calls).toEqual([['GET', '/x']])
+  })
+
+  it('lets a transport failure that is not GitHub answering through', async () => {
+    await expect(run(new FakeTransport(new Error('boom')), 'api', ['/x'])).rejects.toThrow('boom')
+  })
+
+  it('refuses a jq program that does not compile before it prints', async () => {
+    const transport = new FakeTransport({ a: 1 })
+    const [out, io] = await run(transport, 'api', ['/x'], { jq: '.[' })
+    expect([out, io.exitCode]).toEqual(['', 1])
+    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+      'jq: error: syntax error, unexpected end of file at <top-level>, line 1, column 2:\n' +
+        '    .[\n     ^\njq: 1 compile error\n',
+    )
   })
 
   it('warns on stderr and still succeeds', async () => {

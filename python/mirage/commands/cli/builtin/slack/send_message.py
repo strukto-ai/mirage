@@ -28,8 +28,8 @@ async def send_message(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    channel = fl.as_str("channel") or ""
-    text = fl.as_str("text") or ""
+    channel = fl.as_str("channel", "")
+    text = fl.as_str("text", "")
     thread_ts = fl.as_str("thread_ts")
     if thread_ts:
         result = await reply_to_thread(accessor, channel, thread_ts, text)

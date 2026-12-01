@@ -33,6 +33,7 @@ describe('tvly option values', () => {
     ['1e3', 1000],
     ['.5', 0.5],
     ['1.', 1],
+    [' ', 0],
   ])('reads %j as JavaScript reads it', (raw, value) => {
     expect(jsNumber(raw)).toBe(value)
   })

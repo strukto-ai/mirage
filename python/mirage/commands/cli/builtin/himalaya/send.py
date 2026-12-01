@@ -81,7 +81,7 @@ async def add(
     sent = fl.as_bool("send")
     if sent:
         await send_raw(accessor.config, raw)
-    mailbox = fl.as_str("mailbox") or ""
+    mailbox = fl.as_str("mailbox", "")
     try:
         uid = await append_message(accessor, raw, mailbox, flags)
     except Exception as exc:

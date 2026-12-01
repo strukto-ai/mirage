@@ -47,7 +47,7 @@ async function readMessage(
   if (texts.length > 0) {
     const inline = texts.join(' ').replace(/\\r/g, '').replace(/\\n/g, '\r\n')
     if (vfs !== undefined) {
-      const path = PathSpecClass.fromStrPath(inline, cwd.virtual)
+      const path = PathSpecClass.fromStrPath(inline, undefined, cwd)
       if (await vfs.exists(path)) return crlf(await vfs.read(path))
     }
     return crlf(ENC.encode(inline))
@@ -83,7 +83,7 @@ export async function add(
   const flags = fl.asList('flag').map((name) => IMAP_FLAGS[name] ?? name)
   const sent = fl.asBool('send')
   if (sent) await sendRaw(accessor.config, raw)
-  const mailbox = fl.asStr('mailbox') ?? ''
+  const mailbox = fl.asStr('mailbox', '')
   let uid: string | null
   try {
     uid = await appendMessage(accessor, raw, mailbox, flags)

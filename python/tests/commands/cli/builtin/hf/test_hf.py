@@ -17,11 +17,33 @@ import pytest
 from mirage.accessor.hf_hub import HfAccountAccessor
 from mirage.commands.cli.builtin.hf import HF
 from mirage.commands.cli.builtin.hf.accessor import repo_type_of
+from mirage.commands.cli.builtin.hf.env import env_cmd, version_cmd
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import UsageStyle
 from mirage.core.hf_hub.config import HfConfig
+from mirage.io.types import materialize
+from mirage.version import __version__
+from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
+
+
+@pytest.mark.asyncio
+async def test_env_names_the_endpoint_and_whether_a_token_is_set():
+    out, _ = await env_cmd(*leaf_args())
+    text = (await materialize(out)).decode()
+    assert "- endpoint: https://huggingface.co\n- token: set\n" in text
+    out, _ = await env_cmd(*leaf_args(config=ANON))
+    assert (await materialize(out)).decode().endswith("- token: not set\n")
+
+
+@pytest.mark.asyncio
+async def test_version_names_the_program():
+    out, _ = await version_cmd(*leaf_args())
+    assert (
+        await materialize(out)
+        == f"hf version {__version__} (mirage)\n".encode()
+    )
 
 
 def test_registers_itself_under_the_head_word_hf():

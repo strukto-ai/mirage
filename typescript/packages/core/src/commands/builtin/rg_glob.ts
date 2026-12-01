@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { UsageError } from '../errors.ts'
+import { GlobError } from './errors.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
 // globset's own words for a glob it cannot compile (ripgrep 14.1.1).
@@ -59,8 +59,8 @@ function classPart(lo: string, hi: string, fold: boolean): string {
   return out.join('')
 }
 
-export function globError(glob: string, reason: string): UsageError {
-  return new UsageError(`rg: error parsing glob '${glob}': ${reason}`)
+export function globError(glob: string, reason: string): GlobError {
+  return new GlobError(`error parsing glob '${glob}': ${reason}`)
 }
 
 // One `[...]` class as regex source, and where the text resumes. `shown` is
@@ -316,8 +316,8 @@ export class IgnoreRules {
       try {
         glob = overrideGlob(line, false)
       } catch (error) {
-        if (!(error instanceof UsageError)) throw error
-        errors.push(`line ${String(index + 1)}: ${error.message.replace(/^rg: /, '')}`)
+        if (!(error instanceof GlobError)) throw error
+        errors.push(`line ${String(index + 1)}: ${error.detail}`)
         return
       }
       if (glob !== null) globs.push(glob)

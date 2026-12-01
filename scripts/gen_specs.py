@@ -223,7 +223,7 @@ def _prune(payload: dict[str, Any], cls: type) -> dict[str, Any]:
 
 
 def _spec_payload(spec: CommandSpec) -> dict[str, Any]:
-    payload = _prune(asdict(spec), CommandSpec)
+    payload = _prune(asdict(spec), type(spec))
     if "arguments" in payload:
         # Parsing and help partition options from positionals. Keep the
         # order within each partition while comparing the shared grammar.

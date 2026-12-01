@@ -37,7 +37,7 @@ async def upload_file(
     data = await read_operand(ctx.vfs, source, "--file")
     result = await share_file(
         accessor,
-        fl.as_str("channel") or "",
+        fl.as_str("channel", ""),
         posixpath.basename(source.virtual.rstrip("/")),
         data,
         fl.as_str("initial_comment"),

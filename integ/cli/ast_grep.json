@@ -284,7 +284,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "ast-grep: unsupported language: constructor\n"
+        "stderr": "error: invalid value 'constructor' for '--lang <LANG>': constructor is not supported!\n\nFor more information, try '--help'.\n"
       }
     },
     {
@@ -308,14 +308,495 @@
       ],
       "command": "cd /repo && printf '\\377' > invalid.yml && ast-grep scan -r invalid.yml src",
       "expect": {
+        "exit": 6,
+        "stdout": "",
+        "stderr": "Error: Cannot read rule invalid.yml\nHelp: The rule file either does not exist or cannot be opened.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ stream did not contain valid UTF-8\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_update_needs_rewrite",
+      "seq": 568774,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p 'a($B)' -U -l ts src",
+      "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "ast-grep scan: rule is not valid UTF-8\n"
+        "stderr": "error: the following required arguments were not provided:\n  --rewrite <FIX>\n\nUsage: ast-grep run --update-all --lang <LANG> --rewrite <FIX> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_pattern_conflicts_with_kind",
+      "seq": 568775,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -l ts -p a -k b src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--pattern <PATTERN>' cannot be used with '--kind <KIND>'\n\nUsage: ast-grep run --lang <LANG> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_matcher_and_rewrite_missing",
+      "seq": 568776,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -U src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  --rewrite <FIX>\n  <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>>\n\nUsage: ast-grep run --update-all --rewrite <FIX> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_files_with_matches_conflicts_with_update",
+      "seq": 568777,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run --files-with-matches --globs '*.ts' -U src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--files-with-matches' cannot be used with '--update-all'\n\nUsage: ast-grep run --files-with-matches --globs <GLOBS> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_scan_rule_sources_conflict",
+      "seq": 568778,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan -r rules/log.yml --inline-rules '{id: x}' src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the argument '--rule <RULE_FILE>' cannot be used with '--inline-rules <RULE_TEXT>'\n\nUsage: ast-grep scan --rule <RULE_FILE> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_scan_without_project",
+      "seq": 568779,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd / && ast-grep scan /repo/src",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "Error: No ast-grep project configuration is found.\nHelp: You need to create an ast-grep project for this command. Try `ast-grep new` to create one.\nSee also: https://ast-grep.github.io/guide/scan-project.html\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_stdin_ignores_paths",
+      "seq": 568780,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'print(1)' | ast-grep run --stdin -p 'print($A)' -l py src",
+      "expect": {
+        "exit": 0,
+        "stdout": "STDIN:1:print(1)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_stdin_needs_language",
+      "seq": 568781,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'x' | ast-grep run --stdin -p x",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "Error: Language must be specified for code from StdIn.\nHelp: Please use `--lang` to specify the code language.\nSee also: https://ast-grep.github.io/guide/tooling-overview.html#parse-code-from-stdin\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_files_with_matches_takes_rewrite",
+      "seq": 568782,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p 'emit($A)' -r 'log($A)' --files-with-matches -l ts src/a.ts",
+      "expect": {
+        "exit": 0,
+        "stdout": "src/a.ts\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_update_in_a_cluster",
+      "seq": 568783,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'foo(1)\\n' > cluster.ts && ast-grep run -p 'foo($A)' -r 'bar($A)' -Ul ts cluster.ts && cat cluster.ts && rm cluster.ts",
+      "expect": {
+        "exit": 0,
+        "stdout": "bar(1)\n",
+        "stderr": "Applied 1 changes\n"
+      }
+    },
+    {
+      "id": "ast_grep_stdin_scan_needs_a_rule",
+      "seq": 568784,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'console.log(1)' | ast-grep scan --stdin",
+      "expect": {
+        "exit": 3,
+        "stdout": "",
+        "stderr": "Error: Only one rule can scan code from StdIn.\nHelp: Please use `--rule path/to/rule.yml` to choose the rule.\nSee also: https://ast-grep.github.io/guide/tooling-overview.html#parse-code-from-stdin\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_stdin_scan_takes_the_rule_language",
+      "seq": 568785,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'console.log(1)' | ast-grep scan --stdin --report-style short -r rules/log.yml src",
+      "expect": {
+        "exit": 0,
+        "stdout": "STDIN:1:1: warning[log]: log 1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_scan_has_no_lang",
+      "seq": 568786,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan -l ts -r rules/log.yml src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '-l' found\n\n  tip: to pass '-l' as a value, use '-- -l'\n\nUsage: ast-grep scan [OPTIONS] [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_unknown_option_after_a_pattern",
+      "seq": 568787,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p a --bogus src",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\n  tip: to pass '--bogus' as a value, use '-- --bogus'\n\nUsage: ast-grep run <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_unknown_option_at_the_root",
+      "seq": 568788,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep --bogus",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\nUsage: ast-grep [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_missing_rule_file",
+      "seq": 568789,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan -r nope.yml src",
+      "expect": {
+        "exit": 6,
+        "stdout": "",
+        "stderr": "Error: Cannot read rule nope.yml\nHelp: The rule file either does not exist or cannot be opened.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ No such file or directory (os error 2)\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_missing_config_file",
+      "seq": 568790,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan -c nope.yml src",
+      "expect": {
+        "exit": 6,
+        "stdout": "",
+        "stderr": "Error: Cannot read configuration.\nHelp: Please add an sgconfig.yml configuration file in the project root to run the scan command.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ No such file or directory (os error 2)\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_rule_parse_errors",
+      "seq": 568791,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan --inline-rules '{id: x}' src; echo \"exit=$?\"; printf '{id: x, language: Cobol, rule: {pattern: a}}' > bad.yml; ast-grep scan -r bad.yml src; echo \"exit=$?\"; printf '{id: x, language: ts, rule: {pattern: \"\"}}' > bad.yml; ast-grep scan -r bad.yml src; echo \"exit=$?\"; rm bad.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=8\nexit=8\nexit=8\n",
+        "stderr": "Error: Cannot parse rule INLINE_RULES\nHelp: The file is not a valid ast-grep rule. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ Fail to parse yaml as RuleConfig\n╰▻ error: line 1 column 2: missing field `language`\n --> <input>:1:2\n  |\n1 | {id: x}\n  |  ^ missing field `language`\n\nError: Cannot parse rule bad.yml\nHelp: The file is not a valid ast-grep rule. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ Fail to parse yaml as RuleConfig\n╰▻ error: line 1 column 19: data did not match any variant of untagged enum SgLang\n --> <input>:1:19\n  |\n1 | {id: x, language: Cobol, rule: {pattern: a}}\n  |                   ^ data did not match any variant of untagged enum SgLang\n\nError: Cannot parse rule bad.yml\nHelp: The file is not a valid ast-grep rule. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ Fail to parse yaml as Rule.\n╰▻ `rule` is not configured correctly.\n╰▻ Rule contains invalid pattern matcher.\n╰▻ No AST root is detected. Please check the pattern source ``.\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_broken_project_fails_any_verb",
+      "seq": 568792,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && cp sgconfig.yml sgconfig.bak && printf 'ruleDirs: [' > sgconfig.yml; ast-grep run -p 'emit($A)' -l ts src; echo \"exit=$?\"; mv sgconfig.bak sgconfig.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=8\n",
+        "stderr": "Error: Cannot parse configuration\nHelp: The sgconfig.yml is not a valid configuration file. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/reference/sgconfig.html\n\n✖ Caused by\n╰▻ error: line 1 column 11: unclosed bracket '['\n --> <input>:1:11\n  |\n1 | ruleDirs: [\n  |           ^ unclosed bracket '['\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_pattern_with_an_error_node_warns",
+      "seq": 568793,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p 'console.log(' -l ts src",
+      "expect": {
+        "exit": 0,
+        "stdout": "",
+        "stderr": "Warning: Pattern contains an ERROR node and may cause unexpected results.\nHelp: ast-grep parsed the pattern but it matched nothing in this run. Try using playground to refine the pattern.\nSee also: https://ast-grep.github.io/playground.html\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_selector_and_strictness",
+      "seq": 568794,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p 'emit($A)' --selector call_expression -l ts src/a.ts && ast-grep run -p 'emit(42)' --strictness ast -l ts src/a.ts",
+      "expect": {
+        "exit": 0,
+        "stdout": "src/a.ts:2:  emit(42)\nsrc/a.ts:2:  emit(42)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_kind_that_does_not_parse",
+      "seq": 568795,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -k nope src; echo \"exit=$?\"; ast-grep run -k nope -l ts src",
+      "expect": {
+        "exit": 8,
+        "stdout": "exit=1\n",
+        "stderr": "Error: Cannot parse kind as a valid selector.\nHelp: Please refer to ast-grep's ESQuery selector guide.\nSee also: https://ast-grep.github.io/reference/rule/esquery.html\n\n✖ Caused by\n╰▻ Invalid Kind\n╰▻ Kind `nope` is invalid.\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_outline_stdin_needs_language",
+      "seq": 568796,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'def f(): pass' | ast-grep outline --stdin",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  --lang <LANG>\n\nUsage: ast-grep outline --stdin --lang <LANG> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_language_without_a_grammar",
+      "seq": 568797,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p x -l Go src; echo \"exit=$?\"; ast-grep scan --inline-rules '{id: x, language: golang, rule: {pattern: a}}' src; echo \"exit=$?\"; printf 'x' > tool.sh && ast-grep run -p x tool.sh; echo \"exit=$?\"; rm tool.sh",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=2\nexit=2\nexit=2\n",
+        "stderr": "ast-grep: unsupported language: Go\nast-grep: unsupported language: golang\nast-grep: unsupported language: sh\n"
+      }
+    },
+    {
+      "id": "ast_grep_source_that_is_not_utf8",
+      "seq": 568798,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf 'console.log(1)\\377' > src/bad.ts && ast-grep run -p 'console.log($A)' -l ts src/bad.ts; echo \"exit=$?\"; ast-grep scan --report-style short src; echo \"exit=$?\"; printf 'console.log(1)\\377' | ast-grep run --stdin -p 'console.log($A)' -l ts; echo \"exit=$?\"; printf 'def f(): pass\\377' > bad.py && ast-grep outline ./bad.py src/b.py; echo \"exit=$?\"; rm src/bad.ts bad.py",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=1\nexit=0\nexit=1\nsrc/b.py\n1: def main():\nexit=0\n",
+        "stderr": "Error: stream did not contain valid UTF-8\nERROR: Cannot extract outline from ./bad.py: Cannot read file ./bad.py: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
+      "id": "ast_grep_rule_glob_that_does_not_build",
+      "seq": 568799,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan --inline-rules '{id: x, language: ts, rule: {pattern: a}, files: [\"[\"]}' src; echo \"exit=$?\"; printf 'x' | ast-grep scan --stdin --inline-rules '{id: x, language: ts, rule: {pattern: a}, files: [\"[\"]}'; echo \"exit=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=9\nexit=0\n",
+        "stderr": "Error: Cannot parse glob pattern in config\nHelp: The pattern in files/ignore is not a valid glob. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ error parsing glob '[': unclosed character class; missing ']'\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_globs_flag_that_does_not_build",
+      "seq": 568800,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p x --globs '[' src; echo \"exit=$?\"; printf 'x' | ast-grep run --stdin -p x -l ts --globs '['",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=9\nSTDIN:1:x\n",
+        "stderr": "Error: Cannot build glob from CLI flag\nHelp: The patterns in --globs is invalid. Please refer to doc and fix the error.\nSee also: https://ast-grep.github.io/reference/cli.html\n\n✖ Caused by\n╰▻ error parsing glob '[': unclosed character class; missing ']'\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_project_rule_directories",
+      "seq": 568801,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && cp sgconfig.yml sgconfig.bak && printf 'ruleDirs: [nope]\\n' > sgconfig.yml; ast-grep scan src; echo \"exit=$?\"; printf 'ruleDirs: [rules, rules/log.yml]\\n' > sgconfig.yml; ast-grep scan src; echo \"exit=$?\"; mv sgconfig.bak sgconfig.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=6\nexit=8\n",
+        "stderr": "Error: Cannot read rule directory /repo/nope\nHelp: The rule directory cannot be read or traversed\n\n✖ Caused by\n╰▻ /repo/nope: IO error for operation on /repo/nope: No such file or directory (os error 2)\n\nError: Duplicate rule id `log` is found\nHelp: Multiple rule files have the same id. Please add a unique `id` field to each rule.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n"
+      }
+    },
+    {
+      "id": "ast_grep_rule_ids_default_to_the_file_stem",
+      "seq": 568802,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf '{language: ts, severity: info, message: n, rule: {pattern: zzz}}\\n---\\n{language: ts, severity: warning, message: m, rule: {pattern: emit($A)}}\\n' > two.yml && ast-grep scan --report-style short -r two.yml src/a.ts; rm two.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "src/a.ts:2:3: warning[two-1]: m\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_project_in_sgconfig_yaml",
+      "seq": 568803,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && mv sgconfig.yml sgconfig.yaml && ast-grep scan src/a.ts; echo \"exit=$?\"; mv sgconfig.yaml sgconfig.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_unknown_verb",
+      "seq": 568804,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep frob",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unrecognized subcommand 'frob'\n\nUsage: ast-grep [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_help_takes_no_value",
+      "seq": 568805,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "ast-grep --help=x; echo \"exit=$?\"; ast-grep run -l ts --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "exit=2\n",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ast-grep --help <COMMAND>\n\nFor more information, try '--help'.\nerror: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ast-grep run --help <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_flag_value_after_a_pending_option",
+      "seq": 568806,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -r y -p x --stdin=x; echo \"exit=$?\"; ast-grep run -p x --rewrite=y --stdin=x src",
+      "expect": {
+        "exit": 2,
+        "stdout": "exit=2\n",
+        "stderr": "error: unexpected value 'x' for '--stdin' found; no more were expected\n\nUsage: ast-grep run --rewrite <FIX> --stdin <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\nerror: unexpected value 'x' for '--stdin' found; no more were expected\n\nUsage: ast-grep run --rewrite <FIX> --stdin <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> [PATHS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_flag_value_names_its_groups",
+      "seq": 568807,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -p x src -U --help=x; echo \"exit=$?\"; ast-grep outline src --pub-members --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "exit=2\n",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ast-grep run --help <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS|--follow|--no-ignore <FILE_TYPE>|--stdin|--globs <GLOBS>|--threads <NUM>> <--interactive|--update-all|--files-with-matches|--json[=<STYLE>]|--color <WHEN>|--inspect <GRANULARITY>>\n\nFor more information, try '--help'.\nerror: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ast-grep outline --pub-members --help <PATHS|--follow|--no-ignore <FILE_TYPE>|--stdin|--globs <GLOBS>|--threads <NUM>>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ast_grep_null_util_dirs",
+      "seq": 568808,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && cp sgconfig.yml sgconfig.bak && printf 'ruleDirs: [rules]\\nutilDirs: null\\n' > sgconfig.yml; ast-grep scan --report-style short src; echo \"exit=$?\"; mv sgconfig.bak sgconfig.yml",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_empty_rules_read_stdin_first",
+      "seq": 568809,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf '\\377' | ast-grep scan --stdin --inline-rules null; echo \"exit=$?\"; printf 'x' | ast-grep scan --stdin --inline-rules null; echo \"exit=$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "exit=1\nexit=0\n",
+        "stderr": "Error: stream did not contain valid UTF-8\n"
+      }
+    },
+    {
+      "id": "ast_grep_rule_name_taken_literally",
+      "seq": 568810,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep scan -r 'cash$&.yml' src",
+      "expect": {
+        "exit": 6,
+        "stdout": "",
+        "stderr": "Error: Cannot read rule cash$&.yml\nHelp: The rule file either does not exist or cannot be opened.\nSee also: https://ast-grep.github.io/guide/rule-config.html\n\n✖ Caused by\n╰▻ No such file or directory (os error 2)\n\n"
       }
     },
     {
       "id": "ast_grep_outline_markdown",
-      "seq": 568774,
+      "seq": 568811,
       "targets": [
         "ast-grep-sql"
       ],
@@ -328,7 +809,7 @@
     },
     {
       "id": "ast_grep_outline_no_rules",
-      "seq": 568775,
+      "seq": 568812,
       "targets": [
         "ast-grep-sql"
       ],
@@ -341,7 +822,7 @@
     },
     {
       "id": "ast_grep_missing_path",
-      "seq": 568776,
+      "seq": 568813,
       "targets": [
         "ast-grep-sql"
       ],
@@ -354,7 +835,7 @@
     },
     {
       "id": "ast_grep_debug_query",
-      "seq": 568777,
+      "seq": 568814,
       "targets": [
         "ast-grep-sql"
       ],
@@ -362,7 +843,7 @@
       "expect": {
         "exit": 2,
         "stdout": "src/b.py:2:    print(42)\nsrc/b.py:2:    print(42)\n",
-        "stderr": "Debug Pattern:\ncall\n  identifier print\n  argument_list\n    (\n    MetaVar $A\n    )\n\nDebug AST:\nmodule (0,0)-(0,9)\n  print_statement (0,0)-(0,9)\n    argument: parenthesized_expression (0,5)-(0,9)\n      ERROR (0,6)-(0,7)\n        ERROR (0,6)-(0,7)\n      identifier (0,7)-(0,8)\n\nDebug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list))))\nERROR: gone.py: No such file or directory (os error 2)\nerror: the following required arguments were not provided:\n  --lang <LANG>\n\nUsage: ast-grep run [OPTIONS] [paths]...\n\nFor more information, try '--help'.\n"
+        "stderr": "Debug Pattern:\ncall\n  identifier print\n  argument_list\n    (\n    MetaVar $A\n    )\n\nDebug AST:\nmodule (0,0)-(0,9)\n  print_statement (0,0)-(0,9)\n    argument: parenthesized_expression (0,5)-(0,9)\n      ERROR (0,6)-(0,7)\n        ERROR (0,6)-(0,7)\n      identifier (0,7)-(0,8)\n\nDebug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list))))\nERROR: gone.py: No such file or directory (os error 2)\nerror: the following required arguments were not provided:\n  --lang <LANG>\n\nUsage: ast-grep run --lang <LANG> --debug-query[=<format>] <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
       }
     }
   ]

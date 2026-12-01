@@ -43,8 +43,8 @@ export async function send(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await sendMessage(
     accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('text') ?? '',
+    fl.asStr('channel', ''),
+    fl.asStr('text', ''),
     fl.asStr('reply_to') ?? undefined,
     await attachment(ctx.vfs, fl.asPath('file')),
   )

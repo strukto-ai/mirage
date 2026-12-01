@@ -3,7 +3,14 @@
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
-    "processor": "A per-command closure reuses the bounded WebAssembly instance. Wasmtime releases its per-file store deterministically."
+    "processor": "A per-command closure reuses the bounded WebAssembly instance. Wasmtime releases its per-file store deterministically.",
+    "Failure": "The keys a refused reply carries, which the TypeScript reply arms leave out. Python reads every reply as its one total=False Reply TypedDict, since mypy cannot pick a TypedDict by the verb a caller sent.",
+    "Values": "The config, literal and debug verbs' reply, one arm of the TypeScript Reply union. Python reads every reply as its one total=False Reply TypedDict, since mypy cannot pick a TypedDict by the verb a caller sent.",
+    "Rules": "The rules verb's reply, one arm of the TypeScript Reply union. Python reads every reply as its one total=False Reply TypedDict, since mypy cannot pick a TypedDict by the verb a caller sent.",
+    "Check": "The check verb's reply, one arm of the TypeScript Reply union. Python reads every reply as its one total=False Reply TypedDict, since mypy cannot pick a TypedDict by the verb a caller sent.",
+    "Run": "A file run's reply, one arm of the TypeScript Reply union. Python reads every reply as its one total=False Reply TypedDict, since mypy cannot pick a TypedDict by the verb a caller sent.",
+    "ReplyOf": "Picks a verb's reply arm with a conditional type, so a call site reads its arm without a cast. Python has no conditional types and annotates every reply as Reply.",
+    "Request": "A request whose verb is a literal type, the one ReplyOf reads. Python sends a dict[str, JsonValue]."
    },
    "python_only": {
     "process": "The Wasmtime adapter runs one file in its own store. The JavaScript adapter returns a per-command processor."

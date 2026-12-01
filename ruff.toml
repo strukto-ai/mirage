@@ -39,5 +39,9 @@ max-line-length = 88
 # Ruff measures E501 in display columns, so East Asian characters count as two.
 # These CJK prose fixtures passed flake8's character-based measurement.
 "python/tests/utils/test_sanitize.py" = ["E501"]
+# Each table and query report is the real himalaya's stdout, one literal per
+# printed line, so the layout under test reads as the program prints it.
+"python/tests/commands/cli/builtin/himalaya/test_table.py" = ["E501"]
+"python/tests/commands/cli/builtin/himalaya/test_query.py" = ["E501"]
 # A policy program on monty: it awaits a function the host hands it.
 "examples/python/policy/llm_routing/route.py" = ["F821"]

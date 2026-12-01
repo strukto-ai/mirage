@@ -45,6 +45,7 @@ from mirage.core.linear.normalize import (
     project_issue_rows,
 )
 from mirage.core.render.json import json_bytes
+from mirage.errors.fs import enoent
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import JsonValue, PathSpec
 
@@ -145,7 +146,7 @@ async def _project_get(
                     issues=rows,
                 )
             )
-    raise FileNotFoundError(project_id)
+    raise enoent(project_id)
 
 
 async def _cycle_list(
@@ -164,7 +165,7 @@ async def _cycle_current(
     team = await resolve_team(accessor, _require_team(fl))
     cycles = await list_team_cycles(accessor, team["id"])
     if not cycles:
-        raise FileNotFoundError("no cycles")
+        raise enoent("cycles")
     current = max(cycles, key=lambda cycle: cycle.get("number") or 0)
     return json_bytes(normalize_cycle(current, team_id=team["id"]))
 
@@ -178,7 +179,7 @@ async def _cycle_get(
     for cycle in cycles:
         if cycle.get("id") == cycle_id:
             return json_bytes(normalize_cycle(cycle, team_id=team["id"]))
-    raise FileNotFoundError(cycle_id)
+    raise enoent(cycle_id)
 
 
 async def _label_list(
@@ -232,7 +233,7 @@ async def _user_get(
     for user in await _all_users(accessor):
         if user.get("email") == email:
             return json_bytes(normalize_user(user))
-    raise FileNotFoundError(email)
+    raise enoent(email)
 
 
 async def _document_list(
@@ -252,7 +253,7 @@ async def _document_get(
     for document in documents:
         if document.get("id") == document_id:
             return json_bytes(normalize_document(document))
-    raise FileNotFoundError(document_id)
+    raise enoent(document_id)
 
 
 async def _search(

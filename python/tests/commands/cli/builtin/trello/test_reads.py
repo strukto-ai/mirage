@@ -38,6 +38,23 @@ async def _run(path: str, accessor: TrelloAccessor, texts: list[str]) -> bytes:
 
 
 @pytest.mark.asyncio
+async def test_a_board_read_inside_the_scope_is_answered(trello_account):
+    accessor = trello_account.accessor()
+    board = json.loads(await _run("board show", accessor, ["b1"]))
+    members = json.loads(await _run("board members", accessor, ["b1"]))
+    lists = json.loads(await _run("list list", accessor, ["b1"]))
+    labels = json.loads(await _run("label list", accessor, ["b1"]))
+    cards = json.loads(await _run("card list", accessor, ["l1"]))
+    comments = json.loads(await _run("card comments", accessor, ["c1"]))
+    assert board["board_name"] == "Roadmap"
+    assert len(members) == 2
+    assert len(lists) == 2
+    assert len(labels) == 1
+    assert len(cards) == 3
+    assert len(comments) == 2
+
+
+@pytest.mark.asyncio
 async def test_board_list_shows_only_the_boards_the_scope_covers(
     trello_account,
 ):

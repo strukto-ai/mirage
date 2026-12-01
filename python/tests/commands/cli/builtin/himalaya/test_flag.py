@@ -16,7 +16,11 @@ import pytest
 
 from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import HIMALAYA
-from mirage.commands.cli.builtin.himalaya.flag import flag_add, flag_remove
+from mirage.commands.cli.builtin.himalaya.flag import (
+    flag_add,
+    flag_remove,
+    flag_set,
+)
 from mirage.commands.config import Context
 from mirage.commands.spec.types import FlagValue
 from mirage.core.email.config import EmailConfig
@@ -67,3 +71,16 @@ async def test_remove_reads_the_mailbox(stored):
         _ctx("flag", "remove", flag=["draft"], mailbox="Archive"),
     )
     assert stored == [("Archive", ["7"], ["\\Draft"], "remove")]
+
+
+@pytest.mark.asyncio
+async def test_set_replaces_the_flags(stored):
+    out, _ = await flag_set(
+        EMAIL, [], ["3"], _ctx("flag", "set", flag=["answered"])
+    )
+    assert stored == [("INBOX", ["3"], ["\\Answered"], "set")]
+    assert (
+        (await materialize(out))
+        .decode()
+        .startswith("Successfully set flags: answered")
+    )

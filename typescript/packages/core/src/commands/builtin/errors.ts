@@ -12,6 +12,24 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { UsageError } from '../errors.ts'
+
+/**
+ * A glob globset cannot compile, refused in ripgrep's words, exit 2. Carries
+ * globset's own text (`error parsing glob '<glob>': <reason>`), so a program
+ * that reports a bad glob in words of its own (ast-grep) can word it without
+ * ripgrep's prefix. Mirrors Python's mirage.commands.builtin.errors.GlobError.
+ */
+export class GlobError extends UsageError {
+  readonly detail: string
+
+  constructor(detail: string) {
+    super(`rg: ${detail}`)
+    this.name = 'GlobError'
+    this.detail = detail
+  }
+}
+
 /**
  * The request never got an HTTP response. Carries the host and port rather
  * than the platform's error text, which differs between runtimes and

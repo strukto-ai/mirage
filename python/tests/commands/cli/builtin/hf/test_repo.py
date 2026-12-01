@@ -191,3 +191,14 @@ async def test_tag_create_names_every_empty_slot(mock_tag):
     with pytest.raises(UsageError, match="required: repo_id, tag"):
         await tag_create_cmd(*leaf_args())
     mock_tag.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_create_refuses_a_space_with_an_empty_sdk():
+    with pytest.raises(UsageError, match="--space_sdk"):
+        await create_cmd(
+            *leaf_args(
+                texts=("acme/demo",),
+                flags={"repo_type": "space", "space_sdk": ""},
+            )
+        )

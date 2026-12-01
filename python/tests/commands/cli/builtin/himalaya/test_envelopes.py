@@ -56,3 +56,19 @@ def test_recipient_and_attachment_columns():
     assert rows[1][2] == "@"
     assert rows[0][4] == "TO"
     assert rows[1][4] == "Dee"
+
+
+def test_an_attachment_it_could_not_tell_is_a_question_mark():
+    unsure = {**ENVELOPE, "has-attachment": None}
+    none = {**ENVELOPE, "has-attachment": False}
+    assert _rows(envelopes_table([unsure], True, False, None))[1][2] == "?"
+    assert _rows(envelopes_table([none], True, False, None))[1][2] == ""
+
+
+def test_a_message_without_a_date_leaves_the_cell_empty():
+    undated = {**ENVELOPE, "date": None}
+    assert _rows(envelopes_table([undated], False, False, None))[1][4] == ""
+    utc = {**ENVELOPE, "date": "2026-01-05T09:30:00Z"}
+    assert _rows(envelopes_table([utc], False, False, None))[1][4] == (
+        "2026-01-05 09:30+00:00"
+    )

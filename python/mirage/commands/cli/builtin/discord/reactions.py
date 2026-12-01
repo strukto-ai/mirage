@@ -29,6 +29,6 @@ async def reactions(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     result = await message_reactions(
-        accessor, fl.as_str("channel") or "", fl.as_str("message") or ""
+        accessor, fl.as_str("channel", ""), fl.as_str("message", "")
     )
     return compact_json_bytes(result), IOResult()

@@ -16,12 +16,18 @@ import asyncio
 import logging
 import posixpath
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Sequence,
+)
 from dataclasses import dataclass
 from functools import partial
-from typing import cast
+from typing import NamedTuple, cast
 
 from mirage.accessor.base import NOOPAccessor
+from mirage.commands.builtin.errors import GlobError
 from mirage.commands.builtin.generic_bind.files import (
     command_files,
     dispatched_read_tree,
@@ -54,12 +60,23 @@ from mirage.commands.builtin.utils.tree import (
     tree_walk,
 )
 from mirage.commands.cli.builtin.ast_grep.config import AstGrepConfig
-from mirage.commands.cli.builtin.ast_grep.engine import process
-from mirage.commands.cli.types import CLI, CLIHandler, DefaultCommandRoot
+from mirage.commands.cli.builtin.ast_grep.engine import (
+    EngineError,
+    Reply,
+    process,
+)
+from mirage.commands.cli.refusal import clap_conflict, clap_missing
+from mirage.commands.cli.types import (
+    CLI,
+    CLIHandler,
+    DefaultCommandRoot,
+    GroupedCommand,
+)
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.commands.spec import flag_kwarg_name
+from mirage.commands.spec.compile import argument_dest, compile_spec
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.help import usage_line
 from mirage.commands.spec.types import (
     Argument,
     CommandSpec,
@@ -67,12 +84,14 @@ from mirage.commands.spec.types import (
     UsageStyle,
 )
 from mirage.context.session_context import current_caller
+from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
+from mirage.errors.posix import posix_errno, posix_phrase
 from mirage.io.cooperative import read_prefix
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_room
 from mirage.io.types import ByteSource, IOResult
-from mirage.types import FileType, PathSpec
+from mirage.types import FileType, JsonValue, PathSpec
 from mirage.view.types import MountView
 from mirage.workspace.files import Files
 
@@ -177,9 +196,241 @@ UNOUTLINED_EXTENSIONS = frozenset(
         "zig",
     }
 )
+# The names, matched without case, of the languages ast-grep 0.51.3 knows
+# that this build has no grammar for.
+UNBUNDLED_LANGUAGES = frozenset(
+    {
+        "bash",
+        "c",
+        "cc",
+        "c++",
+        "cpp",
+        "cxx",
+        "cs",
+        "csharp",
+        "css",
+        "dart",
+        "ex",
+        "elixir",
+        "go",
+        "golang",
+        "hs",
+        "haskell",
+        "hcl",
+        "html",
+        "java",
+        "json",
+        "kotlin",
+        "kt",
+        "lua",
+        "markdown",
+        "md",
+        "nix",
+        "php",
+        "rb",
+        "ruby",
+        "scala",
+        "sol",
+        "solidity",
+        "swift",
+        "yaml",
+        "yml",
+        "zig",
+    }
+)
 _CURRENT_DIR = re.compile(r"^(?:\./)+")
 # A fixed token a mount's search is asked for: printable ASCII on one line.
 _PLAIN = re.compile(r"[\x20-\x7e]+")
+SITE = "https://ast-grep.github.io"
+# How Rust's read_to_string words source that is not UTF-8.
+_UNREADABLE = "stream did not contain valid UTF-8"
+STRICTNESS = ("cst", "smart", "ast", "relaxed", "signature", "template")
+# The option pairs ast-grep 0.51.3's clap grammar refuses together, and the
+# options one option requires, per verb.
+CONFLICTS = {
+    "run": (
+        ("--pattern", "--kind"),
+        ("--selector", "--kind"),
+        ("--strictness", "--kind"),
+        ("--files-with-matches", "--update-all"),
+    ),
+    "scan": (("--rule", "--inline-rules"),),
+}
+REQUIRES = {
+    "run": (
+        ("--selector", "--pattern"),
+        ("--strictness", "--pattern"),
+        ("--debug-query", "--lang"),
+    ),
+}
+REQUIRED_IF = {
+    "run": (("--update-all", "--rewrite"),),
+    "outline": (("--stdin", "--lang"),),
+}
+
+
+class _ErrorContext(NamedTuple):
+    """One of ast-grep's error contexts: what its block says and the exit
+    code it ends the run with.
+
+    Args:
+        title (str): the line after ``Error:``; ``{}`` takes a file.
+        help (str): the line after ``Help:``.
+        link (str | None): the page under the docs site after ``See
+            also:``.
+        code (int): the exit code; 0 for a warning.
+    """
+
+    title: str
+    help: str
+    link: str | None
+    code: int
+
+
+# ast-grep 0.51.3's own words for each error the CLI answers with
+# (utils/error_context.rs).
+PROJECT_NOT_EXIST = _ErrorContext(
+    "No ast-grep project configuration is found.",
+    "You need to create an ast-grep project for this command. "
+    "Try `ast-grep new` to create one.",
+    "/guide/scan-project.html",
+    3,
+)
+LANGUAGE_NOT_SPECIFIED = _ErrorContext(
+    "Language must be specified for code from StdIn.",
+    "Please use `--lang` to specify the code language.",
+    "/guide/tooling-overview.html#parse-code-from-stdin",
+    3,
+)
+RULE_NOT_SPECIFIED = _ErrorContext(
+    "Only one rule can scan code from StdIn.",
+    "Please use `--rule path/to/rule.yml` to choose the rule.",
+    "/guide/tooling-overview.html#parse-code-from-stdin",
+    3,
+)
+READ_CONFIGURATION = _ErrorContext(
+    "Cannot read configuration.",
+    "Please add an sgconfig.yml configuration file in the project root "
+    "to run the scan command.",
+    "/guide/rule-config.html",
+    6,
+)
+PARSE_CONFIGURATION = _ErrorContext(
+    "Cannot parse configuration",
+    "The sgconfig.yml is not a valid configuration file. "
+    "Please refer to doc and fix the error.",
+    "/reference/sgconfig.html",
+    8,
+)
+READ_RULE = _ErrorContext(
+    "Cannot read rule {}",
+    "The rule file either does not exist or cannot be opened.",
+    "/guide/rule-config.html",
+    6,
+)
+PARSE_RULE = _ErrorContext(
+    "Cannot parse rule {}",
+    "The file is not a valid ast-grep rule. "
+    "Please refer to doc and fix the error.",
+    "/guide/rule-config.html",
+    8,
+)
+PARSE_PATTERN = _ErrorContext(
+    "Cannot parse query as a valid pattern.",
+    "The pattern either fails to parse or contains error. "
+    "Please refer to pattern syntax guide.",
+    "/guide/pattern-syntax.html",
+    8,
+)
+PARSE_SELECTOR = _ErrorContext(
+    "Cannot parse kind as a valid selector.",
+    "Please refer to ast-grep's ESQuery selector guide.",
+    "/reference/rule/esquery.html",
+    8,
+)
+WALK_RULE_DIR = _ErrorContext(
+    "Cannot read rule directory {}",
+    "The rule directory cannot be read or traversed",
+    None,
+    6,
+)
+DUPLICATE_RULE_ID = _ErrorContext(
+    "Duplicate rule id `{}` is found",
+    "Multiple rule files have the same id. "
+    "Please add a unique `id` field to each rule.",
+    "/guide/rule-config.html",
+    8,
+)
+GLOB_PATTERN = _ErrorContext(
+    "Cannot parse glob pattern in config",
+    "The pattern in files/ignore is not a valid glob. "
+    "Please refer to doc and fix the error.",
+    "/guide/rule-config.html",
+    9,
+)
+BUILD_GLOBS = _ErrorContext(
+    "Cannot build glob from CLI flag",
+    "The patterns in --globs is invalid. "
+    "Please refer to doc and fix the error.",
+    "/reference/cli.html",
+    9,
+)
+PATTERN_HAS_ERROR = _ErrorContext(
+    "Pattern contains an ERROR node and may cause unexpected results.",
+    "ast-grep parsed the pattern but it matched nothing in this run. "
+    "Try using playground to refine the pattern.",
+    "/playground.html",
+    0,
+)
+
+
+def _block(
+    context: _ErrorContext, *names: str, causes: Sequence[str] = ()
+) -> str:
+    """ast-grep's block for an error context: the notice, the help, the
+    docs page, then each error it was caused by. A warning's notice is
+    ``Warning:``.
+
+    Args:
+        context (_ErrorContext): the error.
+        names (str): what its title names, a file.
+        causes (Sequence[str]): the errors it was caused by, outermost
+            first.
+    """
+    notice, sign = ("Warning:", "⚠") if context.code == 0 else ("Error:", "✖")
+    text = f"{notice} {context.title.format(*names)}\nHelp: {context.help}\n"
+    if context.link is not None:
+        text += f"See also: {SITE}{context.link}\n"
+    if causes:
+        text += f"\n{sign} Caused by\n" + "".join(f"╰▻ {c}\n" for c in causes)
+    return text
+
+
+def _refusal(
+    context: _ErrorContext, *names: str, causes: Sequence[str] = ()
+) -> UsageError:
+    """The error that ends a run with an ast-grep block on stderr: the
+    block, then the blank line its printer ends with.
+
+    Args:
+        context (_ErrorContext): the error.
+        names (str): what its title names.
+        causes (Sequence[str]): the errors it was caused by.
+    """
+    return UsageError(_block(context, *names, causes=causes), context.code)
+
+
+def _os_error(exc: BaseException) -> str:
+    """A failed read as Rust words an ``io::Error``: the phrase, then the
+    errno.
+
+    Args:
+        exc (BaseException): the failure.
+    """
+    condition = classify(exc)
+    if condition is None:
+        return str(exc)
+    return f"{posix_phrase(condition)} (os error {posix_errno(condition)})"
 
 
 def _extension(path: str) -> str:
@@ -198,18 +449,30 @@ def _debug_format(value: FlagValue | None) -> str | None:
 
 
 GLOBS = Argument(
-    "--globs", action="append", help="Include or exclude matching paths"
+    "--globs",
+    action="append",
+    metavar="GLOBS",
+    help="Include or exclude matching paths",
 )
 PATHS = Argument(
     "paths",
     nargs="*",
     type="path",
+    metavar="PATHS",
     help="Files or directories in the workspace",
 )
 LANG = Argument(
     "-l",
     "--lang",
+    metavar="LANG",
     help="JavaScript, Markdown, Python, Rust, TypeScript or TSX",
+)
+CONFIG = Argument(
+    "-c",
+    "--config",
+    type="path",
+    metavar="CONFIG_FILE",
+    help="Workspace project configuration",
 )
 DEBUG_FORMATS = ("pattern", "ast", "cst", "sexp")
 STDIN = Argument(
@@ -224,6 +487,25 @@ NO_IGNORE = Argument(
 )
 UPDATE = Argument(
     "-U", "--update-all", action="store_true", help="Apply rewrites"
+)
+# The groups clap's derive makes of ast-grep's flattened input and output
+# arguments, members in its order; one this grammar leaves out is named as
+# clap prints it.
+INPUT_GROUP = (
+    "paths",
+    "--follow",
+    "--no-ignore",
+    "--stdin",
+    "--globs",
+    "--threads <NUM>",
+)
+OUTPUT_GROUP = (
+    "--interactive",
+    "--update-all",
+    "--files-with-matches",
+    "--json[=<STYLE>]",
+    "--color <WHEN>",
+    "--inspect <GRANULARITY>",
 )
 
 
@@ -458,6 +740,148 @@ async def _read(
     return data
 
 
+class _Project(NamedTuple):
+    """The project a line runs under.
+
+    Args:
+        config (PathSpec): its configuration file.
+        rule_dirs (list[str] | None): its rule directories, None when the
+            configuration asks for more than this build reads.
+    """
+
+    config: PathSpec
+    rule_dirs: list[str] | None
+
+
+async def _engine(
+    options: dict[str, JsonValue], data: bytes, max_memory: int
+) -> Reply:
+    """One request of the engine, off the event loop, in the room the
+    workspace's memory budget leaves.
+
+    Args:
+        options (dict[str, JsonValue]): the request.
+        data (bytes): the source it reads.
+        max_memory (int): the most bytes one parse may hold.
+    """
+    room = memory_room()
+    return await asyncio.to_thread(
+        process,
+        options,
+        data,
+        room if room is not None else 2**53 - 1,
+        max_memory,
+    )
+
+
+async def _file_text(
+    vfs: Files,
+    path: PathSpec,
+    context: _ErrorContext,
+    name: str,
+    max_memory: int,
+) -> str:
+    """A configuration or rule file's text, refused in ast-grep's words
+    when it cannot be read or is not UTF-8.
+
+    Args:
+        vfs (Files): the session's files.
+        path (PathSpec): the file.
+        context (_ErrorContext): the error a failed read answers with.
+        name (str): what that error names.
+        max_memory (int): the most bytes one read may hold.
+    """
+    names = (name,) if "{}" in context.title else ()
+    try:
+        data = await _read(vfs, path, max_memory)
+    except FS_ERRORS as exc:
+        raise _refusal(context, *names, causes=[_os_error(exc)]) from exc
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise _refusal(context, *names, causes=[_UNREADABLE]) from exc
+
+
+async def _project(
+    vfs: Files, cwd: PathSpec, config: PathSpec | None, max_memory: int
+) -> _Project | None:
+    """The project configuration every verb reads before it runs, as
+    ast-grep does: the file ``--config`` names, else the nearest
+    ``sgconfig.yml``, or ``sgconfig.yaml`` beside none, at or above the
+    working directory; None when there is none. One that cannot be read
+    or parsed fails any verb.
+
+    Args:
+        vfs (Files): the session's files.
+        cwd (PathSpec): the working directory.
+        config (PathSpec | None): the file ``--config`` names.
+        max_memory (int): the most bytes one read may hold.
+    """
+    folder = cwd
+    while config is None:
+        for name in ("sgconfig.yml", "sgconfig.yaml"):
+            if config is None and await vfs.exists(folder.join(name)):
+                config = folder.join(name)
+        if config is None and folder.virtual == "/":
+            return None
+        folder = folder.parent
+    text = await _file_text(vfs, config, READ_CONFIGURATION, "", max_memory)
+    try:
+        reply = await _engine({"verb": "config"}, text.encode(), max_memory)
+    except EngineError as exc:
+        if exc.unsupported:
+            logger.debug("ast-grep: %s: %s", config.virtual, exc)
+            return _Project(config, None)
+        raise _refusal(PARSE_CONFIGURATION, causes=exc.lines) from exc
+    return _Project(config, reply["values"])
+
+
+class _ParsedRules(NamedTuple):
+    """What one rule stream holds.
+
+    Args:
+        languages (list[str]): its languages, the first rule's first.
+        ids (list[str]): its rules' ids, a file's stem standing in for
+            each one left out.
+        glob (list[str] | None): why its ``files`` or ``ignores`` globs do
+            not build, the error then its causes; None when they do.
+    """
+
+    languages: list[str]
+    ids: list[str]
+    glob: list[str] | None
+
+
+async def _parse_rules(
+    text: str, name: str, stem: str | None, max_memory: int
+) -> _ParsedRules:
+    """Parse a rule stream, refused in ast-grep's words when a rule does
+    not parse.
+
+    Args:
+        text (str): the rules.
+        name (str): what a refusal names: the file, or ``INLINE_RULES``.
+        stem (str | None): the file's stem, the id of a rule without one;
+            None for inline rules, which keep theirs empty.
+        max_memory (int): the most bytes one parse may hold.
+    """
+    try:
+        reply = await _engine(
+            {"verb": "rules", "id": stem}, text.encode(), max_memory
+        )
+    except EngineError as exc:
+        if exc.unsupported:
+            raise UsageError(f"ast-grep: {exc}") from exc
+        raise _refusal(PARSE_RULE, name, causes=exc.lines) from exc
+    return _ParsedRules(reply["values"], reply["ids"], reply["glob"])
+
+
+def _stem(path: PathSpec) -> str:
+    name = posixpath.basename(path.virtual)
+    before, dot, _ = name.rpartition(".")
+    return before if dot and before else name
+
+
 async def _rules(
     fl: FlagView,
     vfs: Files,
@@ -465,62 +889,203 @@ async def _rules(
     mounts: MountView | None,
     ctx: Context,
     max_memory: int,
-) -> tuple[str, PathSpec]:
-    rule, inline, config = (
-        fl.as_path("rule"),
-        fl.as_str("inline_rules"),
-        fl.as_path("config"),
-    )
-    if sum(value is not None for value in (rule, inline, config)) > 1:
-        raise UsageError("ast-grep scan: select one rule source")
+    project: _Project | None,
+    stdin: bool,
+) -> tuple[list[JsonValue], PathSpec, list[str]]:
+    """The rule streams a scan applies, each with the id a rule in it
+    without one takes, where their file paths are relative to, and their
+    languages: ``--inline-rules``, ``--rule``, else the project's rule
+    directories, which standard input cannot scan with. As ast-grep
+    loads them, every rule parses before a duplicate id among a project's
+    rules is refused, and that before a ``files`` or ``ignores`` glob that
+    does not build, which a scan of standard input never builds.
+
+    Args:
+        fl (FlagView): the line's flags.
+        vfs (Files): the session's files.
+        cwd (PathSpec): the working directory.
+        mounts (MountView | None): the mounts a rule walk may cross.
+        ctx (Context): the command's context.
+        max_memory (int): the most bytes one read may hold.
+        project (_Project | None): the project the line runs under.
+        stdin (bool): whether the scan reads standard input.
+    """
+    rule, inline = fl.as_path("rule"), fl.as_str("inline_rules")
+    sources: list[JsonValue] = []
+    parsed: list[_ParsedRules] = []
+    base = cwd
     if inline is not None:
-        return inline, cwd
-    if rule is not None:
-        return _decode_rule(await _read(vfs, rule, max_memory)), rule.parent
-    if config is None:
-        folder = cwd
-        while not await vfs.exists(folder.join("sgconfig.yml")):
-            if folder.virtual == "/":
-                raise UsageError("ast-grep scan: no sgconfig.yml found")
-            folder = folder.parent
-        config = folder.join("sgconfig.yml")
-    room = memory_room()
-    dirs = await asyncio.to_thread(
-        process,
-        {"verb": "config"},
-        await _read(vfs, config, max_memory),
-        room if room is not None else 2**53 - 1,
-        max_memory,
-    )
-    documents = bytearray()
-    for name in dirs["values"]:
-        root = config.parent.join(name)
-        await before_full_walk(dispatch_of(ctx), root, "ast-grep")
-        async for path, _ in _files(
-            vfs,
-            root,
-            root.virtual,
-            WalkBudget(root, mounts),
-            cwd,
-            Overrides([], [], False),
-            _walk_of(frozenset({"parent"}), vfs, max_memory),
-        ):
-            if path.virtual.endswith((".yaml", ".yml")):
-                data = await _read(vfs, path, max_memory)
-                if len(documents) + len(data) + 5 > max_memory:
+        parsed.append(
+            await _parse_rules(inline, "INLINE_RULES", None, max_memory)
+        )
+        sources.append({"yaml": inline, "id": None})
+    elif rule is not None:
+        name = rule.raw_path or rule.virtual
+        text = await _file_text(vfs, rule, READ_RULE, name, max_memory)
+        parsed.append(await _parse_rules(text, name, _stem(rule), max_memory))
+        sources.append({"yaml": text, "id": _stem(rule)})
+        base = rule.parent
+    elif stdin:
+        raise _refusal(RULE_NOT_SPECIFIED)
+    elif project is None:
+        raise _refusal(PROJECT_NOT_EXIST)
+    elif project.rule_dirs is None:
+        raise UsageError("ast-grep: this build supports project ruleDirs only")
+    else:
+        base = project.config.parent
+        held = 0
+        for folder in project.rule_dirs:
+            root = base.join(folder)
+            try:
+                await vfs.stat(root)
+            except FS_ERRORS as exc:
+                where = root.virtual
+                raise _refusal(
+                    WALK_RULE_DIR,
+                    where,
+                    causes=[
+                        f"{where}: IO error for operation on {where}: "
+                        f"{_os_error(exc)}"
+                    ],
+                ) from exc
+            await before_full_walk(dispatch_of(ctx), root, "ast-grep")
+            async for path, _ in _files(
+                vfs,
+                root,
+                root.virtual,
+                WalkBudget(root, mounts),
+                cwd,
+                Overrides([], [], False),
+                _walk_of(frozenset({"parent"}), vfs, max_memory),
+            ):
+                # A rule directory that is a file is read as one whatever
+                # it is named, as ast-grep's walk yields its own root.
+                if path.virtual != root.virtual and not path.virtual.endswith(
+                    (".yaml", ".yml")
+                ):
+                    continue
+                text = await _file_text(
+                    vfs, path, READ_RULE, path.virtual, max_memory
+                )
+                held += len(text.encode())
+                if held > max_memory:
                     raise MemoryExhausted()
-                check_memory(len(documents) + len(data) + 5)
-                if documents:
-                    documents.extend(b"\n---\n")
-                documents.extend(data)
-    return _decode_rule(documents), config.parent
+                check_memory(held)
+                parsed.append(
+                    await _parse_rules(
+                        text, path.virtual, _stem(path), max_memory
+                    )
+                )
+                sources.append({"yaml": text, "id": _stem(path)})
+        seen: set[str] = set()
+        for rule_id in (i for rules in parsed for i in rules.ids if i):
+            if rule_id in seen:
+                raise _refusal(DUPLICATE_RULE_ID, rule_id)
+            seen.add(rule_id)
+    languages: list[str] = []
+    for rules in parsed:
+        if rules.glob is not None and not stdin:
+            raise _refusal(GLOB_PATTERN, causes=rules.glob)
+        for language in rules.languages:
+            if language not in languages:
+                languages.append(language)
+    return sources, base, languages
 
 
-def _decode_rule(data: bytes | bytearray) -> str:
+async def _check_matcher(language: str, fl: FlagView, max_memory: int) -> bool:
+    """Build a run's matcher once, for a run whose language is given,
+    refusing a bad one in ast-grep's words before any file is read;
+    whether the pattern holds an ERROR node.
+
+    Args:
+        language (str): the run's language.
+        fl (FlagView): the line's flags.
+        max_memory (int): the most bytes one parse may hold.
+    """
     try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise UsageError("ast-grep scan: rule is not valid UTF-8") from exc
+        reply = await _engine(
+            {
+                "verb": "check",
+                "language": language,
+                "pattern": fl.as_str("pattern"),
+                "selector": fl.as_str("selector"),
+                "strictness": fl.as_str("strictness"),
+                "kind": fl.as_str("kind"),
+            },
+            b"",
+            max_memory,
+        )
+    except EngineError as exc:
+        if exc.part is None:
+            raise UsageError(f"ast-grep: {exc}") from exc
+        context = PARSE_SELECTOR if exc.part == "selector" else PARSE_PATTERN
+        raise _refusal(context, causes=exc.lines) from exc
+    return bool(reply.get("error_node"))
+
+
+def _check_arguments(
+    prog: str, spec: CommandSpec, verb: str, fl: FlagView, operands: int
+) -> None:
+    """Refuse a line as ast-grep's clap grammar does, before anything is
+    read: a language it does not know, then two options that cannot be
+    used together (the earlier one typed named first), then the
+    arguments it requires. What a typed option requires (clap's
+    ``requires``, REQUIRES) is named in the order those options were
+    typed, ahead of what the line used; an option required once another
+    is typed (clap's ``required_if_eq``, REQUIRED_IF) after it.
+
+    Args:
+        prog (str): the verb's display path.
+        spec (CommandSpec): the verb's grammar.
+        verb (str): the verb.
+        fl (FlagView): the line's flags.
+        operands (int): how many operands the line typed.
+    """
+    selected = fl.as_str("lang") if verb != "scan" else None
+    if (
+        selected is not None
+        and selected.lower() not in LANGUAGES
+        and selected.lower() not in UNBUNDLED_LANGUAGES
+    ):
+        raise UsageError(
+            f"error: invalid value '{selected}' for '--lang <LANG>': "
+            f"{selected} is not supported!\n\n"
+            "For more information, try '--help'."
+        )
+    key_of = {
+        flag_kwarg_name(argument_dest(opt)): argument_dest(opt)
+        for opt in compile_spec(spec).options
+    }
+    typed = [key_of[key] for key in fl.typed_order(*key_of)]
+    conflicts = CONFLICTS.get(verb, ())
+    for index, later in enumerate(typed):
+        for earlier in typed[:index]:
+            if (earlier, later) in conflicts or (later, earlier) in conflicts:
+                raise UsageError(
+                    clap_conflict(
+                        prog, spec, earlier, later, typed, operands
+                    ).removesuffix("\n")
+                )
+    missing: list[str] = []
+    for dest in typed:
+        for has, needs in REQUIRES.get(verb, ()):
+            if has == dest and needs not in (*typed, *missing):
+                missing.append(needs)
+    conditional: list[str] = []
+    for has, needs in REQUIRED_IF.get(verb, ()):
+        if has in typed and needs not in (*typed, *missing, *conditional):
+            conditional.append(needs)
+    group = (
+        isinstance(spec, GroupedCommand)
+        and bool(spec.required_group)
+        and not any(dest in typed for dest in spec.required_group)
+    )
+    if missing or conditional or group:
+        raise UsageError(
+            clap_missing(
+                prog, spec, missing, group, typed, operands, conditional
+            ).removesuffix("\n")
+        )
 
 
 async def execute(
@@ -540,61 +1105,38 @@ async def execute(
         command = f"{command} {verb}"
     mounts = mount_view(vfs, crossing=True, command=command)
     stdin = fl.as_bool("stdin")
-    selected = fl.as_str("lang")
+    _check_arguments(command, ctx.spec, verb, fl, len(paths))
+    selected = fl.as_str("lang") if verb != "scan" else None
     language = LANGUAGES.get(selected.lower()) if selected else None
+    project = await _project(vfs, ctx.cwd, fl.as_path("config"), max_memory)
     if selected and language is None:
         raise UsageError(f"ast-grep: unsupported language: {selected}")
-    pattern = rewrite = kind = rules = None
+    pattern = rewrite = kind = rules = selector = strictness = None
     rule_base = ctx.cwd
-    files_only = False
+    files_only = error_node = False
     update = verb in ("run", "scan") and fl.as_bool("update_all")
-    if update and not any(arg in ("-U", "--update-all") for arg in ctx.argv):
-        raise UsageError(
-            "ast-grep: use -U or --update-all as a separate option"
-        )
     if verb == "run":
         pattern, kind, rewrite = (
             fl.as_str("pattern"),
             fl.as_str("kind"),
             fl.as_str("rewrite"),
         )
+        selector, strictness = fl.as_str("selector"), fl.as_str("strictness")
         files_only = fl.as_bool("files_with_matches")
-        if (pattern is None) == (kind is None):
-            raise UsageError(
-                "ast-grep run: specify either --pattern or --kind"
-            )
-        if update and rewrite is None:
-            raise UsageError("ast-grep: --update-all requires --rewrite")
-        if files_only and rewrite is not None:
-            raise UsageError(
-                "ast-grep: --files-with-matches conflicts with --rewrite"
-            )
+        if stdin and language is None:
+            raise _refusal(LANGUAGE_NOT_SPECIFIED)
+        if language is not None:
+            error_node = await _check_matcher(language, fl, max_memory)
     if verb == "scan":
-        rules, rule_base = await _rules(
-            fl, vfs, ctx.cwd, mounts, ctx, max_memory
+        rules, rule_base, languages = await _rules(
+            fl, vfs, ctx.cwd, mounts, ctx, max_memory, project, stdin
         )
-        room = memory_room()
-        meta = await asyncio.to_thread(
-            process,
-            {"verb": "rules"},
-            rules.encode(),
-            room if room is not None else 2**53 - 1,
-            max_memory,
-        )
-        if stdin and language is None and len(meta["values"]) == 1:
-            language = meta["values"][0]
-    if stdin and (paths or language is None):
-        raise UsageError("ast-grep: --stdin requires a language and no paths")
+        # Standard input is read as the first rule's language.
+        if stdin:
+            language = languages[0] if languages else None
     # --debug-query prints once, before the search, and names no language
-    # of its own: clap requires --lang beside it.
+    # of its own: clap requires --lang beside it (REQUIRES).
     debug = _debug_format(fl.raw("debug_query")) if verb == "run" else None
-    if debug is not None and not selected:
-        usage = usage_line(f"ast-grep {verb}", ctx.spec, (), UsageStyle.CLAP)
-        raise UsageError(
-            "error: the following required arguments were not provided:\n"
-            f"  --lang <LANG>\n\n{usage}\n\n"
-            "For more information, try '--help'."
-        )
     stderr = bytearray()
 
     def warn(text: str) -> None:
@@ -602,16 +1144,19 @@ async def execute(
         check_memory(len(stderr))
 
     if debug is not None and pattern is not None and language is not None:
-        room = memory_room()
-        reply = await asyncio.to_thread(
-            process,
+        reply = await _engine(
             {"verb": "debug", "language": language, "format": debug},
             pattern.encode(),
-            room if room is not None else 2**53 - 1,
             max_memory,
         )
         warn(reply["values"][0])
-    globs = Overrides(fl.as_list("globs"), [], False)
+    # Standard input is not walked, so its globs are never built.
+    globs = Overrides([], [], False)
+    if not stdin:
+        try:
+            globs = Overrides(fl.as_list("globs"), [], False)
+        except GlobError as exc:
+            raise _refusal(BUILD_GLOBS, causes=[exc.detail]) from exc
     walk = _walk_of(frozenset(fl.as_list("no_ignore")), vfs, max_memory)
     roots: list[PathSpec] = []
     directory = False
@@ -646,18 +1191,27 @@ async def execute(
     walked = [root for root in roots if root.virtual not in lone]
     ruled: dict[str, Callable[[PathSpec], Awaitable[bool]] | None] = {}
 
+    # A selector matches a part of its pattern and a strictness loosens
+    # what text a match holds, so neither run is ruled out by the
+    # pattern's fixed token.
+    narrowed = selector is not None or strictness is not None
+
     async def misses(lang: str, path: PathSpec) -> bool:
-        if pattern is None or not walked:
+        if pattern is None or not walked or narrowed:
             return False
         if lang not in ruled:
-            room = memory_room()
-            reply = await asyncio.to_thread(
-                process,
-                {"verb": "literal", "language": lang},
-                pattern.encode(),
-                room if room is not None else 2**53 - 1,
-                max_memory,
-            )
+            try:
+                reply = await _engine(
+                    {"verb": "literal", "language": lang},
+                    pattern.encode(),
+                    max_memory,
+                )
+            except EngineError as exc:
+                # A pattern this language cannot parse rules nothing out:
+                # each file of it is skipped as ast-grep skips it.
+                logger.debug("ast-grep: no literal for %s: %s", lang, exc)
+                ruled[lang] = None
+                return False
             fixed = reply["values"][0] if reply["values"] else ""
             asked = (
                 search_terms(
@@ -680,40 +1234,43 @@ async def execute(
         rule = ruled[lang]
         return rule is not None and await rule(path)
 
-    options = dict[str, str | bool | None](
-        verb=verb,
-        pattern=pattern,
-        kind=kind,
-        rewrite=rewrite,
-        rules=rules,
-        directory=directory,
-        files_only=files_only,
-        update=update,
-        style=fl.as_str("report_style") if verb == "scan" else None,
-        filter=fl.as_str("match") if verb == "outline" else None,
-        symbol=fl.as_str("type") if verb == "outline" else None,
-        view=fl.as_str("view", "auto") if verb == "outline" else "auto",
-        items=fl.as_str("items") if verb == "outline" else None,
-        pub_members=verb == "outline" and fl.as_bool("pub_members"),
-    )
+    options: dict[str, JsonValue] = {
+        "verb": verb,
+        "pattern": pattern,
+        "selector": selector,
+        "strictness": strictness,
+        "kind": kind,
+        "rewrite": rewrite,
+        "rules": rules,
+        "stdin": stdin,
+        "directory": directory,
+        "files_only": files_only,
+        "update": update,
+        "style": fl.as_str("report_style") if verb == "scan" else None,
+        "filter": fl.as_str("match") if verb == "outline" else None,
+        "symbol": fl.as_str("type") if verb == "outline" else None,
+        "view": fl.as_str("view", "auto") if verb == "outline" else "auto",
+        "items": fl.as_str("items") if verb == "outline" else None,
+        "pub_members": verb == "outline" and fl.as_bool("pub_members"),
+    }
     # ast-grep reads --match and --type before any file, so a file outlined
     # as nothing found refuses a bad one as a parsed file does.
     if verb == "outline" and (
         options["filter"] is not None or options["symbol"] is not None
     ):
-        room = memory_room()
-        await asyncio.to_thread(
-            process,
-            {
-                **options,
-                "language": language or "Python",
-                "path": "",
-                "rule_path": "",
-            },
-            b"",
-            room if room is not None else 2**53 - 1,
-            max_memory,
-        )
+        try:
+            await _engine(
+                {
+                    **options,
+                    "language": language or "Python",
+                    "path": "",
+                    "rule_path": "",
+                },
+                b"",
+                max_memory,
+            )
+        except EngineError as exc:
+            raise UsageError(f"ast-grep: {exc}") from exc
     out = bytearray()
     matched = errors = applied = 0
 
@@ -730,18 +1287,39 @@ async def execute(
             and path.virtual.startswith(prefix)
             else shown
         )
-        result = await asyncio.to_thread(
-            process,
-            {
-                **options,
-                "language": lang,
-                "path": shown,
-                "rule_path": rule_path,
-            },
-            data,
-            (room if room is not None else 2**53 - 1) - len(out) - len(stderr),
-            max_memory,
-        )
+        try:
+            result = await asyncio.to_thread(
+                process,
+                {
+                    **options,
+                    "language": lang,
+                    "path": shown,
+                    "rule_path": rule_path,
+                },
+                data,
+                (room if room is not None else 2**53 - 1)
+                - len(out)
+                - len(stderr),
+                max_memory,
+            )
+        except EngineError as exc:
+            # Source that is not UTF-8 fails standard input; a file of it
+            # is skipped, which only an outline reports. A run whose
+            # language is inferred skips a file its pattern or selector
+            # cannot be built for; a given language refused it before any
+            # file was read.
+            if exc.part == "source" and path is None:
+                raise UsageError(f"Error: {_UNREADABLE}", 1) from exc
+            if exc.part == "source" and verb == "outline":
+                warn(
+                    f"ERROR: Cannot extract outline from {shown}: "
+                    f"Cannot read file {shown}: {_UNREADABLE}\n"
+                )
+                return
+            if exc.part not in ("source", "pattern", "selector"):
+                raise UsageError(f"ast-grep: {exc}") from exc
+            logger.debug("ast-grep: %s skipped: %s", shown, exc)
+            return
         matched += result["count"]
         errors += result["errors"]
         output = result["output"].encode()
@@ -760,13 +1338,17 @@ async def execute(
             applied += result["applied"]
 
     if stdin:
-        assert language is not None
-        await visit(
-            await _read(vfs, None, max_memory, ctx.stdin),
-            None,
-            "STDIN",
-            language,
-        )
+        # ast-grep reads standard input before it looks at the rules, so
+        # input that is not UTF-8 is refused even when an empty rule
+        # stream, which has no language, leaves nothing to scan it with.
+        data = await _read(vfs, None, max_memory, ctx.stdin)
+        if language is not None:
+            await visit(data, None, "STDIN", language)
+        else:
+            try:
+                data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise UsageError(f"Error: {_UNREADABLE}", 1) from exc
     else:
         for root in roots:
             shown = (root.raw_path or root.virtual) if paths else "."
@@ -832,11 +1414,14 @@ async def execute(
             "Help: Scan succeeded and found error level diagnostics "
             "in the codebase.\n\n"
         )
+    code = int(bool(errors or (verb == "run" and not matched)))
+    # A pattern holding an ERROR node that matched nothing is ast-grep's
+    # soft error: a warning, and the run succeeds.
+    if verb == "run" and not matched and error_node:
+        warn(_block(PATTERN_HAS_ERROR) + "\n")
+        code = 0
     check_memory(2 * (len(out) + len(stderr)))
-    return bytes(out), IOResult(
-        exit_code=int(bool(errors or (verb == "run" and not matched))),
-        stderr=bytes(stderr),
-    )
+    return bytes(out), IOResult(exit_code=code, stderr=bytes(stderr))
 
 
 AST_GREP = CLI(
@@ -846,16 +1431,48 @@ AST_GREP = CLI(
         name="ast-grep",
         description="Search and rewrite source code by syntax",
         usage_style=UsageStyle.CLAP,
+        triggers=("pattern", "kind"),
         subcommands=(
-            CommandSpec(
+            GroupedCommand(
                 name="run",
                 description="Search or rewrite a code pattern",
+                required_group=(
+                    "--pattern",
+                    "--selector",
+                    "--strictness",
+                    "--kind",
+                ),
+                groups=(INPUT_GROUP, OUTPUT_GROUP),
                 arguments=(
-                    Argument("-p", "--pattern", help="Code pattern"),
                     Argument(
-                        "-k", "--kind", help="Syntax node kind or selector"
+                        "-p",
+                        "--pattern",
+                        metavar="PATTERN",
+                        help="Code pattern",
                     ),
-                    Argument("-r", "--rewrite", help="Replacement pattern"),
+                    Argument(
+                        "--selector",
+                        metavar="KIND",
+                        help="The kind of the part of the pattern to match",
+                    ),
+                    Argument(
+                        "--strictness",
+                        metavar="STRICTNESS",
+                        choices=STRICTNESS,
+                        help="How closely a match follows the pattern",
+                    ),
+                    Argument(
+                        "-k",
+                        "--kind",
+                        metavar="KIND",
+                        help="Syntax node kind or selector",
+                    ),
+                    Argument(
+                        "-r",
+                        "--rewrite",
+                        metavar="FIX",
+                        help="Replacement pattern",
+                    ),
                     UPDATE,
                     Argument("--files-with-matches", action="store_true"),
                     Argument(
@@ -869,6 +1486,7 @@ AST_GREP = CLI(
                             "cst or sexp"
                         ),
                     ),
+                    CONFIG,
                     LANG,
                     STDIN,
                     NO_IGNORE,
@@ -876,41 +1494,52 @@ AST_GREP = CLI(
                     PATHS,
                 ),
             ),
-            CommandSpec(
+            GroupedCommand(
                 name="scan",
                 description="Scan with YAML rules",
+                groups=(INPUT_GROUP, OUTPUT_GROUP),
                 arguments=(
                     UPDATE,
+                    CONFIG,
                     Argument(
-                        "-c",
-                        "--config",
+                        "-r",
+                        "--rule",
                         type="path",
-                        help="Workspace project configuration",
+                        metavar="RULE_FILE",
+                        help="Workspace rule file",
                     ),
                     Argument(
-                        "-r", "--rule", type="path", help="Workspace rule file"
+                        "--inline-rules",
+                        metavar="RULE_TEXT",
+                        help="YAML rules",
                     ),
-                    Argument("--inline-rules", help="YAML rules"),
                     Argument(
                         "--report-style",
                         choices=("rich", "medium", "short"),
+                        metavar="REPORT_STYLE",
                         help="Diagnostic presentation",
                     ),
-                    LANG,
                     STDIN,
                     NO_IGNORE,
                     GLOBS,
                     PATHS,
                 ),
             ),
-            CommandSpec(
+            GroupedCommand(
                 name="outline",
                 description="Outline source symbols",
+                groups=(INPUT_GROUP,),
                 arguments=(
                     Argument(
-                        "--match", help="Filter top-level items by regex"
+                        "--match",
+                        metavar="REGEX",
+                        help="Filter top-level items by regex",
                     ),
-                    Argument("--type", help="Comma-separated symbol types"),
+                    Argument(
+                        "--type",
+                        metavar="TYPE[,TYPE...]",
+                        help="Comma-separated symbol types",
+                    ),
                     Argument(
                         "--items",
                         choices=(
@@ -920,6 +1549,7 @@ AST_GREP = CLI(
                             "imports",
                             "all",
                         ),
+                        metavar="ITEMS",
                         help="Top-level items to include",
                     ),
                     Argument(
@@ -936,8 +1566,10 @@ AST_GREP = CLI(
                             "digest",
                             "expanded",
                         ),
+                        metavar="VIEW",
                         help="Outline presentation",
                     ),
+                    CONFIG,
                     LANG,
                     STDIN,
                     NO_IGNORE,

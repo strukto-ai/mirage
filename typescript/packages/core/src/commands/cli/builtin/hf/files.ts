@@ -54,7 +54,7 @@ export async function deleteCmd(
       message === undefined || message === ''
         ? `Delete files ${patterns.join(' ')} with mirage`
         : message,
-    description: fl.asStr('commit_description') ?? '',
+    description: fl.asStr('commit_description', ''),
     createPr: fl.asBool('create_pr'),
   })
   if (reply === undefined) {

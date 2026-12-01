@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { CLI, CLIHandler } from '../../types.ts'
+import { CLI, CLIHandler, GroupedCommand, OptionalCommandRoot } from '../../types.ts'
 import { Argument } from '../../../spec/index.ts'
+import { argumentDest } from '../../../spec/compile.ts'
 import { CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { EmailAccessor } from '../../../../accessor/email.ts'
 import { EmailConfig } from '../../../../core/email/config.ts'
@@ -153,11 +154,21 @@ const ADD_FLAGS = new Argument(['-f', '--flag'], {
   help: 'The flags to set on the added message',
 })
 
+// The groups clap's derive makes of the structs upstream flattens: the
+// mailbox, the flags and the message ids each make one wherever a verb takes
+// them through their struct, and compose takes its composer as one (reply and
+// forward spell the same options without a group).
+const MAILBOX_GROUP = ['--mailbox']
+const FLAGS_GROUP = ['--flag']
+const IDS_GROUP = ['MESSAGE-IDS']
+const COMPOSER_GROUP = COMPOSER.map((arg) => argumentDest(arg))
+
 export const HIMALAYA = new CLI({
-  spec: new CommandSpec({
+  spec: new OptionalCommandRoot({
     name: 'himalaya',
     description: 'CLI to manage emails',
     usageStyle: UsageStyle.CLAP,
+    groups: [['--json']],
     arguments: [JSON_FLAG],
     subcommands: [
       new CommandSpec({
@@ -165,10 +176,11 @@ export const HIMALAYA = new CLI({
         description: 'Manage mailboxes',
         arguments: [JSON_FLAG],
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'list',
             aliases: ['ls'],
             description: 'List the mailboxes of the account',
+            groups: [['--counts', '--max-width']],
             arguments: [
               JSON_FLAG,
               new Argument('--counts', {
@@ -189,20 +201,23 @@ export const HIMALAYA = new CLI({
         description: 'Manage message flags',
         arguments: [JSON_FLAG],
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'add',
             description: 'Add flags to messages',
+            groups: [MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP],
             arguments: [JSON_FLAG, MAILBOX, FLAGS, MESSAGE_IDS],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'set',
             description: 'Replace the flags of messages',
+            groups: [MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP],
             arguments: [JSON_FLAG, MAILBOX, FLAGS, MESSAGE_IDS],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'remove',
             aliases: ['rm'],
             description: 'Remove flags from messages',
+            groups: [MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP],
             arguments: [JSON_FLAG, MAILBOX, FLAGS, MESSAGE_IDS],
           }),
         ],
@@ -212,10 +227,11 @@ export const HIMALAYA = new CLI({
         description: 'Manage message attachments',
         arguments: [JSON_FLAG],
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'list',
             aliases: ['ls'],
             description: 'List the attachments of one message',
+            groups: [MAILBOX_GROUP],
             arguments: [
               JSON_FLAG,
               MAILBOX,
@@ -226,10 +242,12 @@ export const HIMALAYA = new CLI({
               MESSAGE_ID,
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'download',
             aliases: ['dl'],
             description: "Save a message's attachments to the workspace",
+            groups: [MAILBOX_GROUP],
+            emptyOperands: ['ATTACHMENT-ID'],
             arguments: [
               JSON_FLAG,
               MAILBOX,
@@ -249,16 +267,18 @@ export const HIMALAYA = new CLI({
         description: 'Manage envelopes',
         arguments: [JSON_FLAG],
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'list',
             aliases: ['ls'],
             description: 'List the envelopes of a mailbox, most recent first',
+            groups: [MAILBOX_GROUP],
             arguments: [JSON_FLAG, MAILBOX, PAGE, PAGE_SIZE, MAX_WIDTH, RECIPIENT, HAS_ATTACHMENT],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'search',
             aliases: ['sr'],
             description: 'Search envelopes with the query DSL',
+            groups: [MAILBOX_GROUP],
             epilog:
               'Conditions: date <yyyy-mm-dd>, after <yyyy-mm-dd>, from <pattern>, to <pattern>, subject <pattern>, body <pattern>, flag <seen|answered|flagged|draft>. Combine with and, or, not; group with parentheses. Sort with order by <date|from|to|subject> [asc|desc].',
             arguments: [
@@ -280,27 +300,31 @@ export const HIMALAYA = new CLI({
         description: 'Manage messages',
         arguments: [JSON_FLAG],
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'copy',
             aliases: ['cp'],
             description: 'Copy messages to another mailbox',
+            groups: [IDS_GROUP],
             arguments: [JSON_FLAG, SOURCE, TARGET, MESSAGE_IDS],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'move',
             aliases: ['mv'],
             description: 'Move messages to another mailbox',
+            groups: [IDS_GROUP],
             arguments: [JSON_FLAG, SOURCE, TARGET, MESSAGE_IDS],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'delete',
             aliases: ['rm'],
             description: 'Move messages to the trash, or remove them once they are there',
+            groups: [MAILBOX_GROUP, IDS_GROUP],
             arguments: [JSON_FLAG, MAILBOX, MESSAGE_IDS],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'read',
             description: 'Read a message',
+            groups: [MAILBOX_GROUP],
             arguments: [
               JSON_FLAG,
               MAILBOX,
@@ -315,10 +339,11 @@ export const HIMALAYA = new CLI({
               ID,
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'compose',
             aliases: ['write', 'new'],
             description: 'Compose a new message from flags',
+            groups: [COMPOSER_GROUP],
             arguments: [JSON_FLAG, ...COMPOSER],
           }),
           new CommandSpec({
@@ -342,15 +367,17 @@ export const HIMALAYA = new CLI({
               RAW_MESSAGE,
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'reply',
             description: 'Reply to a message',
+            groups: [MAILBOX_GROUP],
             arguments: [JSON_FLAG, MAILBOX, ...COMPOSER, ...QUOTING, ID],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'forward',
             aliases: ['fwd'],
             description: 'Forward a message',
+            groups: [MAILBOX_GROUP],
             arguments: [JSON_FLAG, MAILBOX, ...COMPOSER, ...QUOTING, ID],
           }),
         ],

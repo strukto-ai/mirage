@@ -32,7 +32,10 @@ export function records(value: unknown): JsonObject[] {
 }
 
 /** First string field, including an explicitly empty string. */
-export function pickString(record: JsonObject, ...keys: readonly string[]): string | null {
+export function pickString(
+  record: Readonly<Record<string, unknown>>,
+  ...keys: readonly string[]
+): string | null {
   for (const key of keys) {
     const value = record[key]
     if (typeof value === 'string') return value
@@ -40,7 +43,7 @@ export function pickString(record: JsonObject, ...keys: readonly string[]): stri
   return null
 }
 
-export function stringOf(record: JsonObject, key: string): string {
+export function stringOf(record: Readonly<Record<string, unknown>>, key: string): string {
   return pickString(record, key) ?? ''
 }
 

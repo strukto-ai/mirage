@@ -27,6 +27,6 @@ export async function listPins(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const items = await listPinsCore(accessor, fl.asStr('channel') ?? '')
+  const items = await listPinsCore(accessor, fl.asStr('channel', ''))
   return [compactJsonBytes(items), new IOResult()]
 }

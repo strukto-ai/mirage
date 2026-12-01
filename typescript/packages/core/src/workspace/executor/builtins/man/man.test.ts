@@ -13,16 +13,17 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { HIMALAYA } from '../../../../commands/cli/builtin/himalaya/index.ts'
 import { CLI, CLIHandler } from '../../../../commands/cli/types.ts'
 import { Command } from '../../../../commands/config.ts'
-import { Argument, CommandSpec } from '../../../../commands/spec/types.ts'
+import { Argument, CommandSpec, UsageStyle } from '../../../../commands/spec/types.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { VERSION } from '../../../../version.ts'
 import { CLIRegistry } from '../../../cli/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { seedVar } from '../../../session/state.ts'
-import { findPage, handleMan, renderPage } from './man.ts'
+import { cliPage, findPage, handleMan, renderPage } from './man.ts'
 
 function mkCmd(name: string, spec: CommandSpec): Command {
   return new Command({ name, spec, vfs: 'ram', fn: () => null })
@@ -283,6 +284,23 @@ describe('man', () => {
     expect(text).toContain(
       'COMMANDS\n       issue (i)\n              Manage issues\n\n       team   Manage one\n',
     )
+  })
+
+  // A clap page's synopsis is the usage line its --help prints: [COMMAND] at a
+  // root whose verb may be left out, as `himalaya --help` prints it, and clap's
+  // <COMMAND> at a group below it.
+  it('names the verb slot on a clap page as its help does', () => {
+    const root = HIMALAYA.spec
+    const envelope = root.subcommands.find((child) => child.name === 'envelope')
+    if (envelope === undefined) throw new Error('no envelope group')
+    expect(cliPage('himalaya', [], root, UsageStyle.CLAP).sections[0]).toEqual([
+      'SYNOPSIS',
+      ['himalaya [OPTIONS] [COMMAND]'],
+    ])
+    expect(cliPage('himalaya', ['envelope'], envelope, UsageStyle.CLAP).sections[0]).toEqual([
+      'SYNOPSIS',
+      ['himalaya envelope [OPTIONS] <COMMAND>'],
+    ])
   })
 
   it('names a subcommand page with hyphens', async () => {

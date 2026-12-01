@@ -28,7 +28,7 @@ async def read_messages(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    channel = fl.as_str("channel") or ""
+    channel = fl.as_str("channel", "")
     limit = fl.as_int("limit", 20)
     messages = await fetch_recent_messages(accessor, channel, limit)
     return compact_json_bytes(messages), IOResult()

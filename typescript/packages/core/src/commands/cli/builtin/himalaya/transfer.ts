@@ -37,7 +37,7 @@ export async function messageCopy(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const count = await copyMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to') ?? '', texts)
+  const count = await copyMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
   return [report(fl, count, 'copied'), new IOResult()]
 }
 
@@ -48,6 +48,6 @@ export async function messageMove(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const count = await moveMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to') ?? '', texts)
+  const count = await moveMessages(accessor, fl.asStr('from', 'INBOX'), fl.asStr('to', ''), texts)
   return [report(fl, count, 'moved'), new IOResult()]
 }

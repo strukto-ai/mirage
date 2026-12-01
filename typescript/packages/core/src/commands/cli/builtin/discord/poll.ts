@@ -29,8 +29,8 @@ export async function poll(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await sendPoll(
     accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('question') ?? '',
+    fl.asStr('channel', ''),
+    fl.asStr('question', ''),
     fl.asList('answer'),
     fl.asInt('duration', 24),
     fl.asBool('multiselect'),

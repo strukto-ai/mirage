@@ -456,7 +456,7 @@ function parameter(key: string, value: string): string {
     for (const byte of data) {
       encoded += ATTR_CHARS.has(byte) ? String.fromCharCode(byte) : `%${hexPair(byte)}`
     }
-    return `${key}*=utf-8''${encoded}`
+    return `${key}*=UTF-8''${encoded}`
   }
   return `${key}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 }

@@ -28,6 +28,6 @@ async def server_info(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    guild = fl.as_str("guild") or ""
+    guild = fl.as_str("guild", "")
     result = await discord_request(accessor, "GET", f"/guilds/{guild}")
     return compact_json_bytes(result), IOResult()

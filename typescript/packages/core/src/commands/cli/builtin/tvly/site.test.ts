@@ -111,4 +111,50 @@ describe('tvly crawl and map', () => {
       "error: too many arguments for 'crawl'. Expected 1 argument but got 2: a, b.\n",
     ])
   })
+
+  it('asks for external links with --allow-external alone', async () => {
+    const bodies = stubApi({ results: [] })
+    await run('tvly map https://a --allow-external')
+    expect(bodies[0]?.allow_external).toBe(true)
+  })
+
+  it.each(['crawl', 'map'])(
+    'refuses a depth that is not a number before asking (%s)',
+    async (verb) => {
+      const bodies = stubApi({ results: [] })
+      const [code, out, err] = await run(`tvly ${verb} https://a --max-depth x`)
+      expect([code, out, bodies.length]).toEqual([2, '', 0])
+      expect(err).toBe("error: option '--max-depth <n>' argument 'x' is invalid. Not a number.\n")
+    },
+  )
+
+  it.each(['crawl', 'map'])('needs its url (%s)', async (verb) => {
+    expect(await run(`tvly ${verb}`)).toEqual([2, '', "error: missing required argument 'url'\n"])
+  })
+
+  it('prints crawled pages or their JSON', async () => {
+    const pages = { results: [{ url: 'https://a/', raw_content: 'one' }] }
+    stubApi(pages)
+    const [, text] = await run('tvly crawl https://a')
+    const [, out] = await run('tvly crawl https://a --json')
+    const [code, saved, err] = await run(
+      'cd /work && tvly crawl https://a --output-dir pages --json',
+    )
+    expect(text).toBe('# https://a/\n\none\n\n')
+    expect(JSON.parse(out)).toEqual(pages)
+    expect([code, err]).toEqual([0, 'Saved 1 pages to pages/\n'])
+    expect(JSON.parse(saved)).toEqual(pages)
+  })
+
+  it('prints a map as JSON when asked', async () => {
+    stubApi({ results: ['https://a/'] })
+    const [, out] = await run('tvly map https://a --json')
+    expect(JSON.parse(out)).toEqual({ results: ['https://a/'] })
+  })
+
+  it('needs a key for a crawl', async () => {
+    const [code, , err] = await run('tvly crawl https://a', {})
+    expect(code).toBe(3)
+    expect(err).toContain('  > The crawl command requires a Tavily API key.\n')
+  })
 })

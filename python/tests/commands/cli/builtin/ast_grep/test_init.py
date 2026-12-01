@@ -126,7 +126,9 @@ async def test_debug_query_prints_the_pattern_before_the_search() -> None:
 @pytest.mark.asyncio
 async def test_debug_query_requires_a_language() -> None:
     # clap requires --lang beside --debug-query, since the dump names no
-    # language of its own (ast-grep 0.51.3's refusal, exit 2).
+    # language of its own (ast-grep 0.51.3's refusal, exit 2). Its usage
+    # line names the missing --lang before what the line used, then the
+    # rule group and the paths it typed.
     with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
         ws.register_cli("ast-grep", AST_GREP)
         await ws.shell("printf 'print(42)\\n' > /data/b.py")
@@ -140,7 +142,10 @@ async def test_debug_query_requires_a_language() -> None:
         ) == (
             "",
             "error: the following required arguments were not provided:\n"
-            "  --lang <LANG>\n\nUsage: ast-grep run [OPTIONS] [paths]...\n\n"
+            "  --lang <LANG>\n\n"
+            "Usage: ast-grep run --lang <LANG> --debug-query[=<format>] "
+            "<--pattern <PATTERN>|--selector <KIND>|"
+            "--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\n"
             "For more information, try '--help'.\n",
             2,
         )

@@ -35,7 +35,7 @@ export async function uploadFile(
   const trimmed = rstripSlash(source.virtual)
   const result = await shareFile(
     accessor,
-    fl.asStr('channel') ?? '',
+    fl.asStr('channel', ''),
     trimmed.slice(trimmed.lastIndexOf('/') + 1),
     data,
     fl.asStr('initial_comment'),

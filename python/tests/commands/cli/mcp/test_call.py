@@ -21,7 +21,7 @@ from mcp import types
 
 from mirage import Workspace
 from mirage.commands.cli.mcp import mcp_cli
-from mirage.commands.cli.mcp.call import render
+from mirage.commands.cli.mcp.call import causes, render
 from mirage.core.mcp.constants import MAX_REPLY, REPLY_ENCODING
 from mirage.policy import NetworkContext, Policy
 from mirage.vfs.ram import RAMVFS
@@ -70,6 +70,7 @@ async def test_text_blocks_print_as_text():
     "operands, wording",
     [
         ("'{nope'", "echo-args: invalid JSON"),
+        ("'{\"n\": 1e400}'", "echo-args: invalid JSON"),
         ("'[1]'", "echo-args: JSON must be an object"),
         ("'{}' '{}'", "echo-args: takes one JSON object"),
     ],
@@ -275,3 +276,10 @@ def test_render(content, structured, out):
         content=content, structured_content=structured
     )
     assert render(result) == out
+
+
+def test_causes_names_each_leaf_error_inside_a_group():
+    nested = ExceptionGroup(
+        "g", [TypeError("a"), ExceptionGroup("h", [ValueError("b")])]
+    )
+    assert list(causes(nested)) == ["TypeError: a", "ValueError: b"]

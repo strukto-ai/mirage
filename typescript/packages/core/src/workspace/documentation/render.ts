@@ -14,9 +14,8 @@
 
 import { GENERAL_COMMANDS } from '../../commands/builtin/general/index.ts'
 import { GENERIC_COMMANDS } from '../../commands/builtin/generic_bind/factory.ts'
-import { CommandSpec } from '../../commands/spec/types.ts'
 import { nodeHelp, ownsArgv } from '../../commands/cli/walk.ts'
-import type { CommandSpecInit, UsageStyle } from '../../commands/spec/types.ts'
+import type { CommandSpec, CommandSpecInit, UsageStyle } from '../../commands/spec/types.ts'
 import { effectivePathMode } from '../../context/session_context.ts'
 import { decide } from '../../policy/match/decide.ts'
 import { type CommandRead, Outcome } from '../../policy/types.ts'
@@ -481,7 +480,10 @@ export function cliPages(
   if (kept.length > 0 || helps) {
     const name = words.join(' ')
     const init: CommandSpecInit = node
-    const text = nodeHelp(name, new CommandSpec({ ...init, subcommands: kept }), style).trimEnd()
+    // Rebuilt as the node's own class, so a root whose verb may be left out
+    // keeps its `[COMMAND]` the way Python's `replace` keeps it.
+    const Spec = node.constructor as new (init: CommandSpecInit) => CommandSpec
+    const text = nodeHelp(name, new Spec({ ...init, subcommands: kept }), style).trimEnd()
     pages.push(`## \`${name}\`\n\n${fenced(text, 'text')}`)
   }
   for (const [child, found] of children)

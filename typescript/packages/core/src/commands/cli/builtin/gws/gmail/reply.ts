@@ -29,8 +29,8 @@ export async function reply(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await replyMessage(
     accessor.tokenManager,
-    fl.asStr('message_id') ?? '',
-    fl.asStr('body') ?? '',
+    fl.asStr('message_id', ''),
+    fl.asStr('body', ''),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

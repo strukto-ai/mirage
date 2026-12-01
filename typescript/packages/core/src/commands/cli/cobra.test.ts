@@ -146,6 +146,16 @@ describe('leafMessage', () => {
     expect(leafMessage(parsed, LEAF, ['-xd'], 'pr list')).toBe("unknown shorthand flag: 'x' in -xd")
   })
 
+  it('looks for the cluster past long flags and others without the letter, up to --', () => {
+    const parsed = refused({ optionErrorKinds: ['invalid'], invalidOptions: ['x'] })
+    expect(leafMessage(parsed, LEAF, ['--web', '-d', '-dxq'], 'pr list')).toBe(
+      "unknown shorthand flag: 'x' in -xq",
+    )
+    expect(leafMessage(parsed, LEAF, ['--', '-x'], 'pr list')).toBe(
+      "unknown shorthand flag: 'x' in -x",
+    )
+  })
+
   it('words a flag short of its value', () => {
     const long = refused({ optionErrorKinds: ['needs_value'], needsValueOptions: ['--limit'] })
     const short = refused({ optionErrorKinds: ['needs_value'], needsValueOptions: ['L'] })

@@ -150,7 +150,7 @@ async def _record_create_body(
 ) -> CommandOutput:
     no_operands(texts)
     fields = fl.as_str("fields")
-    table = fl.as_str("table") or ""
+    table = fl.as_str("table", "")
     rows: Rows | None = None
     if fields is not None:
         cells = [json_object("--fields", fields)]
@@ -161,7 +161,7 @@ async def _record_create_body(
         cells = [row["fields"] for row in rows]
     else:
         raise UsageError("--fields or records on stdin are required")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     if rows:
         cells = await writable(accessor, base_id, table, cells)
     batches = create_records(
@@ -178,7 +178,7 @@ async def _record_update_body(
 ) -> CommandOutput:
     record_id = optional_operand(texts)
     fields = fl.as_str("fields")
-    table = fl.as_str("table") or ""
+    table = fl.as_str("table", "")
     if record_id is not None and fields is None:
         raise UsageError("--fields is required with RECORD")
     if record_id is None and fields is not None:
@@ -195,7 +195,7 @@ async def _record_update_body(
         cells = [row["fields"] for row in rows]
     else:
         raise UsageError("RECORD --fields or records on stdin are required")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     if rows:
         cells = await writable(accessor, base_id, table, cells)
     batches = update_records(
@@ -223,9 +223,9 @@ async def _record_delete_body(
         record_ids = [row["record_id"] for row in rows]
     else:
         raise UsageError("RECORD or records on stdin are required")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     batches = delete_records(
-        accessor, base_id, fl.as_str("table") or "", record_ids
+        accessor, base_id, fl.as_str("table", ""), record_ids
     )
     return await landed(batches, deletions_jsonl)
 
@@ -245,9 +245,9 @@ async def _comment_add_body(
         text = piped[:-1] if piped.endswith("\n") else piped
     if not text:
         raise UsageError("the comment text is empty")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     comment = await create_comment(
-        accessor, base_id, fl.as_str("table") or "", record_id, text
+        accessor, base_id, fl.as_str("table", ""), record_id, text
     )
     return json_bytes(normalize_comment(comment)), IOResult()
 

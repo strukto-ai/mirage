@@ -24,9 +24,16 @@ from yarl import URL
 
 from mirage import Workspace
 from mirage.commands.cli.builtin.tvly import TVLY
-from mirage.commands.cli.builtin.tvly.research import route, stream_events
+from mirage.commands.cli.builtin.tvly.output import Streams
+from mirage.commands.cli.builtin.tvly.research import (
+    route,
+    stream_events,
+    stream_steps,
+)
 from mirage.io.types import materialize
 from mirage.policy import NetworkContext, Policy
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
 
 RESEARCH = "https://api.tavily.com/research"
 DONE = {
@@ -319,3 +326,249 @@ async def test_a_bare_research_prints_the_page_help_prints():
     assert bare == await run("tvly research --help")
     assert bare[0] == 0
     assert bare[1].startswith("usage: tvly research ")
+
+
+async def run_in(line: str, files: dict[str, bytes]) -> tuple[int, str, str]:
+    """One line through a workspace with files and tvly installed."""
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    ws.register_cli("tvly", TVLY, {"api_key": "tvly-k"})
+    for path, data in files.items():
+        await ws.shell(f"printf '%s' '{data.decode()}' > {path}")
+    io = await ws.shell(line)
+    out = (await materialize(io.stdout)).decode()
+    err = (await materialize(io.stderr)).decode()
+    await ws.close()
+    return io.exit_code, out, err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "verb,name", [("", "run"), ("status ", "status"), ("poll ", "poll")]
+)
+async def test_a_verb_takes_one_operand(verb, name):
+    code, _, err = await run(f"tvly research {verb}a b")
+    assert code == 2
+    assert err == (
+        f"error: too many arguments for '{name}'. Expected 1 argument but "
+        "got 2: a, b.\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_finished_task_prints_as_json_when_asked():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload=DONE)
+        code, out, _ = await run("tvly research topic --json")
+    assert code == 0
+    assert json.loads(out) == DONE
+
+
+@pytest.mark.asyncio
+async def test_a_failed_task_prints_its_status_and_error():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload={"status": "failed", "error": "no luck"})
+        code, out, _ = await run("tvly research topic")
+    assert code == 0
+    assert out == "Status: failed\nError: no luck\n"
+
+
+@pytest.mark.asyncio
+async def test_a_report_without_sources_has_no_sources_list():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload={"status": "completed", "content": "Short."})
+        _, out, _ = await run("tvly research topic")
+    assert out == "Short.\n\n"
+
+
+@pytest.mark.asyncio
+async def test_a_dash_reads_the_query_from_the_pipe():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload=DONE)
+        await run("printf '  piped topic \\n' | tvly research -")
+        body = m.requests[("POST", URL(RESEARCH))][0].kwargs["json"]
+    assert body["input"] == "piped topic"
+
+
+@pytest.mark.asyncio
+async def test_a_blank_query_is_refused():
+    code, _, err = await run("tvly research '   '")
+    assert code == 2
+    assert "query" in err
+
+
+@pytest.mark.asyncio
+async def test_the_model_and_citation_format_ride_in_the_body():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload=DONE)
+        await run("tvly research topic --model mini --citation-format apa")
+        body = m.requests[("POST", URL(RESEARCH))][0].kwargs["json"]
+    assert (body["model"], body["citation_format"]) == ("mini", "apa")
+
+
+@pytest.mark.asyncio
+async def test_an_output_schema_file_is_sent_as_json():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload=DONE)
+        await run_in(
+            "tvly research topic --output-schema /schema.json",
+            {"/schema.json": b'{"type": "object"}'},
+        )
+        body = m.requests[("POST", URL(RESEARCH))][0].kwargs["json"]
+    assert body["output_schema"] == {"type": "object"}
+
+
+@pytest.mark.asyncio
+async def test_a_missing_or_malformed_output_schema_is_refused():
+    code, _, err = await run_in(
+        "tvly research topic --output-schema /gone.json", {}
+    )
+    assert (code, err) == (
+        2,
+        "error: --output-schema must be a path to a JSON file: ENOENT: no "
+        "such file or directory, open '/gone.json'\n",
+    )
+    code, _, err = await run_in(
+        "tvly research topic --output-schema /bad.json", {"/bad.json": b"{"}
+    )
+    assert code == 2
+    assert err.startswith("error: --output-schema must be a path to a JSON")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_without_a_request_id_is_unexpected():
+    with aioresponses() as m:
+        m.post(RESEARCH, payload={"status": "queued"})
+        code, out, err = await run("tvly research topic")
+    assert code != 0
+    assert 'Unexpected API response: {"status":"queued"}' in out + err
+
+
+@pytest.mark.asyncio
+async def test_a_poll_that_outlasts_its_timeout_says_so():
+    with aioresponses() as m:
+        m.get(f"{RESEARCH}/r1", payload={"status": "pending"}, repeat=True)
+        code, _, err = await run("tvly research poll r1 --timeout 1")
+        _, out, _ = await run("tvly research poll r1 --timeout 1 --json")
+    assert code == 0
+    assert err == "Timed out after 1s.\n"
+    assert json.loads(out) == {"request_id": "r1", "status": "timeout"}
+
+
+@pytest.mark.asyncio
+async def test_status_prints_json_or_the_poll_hint():
+    with aioresponses() as m:
+        m.get(f"{RESEARCH}/r1", payload={"status": "completed"}, repeat=True)
+        _, out, _ = await run("tvly research status r1 --json")
+        _, text, _ = await run("tvly research status r1")
+    assert json.loads(out) == {"status": "completed"}
+    assert text == (
+        "  Request:  r1\n  Status:   completed\n"
+        "  Run 'tvly research poll r1' to view results.\n"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "line,flag",
+    [
+        ("tvly research topic --model bogus", "--model"),
+        ("tvly research poll r1 --timeout soon", "--timeout"),
+    ],
+)
+async def test_a_bad_option_value_is_refused(line, flag):
+    code, _, err = await run(line)
+    assert code == 2
+    assert flag in err
+
+
+@pytest.mark.asyncio
+async def test_a_stream_the_api_refuses_is_reported():
+    with aioresponses() as m:
+        m.post(RESEARCH, status=500, payload={"detail": {"error": "boom"}})
+        code, _, err = await run("tvly research topic --stream")
+    assert code == 4
+    assert "  > Error: boom\n" in err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["status", "poll"])
+async def test_status_and_poll_need_a_key(verb):
+    code, _, err = await run(f"tvly research {verb} r1", config={})
+    assert code == 3
+    assert (
+        f"  > The research {verb} command requires a Tavily API key.\n" in err
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply,text",
+    [
+        ({}, "  Request:  r1\n  Status:   unknown\n"),
+        (
+            {"status": "failed"},
+            "  Request:  r1\n  Status:   failed\n  Error: Unknown error\n",
+        ),
+        ({"status": "pending"}, "  Request:  r1\n  Status:   pending\n"),
+    ],
+    ids=["no-status", "failed-without-error", "pending"],
+)
+async def test_status_prints_the_state_of_a_task(reply, text):
+    with aioresponses() as m:
+        m.get(f"{RESEARCH}/r1", payload=reply)
+        assert await run("tvly research status r1") == (0, text, "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reply,text",
+    [
+        ({"status": "failed"}, "Status: failed\n"),
+        (
+            {"status": "completed", "content": "", "sources": [{}]},
+            "Sources:\n1.  \n",
+        ),
+    ],
+    ids=["failed-without-error", "empty-report"],
+)
+async def test_a_polled_task_prints_what_it_carries(reply, text):
+    with aioresponses() as m:
+        m.get(f"{RESEARCH}/r1", payload=reply)
+        assert await run("tvly research poll r1") == (0, text, "")
+
+
+def test_a_stream_shows_each_step_once_and_a_search_only_with_sources():
+    streams = Streams()
+    stream_steps(
+        streams,
+        [
+            {"choices": []},
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": {
+                                "type": "tool_call",
+                                "tool_call": [{}, {}],
+                            }
+                        }
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": {
+                                "type": "tool_response",
+                                "tool_response": [
+                                    {"name": "WebSearch", "sources": []}
+                                ],
+                            }
+                        }
+                    }
+                ]
+            },
+        ],
+    )
+    assert "".join(streams.stderr) == "  \n"

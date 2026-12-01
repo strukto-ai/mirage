@@ -1523,7 +1523,10 @@ async function openNotion(target: Target): Promise<Open> {
     })
     mounts[mount.path] = mount.mode === 'read' ? [vfs, MountMode.READ] : vfs
   }
-  const ws = new Workspace(mounts, WORKSPACE_OPTIONS)
+  const ws = new Workspace(mounts, {
+    ...WORKSPACE_OPTIONS,
+    ...(target.max_memory !== undefined ? { maxMemory: target.max_memory } : {}),
+  })
   if (target.clis?.includes('ntn') === true) {
     // The same run as the mounts above. The CLI and the mount are two views of
     // one workspace, so pointing them at different runs would give a case that

@@ -41,7 +41,7 @@ async def message_copy(
     count = await copy_messages(
         accessor,
         fl.as_str("from", "INBOX"),
-        fl.as_str("to") or "",
+        fl.as_str("to", ""),
         texts,
     )
     return _report(fl, count, "copied"), IOResult()
@@ -57,7 +57,7 @@ async def message_move(
     count = await move_messages(
         accessor,
         fl.as_str("from", "INBOX"),
-        fl.as_str("to") or "",
+        fl.as_str("to", ""),
         texts,
     )
     return _report(fl, count, "moved"), IOResult()

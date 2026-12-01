@@ -29,6 +29,6 @@ async def unpin_message(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     result = await unpin_message_core(
-        accessor, fl.as_str("channel") or "", fl.as_str("ts") or ""
+        accessor, fl.as_str("channel", ""), fl.as_str("ts", "")
     )
     return compact_json_bytes(result), IOResult()

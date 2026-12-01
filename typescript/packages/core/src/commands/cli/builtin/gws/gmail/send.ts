@@ -29,9 +29,9 @@ export async function send(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await sendMessage(
     accessor.tokenManager,
-    fl.asStr('to') ?? '',
-    fl.asStr('subject') ?? '',
-    fl.asStr('body') ?? '',
+    fl.asStr('to', ''),
+    fl.asStr('subject', ''),
+    fl.asStr('body', ''),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

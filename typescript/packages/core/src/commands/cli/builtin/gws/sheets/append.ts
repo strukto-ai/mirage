@@ -30,7 +30,7 @@ export async function append(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await appendValues(
     accessor.tokenManager,
-    fl.asStr('spreadsheet') ?? '',
+    fl.asStr('spreadsheet', ''),
     fl.asStr('range', 'A1'),
     valuesJsonFromFlags(fl),
   )

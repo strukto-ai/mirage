@@ -58,7 +58,7 @@ async def run_command(
         "path": texts[0] if texts else "/",
         "json": flags.as_bool("json"),
     }
-    if name in ("set", "add"):
+    if name in ("set", "add", "move"):
         config["props"] = list(flags.as_list("prop"))
     if name in ("create", "batch", "add"):
         config["force"] = flags.as_bool("force")

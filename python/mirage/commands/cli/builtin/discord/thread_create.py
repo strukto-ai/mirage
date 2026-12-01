@@ -30,8 +30,8 @@ async def thread_create(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await create_thread(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("name") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("name", ""),
         message_id=fl.as_str("message"),
     )
     return compact_json_bytes(result), IOResult()

@@ -162,6 +162,16 @@ def test_an_unknown_short_flag_names_the_rest_of_its_cluster():
     )
 
 
+def test_the_cluster_is_found_past_long_flags_and_others_up_to_dashes():
+    parsed = _refused(option_error_kinds=["invalid"], invalid_options=["x"])
+    assert leaf_message(parsed, LEAF, ["--web", "-d", "-dxq"], "pr list") == (
+        "unknown shorthand flag: 'x' in -xq"
+    )
+    assert leaf_message(parsed, LEAF, ["--", "-x"], "pr list") == (
+        "unknown shorthand flag: 'x' in -x"
+    )
+
+
 def test_a_flag_short_of_its_value():
     long = _refused(
         option_error_kinds=["needs_value"], needs_value_options=["--limit"]

@@ -33,12 +33,14 @@ EMAIL = EmailAccessor(
     )
 )
 
-FILES = {"/scratch/note.txt": b"the note body\n"}
+FILES = {"/scratch/note.txt": b"the note body\n", "/scratch/sig.txt": b"Dee"}
 
 
 async def fake_dispatch(op, path, *args, **kwargs):
     if op != "read":
         raise AssertionError(f"unexpected op {op}")
+    if any(path.virtual.startswith(f"{name}/") for name in FILES):
+        raise NotADirectoryError(path.virtual)
     if path.virtual not in FILES:
         raise FileNotFoundError(path.virtual)
     return FILES[path.virtual], IOResult()
@@ -218,6 +220,66 @@ async def test_attach_of_a_missing_file_names_the_path(sent):
                 vfs=files_with_note(),
             ),
         )
+
+
+@pytest.mark.asyncio
+async def test_attach_through_a_file_is_not_a_directory(sent):
+    with pytest.raises(
+        ValueError,
+        match=r"read attachment /scratch/note.txt/x: "
+        r"Not a directory \(os error 20\)",
+    ):
+        await compose(
+            EMAIL,
+            [],
+            [],
+            Context(
+                flags={
+                    "to": "a@b.com",
+                    "body": "yo",
+                    "attach": [PathSpec.from_str_path("/scratch/note.txt/x")],
+                },
+                vfs=files_with_note(),
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_json_without_send_prints_the_decoded_fields(sent):
+    out, _ = await compose(
+        EMAIL,
+        [],
+        [],
+        Context(
+            flags={
+                "to": "a@b.com",
+                "subject": "Hi",
+                "body": "yo",
+                "json": True,
+            }
+        ),
+    )
+    assert json.loads(await materialize(out))["subject"] == "Hi"
+    assert "raw" not in sent
+
+
+@pytest.mark.asyncio
+async def test_body_and_signature_come_from_files(sent):
+    out, _ = await compose(
+        EMAIL,
+        [],
+        [],
+        Context(
+            flags={
+                "to": "a@b.com",
+                "body_file": PathSpec.from_str_path("/scratch/note.txt"),
+                "signature_file": PathSpec.from_str_path("/scratch/sig.txt"),
+            },
+            vfs=files_with_note(),
+        ),
+    )
+    raw = await materialize(out)
+    assert raw.endswith(b"\r\n\r\nthe note body\r\n\r\n--=20\r\nDee")
 
 
 @pytest.mark.asyncio

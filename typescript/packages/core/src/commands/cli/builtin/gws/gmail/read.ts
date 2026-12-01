@@ -27,6 +27,6 @@ export async function read(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const processed = await getMessageProcessed(accessor.tokenManager, fl.asStr('id') ?? '')
+  const processed = await getMessageProcessed(accessor.tokenManager, fl.asStr('id', ''))
   return [compactJsonBytes(processed), new IOResult()]
 }

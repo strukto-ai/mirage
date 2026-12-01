@@ -20,6 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
+import { asObject, stringOf } from '../../../../../utils/records.ts'
 import { resolveIssue, resolveProjectId } from '../util.ts'
 import { firstText } from '../../../operand.ts'
 
@@ -34,10 +35,7 @@ export async function setProject(
   let projectId = fl.asStr('project')
   if (projectId === undefined || projectId === '') {
     const issue = await getIssue(accessor.transport, issueId)
-    const team = issue.team
-    const rawTeamId =
-      team !== null && typeof team === 'object' ? (team as Record<string, unknown>).id : undefined
-    const teamId = typeof rawTeamId === 'string' ? rawTeamId : ''
+    const teamId = stringOf(asObject(issue.team), 'id')
     projectId = await resolveProjectId(accessor, teamId, null, fl.asStr('project_name'))
   }
   const updated = await issueUpdate(accessor.transport, { issueId, projectId })

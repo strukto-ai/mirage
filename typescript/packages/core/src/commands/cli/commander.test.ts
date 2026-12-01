@@ -61,6 +61,19 @@ describe("commander's refusals", () => {
 
   it('suggests nothing when nothing is close', () => {
     expect(suggestSimilar('--zzzzzz', ['--depth', '--json'])).toBe('')
+    expect(suggestSimilar('--depth', [])).toBe('')
+  })
+
+  it('suggests a command bare and a one-letter one never', () => {
+    expect(suggestSimilar('serch', ['search', 's'])).toBe('\n(Did you mean search?)')
+    expect(suggestSimilar('t', ['s', 't'])).toBe('')
+  })
+
+  it('keeps one pair of brackets around a metavar that brings its own', () => {
+    expect(optionFlags(new Argument('--out', { metavar: '<file>' }))).toBe('--out <file>')
+    expect(optionFlags(new Argument('--out', { metavar: '[file]', nargs: '?' }))).toBe(
+      '--out [file]',
+    )
   })
 
   it('names the close match of an unknown long option', () => {

@@ -22,6 +22,7 @@ from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
 from mirage.commands.errors import UsageError
 from mirage.io.errors import MemoryExhausted
 from mirage.runtime.wasm.loader import wasmtime
+from mirage.types import JsonValue
 
 
 @cache
@@ -37,21 +38,57 @@ def _module() -> tuple[Any, Any]:
 
 class Reply(TypedDict, total=False):
     values: list[str]
+    ids: list[str]
+    glob: list[str] | None
     output: str
     updated: str | None
     count: int
     errors: int
     applied: int
+    error_node: bool
     error: str
+    causes: list[str]
+    part: str | None
+    unsupported: bool
+
+
+class EngineError(Exception):
+    """A refusal the engine answered with, worded by the caller.
+
+    Args:
+        reply (Reply): the engine's reply: the error and the errors it
+            was caused by, the part of the request that failed (a run's
+            ``pattern`` or ``selector``, or a ``source`` that is not
+            UTF-8), and whether it is a capability this build leaves out.
+    """
+
+    def __init__(self, reply: Reply) -> None:
+        super().__init__(reply.get("error", ""))
+        self.causes = list(reply.get("causes", []))
+        self.part = reply.get("part")
+        self.unsupported = bool(reply.get("unsupported", False))
+
+    @property
+    def lines(self) -> list[str]:
+        """The error, then each error it was caused by."""
+        return [str(self), *self.causes]
 
 
 def process(
-    options: dict[str, str | bool | None],
+    options: dict[str, JsonValue],
     data: bytes,
     room: int,
     max_memory: int,
 ) -> Reply:
-    """Run one file with a hard limit on the guest's linear memory."""
+    """Run one file with a hard limit on the guest's linear memory.
+
+    Args:
+        options (dict[str, JsonValue]): the request, sent as JSON, so a
+            plain dict that ``json.dumps`` writes.
+        data (bytes): the file.
+        room (int): the bytes the workspace's memory budget leaves.
+        max_memory (int): the most the guest may hold.
+    """
     header = json.dumps(options).encode()
     available = room - len(header) * 3 - len(data)
     maximum = min(max_memory, available) // PAGE
@@ -78,5 +115,5 @@ def process(
             raise MemoryExhausted()
         result: Reply = json.loads(memory.read(store, address, address + size))
     if "error" in result:
-        raise UsageError(f"ast-grep: {result['error']}")
+        raise EngineError(result)
     return result

@@ -929,7 +929,13 @@ export function parseCommand(
             needsValueOptions.push(etok)
             optionErrorKinds.push('needs_value')
           }
-        } else if (lenientDashOperands) {
+        } else if (
+          lenientDashOperands &&
+          !(unknownIsOperand && eqPos !== -1 && cs.longBoolSpellings.has(spelling))
+        ) {
+          // A CLI's pass-through slot takes a word its node does not know; a
+          // flag it declares, handed a value, is still that flag misused
+          // (clap's "unexpected value").
           recordOperand(tok)
         } else if (eqPos !== -1 && cs.longBoolSpellings.has(spelling)) {
           // A boolean long handed a value. getopt_long knows the option, so

@@ -15,9 +15,10 @@
 import asyncio
 from unittest.mock import MagicMock
 
+from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.config import Command
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.version import __version__
 from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.man import (
@@ -26,6 +27,7 @@ from mirage.workspace.executor.builtins.man import (
     handle_man,
     render_page,
 )
+from mirage.workspace.executor.builtins.man.man import cli_page
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import seed_var
 
@@ -337,6 +339,21 @@ def test_an_installed_cli_has_a_page_with_its_commands():
         "COMMANDS\n       issue (i)\n              Manage issues\n\n"
         "       team   Manage one\n"
     ) in text
+
+
+# A clap page's synopsis is the usage line its --help prints: [COMMAND] at
+# a root whose verb may be left out, as `himalaya --help` prints it, and
+# clap's <COMMAND> at a group below it.
+def test_a_clap_page_names_the_verb_slot_as_its_help_does():
+    root = HIMALAYA.spec
+    envelope = next(c for c in root.subcommands if c.name == "envelope")
+    assert cli_page("himalaya", (), root, UsageStyle.CLAP).sections[0] == (
+        "SYNOPSIS",
+        ("himalaya [OPTIONS] [COMMAND]",),
+    )
+    assert cli_page(
+        "himalaya", ("envelope",), envelope, UsageStyle.CLAP
+    ).sections[0] == ("SYNOPSIS", ("himalaya envelope [OPTIONS] <COMMAND>",))
 
 
 def test_a_subcommand_page_is_named_with_hyphens():

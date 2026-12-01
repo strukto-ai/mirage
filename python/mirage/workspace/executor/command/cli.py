@@ -459,7 +459,13 @@ async def walk_leaf(
         code = COBRA_EXIT
     elif refusal is not None:
         msg, code, shown = leaf_refusal(
-            style, refusal[0], parsed, " ".join(result.path), leaf, prog
+            style,
+            refusal[0],
+            parsed,
+            " ".join(result.path),
+            leaf,
+            prog,
+            result.argv,
         )
     elif parsed.missing_required_operands and style is UsageStyle.CLAP:
         msg = clap_missing_operands(

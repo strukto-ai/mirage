@@ -2,8 +2,8 @@
 use std::{borrow::Cow, cell::RefCell, fmt::Write};
 
 use ast_grep_config::{
-    CombinedScan, GlobalRules, LabelStyle, Rule, RuleCollection, RuleConfig,
-    SerializableRuleConfig, Severity, from_multiple, parse_selector,
+    CombinedScan, Fixer, GlobalRules, LabelStyle, Rule, RuleCollection, RuleConfig, Severity,
+    parse_selector,
 };
 use ast_grep_core::matcher::DumpPattern;
 use ast_grep_core::source::Edit;
@@ -26,6 +26,73 @@ use similar::{ChangeTag, TextDiff};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A capability this build leaves out, which the host words as its own
+/// refusal rather than as ast-grep's.
+#[derive(Debug)]
+struct Unsupported(String);
+
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unsupported {}
+
+/// The part of a run's matcher that failed to build, so the host can word
+/// it as ast-grep does: a pattern, a selector, or the rewrite.
+#[derive(Debug)]
+struct Part {
+    name: &'static str,
+    error: Box<dyn std::error::Error>,
+}
+
+impl std::fmt::Display for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for Part {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
+}
+
+fn part(
+    name: &'static str,
+    error: impl Into<Box<dyn std::error::Error>>,
+) -> Box<dyn std::error::Error> {
+    Box::new(Part {
+        name,
+        error: error.into(),
+    })
+}
+
+/// An error already rendered as the lines of its cause chain.
+#[derive(Debug)]
+struct Rendered(Vec<String>);
+
+impl std::fmt::Display for Rendered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.first().map_or("", String::as_str))
+    }
+}
+
+impl std::error::Error for Rendered {}
+
+/// An error and each error it was caused by, outermost first, as ast-grep
+/// prints them under "Caused by".
+fn chain(error: &(dyn std::error::Error + 'static)) -> Vec<String> {
+    let mut lines = vec![error.to_string()];
+    let mut cause = error.source();
+    while let Some(inner) = cause {
+        lines.push(inner.to_string());
+        cause = inner.source();
+    }
+    lines
+}
+
 #[derive(Deserialize)]
 struct Request {
     verb: String,
@@ -33,8 +100,14 @@ struct Request {
     path: String,
     rule_path: Option<String>,
     pattern: Option<String>,
+    #[serde(default)]
+    selector: Option<String>,
+    #[serde(default)]
+    strictness: Option<String>,
+    #[serde(default)]
+    stdin: bool,
     rewrite: Option<String>,
-    rules: Option<String>,
+    rules: Option<Vec<RuleSource>>,
     filter: Option<String>,
     symbol: Option<String>,
     view: String,
@@ -45,6 +118,14 @@ struct Request {
     update: bool,
     kind: Option<String>,
     style: Option<String>,
+}
+
+/// One stream of rules a scan applies, and the id a rule in it without one
+/// takes: its file's stem, none for inline rules.
+#[derive(Deserialize)]
+struct RuleSource {
+    yaml: String,
+    id: Option<String>,
 }
 
 fn outline(req: &Request, doc: &AstGrep<StrDoc<SupportLang>>) -> Result<String> {
@@ -340,32 +421,105 @@ fn apply_edits(source: &str, mut edits: Vec<Edit<String>>) -> Result<(String, us
     Ok((String::from_utf8(bytes)?, applied))
 }
 
-fn scan_rules(yaml: &str) -> Result<RuleCollection<SupportLang>> {
-    let globals = GlobalRules::default();
-    let mut rules = Vec::new();
-    for rule in from_multiple::<SerializableRuleConfig<SupportLang>>(yaml)? {
-        if !matches!(
-            rule.language,
-            SupportLang::Markdown
-                | SupportLang::Python
-                | SupportLang::Rust
-                | SupportLang::TypeScript
-                | SupportLang::Tsx
-                | SupportLang::JavaScript
-        ) {
-            return Err(format!("unsupported language: {}", rule.language).into());
-        }
-        rules.push(RuleConfig::try_from(rule, &globals)?);
-    }
-    Ok(RuleCollection::try_new(rules)?)
+/// The names, matched without case, of the languages ast-grep 0.51.3 knows
+/// (ast-grep-language's registry) that this build has no grammar for.
+const UNBUNDLED: &[&str] = &[
+    "bash", "c", "cc", "c++", "cpp", "cxx", "cs", "csharp", "css", "dart", "ex", "elixir", "go",
+    "golang", "hs", "haskell", "hcl", "html", "java", "json", "kotlin", "kt", "lua", "nix", "php",
+    "rb", "ruby", "scala", "sol", "solidity", "swift", "yaml", "yml", "zig",
+];
+
+/// The rules a YAML stream holds, parsed as ast-grep's CLI parses a rule
+/// file (`from_yaml_string`), so a refusal carries its cause chain. The CLI
+/// reads a rule's language as its `SgLang`, an untagged enum of the built-in
+/// and custom languages, and serde words a language neither knows as that
+/// enum; this build knows only the bundled built-ins, so it replaces their
+/// own wording, and a language ast-grep knows without a grammar here is
+/// unsupported.
+fn parse_rules(yaml: &str) -> Result<Vec<RuleConfig<SupportLang>>> {
+    ast_grep_config::from_yaml_string::<SupportLang>(yaml, &GlobalRules::default()).map_err(
+        |error| -> Box<dyn std::error::Error> {
+            let mut lines = chain(&error);
+            let first = lines
+                .get(1)
+                .and_then(|text| text.lines().next())
+                .unwrap_or("");
+            let message = first.split_once(": ").map_or("", |(_, m)| m);
+            let message = message.split_once(": ").map_or(message, |(_, m)| m);
+            if let Some(name) = message.strip_suffix(" is not supported!") {
+                if UNBUNDLED
+                    .iter()
+                    .any(|known| name.eq_ignore_ascii_case(known))
+                {
+                    return Box::new(Unsupported(format!("unsupported language: {name}")));
+                }
+                let message = message.to_string();
+                for line in &mut lines {
+                    *line = line.replace(
+                        &message,
+                        "data did not match any variant of untagged enum SgLang",
+                    );
+                }
+            }
+            Box::new(Rendered(lines))
+        },
+    )
 }
 
+/// The rules of one stream, each without an id named as ast-grep names a
+/// rule file's (`read_rule_file`): the file's stem, and its index after a
+/// dash when the file holds more than one rule.
+fn load_rules(yaml: &str, id: Option<&str>) -> Result<Vec<RuleConfig<SupportLang>>> {
+    let mut rules = parse_rules(yaml)?;
+    if let Some(id) = id {
+        let multiple = rules.len() > 1;
+        for (index, rule) in rules.iter_mut().enumerate() {
+            if rule.id.is_empty() {
+                rule.id = if multiple {
+                    format!("{id}-{index}")
+                } else {
+                    id.to_string()
+                };
+            }
+        }
+    }
+    Ok(rules)
+}
+
+/// A run's matcher, built as ast-grep's `run` builds it: a kind is an
+/// ESQuery-style selector, and a pattern may be narrowed by a selector and
+/// held to a strictness.
+fn matcher(
+    language: SupportLang,
+    pattern: Option<&str>,
+    selector: Option<&str>,
+    strictness: Option<&str>,
+    kind: Option<&str>,
+) -> Result<Rule> {
+    if let Some(kind) = kind {
+        return parse_selector(kind, language).map_err(|e| part("selector", e));
+    }
+    let pattern = pattern.ok_or("a pattern or a kind is required")?;
+    let built = match selector {
+        Some(selector) => Pattern::contextual(pattern, selector, language),
+        None => Pattern::try_new(pattern, language),
+    }
+    .map_err(|e| part("pattern", e))?;
+    Ok(Rule::Pattern(match strictness {
+        Some(strictness) => built.with_strictness(strictness.parse()?),
+        None => built,
+    }))
+}
+
+/// A project file's fields as ast-grep 0.51.3 reads them: `ruleDirs` is a
+/// list, and `utilDirs`, `customLanguages` and `languageGlobs` may be left
+/// out or null.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Project {
-    rule_dirs: Vec<String>,
     #[serde(default)]
-    util_dirs: Vec<String>,
+    rule_dirs: Vec<String>,
+    util_dirs: Option<Vec<String>>,
     custom_languages: Option<Value>,
     language_globs: Option<Value>,
 }
@@ -375,25 +529,67 @@ fn dispatch(options: &[u8], data: &[u8]) -> Result<Value> {
     struct Operation {
         verb: String,
     }
-    let source = std::str::from_utf8(data)?;
+    let source = std::str::from_utf8(data).map_err(|e| part("source", e))?;
     match serde_json::from_slice::<Operation>(options)?.verb.as_str() {
         "config" => {
             let project: Project = ast_grep_config::from_str(source)?;
-            if !project.util_dirs.is_empty()
+            if project.util_dirs.is_some_and(|dirs| !dirs.is_empty())
                 || project.custom_languages.is_some()
                 || project.language_globs.is_some()
             {
-                return Err("this build supports project ruleDirs only".into());
+                return Err(Box::new(Unsupported(
+                    "this build supports project ruleDirs only".into(),
+                )));
             }
             Ok(json!({"values":project.rule_dirs}))
         }
+        // A rule stream's languages, the first rule's first (a scan of
+        // standard input reads it as the first rule's language), its rules'
+        // ids, and why its `files` or `ignores` globs do not build, which
+        // ast-grep reports only once every rule of a scan has parsed.
         "rules" => {
-            let collection = scan_rules(source)?;
-            let mut languages = std::collections::BTreeSet::new();
-            collection.for_each_rule(|rule| {
-                languages.insert(rule.language.to_string());
-            });
-            Ok(json!({"values":languages}))
+            #[derive(Deserialize)]
+            struct Rules {
+                id: Option<String>,
+            }
+            let id = serde_json::from_slice::<Rules>(options)?.id;
+            let rules = load_rules(source, id.as_deref())?;
+            let mut languages = Vec::new();
+            for rule in &rules {
+                let language = rule.language.to_string();
+                if !languages.contains(&language) {
+                    languages.push(language);
+                }
+            }
+            let ids: Vec<_> = rules.iter().map(|rule| rule.id.clone()).collect();
+            let glob = match RuleCollection::try_new(rules) {
+                Ok(_) => None,
+                Err(error) => Some(chain(&error)),
+            };
+            Ok(json!({"values":languages,"ids":ids,"glob":glob}))
+        }
+        // Build a run's matcher once, for a run whose language is given:
+        // ast-grep refuses a bad one before it reads a file, and warns when
+        // a pattern that holds an ERROR node matches nothing.
+        "check" => {
+            #[derive(Deserialize)]
+            struct Check {
+                language: SupportLang,
+                pattern: Option<String>,
+                selector: Option<String>,
+                strictness: Option<String>,
+                kind: Option<String>,
+            }
+            let check = serde_json::from_slice::<Check>(options)?;
+            let rule = matcher(
+                check.language,
+                check.pattern.as_deref(),
+                check.selector.as_deref(),
+                check.strictness.as_deref(),
+                check.kind.as_deref(),
+            )?;
+            let error_node = matches!(&rule, Rule::Pattern(pattern) if pattern.has_error());
+            Ok(json!({"values":[],"error_node":error_node}))
         }
         // The text every match of a pattern holds, as ast-grep itself rules
         // a file out before parsing it; empty when it knows none.
@@ -472,13 +668,19 @@ fn execute(req: Request, source: &str) -> Result<Value> {
     match req.verb.as_str() {
         "outline" => output = outline(&req, &doc)?,
         "run" => {
-            let matcher = match (req.kind.as_deref(), req.pattern.as_deref()) {
-                (Some(kind), None) => parse_selector(kind, req.language)?,
-                (None, Some(pattern)) => Rule::Pattern(Pattern::try_new(pattern, req.language)?),
-                _ => return Err("specify either --pattern or --kind".into()),
+            let matcher = matcher(
+                req.language,
+                req.pattern.as_deref(),
+                req.selector.as_deref(),
+                req.strictness.as_deref(),
+                req.kind.as_deref(),
+            )?;
+            let fixer = match &req.rewrite {
+                Some(rewrite) if !req.files_only => Some(Fixer::from_str(rewrite, &req.language)?),
+                _ => None,
             };
-            if let Some(rewrite) = &req.rewrite {
-                let edits = root.replace_all(&matcher, rewrite.as_str());
+            if let Some(fixer) = &fixer {
+                let edits = root.replace_all(&matcher, fixer);
                 count = edits.len();
                 if count > 0 {
                     let (new, n) = apply_edits(source, edits)?;
@@ -529,7 +731,10 @@ fn execute(req: Request, source: &str) -> Result<Value> {
             }
         }
         "scan" => {
-            let rules = scan_rules(req.rules.as_deref().ok_or("a rule is required")?)?;
+            let mut configs = Vec::new();
+            for source in req.rules.as_deref().ok_or("a rule is required")? {
+                configs.extend(load_rules(&source.yaml, source.id.as_deref())?);
+            }
             let file = SimpleFile::new(req.path.as_str(), source);
             let config = Config {
                 display_style: match req.style.as_deref() {
@@ -540,7 +745,17 @@ fn execute(req: Request, source: &str) -> Result<Value> {
                 ..Config::default()
             };
             let path = std::path::Path::new(req.rule_path.as_deref().unwrap_or(&req.path));
-            let scan = CombinedScan::new(rules.get_rule_from_lang(path, req.language));
+            // Standard input has no path for a rule's files to select by:
+            // ast-grep scans it with every rule, read as the first rule's
+            // language.
+            let collection;
+            let selected = if req.stdin {
+                configs.iter().collect()
+            } else {
+                collection = RuleCollection::try_new(configs)?;
+                collection.get_rule_from_lang(path, req.language)
+            };
+            let scan = CombinedScan::new(selected);
             let mut findings = scan.scan(&doc, false);
             let mut edits = Vec::new();
             findings
@@ -603,7 +818,29 @@ fn execute(req: Request, source: &str) -> Result<Value> {
         }
         _ => return Err("unknown command".into()),
     }
-    Ok(json!({"output":output,"updated":updated,"count":count,"errors":errors,"applied":applied}))
+    Ok(json!({
+        "output":output,
+        "updated":updated,
+        "count":count,
+        "errors":errors,
+        "applied":applied,
+    }))
+}
+
+/// A refusal as the host reads it: the error and its causes, which part of
+/// a matcher failed, and whether it is a capability this build leaves out.
+fn failure(error: &(dyn std::error::Error + 'static)) -> Value {
+    let lines = match error.downcast_ref::<Rendered>() {
+        Some(rendered) => rendered.0.clone(),
+        None => chain(error),
+    };
+    let part = error.downcast_ref::<Part>().map(|p| p.name);
+    json!({
+        "error":lines.first().cloned().unwrap_or_default(),
+        "causes":lines.get(1..).unwrap_or_default(),
+        "part":part,
+        "unsupported":error.is::<Unsupported>(),
+    })
 }
 
 thread_local! { static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) }; }
@@ -623,7 +860,7 @@ pub extern "C" fn process(header: usize) -> usize {
             let (options, source) = b.split_at_checked(header).ok_or("invalid request")?;
             dispatch(options, source)
         };
-        let reply = run().unwrap_or_else(|e| json!({"error":e.to_string()}));
+        let reply = run().unwrap_or_else(|e| failure(&*e));
         *b = serde_json::to_vec(&reply).expect("serializable reply");
         b.len()
     })

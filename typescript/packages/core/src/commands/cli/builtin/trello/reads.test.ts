@@ -56,6 +56,22 @@ async function run(path: string, accessor: TrelloAccessor, texts: string[]): Pro
 
 // Mirrors python's tests/commands/cli/builtin/trello/test_reads.py.
 describe('trello reads hold the configured scope', () => {
+  it('a board read inside the scope is answered', async () => {
+    const accessor = trello.accessor()
+    const board = JSON.parse(await run('board show', accessor, ['b1'])) as { board_name: string }
+    const members = JSON.parse(await run('board members', accessor, ['b1'])) as unknown[]
+    const lists = JSON.parse(await run('list list', accessor, ['b1'])) as unknown[]
+    const labels = JSON.parse(await run('label list', accessor, ['b1'])) as unknown[]
+    const cards = JSON.parse(await run('card list', accessor, ['l1'])) as unknown[]
+    const comments = JSON.parse(await run('card comments', accessor, ['c1'])) as unknown[]
+    expect(board.board_name).toBe('Roadmap')
+    expect(members).toHaveLength(2)
+    expect(lists).toHaveLength(2)
+    expect(labels).toHaveLength(1)
+    expect(cards).toHaveLength(3)
+    expect(comments).toHaveLength(2)
+  })
+
   it('board list shows only the boards the scope covers', async () => {
     const accessor = trello.accessor({ workspaceId: 'w1', boardIds: ['b1'] })
     const boards = JSON.parse(await run('board list', accessor, [])) as {

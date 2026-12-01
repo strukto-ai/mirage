@@ -77,7 +77,7 @@ async def _table_get_body(
     fl: FlagView,
 ) -> CommandOutput:
     ref = one_operand(texts, "TABLE")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     table = find_table(await list_tables(accessor, base_id), ref)
     if table is None:
         raise LookupError(f"{ref}: no such table in {base_id}")
@@ -94,12 +94,12 @@ async def _record_list_body(
     asked = fl.as_int("max_records")
     if asked is not None and asked < 1:
         raise UsageError("--max-records must be at least 1")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     cap = accessor.config.max_read_records
     records = await list_records(
         accessor,
         base_id,
-        fl.as_str("table") or "",
+        fl.as_str("table", ""),
         view=fl.as_str("view"),
         formula=fl.as_str("formula"),
         max_records=cap + 1 if asked is None else asked,
@@ -120,9 +120,9 @@ async def _record_get_body(
     fl: FlagView,
 ) -> CommandOutput:
     record_id = one_operand(texts, "RECORD")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     record = await get_record(
-        accessor, base_id, fl.as_str("table") or "", record_id
+        accessor, base_id, fl.as_str("table", ""), record_id
     )
     return records_jsonl([record]), IOResult()
 
@@ -134,9 +134,9 @@ async def _comment_list_body(
     fl: FlagView,
 ) -> CommandOutput:
     record_id = one_operand(texts, "RECORD")
-    base_id = scoped_base(accessor.config, fl.as_str("base") or "")
+    base_id = scoped_base(accessor.config, fl.as_str("base", ""))
     comments = await list_comments(
-        accessor, base_id, fl.as_str("table") or "", record_id
+        accessor, base_id, fl.as_str("table", ""), record_id
     )
     payload = [normalize_comment(comment) for comment in comments]
     return json_bytes(payload), IOResult()

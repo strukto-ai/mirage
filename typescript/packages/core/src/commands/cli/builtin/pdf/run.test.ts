@@ -135,6 +135,8 @@ describe('pdftotext', () => {
     ['pdftotext /w/plan.pdf - extra', 99],
     ['pdftotext -h', 0],
     ['pdfinfo', 99],
+    ['pdfinfo -h', 0],
+    ['pdfinfo -f x /w/plan.pdf', 99],
   ])('answers %j with help on stderr', async (line, status) => {
     const [code, out, err] = await shell(line)
     expect([code, out]).toEqual([status, ''])
@@ -153,6 +155,12 @@ describe('pdfinfo', () => {
     ])
     expect(out).toContain('Page    2 size:  612 x 792 pts (letter)')
     expect(out.endsWith('Optimized:       no\nPDF version:     1.4\n')).toBe(true)
+  })
+
+  // A file with no encryption opens whatever password the line gives.
+  it('reads a file with no encryption whatever password is given', async () => {
+    const plain = await shell('pdfinfo /w/plan.pdf')
+    expect(await shell('pdfinfo -opw a -upw b /w/plan.pdf')).toEqual(plain)
   })
 })
 

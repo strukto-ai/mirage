@@ -43,7 +43,7 @@ import { IOResult } from '../../../../io/types.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
-import { pickString } from '../../../../utils/records.ts'
+import { pickString, stringOf } from '../../../../utils/records.ts'
 import { resolveIssue } from './util.ts'
 import { firstText } from '../../operand.ts'
 
@@ -58,7 +58,7 @@ async function allUsers(accessor: LinearAccessor): Promise<Record<string, unknow
   const seen = new Set<string>()
   const users: Record<string, unknown>[] = []
   for (const team of teams) {
-    const teamId = typeof team.id === 'string' ? team.id : ''
+    const teamId = stringOf(team, 'id')
     for (const user of await listTeamMembers(accessor.transport, teamId)) {
       const uid = user.id
       if (typeof uid !== 'string' || seen.has(uid)) continue
@@ -100,7 +100,7 @@ export async function teamMembers(
   _ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, firstText(texts, 'team key'))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const users = await listTeamMembers(accessor.transport, teamId)
   return [jsonBytes(users.map((user) => normalizeUser(user))), new IOResult()]
 }
@@ -112,7 +112,7 @@ export async function issueList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const issues = await listTeamIssues(accessor.transport, teamId)
   return [jsonBytes(issues.map((issue) => normalizeIssue(issue))), new IOResult()]
 }
@@ -135,11 +135,11 @@ export async function projectList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const projects = await listTeamProjects(accessor.transport, teamId)
   const payload = []
   for (const project of projects) {
-    const projectId = typeof project.id === 'string' ? project.id : ''
+    const projectId = stringOf(project, 'id')
     const rows = projectIssueRows(
       await listTeamIssues(accessor.transport, teamId, undefined, [projectId]),
       projectId,
@@ -163,7 +163,7 @@ export async function projectGet(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const projectId = firstText(texts, 'project id')
   const projects = await listTeamProjects(accessor.transport, teamId)
   for (const project of projects) {
@@ -195,7 +195,7 @@ export async function cycleList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const cycles = await listTeamCycles(accessor.transport, teamId)
   return [jsonBytes(cycles.map((cycle) => normalizeCycle(cycle, teamId))), new IOResult()]
 }
@@ -207,7 +207,7 @@ export async function cycleCurrent(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const cycles = await listTeamCycles(accessor.transport, teamId)
   let current: Record<string, unknown> | undefined
   for (const cycle of cycles) {
@@ -230,7 +230,7 @@ export async function cycleGet(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const cycleId = firstText(texts, 'cycle id')
   const cycles = await listTeamCycles(accessor.transport, teamId)
   for (const cycle of cycles) {
@@ -246,7 +246,7 @@ export async function labelList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const labels = await listTeamLabels(accessor.transport, teamId)
   return [jsonBytes(labels.map((label) => normalizeLabel(label))), new IOResult()]
 }
@@ -259,7 +259,7 @@ export async function commentList(
 ): Promise<CommandFnResult> {
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
   const issue = await getIssue(accessor.transport, issueId)
-  const issueKey = typeof issue.identifier === 'string' ? issue.identifier : null
+  const issueKey = pickString(issue, 'identifier')
   const comments = await listIssueComments(accessor.transport, issueId)
   return [
     jsonBytes(comments.map((comment) => normalizeComment(comment, issueId, issueKey))),
@@ -297,7 +297,7 @@ export async function documentList(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const documents = await listTeamDocuments(accessor.transport, teamId)
   return [jsonBytes(documents.map((document) => normalizeDocument(document))), new IOResult()]
 }
@@ -309,7 +309,7 @@ export async function documentGet(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const team = await resolveTeam(accessor.transport, requireTeam(new FlagView(ctx.flags, ctx.spec)))
-  const teamId = typeof team.id === 'string' ? team.id : ''
+  const teamId = stringOf(team, 'id')
   const documentId = firstText(texts, 'document id')
   const documents = await listTeamDocuments(accessor.transport, teamId)
   for (const document of documents) {

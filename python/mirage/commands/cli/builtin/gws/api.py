@@ -208,8 +208,8 @@ async def run_gws_method(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    params = _parse_json_flag(fl.as_str("params") or "", "--params")
-    body = _parse_json_flag(fl.as_str("json") or "", "--json")
+    params = _parse_json_flag(fl.as_str("params", ""), "--params")
+    body = _parse_json_flag(fl.as_str("json", ""), "--json")
     if method.needs_body and not body:
         raise UsageError("--json is required")
     body, params = scope_request(method, accessor.config, body, params)

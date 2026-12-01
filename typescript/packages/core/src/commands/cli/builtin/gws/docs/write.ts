@@ -29,8 +29,8 @@ export async function write(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await appendText(
     accessor.tokenManager,
-    fl.asStr('document') ?? '',
-    fl.asStr('text') ?? '',
+    fl.asStr('document', ''),
+    fl.asStr('text', ''),
     fl.asStr('tab') ?? undefined,
   )
   return [compactJsonBytes(result), new IOResult()]

@@ -26,8 +26,8 @@ export async function read(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result: ByteSource = await accessor.sheets.readValues(
-    fl.asStr('spreadsheet') ?? '',
-    fl.asStr('range') ?? '',
+    fl.asStr('spreadsheet', ''),
+    fl.asStr('range', ''),
   )
   return [result, new IOResult()]
 }

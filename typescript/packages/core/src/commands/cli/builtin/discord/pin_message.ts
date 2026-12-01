@@ -27,6 +27,6 @@ export async function pinMessage(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  await pinMessageCore(accessor, fl.asStr('channel') ?? '', fl.asStr('message') ?? '')
+  await pinMessageCore(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes({ ok: true }), new IOResult()]
 }

@@ -229,7 +229,8 @@ export class CommandSpec {
     this.operandBase = init.operandBase ?? null
     this.allowAbbrev = init.allowAbbrev ?? true
     this.allowDashedOperands = init.allowDashedOperands ?? false
-    Object.freeze(this)
+    // A subclass adds its own fields after this runs, then freezes itself.
+    if (new.target === CommandSpec) Object.freeze(this)
   }
 }
 

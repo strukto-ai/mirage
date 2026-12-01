@@ -206,6 +206,23 @@ async def test_permissions_create_posts_body():
 
 
 @pytest.mark.asyncio
+async def test_an_export_with_no_query_asks_the_bare_path():
+    method = METHODS[("drive", "files", "export")]
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get_stream",
+        return_value=None,
+    ) as get_stream:
+        await run_gws_method(
+            method,
+            GOOGLE,
+            [],
+            [],
+            Context(flags={"params": '{"fileId": "f1"}'}),
+        )
+    assert get_stream.call_args.args[1].endswith("/files/f1/export")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("count", [None, 4])
 async def test_files_export_streams_and_closes(count):
     method = METHODS[("drive", "files", "export")]
@@ -386,6 +403,43 @@ def test_fill_path_percent_encodes_a_reserved_character():
 def test_fill_path_leaves_an_ordinary_id_addressable():
     path, _ = fill_path("/files/{fileId}", {"fileId": "1AbC-_dEf"})
     assert path == "/files/1AbC-_dEf"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key,flags,message",
+    [
+        (
+            ("drive", "files", "create"),
+            {"json": "[1]"},
+            "--json must be a JSON object",
+        ),
+        (
+            ("docs", "documents", "get"),
+            {"params": "{}"},
+            "--params must contain documentId",
+        ),
+    ],
+)
+async def test_a_json_flag_that_is_no_object_or_a_missing_placeholder_is_a_usage_error(
+    key, flags, message
+):
+    with pytest.raises(UsageError, match=f"^{message}$"):
+        await run_gws_method(
+            METHODS[key], GOOGLE, [], [], Context(flags=flags)
+        )
+
+
+@pytest.mark.asyncio
+async def test_paging_stops_on_an_empty_page_token():
+    method = METHODS[("drive", "files", "list")]
+    with patch(
+        "mirage.commands.cli.builtin.gws.api.google_get",
+        new_callable=AsyncMock,
+        side_effect=[{"files": [{"id": "a"}], "nextPageToken": ""}],
+    ) as get:
+        _out, io = await run_gws_method(method, GOOGLE, [], [], Context())
+    assert (get.await_count, io.exit_code) == (1, 0)
 
 
 @pytest.mark.asyncio

@@ -20,6 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
+import { pickString } from '../../../../../utils/records.ts'
 import { textOrStdin } from '../util.ts'
 
 export async function update(
@@ -30,12 +31,12 @@ export async function update(
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
   const body = await textOrStdin(fl.asStr('body'), ctx.stdin, 'comment body is required')
-  const comment = await commentUpdate(accessor.transport, fl.asStr('comment') ?? '', body)
+  const comment = await commentUpdate(accessor.transport, fl.asStr('comment', ''), body)
   const issue = comment.issue
   const issueObj =
     issue !== null && typeof issue === 'object' ? (issue as Record<string, unknown>) : null
   if (issueObj !== null && typeof issueObj.id === 'string') {
-    const issueKey = typeof issueObj.identifier === 'string' ? issueObj.identifier : null
+    const issueKey = pickString(issueObj, 'identifier')
     return [jsonBytes(normalizeComment(comment, issueObj.id, issueKey)), new IOResult()]
   }
   return [jsonBytes(comment), new IOResult()]

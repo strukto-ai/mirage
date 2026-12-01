@@ -184,8 +184,8 @@ export async function runGwsMethod(
   let params: Record<string, unknown>
   let body: Record<string, unknown>
   try {
-    params = parseJsonFlag(fl.asStr('params') ?? '', '--params')
-    body = parseJsonFlag(fl.asStr('json') ?? '', '--json')
+    params = parseJsonFlag(fl.asStr('params', ''), '--params')
+    body = parseJsonFlag(fl.asStr('json', ''), '--json')
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     return [null, new IOResult({ exitCode: 2, stderr: ENC.encode(`${msg}\n`) })]

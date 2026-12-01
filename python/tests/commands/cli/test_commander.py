@@ -57,6 +57,22 @@ def test_options_at_the_same_distance_are_all_named_in_order():
 
 def test_nothing_close_suggests_nothing():
     assert suggest_similar("--zzzzzz", ["--depth", "--json"]) == ""
+    assert suggest_similar("--depth", []) == ""
+
+
+def test_a_command_is_suggested_bare_and_a_one_letter_one_never():
+    assert suggest_similar("serch", ["search", "s"]) == (
+        "\n(Did you mean search?)"
+    )
+    assert suggest_similar("t", ["s", "t"]) == ""
+
+
+def test_a_metavar_that_brings_its_own_brackets_keeps_one_pair():
+    assert option_flags(Argument("--out", metavar="<file>")) == "--out <file>"
+    assert (
+        option_flags(Argument("--out", metavar="[file]", nargs="?"))
+        == "--out [file]"
+    )
 
 
 def test_an_unknown_long_option_names_its_close_match():

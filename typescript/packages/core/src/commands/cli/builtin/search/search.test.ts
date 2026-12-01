@@ -95,6 +95,17 @@ describe('search', () => {
     )
   })
 
+  // Twin of test_a_query_and_a_workspace_are_required.
+  it('needs a query and a workspace', async () => {
+    const bare = { stdin: null, flags: {}, cwd: PathSpec.fromStrPath('/') }
+    await expect(search({} as Accessor, [PATH], [''], bare)).rejects.toThrow(
+      'search: query is required',
+    )
+    await expect(search({} as Accessor, [PATH], ['query'], bare)).rejects.toThrow(
+      'no workspace files',
+    )
+  })
+
   // Twin of test_a_declined_search_does_not_become_no_matches.
   it('fails a declined search instead of finding nothing', async () => {
     const dispatch = vi.fn<DispatchFn>(() => Promise.resolve([null, new IOResult()]))

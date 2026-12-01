@@ -31,8 +31,8 @@ async def poll(
     answers = fl.as_list("answer")
     result = await send_poll(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("question") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("question", ""),
         answers,
         duration_hours=fl.as_int("duration", 24),
         multiselect=fl.as_bool("multiselect"),

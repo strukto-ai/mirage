@@ -20,6 +20,7 @@ import { FlagView } from '../../../../spec/flag_view.ts'
 import { IOResult } from '../../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../../config.ts'
 import type { PathSpec } from '../../../../../types.ts'
+import { stringOf } from '../../../../../utils/records.ts'
 import { textOrStdin } from '../util.ts'
 
 export async function create(
@@ -29,14 +30,14 @@ export async function create(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const team = await resolveTeam(accessor.transport, fl.asStr('team') ?? '')
+  const team = await resolveTeam(accessor.transport, fl.asStr('team', ''))
   let description: string | null = null
   if (fl.asStr('description') !== undefined || ctx.stdin !== null) {
     description = await textOrStdin(fl.asStr('description'), ctx.stdin, 'description is required')
   }
   const issue = await issueCreate(accessor.transport, {
-    teamId: typeof team.id === 'string' ? team.id : '',
-    title: fl.asStr('title') ?? '',
+    teamId: stringOf(team, 'id'),
+    title: fl.asStr('title', ''),
     description,
   })
   return [jsonBytes(normalizeIssue(issue)), new IOResult()]

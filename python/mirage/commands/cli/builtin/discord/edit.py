@@ -30,8 +30,8 @@ async def edit(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await edit_message(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("message") or "",
-        fl.as_str("text") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("message", ""),
+        fl.as_str("text", ""),
     )
     return compact_json_bytes(result), IOResult()

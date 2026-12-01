@@ -28,17 +28,25 @@ class _Files:
         self.created: list[str] = []
 
     async def read(self, path: PathSpec) -> bytes:
+        if path.virtual == "/f/x":
+            raise NotADirectoryError(path.virtual)
+        if path.virtual == "/locked":
+            raise PermissionError(path.virtual)
         if path.virtual not in self.known:
             raise FileNotFoundError(path.virtual)
         return b"data"
 
     async def stat(self, path: PathSpec) -> None:
+        if path.virtual == "/locked":
+            raise PermissionError(path.virtual)
         if path.virtual not in self.known:
             raise FileNotFoundError(path.virtual)
 
     async def mkdir(self, path: PathSpec) -> None:
         if path.virtual == "/a/race":
             raise FileExistsError(path.virtual)
+        if path.virtual == "/a/denied":
+            raise PermissionError(path.virtual)
         self.created.append(path.virtual)
 
 
@@ -60,6 +68,14 @@ async def test_read_operand_names_a_missing_file():
     assert await read_operand(files, _path("/a"), "--file") == b"data"
     with pytest.raises(ValueError, match="read /b: No such file"):
         await read_operand(files, _path("/b"), "--file")
+    with pytest.raises(ValueError, match="^attach /f/x: Not a directory$"):
+        await read_operand(files, _path("/f/x"), "--file", "attach")
+
+
+@pytest.mark.asyncio
+async def test_read_operand_lets_any_other_failure_through():
+    with pytest.raises(PermissionError):
+        await read_operand(_Files(set()), _path("/locked"), "--file")
 
 
 @pytest.mark.asyncio
@@ -73,4 +89,14 @@ async def test_ensure_dir_creates_parents_first():
 async def test_ensure_dir_tolerates_a_lost_race():
     files = _Files({"/a"})
     await ensure_dir(files, _path("/a/race"))
+    assert files.created == []
+
+
+@pytest.mark.asyncio
+async def test_ensure_dir_lets_a_refused_stat_or_mkdir_through():
+    files = _Files({"/a"})
+    with pytest.raises(PermissionError):
+        await ensure_dir(files, _path("/locked/b"))
+    with pytest.raises(PermissionError):
+        await ensure_dir(files, _path("/a/denied"))
     assert files.created == []

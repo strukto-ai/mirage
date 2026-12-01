@@ -537,6 +537,19 @@
       }
     },
     {
+      "id": "ntn_api_bracket_into_the_wrong_kind",
+      "seq": 9940132,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn api v1/search 'a=x' 'a[]=2'; echo rc=$?; ntn api v1/search 'a:={}' 'a[0]=2'; echo rc=$?; ntn api v1/search 'a:=1' 'a[b]=2'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=5\nrc=5\nrc=5\n",
+        "stderr": "error: Failed to parse inline request input: attempted to access end of non-array (string): \"x\"\n  hint: Use `Header:Value`, `name==value`, `path=value`, or `path:=json`.\nerror: Failed to parse inline request input: attempted to access index of non-array (object): {}\n  hint: Use `Header:Value`, `name==value`, `path=value`, or `path:=json`.\nerror: Failed to parse inline request input: attempted to access key of non-object (number): 1\n  hint: Use `Header:Value`, `name==value`, `path=value`, or `path:=json`.\n"
+      }
+    },
+    {
       "id": "ntn_api_empty_data",
       "seq": 566039,
       "targets": [
@@ -1224,6 +1237,140 @@
         "stdout": "\"10\":\n\"2\":\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "ntn_unknown_verb",
+      "seq": 9940133,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn frob",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unrecognized subcommand 'frob'\n\nUsage: ntn [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_help_takes_no_value_at_the_root",
+      "seq": 9940134,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ntn --help <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_help_takes_no_value_at_a_leaf",
+      "seq": 9940135,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: ntn pages get --help <PAGE_ID>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_flag_value_names_the_leaf_group",
+      "seq": 9940136,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn pages get --notion-version=1 --json=x abc",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: ntn pages get <PAGE_ID|--json|--notion-version <VERSION>>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_flag_value_names_every_group_member",
+      "seq": 9940137,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn datasources resolve --notion-version=1 --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: ntn datasources resolve <ID|--notion-version <VERSION>|--json|--plain>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_flag_value_names_options_by_their_values",
+      "seq": 9940138,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn files create --filename=a --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: ntn files create <--filename <NAME>|--content-type <MIME>|--external-url <URL>|--json|--plain|--notion-version <VERSION>>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_refuses_padding_past_the_memory_budget",
+      "seq": 9940139,
+      "targets": [
+        "cli-ntn-capped"
+      ],
+      "note": "ntn pads an array with nulls up to an index; 10,000,000 nulls are 50 MB of body, past the 16 MiB workspace, so the line is refused before any is made.",
+      "command": "ntn api v1/search 'rows[10000000]=x'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "ntn api: memory exhausted\n"
+      },
+      "conformance_skip": "the real ntn runs under no workspace memory cap and pads the 50 MB body"
+    },
+    {
+      "id": "ntn_auth_token_unknown_option_lists_its_options",
+      "seq": 566083,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn auth token --bogus",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\nUsage: ntn auth token [OPTIONS]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_auth_token_refuses_a_value_on_a_switch",
+      "seq": 566084,
+      "targets": [
+        "cli-ntn"
+      ],
+      "command": "ntn auth token --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: ntn auth token --json\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "ntn_api_counts_a_lines_paddings_together",
+      "seq": 9940140,
+      "targets": [
+        "cli-ntn-capped"
+      ],
+      "note": "Each array's 2,000,001 nulls are 10 MB of body and fit the 16 MiB workspace alone; the line's paddings are counted together, so the second is refused before it is made.",
+      "command": "ntn api v1/search 'a[2000000]=x' 'b[2000000]=x'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "ntn api: memory exhausted\n"
+      },
+      "conformance_skip": "the real ntn runs under no workspace memory cap and pads the 20 MB body"
     }
   ]
 }

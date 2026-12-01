@@ -17,6 +17,7 @@ import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { TVLY } from './index.ts'
+import { SEARCH_FLAGS } from './search.ts'
 
 const DEC = new TextDecoder()
 
@@ -109,6 +110,34 @@ describe('tvly search', () => {
     expect(body.include_domains).toEqual(['a.com', 'b.com'])
   })
 
+  it('sends a switch as true and each other kind as it reads', async () => {
+    const bodies = stubApi({ body: { results: [] } })
+    await run(
+      'tvly search q --include-images --include-answer false ' +
+        '--include-raw-content text --days 3 --country japan',
+    )
+    const body = bodies[0] ?? {}
+    expect([
+      body.include_images,
+      body.include_answer,
+      body.include_raw_content,
+      body.days,
+      body.country,
+    ]).toEqual([true, false, 'text', 3, 'japan'])
+  })
+
+  it.each([
+    ['switch', '--include-images'],
+    ['optional', '--include-answer [value]'],
+    ['list', '--include-domains <list>'],
+    ['integer', '--max-results <n>'],
+    ['number', '--days <n>'],
+    ['value', '--country <value>'],
+  ])('spells a %s option as commander does', (kind, flags) => {
+    const flag = SEARCH_FLAGS.find((one) => one.kind === kind && flags.startsWith(one.flag))
+    expect(flag?.flags).toBe(flags)
+  })
+
   it('prints the answer unchanged under --json', async () => {
     stubApi({ body: { results: [], response_time: 1.0 } })
     expect(await run('tvly search q --json')).toEqual([
@@ -133,6 +162,33 @@ describe('tvly search', () => {
     const [code, out] = await run('tvly search one two')
     expect(code).toBe(4)
     expect(out.split('error: boom').length - 1).toBe(2)
+  })
+
+  const CAP = {
+    error: { code: 'keyless_daily', message: 'Daily cap reached', next_actions: [] },
+  }
+
+  it('stops the whole line when any query hits a keyless cap', async () => {
+    stubApi({ body: { query: 'one', results: [] } }, { status: 429, body: CAP })
+    const [code, out, err] = await run('tvly search one two')
+    expect([code, out]).toEqual([3, ''])
+    expect(err).toContain('  > Tavily rate limit reached.\n    Daily cap reached\n')
+  })
+
+  it('makes a capped query an error object under --json', async () => {
+    stubApi({ body: { query: 'one', results: [] } }, { status: 429, body: CAP })
+    const [code, out] = await run('tvly search one two --json')
+    const answers = JSON.parse(out) as { query: string; error: { code: string } }[]
+    expect(code).toBe(0)
+    expect(answers[1]?.query).toBe('two')
+    expect(answers[1]?.error.code).toBe('keyless_daily')
+  })
+
+  it('exits three when every query is over its limit', async () => {
+    stubApi({ status: 432, body: { detail: { error: 'limit' } } })
+    const [code, out] = await run('tvly search one two')
+    expect(code).toBe(3)
+    expect(out.split('error: limit').length - 1).toBe(2)
   })
 
   it('reads a query from stdin with a dash', async () => {

@@ -926,6 +926,19 @@
       }
     },
     {
+      "id": "hm_compose_attach_nonascii_name_spells_utf8_upper",
+      "seq": 562135,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "printf 'the résumé\\n' > '/scratch/résumé.txt'; himalaya message compose --to integ@example.com --body x --attach '/scratch/résumé.txt' | grep '^Content-Disposition'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Content-Disposition: attachment; filename*=UTF-8''r%C3%A9sum%C3%A9.txt\r\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "hm_compose_nonascii_serializes_like_python",
       "seq": 562117,
       "targets": [
@@ -1243,7 +1256,9 @@
     {
       "id": "hm_mailbox_list",
       "seq": 9940114,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya --json mailbox list | jq -c '.mailboxes[]'; himalaya --json mailbox ls --counts -w 40 | jq -c '.mailboxes[] | [.name, .role, .total, .unread]'; himalaya --json envelope list -m Inbox --page-size 20 | jq '.envelopes | length'",
       "expect": {
         "exit": 0,
@@ -1254,7 +1269,9 @@
     {
       "id": "hm_flag_add_set_remove",
       "seq": 9940115,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "flags() { himalaya --json envelope list | jq -c '.envelopes[] | select(.id == \"1\") | .flags | map(.iana)'; }; himalaya --json flag add 1 -f flagged --flag answered | jq -c .; flags; himalaya --json flag rm 1 -f answered | jq -c .; flags; himalaya --json flag set 1 -f seen | jq -c .; flags; himalaya --json flag add 1 -f nope; echo rc=$?; himalaya --json flag add -f seen; echo rc=$?; himalaya --json flag add x -f seen; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1265,7 +1282,9 @@
     {
       "id": "hm_attachment_list_and_download",
       "seq": 9940116,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya --json attachment list 1 | jq -c '.attachments[]'; himalaya --json attachment download 1 -d /scratch/att | jq -r '.attachments[].path'; cat /scratch/att/notes.txt; himalaya --json attachment dl 1 4 -d /scratch/att | jq -c '.attachments[] | [.id, .path]'; himalaya --json attachment download 1 9 -d /scratch/att2; echo rc=$?; himalaya --json attachment list 999; echo rc=$?; himalaya --json attachment list; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1274,9 +1293,51 @@
       }
     },
     {
+      "id": "hm_query_report_lists_escapes_and_counts_tabs_by_index",
+      "seq": 9940143,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya envelope search 'subject a\\x'; echo rc=$?; himalaya envelope search 'subject \"a\\'; echo rc=$?; himalaya envelope search $'subject\\t\\ta and\\tzz'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "Error: Error: cannot parse search emails query `subject a\\x`\n   ╭─[ query:1:11 ]\n   │\n 1 │ subject a\\x\n   │           ┬  \n   │           ╰── found 'x' expected '\\', ' ', '(', or ')'\n───╯\n\n\nSuggestions:\n - Run with --log-level to enable more verbose logs\nrc=1\nError: Error: cannot parse search emails query `subject \"a\\`\n   ╭─[ query:1:12 ]\n   │\n 1 │ subject \"a\\\n   │            │ \n   │            ╰─ found end of input expected '\\', '\"', ' ', '(', or ')'\n───╯\n\n\nSuggestions:\n - Run with --log-level to enable more verbose logs\nrc=1\nError: Error: cannot parse search emails query `subject\t\ta and\tzz`\n   ╭─[ query:1:8 ]\n   │\n 1 │ subject     a and  zz\n   │        ┬     \n   │        ╰───── found '\t' expected space after `subject`\n───╯\n\n\nSuggestions:\n - Run with --log-level to enable more verbose logs\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hm_message_add_reads_a_file_relative_to_the_cwd",
+      "seq": 9940142,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "mkdir -p /scratch/msgs && cd /scratch/msgs && printf 'From: a@example.com\\r\\nTo: b@example.com\\r\\nSubject: From a file\\r\\n\\r\\nbody\\r\\n' > note.eml && himalaya message add -m Archive -- note.eml | sed -E 's/[0-9]+/N/'; echo; himalaya --json envelope list -m Archive | jq -r '.envelopes[0].subject'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Message N successfully added\nFrom a file\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hm_attachment_download_without_dir_lands_in_the_cwd",
+      "seq": 9940117,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "conformance_skip": "himalaya downloads into ~/Downloads; a workspace has no home Downloads, so mirage uses the working directory",
+      "command": "mkdir -p /scratch/dl && cd /scratch/dl && himalaya --json attachment download 1 4 | jq -r '.attachments[].path'; cat /scratch/dl/notes.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/scratch/dl/notes.txt\ntravel spend trending up since march\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "hm_message_copy_move_delete",
       "seq": 9940138,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya --json message copy 2 --to Archive | jq -c .; himalaya --json envelope list -m Archive | jq '.envelopes | length'; himalaya --json msg mv 2 3 -t Archive | jq -c .; himalaya --json envelope list | jq -c '[.envelopes[].id]'; himalaya --json message cp 999 --to Archive | jq -c .; himalaya --json message move 4 --to Nope; echo rc=$?; himalaya --json envelope list | jq '.envelopes | length'; himalaya --json message delete 4 | jq -c .; himalaya --json envelope list -m Trash | jq -c '[.envelopes[].subject]'; ls /mail/Trash | wc -l; himalaya --json message rm -m Trash 1 | jq -c .; himalaya --json envelope list -m Trash | jq '.envelopes | length'; himalaya --json message move abc --to Archive; echo rc=$?; himalaya --json message copy 0 --to Archive; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1287,7 +1348,9 @@
     {
       "id": "hm_mailbox_list_skips_a_parent_that_holds_no_mail",
       "seq": 9940118,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "h2 --json mailbox list | jq -c '[.mailboxes[].name]'",
       "expect": {
         "exit": 0,
@@ -1298,7 +1361,9 @@
     {
       "id": "hm_envelope_order_is_arrival_and_ties_keep_mailbox_order",
       "seq": 9940119,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya --json message copy 1 --to Archive > /dev/null; himalaya --json envelope list -m Archive | jq -r '.envelopes[0].subject'; himalaya --json message copy 1 --to Archive > /dev/null; himalaya --json envelope search -m Archive subject Budget | jq -c '[.envelopes[].id | tonumber] | [length, . == sort]'; himalaya --json envelope search -m Archive subject Budget order by date desc | jq -c '[.envelopes[].id | tonumber] | . == sort'",
       "expect": {
         "exit": 0,
@@ -1309,7 +1374,9 @@
     {
       "id": "hm_attachment_names_inline_and_mailbox_flag",
       "seq": 9940120,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "h2 --json attachment ls -m Projects/2026 1 | jq -c '[.attachments[].id]'; h2 --json attachment list -m Projects/2026 -i 1 | jq -c '.attachments[] | [.id, .filename, .inline]'; h2 --json attachment download -m Projects/2026 1 3 -d /scratch/odd | jq -r '.attachments[].path'; h2 --json attachment download -m Projects/2026 1 3 -d /scratch/odd | jq -r '.attachments[].path'; h2 --json attachment download -m Projects/2026 1 4 -d /scratch/odd | jq -r '.attachments[].path'; h2 --json attachment download -m Projects/2026 1 5 -d /scratch/odd | jq -r '.attachments[].path'",
       "expect": {
         "exit": 0,
@@ -1320,7 +1387,9 @@
     {
       "id": "hm_flag_and_transfer_take_short_mailbox_flags",
       "seq": 9940121,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "h2 --json flag add -m Projects/2026 1 -f flagged | jq -c .; h2 --json flag set -m Projects/2026 1 -f seen -f flagged | jq -c .; h2 --json flag remove -m Projects/2026 1 -f seen | jq -c .; h2 --json message copy -f Projects/2026 1 -t Sent | jq -c .; h2 --json message move -f Projects/2026 1 -t Sent | jq -c .; h2 --json envelope list -m Projects/2026 | jq '.envelopes | length'",
       "expect": {
         "exit": 0,
@@ -1332,8 +1401,8 @@
       "id": "hm_text_listing_tables",
       "seq": 561980,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope list; himalaya mailbox list --counts; himalaya attachment list 1",
       "expect": {
         "exit": 0,
@@ -1345,8 +1414,8 @@
       "id": "hm_text_listing_squeezed_to_a_width",
       "seq": 561981,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope list -m Archive -w 40; himalaya envelope list -r --has-attachment -s 1",
       "expect": {
         "exit": 0,
@@ -1358,8 +1427,8 @@
       "id": "hm_text_notices_for_flags_and_transfers",
       "seq": 9940124,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya flag add 1 -f flagged; echo; himalaya flag remove 1 -f flagged; echo; himalaya flag set 1 -f seen; echo; himalaya message copy 1 -t Archive; himalaya message delete 999",
       "expect": {
         "exit": 0,
@@ -1371,8 +1440,8 @@
       "id": "hm_text_message_read_walks_the_parts",
       "seq": 561983,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya message read 1; himalaya message read -m Archive 1 --raw | head -3",
       "expect": {
         "exit": 0,
@@ -1384,8 +1453,8 @@
       "id": "hm_json_flag_is_global",
       "seq": 561986,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope list --json | jq -c '.envelopes | length'; himalaya envelope --json list | jq -c .queued; himalaya --json envelope list | jq -c '.queued'",
       "expect": {
         "exit": 0,
@@ -1397,8 +1466,8 @@
       "id": "hm_query_errors_point_at_the_failure",
       "seq": 561985,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope search subject; himalaya envelope search zzz; himalaya envelope search 'from x) y'; himalaya envelope search 'date 2026-13-01'; himalaya envelope search 'order by nope'; himalaya --json envelope search '(from x'; echo",
       "expect": {
         "exit": 0,
@@ -1410,8 +1479,8 @@
       "id": "hm_query_grammar_accepts_upstream_spellings",
       "seq": 561982,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope search 'from lila and not flag seen order by date desc'; himalaya envelope search 'after 2026-01-05'; himalaya envelope search 'subject \"Q2 Budget\"'; himalaya envelope search 'not (from lila or from ops)'",
       "expect": {
         "exit": 0,
@@ -1423,8 +1492,8 @@
       "id": "hm_message_add_reports_the_new_id",
       "seq": 9940129,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "printf 'From: a@example.com\\r\\nTo: b@example.com\\r\\nSubject: Added\\r\\n\\r\\nbody\\r\\n' | himalaya message add -m Archive -f flagged; echo; himalaya --json envelope list -m Archive | jq -c '.envelopes[0] | [.subject, (.flags | map(.iana))]'; himalaya message add 1 2>&1; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1436,8 +1505,8 @@
       "id": "hm_read_json_is_the_parsed_message",
       "seq": 561984,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya --json message read -m Archive 1; echo; himalaya --json message read -m Archive 1 --raw | jq -r .message | head -2",
       "expect": {
         "exit": 0,
@@ -1449,8 +1518,8 @@
       "id": "hm_compose_json_is_the_decoded_template",
       "seq": 9940131,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya --json message compose --to 'Ann Lee <a@b.com>' --cc x@y.com --subject Hi --body hello --signature sig; echo; himalaya --json message reply -m INBOX 1 --body mine -P none; echo",
       "expect": {
         "exit": 0,
@@ -1462,8 +1531,8 @@
       "id": "hm_reply_and_forward_derive_threading",
       "seq": 9940132,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya message reply -m INBOX 1 --body mine | grep -v -E '^(Message-ID|Date):'; echo; himalaya message forward -m Archive 1 --to x@y.com --subject Over | grep -v -E '^(Message-ID|Date):'",
       "expect": {
         "exit": 0,
@@ -1475,8 +1544,8 @@
       "id": "hm_compose_body_and_signature_files",
       "seq": 9940133,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "printf 'from a file\\n' > /scratch/body.txt; printf 'file sig\\n' > /scratch/sig.txt; himalaya message compose --to a@b.com --subject F --body-file /scratch/body.txt --signature-file /scratch/sig.txt | grep -v -E '^(Message-ID|Date):'",
       "expect": {
         "exit": 0,
@@ -1488,8 +1557,8 @@
       "id": "hm_read_seen_marks_the_message",
       "seq": 9940134,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya --json envelope list | jq -c '.envelopes[] | select(.id == \"2\") | .flags'; himalaya message read 2 > /dev/null; himalaya --json envelope list | jq -c '.envelopes[] | select(.id == \"2\") | .flags'; himalaya message read 2 --seen > /dev/null; himalaya --json envelope list | jq -c '.envelopes[] | select(.id == \"2\") | .flags | map(.iana)'",
       "expect": {
         "exit": 0,
@@ -1501,8 +1570,8 @@
       "id": "hm_usage_refusals_are_clap_shaped",
       "seq": 9940135,
       "targets": [
-            "cli-himalaya"
-          ],
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope 2>/dev/null; echo rc=$?; himalaya envelope list -p; echo rc=$?; himalaya envelope list -p x; echo rc=$?; himalaya message copy 1; echo rc=$?; himalaya message send hello; echo rc=$?; himalaya flag add 1 -f nope; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1513,7 +1582,9 @@
     {
       "id": "hm_query_report_shows_the_failing_line",
       "seq": 561987,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope search $'subject a\\nand\\n  zzz qq'; echo rc=$?; himalaya envelope search $'subject a\\r\\nand zzz'; himalaya envelope search $'subject a\\n\\n\\n\\n\\n\\n\\n\\n\\n\\nand zzz'; himalaya envelope search $'not\\nnot\\nnot'",
       "expect": {
         "exit": 1,
@@ -1524,7 +1595,9 @@
     {
       "id": "hm_query_report_counts_bytes_and_columns",
       "seq": 561988,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope search 'subject é zz'; himalaya envelope search 'subject é and'; himalaya envelope search 'not 日abc'; himalaya envelope search 'not é'; himalaya envelope search 'subject é z'; himalaya envelope search $'subject é x\\xcc\\x81'; himalaya envelope search $'not x\\xcc\\x81 y'",
       "expect": {
         "exit": 1,
@@ -1535,7 +1608,9 @@
     {
       "id": "hm_query_keyword_is_validated_and_searched",
       "seq": 561989,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya envelope search 'flag a\"b'; echo rc=$?; himalaya envelope search 'flag \"é\"'; echo rc=$?; himalaya --json envelope search 'flag custom' | jq -c .; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1546,7 +1621,9 @@
     {
       "id": "hm_query_line_break_in_a_pattern_finds_nothing",
       "seq": 561990,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "himalaya --json envelope search $'subject a\\nzzz' | jq -c .; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1557,7 +1634,9 @@
     {
       "id": "hm_attached_message_is_sized_by_its_own_bytes",
       "seq": 9940139,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "printf 'Subject: outer\\r\\nContent-Type: multipart/mixed; boundary=\"b\"\\r\\n\\r\\n--b\\r\\nContent-Type: message/rfc822\\r\\n\\r\\nSubject: inner\\r\\n\\r\\ninner body\\r\\n--b--\\r\\n' | himalaya message add -m Archive > /dev/null; id=$(himalaya --json envelope list -m Archive | jq -r '.envelopes[0].id'); himalaya --json attachment list -m Archive \"$id\" | jq -c '.attachments[] | [.mime, .size]'; himalaya attachment list -m Archive \"$id\"",
       "expect": {
         "exit": 0,
@@ -1581,7 +1660,9 @@
     {
       "id": "hm_read_refuses_a_message_nested_past_64_levels",
       "seq": 9940141,
-      "targets": ["cli-himalaya"],
+      "targets": [
+        "cli-himalaya"
+      ],
       "command": "{ for i in $(seq 65); do printf 'Content-Type: message/rfc822\\r\\n\\r\\n'; done; printf 'Subject: deep\\r\\n\\r\\nbody\\r\\n'; } | himalaya message add -m Archive > /dev/null; id=$(himalaya --json envelope list -m Archive | jq -r '.envelopes[0].id'); himalaya message read -m Archive \"$id\"; echo rc=$?",
       "expect": {
         "exit": 0,
@@ -1589,6 +1670,177 @@
         "stderr": ""
       },
       "conformance_skip": "mirage refuses a message nested past 64 levels, as rendering and freeing one walk the nesting on the stack; himalaya renders it"
+    },
+    {
+      "id": "hm_help_takes_no_value_at_the_root",
+      "seq": 9940144,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: himalaya --help\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_help_takes_no_value_in_a_group",
+      "seq": 9940145,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya envelope --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: himalaya envelope --help <COMMAND>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_after_a_pending_option",
+      "seq": 9940146,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message copy -f INBOX --to A --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: himalaya message copy --to <NAME> --from <NAME> --json [MESSAGE-IDS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_root_unknown_option_names_an_optional_command",
+      "seq": 9940147,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --bogus",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--bogus' found\n\nUsage: himalaya [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n"
+      },
+      "conformance_skip": "the gate's --config and --account join a root refusal's usage line"
+    },
+    {
+      "id": "hm_flag_value_names_a_given_required_option_first",
+      "seq": 9940148,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message copy --to A -f INBOX --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: himalaya message copy --to <NAME> --json [MESSAGE-IDS]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_names_groups_in_the_order_typed",
+      "seq": 9940149,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya flag add 1 --flag=seen --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: himalaya flag add --json <MESSAGE-IDS> <--flag <FLAG>>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_names_a_group_once_a_member_is_typed",
+      "seq": 9940150,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya envelope list -m INBOX -p 2 --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: himalaya envelope list --json <--mailbox <NAME>>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_names_the_root_group",
+      "seq": 9940151,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --json --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: himalaya --help <--json>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_keeps_an_empty_operand_square",
+      "seq": 9940152,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya attachment download 1 2 --dir=d --help=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--help' found; no more were expected\n\nUsage: himalaya attachment download --dir <PATH> --help <MESSAGE-ID> [ATTACHMENT-ID]...\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_flag_value_names_the_composer_group",
+      "seq": 9940153,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya message compose --to=a --json=x",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected value 'x' for '--json' found; no more were expected\n\nUsage: himalaya message compose --json <--from <ADDR>|--to <ADDR>|--cc <ADDR>|--bcc <ADDR>|--subject <TEXT>|--body <TEXT>|--body-file <PATH>|--attach <PATH>|--signature <TEXT>|--signature-file <PATH>|--save <MAILBOX>|--no-save|--send>\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_unknown_verb_keeps_a_word_spelling_the_slot",
+      "seq": 9940154,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya '<COMMAND>'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unrecognized subcommand '<COMMAND>'\n\nUsage: himalaya [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_unknown_option_keeps_a_word_spelling_the_slot",
+      "seq": 9940155,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya '--<COMMAND>'",
+      "conformance_skip": "the gate's --config and --account join a root refusal's usage line",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: unexpected argument '--<COMMAND>' found\n\nUsage: himalaya [OPTIONS] [COMMAND]\n\nFor more information, try '--help'.\n"
+      }
+    },
+    {
+      "id": "hm_help_names_the_optional_verb_slot",
+      "seq": 9940156,
+      "targets": [
+        "cli-himalaya"
+      ],
+      "command": "himalaya --help | grep '^Usage:'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Usage: himalaya [OPTIONS] [COMMAND]\n",
+        "stderr": ""
+      }
     }
   ]
 }
