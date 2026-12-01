@@ -930,6 +930,7 @@ def asking(sandbox):
                 "commands": {
                     "*": "allow",
                     "rm": {"decision": "ask", "reason": "sign-off"},
+                    "mv": {"decision": "ask", "reason": "sign-off"},
                 }
             }
         },
@@ -938,13 +939,20 @@ def asking(sandbox):
     )
 
 
-async def asked_rm(session, path="/data/x"):
-    result = await session.shell(f"rm {path}")
+async def asked(session, line):
+    result = await session.shell(line)
     assert (result.exit_code, await result.stderr_str()) == (
         126,
-        "rm: Permission denied\n",
+        f"{line.split()[0]}: Permission denied\n",
     )
     return result.decision.ask_id
+
+
+REFUSED = (
+    1,
+    "fake: this machine shows session first's view of the workspace; "
+    "give session second a machine of its own\n",
+)
 
 
 @pytest.mark.asyncio
@@ -954,7 +962,7 @@ async def test_a_pending_ask_leaves_sibling_sessions_on_the_machine():
     first = await ws.session("hermes-default-2222-0")
     second = await ws.session("hermes-default-2222-1")
     assert (await first.shell("python3 job.py")).exit_code == 0
-    await asked_rm(first)
+    await asked(first, "rm /data/x")
     result = await second.shell("python3 job.py")
     assert (result.exit_code, await result.stderr_str()) == (0, "")
     await ws.close()
@@ -975,23 +983,25 @@ async def test_an_answer_that_grants_nothing_lasting_shares(outcome, scope):
     first = await ws.session("first")
     second = await ws.session("second")
     assert (await first.shell("python3 job.py")).exit_code == 0
-    await ws.decisions.answer(await asked_rm(first), outcome, scope)
+    await ws.decisions.answer(
+        await asked(first, "rm /data/x"), outcome, scope
+    )
     result = await second.shell("python3 job.py")
     assert (result.exit_code, await result.stderr_str()) == (0, "")
     await ws.close()
 
 
 @pytest.mark.asyncio
-async def test_sessions_holding_one_session_grant_share_the_machine():
+async def test_sessions_holding_the_same_session_grants_share_the_machine():
     sandbox = FakeMachine("ssh")
     ws = asking(sandbox)
     first = await ws.session("first")
     second = await ws.session("second")
-    for session, paths in (
-        (first, ("/data/x", "/data/y")),
-        (second, ("/data/z",)),
+    for session, lines in (
+        (first, ("rm /data/x", "rm /data/y", "mv /data/a /data/b")),
+        (second, ("mv /data/a /data/b", "rm /data/z")),
     ):
-        for ask_id in [await asked_rm(session, path) for path in paths]:
+        for ask_id in [await asked(session, line) for line in lines]:
             await ws.decisions.answer(ask_id, Outcome.ALLOW, Scope.SESSION)
     assert (await first.shell("python3 job.py")).exit_code == 0
     result = await second.shell("python3 job.py")
@@ -1007,18 +1017,14 @@ async def test_a_session_grant_the_sibling_lacks_keeps_it_off_the_machine():
     second = await ws.session("second")
     assert (await first.shell("python3 job.py")).exit_code == 0
     await ws.decisions.answer(
-        await asked_rm(first), Outcome.ALLOW, Scope.SESSION
+        await asked(first, "rm /data/x"), Outcome.ALLOW, Scope.SESSION
     )
     result = await second.shell("python3 job.py")
-    assert (result.exit_code, await result.stderr_str()) == (
-        1,
-        "fake: this machine shows session first's view of the workspace; "
-        "give session second a machine of its own\n",
-    )
+    assert (result.exit_code, await result.stderr_str()) == REFUSED
     await ws.close()
 
 
-def op_grant(session_id, path):
+def op_answer(session_id, path, outcome):
     return Decision(
         id=path,
         session_id=session_id,
@@ -1028,22 +1034,22 @@ def op_grant(session_id, path):
         paths=(path,),
         reason="sign-off",
         rule=CommandRule(reason="sign-off"),
-        outcome=Outcome.ALLOW,
+        outcome=outcome,
         scope=Scope.ONCE,
     )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "held,lacked,shared",
+    "held,lacked",
     [
-        (("/data/x",), (), False),
-        (("/data/x",), ("/data/y",), False),
-        (("/data/x", "/data/y"), ("/data/y", "/data/x"), True),
+        ((Outcome.ALLOW,), ()),
+        ((), (Outcome.DENY,)),
+        ((Outcome.ALLOW,), (Outcome.ALLOW,)),
     ],
 )
-async def test_unspent_once_grants_on_served_ops_compare_by_path(
-    held, lacked, shared
+async def test_a_once_answer_on_a_served_op_keeps_its_session_apart(
+    held, lacked
 ):
     sandbox = FakeMachine("ssh")
     ws = asking(sandbox)
@@ -1051,20 +1057,13 @@ async def test_unspent_once_grants_on_served_ops_compare_by_path(
     second = await ws.session("second")
     assert (await first.shell("python3 job.py")).exit_code == 0
     ws.get_session("first").decisions = tuple(
-        op_grant("first", path) for path in held
+        op_answer("first", "/data/x", outcome) for outcome in held
     )
     ws.get_session("second").decisions = tuple(
-        op_grant("second", path) for path in lacked
+        op_answer("second", "/data/x", outcome) for outcome in lacked
     )
     result = await second.shell("python3 job.py")
-    refused = (
-        1,
-        "fake: this machine shows session first's view of the workspace; "
-        "give session second a machine of its own\n",
-    )
-    assert (result.exit_code, await result.stderr_str()) == (
-        (0, "") if shared else refused
-    )
+    assert (result.exit_code, await result.stderr_str()) == REFUSED
     await ws.close()
 
 
