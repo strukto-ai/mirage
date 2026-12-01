@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+from dataclasses import dataclass
 
 from mirage.accessor.notion import NotionAccessor
 from mirage.commands.cli.builtin.ntn.serde import serde_message
@@ -26,6 +27,7 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
 from mirage.core.notion.client import notion_request
+from mirage.io.memory import check_memory
 from mirage.io.types import ByteSource, IOResult, materialize
 from mirage.types import JsonValue, PathSpec
 
@@ -65,6 +67,24 @@ EMPTY_METHOD = (
 # rather than by a body source inferring it.
 METHODS = frozenset({"GET", "POST", "PATCH", "PUT", "DELETE"})
 
+# What one null an index pads an array with costs in the body sent: `null,`.
+NULL_BYTES = len("null,")
+
+
+@dataclass
+class Padding:
+    """The nulls one line's indexes have padded its body with so far.
+
+    Every padding is checked together with the ones before it, since each
+    alone fitting the room left says nothing of all of them together.
+    Mirrors TypeScript's ``Padding``.
+
+    Args:
+        nulls (int): how many there are.
+    """
+
+    nulls: int = 0
+
 
 class InlineRefusal(Exception):
     """One inline input the CLI could not interpret.
@@ -79,13 +99,19 @@ class InlineRefusal(Exception):
         self.detail = detail
 
 
-def assign(body: dict[str, JsonValue], path: str, value: JsonValue) -> None:
+def assign(
+    body: dict[str, JsonValue],
+    path: str,
+    value: JsonValue,
+    padding: Padding,
+) -> None:
     """Set a bracket path (`a[b][0][c]`) inside a request body.
 
     Args:
         body (dict[str, JsonValue]): the body being built.
         path (str): the assignment's left-hand side.
         value (JsonValue): the value to store at it.
+        padding (Padding): the nulls the body is padded with so far.
     """
     head, _, tail = path.partition("[")
     keys = [head]
@@ -94,52 +120,135 @@ def assign(body: dict[str, JsonValue], path: str, value: JsonValue) -> None:
     cursor: JsonValue = body
     for index, key in enumerate(keys[:-1]):
         step = keys[index + 1]
-        blank: JsonValue = [] if step == "" or step.isdigit() else {}
-        cursor = descend(cursor, key, blank)
-    place(cursor, keys[-1], value)
+        numbered = step.isascii() and step.isdigit()
+        blank: JsonValue = [] if step == "" or numbered else {}
+        cursor = descend(cursor, key, blank, padding)
+    place(cursor, keys[-1], value, padding)
 
 
-def descend(cursor: JsonValue, key: str, blank: JsonValue) -> JsonValue:
+def _json_kind(value: JsonValue) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    return "null" if value is None else "object"
+
+
+def _slot(
+    cursor: JsonValue, key: str
+) -> list[JsonValue] | dict[str, JsonValue]:
+    """Check that one bracket step can go into a container, as upstream does.
+
+    `[]` reaches the end of an array, `[3]` an index of one and any other
+    key a key of an object, and stepping into the wrong kind of value is
+    refused with upstream's words, the value shown as compact JSON. Only
+    ASCII digits make an index (`[01]` is 1); ntn reads `[١]` and `[+1]`
+    as keys.
+
+    Args:
+        cursor (JsonValue): the container the step goes into.
+        key (str): the step's key, empty for the end.
+
+    Returns:
+        list[JsonValue] | dict[str, JsonValue]: the container.
+    """
+    numbered = key.isascii() and key.isdigit()
+    access = "end" if key == "" else "index" if numbered else "key"
+    if access == "key" and isinstance(cursor, dict):
+        return cursor
+    if access != "key" and isinstance(cursor, list):
+        return cursor
+    shown = json.dumps(cursor, separators=(",", ":"), ensure_ascii=False)
+    wanted = "object" if access == "key" else "array"
+    raise InlineRefusal(
+        f"attempted to access {access} of non-{wanted} "
+        f"({_json_kind(cursor)}): {shown}"
+    )
+
+
+def _store(
+    container: list[JsonValue] | dict[str, JsonValue],
+    key: str,
+    value: JsonValue,
+    padding: Padding,
+) -> None:
+    """Store one value at a key, the end, or an index of a container.
+
+    An index past the end pads the array with nulls first, as upstream
+    does. Every slot it makes, with every one the line made before, is
+    counted as the ``null,`` the body will carry against the workspace's
+    memory budget before any is made, so neither one short word
+    (``rows[100000000]=x``) nor many (``a[2000000]=x b[2000000]=x``) can
+    build what the workspace has no room for.
+
+    Args:
+        container (list[JsonValue] | dict[str, JsonValue]): where it goes.
+        key (str): the key, empty for the end, or an index.
+        value (JsonValue): the value.
+        padding (Padding): the nulls the body is padded with so far.
+
+    Raises:
+        MemoryExhausted: the padding does not fit.
+    """
+    if isinstance(container, dict):
+        container[key] = value
+    elif key == "":
+        container.append(value)
+    else:
+        index = int(key)
+        added = max(index + 1 - len(container), 0)
+        check_memory(NULL_BYTES * (padding.nulls + added))
+        container.extend([None] * added)
+        padding.nulls += added
+        container[index] = value
+
+
+def descend(
+    cursor: JsonValue, key: str, blank: JsonValue, padding: Padding
+) -> JsonValue:
     """Walk one level into a body being built, creating the container.
+
+    A step onto nothing or onto a null creates `blank` there, and an
+    index past the end pads the array with nulls first, as upstream does.
 
     Args:
         cursor (JsonValue): the container to step into.
         key (str): the key or index at this level.
         blank (JsonValue): the container to create when absent.
+        padding (Padding): the nulls the body is padded with so far.
 
     Returns:
         JsonValue: the container one level down.
     """
-    if isinstance(cursor, list):
-        if key == "" or int(key) >= len(cursor):
-            cursor.append(blank)
-            return cursor[-1]
-        return cursor[int(key)]
-    if isinstance(cursor, dict):
-        if key not in cursor:
-            cursor[key] = blank
-        return cursor[key]
-    raise UsageError(f"cannot assign through {key}")
+    container = _slot(cursor, key)
+    if isinstance(container, dict):
+        if container.get(key) is None:
+            container[key] = blank
+        return container[key]
+    if key != "" and int(key) < len(container):
+        if container[int(key)] is None:
+            container[int(key)] = blank
+        return container[int(key)]
+    _store(container, key, blank, padding)
+    return container[-1]
 
 
-def place(cursor: JsonValue, key: str, value: JsonValue) -> None:
+def place(
+    cursor: JsonValue, key: str, value: JsonValue, padding: Padding
+) -> None:
     """Store the leaf value of a bracket path.
 
     Args:
         cursor (JsonValue): the container to store into.
         key (str): the key or index to store at.
         value (JsonValue): the value.
+        padding (Padding): the nulls the body is padded with so far.
     """
-    if isinstance(cursor, list):
-        if key == "" or int(key) >= len(cursor):
-            cursor.append(value)
-            return
-        cursor[int(key)] = value
-        return
-    if isinstance(cursor, dict):
-        cursor[key] = value
-        return
-    raise UsageError(f"cannot assign through {key}")
+    _store(_slot(cursor, key), key, value, padding)
 
 
 def classify(
@@ -147,6 +256,7 @@ def classify(
     body: dict[str, JsonValue],
     params: dict[str, str],
     headers: dict[str, str],
+    padding: Padding,
 ) -> None:
     """Sort one inline input into the body, query, or headers.
 
@@ -160,6 +270,7 @@ def classify(
         body (dict[str, JsonValue]): body accumulator.
         params (dict[str, str]): query accumulator.
         headers (dict[str, str]): header accumulator.
+        padding (Padding): the nulls the body is padded with so far.
     """
     if ":=" in token:
         name, _, raw = token.partition(":=")
@@ -171,7 +282,7 @@ def classify(
             raise InlineRefusal(
                 f"invalid JSON value in {rust_debug(token)}: {message}"
             )
-        assign(body, name, json.loads(raw))
+        assign(body, name, json.loads(raw), padding)
         return
     if "==" in token:
         name, _, raw = token.partition("==")
@@ -183,7 +294,7 @@ def classify(
         return
     if "=" in token:
         name, _, raw = token.partition("=")
-        assign(body, name, raw)
+        assign(body, name, raw, padding)
         return
     raise InlineRefusal(f"unexpected input: {rust_debug(token)}")
 
@@ -233,9 +344,10 @@ async def api(
     inline: dict[str, JsonValue] = {}
     params: dict[str, str] = {}
     headers: dict[str, str] = {}
+    padding = Padding()
     try:
         for token in texts[1:]:
-            classify(token, inline, params, headers)
+            classify(token, inline, params, headers, padding)
     except InlineRefusal as caught:
         return refusal(
             f"{INLINE_LEAD}{caught.detail}\n{INLINE_HINT}", REFUSAL_EXIT

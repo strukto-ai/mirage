@@ -14,6 +14,8 @@
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { LinearAccessor } from '../../../../accessor/linear.ts'
+import { LinearConfig } from '../../../../core/linear/config.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import { LinearAccount } from '../../../../../tests/core/linear/account.ts'
 import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
@@ -23,9 +25,16 @@ import { compileSpec } from '../../../spec/compile.ts'
 import { cliSpecFor } from '../../specs.ts'
 import { LINEAR } from './index.ts'
 import '../../../../clis/linear.ts'
+import { add as commentAdd } from './comment/add.ts'
+import { update as commentUpdate } from './comment/update.ts'
 import { addLabel } from './issue/add_label.ts'
+import { assign } from './issue/assign.ts'
 import { create } from './issue/create.ts'
+import { removeLabel } from './issue/remove_label.ts'
+import { setPriority } from './issue/set_priority.ts'
 import { setProject } from './issue/set_project.ts'
+import { transition } from './issue/transition.ts'
+import { update } from './issue/update.ts'
 import * as reads from './reads.ts'
 
 const DEC = new TextDecoder()
@@ -90,6 +99,21 @@ describe('linear tree', () => {
     expect(LINEAR.handlers[['issue', 'get'].join(' ')]?.write).toBe(false)
     expect(compileSpec(leaf('issue', 'get')).rest).not.toBeNull()
     expect(compileSpec(leaf('issue', 'list')).rest).toBeNull()
+  })
+
+  it("builds the install's accessor from its config", () => {
+    const build = LINEAR.accessor
+    const scoped = build(
+      LinearConfig.parse({
+        apiKey: 'k',
+        baseUrl: 'http://127.0.0.1:9',
+        timeout: 5,
+        teamIds: ['T1'],
+      }),
+    ) as LinearAccessor
+    expect(scoped.teamIds).toEqual(['T1'])
+    const plain = build(LinearConfig.parse({ apiKey: 'k' })) as LinearAccessor
+    expect(plain.teamIds).toBeNull()
   })
 })
 
@@ -175,5 +199,168 @@ describe('linear verbs', () => {
     await expect(reads.search(accessor, [], [], context())).rejects.toThrow(
       'a search query is required',
     )
+  })
+
+  function json(result: CommandFnResult): Promise<Record<string, unknown>> {
+    const [out] = unwrap(result)
+    return Promise.resolve(JSON.parse(DEC.decode(out as Uint8Array)) as Record<string, unknown>)
+  }
+
+  it('transition resolves a state name and takes a state id as is', async () => {
+    const accessor = linear.accessor()
+    expect(
+      (
+        await json(
+          await transition(
+            accessor,
+            [],
+            ['ENG-1'],
+            context({ flags: { state_name: 'In Review' } }),
+          ),
+        )
+      ).state_id,
+    ).toBe('ST2')
+    const teamsAsked = await linear.count('Teams')
+    await transition(accessor, [], ['ENG-1'], context({ flags: { state_id: 'ST1' } }))
+    expect(await linear.count('Teams')).toBe(teamsAsked)
+  })
+
+  it('set-priority forwards an integer', async () => {
+    const issue = await json(
+      await setPriority(linear.accessor(), [], ['ENG-1'], context({ flags: { priority: '3' } })),
+    )
+    expect(issue.priority).toBe(3)
+  })
+
+  it('comment add requires a body and drops the pipe newline', async () => {
+    const accessor = linear.accessor()
+    await expect(commentAdd(accessor, [], ['ENG-1'], context())).rejects.toThrow(
+      'comment body is required',
+    )
+    expect(await linear.count('CommentCreate')).toBe(0)
+    const comment = await json(
+      await commentAdd(
+        accessor,
+        [],
+        ['ENG-2'],
+        context({ stdin: new TextEncoder().encode('looks good\n') }),
+      ),
+    )
+    expect([comment.issue_id, comment.body]).toEqual(['ISSUE2', 'looks good'])
+  })
+
+  it('comment update names the issue', async () => {
+    const comment = await json(
+      await commentUpdate(
+        linear.accessor(),
+        [],
+        [],
+        context({ flags: { comment: 'CMT1', body: 'edited' } }),
+      ),
+    )
+    expect([comment.comment_id, comment.issue_key, comment.body]).toEqual([
+      'CMT1',
+      'ENG-1',
+      'edited',
+    ])
+  })
+
+  it('comment update passes an answer without its issue through as is', async () => {
+    const bare = new LinearAccessor({
+      graphql: () => Promise.resolve({ commentUpdate: { success: true, comment: { id: 'C9' } } }),
+    })
+    expect(
+      await json(
+        await commentUpdate(bare, [], [], context({ flags: { comment: 'C9', body: 'x' } })),
+      ),
+    ).toEqual({ id: 'C9' })
+  })
+
+  it('update reads the description from stdin and leaves it alone otherwise', async () => {
+    const accessor = linear.accessor()
+    const issue = await json(
+      await update(
+        accessor,
+        [],
+        ['ENG-2'],
+        context({ flags: { title: 'Renamed' }, stdin: new TextEncoder().encode('new body\n') }),
+      ),
+    )
+    expect([issue.title, issue.description]).toEqual(['Renamed', 'new body'])
+    const again = await json(
+      await update(accessor, [], ['ISSUE2'], context({ flags: { title: 'Again' } })),
+    )
+    expect(again.description).toBe('new body')
+    expect((await variablesOf('IssueUpdate')).at(-1)).toEqual({
+      id: 'ISSUE2',
+      input: { title: 'Again' },
+    })
+  })
+
+  it('assign looks an email up', async () => {
+    const accessor = linear.accessor()
+    const issue = await json(
+      await assign(
+        accessor,
+        [],
+        ['ENG-2'],
+        context({ flags: { assignee_email: 'alice@example.com' } }),
+      ),
+    )
+    expect(issue.assignee_id).toBe('USER1')
+    await expect(
+      assign(accessor, [], ['ENG-2'], context({ flags: { assignee_email: 'nobody@example.com' } })),
+    ).rejects.toThrow('nobody@example.com')
+  })
+
+  it('remove-label keeps every other label', async () => {
+    await removeLabel(linear.accessor(), [], ['ENG-2'], context({ flags: { label_name: 'chore' } }))
+    expect(await variablesOf('IssueUpdate')).toEqual([
+      { id: 'ISSUE2', input: { labelIds: ['L1'] } },
+    ])
+  })
+
+  it.each([
+    ['no state', transition, {}],
+    ['an unknown state', transition, { state_name: 'Shipped' }],
+    ['no label', addLabel, {}],
+    ['an unknown label', addLabel, { label_name: 'feature' }],
+    ['no project', setProject, {}],
+    ['an unknown project', setProject, { project_name: 'Gone' }],
+  ] as const)('never updates for %s', async (_name, leafFn, flags) => {
+    await expect(
+      leafFn(linear.accessor(), [], ['ENG-1'], context({ flags: { ...flags } })),
+    ).rejects.toThrow()
+    expect(await linear.count('IssueUpdate')).toBe(0)
+  })
+
+  it('issue create takes --description, or sends none', async () => {
+    const accessor = linear.accessor()
+    await create(
+      accessor,
+      [],
+      [],
+      context({ flags: { team: 'ENG', title: 'A', description: 'given' } }),
+    )
+    await create(accessor, [], [], context({ flags: { team: 'ENG', title: 'B' } }))
+    expect(await variablesOf('IssueCreate')).toEqual([
+      { input: { title: 'A', teamId: 'TEAM1', description: 'given' } },
+      { input: { title: 'B', teamId: 'TEAM1' } },
+    ])
+  })
+
+  it('add-label starts the list on an issue without labels', async () => {
+    await addLabel(linear.accessor(), [], ['FIN-9'], context({ flags: { label: 'L9' } }))
+    expect(await variablesOf('IssueUpdate')).toEqual([
+      { id: 'ISSUE9', input: { labelIds: ['L9'] } },
+    ])
+  })
+
+  it('takes label and project ids as typed', async () => {
+    const accessor = linear.accessor()
+    await addLabel(accessor, [], ['ENG-2'], context({ flags: { label: 'L1' } }))
+    await setProject(accessor, [], ['ENG-2'], context({ flags: { project: 'PROJ1' } }))
+    expect(await linear.count('TeamLabels')).toBe(0)
+    expect(await linear.count('TeamProjects')).toBe(0)
   })
 })

@@ -138,7 +138,7 @@ async function recordCreateBody(
 ): Promise<CommandFnResult> {
   noOperands(texts)
   const fields = fl.asStr('fields')
-  const table = fl.asStr('table') ?? ''
+  const table = fl.asStr('table', '')
   let cells: JsonObject[]
   let piped = false
   if (fields !== undefined) {
@@ -150,7 +150,7 @@ async function recordCreateBody(
   } else {
     throw new UsageError('--fields or records on stdin are required')
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   if (piped) cells = await writable(accessor, baseId, table, cells)
   const batches = createRecords(accessor, baseId, table, cells, {
     typecast: fl.asBool('typecast'),
@@ -166,7 +166,7 @@ async function recordUpdateBody(
 ): Promise<CommandFnResult> {
   const recordId = optionalOperand(texts)
   const fields = fl.asStr('fields')
-  const table = fl.asStr('table') ?? ''
+  const table = fl.asStr('table', '')
   if (recordId !== null && fields === undefined) {
     throw new UsageError('--fields is required with RECORD')
   }
@@ -187,7 +187,7 @@ async function recordUpdateBody(
   } else {
     throw new UsageError('RECORD --fields or records on stdin are required')
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   if (piped) cells = await writable(accessor, baseId, table, cells)
   const updates = ids.map((id, i): [string, JsonObject] => [id, cells[i] ?? {}])
   const batches = updateRecords(accessor, baseId, table, updates, {
@@ -211,8 +211,8 @@ async function recordDeleteBody(
   } else {
     throw new UsageError('RECORD or records on stdin are required')
   }
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
-  const batches = deleteRecords(accessor, baseId, fl.asStr('table') ?? '', recordIds)
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
+  const batches = deleteRecords(accessor, baseId, fl.asStr('table', ''), recordIds)
   return landed(batches, deletionsJsonl)
 }
 
@@ -230,8 +230,8 @@ async function commentAddBody(
     text = piped.endsWith('\n') ? piped.slice(0, -1) : piped
   }
   if (text === '') throw new UsageError('the comment text is empty')
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
-  const comment = await createComment(accessor, baseId, fl.asStr('table') ?? '', recordId, text)
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
+  const comment = await createComment(accessor, baseId, fl.asStr('table', ''), recordId, text)
   return [jsonBytes(normalizeComment(comment)), new IOResult()]
 }
 

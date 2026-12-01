@@ -13,10 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import dataclasses
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from mirage import Workspace
 from mirage.commands.cli.builtin.hf.download import (
     download_cmd,
     ensure_dir,
@@ -28,7 +30,8 @@ from mirage.core.hf_hub.client import HfHubError
 from mirage.core.hf_hub.repo import Absence
 from mirage.core.hf_hub.tree import parse_entry
 from mirage.io.types import materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
 from mirage.workspace.files import Files
 from tests.commands.cli.builtin.hf.conftest import leaf_args
 from tests.core.hf_hub.conftest import dir_row, file_row
@@ -151,6 +154,56 @@ async def test_download_creates_every_nested_level(
     made = [path for op, path, _ in calls if op == "mkdir"]
     assert made == ["/work/out", "/work/out/sub"]
     assert "/work/out/sub/b.json" in tree
+
+
+SHA = "c" * 40
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.download.head_commit")
+@patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+async def test_a_cache_download_lays_out_blobs_a_ref_and_snapshot_links(
+    mock_tree, mock_bytes, mock_head
+):
+    mock_tree.return_value = TREE
+    mock_bytes.return_value = b"payload"
+    mock_head.return_value = SHA
+    with Workspace({"/work": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
+        args = leaf_args(
+            texts=("acme/widget", "a.txt"),
+            flags={"cache_dir": PathSpec.from_str_path("/work/cache")},
+            vfs=files,
+        )
+        out, _ = await download_cmd(*args)
+        again, _ = await download_cmd(*args)
+        forced = leaf_args(
+            texts=("acme/widget", "a.txt"),
+            flags={
+                "cache_dir": PathSpec.from_str_path("/work/cache"),
+                "force_download": True,
+            },
+            vfs=files,
+        )
+        await download_cmd(*forced)
+        layout = await ws.shell(
+            "cd /work/cache/models--acme--widget && find . | sort && "
+            "cat refs/main && echo && cat snapshots/*/a.txt"
+        )
+        listing = (await materialize(layout.stdout)).decode()
+    snapshot = f"/work/cache/models--acme--widget/snapshots/{SHA}"
+    expected = f"{snapshot}/a.txt\n{snapshot}\n".encode()
+    assert await materialize(out) == expected
+    assert await materialize(again) == expected
+    # The second line found the blob and the link and fetched nothing; the
+    # forced one fetched again.
+    assert mock_bytes.await_count == 2
+    lines = listing.split("\n")
+    assert f"./snapshots/{SHA}/a.txt" in lines
+    assert "./refs/main" in lines
+    assert any(line.startswith("./blobs/") for line in lines)
+    assert lines[-2:] == [SHA, "payload"]
 
 
 @pytest.mark.asyncio
@@ -354,3 +407,98 @@ async def test_ensure_dir_tolerates_a_parent_another_worker_just_made():
         ensure_dir(Files(dispatch), PathSpec.from_str_path("/work/out")),
     )
     assert dirs == {"/work", "/work/out"}
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+async def test_a_named_file_is_fetched_whatever_exclude_says(
+    mock_tree, mock_bytes, view
+):
+    record, _, _, _ = view
+    mock_tree.return_value = TREE
+    mock_bytes.return_value = b"x"
+    text = await _text(
+        await download_cmd(
+            *leaf_args(
+                texts=("acme/widget", "a.txt"),
+                flags={
+                    "local_dir": PathSpec.from_str_path("/work/out"),
+                    "exclude": ["*.txt"],
+                },
+                vfs=record,
+            )
+        )
+    )
+    assert text == "/work/out/a.txt\n/work/out\n"
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+async def test_one_named_file_needs_no_pool_but_more_refuse_one_under_one(
+    mock_tree, mock_bytes, view
+):
+    """Upstream fetches one named file without a pool and hands any other
+    download to a thread pool, which refuses a size under 1."""
+    record, _, _, _ = view
+    mock_tree.return_value = TREE
+    mock_bytes.return_value = b"x"
+    flags = {
+        "local_dir": PathSpec.from_str_path("/work/out"),
+        "max_workers": 0,
+    }
+    text = await _text(
+        await download_cmd(
+            *leaf_args(texts=("acme/widget", "a.txt"), flags=flags, vfs=record)
+        )
+    )
+    assert text == "/work/out/a.txt\n/work/out\n"
+    with pytest.raises(UsageError, match="max_workers must be greater than 0"):
+        await download_cmd(
+            *leaf_args(
+                texts=("acme/widget", "a.txt", "sub/b.json"),
+                flags=flags,
+                vfs=record,
+            )
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "head,flags,env,snapshot",
+    [
+        (
+            SHA,
+            {},
+            {"HF_HUB_CACHE": "/work/hc"},
+            f"/work/hc/models--acme--widget/snapshots/{SHA}",
+        ),
+        (
+            "",
+            {"cache_dir": PathSpec.from_str_path("/work/cache")},
+            {},
+            "/work/cache/models--acme--widget/snapshots/main",
+        ),
+    ],
+    ids=["cache-from-the-environment", "no-head-commit"],
+)
+@patch("mirage.commands.cli.builtin.hf.download.head_commit")
+@patch("mirage.commands.cli.builtin.hf.download.hub_bytes")
+@patch("mirage.commands.cli.builtin.hf.download.fetch_tree")
+async def test_a_cache_download_finds_its_cache_and_names_its_snapshot(
+    mock_tree, mock_bytes, mock_head, head, flags, env, snapshot
+):
+    mock_tree.return_value = TREE
+    mock_bytes.return_value = b"x"
+    mock_head.return_value = head
+    with Workspace({"/work": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
+        accessor, paths, texts, ctx = leaf_args(
+            texts=("acme/widget", "a.txt"), flags=flags, vfs=files
+        )
+        out, _ = await download_cmd(
+            accessor, paths, texts, dataclasses.replace(ctx, env=env)
+        )
+        text = (await materialize(out)).decode()
+    assert text == f"{snapshot}/a.txt\n{snapshot}\n"

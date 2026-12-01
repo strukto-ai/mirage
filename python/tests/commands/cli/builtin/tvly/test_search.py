@@ -20,6 +20,7 @@ from yarl import URL
 
 from mirage import Workspace
 from mirage.commands.cli.builtin.tvly import TVLY
+from mirage.commands.cli.builtin.tvly.search import SEARCH_FLAGS
 from mirage.io.types import materialize
 from mirage.types import MountMode
 from mirage.vfs.ram.ram import RAMVFS
@@ -114,6 +115,47 @@ async def test_every_query_failing_exits_as_the_last_failure_class():
     assert out.count("error: boom") == 2
 
 
+CAP = {
+    "error": {
+        "code": "keyless_daily",
+        "message": "Daily cap reached",
+        "next_actions": [],
+    }
+}
+
+
+@pytest.mark.asyncio
+async def test_a_keyless_cap_on_any_query_stops_the_whole_line():
+    with aioresponses() as m:
+        m.post(SEARCH, payload={"query": "one", "results": []})
+        m.post(SEARCH, status=429, payload=CAP)
+        code, out, err = await run("tvly search one two", config={})
+    assert (code, out) == (3, "")
+    assert "  > Tavily rate limit reached.\n    Daily cap reached\n" in err
+
+
+@pytest.mark.asyncio
+async def test_a_capped_query_is_an_error_object_under_json():
+    with aioresponses() as m:
+        m.post(SEARCH, payload={"query": "one", "results": []})
+        m.post(SEARCH, status=429, payload=CAP)
+        code, out, _ = await run("tvly search one two --json", config={})
+    answers = json.loads(out)
+    assert code == 0
+    assert answers[1]["query"] == "two"
+    assert answers[1]["error"]["code"] == "keyless_daily"
+
+
+@pytest.mark.asyncio
+async def test_every_query_over_its_limit_exits_three():
+    with aioresponses() as m:
+        m.post(SEARCH, status=432, payload={"detail": {"error": "limit"}})
+        m.post(SEARCH, status=432, payload={"detail": {"error": "limit"}})
+        code, out, _ = await run("tvly search one two")
+    assert code == 3
+    assert out.count("error: limit") == 2
+
+
 @pytest.mark.asyncio
 async def test_a_query_from_stdin_with_a_dash():
     with aioresponses() as m:
@@ -186,3 +228,41 @@ async def test_a_bare_dash_o_names_its_file_under_dot_tavily():
 async def test_a_refused_line_answers_as_tvly_does(line, stderr):
     code, out, err = await run(line)
     assert (code, out, err) == (2, "", stderr)
+
+
+@pytest.mark.asyncio
+async def test_a_switch_is_sent_as_true_and_each_other_kind_as_it_reads():
+    with aioresponses() as m:
+        m.post(SEARCH, payload={"results": []})
+        await run(
+            "tvly search q --include-images --include-answer false "
+            "--include-raw-content text --days 3 --country japan"
+        )
+        body = m.requests[("POST", URL(SEARCH))][0].kwargs["json"]
+    assert [
+        body["include_images"],
+        body["include_answer"],
+        body["include_raw_content"],
+        body["days"],
+        body["country"],
+    ] == [True, False, "text", 3, "japan"]
+
+
+@pytest.mark.parametrize(
+    "kind,flags",
+    [
+        ("switch", "--include-images"),
+        ("optional", "--include-answer [value]"),
+        ("list", "--include-domains <list>"),
+        ("integer", "--max-results <n>"),
+        ("number", "--days <n>"),
+        ("value", "--country <value>"),
+    ],
+)
+def test_each_option_kind_is_spelled_as_commander_does(kind, flags):
+    flag = next(
+        one
+        for one in SEARCH_FLAGS
+        if one.kind == kind and flags.startswith(one.flag)
+    )
+    assert flag.flags == flags

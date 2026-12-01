@@ -30,7 +30,7 @@ async def reply(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await reply_message(
         accessor.token_manager,
-        fl.as_str("message_id") or "",
-        fl.as_str("body") or "",
+        fl.as_str("message_id", ""),
+        fl.as_str("body", ""),
     )
     return compact_json_bytes(result), IOResult()

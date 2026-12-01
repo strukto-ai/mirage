@@ -28,5 +28,5 @@ async def member_info(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    user = await get_user_profile(accessor, fl.as_str("user") or "")
+    user = await get_user_profile(accessor, fl.as_str("user", ""))
     return compact_json_bytes(user), IOResult()

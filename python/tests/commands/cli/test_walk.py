@@ -17,12 +17,19 @@ from dataclasses import replace
 import pytest
 
 from mirage.commands.cli import CLI, CLIHandler, walk
+from mirage.commands.cli.builtin.ast_grep import AST_GREP
+from mirage.commands.cli.builtin.gh import GH
+from mirage.commands.cli.builtin.git import GIT
+from mirage.commands.cli.builtin.himalaya import HIMALAYA
+from mirage.commands.cli.builtin.ntn import NTN
+from mirage.commands.cli.builtin.tvly import TVLY
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import (
     env_names,
     find_child,
     find_node,
     invoked_env_names,
+    leaf_options,
     leaf_parse,
     node_help,
     owns_argv,
@@ -865,6 +872,275 @@ def test_supplied_environment_scan_skips_the_complete_group_argument():
     assert supplied_env_names(
         ARITY_TREE, ["--output=x", "run", "--token", "secret"]
     ) == frozenset({"OUTPUT", "TOKEN"})
+
+
+KIND_TREE = CommandSpec(
+    name="tool",
+    arguments=(
+        Argument("-v", "--verbose", action="store_true", env="VERBOSE"),
+        Argument("-n", "--name", env="NAME"),
+        Argument("-c", "--color", nargs="?", env="COLOR"),
+        Argument("-d", nargs="?", env="DIGITS"),
+    ),
+    subcommands=(
+        CommandSpec(name="run"),
+        CommandSpec(
+            name="exec",
+            arguments=(
+                Argument("--token", env="TOKEN"),
+                Argument("ARGS", nargs="REMAINDER"),
+            ),
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "words, claimed",
+    [
+        (["--verbose", "run"], {"VERBOSE"}),
+        (["--name=x", "run"], {"NAME"}),
+        (["--color", "auto", "run"], {"COLOR"}),
+        (["--color=auto", "run"], {"COLOR"}),
+        (["-d5", "run"], {"DIGITS"}),
+        (["-c", "auto", "run"], {"COLOR"}),
+        (["-v", "run"], {"VERBOSE"}),
+        (["--name", "x", "nope", "--verbose"], {"NAME"}),
+        (["exec", "--token", "t", "ls", "--verbose"], {"TOKEN"}),
+        (["--verbose", "run", "x"], {"VERBOSE"}),
+    ],
+)
+def test_supplied_env_names_reads_each_option_kind(words, claimed):
+    # A variable is claimed only when its option is certainly consumed,
+    # and the scan stops at a word that ends option parsing: a verb
+    # that matches nothing, or an operand under a remainder leaf.
+    assert supplied_env_names(KIND_TREE, words) == claimed
+
+
+@pytest.mark.parametrize(
+    "words",
+    [["--verbose=x", "run"], ["-x", "run"], ["--name"], ["--help", "run"]],
+)
+def test_supplied_env_names_claims_nothing_for_a_word_in_doubt(words):
+    assert supplied_env_names(KIND_TREE, words) == frozenset()
+
+
+CLAP_FOOTER = "\n\nFor more information, try '--help'.\n"
+
+
+CLAP_VALUE = "error: unexpected value 'x' for '--help' found; no more were "
+
+
+# Each line and what the real program answers it with, as integ's
+# hm_unknown_verb, hm_unknown_group_verb, hm_help_takes_no_value_at_the_root,
+# hm_flag_value_names_the_root_group, ast_grep_unknown_verb,
+# ast_grep_help_takes_no_value, git_stash_refuses_an_unknown_option and
+# gh_help_unknown_topic pin it: clap's usage line says [COMMAND] at a root
+# whose verb may be left out and <COMMAND> everywhere else, while the word
+# refused stays as typed even when it spells that slot, a value on a
+# group's flag names what the group took and the groups it opened, git
+# words a group's option in parse-options' words, and cobra suggests the
+# verb a typo is closest to.
+@pytest.mark.parametrize(
+    ("cli", "words", "code", "message"),
+    [
+        (
+            "himalaya",
+            ["bogus"],
+            2,
+            "error: unrecognized subcommand 'bogus'\n\n"
+            "Usage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["--bogus"],
+            2,
+            "error: unexpected argument '--bogus' found\n\n"
+            "Usage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["<COMMAND>"],
+            2,
+            "error: unrecognized subcommand '<COMMAND>'\n\n"
+            "Usage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["--<COMMAND>"],
+            2,
+            "error: unexpected argument '--<COMMAND>' found\n\n"
+            "Usage: himalaya [OPTIONS] [COMMAND]" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["--help=x"],
+            2,
+            CLAP_VALUE + "expected\n\nUsage: himalaya --help" + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["--json", "--help=x"],
+            2,
+            CLAP_VALUE
+            + "expected\n\nUsage: himalaya --help <--json>"
+            + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["envelope", "--help=x"],
+            2,
+            CLAP_VALUE
+            + "expected\n\nUsage: himalaya envelope --help <COMMAND>"
+            + CLAP_FOOTER,
+        ),
+        (
+            "ast-grep",
+            ["frob"],
+            2,
+            "error: unrecognized subcommand 'frob'\n\n"
+            "Usage: ast-grep [OPTIONS] <COMMAND>" + CLAP_FOOTER,
+        ),
+        (
+            "ast-grep",
+            ["--help=x"],
+            2,
+            CLAP_VALUE
+            + "expected\n\nUsage: ast-grep --help <COMMAND>"
+            + CLAP_FOOTER,
+        ),
+        (
+            "himalaya",
+            ["envelope", "bogus"],
+            2,
+            "error: unrecognized subcommand 'bogus'\n\n"
+            "Usage: himalaya envelope [OPTIONS] <COMMAND>" + CLAP_FOOTER,
+        ),
+        (
+            "git",
+            ["stash", "--bogus"],
+            129,
+            "error: unknown option `bogus'\nusage: git stash list\n"
+            "   or: git stash show [<diff-options>] [<stash>]\n\n",
+        ),
+        (
+            "gh",
+            ["pr", "lizt"],
+            1,
+            'unknown command "lizt" for "gh pr"\n\nDid you mean this?\n'
+            "\tlist\n\nUsage:  gh pr <command> [flags]\n\n"
+            "Available commands:\n  checks\n  close\n  comment\n  create\n"
+            "  diff\n  edit\n  list\n  lock\n  merge\n  ready\n  reopen\n"
+            "  revert\n  review\n  status\n  unlock\n  update-branch\n"
+            "  view\n\n",
+        ),
+    ],
+)
+def test_a_group_refusal_answers_as_the_real_program_does(
+    cli, words, code, message
+):
+    spec = {"himalaya": HIMALAYA, "ast-grep": AST_GREP, "git": GIT, "gh": GH}[
+        cli
+    ].spec
+    result = walk(cli, spec, words)
+    assert result.leaf is None
+    assert (result.exit_code, result.stream, result.output.decode()) == (
+        code,
+        "stderr",
+        message,
+    )
+
+
+# A bare clap root answers by whether its verb may be left out: himalaya
+# prints its help on stdout and exits 0, ntn refuses the line with its
+# help on stderr and exit 2, as each real program does. The help's usage
+# line names the verb slot as the refusals do, [COMMAND] where it may be
+# left out, as `himalaya --help` and `ntn --help` print it.
+@pytest.mark.parametrize(
+    ("cli", "stream", "code", "usage"),
+    [
+        ("himalaya", "stdout", 0, "Usage: himalaya [OPTIONS] [COMMAND]"),
+        ("ntn", "stderr", 2, "Usage: ntn [OPTIONS] <COMMAND>"),
+    ],
+)
+def test_a_bare_clap_root_answers_by_whether_its_verb_is_optional(
+    cli, stream, code, usage
+):
+    spec = {"himalaya": HIMALAYA, "ntn": NTN}[cli].spec
+    result = walk(cli, spec, [])
+    assert result.leaf is None
+    assert (result.stream, result.exit_code) == (stream, code)
+    assert result.output.decode() == node_help(cli, spec, UsageStyle.CLAP)
+    assert result.output.decode().splitlines()[2] == usage
+
+
+# ast-grep runs `run` when the line opens with an option no verb owns, as
+# `ast-grep -p PATTERN` does; a verb or the root's own help still wins.
+def test_a_default_command_root_hands_a_leading_option_to_its_first_verb():
+    run = walk("ast-grep", AST_GREP.spec, ["-p", "foo", "a.py"])
+    assert run.leaf is not None
+    assert (run.path, run.leaf.name, run.argv) == (
+        ("run",),
+        "run",
+        ("-p", "foo", "a.py"),
+    )
+    assert walk("ast-grep", AST_GREP.spec, ["scan"]).path == ("scan",)
+    assert walk("ast-grep", AST_GREP.spec, ["--help"]).leaf is None
+
+
+# ast-grep 0.51.3 picks `run` only when the line opens with an option and
+# names a trigger, `--pattern` or `--kind`, in any spelling clap reads.
+@pytest.mark.parametrize(
+    "argv,leaf",
+    [
+        (["--pattern=foo", "src"], "run"),
+        (["-l", "ts", "-k", "call_expression", "src"], "run"),
+        (["-l", "ts", "src"], None),
+        (["src", "-p", "foo"], None),
+        (["-l", "ts", "-pfoo", "src"], None),
+    ],
+    ids=[
+        "long-with-value",
+        "short-after-another",
+        "no-trigger",
+        "operand-first",
+        "attached-short",
+    ],
+)
+def test_a_default_command_root_runs_its_verb_only_on_a_trigger(argv, leaf):
+    found = walk("ast-grep", AST_GREP.spec, argv).leaf
+    assert (found.name if found is not None else None) == leaf
+
+
+# What a leaf's write_when is read against: a clustered short option counts
+# as the long one it spells, so `-Ul` is a write as `-U` is.
+def test_every_option_of_a_clustered_word_counts_toward_what_a_leaf_carries():
+    result = walk(
+        "ast-grep",
+        AST_GREP.spec,
+        ["run", "-p", "x", "-r", "y", "-Ul", "ts", "src"],
+    )
+    assert set(leaf_options(AST_GREP, result, "/")) == {
+        "--pattern",
+        "--rewrite",
+        "--update-all",
+        "--lang",
+    }
+
+
+# commander reads the rest of the line before it counts a group's
+# operands, so a --help after a stray word still prints the help.
+def test_a_commander_group_prints_its_help_for_help_after_a_stray_operand():
+    help_ = walk("tvly", TVLY.spec, ["--help"])
+    late = walk("tvly", TVLY.spec, ["frob", "--json", "--help"])
+    assert (late.leaf, late.exit_code, late.stream) == (None, 0, "stdout")
+    assert late.output == help_.output
+
+
+def test_git_dash_h_at_the_root_prints_the_help():
+    result = walk("git", GIT.spec, ["-h"])
+    assert (result.exit_code, result.stream) == (0, "stdout")
+    assert result.output.decode().splitlines()[0] == "git: Content tracker"
 
 
 def test_group_help_and_abbreviation_settings_apply_to_the_whole_node():

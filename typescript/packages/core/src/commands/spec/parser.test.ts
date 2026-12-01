@@ -495,6 +495,23 @@ describe('parseCommand — unknown dash tokens warn and drop', () => {
     ).toEqual(['--frobnicate'])
   })
 
+  // A flag the node declares, handed a value, is still that flag misused
+  // rather than a word for the program: clap refuses `--json=x` with its
+  // "unexpected value" even on a node that forwards the words it does not
+  // know, as himalaya's `envelope search --json=x` does.
+  it('still refuses a value on a declared flag under unknownIsOperand', () => {
+    const spec = new CommandSpec({
+      arguments: [
+        new Argument('--json', { action: 'store_true' }),
+        new Argument('texts', { metavar: '', nargs: '*' }),
+      ],
+    })
+    const parsed = parseCommand(spec, ['--json=x', '--other=y'], '/', 'pager', undefined, true)
+    expect(parsed.invalidOptions).toEqual(['--json=x'])
+    expect(parsed.optionErrorKinds).toEqual(['unexpected_value'])
+    expect(parsed.texts()).toEqual(['--other=y'])
+  })
+
   // The very same spec parsed without the flag is the other answer, which is
   // what makes the call the deciding fact: nothing about the grammar, and
   // nothing carried on the spec, tells the two apart.

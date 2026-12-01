@@ -14,15 +14,31 @@
 
 import pytest
 
+from mirage.commands.cli.builtin.himalaya import HIMALAYA
 from mirage.commands.cli.refusal import (
     ARGPARSE_EXIT,
+    _seen_usage,
+    clap_conflict,
+    clap_missing,
     clap_missing_operands,
+    clap_option,
+    clap_stray_operand,
     clap_supplied,
+    clap_usage,
+    clap_value_refusal,
+    directory_refusal,
     git_option_refusal,
     git_usage,
     leaf_refusal,
 )
+from mirage.commands.cli.types import GroupedCommand
+from mirage.commands.cli.walk import find_node, leaf_parse, parse_leaf, walk
+from mirage.commands.spec.help import argparse_help
+from mirage.commands.spec.parser import parse_command
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.errors.types import FsCondition
+from mirage.shell.bytes import encode_text
+from mirage.workspace.executor.command.flags import option_error, parse_flags
 from mirage.workspace.executor.command.types import ParsedCommand
 
 ARGPARSE_MESSAGE = b"gws gmail: unrecognized option '--nosuch'\n"
@@ -277,6 +293,51 @@ def test_clap_usage_appends_env_sourced_options_after_the_typed_ones():
     assert clap_supplied(spec, ["--json"], {}) == ["--json"]
 
 
+def test_clap_usage_skips_a_dest_the_leaf_does_not_declare():
+    spec = CommandSpec(arguments=(Argument("--limit", type="int"),))
+    assert clap_supplied(spec, ["--nope", "--limit"], {}) == [
+        "--limit <LIMIT>"
+    ]
+
+
+def test_clap_usage_names_an_optional_rest_slot_with_its_ellipsis():
+    spec = CommandSpec(
+        arguments=(Argument("PATH"), Argument("BODY", nargs="*"))
+    )
+    assert clap_missing_operands("tool send", spec, ["PATH"], [], {}) == (
+        b"error: the following required arguments were not provided:\n"
+        b"  <PATH>\n\nUsage: tool send <PATH> [BODY]...\n\n"
+        b"For more information, try '--help'.\n"
+    )
+
+
+# clap's own usage shows [OPTIONS] only for an option a line may leave out
+# (clap_builder 4.6.7's needs_options_tag): a required one, a member of the
+# required group, and help do not count, so a leaf of only those shows
+# none, and one optional option brings it back.
+def test_clap_usage_lists_options_only_when_one_may_be_left_out():
+    only_required = GroupedCommand(
+        name="run",
+        required_group=("--pattern",),
+        arguments=(
+            Argument("-p", "--pattern", metavar="PATTERN"),
+            Argument("--lang", required=True, metavar="LANG"),
+            Argument("-h", "--help", action="store_true"),
+            Argument("FILE"),
+        ),
+    )
+    with_optional = GroupedCommand(
+        name="run",
+        required_group=("--pattern",),
+        arguments=(*only_required.arguments, Argument("--color")),
+    )
+    tail = "--lang <LANG> <--pattern <PATTERN>> <FILE>"
+    assert clap_usage("x run", only_required) == f"Usage: x run {tail}"
+    assert clap_usage("x run", with_optional) == (
+        f"Usage: x run [OPTIONS] {tail}"
+    )
+
+
 def test_clap_usage_omits_a_merely_defaulted_option():
     # GNU-style defaults are invisible to clap's usage line: only what
     # the line carried (or an env supplied) is echoed. The parser hands
@@ -290,10 +351,476 @@ def test_clap_usage_omits_a_merely_defaulted_option():
     assert clap_supplied(spec, [], {}) == []
 
 
+# A clap leaf whose matcher is one of a required group, beside a flag, an
+# option with an optional value, a required option and two operand slots.
+GROUPED = GroupedCommand(
+    name="run",
+    required_group=("--pattern", "--kind"),
+    arguments=(
+        Argument("-p", "--pattern", metavar="PATTERN"),
+        Argument("-k", "--kind", metavar="KIND"),
+        Argument("-r", "--rewrite", metavar="FIX"),
+        Argument("--color", nargs="?", metavar="WHEN"),
+        Argument("-U", "--update-all", action="store_true"),
+        Argument("--lang", required=True, metavar="LANG"),
+        Argument("file", metavar="FILE"),
+        Argument("paths", nargs="*", metavar="PATHS"),
+    ),
+)
+GROUP = "<--pattern <PATTERN>|--kind <KIND>>"
+
+
+@pytest.mark.parametrize(
+    "name,shown",
+    [
+        ("--update-all", "--update-all"),
+        ("--color", "--color[=<WHEN>]"),
+        ("--rewrite", "--rewrite <FIX>"),
+    ],
+    ids=["flag", "optional-value", "value"],
+)
+def test_clap_names_an_option_by_what_it_takes(name, shown):
+    opt = next(a for a in GROUPED.arguments if a.names[-1] == name)
+    assert clap_option(opt) == shown
+
+
+@pytest.mark.parametrize(
+    "spec,kwargs,usage",
+    [
+        (
+            GROUPED,
+            {},
+            f"Usage: x run [OPTIONS] --lang <LANG> {GROUP} <FILE> [PATHS]...",
+        ),
+        (
+            GROUPED,
+            {
+                "used": ["--update-all", "--pattern"],
+                "missing": ["--rewrite"],
+                "operands": 2,
+            },
+            "Usage: x run --lang <LANG> --rewrite <FIX> --update-all "
+            f"{GROUP} <FILE> <PATHS>...",
+        ),
+        (
+            GROUPED,
+            {
+                "used": ["--rewrite", "--color"],
+                "dropped": ["--color"],
+                "operands": 1,
+            },
+            f"Usage: x run --lang <LANG> --rewrite <FIX> {GROUP} <FILE> [PATHS]...",
+        ),
+        (
+            CommandSpec(
+                name="exec", arguments=(Argument("cmd", nargs="REMAINDER"),)
+            ),
+            {},
+            "Usage: x run [-- <cmd>...]",
+        ),
+    ],
+    ids=["own", "required-then-typed", "conflict-dropped", "remainder"],
+)
+def test_clap_usage_lists_what_is_required_then_what_the_line_used(
+    spec, kwargs, usage
+):
+    # The required options, then what a typed option requires, then the
+    # used options in typed order, the group in place of its members, and
+    # operand slots angled once typed: clap_builder 4.6.7 prints these
+    # lines for this grammar (a typed --update-all requiring --rewrite),
+    # as ast-grep 0.51.3 and himalaya 2.2.1 do for theirs.
+    assert clap_usage("x run", spec, **kwargs) == usage
+
+
+def test_clap_conflict_names_the_earlier_option_and_drops_the_later():
+    assert clap_conflict(
+        "x run", GROUPED, "--pattern", "--kind", ["--pattern", "--kind"], 1
+    ) == (
+        "error: the argument '--pattern <PATTERN>' cannot be used with "
+        f"'--kind <KIND>'\n\nUsage: x run --lang <LANG> {GROUP} <FILE> "
+        "[PATHS]...\n\nFor more information, try '--help'.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "spec,missing,conditional,group,listed,usage",
+    [
+        (
+            GROUPED,
+            ["--rewrite"],
+            [],
+            True,
+            f"  --rewrite <FIX>\n  {GROUP}\n",
+            "Usage: x run --lang <LANG> --rewrite <FIX> --update-all "
+            f"{GROUP} <FILE> [PATHS]...",
+        ),
+        (
+            GROUPED,
+            [],
+            ["--rewrite"],
+            True,
+            f"  --rewrite <FIX>\n  {GROUP}\n",
+            "Usage: x run --lang <LANG> --update-all --rewrite <FIX> "
+            f"{GROUP} <FILE> [PATHS]...",
+        ),
+        (
+            CommandSpec(
+                name="plain",
+                arguments=(Argument("--lang", required=True, metavar="LANG"),),
+            ),
+            ["--lang"],
+            [],
+            False,
+            "  --lang <LANG>\n",
+            "Usage: x run --lang <LANG>",
+        ),
+    ],
+    ids=[
+        "required-option-and-group",
+        "conditional-option-and-group",
+        "option",
+    ],
+)
+def test_clap_missing_lists_the_options_then_the_group(
+    spec, missing, conditional, group, listed, usage
+):
+    # clap_builder 4.6.7 on this grammar: --rewrite required by a typed
+    # --update-all (`requires`) is named before it in the usage line; one
+    # required once --update-all is typed (`required_if_eq`) after it.
+    assert clap_missing(
+        "x run", spec, missing, group, ["--update-all"], 0, conditional
+    ) == (
+        "error: the following required arguments were not provided:\n"
+        f"{listed}\n{usage}\n\nFor more information, try '--help'.\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "argv,word,usage",
+    [
+        (["--bogus"], "--bogus", f"[OPTIONS] --lang <LANG> {GROUP} <FILE>"),
+        (["-p", "a", "--bogus=1"], "--bogus", f"--lang <LANG> {GROUP} <FILE>"),
+        (["f", "--bogus"], "--bogus", f"--lang <LANG> {GROUP} <FILE>"),
+        (["-p", "a"], "--gone", f"[OPTIONS] --lang <LANG> {GROUP} <FILE>"),
+    ],
+    ids=["first-word", "after-an-option", "after-an-operand", "not-typed"],
+)
+def test_an_unknown_argument_s_usage_rebuilds_what_came_before_it(
+    argv, word, usage
+):
+    # clap prints the leaf's own usage when nothing came before the word.
+    assert _seen_usage("x run", GROUPED, argv, word) == (
+        f"Usage: x run {usage} [PATHS]..."
+    )
+
+
+# A clap leaf with the groups clap's derive makes beside a required
+# option: a one-member group, a group holding a member this grammar leaves
+# out (named as clap prints it), an optional operand and one clap lets go
+# empty.
+VALUED = GroupedCommand(
+    name="copy",
+    groups=(("--mailbox",), ("--json", "--plain")),
+    empty_operands=("EXTRA",),
+    arguments=(
+        Argument("-j", "--json", action="store_true"),
+        Argument("--quiet", action="store_true"),
+        Argument("-m", "--mailbox", metavar="NAME"),
+        Argument("-t", "--to", required=True, metavar="NAME"),
+        Argument("-f", "--from", metavar="NAME"),
+        Argument("SOURCE", nargs="?"),
+        Argument("EXTRA", nargs="*"),
+    ),
+)
+SLOTS = "[SOURCE] [EXTRA]..."
+
+
+# What clap 4.6's write_args prints for a refused `--quiet=x`: every
+# required option first, given or not, then the options clap has taken,
+# the flag, the groups in the order a member was typed, then the operand
+# slots. clap commits a value only when it reads the next argument, so
+# an option whose value is the last word, or the operand typed last, is
+# not counted; a committed operand is angled unless it may be empty.
+@pytest.mark.parametrize(
+    "argv,usage",
+    [
+        ([], f"--to <NAME> --quiet {SLOTS}"),
+        (
+            ["-f", "B", "--to", "A"],
+            f"--to <NAME> --from <NAME> --quiet {SLOTS}",
+        ),
+        (["--to", "A", "-f", "B"], f"--to <NAME> --quiet {SLOTS}"),
+        (["--quiet"], f"--to <NAME> --quiet {SLOTS}"),
+        (["-jf", "B"], f"--to <NAME> --quiet <--json|--plain> {SLOTS}"),
+        (["s"], f"--to <NAME> --quiet {SLOTS}"),
+        (
+            ["s", "e", "--json"],
+            "--to <NAME> --quiet <--json|--plain> <SOURCE> [EXTRA]...",
+        ),
+        (
+            ["s", "e", "e", "--json"],
+            "--to <NAME> --quiet <--json|--plain> <SOURCE> [EXTRA]...",
+        ),
+        (
+            ["--json", "-m", "M", "--from=B"],
+            "--to <NAME> --from <NAME> --quiet <--json|--plain> "
+            f"<--mailbox <NAME>> {SLOTS}",
+        ),
+    ],
+    ids=[
+        "nothing-typed",
+        "required-pending",
+        "option-pending",
+        "flag-typed-twice",
+        "cluster-option-pending",
+        "operand-pending",
+        "operands-committed",
+        "operand-run-committed",
+        "groups-in-typed-order",
+    ],
+)
+def test_clap_value_refusal_names_what_clap_holds(argv, usage):
+    assert clap_value_refusal(
+        "x copy", VALUED, [*argv, "--quiet=x"], len(argv)
+    ) == (
+        "error: unexpected value 'x' for '--quiet' found; no more were "
+        f"expected\n\nUsage: x copy {usage}\n\nFor more information, try "
+        "'--help'.\n"
+    )
+
+
+# The required group stands before the others, a member typed shows only
+# inside it, and a node that needs a verb closes the line with one.
+def test_clap_value_refusal_puts_the_required_group_first_and_a_verb_last():
+    refused = clap_value_refusal(
+        "x run", GROUPED, ["-p", "a", "f", "--update-all=x"], 3, command=True
+    )
+    assert refused.splitlines()[2] == (
+        f"Usage: x run --lang <LANG> --update-all {GROUP} <FILE> [PATHS]... "
+        "<COMMAND>"
+    )
+
+
+# Every operand of a run into one slot is held together until clap reads
+# the next argument, so the slot stays square however many were typed.
+def test_clap_value_refusal_holds_a_run_of_operands_into_one_slot():
+    refused = clap_value_refusal(
+        "x run", GROUPED, ["f", "a", "b", "--update-all=x"], 3
+    )
+    assert refused.splitlines()[2] == (
+        f"Usage: x run --lang <LANG> --update-all {GROUP} <FILE> [PATHS]..."
+    )
+
+
+# A glob can put thousands of paths before the refused flag. Where an
+# option was first typed only moves forward as the line grows, and the
+# operands come from the whole line's parse, so the refusal halves the
+# line's prefixes rather than parsing one per word: 2,000 paths, an option
+# typed halfway, take a few dozen parses, not 2,000 growing ones.
+def test_clap_value_refusal_parses_a_long_line_a_few_dozen_times(monkeypatch):
+    real = parse_command
+    calls = 0
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr("mirage.commands.cli.refusal.parse_command", counted)
+    paths = [f"f{n}" for n in range(1000)]
+    argv = [*paths, "-p", "a", *paths, "--update-all=x"]
+    refused = clap_value_refusal("x run", GROUPED, argv, len(argv) - 1)
+    assert refused.splitlines()[2] == (
+        f"Usage: x run --lang <LANG> --update-all {GROUP} <FILE> <PATHS>..."
+    )
+    assert calls < 60
+
+
+# A prefix that stops inside an option's values reads a value as an
+# operand, so the operands are placed by the whole line's parse. These are
+# what clap 4.6.7 prints for a leaf whose --two takes two values and whose
+# FILE may be left out: a file typed last is still pending, so its slot
+# stays square, and the option names its value once for each it takes.
+TWO = CommandSpec(
+    name="x",
+    arguments=(
+        Argument("--two", nargs=2, metavar="V"),
+        Argument("FILE", nargs="?"),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("argv", "usage"),
+    [
+        (["--two", "a", "b", "f"], "Usage: x --two <V> <V> --help [FILE]"),
+        (["--two", "a", "b"], "Usage: x --help [FILE]"),
+        (["f", "--two", "a", "b"], "Usage: x --help <FILE>"),
+        (["--two", "a"], "Usage: x --help [FILE]"),
+    ],
+    ids=["file-pending", "no-file", "file-typed-first", "one-value"],
+)
+def test_clap_value_refusal_places_operands_by_the_whole_line(argv, usage):
+    refused = clap_value_refusal("x", TWO, [*argv, "--help=x"], len(argv))
+    assert refused.splitlines()[2] == usage
+
+
 def test_clap_exits_two_like_argparse_but_for_its_own_reason():
     assert leaf_refusal(
         UsageStyle.CLAP, ARGPARSE_MESSAGE, _parsed([]), "rm", SPEC
     ) == (ARGPARSE_MESSAGE, 2, None)
+
+
+CLAP_FOOTER = "\n\nFor more information, try '--help'.\n"
+
+
+def _himalaya_refusal(words: list[str]) -> tuple[str, int]:
+    """What a himalaya leaf answers a bad line with, walked and parsed
+    the way the executor runs it.
+
+    Args:
+        words (list[str]): the words after the head.
+    """
+    result = walk("himalaya", HIMALAYA.spec, words)
+    assert result.leaf is not None
+    prog = " ".join(["himalaya", *result.path])
+    grammar = leaf_parse(HIMALAYA.spec, result.leaf, result.path)
+    parsed = parse_flags(
+        list(result.argv),
+        grammar.spec,
+        prog,
+        "/",
+        unknown_is_operand=grammar.unknown_is_operand,
+        abbreviations=grammar.abbreviations,
+    )
+    refusal = option_error(prog, parsed)
+    assert refusal is not None
+    msg, code, shown = leaf_refusal(
+        UsageStyle.CLAP,
+        refusal[0],
+        parsed,
+        " ".join(result.path),
+        result.leaf,
+        prog,
+        result.argv,
+    )
+    assert shown is None
+    return msg.decode(), code
+
+
+# Each line and what the real himalaya 2.2.1 answers it with: a bad value
+# names the option with its placeholder, an unknown option prints the
+# leaf's usage line (with a tip where a `--` slot could take it), a
+# missing required option echoes the operand slots, angled once typed,
+# and a value on a flag names the groups a typed member opened (integ's
+# hm_flag_value_names_a_given_required_option_first and
+# hm_flag_value_names_groups_in_the_order_typed).
+@pytest.mark.parametrize(
+    ("words", "message"),
+    [
+        (
+            ["envelope", "list", "-p"],
+            "error: a value is required for '--page <N>' but none was "
+            "supplied" + CLAP_FOOTER,
+        ),
+        (
+            ["envelope", "list", "--page", "x"],
+            "error: invalid value 'x' for '--page <N>': invalid digit "
+            "found in string" + CLAP_FOOTER,
+        ),
+        (
+            ["flag", "add", "1", "-f", "nope"],
+            "error: invalid value 'nope' for '--flag <FLAG>'\n"
+            "  [possible values: seen, answered, flagged, draft]"
+            + CLAP_FOOTER,
+        ),
+        (
+            ["envelope", "list", "--bogus"],
+            "error: unexpected argument '--bogus' found\n\n"
+            "Usage: himalaya envelope list [OPTIONS]" + CLAP_FOOTER,
+        ),
+        (
+            ["message", "send", "--bogus"],
+            "error: unexpected argument '--bogus' found\n\n"
+            "  tip: to pass '--bogus' as a value, use '-- --bogus'\n\n"
+            "Usage: himalaya message send [OPTIONS] [-- <MESSAGE>...]"
+            + CLAP_FOOTER,
+        ),
+        (
+            ["message", "copy", "1"],
+            "error: the following required arguments were not provided:\n"
+            "  --to <NAME>\n\n"
+            "Usage: himalaya message copy --to <NAME> <MESSAGE-IDS>..."
+            + CLAP_FOOTER,
+        ),
+        (
+            ["message", "copy"],
+            "error: the following required arguments were not provided:\n"
+            "  --to <NAME>\n\n"
+            "Usage: himalaya message copy --to <NAME> [MESSAGE-IDS]..."
+            + CLAP_FOOTER,
+        ),
+        (
+            ["message", "copy", "--to", "A", "-f", "INBOX", "--json=x"],
+            "error: unexpected value 'x' for '--json' found; no more were "
+            "expected\n\nUsage: himalaya message copy --to <NAME> --json "
+            "[MESSAGE-IDS]..." + CLAP_FOOTER,
+        ),
+        (
+            ["flag", "add", "1", "--flag=seen", "--json=x"],
+            "error: unexpected value 'x' for '--json' found; no more were "
+            "expected\n\nUsage: himalaya flag add --json <MESSAGE-IDS> "
+            "<--flag <FLAG>>" + CLAP_FOOTER,
+        ),
+        (
+            ["message", "send", "--json=x"],
+            "error: unexpected value 'x' for '--json' found; no more were "
+            "expected\n\nUsage: himalaya message send --json "
+            "[-- <MESSAGE>...]" + CLAP_FOOTER,
+        ),
+    ],
+)
+def test_a_clap_leaf_refuses_a_bad_option_as_himalaya_does(words, message):
+    assert _himalaya_refusal(words) == (message, 2)
+
+
+# parse_leaf answers a ParsedArgs, whose texts and paths are methods: the
+# operands are read from its args, or every slot would read as typed.
+def test_a_clap_refusal_reads_the_operands_of_a_parsed_args_too():
+    result = walk("himalaya", HIMALAYA.spec, ["message", "copy"])
+    assert result.leaf is not None
+    prog = "himalaya message copy"
+    parsed = parse_leaf(HIMALAYA, result, "/", prog)
+    msg, code, _ = leaf_refusal(
+        UsageStyle.CLAP, b"", parsed, "message copy", result.leaf, prog
+    )
+    assert (msg.decode(), code) == (
+        "error: the following required arguments were not provided:\n"
+        "  --to <NAME>\n\n"
+        "Usage: himalaya message copy --to <NAME> [MESSAGE-IDS]..."
+        + CLAP_FOOTER,
+        2,
+    )
+
+
+def test_a_clap_operand_typed_without_its_double_dash_is_refused():
+    send = find_node(HIMALAYA.spec, ["message", "send"])
+    assert send is not None
+    leaf = send[0]
+    assert (
+        clap_stray_operand("himalaya message send", leaf, ["hello"], ["hello"])
+        == (
+            "error: unexpected argument 'hello' found\n\n"
+            "Usage: himalaya message send [OPTIONS] [-- <MESSAGE>...]"
+            + CLAP_FOOTER
+        ).encode()
+    )
+    assert (
+        clap_stray_operand(
+            "himalaya message send", leaf, ["hello"], ["--", "hello"]
+        )
+        is None
+    )
 
 
 def test_commander_words_a_short_option_left_without_its_value():
@@ -304,3 +831,47 @@ def test_commander_words_a_short_option_left_without_its_value():
     assert leaf_refusal(
         UsageStyle.COMMANDER, ARGPARSE_MESSAGE, parsed, "crawl", spec
     ) == (b"error: option '-d, --depth <n>' argument missing\n", 2, None)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"needs_value_options": ["-z"], "option_error_kinds": ["needs_value"]},
+        {"invalid_int_options": [("-d", "x")], "option_error_kinds": ["int"]},
+    ],
+)
+def test_commander_keeps_the_argparse_wording_it_has_none_of_its_own_for(
+    fields,
+):
+    spec = CommandSpec(arguments=(Argument("-d", "--depth", metavar="n"),))
+    assert leaf_refusal(
+        UsageStyle.COMMANDER,
+        ARGPARSE_MESSAGE,
+        _parsed_with(**fields),
+        "crawl",
+        spec,
+    ) == (ARGPARSE_MESSAGE, 2, None)
+
+
+def test_a_poppler_leaf_answers_a_bad_option_with_its_help_and_exit_99():
+    spec = CommandSpec(arguments=(Argument("-f", type="int", help="first"),))
+    assert leaf_refusal(
+        UsageStyle.POPPLER,
+        ARGPARSE_MESSAGE,
+        _parsed([]),
+        "",
+        spec,
+        "pdftotext",
+    ) == (encode_text(argparse_help("pdftotext", spec)), 99, None)
+
+
+def test_a_directory_refusal_is_worded_in_the_programs_dialect():
+    assert directory_refusal(
+        "tar", "nope", FsCondition.ENOENT, UsageStyle.ARGPARSE
+    ) == (
+        b"tar: cannot change directory to 'nope': No such file or directory\n",
+        1,
+    )
+    assert directory_refusal(
+        "git", "nope", FsCondition.ENOTDIR, UsageStyle.GIT
+    ) == (b"fatal: cannot change to 'nope': Not a directory\n", 128)

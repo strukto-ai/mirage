@@ -16,6 +16,8 @@ import json
 
 import pytest
 
+from mirage.commands.cli.builtin.airtable import AIRTABLE
+from mirage.commands.config import Context
 from tests.fixtures.airtable_account import (
     DONE,
     DONE_FORMULA,
@@ -34,6 +36,22 @@ FIRST = "rec00000000000001"
 async def _run(ws, line: str) -> tuple[int, str, str]:
     io = await ws.shell(line)
     return io.exit_code, await io.stdout_str(), await io.stderr_str()
+
+
+# The parser requires --base, so only a direct caller can leave it out;
+# an install scoped to bases still refuses that line before any request.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["record get", "record delete"])
+async def test_a_call_naming_no_base_is_refused_under_a_scoped_install(
+    airtable_account, path
+):
+    fn = AIRTABLE.handlers[path].fn
+    assert fn is not None
+    with pytest.raises(PermissionError):
+        await fn(
+            airtable_account.accessor(base_ids=[OPS]), [], [FIRST], Context()
+        )
+    assert await airtable_account.run.requests() == []
 
 
 @pytest.mark.asyncio

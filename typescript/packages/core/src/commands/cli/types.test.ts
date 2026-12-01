@@ -12,12 +12,32 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { describe, expect, it } from 'vitest'
+import { NOOPAccessor } from '../../accessor/base.ts'
 import { ScriptSource } from '../../runtime/types.ts'
 import { Argument, CommandSpec } from '../spec/types.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from './types.ts'
+import { CLI, CLIHandler, type CLIVerbFn, GroupedCommand, OptionalCommandRoot } from './types.ts'
 
 const verb: CLIVerbFn = () => null
 const configModel = (input: Record<string, unknown>) => input
+
+describe('clap node shapes', () => {
+  // An optional-verb root carries groups as any grouped node does, and each
+  // class freezes itself only once its own fields are set, so neither the
+  // subclass nor the group lists it copies stay open.
+  it('freezes a grouped node, an optional-verb root and the groups each copies', () => {
+    const groups = [['--json']]
+    const root = new OptionalCommandRoot({ name: 'mail', groups, emptyOperands: ['IDS'] })
+    groups[0]?.push('--plain')
+    expect(root).toBeInstanceOf(GroupedCommand)
+    expect(root.groups).toEqual([['--json']])
+    expect(root.emptyOperands).toEqual(['IDS'])
+    expect(Object.isFrozen(root)).toBe(true)
+    expect(Object.isFrozen(root.groups[0])).toBe(true)
+    const leaf = new GroupedCommand({ name: 'run', requiredGroup: ['--pattern'] })
+    expect(Object.isFrozen(leaf)).toBe(true)
+    expect([leaf.groups, leaf.emptyOperands]).toEqual([[], []])
+  })
+})
 
 describe('CLI registration', () => {
   it('lets a flag make a read-only leaf write', () => {
@@ -143,6 +163,27 @@ describe('CLI registration', () => {
     expect(cli.spec.addHelp).toBe(false)
     expect(cli.machine).toBe('in_process')
     expect(cli.handlers['']?.fn).toBeNull()
+  })
+
+  it('rejects an MCP tree or an accessor beside a script, and an alias of two words', () => {
+    const spec = new CommandSpec({ name: 'pager' })
+    const script = new ScriptSource('1')
+    expect(() => new CLI({ spec, script, mcp: { title: 'Issues', tools: [] } })).toThrow(
+      /an MCP tree takes no script/,
+    )
+    expect(() => new CLI({ spec, script, accessor: () => new NOOPAccessor() })).toThrow(
+      /cannot declare accessor/,
+    )
+    expect(
+      () =>
+        new CLI({
+          spec: new CommandSpec({
+            name: 'tool',
+            subcommands: [new CommandSpec({ name: 'checkout', aliases: ['c o'] })],
+          }),
+          handlers: { checkout: new CLIHandler({ fn: verb }) },
+        }),
+    ).toThrow(/alias 'c o'/)
   })
 
   it('rejects incompatible script execution settings', () => {

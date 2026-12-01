@@ -35,13 +35,18 @@ import {
   tagDeleteCmd,
   tagListCmd,
 } from '@struktoai/mirage-core/commands/cli/builtin/hf/repo'
-import { whoamiCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/auth'
+import { listCmd, whoamiCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/auth'
+import { repoTypeOf } from '@struktoai/mirage-core/commands/cli/builtin/hf/accessor'
+import { FlagView } from '@struktoai/mirage-core/commands/spec/flag_view'
 import {
   downloadCmd,
   refuseVariadic,
   selected,
 } from '@struktoai/mirage-core/commands/cli/builtin/hf/download'
 import { inRepoBase, uploadCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/upload'
+import { envCmd, versionCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/env'
+import { deleteCmd } from '@struktoai/mirage-core/commands/cli/builtin/hf/files'
+import { parseEntry } from '@struktoai/mirage-core/core/hf_hub/tree'
 
 const createRepoMock = vi.hoisted(() => vi.fn())
 const createTagMock = vi.hoisted(() => vi.fn())
@@ -51,10 +56,12 @@ const classifyAbsenceMock = vi.hoisted(() => vi.fn())
 const fetchTreeMock = vi.hoisted(() => vi.fn())
 const commitMock = vi.hoisted(() => vi.fn())
 const whoamiMock = vi.hoisted(() => vi.fn())
+const headCommitMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/repo', async (orig) => ({
   ...(await orig<typeof RepoModule>()),
   classifyAbsence: classifyAbsenceMock,
+  headCommit: headCommitMock,
 }))
 
 vi.mock('@struktoai/mirage-core/core/hf_hub/tree', async (orig) => ({
@@ -160,6 +167,29 @@ describe('hf auth whoami', () => {
     const config: HfConfig = { token: 'hf_test', endpoint: '' }
     expect(await text(await whoamiCmd(...args([], {}, config)))).toBe('zoe\n')
   })
+
+  it('prints an account without a name, and only the orgs that carry one', async () => {
+    whoamiMock.mockResolvedValue({ orgs: ['acme', {}, { name: 'widgets' }] })
+    expect(await text(await whoamiCmd(...args()))).toBe('\norgs:  widgets\n')
+  })
+})
+
+// Mirrors python's test_auth.py: a workspace has no token store, so the list
+// is the install's one credential and never more.
+describe('hf auth list', () => {
+  it.each([
+    [{ name: 'zoe' }, 'zoe'],
+    [{}, 'install'],
+  ])('reports the one install credential: %j', async (account, name) => {
+    whoamiMock.mockResolvedValue(account)
+    expect(await text(await listCmd(...args()))).toBe(
+      `${'NAME'.padEnd(20)} TOKEN\n${name.padEnd(20)} ********\n`,
+    )
+  })
+
+  it('is just a header without a token', async () => {
+    expect(await text(await listCmd(...args([], {}, ANON)))).toBe(`${'NAME'.padEnd(20)} TOKEN\n`)
+  })
 })
 
 describe('the hf program tree', () => {
@@ -171,6 +201,18 @@ describe('the hf program tree', () => {
     // git declares none and reads mounts instead; an account CLI reaches a
     // service and initializes from its install.
     expect(HF.configModel).not.toBeNull()
+  })
+
+  it('builds the account as the install accessor', () => {
+    expect(HF.accessor(CONFIG)).toBeInstanceOf(HfAccountAccessor)
+  })
+
+  it('reads the repo type off the line, refusing a kind the Hub has none of', () => {
+    expect(repoTypeOf(new FlagView({}))).toBe('model')
+    expect(repoTypeOf(new FlagView({ repo_type: 'dataset' }))).toBe('dataset')
+    expect(() => repoTypeOf(new FlagView({ repo_type: 'bucket' }))).toThrow(
+      'invalid repo type: bucket',
+    )
   })
 
   it('spells repo tag as a group of three, the way upstream hf does', () => {
@@ -225,6 +267,9 @@ describe('repo create', () => {
     await expect(createCmd(...args(['acme/demo'], { repo_type: 'space' }))).rejects.toThrow(
       '--space_sdk',
     )
+    await expect(
+      createCmd(...args(['acme/demo'], { repo_type: 'space', space_sdk: '' })),
+    ).rejects.toThrow('--space_sdk')
   })
 
   it('refuses without a token', async () => {
@@ -478,5 +523,112 @@ describe('where an upload lands', () => {
 
   it('falls back to the basename when path_in_repo is absent', async () => {
     expect(await additions('/work/a.txt')).toEqual(['a.txt'])
+  })
+
+  it("deletes a folder's matching repo files, but none this commit re-adds", async () => {
+    fetchTreeMock.mockResolvedValue(
+      new Map([
+        ['a.txt', parseEntry({ type: 'file', oid: 'oid-a', size: 1, path: 'a.txt' })],
+        ['old.txt', parseEntry({ type: 'file', oid: 'oid-o', size: 1, path: 'old.txt' })],
+      ]),
+    )
+    const [account, , texts, ctx] = args(['acme/widget'], { delete: ['*.txt'] }, CONFIG, vfs)
+    await uploadCmd(account, [PathSpec.fromStrPath('/work')], texts, ctx)
+    const call = commitMock.mock.calls[0]?.[1] as { deletions: string[] }
+    expect(call.deletions).toEqual(['old.txt'])
+  })
+
+  it('needs a workspace', async () => {
+    const [account, , texts, ctx] = args(['acme/widget'])
+    await expect(
+      uploadCmd(account, [PathSpec.fromStrPath('/work/a.txt')], texts, ctx),
+    ).rejects.toThrow('hf upload needs a workspace to read from')
+  })
+
+  it('refuses a source that is not there, as upstream words each', async () => {
+    const [account, , texts, ctx] = args(['acme/model'], {}, CONFIG, vfs)
+    await expect(
+      uploadCmd(account, [PathSpec.fromStrPath('/work/nope.txt')], texts, ctx),
+    ).rejects.toThrow('/work/nope.txt: No such file or directory')
+    await expect(uploadCmd(account, [], texts, ctx)).rejects.toThrow(
+      "'model' is not a local file or folder. Please set local_path explicitly.",
+    )
+  })
+
+  it('ignores a filter for a single file and warns of an empty commit, saying each', async () => {
+    commitMock.mockResolvedValue(undefined)
+    const [account, , texts, ctx] = args(
+      ['acme/widget'],
+      { include: ['*.md'], commit_message: '' },
+      CONFIG,
+      vfs,
+    )
+    const result = await uploadCmd(account, [PathSpec.fromStrPath('/work/a.txt')], texts, ctx)
+    const call = commitMock.mock.calls[0]?.[1] as { message: string }
+    expect(call.message).toBe('Update from mirage')
+    expect(new TextDecoder().decode(await materialize(result?.[1].stderr ?? null))).toBe(
+      'Ignoring --include since a single file is uploaded.\n' +
+        'No files have been modified since last commit. Skipping to prevent empty commit.\n',
+    )
+  })
+})
+
+describe('hf env and version', () => {
+  it('names the endpoint and whether a token is set', async () => {
+    const shown = await text(envCmd(...args()))
+    expect(shown).toContain('- endpoint: https://huggingface.co\n- token: set\n')
+    expect((await text(envCmd(...args([], {}, ANON)))).endsWith('- token: not set\n')).toBe(true)
+  })
+
+  it('names the program', async () => {
+    expect(await text(versionCmd(...args()))).toMatch(/^hf version \S+ \(mirage\)\n$/)
+  })
+})
+
+describe('repo-files delete', () => {
+  const TREE = new Map([
+    ['a.txt', parseEntry({ type: 'file', oid: 'oid-a', size: 1, path: 'a.txt' })],
+    ['sub/b.json', parseEntry({ type: 'file', oid: 'oid-b', size: 1, path: 'sub/b.json' })],
+  ])
+
+  it('commits the matches and names the commit', async () => {
+    fetchTreeMock.mockResolvedValue(TREE)
+    commitMock.mockResolvedValue({ commitUrl: 'https://hub/acme/w/commit/1' })
+    expect(await text(await deleteCmd(...args(['acme/w', 'sub/*'])))).toBe(
+      'Files correctly deleted from repo. Commit: https://hub/acme/w/commit/1.\n',
+    )
+  })
+
+  it('makes no commit when nothing matches', async () => {
+    // Upstream warns and names the commit the revision already points at.
+    fetchTreeMock.mockResolvedValue(TREE)
+    commitMock.mockResolvedValue(undefined)
+    headCommitMock.mockResolvedValue('abc')
+    const result = await deleteCmd(...args(['acme/w', 'nothing*']))
+    expect(await text(result)).toBe(
+      'Files correctly deleted from repo. Commit: https://huggingface.co/acme/w/commit/abc.\n',
+    )
+    expect(new TextDecoder().decode(await materialize(result?.[1].stderr ?? null))).toBe(
+      'No files have been modified since last commit. Skipping to prevent empty commit.\n',
+    )
+  })
+
+  it('names the files in its default message, and passes a given one through', async () => {
+    fetchTreeMock.mockResolvedValue(TREE)
+    commitMock.mockReset()
+    commitMock.mockResolvedValue({})
+    expect(await text(await deleteCmd(...args(['acme/w', 'sub/*'], { commit_message: '' })))).toBe(
+      'Files correctly deleted from repo. Commit: .\n',
+    )
+    await deleteCmd(...args(['acme/w', 'sub/*'], { commit_message: 'Tidy' }))
+    const messages = commitMock.mock.calls.map((call) => (call[1] as { message: string }).message)
+    expect(messages).toEqual(['Delete files sub/* with mirage', 'Tidy'])
+  })
+
+  it('needs its operands and a token', async () => {
+    await expect(deleteCmd(...args(['acme/w']))).rejects.toBeInstanceOf(UsageError)
+    await expect(deleteCmd(...args(['acme/w', 'a.txt'], {}, ANON))).rejects.toBeInstanceOf(
+      UsageError,
+    )
   })
 })

@@ -92,3 +92,40 @@ async def test_a_given_timeout_is_the_one_sent():
 )
 async def test_a_refused_line_answers_as_tvly_does(line, stderr):
     assert await run(line) == (2, "", stderr)
+
+
+@pytest.mark.asyncio
+async def test_include_images_asks_for_images():
+    with aioresponses() as m:
+        m.post(EXTRACT, payload={"results": []})
+        await run("tvly extract https://a --include-images")
+        body = m.requests[("POST", URL(EXTRACT))][0].kwargs["json"]
+    assert body["include_images"] is True
+
+
+@pytest.mark.asyncio
+async def test_json_prints_the_answer_as_json():
+    with aioresponses() as m:
+        m.post(
+            EXTRACT,
+            payload={"results": [{"url": "https://a", "raw_content": "A"}]},
+        )
+        answer = await run("tvly extract https://a --json")
+    assert answer == (
+        0,
+        '{\n  "results": [\n    {\n      "url": "https://a",\n'
+        '      "raw_content": "A"\n    }\n  ]\n}\n',
+        "",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_format_it_does_not_know_is_refused_before_asking():
+    with aioresponses() as m:
+        code, out, err = await run("tvly extract https://a --format pdf")
+        assert not m.requests
+    assert (code, out) == (2, "")
+    assert err == (
+        "error: option '--format <format>' argument 'pdf' is invalid. "
+        "Allowed choices are markdown, text.\n"
+    )

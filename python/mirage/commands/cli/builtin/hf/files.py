@@ -57,7 +57,7 @@ async def delete_cmd(
         deletions=deletions,
         message=fl.as_str("commit_message")
         or f"Delete files {' '.join(patterns)} with mirage",
-        description=fl.as_str("commit_description") or "",
+        description=fl.as_str("commit_description", ""),
         create_pr=bool(fl.as_bool("create_pr")),
     )
     if reply is None:

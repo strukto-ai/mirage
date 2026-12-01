@@ -21,6 +21,8 @@ from mirage.commands.cli.builtin.ntn.api import api
 from mirage.commands.cli.builtin.ntn.auth.token import token
 from mirage.commands.cli.builtin.ntn.datasources.query import query
 from mirage.commands.cli.builtin.ntn.datasources.resolve import resolve
+from mirage.commands.cli.builtin.ntn.failure import HintedAPIError
+from mirage.commands.cli.builtin.ntn.files.list import files_list
 from mirage.commands.cli.builtin.ntn.pages.create import create
 from mirage.commands.cli.builtin.ntn.pages.edit import edit
 from mirage.commands.cli.builtin.ntn.pages.get import get
@@ -29,8 +31,13 @@ from mirage.commands.cli.builtin.ntn.util import notion_transport
 from mirage.commands.cli.builtin.ntn.whoami import whoami, whoami_row
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
+from mirage.core.notion.client import NotionAPIError
 from mirage.core.notion.config import NotionConfig
 from mirage.io.types import materialize
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.files import Files
 from tests.fixtures.notion_workspace import (
     CHILDREN,
     DATA_SOURCE,
@@ -93,6 +100,78 @@ async def test_pages_get_renders_markdown_with_frontmatter(notion_accessor):
     payload = await _json(out)
     assert payload["markdown"]["object"] == "page_markdown"
     assert payload["page"]["id"] == TOP
+
+
+# One property of each kind the frontmatter reduces, and the frontmatter
+# the real ntn 0.21.9 printed for this very page.
+EVERY_KIND = {
+    "object": "page",
+    "id": TOP,
+    "properties": {
+        "Name": {"type": "title", "title": [{"plain_text": "Row"}]},
+        "Status": {"type": "status", "status": {"name": "Done"}},
+        "Owner": {"type": "created_by", "created_by": {"id": "u1"}},
+        "Tags": {
+            "type": "multi_select",
+            "multi_select": [{"name": "a"}, {"name": "b"}],
+        },
+        "People": {"type": "people", "people": [{"id": "p1", "name": "Ann"}]},
+        "Empty": {"type": "multi_select", "multi_select": []},
+        "Files": {"type": "files", "files": [{"name": "f.pdf"}]},
+        "Rel": {"type": "relation", "relation": [{"id": "r1"}]},
+        "Score": {
+            "type": "formula",
+            "formula": {"type": "number", "number": 3},
+        },
+        "Roll": {
+            "type": "rollup",
+            "rollup": {"type": "number", "number": 2.5},
+        },
+        "Done": {"type": "checkbox", "checkbox": True},
+        "Count": {"type": "number", "number": 7},
+        "When": {"type": "date", "date": {"start": "2026-02-03", "end": None}},
+        "Url": {"type": "url", "url": None},
+        "Note": {
+            "type": "rich_text",
+            "rich_text": [{"plain_text": "multi\nline"}],
+        },
+    },
+}
+EVERY_KIND_FRONTMATTER = (
+    "---\n"
+    "Count: 7\n"
+    "Done: true\n"
+    "Empty: []\n"
+    "Files:\n- f.pdf\n"
+    "Name: Row\n"
+    "Note: |-\n  multi\n  line\n"
+    "Owner: u1\n"
+    "People:\n- Ann\n"
+    "Rel:\n- r1\n"
+    "Roll: 2.5\n"
+    "Score: 3\n"
+    "Status: Done\n"
+    "Tags:\n- a\n- b\n"
+    "Url: null\n"
+    "When:\n  end: null\n  start: 2026-02-03\n"
+    "---\n\n"
+    "the body"
+)
+
+
+@pytest.mark.asyncio
+async def test_pages_get_reduces_every_property_kind_like_ntn(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "GET",
+        MARKDOWN,
+        200,
+        {"object": "page_markdown", "id": TOP, "markdown": "the body"},
+    )
+    await notion_workspace.run.answer_next("GET", PAGE, 200, EVERY_KIND)
+    out, _io = await get(notion_accessor, [], [TOP], Context())
+    assert await _text(out) == EVERY_KIND_FRONTMATTER
 
 
 @pytest.mark.asyncio
@@ -278,6 +357,203 @@ async def test_datasources_query_follows_a_database_id(
         f"/v1/data_sources/{SOURCE}",
     ]
     assert await notion_workspace.paths(DATABASE) == [f"/v1/databases/{DB}"]
+
+
+@pytest.mark.asyncio
+async def test_datasources_query_passes_its_window_and_prints_json(
+    notion_workspace, notion_accessor
+):
+    # The cursor is a made-up one, so the fake's answer is armed: what is
+    # checked is the request the line sends.
+    await notion_workspace.run.answer_next(
+        "POST",
+        QUERY,
+        200,
+        {
+            "object": "list",
+            "results": [],
+            "has_more": False,
+            "next_cursor": None,
+        },
+    )
+    out, _io = await query(
+        notion_accessor,
+        [],
+        [SOURCE],
+        Context(flags={"sort": ["Name"], "start_cursor": "c1", "json": True}),
+    )
+    assert (await _json(out))["object"] == "list"
+    assert await notion_workspace.run.bodies("POST", QUERY) == [
+        {
+            "page_size": 25,
+            "sorts": [{"property": "Name", "direction": "ascending"}],
+            "start_cursor": "c1",
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_datasources_query_refuses_a_limit_under_one():
+    with pytest.raises(UsageError, match="--limit"):
+        await query(NOTION, [], [SOURCE], Context(flags={"limit": 0}))
+
+
+@pytest.mark.asyncio
+async def test_a_filter_file_needs_a_workspace():
+    with pytest.raises(UsageError, match="--filter-file needs a workspace"):
+        await query(
+            NOTION,
+            [],
+            [SOURCE],
+            Context(flags={"filter_file": [PathSpec.from_str_path("/f")]}),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_filter_file_rides_in_the_body(
+    notion_workspace, notion_accessor
+):
+    with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
+        path = PathSpec.from_str_path("/filter.json")
+        await files.write(path, b'{"property": "Name", "title": {}}')
+        await query(
+            notion_accessor,
+            [],
+            [SOURCE],
+            Context(flags={"filter_file": [path]}, vfs=files),
+        )
+    assert (await notion_workspace.run.bodies("POST", QUERY))[0]["filter"] == {
+        "property": "Name",
+        "title": {},
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_id_that_is_neither_source_nor_database_is_hinted(
+    notion_accessor,
+):
+    missing = "00000000-0000-4000-8000-000000000009"
+    with pytest.raises(HintedAPIError):
+        await query(notion_accessor, [], [missing], Context())
+
+
+@pytest.mark.asyncio
+async def test_a_failure_other_than_a_miss_is_not_retried_as_a_database(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "GET",
+        DATA_SOURCE,
+        403,
+        {"object": "error", "status": 403, "code": "restricted_resource"},
+    )
+    with pytest.raises(NotionAPIError) as caught:
+        await query(notion_accessor, [], [SOURCE], Context())
+    assert caught.value.status == 403
+    assert await notion_workspace.count(DATABASE) == 0
+
+
+@pytest.mark.asyncio
+async def test_a_database_lookup_failure_other_than_a_miss_is_raised(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "GET",
+        DATABASE,
+        500,
+        {"object": "error", "status": 500, "code": "internal_server_error"},
+    )
+    missing = "00000000-0000-4000-8000-000000000009"
+    with pytest.raises(NotionAPIError) as caught:
+        await query(notion_accessor, [], [missing], Context())
+    assert caught.value.status == 500
+    assert not isinstance(caught.value, HintedAPIError)
+
+
+@pytest.mark.asyncio
+async def test_a_database_without_data_sources_is_refused(
+    notion_workspace, notion_accessor
+):
+    await notion_workspace.run.answer_next(
+        "GET", DATABASE, 200, {"object": "database", "data_sources": []}
+    )
+    missing = "00000000-0000-4000-8000-000000000009"
+    with pytest.raises(UsageError, match=f"database {missing} has no data"):
+        await query(notion_accessor, [], [missing], Context())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "leaf,message",
+    [
+        (resolve, "database id is required"),
+        (edit, "page id is required"),
+        (trash, "page id is required"),
+    ],
+    ids=["datasources-resolve", "pages-edit", "pages-trash"],
+)
+async def test_a_missing_id_is_refused(leaf, message):
+    with pytest.raises(UsageError, match=message):
+        await leaf(NOTION, [], [], Context(flags={"content": "x"}))
+
+
+@pytest.mark.asyncio
+async def test_pages_create_and_edit_print_the_api_object_under_json(
+    notion_accessor,
+):
+    out, _io = await create(
+        notion_accessor,
+        [],
+        [],
+        Context(
+            flags={"parent": f"page:{TOP}", "content": "# New", "json": True}
+        ),
+    )
+    page = await _json(out)
+    assert page["object"] == "page"
+    out, _io = await edit(
+        notion_accessor,
+        [],
+        [page["id"]],
+        Context(flags={"content": "new body", "json": True}),
+    )
+    assert (await _json(out))["object"] == "page_markdown"
+
+
+@pytest.mark.asyncio
+async def test_whoami_prints_json_when_asked(notion_accessor):
+    out, _io = await whoami(
+        notion_accessor, [], [], Context(flags={"json": True})
+    )
+    assert (await _json(out))["id"] == BOT
+
+
+def test_whoami_row_of_a_person_leaves_the_owner_empty():
+    person = {
+        "id": "U1",
+        "name": "Ada",
+        "type": "person",
+        "person": {"email": "ada@x.com"},
+    }
+    assert whoami_row(person).decode() == (
+        "U1\tAda\tperson\tada@x.com\t\t\t\t\t\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_files_list_prints_rows_or_json(
+    notion_workspace, notion_accessor
+):
+    upload = await notion_workspace.run.call(
+        "POST", "/v1/file_uploads", json={"filename": "a.txt"}
+    )
+    out, _io = await files_list(notion_accessor, [], [], Context())
+    assert (await _text(out)).split("\t")[0] == upload["id"]
+    out, _io = await files_list(
+        notion_accessor, [], [], Context(flags={"json": True})
+    )
+    assert [row["id"] for row in await _json(out)] == [upload["id"]]
 
 
 def test_notion_transport_applies_the_line_version():

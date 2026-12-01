@@ -14,7 +14,7 @@
 
 import { NotionConfig } from '../../../../core/notion/config.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
-import { CLI, CLIHandler } from '../../types.ts'
+import { CLI, CLIHandler, GroupedCommand } from '../../types.ts'
 import { api } from './api.ts'
 import { token } from './auth/token.ts'
 import { query } from './datasources/query.ts'
@@ -38,7 +38,8 @@ const PAGE_ID = new Argument('PAGE_ID')
 const DATA_SOURCE_ID = new Argument('ID_OR_URL')
 const UPLOAD_ID = new Argument('UPLOAD_ID')
 const DATABASE_ID = new Argument('ID')
-const API_PATH = new Argument('PATH', { nargs: '*' })
+const API_PATH = new Argument('PATH', { nargs: '?' })
+const API_INPUT = new Argument('INPUT', { nargs: '*' })
 const jsonOut = (): Argument =>
   new Argument('--json', { action: 'store_true', help: 'Output the raw API response as JSON' })
 const plain = (): Argument =>
@@ -57,7 +58,11 @@ const notionVersion = (): Argument =>
     help: 'Override the Notion-Version header',
   })
 const content = (): Argument =>
-  new Argument('--content', { help: 'Markdown body (also read from stdin)' })
+  new Argument('--content', { metavar: 'MARKDOWN', help: 'Markdown body (also read from stdin)' })
+// Each leaf's arguments are one clap struct, so clap's derive makes one group
+// of them, members in upstream's order; one this grammar leaves out is named
+// as clap prints it.
+const OUTPUT_GROUP = ['--json', '--plain', '--notion-version']
 
 // The ntn program tree, matching the official Notion CLI's grammar verb for
 // verb: ids are positional, `pages get` renders Markdown with a frontmatter
@@ -73,30 +78,71 @@ export const NTN = new CLI({
     description: 'Notion CLI (Beta)',
     usageStyle: UsageStyle.CLAP,
     subcommands: [
-      new CommandSpec({
+      new GroupedCommand({
         name: 'api',
         description: 'Call the public Notion API (beta)',
+        groups: [
+          [
+            'PATH',
+            'INPUT',
+            '--data',
+            '--method',
+            '--spec',
+            '--docs',
+            '--file <PATH>',
+            '--notion-version',
+            '--help',
+          ],
+        ],
         arguments: [
-          new Argument(['-d', '--data'], { help: 'Use a JSON string as the request body' }),
+          new Argument(['-d', '--data'], {
+            metavar: 'JSON|@PATH|@-',
+            help: 'Use a JSON string as the request body',
+          }),
           new Argument(['-X', '--method'], { help: 'Override the inferred HTTP method' }),
           notionVersion(),
           API_PATH,
+          API_INPUT,
         ],
       }),
       new CommandSpec({
         name: 'auth',
         description: 'Inspect authentication credentials',
         subcommands: [
-          new CommandSpec({ name: 'token', description: 'Token display is unavailable in Mirage' }),
+          new GroupedCommand({
+            name: 'token',
+            description: 'Token display is unavailable in Mirage',
+            groups: [['--json', '--plain']],
+            arguments: [
+              new Argument('--json', { action: 'store_true', help: 'Output as JSON' }),
+              new Argument('--plain', {
+                action: 'store_true',
+                help: 'Output as plain text for piping',
+              }),
+            ],
+          }),
         ],
       }),
       new CommandSpec({
         name: 'datasources',
         description: 'Manage data sources',
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'query',
             description: 'Query pages in a data source',
+            groups: [
+              [
+                'ID_OR_URL',
+                '--limit',
+                '--start-cursor',
+                '--sort',
+                '--filter',
+                '--filter-file',
+                '--notion-version',
+                '--json',
+                '--plain',
+              ],
+            ],
             arguments: [
               new Argument('--limit', { type: 'int', help: 'Maximum rows to return' }),
               new Argument('--start-cursor', { help: 'Cursor to resume from' }),
@@ -117,9 +163,10 @@ export const NTN = new CLI({
               DATA_SOURCE_ID,
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'resolve',
             description: 'Resolve a Notion database ID to its data source IDs',
+            groups: [['ID', '--notion-version', '--json', '--plain']],
             arguments: [jsonOut(), notionVersion(), DATABASE_ID],
           }),
         ],
@@ -128,14 +175,28 @@ export const NTN = new CLI({
         name: 'files',
         description: 'Manage file uploads (beta)',
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'create',
             description: 'Create a file upload from stdin or an external URL',
+            groups: [
+              [
+                '--filename',
+                '--content-type',
+                '--external-url',
+                '--json',
+                '--plain',
+                '--notion-version',
+              ],
+            ],
             arguments: [
               new Argument('--filename', {
+                metavar: 'NAME',
                 help: 'Override the uploaded filename when reading file bytes from stdin',
               }),
-              new Argument('--content-type', { help: 'Override the uploaded MIME type' }),
+              new Argument('--content-type', {
+                metavar: 'MIME',
+                help: 'Override the uploaded MIME type',
+              }),
               new Argument('--external-url', {
                 metavar: 'URL',
                 help: 'Import a publicly accessible HTTPS file instead of reading bytes from stdin',
@@ -145,15 +206,17 @@ export const NTN = new CLI({
               notionVersion(),
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'get',
             description: 'Retrieve a file upload by id',
+            groups: [['UPLOAD_ID', '--json', '--plain', '--notion-version']],
             arguments: [UPLOAD_ID, jsonOut(), plain(), notionVersion()],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'list',
             aliases: ['ls'],
             description: 'List file uploads',
+            groups: [OUTPUT_GROUP],
             arguments: [jsonOut(), plain(), notionVersion()],
           }),
         ],
@@ -162,14 +225,16 @@ export const NTN = new CLI({
         name: 'pages',
         description: 'Manage pages',
         subcommands: [
-          new CommandSpec({
+          new GroupedCommand({
             name: 'get',
             description: 'Retrieve a page as Markdown',
+            groups: [['PAGE_ID', '--json', '--notion-version']],
             arguments: [jsonOut(), notionVersion(), PAGE_ID],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'create',
             description: 'Create a page from Markdown content',
+            groups: [['--parent', '--content', '--notion-version', '--json', '--plain']],
             arguments: [
               content(),
               new Argument('--parent', { help: 'page:<id>, database:<id>, or data-source:<id>' }),
@@ -177,14 +242,25 @@ export const NTN = new CLI({
               notionVersion(),
             ],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'edit',
             description: "Edit a page's content from Markdown",
+            groups: [
+              [
+                'PAGE_ID',
+                '--content',
+                '--allow-deleting-content',
+                '--notion-version',
+                '--json',
+                '--plain',
+              ],
+            ],
             arguments: [content(), jsonOut(), notionVersion(), PAGE_ID],
           }),
-          new CommandSpec({
+          new GroupedCommand({
             name: 'trash',
             description: 'Trash a page',
+            groups: [['PAGE_ID', '--yes', '--notion-version']],
             arguments: [
               new Argument('--yes', { action: 'store_true', help: 'Skip the confirmation prompt' }),
               notionVersion(),
@@ -193,9 +269,10 @@ export const NTN = new CLI({
           }),
         ],
       }),
-      new CommandSpec({
+      new GroupedCommand({
         name: 'whoami',
         description: 'Show the authenticated Notion user',
+        groups: [OUTPUT_GROUP],
         arguments: [jsonOut(), plain(), notionVersion()],
       }),
     ],

@@ -38,6 +38,8 @@ from mirage.core.tavily.client import (
         (120, "2m"),
         (3660, "1h 1m"),
         (90000, "1d 1h"),
+        (7200, "2h"),
+        (86400, "1d"),
     ],
 )
 def test_a_retry_delay_reads_the_way_a_person_reads_it(seconds, text):
@@ -72,6 +74,76 @@ def test_the_cap_names_its_retry_and_how_to_continue():
         "  - Earn 5 bonus credits by answering 1 question:\n"
         "      1. Why?\n"
         "    POST your answers to: /v1/keyless/bonus"
+    )
+
+
+def test_the_cap_names_a_payment_and_credits_it_cannot_count():
+    cap = TavilyKeylessLimit(
+        "",
+        429,
+        {
+            "retry_after_seconds": 2.5,
+            "next_actions": [
+                {"type": "agentic_payment", "instruction": "Pay here"},
+                {
+                    "type": "agentic_payment",
+                    "scheme": "l402",
+                    "resource": "https://pay.example",
+                },
+                {
+                    "type": "bonus_credits",
+                    "resource": "/bonus",
+                    "params": {"questions": ["One?", 2, "Three?"]},
+                },
+            ],
+        },
+    )
+    # A fractional retry delay is not shown, and the last action of a
+    # kind wins.
+    assert keyless_cap_text(cap) == (
+        "Tavily rate limit reached.\n\nContinuation options:\n"
+        "  - Pay via l402 agentic payment:  https://pay.example\n"
+        "  - Earn bonus credits by answering 3 questions:\n"
+        "      1. One?\n"
+        "      3. Three?\n"
+        "    POST your answers to: /bonus"
+    )
+
+
+def test_the_cap_skips_a_bonus_without_questions_and_a_bare_payment():
+    cap = TavilyKeylessLimit(
+        "Cap",
+        429,
+        {
+            "next_actions": [
+                {"type": "agentic_payment", "instruction": "Pay here"},
+                {"type": "bonus_credits", "params": {"questions": []}},
+            ],
+        },
+    )
+    assert keyless_cap_text(cap) == (
+        "Tavily rate limit reached.\nCap\n\nContinuation options:\n"
+        "  - Pay via x402 agentic payment\n"
+        "      Pay here"
+    )
+
+
+def test_the_cap_as_json_keeps_only_well_typed_fields():
+    cap = TavilyKeylessLimit(
+        "Cap",
+        429,
+        {
+            "code": "keyless_daily",
+            "window": 7,
+            "retry_after_seconds": True,
+            "next_actions": [],
+        },
+    )
+    out, result = api_failure(Streams(), cap, True)
+    assert result.exit_code == 3
+    assert out == (
+        b'{"error":{"code":"keyless_daily","message":"Cap","window":null,'
+        b'"retry_after_seconds":null,"next_actions":[]}}\n'
     )
 
 
@@ -117,3 +189,19 @@ def test_with_json_the_failure_is_an_object_on_stdout():
 def test_every_leaf_is_guarded():
     for leaf in TVLY.handlers.values():
         assert getattr(leaf.fn, "func", None) is guarded
+
+
+def test_a_bare_keyless_cap_answers_as_text_or_with_null_fields_in_json():
+    cap = TavilyKeylessLimit("Daily cap reached", 429, {})
+    out, result = api_failure(Streams(), cap, False)
+    assert (out, result.exit_code) == (b"", 3)
+    assert result.stderr == (
+        b"\n  > Tavily rate limit reached.\n    Daily cap reached\n\n"
+        b"  Setting api_key in the tvly install's config removes this cap.\n\n"
+    )
+    out, result = api_failure(Streams(), cap, True)
+    assert (out, result.exit_code) == (
+        b'{"error":{"code":null,"message":"Daily cap reached","window":null,'
+        b'"retry_after_seconds":null,"next_actions":null}}\n',
+        3,
+    )

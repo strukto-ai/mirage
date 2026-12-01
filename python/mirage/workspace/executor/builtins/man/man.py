@@ -15,6 +15,7 @@
 from collections.abc import Iterator, Sequence
 
 from mirage.commands.cli.walk import (
+    clap_node_usage,
     find_child,
     listed_node,
     subcommand_rows,
@@ -186,9 +187,12 @@ def cli_page(
         usage, operands, options = argparse_parts(words, listed, rows)
         synopsis = usage.removeprefix("usage: ")
     else:
-        synopsis = usage_line(words, listed, rows, style).removeprefix(
-            "Usage: "
+        usage = (
+            clap_node_usage(words, node)
+            if style is UsageStyle.CLAP
+            else usage_line(words, listed, rows, style)
         )
+        synopsis = usage.removeprefix("Usage: ")
         operands, options = operand_rows(listed), flag_rows(listed)
     return ManPage(
         name=words.replace(" ", "-"),

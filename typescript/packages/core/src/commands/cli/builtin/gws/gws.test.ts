@@ -377,6 +377,20 @@ describe('gws api passthrough', () => {
     expect(result[1].exitCode).toBe(0)
   })
 
+  it('runs a passthrough through its installed handler, a delete as a write', async () => {
+    vi.mocked(client.googleRequest).mockResolvedValue(undefined)
+    const handler = GWS.handlers['drive files delete']
+    if (handler?.fn == null) throw new Error('no drive files delete handler')
+    const result = await handler.fn(
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{"fileId": "f1"}' } }),
+    )
+    if (result === null) throw new Error('expected result')
+    expect([result[0], result[1].exitCode, handler.write]).toEqual([null, 0, true])
+  })
+
   it('files create requires a body', async () => {
     const result = await runGwsMethod(method('drive.files.create'), ACCESSOR, [], [], context())
     if (result === null) throw new Error('expected result')
@@ -396,6 +410,27 @@ describe('gws api passthrough', () => {
     expect(DEC.decode(result[1].stderr as Uint8Array)).toBe('--json must be valid JSON\n')
   })
 
+  // Twin of test_a_json_flag_that_is_no_object_or_a_missing_placeholder_is_a_usage_error.
+  it.each([
+    ['drive.files.create', { json: '[1]' }, '--json must be a JSON object\n'],
+    ['docs.documents.get', { params: '{}' }, '--params must contain documentId\n'],
+  ])('%s refuses %j as a usage error', async (name, flags, stderr) => {
+    const result = await runGwsMethod(method(name), ACCESSOR, [], [], context({ flags }))
+    if (result === null) throw new Error('expected result')
+    expect([result[1].exitCode, DEC.decode(result[1].stderr as Uint8Array)]).toEqual([2, stderr])
+  })
+
+  // Twin of test_paging_stops_on_an_empty_page_token.
+  it('stops paging on an empty page token', async () => {
+    vi.mocked(client.googleGet)
+      .mockReset()
+      .mockResolvedValueOnce({ files: [{ id: 'a' }], nextPageToken: '' })
+    const result = await runGwsMethod(method('drive.files.list'), ACCESSOR, [], [], context())
+    if (result === null) throw new Error('expected result')
+    expect(result[1].exitCode).toBe(0)
+    expect(vi.mocked(client.googleGet).mock.calls.length).toBe(1)
+  })
+
   it('permissions create posts the body', async () => {
     vi.mocked(client.googleRequest).mockResolvedValue({ id: 'p1' })
     const result = await runGwsMethod(
@@ -412,6 +447,19 @@ describe('gws api passthrough', () => {
     const call = vi.mocked(client.googleRequest).mock.calls.at(-1)
     expect(call?.[2]).toMatch(/\/files\/f1\/permissions$/)
     expect(call?.[3]?.json).toEqual({ role: 'reader', type: 'anyone' })
+  })
+
+  // Twin of test_an_export_with_no_query_asks_the_bare_path.
+  it('asks the bare path for an export with no query', async () => {
+    vi.mocked(client.googleGetStream).mockReset()
+    await runGwsMethod(
+      method('drive.files.export'),
+      ACCESSOR,
+      [],
+      [],
+      context({ flags: { params: '{"fileId": "f1"}' } }),
+    )
+    expect(vi.mocked(client.googleGetStream).mock.calls[0]?.[1]).toMatch(/\/files\/f1\/export$/)
   })
 
   it.each([null, 4])('files export streams and closes after %s bytes', async (count) => {

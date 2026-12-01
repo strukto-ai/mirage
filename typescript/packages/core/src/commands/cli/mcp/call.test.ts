@@ -24,7 +24,7 @@ import type * as constants from '../../../core/mcp/constants.ts'
 import { MAX_REPLY } from '../../../core/mcp/constants.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
-import { render } from './call.ts'
+import { causes, render } from './call.ts'
 import { mcpCli } from './index.ts'
 
 const limits = vi.hoisted(() => ({ timeout: 0 }))
@@ -74,6 +74,7 @@ describe('an MCP tool call', () => {
 
   it.each([
     ["'{nope'", 'echo-args: invalid JSON\n'],
+    ['\'{"n": 1e400}\'', 'echo-args: invalid JSON\n'],
     ["'[1]'", 'echo-args: JSON must be an object\n'],
     ["'null'", 'echo-args: JSON must be an object\n'],
     ["'{}' '{}'", 'echo-args: takes one JSON object\n'],
@@ -175,6 +176,17 @@ describe('a reply past the cap', () => {
       '',
       `list-items: MCP server reply exceeds ${String(MAX_REPLY)} bytes\n`,
     ])
+  })
+})
+
+describe('causes', () => {
+  it('names each leaf error inside an aggregate, and a thrown non-error as it is', () => {
+    const nested = new AggregateError([
+      new TypeError('a'),
+      new AggregateError([new RangeError('b')]),
+    ])
+    expect(causes(nested)).toEqual(['TypeError: a', 'RangeError: b'])
+    expect(causes('plain')).toEqual(['plain'])
   })
 })
 

@@ -2673,6 +2673,28 @@
       }
     },
     {
+      "id": "cli-ntn-capped",
+      "max_memory": 16777216,
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "notion",
+      "facet": "cli",
+      "clis": [
+        "ntn"
+      ],
+      "mounts": [
+        {
+          "path": "/notion",
+          "vfs": "notion"
+        }
+      ],
+      "env": {
+        "NOTION_API_VERSION": "2025-09-03"
+      }
+    },
+    {
       "id": "cli-linear",
       "hosts": [
         "python",

@@ -34,7 +34,7 @@ async def update(
         fl.as_str("body"), ctx.stdin, "comment body is required"
     )
     comment = await comment_update(
-        accessor, comment_id=fl.as_str("comment") or "", body=body
+        accessor, comment_id=fl.as_str("comment", ""), body=body
     )
     issue = comment.get("issue") if isinstance(comment, dict) else None
     if isinstance(issue, dict) and issue.get("id"):

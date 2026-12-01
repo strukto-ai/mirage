@@ -152,10 +152,10 @@ function drawn(line: readonly string[]): [string, number[]] {
   let shown = ''
   let column = 0
   const columns = [0]
-  for (const char of line) {
+  for (const [index, char] of line.entries()) {
     let cells = 1
     if (char === '\t') {
-      cells = (Math.floor(column / TAB_WIDTH) + 1) * TAB_WIDTH - column
+      cells = TAB_WIDTH - (index % TAB_WIDTH)
       shown += ' '.repeat(cells)
     } else if (WHITE_SPACE.includes(char)) {
       shown += ' '
@@ -303,7 +303,7 @@ class Grammar {
       if (char === '\\') {
         const following = this.at(pos + 1)
         if (following === null || !stops.includes(following)) {
-          this.fail(pos + 1, 'something else')
+          for (const stop of stops) this.fail(pos + 1, `'${stop}'`)
           break
         }
         chars.push(following)
@@ -597,7 +597,6 @@ export function newestArrivals(
   return [...headers].sort((a, b) => uidNumber(b) - uidNumber(a))
 }
 
-/** Takes one page of results, counting from 1. */
 /**
  * How many of the newest matching UIDs to fetch headers for.
  *
@@ -630,6 +629,7 @@ export function pageWindow(page: number, pageSize: number, maxMessages: number):
   return pageSize === 0 ? [1, maxMessages] : [page, pageSize]
 }
 
+/** Takes one page of results, counting from 1. */
 export function pageSlice<T>(items: readonly T[], page: number, pageSize: number): T[] {
   const start = Math.max(page - 1, 0) * pageSize
   return items.slice(start, start + pageSize)

@@ -29,10 +29,12 @@ from mirage.commands.cli.constants import (
     POPPLER_EXIT,
     USAGE_EXIT,
 )
+from mirage.commands.cli.types import GroupedCommand
 from mirage.commands.spec.compile import (
     argument_dest,
     compile_spec,
     option_spellings,
+    positional_name,
     positional_required,
 )
 from mirage.commands.spec.help import (
@@ -42,8 +44,13 @@ from mirage.commands.spec.help import (
     option_metavar,
     usage_line,
 )
-from mirage.commands.spec.parser import ParsedArgs
-from mirage.commands.spec.types import CommandSpec, UsageStyle
+from mirage.commands.spec.parser import ParsedArgs, parse_command
+from mirage.commands.spec.types import (
+    Argument,
+    CommandSpec,
+    UsageStyle,
+    WordKind,
+)
 from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.shell.bytes import encode_text
@@ -234,6 +241,385 @@ def clap_operands(spec: CommandSpec) -> list[str]:
     return slots
 
 
+def clap_option(opt: Argument) -> str:
+    """An option as a clap usage line names it: its long spelling, then
+    the name of the value it takes, in brackets after ``=`` when the value
+    is optional, and once for each value when it takes a fixed number
+    (``--pair <V> <V>``).
+
+    Args:
+        opt (Argument): the option.
+    """
+    dest = argument_dest(opt)
+    if opt.action in ("store_true", "count"):
+        return dest
+    if opt.nargs == "?":
+        return f"{dest}[=<{option_metavar(opt)}>]"
+    values = opt.nargs if isinstance(opt.nargs, int) else 1
+    return " ".join([dest, *[f"<{option_metavar(opt)}>"] * values])
+
+
+def _angled(slot: str) -> str:
+    return slot.replace("[", "<").replace("]", ">")
+
+
+def clap_usage(
+    prog: str,
+    spec: CommandSpec,
+    used: Sequence[str] | None = None,
+    missing: Sequence[str] = (),
+    operands: int = 0,
+    dropped: Sequence[str] = (),
+) -> str:
+    """A leaf's ``Usage:`` line as clap prints it under a refusal.
+
+    With nothing used, clap prints the leaf's own usage: ``[OPTIONS]`` when
+    a line may leave an option out (clap_builder's ``needs_options_tag``:
+    one neither required, nor in the required group, nor help or version),
+    the required options, the required group, then every operand slot.
+    Otherwise it rebuilds the line as clap_builder's
+    ``get_required_usage_from`` walks it: the required options in declared
+    order, then those a used option requires, then what the line used, in
+    the order it was typed, the group in place of any of its members, and
+    the operand slots, angled once typed: pinned against ast-grep 0.51.3,
+    himalaya 2.2.1 and clap_builder 4.6.7.
+
+    Args:
+        prog (str): the full display path of the leaf.
+        spec (CommandSpec): the leaf's grammar.
+        used (Sequence[str] | None): options the line used, by canonical
+            spelling in typed order; None prints the leaf's own usage.
+        missing (Sequence[str]): required options it did not supply.
+        operands (int): how many operands it typed.
+        dropped (Sequence[str]): options left out of the line, the later
+            of two that conflict.
+    """
+    compiled = compile_spec(spec)
+    by_dest = {argument_dest(opt): opt for opt in compiled.options}
+    group = spec.required_group if isinstance(spec, GroupedCommand) else ()
+    required = [argument_dest(opt) for opt in compiled.options if opt.required]
+    bits = [prog]
+    if used is None:
+        if any(
+            not opt.required
+            and argument_dest(opt) not in group
+            and not {"--help", "--version"} & set(opt.names)
+            for opt in compiled.options
+        ):
+            bits.append("[OPTIONS]")
+        named = required
+    else:
+        named = [*required, *missing, *used]
+    shown: list[str] = []
+    for dest in named:
+        if dest in by_dest and dest not in (*group, *dropped, *shown):
+            shown.append(dest)
+    bits += [clap_option(by_dest[dest]) for dest in shown]
+    if group:
+        bits.append(
+            "<" + "|".join(clap_option(by_dest[d]) for d in group) + ">"
+        )
+    for index, operand in enumerate(compiled.positional):
+        slot = operand_slot(operand)
+        bits.append(_angled(slot) if index < operands else slot)
+    rest = compiled.rest
+    if rest is not None:
+        if rest.nargs == "REMAINDER":
+            bits.append(f"[-- <{rest.names[0]}>...]")
+        else:
+            slot = operand_slot(rest, ellipsis=True)
+            typed = operands > len(compiled.positional)
+            bits.append(_angled(slot) if typed else slot)
+    return "Usage: " + " ".join(bits)
+
+
+def _matched(spec: CommandSpec, argv: Sequence[str]) -> list[str]:
+    """What clap's matcher holds once it has read ``argv``: the options
+    and operand slots typed, in the order clap took them, less the one
+    still pending. clap commits a value only when it reads the next
+    argument, so an option whose value is the last word, or the slot the
+    trailing run of operands fills, is not in it yet.
+
+    The operands are the words the whole line's parse reads as operands,
+    at the places it reads them: a prefix that stops inside an option's
+    values (``--pair left`` of ``--pair left right``) reads a value as an
+    operand, so no prefix can place one. An option once typed stays typed
+    as the line goes on, so the word each was first typed at is found by
+    halving the line's prefixes instead of parsing every one: a refusal
+    after thousands of globbed paths parses the line a few dozen times.
+
+    Args:
+        spec (CommandSpec): the node's grammar.
+        argv (Sequence[str]): the words before the refused flag.
+    """
+    size = len(argv)
+    if size == 0:
+        return []
+    compiled = compile_spec(spec)
+    slots = [*compiled.positional]
+    if compiled.rest is not None:
+        slots.append(compiled.rest)
+    parses: dict[int, ParsedArgs] = {}
+
+    def prefix(end: int) -> ParsedArgs:
+        if end not in parses:
+            parses[end] = parse_command(spec, list(argv[:end]), "/")
+        return parses[end]
+
+    def typed_at(dest: str) -> int:
+        low, high = 1, size
+        while low < high:
+            middle = (low + high) // 2
+            if dest in prefix(middle).typed_dests:
+                high = middle
+            else:
+                low = middle + 1
+        return low - 1
+
+    whole = prefix(size)
+    operand_at = [
+        at
+        for at, role in enumerate(whole.word_roles)
+        if role is WordKind.OPERAND
+    ]
+    count = len(operand_at)
+    events = [
+        (typed_at(dest), 0, rank, dest)
+        for rank, dest in enumerate(whole.typed_dests)
+    ]
+    events += [
+        (operand_at[index], 1, index, argument_dest(slot))
+        for index, slot in enumerate(slots[:count])
+    ]
+    run = 0
+    while run < count and operand_at[count - 1 - run] == size - 1 - run:
+        run += 1
+    if not slots or run == 0:
+        pending = 0
+    elif count > len(slots):
+        pending = count - max(len(slots), count - run + 1) + 1
+    else:
+        pending = 1
+    held = {
+        compiled.dest.get(word if word.startswith("-") else f"-{word}")
+        for word in prefix(size - 1).needs_value_options
+    }
+    order: list[str] = []
+    for at, operand, _, dest in sorted(events):
+        if operand and at >= size - pending:
+            continue
+        if dest in held and at >= size - 2:
+            continue
+        if dest not in order:
+            order.append(dest)
+    return order
+
+
+def clap_value_refusal(
+    prog: str,
+    spec: CommandSpec,
+    argv: Sequence[str],
+    index: int,
+    command: bool = False,
+) -> str:
+    """clap's refusal of a value attached to a flag that takes none
+    (``--help=x``, ``--json=x``), as clap 4.6's ``write_args`` builds its
+    usage line: every required option, then the options the line gave
+    before the flag, in order, then the flag; then the groups, the
+    required one first and the others in the order a member was first
+    typed, each in place of its members; then the operand slots no group
+    holds, angled once typed, and ``<COMMAND>`` where the node needs a
+    verb. What clap holds pending is not counted as typed (``_matched``).
+
+    Args:
+        prog (str): the full display path of the node.
+        spec (CommandSpec): the node's grammar.
+        argv (Sequence[str]): the node's words, as typed.
+        index (int): where the flag stands in ``argv``.
+        command (bool): whether the node needs a verb after it.
+    """
+    flag, _, value = argv[index].partition("=")
+    compiled = compile_spec(spec)
+    by_dest = {argument_dest(opt): opt for opt in compiled.options}
+    slots = [*compiled.positional]
+    if compiled.rest is not None:
+        slots.append(compiled.rest)
+    by_slot = {argument_dest(slot): slot for slot in slots}
+    grouped = spec if isinstance(spec, GroupedCommand) else GroupedCommand()
+    required = [argument_dest(opt) for opt in compiled.options if opt.required]
+    required += [
+        dest for dest, slot in by_slot.items() if positional_required(slot)
+    ]
+    entries: list[str | tuple[str, ...]] = [*required]
+    if grouped.required_group:
+        entries.append(grouped.required_group)
+    for dest in _matched(spec, argv[:index]):
+        if dest not in required:
+            entries.append(dest)
+        entries += [
+            group
+            for group in grouped.groups
+            if dest in group and group not in entries
+        ]
+    entries.append(compiled.dest.get(flag, flag))
+    groups = [entry for entry in entries if isinstance(entry, tuple)]
+    members = {member for group in groups for member in group}
+    bits = [prog]
+    for entry in entries:
+        if isinstance(entry, tuple) or entry in members or entry in by_slot:
+            continue
+        shown = clap_option(by_dest[entry]) if entry in by_dest else entry
+        if shown not in bits:
+            bits.append(shown)
+    bits += [
+        "<"
+        + "|".join(_group_member(name, by_dest, by_slot) for name in group)
+        + ">"
+        for group in dict.fromkeys(groups)
+    ]
+    typed = {entry for entry in entries if entry in by_slot}
+    for dest, slot in by_slot.items():
+        if dest in members:
+            continue
+        if slot.nargs == "REMAINDER":
+            bits.append(f"[-- <{dest}>...]")
+            continue
+        text = operand_slot(slot, ellipsis=slot is compiled.rest)
+        shut = dest in typed and dest not in grouped.empty_operands
+        bits.append(_angled(text) if shut else text)
+    usage = "Usage: " + " ".join(bits)
+    if command:
+        usage += " <COMMAND>"
+    return (
+        f"error: unexpected value '{value}' for '{flag}' found; no more "
+        f"were expected\n\n{usage}\n\nFor more information, try '--help'.\n"
+    )
+
+
+def _group_member(
+    name: str, by_dest: Mapping[str, Argument], by_slot: Mapping[str, Argument]
+) -> str:
+    """One member of a group as clap's ``format_group`` names it: an
+    option with its value, an operand by its bare name.
+
+    Args:
+        name (str): the member's option spelling or operand name.
+        by_dest (Mapping[str, Argument]): the node's options.
+        by_slot (Mapping[str, Argument]): the node's operand slots.
+    """
+    if name in by_dest:
+        return clap_option(by_dest[name])
+    if name in by_slot:
+        return positional_name(by_slot[name])
+    return name
+
+
+def clap_conflict(
+    prog: str,
+    spec: CommandSpec,
+    first: str,
+    second: str,
+    used: Sequence[str],
+    operands: int,
+) -> str:
+    """clap's refusal of two options that cannot be used together: the
+    earlier one typed is named first, and the usage line leaves the later
+    one out.
+
+    Args:
+        prog (str): the full display path of the leaf.
+        spec (CommandSpec): the leaf's grammar.
+        first (str): the option typed first, by canonical spelling.
+        second (str): the option typed after it.
+        used (Sequence[str]): options the line used, in typed order.
+        operands (int): how many operands it typed.
+    """
+    by_dest = {argument_dest(opt): opt for opt in compile_spec(spec).options}
+    usage = clap_usage(prog, spec, used, operands=operands, dropped=(second,))
+    return (
+        f"error: the argument '{clap_option(by_dest[first])}' cannot be used "
+        f"with '{clap_option(by_dest[second])}'\n\n{usage}\n\n"
+        "For more information, try '--help'.\n"
+    )
+
+
+def clap_missing(
+    prog: str,
+    spec: CommandSpec,
+    missing: Sequence[str],
+    group: bool,
+    used: Sequence[str],
+    operands: int,
+    conditional: Sequence[str] = (),
+) -> str:
+    """clap's refusal of required arguments a line left out: each named
+    on a line of its own, the options first and then the group.
+
+    clap_builder's usage walks its required graph (what is required, and
+    what a typed option ``requires``) before what the line used, and only
+    then the options required by another's value (``required_if_eq``).
+
+    Args:
+        prog (str): the full display path of the leaf.
+        spec (CommandSpec): the leaf's grammar.
+        missing (Sequence[str]): required options left out, by canonical
+            spelling: those the grammar or a typed option requires.
+        group (bool): whether no option of the required group was typed.
+        used (Sequence[str]): options the line used, in typed order.
+        operands (int): how many operands it typed.
+        conditional (Sequence[str]): options left out that are required
+            once another option is typed.
+    """
+    by_dest = {argument_dest(opt): opt for opt in compile_spec(spec).options}
+    named = [clap_option(by_dest[dest]) for dest in (*missing, *conditional)]
+    if group and isinstance(spec, GroupedCommand):
+        members = (clap_option(by_dest[d]) for d in spec.required_group)
+        named.append("<" + "|".join(members) + ">")
+    lines = "\n".join(f"  {one}" for one in named)
+    usage = clap_usage(
+        prog,
+        spec,
+        [*used, *conditional],
+        missing=missing,
+        operands=operands,
+    )
+    return (
+        "error: the following required arguments were not provided:\n"
+        f"{lines}\n\n{usage}\n\nFor more information, try '--help'.\n"
+    )
+
+
+def _seen_usage(
+    prog: str, spec: CommandSpec, argv: Sequence[str], word: str
+) -> str:
+    """The usage line clap prints under an unknown argument: the leaf's
+    own when nothing came before it, else one rebuilt from the options
+    and operands the line typed before it.
+
+    Args:
+        prog (str): the full display path of the leaf.
+        spec (CommandSpec): the leaf's grammar.
+        argv (Sequence[str]): the leaf's words, as typed.
+        word (str): the unknown argument.
+    """
+    index = next(
+        (
+            i
+            for i, typed in enumerate(argv)
+            if typed == word or typed.split("=", 1)[0] == word
+        ),
+        None,
+    )
+    if index is None or index == 0:
+        return clap_usage(prog, spec)
+    before = parse_command(spec, list(argv[:index]), "/")
+    if not before.typed_dests and not before.args:
+        return clap_usage(prog, spec)
+    return clap_usage(
+        prog, spec, before.typed_dests, operands=len(before.args)
+    )
+
+
 def clap_missing_operands(
     prog: str,
     spec: CommandSpec,
@@ -290,19 +676,25 @@ def clap_stray_operand(
 
 
 def clap_leaf_refusal(
-    prog: str, spec: CommandSpec, parsed: ParsedCommand | ParsedArgs
+    prog: str,
+    spec: CommandSpec,
+    parsed: ParsedCommand | ParsedArgs,
+    argv: Sequence[str] = (),
 ) -> bytes | None:
     """clap's refusal for a leaf's option error, None when not one of them.
 
-    Pinned against himalaya 2.2.1: a bad value names the option with its
-    placeholder and says no usage line, an unknown option prints the
-    leaf's usage line, and a missing required option echoes what the
-    line supplied the way a missing operand does.
+    Pinned against himalaya 2.2.1 and ast-grep 0.51.3: a bad value names
+    the option with its placeholder and says no usage line; an unknown
+    option prints a usage line built from what came before it, with a tip
+    to pass it after ``--`` wherever the leaf takes operands; and a
+    missing required option echoes what the line supplied the way a
+    missing operand does.
 
     Args:
         prog (str): the full display path of the leaf.
         spec (CommandSpec): the leaf's grammar.
         parsed (ParsedCommand): the parse result.
+        argv (Sequence[str]): the leaf's words, as typed.
     """
     footer = "\n\nFor more information, try '--help'.\n"
     compiled = compile_spec(spec)
@@ -314,7 +706,6 @@ def clap_leaf_refusal(
         opt = by_dest.get(dest)
         return word if opt is None else f"{dest} <{option_metavar(opt)}>"
 
-    usage = usage_line(prog, spec, [], UsageStyle.CLAP)
     for kind in parsed.option_error_kinds:
         if kind == "needs_value" and parsed.needs_value_options:
             dest = parsed.needs_value_options[0]
@@ -324,13 +715,22 @@ def clap_leaf_refusal(
             )
         if kind in ("invalid", "unexpected_value") and parsed.invalid_options:
             token = parsed.invalid_options[0]
+            valued = kind == "unexpected_value" or (
+                spec.add_help and token.startswith("--help=")
+            )
+            if valued and token in argv:
+                return encode_text(
+                    clap_value_refusal(
+                        prog, spec, argv, list(argv).index(token)
+                    )
+                )
             word = token if token.startswith("-") else f"-{token}"
             tip = (
                 f"\n\n  tip: to pass '{word}' as a value, use '-- {word}'"
-                if compiled.rest is not None
-                and compiled.rest.nargs == "REMAINDER"
+                if compiled.positional or compiled.rest is not None
                 else ""
             )
+            usage = _seen_usage(prog, spec, argv, word)
             return encode_text(
                 f"{clap_unexpected_argument(word)}{tip}\n\n{usage}{footer}"
             )
@@ -351,23 +751,21 @@ def clap_leaf_refusal(
     if parsed.missing_required_options:
         wanted = [shown(dest) for dest in parsed.missing_required_options]
         missing = "\n".join(f"  {one}" for one in wanted)
-        operands: list[str] = []
-        for operand in compiled.positional:
-            operands.append(operand_slot(operand))
-        rest = compiled.rest
-        if rest is not None:
-            typed = bool(parsed.texts or parsed.paths)
-            operands.append(
-                operand_slot(rest, ellipsis=True)
-                .replace("[", "<")
-                .replace("]", ">")
-                if typed
-                else operand_slot(rest, ellipsis=True)
-            )
-        bits = " ".join([prog, *wanted, *operands])
+        operands = (
+            len(parsed.args)
+            if isinstance(parsed, ParsedArgs)
+            else len(parsed.texts) + len(parsed.paths)
+        )
+        usage = clap_usage(
+            prog,
+            spec,
+            parsed.typed_dests,
+            missing=parsed.missing_required_options,
+            operands=operands,
+        )
         return encode_text(
             "error: the following required arguments were not provided:\n"
-            f"{missing}\n\nUsage: {bits}{footer}"
+            f"{missing}\n\n{usage}{footer}"
         )
     return None
 
@@ -408,6 +806,7 @@ def leaf_refusal(
     path: str,
     spec: CommandSpec,
     prog: str = "",
+    argv: Sequence[str] = (),
 ) -> tuple[bytes, int, bytes | None]:
     """The message and exit code a leaf answers a bad option with.
 
@@ -436,6 +835,8 @@ def leaf_refusal(
             synopsis.
         spec (CommandSpec): the leaf's grammar, for git's option rows.
         prog (str): the leaf's display path, for clap's usage line.
+        argv (Sequence[str]): the leaf's words, as typed, for what clap's
+            usage line echoes back.
 
     Returns:
         The stderr, the exit code and the stdout, None when the refusal
@@ -444,7 +845,7 @@ def leaf_refusal(
     if style is UsageStyle.CLAP:
         if argparse_message.startswith(b"error:"):
             return argparse_message, CLAP_EXIT, None
-        worded = clap_leaf_refusal(prog, spec, parsed)
+        worded = clap_leaf_refusal(prog, spec, parsed, argv)
         return worded or argparse_message, CLAP_EXIT, None
     if style is UsageStyle.POPPLER:
         return encode_text(argparse_help(prog, spec)), POPPLER_EXIT, None

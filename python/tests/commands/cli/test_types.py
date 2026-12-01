@@ -12,12 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 
 import pytest
 from pydantic import BaseModel
 
+from mirage.accessor.base import NOOPAccessor
 from mirage.commands.cli import CLI, CLIHandler
+from mirage.commands.cli.mcp.types import MCPSource
+from mirage.commands.cli.types import GroupedCommand, OptionalCommandRoot
 from mirage.commands.spec.types import Argument, CommandSpec
 from mirage.runtime.types import ScriptSource
 
@@ -36,6 +39,21 @@ class _StatefulVerb:
 
     async def __call__(self, config, paths, texts, ctx):
         self.calls += 1
+
+
+# An optional-verb root carries groups as any grouped node does, and
+# both stay frozen: a refusal reads them, and nothing may change a tree
+# once a CLI holds it.
+def test_an_optional_verb_root_is_a_frozen_grouped_node():
+    root = OptionalCommandRoot(
+        name="mail", groups=(("--json",),), empty_operands=("IDS",)
+    )
+    assert isinstance(root, GroupedCommand)
+    assert (root.groups, root.empty_operands) == ((("--json",),), ("IDS",))
+    with pytest.raises(FrozenInstanceError):
+        root.groups = ()
+    leaf = GroupedCommand(name="run", required_group=("--pattern",))
+    assert (leaf.groups, leaf.empty_operands) == ((), ())
 
 
 @pytest.mark.parametrize("name", ["", "gmail send", "gmail\tsend", "gmail\n"])
@@ -92,6 +110,21 @@ def test_script_excludes_config_model():
             CommandSpec(name="pager"),
             script=ScriptSource("1"),
             config_model=_Config,
+        )
+
+
+def test_script_excludes_an_mcp_tree_and_an_accessor():
+    with pytest.raises(ValueError, match="an MCP tree takes no script"):
+        CLI(
+            CommandSpec(name="pager"),
+            script=ScriptSource("1"),
+            mcp=MCPSource(title="Issues", tools=()),
+        )
+    with pytest.raises(ValueError, match="cannot declare accessor"):
+        CLI(
+            CommandSpec(name="pager"),
+            script=ScriptSource("1"),
+            accessor=lambda _config: NOOPAccessor(),
         )
 
 

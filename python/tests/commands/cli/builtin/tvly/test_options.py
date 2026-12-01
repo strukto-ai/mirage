@@ -27,7 +27,14 @@ from mirage.commands.cli.builtin.tvly.options import (
 
 @pytest.mark.parametrize(
     ("raw", "value"),
-    [(" 5 ", 5.0), ("0x10", 16.0), ("1e3", 1000.0), (".5", 0.5), ("1.", 1.0)],
+    [
+        (" 5 ", 5.0),
+        ("0x10", 16.0),
+        ("1e3", 1000.0),
+        (".5", 0.5),
+        ("1.", 1.0),
+        (" ", 0.0),
+    ],
 )
 def test_text_javascript_reads_as_a_number(raw, value):
     assert js_number(raw) == value

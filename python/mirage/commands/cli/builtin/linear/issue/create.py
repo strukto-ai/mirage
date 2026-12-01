@@ -30,7 +30,7 @@ async def create(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    team = await resolve_team(accessor, fl.as_str("team") or "")
+    team = await resolve_team(accessor, fl.as_str("team", ""))
     description = None
     if fl.as_str("description") is not None or ctx.stdin is not None:
         description = await text_or_stdin(
@@ -39,7 +39,7 @@ async def create(
     issue = await issue_create(
         accessor,
         team_id=team["id"],
-        title=fl.as_str("title") or "",
+        title=fl.as_str("title", ""),
         description=description,
     )
     return json_bytes(normalize_issue(issue)), IOResult()

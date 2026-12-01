@@ -225,7 +225,7 @@ export async function uploadCmd(
     additions,
     deletions: doomed,
     message: message === undefined || message === '' ? DEFAULT_COMMIT_MESSAGE : message,
-    description: fl.asStr('commit_description') ?? '',
+    description: fl.asStr('commit_description', ''),
     createPr: fl.asBool('create_pr'),
   })
   if (reply === undefined) warnings += EMPTY_COMMIT_WARNING

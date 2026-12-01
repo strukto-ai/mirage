@@ -36,12 +36,17 @@ from mirage.commands.cli.constants import (
     POPPLER_EXIT,
     USAGE_EXIT,
 )
-from mirage.commands.cli.refusal import HELP_SWITCH, git_option_refusal
+from mirage.commands.cli.refusal import (
+    HELP_SWITCH,
+    clap_value_refusal,
+    git_option_refusal,
+)
 from mirage.commands.cli.types import (
     CLI,
     DefaultCommandRoot,
     HelpCommandRoot,
     LeafParse,
+    OptionalCommandRoot,
     WalkFlagBag,
     WalkResult,
     WalkWord,
@@ -491,11 +496,17 @@ def node_help(
         return argparse_help(
             name, listed_node(node, style), subcommand_rows(node)
         )
+    clap = style is UsageStyle.CLAP
     return render_help(
         name,
         listed_node(node, style),
         subcommands=subcommand_rows(node),
         style=style,
+        synopsis=(
+            clap_node_usage(name, node).removeprefix("Usage: ")
+            if clap
+            else None
+        ),
     )
 
 
@@ -687,8 +698,8 @@ def _usage_error(
             clap_unexpected_argument(token) if token is not None else message
         )
         return WalkResult(
-            output=clap_group_refusal(
-                name, listed_node(node, style), subcommand_rows(node), first
+            output=encode_text(
+                clap_group_refusal(clap_node_usage(name, node), first)
             ),
             stream="stderr",
             exit_code=CLAP_EXIT,
@@ -715,14 +726,57 @@ def _usage_error(
     )
 
 
+def _clap_value(
+    name: str, node: CommandSpec, argv: Sequence[str], start: int, at: int
+) -> WalkResult:
+    """clap's refusal of a value on a group's flag (``--help=x``), its
+    usage built from the words the group took before it.
+
+    Args:
+        name (str): display path walked so far.
+        node (CommandSpec): the group being walked.
+        argv (Sequence[str]): the line's words.
+        start (int): where the group's own words begin in ``argv``.
+        at (int): where the flag stands in ``argv``.
+    """
+    text = clap_value_refusal(
+        name,
+        node,
+        argv[start:],
+        at - start,
+        command=not isinstance(node, OptionalCommandRoot),
+    )
+    return WalkResult(
+        output=encode_text(text), stream="stderr", exit_code=CLAP_EXIT
+    )
+
+
+def clap_node_usage(name: str, node: CommandSpec) -> str:
+    """A clap node's ``Usage:`` line, the one its help, its man page and
+    its refusals all show: the verb slot ``[COMMAND]`` where the root's
+    verb may be left out (an ``OptionalCommandRoot``) and clap's
+    ``<COMMAND>`` everywhere else.
+
+    Args:
+        name (str): display path walked so far.
+        node (CommandSpec): the node.
+    """
+    style = UsageStyle.CLAP
+    usage = usage_line(
+        name, listed_node(node, style), subcommand_rows(node), style
+    )
+    if isinstance(node, OptionalCommandRoot):
+        return usage.replace("<COMMAND>", "[COMMAND]")
+    return usage
+
+
 def _unknown_verb(
     head: str, name: str, word: str, node: CommandSpec, style: UsageStyle
 ) -> WalkResult:
     """The refusal of a word that names no subcommand.
 
     git's wording with the group path in the noun, or clap's own under
-    its style, whose usage line says `[COMMAND]` at the root where a bare
-    invocation is legal and `<COMMAND>` below it.
+    its style, whose usage line is the group's as its help shows it.
 
     Args:
         head (str): installed head word ("gws").
@@ -732,13 +786,10 @@ def _unknown_verb(
         style (UsageStyle): the root's dialect.
     """
     if style is UsageStyle.CLAP:
-        usage = usage_line(name, node, subcommand_rows(node), style)
-        if " " not in name:
-            usage = usage.replace("<COMMAND>", "[COMMAND]")
+        message = f"error: unrecognized subcommand '{word}'"
         return WalkResult(
             output=encode_text(
-                f"error: unrecognized subcommand '{word}'\n\n{usage}\n\n"
-                "For more information, try '--help'.\n"
+                clap_group_refusal(clap_node_usage(name, node), message)
             ),
             stream="stderr",
             exit_code=CLAP_EXIT,
@@ -1143,6 +1194,20 @@ def _finish_node(
     return None
 
 
+def _names_trigger(word: str, name: str) -> bool:
+    """Whether a word names a default command's trigger: ``--name`` or
+    ``--name=...``, or the bare ``-n`` of the name's first letter.
+
+    Args:
+        word (str): a word of the line.
+        name (str): the trigger, without dashes.
+    """
+    spelling = word.split("=", 1)[0]
+    if spelling.startswith("--"):
+        return spelling[2:] == name
+    return spelling.startswith("-") and spelling.lstrip("-") == name[:1]
+
+
 def walk(
     head: str,
     spec: CommandSpec,
@@ -1200,8 +1265,11 @@ def walk(
         and spec.subcommands
         and argv
         and argv[0].startswith("-")
-        and argv[0] not in ("-h", "--help")
-        and find_child(spec, argv[0]) is None
+        and any(
+            _names_trigger(word, name)
+            for word in argv
+            for name in spec.triggers
+        )
     ):
         node = spec.subcommands[0]
         path = (node.name,)
@@ -1223,6 +1291,7 @@ def walk(
             )
         name = " ".join((head,) + path)
         cs = compile_spec(node)
+        start = i
         descended = False
         options_ended = False
         while i < len(argv):
@@ -1332,6 +1401,8 @@ def walk(
                     else:
                         _record_bool(flags, cs, spelling)
                 elif spelling in cs.long_bool_spellings:
+                    if eq and style is UsageStyle.CLAP:
+                        return _clap_value(name, node, argv, start, i)
                     if eq:
                         return _usage_error(
                             name,
@@ -1389,6 +1460,8 @@ def walk(
                             missing=spelling,
                         )
                 elif spelling == "--help" and node.add_help:
+                    if eq and style is UsageStyle.CLAP:
+                        return _clap_value(name, node, argv, start, i)
                     if eq:
                         return _usage_error(
                             name,
@@ -1565,7 +1638,9 @@ def walk(
         )
         if refused is not None:
             return refused
-        clap_group = style is UsageStyle.CLAP and bool(path)
+        clap_group = style is UsageStyle.CLAP and not isinstance(
+            node, OptionalCommandRoot
+        )
         return WalkResult(
             output=encode_text(
                 node_help(

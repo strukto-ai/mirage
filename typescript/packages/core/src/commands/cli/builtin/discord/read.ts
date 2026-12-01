@@ -29,7 +29,7 @@ export async function read(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const messages = await fetchRecentMessages(
     accessor,
-    fl.asStr('channel') ?? '',
+    fl.asStr('channel', ''),
     fl.asInt('limit', 20),
   )
   return [compactJsonBytes(messages), new IOResult()]

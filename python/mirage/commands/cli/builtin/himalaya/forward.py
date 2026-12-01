@@ -38,6 +38,6 @@ async def forward(
         message=original,
         mode="forward",
         posting_style=cast(PostingStyle, fl.as_str("posting_style", "top")),
-        quote_headline=fl.as_str("quote_headline") or "",
+        quote_headline=fl.as_str("quote_headline", ""),
     )
     return await route(accessor, fl, ctx.stdin, source, ctx.vfs, ctx.ids)

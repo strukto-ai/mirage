@@ -27,10 +27,6 @@ export async function reactions(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const result = await messageReactions(
-    accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('message') ?? '',
-  )
+  const result = await messageReactions(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes(result), new IOResult()]
 }

@@ -67,6 +67,30 @@ describe('tvly extract', () => {
     )
   })
 
+  it('asks for images with --include-images', async () => {
+    const bodies = stubApi({ results: [] })
+    await run('tvly extract https://a --include-images')
+    expect(bodies[0]?.include_images).toBe(true)
+  })
+
+  it('prints the answer as JSON under --json', async () => {
+    stubApi({ results: [{ url: 'https://a', raw_content: 'A' }] })
+    expect(await run('tvly extract https://a --json')).toEqual([
+      0,
+      '{\n  "results": [\n    {\n      "url": "https://a",\n      "raw_content": "A"\n    }\n  ]\n}\n',
+      '',
+    ])
+  })
+
+  it('refuses a format it does not know before asking', async () => {
+    const bodies = stubApi({ results: [] })
+    const [code, out, err] = await run('tvly extract https://a --format pdf')
+    expect([code, out, bodies.length]).toEqual([2, '', 0])
+    expect(err).toBe(
+      "error: option '--format <format>' argument 'pdf' is invalid. Allowed choices are markdown, text.\n",
+    )
+  })
+
   it('always sends a timeout in the body', async () => {
     const bodies = stubApi({ results: [] })
     await run('tvly extract https://a --format text --query q')

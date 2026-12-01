@@ -12,7 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { findChild, listedNode, subcommandRows } from '../../../../commands/cli/walk.ts'
+import {
+  clapNodeUsage,
+  findChild,
+  listedNode,
+  subcommandRows,
+} from '../../../../commands/cli/walk.ts'
 import { BUILTIN_SPECS } from '../../../../commands/spec/builtins.ts'
 import {
   argparseParts,
@@ -147,7 +152,9 @@ export function cliPage(
     operands = parsedOperands
     options = parsedOptions
   } else {
-    synopsis = usageLine(words, listed, rows, style).replace(/^Usage: /, '')
+    const usage =
+      style === UsageStyle.CLAP ? clapNodeUsage(words, node) : usageLine(words, listed, rows, style)
+    synopsis = usage.replace(/^Usage: /, '')
     operands = operandRows(listed)
     options = flagRows(listed)
   }

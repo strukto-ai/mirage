@@ -43,8 +43,8 @@ async def send(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await send_message(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("text") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("text", ""),
         fl.as_str("reply_to"),
         await _attachment(ctx.vfs, fl.as_path("file")),
     )

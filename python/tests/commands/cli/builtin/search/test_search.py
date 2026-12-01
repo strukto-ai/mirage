@@ -6,6 +6,7 @@ import pytest
 
 from mirage.commands.cli.builtin.search import SEARCH, search
 from mirage.commands.config import Context
+from mirage.commands.errors import UsageError
 from mirage.commands.spec.parser import parse_command
 from mirage.core.dify import search as dify_search
 from mirage.core.dify import tree as dify_tree
@@ -70,6 +71,14 @@ async def test_a_query_is_one_search_over_every_scope():
         query=SearchQuery("question", options={"top_k": 2}),
         scopes=[PATH],
     )
+
+
+@pytest.mark.asyncio
+async def test_a_query_and_a_workspace_are_required():
+    with pytest.raises(UsageError, match="^search: query is required$"):
+        await search(None, [PATH], [""], Context())
+    with pytest.raises(RuntimeError, match="^no workspace files$"):
+        await search(None, [PATH], ["query"], Context())
 
 
 @pytest.mark.asyncio

@@ -370,11 +370,24 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "linear comment update --comment cmt_plat1_1 --body \"edited by cli\" | jq -r '.body'",
+      "command": "linear comment update --comment cmt_plat1_1 --body \"edited by cli\" | jq -c '[.comment_id, .issue_id, .issue_key, .body]'",
       "expect": {
         "exit": 0,
-        "stdout": "edited by cli\n",
+        "stdout": "[\"cmt_plat1_1\",\"iss_plat_1\",\"PLAT-1\",\"edited by cli\"]\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "ln_cli_cycle_current_of_a_team_without_cycles",
+      "seq": 567120,
+      "targets": [
+        "cli-linear"
+      ],
+      "command": "linear cycle current --team WEB; echo rc=$?; linear project get --team WEB PROJ9; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\n",
+        "stderr": "linear cycle current: cycles: No such file or directory\nlinear project get: PROJ9: No such file or directory\n"
       }
     },
     {

@@ -129,7 +129,7 @@ export async function attachmentDownload(
   const uid = texts[0] ?? ''
   if (ctx.vfs === undefined) throw new Error('attachment download needs a workspace')
   const rows = await rowsOf(accessor, fl.asStr('mailbox', 'INBOX'), uid, true)
-  const directory = fl.asPath('dir') ?? PathSpecClass.fromStrPath('.', ctx.cwd.virtual)
+  const directory = fl.asPath('dir') ?? PathSpecClass.fromStrPath('.', undefined, ctx.cwd)
   await ensureDir(ctx.vfs, directory)
   const remaining = new Set(texts.slice(1))
   const written: Attachment[] = []

@@ -28,7 +28,7 @@ async def members(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    guild = fl.as_str("guild") or ""
+    guild = fl.as_str("guild", "")
     query = fl.as_str("query")
     if query:
         result = await search_members(accessor, guild, query)

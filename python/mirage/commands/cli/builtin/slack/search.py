@@ -29,7 +29,7 @@ async def search(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await search_messages(
         accessor,
-        fl.as_str("query") or "",
+        fl.as_str("query", ""),
         count=fl.as_int("count", 20),
         page=fl.as_int("page", 1),
     )

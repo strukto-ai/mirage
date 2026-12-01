@@ -29,9 +29,9 @@ export async function react(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await addReaction(
     accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('ts') ?? '',
-    fl.asStr('emoji') ?? '',
+    fl.asStr('channel', ''),
+    fl.asStr('ts', ''),
+    fl.asStr('emoji', ''),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

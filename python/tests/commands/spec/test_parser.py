@@ -278,6 +278,25 @@ def test_unknown_is_operand_forwards_dash_words_into_the_rest_slot():
     assert parsed.texts() == ["--widt", "80", "-n", "x"]
 
 
+# A flag the node declares, handed a value, is still that flag misused
+# rather than a word for the program: clap refuses `--json=x` with its
+# "unexpected value" even on a node that forwards the words it does not
+# know, as himalaya's `envelope search --json=x` does.
+def test_unknown_is_operand_still_refuses_a_value_on_a_declared_flag():
+    spec = CommandSpec(
+        arguments=(
+            Argument("--json", action="store_true"),
+            Argument("texts", nargs="*", metavar=""),
+        )
+    )
+    parsed = parse_command(
+        spec, ["--json=x", "--other=y"], "/", "pager", unknown_is_operand=True
+    )
+    assert parsed.invalid_options == ["--json=x"]
+    assert parsed.option_error_kinds == ["unexpected_value"]
+    assert parsed.texts() == ["--other=y"]
+
+
 # With no slot to forward into, the same parse refuses it: the program
 # cannot be handed a word the node has nowhere to put.
 def test_unknown_is_operand_without_a_rest_slot_still_refuses():

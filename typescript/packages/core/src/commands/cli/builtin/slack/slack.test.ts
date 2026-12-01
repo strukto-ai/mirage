@@ -16,27 +16,45 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { slackAccessor } from '../../../../accessor/slack.ts'
 import { cliSpecFor } from '../../specs.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
+import type { CommandSpec } from '../../../spec/types.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import { SLACK } from './index.ts'
 import '../../../../clis/slack.ts'
+import { MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { deleteMessage } from './delete_message.ts'
+import { editMessage } from './edit_message.ts'
 import { emojiList } from './emoji_list.ts'
+import { listMembers } from './list_members.ts'
 import { listPins } from './list_pins.ts'
+import { memberInfo } from './member_info.ts'
+import { pinMessage } from './pin_message.ts'
+import { react } from './react.ts'
+import { reactions } from './reactions.ts'
 import { readMessages } from './read_messages.ts'
 import { search } from './search.ts'
 import { sendMessage } from './send_message.ts'
+import { unpinMessage } from './unpin_message.ts'
+import { uploadFile } from './upload_file.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import {
+  COMPLETE,
   HISTORY,
   POST,
   SEARCH_MESSAGES,
   SlackWorkspace,
 } from '../../../../../tests/core/slack/workspace.ts'
 
-function leafContext(leaf: string, flags: Record<string, string> = {}): Context {
+function leafSpec(leaf: string): CommandSpec {
   const spec = SLACK.spec.subcommands.find((s) => s.name === leaf)
   if (spec === undefined) throw new Error(`no slack leaf ${leaf}`)
-  return context({ flags, spec })
+  return spec
+}
+
+function leafContext(leaf: string, flags: Record<string, string> = {}): Context {
+  return context({ flags, spec: leafSpec(leaf) })
 }
 
 const DEC = new TextDecoder()
@@ -163,6 +181,148 @@ describe('slack verbs', () => {
       message: { ts: string }
     }[]
     expect(items.map((i) => [i.type, i.message.ts])).toEqual([['message', LUNCH]])
+  })
+
+  function json(result: CommandFnResult): Promise<unknown> {
+    const [out] = unwrap(result)
+    return Promise.resolve(JSON.parse(DEC.decode(out as Uint8Array)) as unknown)
+  }
+
+  it('react adds a reaction and reactions lists them', async () => {
+    const accessor = workspace.accessor()
+    const added = (await json(
+      await react(
+        accessor,
+        [],
+        [],
+        leafContext('react', { channel: 'C1', ts: LUNCH, emoji: 'tada' }),
+      ),
+    )) as { ok: boolean }
+    expect(added.ok).toBe(true)
+    const message = (await json(
+      await reactions(accessor, [], [], leafContext('reactions', { channel: 'C1', ts: LUNCH })),
+    )) as { ts: string; reactions: { name: string }[] }
+    expect(message.ts).toBe(LUNCH)
+    expect(message.reactions.map((r) => r.name)).toEqual(['rocket', 'tada'])
+  })
+
+  it('pins, lists and unpins', async () => {
+    const accessor = workspace.accessor()
+    const pins = async (): Promise<string[]> =>
+      (
+        (await json(
+          await listPins(accessor, [], [], leafContext('list-pins', { channel: 'C1' })),
+        )) as { message: { ts: string } }[]
+      ).map((item) => item.message.ts)
+    expect(
+      (
+        (await json(
+          await pinMessage(
+            accessor,
+            [],
+            [],
+            leafContext('pin-message', { channel: 'C1', ts: LUNCH }),
+          ),
+        )) as { ok: boolean }
+      ).ok,
+    ).toBe(true)
+    expect(await pins()).toEqual([LUNCH])
+    expect(
+      (
+        (await json(
+          await unpinMessage(
+            accessor,
+            [],
+            [],
+            leafContext('unpin-message', { channel: 'C1', ts: LUNCH }),
+          ),
+        )) as { ok: boolean }
+      ).ok,
+    ).toBe(true)
+    expect(await pins()).toEqual([])
+  })
+
+  it('member-info and list-members name the users', async () => {
+    const accessor = workspace.accessor()
+    const info = (await json(
+      await memberInfo(accessor, [], [], leafContext('member-info', { user: 'U1' })),
+    )) as { name: string }
+    expect(info.name).toBe('ana')
+    const named = (await json(
+      await listMembers(accessor, [], [], leafContext('list-members', { query: 'ana' })),
+    )) as { name: string }[]
+    expect(named.map((u) => u.name)).toEqual(['ana'])
+    const everyone = (await json(
+      await listMembers(accessor, [], [], leafContext('list-members')),
+    )) as { name: string }[]
+    expect(everyone.map((u) => u.name)).toEqual(['ana', 'ben'])
+  })
+
+  it('edits and deletes what the bot posted', async () => {
+    // A bot token may change only what the bot posted.
+    const accessor = workspace.accessor()
+    const ts = await workspace.post('C1', 'old')
+    const edited = (await json(
+      await editMessage(
+        accessor,
+        [],
+        [],
+        leafContext('edit-message', { channel: 'C1', ts, text: 'new' }),
+      ),
+    )) as { ok: boolean; ts: string }
+    expect([edited.ok, edited.ts]).toEqual([true, ts])
+    expect((await workspace.history('C1')).find((m) => m.ts === ts)?.text).toBe('new')
+    const deleted = (await json(
+      await deleteMessage(accessor, [], [], leafContext('delete-message', { channel: 'C1', ts })),
+    )) as { ok: boolean }
+    expect(deleted.ok).toBe(true)
+    expect((await workspace.history('C1')).map((m) => m.ts)).not.toContain(ts)
+  })
+
+  it('upload-file shares the workspace file in a thread', async () => {
+    const ws = new Workspace({ '/tmp': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const path = PathSpec.fromStrPath('/tmp/reply.wav')
+      await ws.vfs.write(path, new TextEncoder().encode('RIFF'))
+      const answer = (await json(
+        await uploadFile(
+          workspace.accessor(),
+          [],
+          [],
+          context({
+            flags: { channel: 'C1', file: path, initial_comment: 'here', thread_ts: LUNCH },
+            spec: leafSpec('upload-file'),
+            vfs: ws.vfs,
+          }),
+        ),
+      )) as { files: { id: string }[] }
+      const shared = answer.files[0]
+      expect(await workspace.run.bodies('POST', COMPLETE)).toEqual([
+        {
+          files: [{ id: shared?.id, title: 'reply.wav' }],
+          channel_id: 'C1',
+          initial_comment: 'here',
+          thread_ts: LUNCH,
+        },
+      ])
+      expect(DEC.decode(await workspace.run.read(`/files/download/${shared?.id ?? ''}`))).toBe(
+        'RIFF',
+      )
+      await expect(
+        uploadFile(
+          workspace.accessor(),
+          [],
+          [],
+          context({
+            flags: { channel: 'C1', file: PathSpec.fromStrPath('/tmp/nope.wav') },
+            spec: leafSpec('upload-file'),
+            vfs: ws.vfs,
+          }),
+        ),
+      ).rejects.toThrow('read /tmp/nope.wav: No such file')
+    } finally {
+      await ws.close()
+    }
   })
 
   it('emoji-list renders the emoji mapping', async () => {

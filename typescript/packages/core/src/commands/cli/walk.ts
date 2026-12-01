@@ -30,6 +30,7 @@ import { COMMANDER_EXIT, excessArguments, missingValue, unknownOption } from './
 import {
   DefaultCommandRoot,
   HelpCommandRoot,
+  OptionalCommandRoot,
   WalkResult,
   WalkWord,
   type CLI,
@@ -45,7 +46,7 @@ import {
   POPPLER_EXIT,
   USAGE_EXIT,
 } from './constants.ts'
-import { gitOptionRefusal, HELP_SWITCH } from './refusal.ts'
+import { clapValueRefusal, gitOptionRefusal, HELP_SWITCH } from './refusal.ts'
 import { encodeText } from '../../shell/bytes.ts'
 
 // A textual rest operand is a CLI node's pass-through form: parsed under
@@ -425,7 +426,9 @@ export function nodeHelp(
     style === UsageStyle.COMMANDER
   )
     return argparseHelp(name, listedNode(node, style), subcommandRows(node))
-  return renderHelp(name, listedNode(node, style), subcommandRows(node), style)
+  const synopsis =
+    style === UsageStyle.CLAP ? clapNodeUsage(name, node).replace(/^Usage: /, '') : undefined
+  return renderHelp(name, listedNode(node, style), subcommandRows(node), style, synopsis)
 }
 
 /** The node's child rows, as the renderer lists them. */
@@ -457,7 +460,10 @@ export function listedNode(
       : ['--help']
   const help = new Argument(names, { action: 'store_true', help: HELP_OPTION.help })
   const spec: CommandSpecInit = node
-  return new CommandSpec({ ...spec, arguments: [...node.arguments, help] })
+  // Rebuilt as the node's own class, so a CLI leaf keeps what its subclass
+  // adds (a required group) the way Python's `replace` keeps it.
+  const Spec = node.constructor as new (init: CommandSpecInit) => CommandSpec
+  return new Spec({ ...spec, arguments: [...node.arguments, help] })
 }
 
 /**
@@ -572,9 +578,7 @@ function usageError(
   if (style === UsageStyle.CLAP) {
     const first = token === undefined ? message : clapUnexpectedArgument(token)
     return new WalkResult({
-      output: encodeText(
-        clapGroupRefusal(name, listedNode(node, style), subcommandRows(node), first),
-      ),
+      output: encodeText(clapGroupRefusal(clapNodeUsage(name, node), first)),
       stream: 'stderr',
       exitCode: CLAP_EXIT,
     })
@@ -608,6 +612,41 @@ function usageError(
   })
 }
 
+/**
+ * clap's refusal of a value on a group's flag (`--help=x`), its usage built
+ * from the words the group took before it. `start` is where the group's own
+ * words begin in `argv`, `at` where the flag stands. Mirrors Python's
+ * `_clap_value`.
+ */
+function clapValue(
+  name: string,
+  node: CommandSpec,
+  argv: readonly string[],
+  start: number,
+  at: number,
+): WalkResult {
+  const text = clapValueRefusal(
+    name,
+    node,
+    argv.slice(start),
+    at - start,
+    !(node instanceof OptionalCommandRoot),
+  )
+  return new WalkResult({ output: encodeText(text), stream: 'stderr', exitCode: CLAP_EXIT })
+}
+
+/**
+ * A clap node's `Usage:` line, the one its help, its man page and its refusals
+ * all show: the verb slot `[COMMAND]` where the root's verb may be left out (an
+ * `OptionalCommandRoot`) and clap's `<COMMAND>` everywhere else. Mirrors
+ * Python's `clap_node_usage`.
+ */
+export function clapNodeUsage(name: string, node: CommandSpec): string {
+  const style = UsageStyle.CLAP
+  const usage = usageLine(name, listedNode(node, style), subcommandRows(node), style)
+  return node instanceof OptionalCommandRoot ? usage.replace('<COMMAND>', '[COMMAND]') : usage
+}
+
 /** git's unknown-command refusal, with the group path in the noun. */
 function unknownVerb(
   head: string,
@@ -617,12 +656,9 @@ function unknownVerb(
   style: UsageStyle,
 ): WalkResult {
   if (style === UsageStyle.CLAP) {
-    let usage = usageLine(name, node, subcommandRows(node), style)
-    if (!name.includes(' ')) usage = usage.replace('<COMMAND>', '[COMMAND]')
+    const message = `error: unrecognized subcommand '${word}'`
     return new WalkResult({
-      output: encodeText(
-        `error: unrecognized subcommand '${word}'\n\n${usage}\n\nFor more information, try '--help'.\n`,
-      ),
+      output: encodeText(clapGroupRefusal(clapNodeUsage(name, node), message)),
       stream: 'stderr',
       exitCode: CLAP_EXIT,
     })
@@ -959,6 +995,16 @@ function finishNode(
 }
 
 /**
+ * Whether a word names a default command's trigger: `--name` or
+ * `--name=...`, or the bare `-n` of the name's first letter.
+ */
+function namesTrigger(word: string, name: string): boolean {
+  const spelling = word.split('=', 1)[0] ?? word
+  if (spelling.startsWith('--')) return spelling.slice(2) === name
+  return spelling.startsWith('-') && spelling.replace(/^-+/, '') === name.slice(0, 1)
+}
+
+/**
  * Resolve one command line against a CLI tree.
  *
  * Each level consumes its own options in POSIX order (stop at the first
@@ -1008,9 +1054,7 @@ export function walk(
     spec instanceof DefaultCommandRoot &&
     spec.subcommands[0] !== undefined &&
     first?.startsWith('-') &&
-    first !== '-h' &&
-    first !== '--help' &&
-    !findChild(spec, first)
+    argv.some((word) => spec.triggers.some((name) => namesTrigger(word, name)))
   ) {
     node = spec.subcommands[0]
     path = [node.name]
@@ -1035,6 +1079,7 @@ export function walk(
     }
     const name = [head, ...path].join(' ')
     const cs = compileSpec(node)
+    const start = i
     let descended = false
     let optionsEnded = false
     while (i < argv.length) {
@@ -1129,6 +1174,9 @@ export function walk(
             recordBool(flags, cs, spelling)
           }
         } else if (cs.longBoolSpellings.has(spelling)) {
+          if (attached !== null && style === UsageStyle.CLAP) {
+            return clapValue(name, node, argv, start, i)
+          }
           if (attached !== null) {
             return usageError(
               name,
@@ -1181,6 +1229,9 @@ export function walk(
             )
           }
         } else if (spelling === '--help' && node.addHelp) {
+          if (attached !== null && style === UsageStyle.CLAP) {
+            return clapValue(name, node, argv, start, i)
+          }
           if (attached !== null) {
             return usageError(
               name,
@@ -1316,7 +1367,7 @@ export function walk(
       deferEnv,
     )
     if (refused !== null) return refused
-    const clapGroup = style === UsageStyle.CLAP && path.length > 0
+    const clapGroup = style === UsageStyle.CLAP && !(node instanceof OptionalCommandRoot)
     return new WalkResult({
       output: encodeText(nodeHelp(name, node, style)),
       stream: clapGroup ? 'stderr' : 'stdout',

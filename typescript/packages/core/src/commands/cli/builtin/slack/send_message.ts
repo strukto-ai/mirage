@@ -27,8 +27,8 @@ export async function sendMessage(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const channel = fl.asStr('channel') ?? ''
-  const text = fl.asStr('text') ?? ''
+  const channel = fl.asStr('channel', '')
+  const text = fl.asStr('text', '')
   const threadTs = fl.asStr('thread_ts')
   const result =
     threadTs !== undefined && threadTs !== ''

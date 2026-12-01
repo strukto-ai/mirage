@@ -30,8 +30,8 @@ async def write(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await append_text(
         accessor.token_manager,
-        fl.as_str("document") or "",
-        fl.as_str("text") or "",
+        fl.as_str("document", ""),
+        fl.as_str("text", ""),
         fl.as_str("tab"),
     )
     return compact_json_bytes(result), IOResult()

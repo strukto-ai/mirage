@@ -36,7 +36,7 @@ export async function forward(
       message: original,
       mode: 'forward',
       postingStyle: fl.asStr('posting_style', 'top') as PostingStyle,
-      quoteHeadline: fl.asStr('quote_headline') ?? '',
+      quoteHeadline: fl.asStr('quote_headline', ''),
     },
     ctx.vfs,
     ctx.ids,

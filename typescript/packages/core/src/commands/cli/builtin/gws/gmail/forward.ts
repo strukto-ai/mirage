@@ -29,8 +29,8 @@ export async function forward(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await forwardMessage(
     accessor.tokenManager,
-    fl.asStr('message_id') ?? '',
-    fl.asStr('to') ?? '',
+    fl.asStr('message_id', ''),
+    fl.asStr('to', ''),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

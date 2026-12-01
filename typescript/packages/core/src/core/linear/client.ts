@@ -379,7 +379,7 @@ export async function commentUpdate(
   if (issueId !== undefined) {
     const comments = await listIssueComments(transport, issueId)
     for (const item of comments) {
-      if (item.id === commentId) return item
+      if (item.id === commentId) return { ...item, issue: comment.issue }
     }
   }
   return comment as Record<string, unknown>

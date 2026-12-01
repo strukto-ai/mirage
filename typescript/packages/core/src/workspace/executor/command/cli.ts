@@ -370,7 +370,15 @@ export async function walkLeaf(
     msg = encodeText(cobraRefusal(wording, prog, leaf))
     code = COBRA_EXIT
   } else if (refusal !== null) {
-    ;[msg, code, shown] = leafRefusal(style, refusal[0], parsed, result.path.join(' '), leaf, prog)
+    ;[msg, code, shown] = leafRefusal(
+      style,
+      refusal[0],
+      parsed,
+      result.path.join(' '),
+      leaf,
+      prog,
+      result.argv,
+    )
   } else if (parsed.missingRequiredOperands.length > 0 && style === UsageStyle.CLAP) {
     msg = clapMissingOperands(
       prog,

@@ -30,8 +30,8 @@ async def react(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await add_reaction(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("ts") or "",
-        fl.as_str("emoji") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("ts", ""),
+        fl.as_str("emoji", ""),
     )
     return compact_json_bytes(result), IOResult()

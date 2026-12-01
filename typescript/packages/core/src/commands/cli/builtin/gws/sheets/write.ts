@@ -40,8 +40,8 @@ export async function write(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await updateValues(
     accessor.tokenManager,
-    fl.asStr('spreadsheet') ?? '',
-    fl.asStr('range') ?? '',
+    fl.asStr('spreadsheet', ''),
+    fl.asStr('range', ''),
     valuesJsonFromFlags(fl),
   )
   return [compactJsonBytes(result), new IOResult()]

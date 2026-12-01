@@ -12,7 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compileSpec, argumentDest, optionSpellings, positionalRequired } from '../spec/compile.ts'
+import {
+  compileSpec,
+  argumentDest,
+  optionSpellings,
+  positionalName,
+  positionalRequired,
+} from '../spec/compile.ts'
 import { COMMANDER_EXIT, missingValue, unknownOption } from './commander.ts'
 import {
   CLAP_EXIT,
@@ -31,8 +37,10 @@ import {
   optionMetavar,
   usageLine,
 } from '../spec/help.ts'
-import { type CommandSpec, UsageStyle } from '../spec/types.ts'
+import { type ParsedArgs, parseCommand } from '../spec/parser.ts'
+import { type Argument, type CommandSpec, UsageStyle, WordKind } from '../spec/types.ts'
 import type { ParsedCommand } from '../../workspace/executor/command/types.ts'
+import { GroupedCommand } from './types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { FsCondition } from '../../errors/types.ts'
@@ -213,6 +221,340 @@ function clapOperands(spec: CommandSpec): string[] {
 }
 
 /**
+ * An option as a clap usage line names it: its long spelling, then the name
+ * of the value it takes, in brackets after `=` when the value is optional, and
+ * once for each value when it takes a fixed number (`--pair <V> <V>`).
+ */
+export function clapOption(opt: Argument): string {
+  const dest = argumentDest(opt)
+  if (opt.action === 'store_true' || opt.action === 'count') return dest
+  if (opt.nargs === '?') return `${dest}[=<${optionMetavar(opt)}>]`
+  const values = typeof opt.nargs === 'number' ? opt.nargs : 1
+  return [dest, ...Array<string>(values).fill(`<${optionMetavar(opt)}>`)].join(' ')
+}
+
+function angled(slot: string): string {
+  return slot.replaceAll('[', '<').replaceAll(']', '>')
+}
+
+/**
+ * A leaf's `Usage:` line as clap prints it under a refusal.
+ *
+ * With nothing used, clap prints the leaf's own usage: `[OPTIONS]` when a line
+ * may leave an option out (clap_builder's `needs_options_tag`: one neither
+ * required, nor in the required group, nor help or version), the required
+ * options, the required group, then every operand slot. Otherwise it
+ * rebuilds the line as clap_builder's `get_required_usage_from` walks it: the
+ * required options in declared order, then those a used option requires, then
+ * what the line used, in the order it was typed, the group in place of any of
+ * its members, and the operand slots, angled once typed: pinned against
+ * ast-grep 0.51.3, himalaya 2.2.1 and clap_builder 4.6.7. Mirrors Python's
+ * `clap_usage`.
+ *
+ * @param used options the line used, by canonical spelling in typed order;
+ *   null prints the leaf's own usage
+ * @param missing required options it did not supply
+ * @param operands how many operands it typed
+ * @param dropped options left out of the line, the later of two that conflict
+ */
+export function clapUsage(
+  prog: string,
+  spec: CommandSpec,
+  used: readonly string[] | null = null,
+  missing: readonly string[] = [],
+  operands = 0,
+  dropped: readonly string[] = [],
+): string {
+  const compiled = compileSpec(spec)
+  const byDest = new Map(compiled.options.map((opt) => [argumentDest(opt), opt]))
+  const group = spec instanceof GroupedCommand ? spec.requiredGroup : []
+  const required = compiled.options.filter((opt) => opt.required).map((opt) => argumentDest(opt))
+  const bits = [prog]
+  const optional = compiled.options.some(
+    (opt) =>
+      !opt.required &&
+      !group.includes(argumentDest(opt)) &&
+      !opt.names.some((name) => name === '--help' || name === '--version'),
+  )
+  if (used === null && optional) bits.push('[OPTIONS]')
+  const named = used === null ? required : [...required, ...missing, ...used]
+  const shown: string[] = []
+  for (const dest of named) {
+    const opt = byDest.get(dest)
+    if (
+      opt !== undefined &&
+      !group.includes(dest) &&
+      !dropped.includes(dest) &&
+      !shown.includes(dest)
+    ) {
+      shown.push(dest)
+      bits.push(clapOption(opt))
+    }
+  }
+  if (group.length > 0) {
+    const members = group.flatMap((dest) => {
+      const opt = byDest.get(dest)
+      return opt === undefined ? [] : [clapOption(opt)]
+    })
+    bits.push(`<${members.join('|')}>`)
+  }
+  compiled.positional.forEach((operand, index) => {
+    const slot = operandSlot(operand)
+    bits.push(index < operands ? angled(slot) : slot)
+  })
+  const rest = compiled.rest
+  if (rest !== null) {
+    if (rest.nargs === 'REMAINDER') {
+      bits.push(`[-- <${rest.names[0] ?? ''}>...]`)
+    } else {
+      const slot = operandSlot(rest, true)
+      bits.push(operands > compiled.positional.length ? angled(slot) : slot)
+    }
+  }
+  return `Usage: ${bits.join(' ')}`
+}
+
+/**
+ * What clap's matcher holds once it has read `argv`: the options and operand
+ * slots typed, in the order clap took them, less the one still pending. clap
+ * commits a value only when it reads the next argument, so an option whose
+ * value is the last word, or the slot the trailing run of operands fills, is
+ * not in it yet.
+ *
+ * The operands are the words the whole line's parse reads as operands, at the
+ * places it reads them: a prefix that stops inside an option's values
+ * (`--pair left` of `--pair left right`) reads a value as an operand, so no
+ * prefix can place one. An option once typed stays typed as the line goes on,
+ * so the word each was first typed at is found by halving the line's prefixes
+ * instead of parsing every one: a refusal after thousands of globbed paths
+ * parses the line a few dozen times. Mirrors Python's `_matched`.
+ */
+function matched(spec: CommandSpec, argv: readonly string[]): string[] {
+  const size = argv.length
+  if (size === 0) return []
+  const compiled = compileSpec(spec)
+  const slots =
+    compiled.rest === null ? [...compiled.positional] : [...compiled.positional, compiled.rest]
+  const parses = new Map<number, ParsedArgs>()
+  const prefix = (end: number): ParsedArgs => {
+    let parsed = parses.get(end)
+    if (parsed === undefined) {
+      parsed = parseCommand(spec, argv.slice(0, end), '/')
+      parses.set(end, parsed)
+    }
+    return parsed
+  }
+  const typedAt = (dest: string): number => {
+    let low = 1
+    let high = size
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      if (prefix(middle).typedDests.includes(dest)) high = middle
+      else low = middle + 1
+    }
+    return low - 1
+  }
+  const whole = prefix(size)
+  const operandAt: number[] = []
+  whole.wordRoles.forEach((role, at) => {
+    if (role === WordKind.OPERAND) operandAt.push(at)
+  })
+  const count = operandAt.length
+  const events: { at: number; operand: number; rank: number; dest: string }[] = []
+  whole.typedDests.forEach((dest, rank) => {
+    events.push({ at: typedAt(dest), operand: 0, rank, dest })
+  })
+  slots.slice(0, count).forEach((slot, index) => {
+    events.push({ at: operandAt[index] ?? 0, operand: 1, rank: index, dest: argumentDest(slot) })
+  })
+  let run = 0
+  while (run < count && operandAt[count - 1 - run] === size - 1 - run) run += 1
+  const pending =
+    slots.length === 0 || run === 0
+      ? 0
+      : count > slots.length
+        ? count - Math.max(slots.length, count - run + 1) + 1
+        : 1
+  const held = new Set(
+    prefix(size - 1).needsValueOptions.map((word) =>
+      compiled.dest.get(word.startsWith('-') ? word : `-${word}`),
+    ),
+  )
+  events.sort((a, b) => a.at - b.at || a.operand - b.operand || a.rank - b.rank)
+  const order: string[] = []
+  for (const { at, operand, dest } of events) {
+    if (operand === 1 && at >= size - pending) continue
+    if (held.has(dest) && at >= size - 2) continue
+    if (!order.includes(dest)) order.push(dest)
+  }
+  return order
+}
+
+/**
+ * clap's refusal of a value attached to a flag that takes none (`--help=x`,
+ * `--json=x`), as clap 4.6's `write_args` builds its usage line: every
+ * required option, then the options the line gave before the flag, in order,
+ * then the flag; then the groups, the required one first and the others in
+ * the order a member was first typed, each in place of its members; then the
+ * operand slots no group holds, angled once typed, and `<COMMAND>` where the
+ * node needs a verb. What clap holds pending is not counted as typed
+ * (`matched`). Mirrors Python's `clap_value_refusal`.
+ */
+export function clapValueRefusal(
+  prog: string,
+  spec: CommandSpec,
+  argv: readonly string[],
+  index: number,
+  command = false,
+): string {
+  const word = String(argv[index])
+  const flag = word.slice(0, word.indexOf('='))
+  const value = word.slice(word.indexOf('=') + 1)
+  const compiled = compileSpec(spec)
+  const byDest = new Map(compiled.options.map((opt) => [argumentDest(opt), opt]))
+  const slots =
+    compiled.rest === null ? [...compiled.positional] : [...compiled.positional, compiled.rest]
+  const bySlot = new Map(slots.map((slot) => [argumentDest(slot), slot]))
+  const grouped = spec instanceof GroupedCommand ? spec : new GroupedCommand()
+  const required = [
+    ...compiled.options.filter((opt) => opt.required).map((opt) => argumentDest(opt)),
+    ...[...bySlot].filter(([, slot]) => positionalRequired(slot)).map(([dest]) => dest),
+  ]
+  const entries: (string | readonly string[])[] = [...required]
+  if (grouped.requiredGroup.length > 0) entries.push(grouped.requiredGroup)
+  for (const dest of matched(spec, argv.slice(0, index))) {
+    if (!required.includes(dest)) entries.push(dest)
+    for (const group of grouped.groups) {
+      if (group.includes(dest) && !entries.includes(group)) entries.push(group)
+    }
+  }
+  entries.push(compiled.dest.get(flag) ?? flag)
+  const groups = entries.filter((entry): entry is readonly string[] => typeof entry !== 'string')
+  const members = new Set(groups.flat())
+  const bits = [prog]
+  for (const entry of entries) {
+    if (typeof entry !== 'string' || members.has(entry) || bySlot.has(entry)) continue
+    const opt = byDest.get(entry)
+    const shown = opt === undefined ? entry : clapOption(opt)
+    if (!bits.includes(shown)) bits.push(shown)
+  }
+  for (const group of new Set(groups)) {
+    bits.push(`<${group.map((name) => groupMember(name, byDest, bySlot)).join('|')}>`)
+  }
+  const typed = new Set(entries.filter((entry) => typeof entry === 'string' && bySlot.has(entry)))
+  for (const [dest, slot] of bySlot) {
+    if (members.has(dest)) continue
+    if (slot.nargs === 'REMAINDER') {
+      bits.push(`[-- <${dest}>...]`)
+      continue
+    }
+    const text = operandSlot(slot, slot === compiled.rest)
+    const shut = typed.has(dest) && !grouped.emptyOperands.includes(dest)
+    bits.push(shut ? angled(text) : text)
+  }
+  let usage = `Usage: ${bits.join(' ')}`
+  if (command) usage += ' <COMMAND>'
+  return (
+    `error: unexpected value '${value}' for '${flag}' found; no more were expected\n\n` +
+    `${usage}\n\nFor more information, try '--help'.\n`
+  )
+}
+
+/**
+ * One member of a group as clap's `format_group` names it: an option with its
+ * value, an operand by its bare name. Mirrors Python's `_group_member`.
+ */
+function groupMember(
+  name: string,
+  byDest: ReadonlyMap<string, Argument>,
+  bySlot: ReadonlyMap<string, Argument>,
+): string {
+  const opt = byDest.get(name)
+  if (opt !== undefined) return clapOption(opt)
+  const slot = bySlot.get(name)
+  return slot === undefined ? name : positionalName(slot)
+}
+
+/**
+ * clap's refusal of two options that cannot be used together: the earlier
+ * one typed is named first, and the usage line leaves the later one out.
+ * Mirrors Python's `clap_conflict`.
+ */
+export function clapConflict(
+  prog: string,
+  spec: CommandSpec,
+  first: string,
+  second: string,
+  used: readonly string[],
+  operands: number,
+): string {
+  const byDest = new Map(compileSpec(spec).options.map((opt) => [argumentDest(opt), opt]))
+  const name = (dest: string): string => {
+    const opt = byDest.get(dest)
+    return opt === undefined ? dest : clapOption(opt)
+  }
+  const usage = clapUsage(prog, spec, used, [], operands, [second])
+  return (
+    `error: the argument '${name(first)}' cannot be used with '${name(second)}'\n\n${usage}\n\n` +
+    "For more information, try '--help'.\n"
+  )
+}
+
+/**
+ * clap's refusal of required arguments a line left out: each named on a line
+ * of its own, the options first and then the group.
+ *
+ * clap_builder's usage walks its required graph (what is required, and what a
+ * typed option `requires`) before what the line used, and only then the
+ * options required by another's value (`required_if_eq`). Mirrors Python's
+ * `clap_missing`.
+ *
+ * @param missing required options left out: those the grammar or a typed
+ *   option requires
+ * @param group whether no option of the required group was typed
+ * @param conditional options left out that are required once another option
+ *   is typed
+ */
+export function clapMissing(
+  prog: string,
+  spec: CommandSpec,
+  missing: readonly string[],
+  group: boolean,
+  used: readonly string[],
+  operands: number,
+  conditional: readonly string[] = [],
+): string {
+  const byDest = new Map(compileSpec(spec).options.map((opt) => [argumentDest(opt), opt]))
+  const name = (dest: string): string => {
+    const opt = byDest.get(dest)
+    return opt === undefined ? dest : clapOption(opt)
+  }
+  const named = [...missing, ...conditional].map(name)
+  if (group && spec instanceof GroupedCommand) {
+    named.push(`<${spec.requiredGroup.map(name).join('|')}>`)
+  }
+  const lines = named.map((one) => `  ${one}`).join('\n')
+  const usage = clapUsage(prog, spec, [...used, ...conditional], missing, operands)
+  return (
+    `error: the following required arguments were not provided:\n${lines}\n\n${usage}\n\n` +
+    "For more information, try '--help'.\n"
+  )
+}
+
+/**
+ * The usage line clap prints under an unknown argument: the leaf's own when
+ * nothing came before it, else one rebuilt from the options and operands the
+ * line typed before it.
+ */
+function seenUsage(prog: string, spec: CommandSpec, argv: readonly string[], word: string): string {
+  const index = argv.findIndex((typed) => typed === word || typed.split('=', 1)[0] === word)
+  if (index <= 0) return clapUsage(prog, spec)
+  const before = parseCommand(spec, argv.slice(0, index), '/')
+  if (before.typedDests.length === 0 && before.args.length === 0) return clapUsage(prog, spec)
+  return clapUsage(prog, spec, before.typedDests, [], before.args.length)
+}
+
+/**
  * clap's refusal for required operands the line did not supply.
  *
  * Pinned against ntn 0.21.9: the empty slots are listed one per line under a
@@ -269,20 +611,27 @@ type ClapRefusalFacts = Pick<
   | 'paths'
 > &
   Partial<
-    Pick<ParsedCommand, 'invalidIntOptions' | 'invalidValueOptions' | 'missingRequiredOptions'>
+    Pick<
+      ParsedCommand,
+      'invalidIntOptions' | 'invalidValueOptions' | 'missingRequiredOptions' | 'typedDests'
+    >
   >
 
 /**
  * clap's refusal for a leaf's option error, null when not one of them.
- * Pinned against himalaya 2.2.1: a bad value names the option with its
- * placeholder and says no usage line, an unknown option prints the
- * leaf's usage line, and a missing required option echoes what the line
- * supplied the way a missing operand does.
+ * Pinned against himalaya 2.2.1 and ast-grep 0.51.3: a bad value names the
+ * option with its placeholder and says no usage line; an unknown option prints
+ * a usage line built from what came before it, with a tip to pass it after
+ * `--` wherever the leaf takes operands; and a missing required option echoes
+ * what the line supplied the way a missing operand does.
+ *
+ * @param argv the leaf's words, as typed
  */
 export function clapLeafRefusal(
   prog: string,
   spec: CommandSpec,
   parsed: ClapRefusalFacts,
+  argv: readonly string[] = [],
 ): Uint8Array | null {
   const footer = "\n\nFor more information, try '--help'.\n"
   const compiled = compileSpec(spec)
@@ -293,7 +642,6 @@ export function clapLeafRefusal(
     const opt = byDest.get(dest)
     return opt === undefined ? word : `${dest} <${optionMetavar(opt)}>`
   }
-  const usage = usageLine(prog, spec, [], UsageStyle.CLAP)
   for (const kind of parsed.optionErrorKinds) {
     const needsValue = parsed.needsValueOptions[0]
     if (kind === 'needs_value' && needsValue !== undefined) {
@@ -303,11 +651,16 @@ export function clapLeafRefusal(
     }
     const token = parsed.invalidOptions[0]
     if ((kind === 'invalid' || kind === 'unexpected_value') && token !== undefined) {
+      const valued = kind === 'unexpected_value' || (spec.addHelp && token.startsWith('--help='))
+      if (valued && argv.includes(token)) {
+        return ENC.encode(clapValueRefusal(prog, spec, argv, argv.indexOf(token)))
+      }
       const word = token.startsWith('-') ? token : `-${token}`
       const tip =
-        compiled.rest?.nargs === 'REMAINDER'
+        compiled.positional.length > 0 || compiled.rest !== null
           ? `\n\n  tip: to pass '${word}' as a value, use '-- ${word}'`
           : ''
+      const usage = seenUsage(prog, spec, argv, word)
       return ENC.encode(`${clapUnexpectedArgument(word)}${tip}\n\n${usage}${footer}`)
     }
     const badInt = parsed.invalidIntOptions?.[0]
@@ -330,15 +683,15 @@ export function clapLeafRefusal(
   if (missingOptions.length > 0) {
     const wanted = missingOptions.map(shown)
     const missing = wanted.map((one) => `  ${one}`).join('\n')
-    const operands = compiled.positional.map((operand) => operandSlot(operand))
-    if (compiled.rest !== null) {
-      const slot = operandSlot(compiled.rest, true)
-      const typed = parsed.texts.length > 0 || parsed.paths.length > 0
-      operands.push(typed ? slot.replaceAll('[', '<').replaceAll(']', '>') : slot)
-    }
-    const bits = [prog, ...wanted, ...operands].join(' ')
+    const usage = clapUsage(
+      prog,
+      spec,
+      parsed.typedDests ?? [],
+      missingOptions,
+      parsed.texts.length + parsed.paths.length,
+    )
     return ENC.encode(
-      `error: the following required arguments were not provided:\n${missing}\n\nUsage: ${bits}${footer}`,
+      `error: the following required arguments were not provided:\n${missing}\n\n${usage}${footer}`,
     )
   }
   return null
@@ -400,6 +753,7 @@ export function leafRefusal(
   path: string,
   spec: CommandSpec,
   prog = '',
+  argv: readonly string[] = [],
 ): [Uint8Array, number, Uint8Array | null] {
   if (style === UsageStyle.CLAP) {
     if (
@@ -408,7 +762,7 @@ export function leafRefusal(
     ) {
       return [argparseMessage, CLAP_EXIT, null]
     }
-    const worded = clapLeafRefusal(prog, spec, parsed as unknown as ClapRefusalFacts)
+    const worded = clapLeafRefusal(prog, spec, parsed as unknown as ClapRefusalFacts, argv)
     return [worded ?? argparseMessage, CLAP_EXIT, null]
   }
   if (style === UsageStyle.POPPLER) {

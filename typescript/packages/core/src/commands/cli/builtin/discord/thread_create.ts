@@ -29,8 +29,8 @@ export async function threadCreate(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await createThread(
     accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('name') ?? '',
+    fl.asStr('channel', ''),
+    fl.asStr('name', ''),
     fl.asStr('message') ?? undefined,
   )
   return [compactJsonBytes(result), new IOResult()]

@@ -29,9 +29,9 @@ export async function edit(
   const fl = new FlagView(ctx.flags, ctx.spec)
   const result = await editMessage(
     accessor,
-    fl.asStr('channel') ?? '',
-    fl.asStr('message') ?? '',
-    fl.asStr('text') ?? '',
+    fl.asStr('channel', ''),
+    fl.asStr('message', ''),
+    fl.asStr('text', ''),
   )
   return [compactJsonBytes(result), new IOResult()]
 }

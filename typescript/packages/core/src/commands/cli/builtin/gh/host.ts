@@ -54,6 +54,9 @@ export function webOrigin(accessor: GitHubAccount): string {
   if (base === undefined || rstripSlash(base) === API_BASE) {
     return `https://${GITHUB_HOST}`
   }
+  // A base with no authority (`https:///api`) names no host, though the URL
+  // parser would read its first path segment as one.
+  if (!/^[^:/?#]+:\/\/[^/?#]/.test(base)) throw new TypeError('Invalid URL')
   let url: URL
   try {
     url = new URL(base)
@@ -107,7 +110,7 @@ function pairs(value: unknown): Record<string, string> | undefined {
 }
 
 /** What a gh stream asks its host for: GitHub calls, the files its options name, its `--jq` programs, and how it ended. */
-class GhHost {
+export class GhHost {
   readonly stderr: Uint8Array[] = []
   readonly errors = {
     append: (data: Uint8Array): Promise<void> => {

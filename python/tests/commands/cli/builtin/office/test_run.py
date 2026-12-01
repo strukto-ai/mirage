@@ -344,6 +344,82 @@ async def test_batch_reads_input_files_and_stdin():
         )
 
 
+# What OfficeCLI 1.0.161 answers, as integ's office_docx_set_move_swap_remove
+# and office_word_moves_refuse_nesting pin it.
+PLACEMENTS = [
+    ("create /w/w4.docx", 0, "Created: /w/w4.docx\n", ""),
+    (
+        "add /w/w4.docx /body --type paragraph --prop text=One",
+        0,
+        "Added paragraph at /body/p[@paraId=00100000]\n",
+        "",
+    ),
+    (
+        "add /w/w4.docx /body --type paragraph --prop text=Two",
+        0,
+        "Added paragraph at /body/p[@paraId=00100002]\n",
+        "",
+    ),
+    (
+        "add /w/w4.docx /body --type paragraph --prop text=Three",
+        0,
+        "Added paragraph at /body/p[@paraId=00100004]\n",
+        "",
+    ),
+    ("move /w/w4.docx '/body/p[1]' --index 2", 0, "Moved to /body/p[3]\n", ""),
+    (
+        "swap /w/w4.docx '/body/p[1]' '/body/p[2]'",
+        0,
+        "Swapped /body/p[2] <-> /body/p[1]\n",
+        "",
+    ),
+    (
+        "move /w/w4.docx '/body/p[1]' --to '/body/p[2]'",
+        1,
+        "",
+        "Error: Cannot move a paragraph into another paragraph (would create "
+        "invalid <w:p><w:p>). To place after a paragraph, use `--after "
+        "<path>`; to reorder within /body, omit --to.\n",
+    ),
+    (
+        "move /w/w4.docx '/body/p[1]' --after '/body/p[1]'",
+        0,
+        "Moved to /body/p[1]\n",
+        "",
+    ),
+]
+
+
+@pytest.mark.asyncio
+async def test_add_move_and_swap_answer_as_officecli_does():
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("officecli", OFFICE)
+        for line, code, out, err in PLACEMENTS:
+            result = await ws.shell(f"officecli {line}")
+            got = (
+                result.exit_code,
+                (result.stdout or b"").decode(),
+                (result.stderr or b"").decode(),
+            )
+            assert got == (code, out, err), line
+
+
+@pytest.mark.asyncio
+async def test_batch_input_dash_reads_the_items_from_stdin():
+    with Workspace({"/w/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("officecli", OFFICE)
+        await ws.shell("officecli create /w/t.xlsx")
+        await ws.shell("officecli set /w/t.xlsx /Sheet1/A1 --prop value=5")
+        piped = await ws.shell(
+            'echo \'[{"command":"get","path":"/Sheet1/A1"}]\' '
+            "| officecli batch /w/t.xlsx --input -"
+        )
+        assert piped.exit_code == 0
+        assert piped.stdout.startswith(
+            b'[1] /Sheet1/A1 (cell) "5" type=Number\n'
+        )
+
+
 def test_only_get_and_query_read():
     assert {
         path for path, handler in OFFICE.handlers.items() if handler.write

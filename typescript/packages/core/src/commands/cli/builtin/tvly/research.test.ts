@@ -14,9 +14,12 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { currentCaller } from '../../../../context/session_context.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { TVLY } from './index.ts'
-import { route, streamEvents } from './research.ts'
+import { Streams } from './output.ts'
+import { route, streamEvents, streamSteps } from './research.ts'
 
 const DEC = new TextDecoder()
 
@@ -271,5 +274,186 @@ describe('tvly research', () => {
     expect(bare).toEqual(await run('tvly research --help'))
     expect(bare[0]).toBe(0)
     expect(bare[1].startsWith('usage: tvly research ')).toBe(true)
+  })
+
+  async function runIn(
+    line: string,
+    files: Record<string, string>,
+  ): Promise<[number, string, string]> {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    ws.registerCli('tvly', TVLY, { api_key: 'tvly-k' })
+    try {
+      for (const [path, data] of Object.entries(files)) {
+        await ws.shell(`printf '%s' '${data}' > ${path}`)
+      }
+      const io = await ws.shell(line)
+      return [io.exitCode, DEC.decode(io.stdout), DEC.decode(io.stderr)]
+    } finally {
+      await ws.close()
+    }
+  }
+
+  it.each([
+    ['', 'run'],
+    ['status ', 'status'],
+    ['poll ', 'poll'],
+  ])('takes one operand (%s)', async (verb, name) => {
+    const [code, , err] = await run(`tvly research ${verb}a b`)
+    expect(code).toBe(2)
+    expect(err).toBe(
+      `error: too many arguments for '${name}'. Expected 1 argument but got 2: a, b.\n`,
+    )
+  })
+
+  it('prints a finished task as JSON when asked', async () => {
+    stubApi(DONE)
+    const [code, out] = await run('tvly research topic --json')
+    expect(code).toBe(0)
+    expect(JSON.parse(out)).toEqual(DONE)
+  })
+
+  it('prints the status and error of a failed task', async () => {
+    stubApi({ status: 'failed', error: 'no luck' })
+    expect((await run('tvly research topic'))[1]).toBe('Status: failed\nError: no luck\n')
+  })
+
+  it('has no sources list for a report without sources', async () => {
+    stubApi({ status: 'completed', content: 'Short.' })
+    expect((await run('tvly research topic'))[1]).toBe('Short.\n\n')
+  })
+
+  it('reads the query from the pipe for a dash', async () => {
+    const sent = stubApi(DONE)
+    await run("printf '  piped topic \\n' | tvly research -")
+    expect((sent[0]?.body as { input: string }).input).toBe('piped topic')
+  })
+
+  it('refuses a blank query', async () => {
+    const [code, , err] = await run("tvly research '   '")
+    expect(code).toBe(2)
+    expect(err).toContain('query')
+  })
+
+  it('sends the model and citation format in the body', async () => {
+    const sent = stubApi(DONE)
+    await run('tvly research topic --model mini --citation-format apa')
+    expect(sent[0]?.body).toMatchObject({ model: 'mini', citation_format: 'apa' })
+  })
+
+  it('sends an output schema file as JSON', async () => {
+    const sent = stubApi(DONE)
+    await runIn('tvly research topic --output-schema /schema.json', {
+      '/schema.json': '{"type": "object"}',
+    })
+    expect((sent[0]?.body as { output_schema: unknown }).output_schema).toEqual({ type: 'object' })
+  })
+
+  it('refuses a missing or malformed output schema', async () => {
+    expect(await runIn('tvly research topic --output-schema /gone.json', {})).toEqual([
+      2,
+      '',
+      "error: --output-schema must be a path to a JSON file: ENOENT: no such file or directory, open '/gone.json'\n",
+    ])
+    const [code, , err] = await runIn('tvly research topic --output-schema /bad.json', {
+      '/bad.json': '{',
+    })
+    expect(code).toBe(2)
+    expect(err.startsWith('error: --output-schema must be a path to a JSON')).toBe(true)
+  })
+
+  it('calls an answer without a request id unexpected', async () => {
+    stubApi({ status: 'queued' })
+    const [code, out, err] = await run('tvly research topic')
+    expect(code).not.toBe(0)
+    expect(out + err).toContain('Unexpected API response: {"status":"queued"}')
+  })
+
+  it('says so when a poll outlasts its timeout', async () => {
+    stubApi({ status: 'pending' })
+    const [code, , err] = await run('tvly research poll r1 --timeout 1')
+    const [, out] = await run('tvly research poll r1 --timeout 1 --json')
+    expect(code).toBe(0)
+    expect(err).toBe('Timed out after 1s.\n')
+    expect(JSON.parse(out)).toEqual({ request_id: 'r1', status: 'timeout' })
+  })
+
+  it('prints JSON or the poll hint for status', async () => {
+    stubApi({ status: 'completed' })
+    const [, out] = await run('tvly research status r1 --json')
+    const [, text] = await run('tvly research status r1')
+    expect(JSON.parse(out)).toEqual({ status: 'completed' })
+    expect(text).toBe(
+      "  Request:  r1\n  Status:   completed\n  Run 'tvly research poll r1' to view results.\n",
+    )
+  })
+
+  it.each([
+    [{}, '  Request:  r1\n  Status:   unknown\n'],
+    [{ status: 'failed' }, '  Request:  r1\n  Status:   failed\n  Error: Unknown error\n'],
+    [{ status: 'pending' }, '  Request:  r1\n  Status:   pending\n'],
+  ])('prints the state of a task for status: %j', async (reply, text) => {
+    stubApi(reply)
+    expect(await run('tvly research status r1')).toEqual([0, text, ''])
+  })
+
+  it.each([
+    [{ status: 'failed' }, 'Status: failed\n'],
+    [{ status: 'completed', content: '', sources: [{}] }, 'Sources:\n1.  \n'],
+  ])('prints what a polled task carries: %j', async (reply, text) => {
+    stubApi(reply)
+    expect(await run('tvly research poll r1')).toEqual([0, text, ''])
+  })
+
+  it('shows each step of a stream once, and a web search only when it found sources', () => {
+    const streams = new Streams()
+    streamSteps(streams, [
+      { choices: [] },
+      { choices: [{ delta: { tool_calls: { type: 'tool_call', tool_call: [{}, {}] } } }] },
+      {
+        choices: [
+          {
+            delta: {
+              tool_calls: {
+                type: 'tool_response',
+                tool_response: [{ name: 'WebSearch', sources: [] }],
+              },
+            },
+          },
+        ],
+      },
+    ])
+    expect(streams.stderr.join('')).toBe('  \n')
+  })
+
+  it.each([
+    ['tvly research topic --model bogus', '--model'],
+    ['tvly research poll r1 --timeout soon', '--timeout'],
+  ])('refuses a bad option value: %s', async (line, flag) => {
+    const [code, , err] = await run(line)
+    expect(code).toBe(2)
+    expect(err).toContain(flag)
+  })
+
+  it('reports a stream the API refuses', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ detail: { error: 'boom' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+      ),
+    )
+    const [code, , err] = await run('tvly research topic --stream')
+    expect(code).toBe(4)
+    expect(err).toContain('  > Error: boom\n')
+  })
+
+  it.each(['status', 'poll'])('needs a key for %s', async (verb) => {
+    const [code, , err] = await run(`tvly research ${verb} r1`, {})
+    expect(code).toBe(3)
+    expect(err).toContain(`  > The research ${verb} command requires a Tavily API key.\n`)
   })
 })

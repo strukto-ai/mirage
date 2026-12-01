@@ -98,13 +98,17 @@ def test_ids_are_positional():
         assert "--datasource" not in spellings
 
 
-def test_api_path_is_optional():
+def test_api_path_is_optional_and_its_inputs_follow_it():
     # `ntn api` with no operand prints its help rather than refusing, so
-    # its slot is the one that must not be required.
-    node = leaf("api")
-    assert compile_spec(node).rest is not None
-    assert compile_spec(node).rest.names[0] == "PATH"
-    assert compile_spec(node).rest.nargs == "*"
+    # its path slot must not be required; the inline inputs after it are
+    # upstream's own variadic slot, as its usage line `[PATH] [INPUT]...`
+    # names them.
+    compiled = compile_spec(leaf("api"))
+    assert [(slot.names[0], slot.nargs) for slot in compiled.positional] == [
+        ("PATH", "?")
+    ]
+    assert compiled.rest is not None
+    assert (compiled.rest.names[0], compiled.rest.nargs) == ("INPUT", "*")
 
 
 def test_notion_version_is_env_backed():

@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 import pytest
 from aioresponses import aioresponses
 from yarl import URL
@@ -97,10 +99,73 @@ async def test_crawl_and_map_need_a_key_the_config_sets():
 
 
 @pytest.mark.asyncio
+async def test_allow_external_alone_asks_for_external_links():
+    with aioresponses() as m:
+        m.post(MAP, payload={"results": []})
+        await run("tvly map https://a --allow-external")
+        body = m.requests[("POST", URL(MAP))][0].kwargs["json"]
+    assert body["allow_external"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["crawl", "map"])
+async def test_a_site_verb_needs_its_url(verb):
+    assert await run(f"tvly {verb}") == (
+        2,
+        "",
+        "error: missing required argument 'url'\n",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_crawl_prints_its_pages_or_their_json():
+    pages = {"results": [{"url": "https://a/", "raw_content": "one"}]}
+    with aioresponses() as m:
+        m.post(CRAWL, payload=pages, repeat=True)
+        _, text, _ = await run("tvly crawl https://a")
+        _, out, _ = await run("tvly crawl https://a --json")
+        code, saved, err = await run(
+            "cd /work && tvly crawl https://a --output-dir pages --json"
+        )
+    assert text == "# https://a/\n\none\n\n"
+    assert json.loads(out) == pages
+    assert (code, err) == (0, "Saved 1 pages to pages/\n")
+    assert json.loads(saved) == pages
+
+
+@pytest.mark.asyncio
+async def test_a_map_prints_json_when_asked():
+    with aioresponses() as m:
+        m.post(MAP, payload={"results": ["https://a/"]})
+        _, out, _ = await run("tvly map https://a --json")
+    assert json.loads(out) == {"results": ["https://a/"]}
+
+
+@pytest.mark.asyncio
+async def test_crawl_needs_a_key_the_config_sets():
+    code, _, err = await run("tvly crawl https://a", config={})
+    assert code == 3
+    assert "  > The crawl command requires a Tavily API key.\n" in err
+
+
+@pytest.mark.asyncio
 async def test_more_than_one_start_is_refused():
     assert await run("tvly crawl a b") == (
         2,
         "",
         "error: too many arguments for 'crawl'. Expected 1 argument but got "
         "2: a, b.\n",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verb", ["crawl", "map"])
+async def test_a_depth_that_is_not_a_number_is_refused_before_asking(verb):
+    with aioresponses() as m:
+        code, out, err = await run(f"tvly {verb} https://a --max-depth x")
+        assert not m.requests
+    assert (code, out) == (2, "")
+    assert err == (
+        "error: option '--max-depth <n>' argument 'x' is invalid. "
+        "Not a number.\n"
     )

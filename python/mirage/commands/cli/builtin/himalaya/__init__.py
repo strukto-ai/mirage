@@ -36,7 +36,13 @@ from mirage.commands.cli.builtin.himalaya.transfer import (
     message_copy,
     message_move,
 )
-from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.types import (
+    CLI,
+    CLIHandler,
+    GroupedCommand,
+    OptionalCommandRoot,
+)
+from mirage.commands.spec.compile import argument_dest
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.email.config import EmailConfig
 
@@ -194,11 +200,21 @@ ADD_FLAGS = Argument(
     help="The flags to set on the added message",
 )
 
+# The groups clap's derive makes of the structs upstream flattens: the
+# mailbox, the flags and the message ids each make one wherever a verb
+# takes them through their struct, and compose takes its composer as one
+# (reply and forward spell the same options without a group).
+MAILBOX_GROUP = ("--mailbox",)
+FLAGS_GROUP = ("--flag",)
+IDS_GROUP = ("MESSAGE-IDS",)
+COMPOSER_GROUP = tuple(argument_dest(arg) for arg in COMPOSER)
+
 HIMALAYA = CLI(
-    spec=CommandSpec(
+    spec=OptionalCommandRoot(
         name="himalaya",
         description="CLI to manage emails",
         usage_style=UsageStyle.CLAP,
+        groups=(("--json",),),
         arguments=(JSON,),
         subcommands=(
             CommandSpec(
@@ -206,10 +222,11 @@ HIMALAYA = CLI(
                 description="Manage mailboxes",
                 arguments=(JSON,),
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="list",
                         aliases=("ls",),
                         description="List the mailboxes of the account",
+                        groups=(("--counts", "--max-width"),),
                         arguments=(
                             JSON,
                             Argument(
@@ -234,20 +251,23 @@ HIMALAYA = CLI(
                 description="Manage message flags",
                 arguments=(JSON,),
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="add",
                         description="Add flags to messages",
+                        groups=(MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP),
                         arguments=(JSON, MAILBOX, FLAGS, MESSAGE_IDS),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="set",
                         description="Replace the flags of messages",
+                        groups=(MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP),
                         arguments=(JSON, MAILBOX, FLAGS, MESSAGE_IDS),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="remove",
                         aliases=("rm",),
                         description="Remove flags from messages",
+                        groups=(MAILBOX_GROUP, FLAGS_GROUP, IDS_GROUP),
                         arguments=(JSON, MAILBOX, FLAGS, MESSAGE_IDS),
                     ),
                 ),
@@ -257,10 +277,11 @@ HIMALAYA = CLI(
                 description="Manage message attachments",
                 arguments=(JSON,),
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="list",
                         aliases=("ls",),
                         description="List the attachments of one message",
+                        groups=(MAILBOX_GROUP,),
                         arguments=(
                             JSON,
                             MAILBOX,
@@ -273,11 +294,13 @@ HIMALAYA = CLI(
                             MESSAGE_ID,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="download",
                         aliases=("dl",),
                         description="Save a message's attachments "
                         "to the workspace",
+                        groups=(MAILBOX_GROUP,),
+                        empty_operands=("ATTACHMENT-ID",),
                         arguments=(
                             JSON,
                             MAILBOX,
@@ -299,11 +322,12 @@ HIMALAYA = CLI(
                 description="Manage envelopes",
                 arguments=(JSON,),
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="list",
                         aliases=("ls",),
                         description="List the envelopes of a mailbox, "
                         "most recent first",
+                        groups=(MAILBOX_GROUP,),
                         arguments=(
                             JSON,
                             MAILBOX,
@@ -314,10 +338,11 @@ HIMALAYA = CLI(
                             HAS_ATTACHMENT,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="search",
                         aliases=("sr",),
                         description="Search envelopes with the query DSL",
+                        groups=(MAILBOX_GROUP,),
                         epilog="Conditions: date <yyyy-mm-dd>, after "
                         "<yyyy-mm-dd>, from <pattern>, to <pattern>, "
                         "subject <pattern>, body <pattern>, flag "
@@ -344,28 +369,32 @@ HIMALAYA = CLI(
                 description="Manage messages",
                 arguments=(JSON,),
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="copy",
                         aliases=("cp",),
                         description="Copy messages to another mailbox",
+                        groups=(IDS_GROUP,),
                         arguments=(JSON, SOURCE, TARGET, MESSAGE_IDS),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="move",
                         aliases=("mv",),
                         description="Move messages to another mailbox",
+                        groups=(IDS_GROUP,),
                         arguments=(JSON, SOURCE, TARGET, MESSAGE_IDS),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="delete",
                         aliases=("rm",),
                         description="Move messages to the trash, or remove "
                         "them once they are there",
+                        groups=(MAILBOX_GROUP, IDS_GROUP),
                         arguments=(JSON, MAILBOX, MESSAGE_IDS),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="read",
                         description="Read a message",
+                        groups=(MAILBOX_GROUP,),
                         arguments=(
                             JSON,
                             MAILBOX,
@@ -382,10 +411,11 @@ HIMALAYA = CLI(
                             ID,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="compose",
                         aliases=("write", "new"),
                         description="Compose a new message from flags",
+                        groups=(COMPOSER_GROUP,),
                         arguments=(JSON, *COMPOSER),
                     ),
                     CommandSpec(
@@ -415,9 +445,10 @@ HIMALAYA = CLI(
                             RAW_MESSAGE,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="reply",
                         description="Reply to a message",
+                        groups=(MAILBOX_GROUP,),
                         arguments=(
                             JSON,
                             MAILBOX,
@@ -426,10 +457,11 @@ HIMALAYA = CLI(
                             ID,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="forward",
                         aliases=("fwd",),
                         description="Forward a message",
+                        groups=(MAILBOX_GROUP,),
                         arguments=(
                             JSON,
                             MAILBOX,

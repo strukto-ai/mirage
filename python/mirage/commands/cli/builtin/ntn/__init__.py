@@ -28,7 +28,7 @@ from mirage.commands.cli.builtin.ntn.pages.edit import edit
 from mirage.commands.cli.builtin.ntn.pages.get import get
 from mirage.commands.cli.builtin.ntn.pages.trash import trash
 from mirage.commands.cli.builtin.ntn.whoami import whoami
-from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.types import CLI, CLIHandler, GroupedCommand
 from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
 from mirage.core.notion.config import NotionConfig
 
@@ -40,7 +40,8 @@ PAGE_ID = Argument("PAGE_ID")
 DATA_SOURCE_ID = Argument("ID_OR_URL")
 UPLOAD_ID = Argument("UPLOAD_ID")
 DATABASE_ID = Argument("ID")
-API_PATH = Argument("PATH", nargs="*")
+API_PATH = Argument("PATH", nargs="?")
+API_INPUT = Argument("INPUT", nargs="*")
 JSON_OUT = Argument(
     "--json", action="store_true", help="Output the raw API response as JSON"
 )
@@ -60,7 +61,15 @@ NOTION_VERSION = Argument(
     env="NOTION_API_VERSION",
     help="Override the Notion-Version header",
 )
-CONTENT = Argument("--content", help="Markdown body (also read from stdin)")
+CONTENT = Argument(
+    "--content",
+    metavar="MARKDOWN",
+    help="Markdown body (also read from stdin)",
+)
+# Each leaf's arguments are one clap struct, so clap's derive makes one
+# group of them, members in upstream's order; one this grammar leaves out
+# is named as clap prints it.
+OUTPUT_GROUP = ("--json", "--plain", "--notion-version")
 
 # The ntn program tree, matching the official Notion CLI's grammar verb
 # for verb: ids are positional, `pages get` renders Markdown with a
@@ -80,14 +89,29 @@ NTN = CLI(
         # against the real binary by integ/ntn_conformance.ts.
         usage_style=UsageStyle.CLAP,
         subcommands=(
-            CommandSpec(
+            GroupedCommand(
                 name="api",
                 description="Call the public Notion API (beta)",
+                groups=(
+                    (
+                        "PATH",
+                        "INPUT",
+                        "--data",
+                        "--method",
+                        "--spec",
+                        "--docs",
+                        "--file <PATH>",
+                        "--notion-version",
+                        "--help",
+                    ),
+                ),
                 arguments=(
                     API_PATH,
+                    API_INPUT,
                     Argument(
                         "-d",
                         "--data",
+                        metavar="JSON|@PATH|@-",
                         help="Use a JSON string as the request body",
                     ),
                     Argument(
@@ -102,9 +126,22 @@ NTN = CLI(
                 name="auth",
                 description="Inspect authentication credentials",
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="token",
                         description="Token display is unavailable in Mirage",
+                        groups=(("--json", "--plain"),),
+                        arguments=(
+                            Argument(
+                                "--json",
+                                action="store_true",
+                                help="Output as JSON",
+                            ),
+                            Argument(
+                                "--plain",
+                                action="store_true",
+                                help="Output as plain text for piping",
+                            ),
+                        ),
                     ),
                 ),
             ),
@@ -112,9 +149,22 @@ NTN = CLI(
                 name="datasources",
                 description="Manage data sources",
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="query",
                         description="Query pages in a data source",
+                        groups=(
+                            (
+                                "ID_OR_URL",
+                                "--limit",
+                                "--start-cursor",
+                                "--sort",
+                                "--filter",
+                                "--filter-file",
+                                "--notion-version",
+                                "--json",
+                                "--plain",
+                            ),
+                        ),
                         arguments=(
                             DATA_SOURCE_ID,
                             Argument(
@@ -149,11 +199,14 @@ NTN = CLI(
                             NOTION_VERSION,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="resolve",
                         description=(
                             "Resolve a Notion database ID "
                             "to its data source IDs"
+                        ),
+                        groups=(
+                            ("ID", "--notion-version", "--json", "--plain"),
                         ),
                         arguments=(
                             DATABASE_ID,
@@ -167,18 +220,30 @@ NTN = CLI(
                 name="files",
                 description="Manage file uploads (beta)",
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="create",
                         description="Create a file upload from stdin or "
                         "an external URL",
+                        groups=(
+                            (
+                                "--filename",
+                                "--content-type",
+                                "--external-url",
+                                "--json",
+                                "--plain",
+                                "--notion-version",
+                            ),
+                        ),
                         arguments=(
                             Argument(
                                 "--filename",
+                                metavar="NAME",
                                 help="Override the uploaded filename when "
                                 "reading file bytes from stdin",
                             ),
                             Argument(
                                 "--content-type",
+                                metavar="MIME",
                                 help="Override the uploaded MIME type",
                             ),
                             Argument(
@@ -192,15 +257,24 @@ NTN = CLI(
                             NOTION_VERSION,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="get",
                         description="Retrieve a file upload by id",
+                        groups=(
+                            (
+                                "UPLOAD_ID",
+                                "--json",
+                                "--plain",
+                                "--notion-version",
+                            ),
+                        ),
                         arguments=(UPLOAD_ID, JSON_OUT, PLAIN, NOTION_VERSION),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="list",
                         aliases=("ls",),
                         description="List file uploads",
+                        groups=(OUTPUT_GROUP,),
                         arguments=(JSON_OUT, PLAIN, NOTION_VERSION),
                     ),
                 ),
@@ -209,18 +283,28 @@ NTN = CLI(
                 name="pages",
                 description="Manage pages",
                 subcommands=(
-                    CommandSpec(
+                    GroupedCommand(
                         name="get",
                         description="Retrieve a page as Markdown",
+                        groups=(("PAGE_ID", "--json", "--notion-version"),),
                         arguments=(
                             PAGE_ID,
                             JSON_OUT,
                             NOTION_VERSION,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="create",
                         description="Create a page from Markdown content",
+                        groups=(
+                            (
+                                "--parent",
+                                "--content",
+                                "--notion-version",
+                                "--json",
+                                "--plain",
+                            ),
+                        ),
                         arguments=(
                             CONTENT,
                             Argument(
@@ -231,9 +315,19 @@ NTN = CLI(
                             NOTION_VERSION,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="edit",
                         description="Edit a page's content from Markdown",
+                        groups=(
+                            (
+                                "PAGE_ID",
+                                "--content",
+                                "--allow-deleting-content",
+                                "--notion-version",
+                                "--json",
+                                "--plain",
+                            ),
+                        ),
                         arguments=(
                             PAGE_ID,
                             CONTENT,
@@ -241,9 +335,10 @@ NTN = CLI(
                             NOTION_VERSION,
                         ),
                     ),
-                    CommandSpec(
+                    GroupedCommand(
                         name="trash",
                         description="Trash a page",
+                        groups=(("PAGE_ID", "--yes", "--notion-version"),),
                         arguments=(
                             PAGE_ID,
                             Argument(
@@ -256,9 +351,10 @@ NTN = CLI(
                     ),
                 ),
             ),
-            CommandSpec(
+            GroupedCommand(
                 name="whoami",
                 description="Show the authenticated Notion user",
+                groups=(OUTPUT_GROUP,),
                 arguments=(
                     JSON_OUT,
                     PLAIN,

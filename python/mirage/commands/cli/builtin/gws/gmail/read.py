@@ -29,6 +29,6 @@ async def read(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     processed = await get_message_processed(
-        accessor.token_manager, fl.as_str("id") or ""
+        accessor.token_manager, fl.as_str("id", "")
     )
     return compact_json_bytes(processed), IOResult()

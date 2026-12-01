@@ -19,11 +19,7 @@ import { fileURLToPath } from 'node:url'
 import * as Browser from '@struktoai/mirage-browser'
 import * as Node from '@struktoai/mirage-node'
 
-import {
-  CommandSpec as SpecClass,
-  Argument as ArgumentClass,
-  SPECS,
-} from '@struktoai/mirage-core/commands/spec/index'
+import { Argument as ArgumentClass, SPECS } from '@struktoai/mirage-core/commands/spec/index'
 
 import type { Argument, CommandSpec } from '@struktoai/mirage-core/commands/spec/index'
 import { SHELL_SPECS } from '@struktoai/mirage-core/commands/spec/shell'
@@ -249,15 +245,21 @@ function specFields(spec: CommandSpec): Record<string, unknown> {
     arguments: [...spec.arguments]
       .sort((a, b) => Number(!a.names[0]?.startsWith('-')) - Number(!b.names[0]?.startsWith('-')))
       .map(serializeArgument),
-    subcommands: spec.subcommands.map((child) =>
-      prune(specFields(child), specFields(new SpecClass({}))),
-    ),
+    subcommands: spec.subcommands.map((child) => prune(specFields(child), defaultsOf(child))),
   }
+}
+
+// The fields a default-constructed spec of the same class carries, so a
+// subclass's own fields (a CLI tree's triggers or required group) are pruned
+// at their defaults as Python's `_prune` prunes them against `type(spec)`.
+function defaultsOf(spec: CommandSpec): Record<string, unknown> {
+  const Kind = spec.constructor as new (init: object) => CommandSpec
+  return specFields(new Kind({}))
 }
 
 function serializeSpec(spec: CommandSpec, rcs: Command[]): Record<string, unknown> {
   return {
-    ...prune(specFields(spec), specFields(new SpecClass({}))),
+    ...prune(specFields(spec), defaultsOf(spec)),
     _meta: metaFor(rcs),
   }
 }
@@ -269,7 +271,7 @@ function cliSpecs(module: ModuleBag): Record<string, unknown> {
       .map((cli) => [
         cli.spec.name,
         {
-          grammar: prune(specFields(cli.spec), specFields(new SpecClass({}))),
+          grammar: prune(specFields(cli.spec), defaultsOf(cli.spec)),
           handlers: Object.fromEntries(
             Object.entries(cli.handlers).map(([path, handler]) => [
               path,
@@ -420,7 +422,10 @@ function emitVfsNames(
         .sort(compareCodePoints)
         .map((key) => [
           key,
-          prune(specFields(SHELL_SPECS[key] as CommandSpec), specFields(new SpecClass({}))),
+          prune(
+            specFields(SHELL_SPECS[key] as CommandSpec),
+            defaultsOf(SHELL_SPECS[key] as CommandSpec),
+          ),
         ]),
     ),
     synopses: { programs: { ...SYNOPSES }, shell: { ...SHELL_SYNOPSES } },

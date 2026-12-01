@@ -11,6 +11,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+from mirage.commands.errors import UsageError
+
+
+class GlobError(UsageError):
+    """A glob globset cannot compile, refused in ripgrep's words, exit 2.
+
+    Carries globset's own text, so a program that reports a bad glob in
+    words of its own (ast-grep) can word it without ripgrep's prefix.
+
+    Args:
+        detail (str): globset's error, ``error parsing glob '<glob>':
+            <reason>``.
+    """
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(f"rg: {detail}")
+        self.detail = detail
 
 
 class HttpConnectError(Exception):

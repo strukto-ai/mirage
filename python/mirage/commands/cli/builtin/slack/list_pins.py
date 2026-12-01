@@ -28,5 +28,5 @@ async def list_pins(
     ctx: Context,
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
-    items = await list_pins_core(accessor, fl.as_str("channel") or "")
+    items = await list_pins_core(accessor, fl.as_str("channel", ""))
     return compact_json_bytes(items), IOResult()

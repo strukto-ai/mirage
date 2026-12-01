@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { processor } from './engine.ts'
+import { MemoryExhausted } from '../../../../io/errors.ts'
+import { INITIAL, PAGE } from './config.ts'
+import { EngineError, processor } from './engine.ts'
 
 it('uses the room available for each file processed by the same command', async () => {
   const ceiling = 32 * 1024 ** 2
@@ -142,4 +144,70 @@ it('dumps a pattern and its tree for --debug-query', async () => {
   expect(await dump('sexp', 'f(x)')).toBe(
     'Debug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list (identifier)))))\n',
   )
+})
+
+const CEILING = 32 * 1024 ** 2
+const ENC = new TextEncoder()
+
+it('refuses a request the room cannot hold before it runs', async () => {
+  await expect(
+    processor(CEILING)({ verb: 'config' }, ENC.encode('ruleDirs: []\n'), 1024),
+  ).rejects.toBeInstanceOf(MemoryExhausted)
+})
+
+// The guest gets its first pages and a few bytes more, which no reply fits in
+// four times over once it has run.
+it('refuses a reply the room cannot hold after it runs', async () => {
+  const options = { verb: 'config' }
+  const data = ENC.encode('ruleDirs: [rules]\n')
+  const room = ENC.encode(JSON.stringify(options)).length * 3 + data.length + INITIAL * PAGE + 8
+  await expect(processor(CEILING)(options, data, room)).rejects.toBeInstanceOf(MemoryExhausted)
+})
+
+// A refusal that names no causes, no failed part and no missing capability
+// has none of them.
+it('reads a bare refusal as one with no causes, part or missing capability', () => {
+  const error = new EngineError({ error: 'bad' })
+  expect([error.message, error.lines, error.part, error.unsupported]).toEqual([
+    'bad',
+    ['bad'],
+    null,
+    false,
+  ])
+})
+
+it.each([
+  ['pattern', { verb: 'check', language: 'TypeScript', pattern: '' }, new Uint8Array()],
+  ['selector', { verb: 'check', language: 'TypeScript', kind: 'nope' }, new Uint8Array()],
+  ['source', { verb: 'rules', id: null }, Uint8Array.of(...ENC.encode('id: x\n'), 0xff)],
+])('names the part a refusal failed in: %s', async (part, options, data) => {
+  const caught = await processor(CEILING)(options, data, CEILING).catch((error: unknown) => error)
+  expect(caught).toBeInstanceOf(EngineError)
+  expect((caught as EngineError).part).toBe(part)
+  expect((caught as EngineError).unsupported).toBe(false)
+})
+
+it('finds a project asking for more than rule dirs unsupported', async () => {
+  const caught = await processor(CEILING)(
+    { verb: 'config' },
+    ENC.encode('ruleDirs: [rules]\nutilDirs: [utils]\n'),
+    CEILING,
+  ).catch((error: unknown) => error)
+  expect(caught).toBeInstanceOf(EngineError)
+  expect((caught as EngineError).unsupported).toBe(true)
+  expect((caught as EngineError).lines).toEqual(['this build supports project ruleDirs only'])
+})
+
+it("names a rule stream's rules and its glob error", async () => {
+  const reply = await processor(CEILING)(
+    { verb: 'rules', id: 'file' },
+    ENC.encode(
+      '{language: py, rule: {pattern: a}}\n---\n' +
+        '{id: b, language: ts, rule: {pattern: a}, files: ["["]}\n',
+    ),
+    CEILING,
+  )
+  expect(reply.values).toEqual(['Python', 'TypeScript'])
+  expect(reply.ids).toEqual(['file-0', 'b'])
+  expect(reply.glob).toEqual(["error parsing glob '[': unclosed character class; missing ']'"])
 })

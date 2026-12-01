@@ -27,6 +27,6 @@ export async function unpinMessage(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  await unpinMessageCore(accessor, fl.asStr('channel') ?? '', fl.asStr('message') ?? '')
+  await unpinMessageCore(accessor, fl.asStr('channel', ''), fl.asStr('message', ''))
   return [compactJsonBytes({ ok: true }), new IOResult()]
 }

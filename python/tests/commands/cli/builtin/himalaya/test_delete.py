@@ -11,6 +11,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import json
 
 import pytest
 
@@ -47,7 +48,7 @@ def mailboxes(monkeypatch):
 
     async def fake_delete(accessor, mailbox, uids):
         calls["deleted"] = (mailbox, uids)
-        return True
+        return calls.get("expunges", True)
 
     globals_ = message_delete.__globals__
     monkeypatch.setitem(globals_, "tagged_folder", fake_tagged)
@@ -78,3 +79,42 @@ async def test_inside_the_trash_it_deletes(mailboxes):
         .decode()
         .startswith("Successfully deleted 2 message(s) from the trash")
     )
+
+
+@pytest.mark.asyncio
+async def test_without_expunge_it_only_flags(mailboxes):
+    mailboxes["expunges"] = False
+    out, _ = await message_delete(
+        EMAIL, [], ["1"], _ctx("message", "delete", mailbox="Bin", json=True)
+    )
+    assert json.loads(await materialize(out)) == {
+        "action": "flagged",
+        "count": 1,
+    }
+
+
+@pytest.mark.asyncio
+async def test_the_account_trash_wins_over_the_folder_list(monkeypatch):
+    moved = []
+
+    async def fake_tagged(accessor, attribute, default):
+        raise AssertionError("the folder list must not be read")
+
+    async def fake_move(accessor, source, target, uids):
+        moved.append((source, target, uids))
+        return len(uids)
+
+    globals_ = message_delete.__globals__
+    monkeypatch.setitem(globals_, "tagged_folder", fake_tagged)
+    monkeypatch.setitem(globals_, "move_messages", fake_move)
+    named = EmailAccessor(
+        EmailConfig(
+            imap_host="h",
+            smtp_host="h",
+            username="u",
+            password="p",
+            trash_folder="Deleted",
+        )
+    )
+    await message_delete(named, [], ["3"], _ctx("message", "delete"))
+    assert moved == [("INBOX", "Deleted", ["3"])]

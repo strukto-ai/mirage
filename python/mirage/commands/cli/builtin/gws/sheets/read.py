@@ -27,7 +27,7 @@ async def read(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     result = await accessor.sheets.read_values(
-        fl.as_str("spreadsheet") or "",
-        fl.as_str("range") or "",
+        fl.as_str("spreadsheet", ""),
+        fl.as_str("range", ""),
     )
     return result, IOResult()

@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from mirage.commands.errors import UsageError
+from mirage.commands.builtin.errors import GlobError
 
 # globset's own words for a glob it cannot compile (ripgrep 14.1.1).
 UNCLOSED_CLASS = "unclosed character class; missing ']'"
@@ -41,14 +41,14 @@ class Verdict(Enum):
     WHITELIST = "whitelist"
 
 
-def glob_error(glob: str, reason: str) -> UsageError:
+def glob_error(glob: str, reason: str) -> GlobError:
     """ripgrep's refusal of a glob it cannot compile, exit 2.
 
     Args:
         glob (str): the glob as the line typed it.
         reason (str): globset's reason.
     """
-    return UsageError(f"rg: error parsing glob '{glob}': {reason}")
+    return GlobError(f"error parsing glob '{glob}': {reason}")
 
 
 def _class_source(shown: str, text: str, i: int) -> tuple[str, int]:
@@ -209,7 +209,7 @@ def compile_glob(
             rewriting), for the refusal wording.
 
     Raises:
-        UsageError: the glob does not compile, in ripgrep's words.
+        GlobError: the glob does not compile, in ripgrep's words.
     """
     source = _glob_body(glob if shown is None else shown, glob, False)
     # globset folds ASCII letters only: `--iglob é` never matches `É`.
@@ -371,10 +371,8 @@ class IgnoreRules:
         for number, line in enumerate(lines, 1):
             try:
                 glob = override_glob(line, False)
-            except UsageError as exc:
-                errors.append(
-                    f"line {number}: {str(exc).removeprefix('rg: ')}"
-                )
+            except GlobError as exc:
+                errors.append(f"line {number}: {exc.detail}")
                 continue
             if glob is not None:
                 globs.append(glob)

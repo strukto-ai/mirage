@@ -36,10 +36,74 @@ export type CLIVerbFn<A extends Accessor = Accessor> = (
 export const noopAccessor = (config: unknown): Accessor => new NOOPAccessor(config)
 
 /** A CLI where leading help flags dispatch to the help command with its topics. */
-export class HelpCommandRoot extends CommandSpec {}
+export class HelpCommandRoot extends CommandSpec {
+  constructor(init: CommandSpecInit = {}) {
+    super(init)
+    Object.freeze(this)
+  }
+}
 
-/** A CLI whose first subcommand handles options supplied at the root. */
-export class DefaultCommandRoot extends CommandSpec {}
+/**
+ * A CLI whose first subcommand handles options supplied at the root.
+ *
+ * The first subcommand takes the line only when it opens with an option and
+ * one of its words names a trigger, `--name`, `--name=...` or the bare `-n` of
+ * its first letter: ast-grep runs `run` so for a pattern or a kind, and
+ * answers any other line at the root.
+ */
+export class DefaultCommandRoot extends CommandSpec {
+  /** The option names, without dashes, that select the first subcommand. */
+  readonly triggers: readonly string[]
+
+  constructor(init: CommandSpecInit & { triggers?: readonly string[] } = {}) {
+    super(init)
+    this.triggers = Object.freeze([...(init.triggers ?? [])])
+    Object.freeze(this)
+  }
+}
+
+export interface GroupedCommandInit extends CommandSpecInit {
+  requiredGroup?: readonly string[]
+  groups?: readonly (readonly string[])[]
+  emptyOperands?: readonly string[]
+}
+
+/**
+ * A clap node with argument groups. One of the required group's options must
+ * be typed, and clap's usage lines name them together as `<--a <A>|--b <B>>`.
+ * The other groups are the ones clap's derive makes of each flattened struct:
+ * clap names one in the usage line of a refused `--flag=value` once a member
+ * has been typed, in place of its members. Mirrors Python's `GroupedCommand`.
+ */
+export class GroupedCommand extends CommandSpec {
+  /** The group's options, by canonical spelling, in the order clap names them. */
+  readonly requiredGroup: readonly string[]
+  /** The other groups, each its members (option spellings and operand names) in clap's order. */
+  readonly groups: readonly (readonly string[])[]
+  /** Operands clap lets take no value (`num_args(0..)`), whose usage slot stays square once typed. */
+  readonly emptyOperands: readonly string[]
+
+  constructor(init: GroupedCommandInit = {}) {
+    super(init)
+    this.requiredGroup = Object.freeze([...(init.requiredGroup ?? [])])
+    this.groups = Object.freeze((init.groups ?? []).map((group) => Object.freeze([...group])))
+    this.emptyOperands = Object.freeze([...(init.emptyOperands ?? [])])
+    if (new.target === GroupedCommand) Object.freeze(this)
+  }
+}
+
+/**
+ * A clap tree root whose verb may be left out, as himalaya's: its usage lines
+ * name `[COMMAND]` where clap's other roots say `<COMMAND>`, and a bare line
+ * prints its help on stdout and exits 0 where another clap root refuses it on
+ * stderr with exit 2. Mirrors Python's `OptionalCommandRoot`.
+ */
+export class OptionalCommandRoot extends GroupedCommand {
+  constructor(init: GroupedCommandInit = {}) {
+    super(init)
+    Object.freeze(this)
+  }
+}
 
 /** Execution and policy for one canonical command path. */
 export class CLIHandler {

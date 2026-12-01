@@ -30,8 +30,8 @@ async def send(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await send_message(
         accessor.token_manager,
-        fl.as_str("to") or "",
-        fl.as_str("subject") or "",
-        fl.as_str("body") or "",
+        fl.as_str("to", ""),
+        fl.as_str("subject", ""),
+        fl.as_str("body", ""),
     )
     return compact_json_bytes(result), IOResult()

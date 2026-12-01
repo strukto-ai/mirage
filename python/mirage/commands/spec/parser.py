@@ -1028,7 +1028,14 @@ def parse_command(
                     if not refused_on_tape(etok):
                         needs_value_options.append(etok)
                         option_error_kinds.append("needs_value")
-                elif lenient_dash_operands:
+                elif lenient_dash_operands and not (
+                    unknown_is_operand
+                    and eq != -1
+                    and spelling in cs.long_bool_spellings
+                ):
+                    # A CLI's pass-through slot takes a word its node does
+                    # not know; a flag it declares, handed a value, is
+                    # still that flag misused (clap's "unexpected value").
                     record_operand(tok)
                 elif eq != -1 and spelling in cs.long_bool_spellings:
                     # A boolean long handed a value. getopt_long knows

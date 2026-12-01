@@ -29,6 +29,6 @@ async def delete_verb(
 ) -> tuple[ByteSource | None, IOResult]:
     fl = FlagView(ctx.flags, ctx.spec)
     await delete_message(
-        accessor, fl.as_str("channel") or "", fl.as_str("message") or ""
+        accessor, fl.as_str("channel", ""), fl.as_str("message", "")
     )
     return compact_json_bytes({"ok": True}), IOResult()

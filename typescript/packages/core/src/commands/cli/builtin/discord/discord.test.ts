@@ -22,14 +22,21 @@ import { DISCORD } from './index.ts'
 import '../../../../clis/discord.ts'
 import { deleteVerb } from './delete.ts'
 import { edit } from './edit.ts'
+import { listPins } from './list_pins.ts'
 import { members } from './members.ts'
+import { pinMessage } from './pin_message.ts'
 import { poll } from './poll.ts'
 import { react } from './react.ts'
+import { reactions } from './reactions.ts'
 import { read } from './read.ts'
 import { search } from './search.ts'
 import { send } from './send.ts'
 import { serverInfo } from './server_info.ts'
 import { threadCreate } from './thread_create.ts'
+import { unpinMessage } from './unpin_message.ts'
+import { MountMode, PathSpec } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { serve } from '../../../../../tests/fixtures/kit_fake.ts'
 import {
@@ -265,5 +272,75 @@ describe('discord verbs', () => {
     )
     expect(await guild.run.requests()).toEqual([`GET /api/v10/guilds/${GUILD}`])
     expect((json(out) as { id: string }).id).toBe(GUILD)
+  })
+
+  it('list-pins passes the channel to the service', async () => {
+    const id = await hello()
+    await guild.run.call('PUT', `/api/v10/channels/${GENERAL}/messages/pins/${id}`)
+    const [out] = unwrap(
+      await listPins(guild.accessor(), [], [], leafContext('list-pins', { channel: GENERAL })),
+    )
+    expect((json(out) as { message: { id: string } }[]).map((p) => p.message.id)).toEqual([id])
+  })
+
+  it('pin-message and unpin-message pass the flags to the service', async () => {
+    const id = await hello()
+    const flags = { channel: GENERAL, message: id }
+    const [pinned] = unwrap(
+      await pinMessage(guild.accessor(), [], [], leafContext('pin-message', flags)),
+    )
+    expect(json(pinned)).toEqual({ ok: true })
+    expect((await guild.message(GENERAL, id)).pinned).toBe(true)
+    const [unpinned] = unwrap(
+      await unpinMessage(guild.accessor(), [], [], leafContext('unpin-message', flags)),
+    )
+    expect(json(unpinned)).toEqual({ ok: true })
+    expect((await guild.message(GENERAL, id)).pinned).toBe(false)
+  })
+
+  it('reactions passes the flags to the service', async () => {
+    const id = await hello()
+    await guild.run.call(
+      'PUT',
+      `/api/v10/channels/${GENERAL}/messages/${id}/reactions/%F0%9F%91%8D/@me`,
+    )
+    const [out] = unwrap(
+      await reactions(
+        guild.accessor(),
+        [],
+        [],
+        leafContext('reactions', { channel: GENERAL, message: id }),
+      ),
+    )
+    const found = json(out) as { emoji: { name: string } }[]
+    expect(found.map((r) => r.emoji.name)).toEqual(['\u{1f44d}'])
+  })
+
+  it('send attaches the workspace file', async () => {
+    const ws = new Workspace({ '/tmp': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const path = PathSpec.fromStrPath('/tmp/reply.wav')
+      await ws.vfs.write(path, new TextEncoder().encode('RIFF'))
+      const spec = DISCORD.spec.subcommands.find((s) => s.name === 'send')
+      if (spec === undefined) throw new Error('no discord send')
+      const [out] = unwrap(
+        await send(
+          guild.accessor(),
+          [],
+          [],
+          context({ flags: { channel: GENERAL, text: '', file: path }, spec, vfs: ws.vfs }),
+        ),
+      )
+      const sent = json(out) as { id: string }
+      const attached = (await guild.message(GENERAL, sent.id)).attachments as {
+        filename: string
+        url: string
+      }[]
+      expect(attached.map((a) => a.filename)).toEqual(['reply.wav'])
+      const at = attached[0]?.url.split('/attachments/')[1]?.split('?')[0] ?? ''
+      expect(DEC.decode(await guild.run.read(`/attachments/${at}`))).toBe('RIFF')
+    } finally {
+      await ws.close()
+    }
   })
 })

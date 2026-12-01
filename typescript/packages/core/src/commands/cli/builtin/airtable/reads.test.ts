@@ -27,6 +27,7 @@ import { MountMode } from '../../../../types.ts'
 import { AirtableVFS } from '../../../../vfs/airtable/airtable.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { AIRTABLE } from './index.ts'
 
 let origin = ''
@@ -81,6 +82,20 @@ describe('airtable read verbs', () => {
   afterEach(async () => {
     for (const ws of opened.splice(0)) await ws.close()
     vi.unstubAllGlobals()
+  })
+
+  // The parser requires --base, so only a direct caller can leave it out;
+  // an install scoped to bases still refuses that line before any request.
+  it('refuses a call naming no base under a scoped install', async () => {
+    const accessor = account.accessor({ baseIds: [OPS] })
+    for (const path of ['record get', 'record delete']) {
+      const fn = AIRTABLE.handlers[path]?.fn
+      if (fn === null || fn === undefined) throw new Error(`airtable ${path} has no handler`)
+      await expect(Promise.resolve(fn(accessor, [], [FIRST], context()))).rejects.toMatchObject({
+        code: 'EACCES',
+      })
+    }
+    expect(await account.run.requests()).toEqual([])
   })
 
   it('scopes base list by baseIds', async () => {

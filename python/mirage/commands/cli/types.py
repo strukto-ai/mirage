@@ -42,8 +42,52 @@ class HelpCommandRoot(CommandSpec):
     """A CLI where leading help flags dispatch to the help command with its topics."""
 
 
+@dataclass(frozen=True)
 class DefaultCommandRoot(CommandSpec):
-    """A CLI whose first subcommand handles options supplied at the root."""
+    """A CLI whose first subcommand handles options supplied at the root.
+
+    The first subcommand takes the line only when it opens with an option
+    and one of its words names a trigger, ``--name``, ``--name=...`` or the
+    bare ``-n`` of its first letter: ast-grep runs ``run`` so for a pattern
+    or a kind, and answers any other line at the root.
+
+    Args:
+        triggers (tuple[str, ...]): the option names, without dashes, that
+            select the first subcommand.
+    """
+
+    triggers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class GroupedCommand(CommandSpec):
+    """A clap node with argument groups. One of the required group's
+    options must be typed, and clap's usage lines name them together as
+    ``<--a <A>|--b <B>>``. The other groups are the ones clap's derive
+    makes of each flattened struct: clap names one in the usage line of a
+    refused ``--flag=value`` once a member has been typed, in place of
+    its members.
+
+    Args:
+        required_group (tuple[str, ...]): the group's options, by canonical
+            spelling, in the order clap names them.
+        groups (tuple[tuple[str, ...], ...]): the other groups, each its
+            members (option spellings and operand names) in clap's order.
+        empty_operands (tuple[str, ...]): operands clap lets take no value
+            (``num_args(0..)``), whose usage slot stays square once typed.
+    """
+
+    required_group: tuple[str, ...] = ()
+    groups: tuple[tuple[str, ...], ...] = ()
+    empty_operands: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OptionalCommandRoot(GroupedCommand):
+    """A clap tree root whose verb may be left out, as himalaya's: its
+    usage lines name ``[COMMAND]`` where clap's other roots say
+    ``<COMMAND>``, and a bare line prints its help on stdout and exits 0
+    where another clap root refuses it on stderr with exit 2."""
 
 
 @dataclass(frozen=True)

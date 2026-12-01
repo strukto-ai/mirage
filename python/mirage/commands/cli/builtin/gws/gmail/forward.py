@@ -30,7 +30,7 @@ async def forward(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await forward_message(
         accessor.token_manager,
-        fl.as_str("message_id") or "",
-        fl.as_str("to") or "",
+        fl.as_str("message_id", ""),
+        fl.as_str("to", ""),
     )
     return compact_json_bytes(result), IOResult()

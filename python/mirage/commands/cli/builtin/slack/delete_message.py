@@ -30,7 +30,7 @@ async def delete_message(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await delete_message_core(
         accessor,
-        fl.as_str("channel") or "",
-        fl.as_str("ts") or "",
+        fl.as_str("channel", ""),
+        fl.as_str("ts", ""),
     )
     return compact_json_bytes(result), IOResult()

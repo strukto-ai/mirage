@@ -18,9 +18,14 @@ import pytest
 
 from mirage.accessor.email import EmailAccessor
 from mirage.commands.cli.builtin.himalaya import add, send
+from mirage.commands.cli.builtin.himalaya.printer import ChainedError
 from mirage.commands.config import Context
 from mirage.core.email.config import EmailConfig
 from mirage.io.types import materialize
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from mirage.workspace.files import Files
 
 EMAIL = EmailAccessor(
     EmailConfig(imap_host="h", smtp_host="h", username="u", password="p")
@@ -101,3 +106,94 @@ async def test_add_reports_the_new_id(monkeypatch):
     )
     assert await materialize(out) == b"Message 9 successfully added"
     assert seen["args"] == (RAW, "Archive", "\\Flagged")
+
+
+@pytest.mark.asyncio
+async def test_a_message_operand_names_a_file_under_the_cwd(sent):
+    with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        files = Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
+        await files.mkdir(PathSpec.from_str_path("/mail"))
+        await files.write(
+            PathSpec.from_str_path("/mail/note.eml"), b"Subject: Hi\n\nyo\n"
+        )
+        await send(
+            EMAIL,
+            [],
+            ["note.eml"],
+            Context(cwd=PathSpec.from_str_path("/mail"), vfs=files),
+        )
+    assert sent["raw"] == b"Subject: Hi\r\n\r\nyo\r\n"
+
+
+@pytest.fixture
+def appended(monkeypatch):
+    seen: dict = {"uid": "9", "refuse": False, "smtp": []}
+
+    async def fake_append(accessor, raw, folder, flags):
+        if seen["refuse"]:
+            raise ValueError("Archive: [TRYCREATE] No such mailbox")
+        return seen["uid"]
+
+    async def fake_send_raw(config, raw):
+        seen["smtp"].append(raw)
+
+    monkeypatch.setitem(add.__globals__, "append_message", fake_append)
+    monkeypatch.setitem(add.__globals__, "send_raw", fake_send_raw)
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_add_with_send_delivers_first_and_says_so(appended):
+    out, _ = await add(
+        EMAIL,
+        [],
+        [],
+        Context(
+            stdin=RAW, flags={"mailbox": "Archive", "send": True, "json": True}
+        ),
+    )
+    assert appended["smtp"] == [RAW]
+    assert json.loads(await materialize(out)) == {"id": "9", "sent": True}
+
+
+@pytest.mark.asyncio
+async def test_add_without_an_id_says_it_is_unavailable(appended):
+    appended["uid"] = None
+    out, _ = await add(
+        EMAIL, [], [], Context(stdin=RAW, flags={"mailbox": "Archive"})
+    )
+    assert await materialize(out) == (
+        b"Message successfully added, id unavailable"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_failed_copy_after_sending_names_both_steps(appended):
+    appended["refuse"] = True
+    with pytest.raises(ChainedError) as caught:
+        await add(
+            EMAIL,
+            [],
+            [],
+            Context(stdin=RAW, flags={"mailbox": "Archive", "send": True}),
+        )
+    assert str(caught.value) == (
+        "Message sent, but saving a copy to Archive failed"
+    )
+    assert caught.value.sources == ("Archive: [TRYCREATE] No such mailbox",)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_add_without_send_raises_as_is(appended):
+    appended["refuse"] = True
+    with pytest.raises(ValueError, match="TRYCREATE"):
+        await add(
+            EMAIL, [], [], Context(stdin=RAW, flags={"mailbox": "Archive"})
+        )
+    assert appended["smtp"] == []
+
+
+@pytest.mark.asyncio
+async def test_an_empty_add_is_refused(appended):
+    with pytest.raises(ValueError, match="Message is empty"):
+        await add(EMAIL, [], [], Context(flags={"mailbox": "Archive"}))

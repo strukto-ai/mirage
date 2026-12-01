@@ -14,6 +14,7 @@
 
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { RestCall } from '../../../../core/notion/client.ts'
+import { checkMemory } from '../../../../io/memory.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import type { PathSpec } from '../../../../types.ts'
@@ -53,48 +54,113 @@ const EMPTY_METHOD =
 // rather than by a body source inferring it.
 const METHODS = new Set(['GET', 'POST', 'PATCH', 'PUT', 'DELETE'])
 
+// What one null an index pads an array with costs in the body sent: `null,`.
+const NULL_BYTES = 'null,'.length
+
 // One inline input the CLI could not interpret, carrying the clause upstream
 // puts after its fixed lead.
 class InlineRefusal extends Error {}
 
 type Container = Record<string, unknown> | unknown[]
 
-// Walk one level into a body being built, creating the container the next
-// key implies (an array for an index or an append, an object otherwise).
-function descend(cursor: Container, key: string, blank: Container): Container {
-  if (Array.isArray(cursor)) {
-    const at = key === '' ? cursor.length : Number(key)
-    cursor[at] ??= blank
-    return cursor[at] as Container
-  }
-  cursor[key] ??= blank
-  return cursor[key] as Container
+function jsonKind(value: unknown): string {
+  if (typeof value === 'boolean') return 'bool'
+  if (typeof value === 'number') return 'number'
+  if (typeof value === 'string') return 'string'
+  if (Array.isArray(value)) return 'array'
+  return value === null ? 'null' : 'object'
 }
 
-function place(cursor: Container, key: string, value: unknown): void {
-  if (Array.isArray(cursor)) {
-    if (key === '') cursor.push(value)
-    else cursor[Number(key)] = value
-    return
+// Check that one bracket step can go into a value, as upstream does: `[]`
+// reaches the end of an array, `[3]` an index of one and any other key a key
+// of an object, and stepping into the wrong kind of value is refused with
+// upstream's words, the value shown as compact JSON. Only ASCII digits make an
+// index (`[01]` is 1); ntn reads `[١]` and `[+1]` as keys.
+function slot(cursor: unknown, key: string): Container {
+  const access = key === '' ? 'end' : /^\d+$/.test(key) ? 'index' : 'key'
+  if (access === 'key' && cursor !== null && typeof cursor === 'object' && !Array.isArray(cursor)) {
+    return cursor as Record<string, unknown>
   }
-  cursor[key] = value
+  if (access !== 'key' && Array.isArray(cursor)) return cursor as unknown[]
+  const wanted = access === 'key' ? 'object' : 'array'
+  throw new InlineRefusal(
+    `attempted to access ${access} of non-${wanted} (${jsonKind(cursor)}): ${JSON.stringify(cursor)}`,
+  )
+}
+
+/**
+ * The nulls one line's indexes have padded its body with so far. Every padding
+ * is checked together with the ones before it, since each alone fitting the
+ * room left says nothing of all of them together. Mirrors Python's `Padding`.
+ */
+export interface Padding {
+  nulls: number
+}
+
+// Store one value at a key, the end, or an index of a container. An index past
+// the end pads the array with nulls first, as upstream does. Every slot it
+// makes, with every one the line made before, is counted as the `null,` the
+// body will carry against the workspace's memory budget before any is made, so
+// neither one short word (`rows[100000000]=x`) nor many (`a[2000000]=x
+// b[2000000]=x`) can build what the workspace has no room for.
+function store(container: Container, key: string, value: unknown, padding: Padding): void {
+  if (!Array.isArray(container)) {
+    container[key] = value
+  } else if (key === '') {
+    container.push(value)
+  } else {
+    const index = Number(key)
+    const added = Math.max(index + 1 - container.length, 0)
+    checkMemory(NULL_BYTES * (padding.nulls + added))
+    while (container.length <= index) container.push(null)
+    padding.nulls += added
+    container[index] = value
+  }
+}
+
+// Walk one level into a body being built, creating the container the next
+// key implies (an array for an index or an append, an object otherwise). A
+// step onto nothing or onto a null creates it there, and an index past the
+// end pads the array with nulls first, as upstream does.
+function descend(cursor: unknown, key: string, blank: Container, padding: Padding): unknown {
+  const container = slot(cursor, key)
+  if (!Array.isArray(container)) {
+    container[key] ??= blank
+    return container[key]
+  }
+  if (key !== '' && Number(key) < container.length) {
+    const index = Number(key)
+    container[index] ??= blank
+    return container[index]
+  }
+  store(container, key, blank, padding)
+  return container[container.length - 1]
+}
+
+function place(cursor: unknown, key: string, value: unknown, padding: Padding): void {
+  store(slot(cursor, key), key, value, padding)
 }
 
 // Set a bracket path (`a[b][0][c]`) inside a request body.
-function assign(body: Record<string, unknown>, path: string, value: unknown): void {
+function assign(
+  body: Record<string, unknown>,
+  path: string,
+  value: unknown,
+  padding: Padding,
+): void {
   const at = path.indexOf('[')
   const head = at === -1 ? path : path.slice(0, at)
   const keys = [head]
   if (at !== -1) {
     for (const chunk of path.slice(at + 1).split('[')) keys.push(chunk.replace(/]$/, ''))
   }
-  let cursor: Container = body
+  let cursor: unknown = body
   for (let index = 0; index < keys.length - 1; index += 1) {
     const step = keys[index + 1] ?? ''
     const blank: Container = step === '' || /^\d+$/.test(step) ? [] : {}
-    cursor = descend(cursor, keys[index] ?? '', blank)
+    cursor = descend(cursor, keys[index] ?? '', blank, padding)
   }
-  place(cursor, keys[keys.length - 1] ?? '', value)
+  place(cursor, keys[keys.length - 1] ?? '', value, padding)
 }
 
 // Precedence is the upstream CLI's, and it is order-sensitive: `path:=json`
@@ -105,6 +171,7 @@ function classify(
   body: Record<string, unknown>,
   params: Record<string, unknown>,
   headers: Record<string, string>,
+  padding: Padding,
 ): void {
   const typed = token.indexOf(':=')
   if (typed !== -1) {
@@ -117,7 +184,7 @@ function classify(
     if (message !== null) {
       throw new InlineRefusal(`invalid JSON value in ${rustDebug(token)}: ${message}`)
     }
-    assign(body, name, JSON.parse(raw))
+    assign(body, name, JSON.parse(raw), padding)
     return
   }
   const queried = token.indexOf('==')
@@ -132,7 +199,7 @@ function classify(
     return
   }
   if (equals !== -1) {
-    assign(body, token.slice(0, equals), token.slice(equals + 1))
+    assign(body, token.slice(0, equals), token.slice(equals + 1), padding)
     return
   }
   throw new InlineRefusal(`unexpected input: ${rustDebug(token)}`)
@@ -181,8 +248,9 @@ export async function api(
       dataBody = JSON.parse(data)
     }
 
+    const padding: Padding = { nulls: 0 }
     try {
-      for (const token of texts.slice(1)) classify(token, inline, params, headers)
+      for (const token of texts.slice(1)) classify(token, inline, params, headers, padding)
     } catch (err) {
       if (!(err instanceof InlineRefusal)) throw err
       return refusal(`${INLINE_LEAD}${err.message}\n${INLINE_HINT}`, REFUSAL_EXIT)

@@ -17,7 +17,10 @@ import { describe, expect, it } from 'vitest'
 import { MountMode } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
+import { context } from '../../../../../tests/workspace/fixtures/context.ts'
+import { CommandSpec } from '../../../spec/types.ts'
 import { OFFICE } from './index.ts'
+import { runCommand } from './run.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -165,6 +168,39 @@ const CASES: [string, number, string, string][] = [
   ],
 ]
 
+// What OfficeCLI 1.0.161 answers, as integ's office_docx_set_move_swap_remove
+// and office_word_moves_refuse_nesting pin it.
+const PLACEMENTS: [string, number, string, string][] = [
+  ['create /w/w4.docx', 0, 'Created: /w/w4.docx\n', ''],
+  [
+    'add /w/w4.docx /body --type paragraph --prop text=One',
+    0,
+    'Added paragraph at /body/p[@paraId=00100000]\n',
+    '',
+  ],
+  [
+    'add /w/w4.docx /body --type paragraph --prop text=Two',
+    0,
+    'Added paragraph at /body/p[@paraId=00100002]\n',
+    '',
+  ],
+  [
+    'add /w/w4.docx /body --type paragraph --prop text=Three',
+    0,
+    'Added paragraph at /body/p[@paraId=00100004]\n',
+    '',
+  ],
+  ["move /w/w4.docx '/body/p[1]' --index 2", 0, 'Moved to /body/p[3]\n', ''],
+  ["swap /w/w4.docx '/body/p[1]' '/body/p[2]'", 0, 'Swapped /body/p[2] <-> /body/p[1]\n', ''],
+  [
+    "move /w/w4.docx '/body/p[1]' --to '/body/p[2]'",
+    1,
+    '',
+    'Error: Cannot move a paragraph into another paragraph (would create invalid <w:p><w:p>). To place after a paragraph, use `--after <path>`; to reorder within /body, omit --to.\n',
+  ],
+  ["move /w/w4.docx '/body/p[1]' --after '/body/p[1]'", 0, 'Moved to /body/p[1]\n', ''],
+]
+
 function workspace(): Workspace {
   const ws = new Workspace({ '/w': new RAMVFS() }, { mode: MountMode.WRITE })
   ws.registerCli('officecli', OFFICE)
@@ -254,6 +290,44 @@ describe('office', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  it('answers add, move and swap as OfficeCLI does', async () => {
+    const ws = workspace()
+    try {
+      for (const [line, code, out, err] of PLACEMENTS) {
+        const result = await ws.shell(`officecli ${line}`)
+        expect(
+          [result.exitCode, DEC.decode(result.stdout), DEC.decode(result.stderr)],
+          line,
+        ).toEqual([code, out, err])
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('reads batch items from stdin under --input -', async () => {
+    const ws = workspace()
+    try {
+      await ws.shell('officecli create /w/t.xlsx')
+      await ws.shell('officecli set /w/t.xlsx /Sheet1/A1 --prop value=5')
+      const piped = await ws.shell(
+        `echo '[{"command":"get","path":"/Sheet1/A1"}]' | officecli batch /w/t.xlsx --input -`,
+      )
+      expect(piped.exitCode).toBe(0)
+      expect(DEC.decode(piped.stdout).startsWith('[1] /Sheet1/A1 (cell) "5" type=Number\n')).toBe(
+        true,
+      )
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('refuses a call without the workbook operand', () => {
+    expect(() =>
+      runCommand(null, [], [], context({ spec: new CommandSpec({ name: 'get' }) })),
+    ).toThrow('office: the workbook operand is missing')
   })
 
   it('reads only under get and query', () => {

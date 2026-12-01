@@ -12,10 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
+
 import pytest
 
-from mirage.commands.cli.builtin.ast_grep.engine import process
+from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
+from mirage.commands.cli.builtin.ast_grep.engine import EngineError, process
 from mirage.commands.errors import UsageError
+from mirage.io.errors import MemoryExhausted
+from mirage.types import JsonValue
 
 pytest.importorskip("wasmtime")
 
@@ -155,3 +160,87 @@ def test_debug_query_dumps_the_pattern_and_its_tree() -> None:
         "Debug Sexp:\n(module (expression_statement (call function: "
         "(identifier) arguments: (argument_list (identifier)))))\n"
     )
+
+
+def test_a_request_the_room_cannot_hold_is_refused_before_it_runs() -> None:
+    with pytest.raises(MemoryExhausted):
+        process({"verb": "config"}, b"ruleDirs: []\n", 1024, 32 * 1024**2)
+
+
+CEILING = 32 * 1024**2
+
+
+def test_a_reply_the_room_cannot_hold_is_refused_after_it_runs() -> None:
+    # The guest gets its first pages and a few bytes more, which no reply
+    # fits in four times over once it has run.
+    options: dict[str, JsonValue] = {"verb": "config"}
+    data = b"ruleDirs: [rules]\n"
+    header = len(json.dumps(options).encode())
+    room = header * 3 + len(data) + INITIAL * PAGE + 8
+    with pytest.raises(MemoryExhausted):
+        process(options, data, room, CEILING)
+
+
+def test_a_bare_refusal_has_no_causes_part_or_missing_capability() -> None:
+    # A refusal that names no causes, no failed part and no missing
+    # capability has none of them.
+    error = EngineError({"error": "bad"})
+    assert (str(error), error.lines, error.part, error.unsupported) == (
+        "bad",
+        ["bad"],
+        None,
+        False,
+    )
+
+
+@pytest.mark.parametrize(
+    "options,data,part",
+    [
+        (
+            {"verb": "check", "language": "TypeScript", "pattern": ""},
+            b"",
+            "pattern",
+        ),
+        (
+            {"verb": "check", "language": "TypeScript", "kind": "nope"},
+            b"",
+            "selector",
+        ),
+        ({"verb": "rules", "id": None}, b"id: x\n\xff", "source"),
+    ],
+    ids=["pattern", "selector", "source"],
+)
+def test_a_refusal_names_the_part_that_failed(
+    options: dict[str, JsonValue], data: bytes, part: str
+) -> None:
+    with pytest.raises(EngineError) as caught:
+        process(options, data, CEILING, CEILING)
+    assert caught.value.part == part
+    assert not caught.value.unsupported
+
+
+def test_a_project_asking_for_more_than_rule_dirs_is_unsupported() -> None:
+    with pytest.raises(EngineError) as caught:
+        process(
+            {"verb": "config"},
+            b"ruleDirs: [rules]\nutilDirs: [utils]\n",
+            CEILING,
+            CEILING,
+        )
+    assert caught.value.unsupported
+    assert caught.value.lines == ["this build supports project ruleDirs only"]
+
+
+def test_a_rule_stream_names_its_rules_and_its_glob_error() -> None:
+    reply = process(
+        {"verb": "rules", "id": "file"},
+        b"{language: py, rule: {pattern: a}}\n---\n"
+        b'{id: b, language: ts, rule: {pattern: a}, files: ["["]}\n',
+        CEILING,
+        CEILING,
+    )
+    assert reply["values"] == ["Python", "TypeScript"]
+    assert reply["ids"] == ["file-0", "b"]
+    assert reply["glob"] == [
+        "error parsing glob '[': unclosed character class; missing ']'"
+    ]

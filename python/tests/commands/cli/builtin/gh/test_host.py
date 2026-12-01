@@ -13,22 +13,35 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import base64
 import json
 from collections.abc import Callable
 
 import pytest
 
 from mirage import Workspace
+from mirage.accessor.github import GitHubAccount
 from mirage.commands.cli.builtin.gh import GH
-from mirage.commands.cli.builtin.gh.host import GhHost
+from mirage.commands.cli.builtin.gh.host import (
+    GhHost,
+    check_host,
+    read_cli_file,
+    run_leaf,
+    web_origin,
+)
+from mirage.commands.cli.builtin.gh.repo import token_header
+from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
 from mirage.core.api.client import ApiResponse
 from mirage.core.github.client import GitHubApiError, GitHubConnectionError
 from mirage.core.github.config import GhConfig
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
+from mirage.io.types import materialize
 from mirage.policy import Deny, Policy
 from mirage.types import JsonValue, MountMode
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.files import Files
 
 HOST = "mirage.commands.cli.builtin.gh.host.github_raw_response"
 PULL = {
@@ -199,6 +212,26 @@ async def test_a_warning_lands_on_stderr_and_succeeds(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_host_answers_the_clock_and_a_sleep_and_refuses_the_rest():
+    host = GhHost(None, Context())
+    now = await host.serve({"op": "now"}, b"")
+    assert isinstance(now.reply["now"], (int, float))
+    assert (await host.serve({"op": "sleep", "seconds": 0}, b"")).reply == {}
+    with pytest.raises(ValueError, match="^gh: unknown host request nope$"):
+        await host.serve({"op": "nope"}, b"")
+
+
+@pytest.mark.asyncio
+async def test_a_file_option_refuses_a_value_that_is_no_path_or_no_workspace():
+    with pytest.raises(ValueError, match="^--body-file expects a file$"):
+        await read_cli_file(Context(), True, "--body-file")
+    with pytest.raises(
+        ValueError, match="^--body-file needs a workspace to read files from$"
+    ):
+        await read_cli_file(Context(), "/data/body.md", "--body-file")
+
+
+@pytest.mark.asyncio
 async def test_a_memory_request_is_held_to_the_workspace_budget():
     host = GhHost(None, None)
     budget = MemoryBudget(10, lambda: 0)
@@ -311,3 +344,196 @@ async def test_graphql_paginate_stops_on_the_cursor_it_was_given(monkeypatch):
     await ws.close()
     assert (code, err) == (1, "gh: next page repeats c1\n")
     assert len(github.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "base,origin",
+    [
+        (None, "https://github.com"),
+        ("https://api.github.com/", "https://github.com"),
+        ("https://ghe.example/api/v3", "https://ghe.example"),
+        ("https://ghe.example:443/api/v3", "https://ghe.example"),
+        ("http://ghe.example:8080/api", "http://ghe.example:8080"),
+        ("http://[::1]:8080/api", "http://[::1]:8080"),
+    ],
+)
+def test_the_web_origin_follows_the_api_base(base, origin):
+    account = GitHubAccount(GhConfig(token="t", base_url=base))
+    assert web_origin(account) == origin
+
+
+@pytest.mark.parametrize(
+    "base", ["ftp://ghe.example/api", "https:///api", "http://[bad/api"]
+)
+def test_a_base_that_is_no_http_url_is_invalid(base):
+    account = GitHubAccount(GhConfig(token="t", base_url=base))
+    with pytest.raises(ValueError, match="Invalid URL"):
+        web_origin(account)
+
+
+def test_a_host_must_be_github_or_the_install_s_own():
+    account = GitHubAccount(
+        GhConfig(token="t", base_url="https://ghe.example/api/v3")
+    )
+    for host in (None, "github.com", "GitHub.com", "api.github.com"):
+        check_host(account, host)
+    check_host(account, "GHE.example")
+    with pytest.raises(ValueError) as caught:
+        check_host(account, "other.example")
+    assert str(caught.value) == (
+        "error connecting to other.example\n"
+        "check your internet connection or https://githubstatus.com"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_option_reads_the_pipe_for_a_dash(monkeypatch):
+    github = _Github()
+    monkeypatch.setattr(HOST, github)
+    ws = _workspace()
+    code, _, _ = await _line(
+        ws,
+        "printf 'piped body' | gh api -X PATCH repos/o/r/issues/5 -F body=@-",
+    )
+    no_pipe = await _line(ws, "gh issue edit 5 --body-file -")
+    missing = await _line(ws, "gh issue edit 5 --body-file /data/absent.md")
+    await ws.close()
+    assert code == 0
+    assert github.calls[0][:3] == (
+        "PATCH",
+        "/repos/o/r/issues/5",
+        {"body": "piped body"},
+    )
+    assert no_pipe == (1, "", "--body-file needs standard input\n")
+    assert missing == (
+        1,
+        "",
+        "open /data/absent.md: no such file or directory\n",
+    )
+
+
+@pytest.mark.asyncio
+async def test_help_prints_the_root_and_names_an_unknown_topic():
+    ws = _workspace()
+    root = await _line(ws, "gh help | head -1")
+    topic = await _line(ws, "gh help environment | head -1")
+    group = await _line(ws, "gh help repo nosuch | head -1")
+    unknown = await _line(ws, "gh help nosuch")
+    await ws.close()
+    assert root[1].startswith("usage: gh [-h] {auth,help,version (--version)")
+    assert topic[1] == (
+        "This gh reads no environment variables: `GH_TOKEN`, "
+        "`GITHUB_TOKEN`, `GH_HOST`, `GH_REPO`\n"
+    )
+    assert group[1].startswith("usage: gh repo [-h] {list (ls),clone,")
+    assert unknown[2].startswith(
+        "Unknown help topic [`nosuch`]\n"
+        "Usage:  gh <command> <subcommand> [flags]\n\n"
+        "Available commands:\n  api\n  auth\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_git_gets_the_install_token_as_a_basic_password():
+    account = GitHubAccount(GhConfig(token="secret"))
+    secret = base64.b64encode(b"x-access-token:secret").decode()
+    assert await token_header(account) == {"Authorization": f"Basic {secret}"}
+
+
+@pytest.mark.asyncio
+async def test_a_clone_refuses_before_git_runs():
+    ws = _workspace()
+    bare = await _line(ws, "gh repo clone")
+    other = await _line(ws, "gh repo clone other.example/o/r /data/c")
+    gist = await _line(ws, "gh gist clone")
+    await ws.close()
+    assert bare[0] == 1
+    assert bare[2].startswith(
+        "cannot clone: repository argument required\n\n"
+        "Usage:  gh repo clone <repository> [<directory>] [-- <gitflags>...]\n"
+    )
+    assert other == (
+        1,
+        "",
+        "error connecting to other.example\n"
+        "check your internet connection or https://githubstatus.com\n",
+    )
+    assert gist[0] == 1
+    assert gist[2].startswith("cannot clone: gist argument required\n")
+
+
+@pytest.mark.asyncio
+async def test_a_missing_file_is_worded_as_gh_does_and_other_failures_pass():
+    ws = _workspace()
+    try:
+        await ws.shell("mkdir -p /data/dir")
+        ctx = Context(
+            vfs=Files(ws.dispatch, ws._namespace.readers(lambda _s: None))
+        )
+        with pytest.raises(
+            ValueError,
+            match=r"^open /data/absent\.md: no such file or directory$",
+        ):
+            await read_cli_file(ctx, "/data/absent.md", "--body-file")
+        with pytest.raises(IsADirectoryError):
+            await read_cli_file(ctx, "/data/dir", "--body-file")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_leaf_runs_without_argv_or_env_for_an_install_without_a_repo(
+    monkeypatch,
+):
+    github = _Github({"a": 1})
+    monkeypatch.setattr(HOST, github)
+    out, _ = await run_leaf(
+        "api",
+        GitHubAccount(GhConfig(token="t")),
+        [],
+        ["/x"],
+        Context(flags={"jq": ".a"}, spec=CommandSpec(name="leaf")),
+    )
+    assert await materialize(out) == b"1\n"
+    assert [call[:2] for call in github.calls] == [("GET", "/x")]
+
+
+@pytest.mark.asyncio
+async def test_a_transport_failure_that_is_not_github_answering_passes(
+    monkeypatch,
+):
+    monkeypatch.setattr(HOST, _Github(RuntimeError("boom")))
+    with pytest.raises(RuntimeError, match="boom"):
+        await run_leaf(
+            "api",
+            GitHubAccount(GhConfig(token="t", repo="o/r")),
+            [],
+            ["/x"],
+            Context(spec=CommandSpec(name="leaf")),
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_jq_program_that_does_not_compile_is_refused_before_it_prints(
+    monkeypatch,
+):
+    monkeypatch.setattr(HOST, _Github({"a": 1}))
+    ws = _workspace()
+    code, out, err = await _line(ws, "gh api /x --jq '.['")
+    await ws.close()
+    assert (code, out) == (1, "")
+    assert err == (
+        "jq: error: syntax error, unexpected end of file at <top-level>, "
+        "line 1, column 2:\n    .[\n     ^\njq: 1 compile error\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_search_runs_through_the_host_call(monkeypatch):
+    github = _Github({"items": []})
+    monkeypatch.setattr(HOST, github)
+    ws = _workspace()
+    await _line(ws, "gh search repos widget")
+    await ws.close()
+    method, path = github.calls[0][:2]
+    assert (method, "search/repositories" in path) == ("GET", True)

@@ -47,8 +47,8 @@ async def write(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await update_values(
         accessor.token_manager,
-        fl.as_str("spreadsheet") or "",
-        fl.as_str("range") or "",
+        fl.as_str("spreadsheet", ""),
+        fl.as_str("range", ""),
         values_json_from_flags(fl),
     )
     return compact_json_bytes(result), IOResult()

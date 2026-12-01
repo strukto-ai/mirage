@@ -31,7 +31,7 @@ async def append(
     fl = FlagView(ctx.flags, ctx.spec)
     result = await append_values(
         accessor.token_manager,
-        fl.as_str("spreadsheet") or "",
+        fl.as_str("spreadsheet", ""),
         fl.as_str("range", "A1"),
         values_json_from_flags(fl),
     )

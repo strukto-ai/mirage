@@ -24,6 +24,7 @@ import { materialize, type ByteSource } from '../../../../io/types.ts'
 import type { FlagView } from '../../../spec/flag_view.ts'
 import { firstText } from '../../operand.ts'
 import { enoent } from '../../../../errors/fs.ts'
+import { asObject, records, stringOf } from '../../../../utils/records.ts'
 import { rstripNewlines } from '../../../../utils/text.ts'
 
 const ISSUE_KEY_RE = /^[A-Za-z][A-Za-z0-9]*-\d+$/
@@ -45,12 +46,7 @@ export async function resolveStateId(
   }
   const teams = await listTeams(accessor.transport)
   for (const team of teams) {
-    const states = team.states
-    const nodes =
-      states !== null && typeof states === 'object'
-        ? ((states as Record<string, unknown>).nodes as Record<string, unknown>[] | undefined)
-        : undefined
-    for (const state of nodes ?? []) {
+    for (const state of records(asObject(team.states).nodes)) {
       if (state.name === stateName && typeof state.id === 'string') return state.id
     }
   }
@@ -97,20 +93,11 @@ export async function issueLabels(
 ): Promise<{ issueId: string; existing: string[]; labelId: string }> {
   const issueId = await resolveIssue(accessor, firstText(texts, 'issue key'))
   const issue = await getIssue(accessor.transport, issueId)
-  const team = issue.team
-  const rawTeamId =
-    team !== null && typeof team === 'object' ? (team as Record<string, unknown>).id : undefined
-  const teamId = typeof rawTeamId === 'string' ? rawTeamId : ''
+  const teamId = stringOf(asObject(issue.team), 'id')
   const labelId = await resolveLabelId(accessor, teamId, fl.asStr('label'), fl.asStr('label_name'))
-  const labels = issue.labels
-  const nodes =
-    labels !== null && typeof labels === 'object'
-      ? ((labels as Record<string, unknown>).nodes as Record<string, unknown>[] | undefined)
-      : undefined
-  const existing: string[] = []
-  for (const node of nodes ?? []) {
-    if (typeof node.id === 'string') existing.push(node.id)
-  }
+  const existing = records(asObject(issue.labels).nodes).flatMap((node) =>
+    typeof node.id === 'string' ? [node.id] : [],
+  )
   return { issueId, existing, labelId }
 }
 

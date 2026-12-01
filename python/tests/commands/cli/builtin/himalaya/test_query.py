@@ -18,6 +18,7 @@ from mirage.commands.cli.builtin.himalaya.query import (
     QueryError,
     Sorter,
     page_slice,
+    page_window,
     parse_query,
     sort_headers,
     uid_budget,
@@ -259,3 +260,319 @@ def test_the_margin_counts_a_combining_accent():
     report = _message("not x\u0301 y")
     assert "   │     ┬ \n" in report
     assert "   │     ╰─ found 'x' expected" in report
+
+
+REPORTS = [
+    (
+        "subject a\\",
+        "Error: cannot parse search emails query `subject a\\`\n"
+        "   ╭─[ query:1:11 ]\n"
+        "   │\n"
+        " 1 │ subject a\\\n"
+        "   │           │ \n"
+        "   │           ╰─ found end of input expected '\\', ' ', '(', or ')'\n"
+        "───╯\n",
+    ),
+    (
+        "subject a\\x",
+        "Error: cannot parse search emails query `subject a\\x`\n"
+        "   ╭─[ query:1:11 ]\n"
+        "   │\n"
+        " 1 │ subject a\\x\n"
+        "   │           ┬  \n"
+        "   │           ╰── found 'x' expected '\\', ' ', '(', or ')'\n"
+        "───╯\n",
+    ),
+    (
+        'subject "a\\',
+        'Error: cannot parse search emails query `subject "a\\`\n'
+        "   ╭─[ query:1:12 ]\n"
+        "   │\n"
+        ' 1 │ subject "a\\\n'
+        "   │            │ \n"
+        "   │            ╰─ found end of input expected '\\', '\"', ' ', '(', or ')'\n"
+        "───╯\n",
+    ),
+    (
+        'subject "a\\x"',
+        'Error: cannot parse search emails query `subject "a\\x"`\n'
+        "   ╭─[ query:1:12 ]\n"
+        "   │\n"
+        ' 1 │ subject "a\\x"\n'
+        "   │            ┬  \n"
+        "   │            ╰── found 'x' expected '\\', '\"', ' ', '(', or ')'\n"
+        "───╯\n",
+    ),
+    (
+        "subject (",
+        "Error: cannot parse search emails query `subject (`\n"
+        "   ╭─[ query:1:9 ]\n"
+        "   │\n"
+        " 1 │ subject (\n"
+        "   │         ┬  \n"
+        "   │         ╰── found '(' expected space after `subject`, or pattern after `subject`\n"
+        "───╯\n",
+    ),
+    (
+        "(from a",
+        "Error: cannot parse search emails query `(from a`\n"
+        "   ╭─[ query:1:8 ]\n"
+        "   │\n"
+        " 1 │ (from a\n"
+        "   │        │ \n"
+        "   │        ╰─ found end of input expected backslash, something else, space between filters, `and`, `or`, or nested filter closing ')'\n"
+        "───╯\n",
+    ),
+    (
+        "(from a or",
+        "Error: cannot parse search emails query `(from a or`\n"
+        "   ╭─[ query:1:11 ]\n"
+        "   │\n"
+        " 1 │ (from a or\n"
+        "   │           │ \n"
+        "   │           ╰─ found end of input expected space after `or`\n"
+        "───╯\n",
+    ),
+    (
+        "(from a or to b",
+        "Error: cannot parse search emails query `(from a or to b`\n"
+        "   ╭─[ query:1:16 ]\n"
+        "   │\n"
+        " 1 │ (from a or to b\n"
+        "   │                │ \n"
+        "   │                ╰─ found end of input expected backslash, something else, space between filters, `and`, `or`, or nested filter closing ')'\n"
+        "───╯\n",
+    ),
+    (
+        "from a and",
+        "Error: cannot parse search emails query `from a and`\n"
+        "   ╭─[ query:1:11 ]\n"
+        "   │\n"
+        " 1 │ from a and\n"
+        "   │           │ \n"
+        "   │           ╰─ found end of input expected space after `and`\n"
+        "───╯\n",
+    ),
+    (
+        "from a or",
+        "Error: cannot parse search emails query `from a or`\n"
+        "   ╭─[ query:1:10 ]\n"
+        "   │\n"
+        " 1 │ from a or\n"
+        "   │          │ \n"
+        "   │          ╰─ found end of input expected space after `or`\n"
+        "───╯\n",
+    ),
+    (
+        "not",
+        "Error: cannot parse search emails query `not`\n"
+        "   ╭─[ query:1:4 ]\n"
+        "   │\n"
+        " 1 │ not\n"
+        "   │    │ \n"
+        "   │    ╰─ found end of input expected space after `not`\n"
+        "───╯\n",
+    ),
+    (
+        "not ",
+        "Error: cannot parse search emails query `not`\n"
+        "   ╭─[ query:1:4 ]\n"
+        "   │\n"
+        " 1 │ not\n"
+        "   │    │ \n"
+        "   │    ╰─ found end of input expected space after `not`\n"
+        "───╯\n",
+    ),
+    (
+        "order by subject asc x",
+        "Error: cannot parse search emails query `subject asc x`\n"
+        "   ╭─[ query:1:13 ]\n"
+        "   │\n"
+        " 1 │ subject asc x\n"
+        "   │             ┬  \n"
+        "   │             ╰── found 'x' expected space between sorters, `date`, `from`, `to`, or `subject`\n"
+        "───╯\n",
+    ),
+    (
+        "order by subject desc x",
+        "Error: cannot parse search emails query `subject desc x`\n"
+        "   ╭─[ query:1:14 ]\n"
+        "   │\n"
+        " 1 │ subject desc x\n"
+        "   │              ┬  \n"
+        "   │              ╰── found 'x' expected space between sorters, `date`, `from`, `to`, or `subject`\n"
+        "───╯\n",
+    ),
+    (
+        "order by x",
+        "Error: cannot parse search emails query `x`\n"
+        "   ╭─[ query:1:1 ]\n"
+        "   │\n"
+        " 1 │ x\n"
+        "   │ ┬  \n"
+        "   │ ╰── found 'x' expected `date`, `from`, `to`, `subject`, or end of input\n"
+        "───╯\n",
+    ),
+    (
+        "order",
+        "Error: cannot parse search emails query `order`\n"
+        "   ╭─[ query:1:1 ]\n"
+        "   │\n"
+        " 1 │ order\n"
+        "   │ ┬  \n"
+        "   │ ╰── found 'o' expected `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+    (
+        "from a and not",
+        "Error: cannot parse search emails query `from a and not`\n"
+        "   ╭─[ query:1:15 ]\n"
+        "   │\n"
+        " 1 │ from a and not\n"
+        "   │               │ \n"
+        "   │               ╰─ found end of input expected space after `not`\n"
+        "───╯\n",
+    ),
+    (
+        "from a or (",
+        "Error: cannot parse search emails query `from a or (`\n"
+        "   ╭─[ query:1:12 ]\n"
+        "   │\n"
+        " 1 │ from a or (\n"
+        "   │            │ \n"
+        "   │            ╰─ found end of input expected `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+    (
+        "flag",
+        "Error: cannot parse search emails query `flag`\n"
+        "   ╭─[ query:1:5 ]\n"
+        "   │\n"
+        " 1 │ flag\n"
+        "   │     │ \n"
+        "   │     ╰─ found end of input expected space after `flag`\n"
+        "───╯\n",
+    ),
+    (
+        "subject\ta",
+        "Error: cannot parse search emails query `subject\ta`\n"
+        "   ╭─[ query:1:8 ]\n"
+        "   │\n"
+        " 1 │ subject a\n"
+        "   │        ┬  \n"
+        "   │        ╰── found '\t' expected space after `subject`\n"
+        "───╯\n",
+    ),
+    (
+        "subject\t\ta and\tzz",
+        "Error: cannot parse search emails query `subject\t\ta and\tzz`\n"
+        "   ╭─[ query:1:8 ]\n"
+        "   │\n"
+        " 1 │ subject     a and  zz\n"
+        "   │        ┬     \n"
+        "   │        ╰───── found '\t' expected space after `subject`\n"
+        "───╯\n",
+    ),
+    (
+        "date",
+        "Error: cannot parse search emails query `date`\n"
+        "   ╭─[ query:1:5 ]\n"
+        "   │\n"
+        " 1 │ date\n"
+        "   │     │ \n"
+        "   │     ╰─ found end of input expected space after `date`\n"
+        "───╯\n",
+    ),
+    (
+        "after x",
+        "Error: cannot parse search emails query `after x`\n"
+        "   ╭─[ query:1:7 ]\n"
+        "   │\n"
+        " 1 │ after x\n"
+        "   │       ┬  \n"
+        "   │       ╰── found 'x' expected space after `after`, or pattern after `after`\n"
+        "───╯\n",
+    ),
+    (
+        "from a and or",
+        "Error: cannot parse search emails query `from a and or`\n"
+        "   ╭─[ query:1:12 ]\n"
+        "   │\n"
+        " 1 │ from a and or\n"
+        "   │            ┬  \n"
+        "   │            ╰── found 'o' expected space after `and`, `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+    (
+        "from a or or",
+        "Error: cannot parse search emails query `from a or or`\n"
+        "   ╭─[ query:1:11 ]\n"
+        "   │\n"
+        " 1 │ from a or or\n"
+        "   │           ┬  \n"
+        "   │           ╰── found 'o' expected space after `or`, `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+    (
+        "not é\tx y",
+        "Error: cannot parse search emails query `not é\tx y`\n"
+        "   ╭─[ query:1:5 ]\n"
+        "   │\n"
+        " 1 │ not é   x y\n"
+        "   │     ─┬──  \n"
+        "   │      ╰──── found 'é' expected space after `not`, `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+    (
+        "subject a\n\tb\tc zz",
+        "Error: cannot parse search emails query `subject a\n"
+        "\tb\tc zz`\n"
+        "   ╭─[ query:2:6 ]\n"
+        "   │\n"
+        " 2 │     b  c zz\n"
+        "   │          ┬  \n"
+        "   │          ╰── found 'z' expected space between filters, `and`, `or`, or end of input\n"
+        "───╯\n",
+    ),
+    (
+        'subject "x\\\\" and "y\\"z" or zz',
+        'Error: cannot parse search emails query `subject "x\\\\" and "y\\"z" or zz`\n'
+        "   ╭─[ query:1:19 ]\n"
+        "   │\n"
+        ' 1 │ subject "x\\\\" and "y\\"z" or zz\n'
+        "   │                   ┬  \n"
+        "   │                   ╰── found '\"' expected space after `and`, `not`, `date`, `after`, `from`, `to`, `subject`, `body`, `flag`, or (nested filter)\n"
+        "───╯\n",
+    ),
+]
+PARSES = [
+    'subject ""',
+    "order by subject asc",
+    "order by subject from asc to",
+    "from a order by",
+    "not not flag seen",
+    "((from a))",
+    "subject a\t\tzz",
+    "subject a\r\nzz",
+    "order by date desc from",
+    "subject 日\t\tzz",
+]
+
+
+# What the real himalaya 2.2.1 printed for `envelope search QUERY`, less the
+# second `Error: ` its CLI layer adds and the suggestions after the report:
+# escapes, groups left open, a dangling `and`/`or`/`not`, sorters, and tabs,
+# which take their width from the character's index in the line.
+@pytest.mark.parametrize("source,report", REPORTS, ids=repr)
+def test_a_failed_query_reports_like_himalaya(source, report):
+    assert _message(source) == report
+
+
+# Queries the same binary accepted.
+@pytest.mark.parametrize("source", PARSES, ids=repr)
+def test_a_query_himalaya_accepts_parses(source):
+    parse_query(source)
+
+
+def test_a_page_size_of_zero_takes_the_account_window():
+    assert page_window(3, 0, 200) == (1, 200)

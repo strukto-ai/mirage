@@ -15,9 +15,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { NotionAccessor } from '../../../../accessor/notion.ts'
 import { HttpNotionTransport } from '../../../../core/notion/client.ts'
+import { MemoryExhausted } from '../../../../io/errors.ts'
+import { MemoryBudget, runWithMemory } from '../../../../io/memory.ts'
 import type { ByteSource, IOResult } from '../../../../io/types.ts'
 import { yieldBytes } from '../../../../io/stream.ts'
-import type { JsonValue } from '../../../../types.ts'
+import { MountMode, PathSpec, type JsonValue } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { compileSpec } from '../../../spec/compile.ts'
 import type { CommandFnResult } from '../../../config.ts'
 import { cliSpecFor } from '../../specs.ts'
@@ -40,6 +44,8 @@ import { api } from './api.ts'
 import { token } from './auth/token.ts'
 import { query } from './datasources/query.ts'
 import { resolve } from './datasources/resolve.ts'
+import { HintedAPIError } from './failure.ts'
+import { filesList } from './files/list.ts'
 import { NTN } from './index.ts'
 import '../../../../clis/ntn.ts'
 import { create } from './pages/create.ts'
@@ -115,13 +121,14 @@ describe('ntn tree', () => {
     }
   })
 
-  it('leaves the api path optional', () => {
+  it('leaves the api path optional, its inputs after it', () => {
     // `ntn api` with no operand prints its help rather than refusing, so its
-    // slot is the one that must not be required.
-    const node = leaf('api')
-    expect(compileSpec(node).rest).not.toBeNull()
-    expect(compileSpec(node).rest?.names[0]).toBe('PATH')
-    expect(compileSpec(node).rest?.nargs).toBe('*')
+    // path slot must not be required; the inline inputs after it are
+    // upstream's own variadic slot, as its usage line `[PATH] [INPUT]...`
+    // names them.
+    const compiled = compileSpec(leaf('api'))
+    expect(compiled.positional.map((slot) => [slot.names[0], slot.nargs])).toEqual([['PATH', '?']])
+    expect([compiled.rest?.names[0], compiled.rest?.nargs]).toEqual(['INPUT', '*'])
   })
 
   it('backs --notion-version with the environment', () => {
@@ -181,6 +188,58 @@ describe('ntn verbs', () => {
     }
     expect(payload.markdown.object).toBe('page_markdown')
     expect(payload.page.id).toBe(TOP)
+  })
+
+  it('pages get reduces every property kind like ntn', async () => {
+    // One property of each kind the frontmatter reduces, and the frontmatter
+    // the real ntn 0.21.9 printed for this very page.
+    await notion.run.answerNext('GET', MARKDOWN, 200, {
+      object: 'page_markdown',
+      id: TOP,
+      markdown: 'the body',
+    })
+    await notion.run.answerNext('GET', PAGE, 200, {
+      object: 'page',
+      id: TOP,
+      properties: {
+        Name: { type: 'title', title: [{ plain_text: 'Row' }] },
+        Status: { type: 'status', status: { name: 'Done' } },
+        Owner: { type: 'created_by', created_by: { id: 'u1' } },
+        Tags: { type: 'multi_select', multi_select: [{ name: 'a' }, { name: 'b' }] },
+        People: { type: 'people', people: [{ id: 'p1', name: 'Ann' }] },
+        Empty: { type: 'multi_select', multi_select: [] },
+        Files: { type: 'files', files: [{ name: 'f.pdf' }] },
+        Rel: { type: 'relation', relation: [{ id: 'r1' }] },
+        Score: { type: 'formula', formula: { type: 'number', number: 3 } },
+        Roll: { type: 'rollup', rollup: { type: 'number', number: 2.5 } },
+        Done: { type: 'checkbox', checkbox: true },
+        Count: { type: 'number', number: 7 },
+        When: { type: 'date', date: { start: '2026-02-03', end: null } },
+        Url: { type: 'url', url: null },
+        Note: { type: 'rich_text', rich_text: [{ plain_text: 'multi\nline' }] },
+      },
+    })
+    const [out] = unwrap(await get(notion.accessor(), [], [TOP], context()))
+    expect(DEC.decode(out as Uint8Array)).toBe(
+      '---\n' +
+        'Count: 7\n' +
+        'Done: true\n' +
+        'Empty: []\n' +
+        'Files:\n- f.pdf\n' +
+        'Name: Row\n' +
+        'Note: |-\n  multi\n  line\n' +
+        'Owner: u1\n' +
+        'People:\n- Ann\n' +
+        'Rel:\n- r1\n' +
+        'Roll: 2.5\n' +
+        'Score: 3\n' +
+        'Status: Done\n' +
+        'Tags:\n- a\n- b\n' +
+        'Url: null\n' +
+        'When:\n  end: null\n  start: 2026-02-03\n' +
+        '---\n\n' +
+        'the body',
+    )
   })
 
   it('pages get needs a positional id', async () => {
@@ -528,6 +587,261 @@ describe('ntn verbs', () => {
     ])
   })
 
+  // What the real ntn 0.21.9 sent for these inputs, as a server saw it.
+  it.each([
+    [
+      'appends and nests',
+      ['children[]=a', 'children[]=b', 'rows[0][x]=1', 'rows[0][y]=2', 'rows[1]=z', 'rows[0][x]=3'],
+      { children: ['a', 'b'], rows: [{ x: '3', y: '2' }, 'z'] },
+    ],
+    ['pads with nulls', ['rows[5]=z'], { rows: [null, null, null, null, null, 'z'] }],
+    ['appends then pads', ['rows[]=a', 'rows[3]=b'], { rows: ['a', null, null, 'b'] }],
+    ['reads a null as absent', ['a:=null', 'a[b]=2'], { a: { b: '2' } }],
+    ['fills a padded null', ['rows[3]=b', 'rows[1][x]=1'], { rows: [null, { x: '1' }, null, 'b'] }],
+    ['reads a leading zero as the index', ['rows[01]=x'], { rows: [null, 'x'] }],
+    ['keys an Arabic digit', ['rows[١]=x'], { rows: { '١': 'x' } }],
+    ['keys a signed digit', ['rows[+1]=x'], { rows: { '+1': 'x' } }],
+  ])('api builds a body from brackets like ntn: %s', async (_name, tokens, body) => {
+    await api(notion.accessor(), [], ['v1/search', ...tokens], context())
+    expect(await notion.run.bodies('POST', SEARCH)).toEqual([body])
+  })
+
+  // A short line can name an index far past the end (rows[100000000]=x), and
+  // ntn pads the array with nulls up to it. Each slot is counted as the `null,`
+  // the body carries against the workspace's memory budget before any is made:
+  // 20,000 slots of 5 bytes fit 100,000 bytes of room, 20,001 do not.
+  it('api refuses padding past the memory budget', async () => {
+    const budget = new MemoryBudget(100_000, () => 0)
+    const line = (index: number): Promise<CommandFnResult> =>
+      runWithMemory(budget, () =>
+        api(notion.accessor(), [], ['v1/search', `rows[${String(index)}]=x`], context()),
+      )
+    await line(19_999)
+    const [sent] = (await notion.run.bodies('POST', SEARCH)) as { rows: unknown[] }[]
+    expect(sent?.rows).toHaveLength(20_000)
+    await expect(line(20_000)).rejects.toThrow(MemoryExhausted)
+  })
+
+  // Each padding alone fitting the room says nothing of a line's paddings
+  // together, so they are counted as one body's nulls: two arrays of 10,000
+  // slots fill 100,000 bytes of room exactly, and one slot more refuses the
+  // line, in another array or in one grown twice.
+  it.each([
+    ['two arrays', ['a[9999]=x', 'b[10000]=x']],
+    ['one array grown twice', ['a[9999]=x', 'a[20000]=x']],
+  ])("api counts a line's paddings together: %s", async (_name, tokens) => {
+    const budget = new MemoryBudget(100_000, () => 0)
+    const line = (words: string[]): Promise<CommandFnResult> =>
+      runWithMemory(budget, () => api(notion.accessor(), [], ['v1/search', ...words], context()))
+    await line(['a[9999]=x', 'b[9999]=x'])
+    const [sent] = (await notion.run.bodies('POST', SEARCH)) as { a: unknown[]; b: unknown[] }[]
+    expect(sent?.a).toHaveLength(10_000)
+    expect(sent?.b).toHaveLength(10_000)
+    await expect(line(tokens)).rejects.toThrow(MemoryExhausted)
+  })
+
+  function refused(result: CommandFnResult): [number, string] {
+    const [out, io] = unwrap(result)
+    expect(out).toBeNull()
+    return [io.exitCode, DEC.decode(io.stderr as Uint8Array)]
+  }
+
+  // And its refusal when a step goes into the wrong kind of value.
+  it.each([
+    [['a=1', 'a[b]=2'], 'key of non-object (string): "1"'],
+    [['a=1', 'a[b][c]=2'], 'key of non-object (string): "1"'],
+    [['a=1', 'a[b]:=2'], 'key of non-object (string): "1"'],
+    [['a:=1', 'a[b]=2'], 'key of non-object (number): 1'],
+    [['a:=true', 'a[b]=2'], 'key of non-object (bool): true'],
+    [['a:=[1]', 'a[b]=2'], 'key of non-object (array): [1]'],
+    [['a:=[1]', 'a[b][c]=2'], 'key of non-object (array): [1]'],
+    [['a:={}', 'a[0]=2'], 'index of non-array (object): {}'],
+    [['a=x', 'a[0]=2'], 'index of non-array (string): "x"'],
+    [['a=x', 'a[]=2'], 'end of non-array (string): "x"'],
+    [['rows[2]=b', 'rows[2][x]=1'], 'key of non-object (string): "b"'],
+  ])('api refuses a step into the wrong kind like ntn: %j', async (tokens, detail) => {
+    expect(refused(await api(ACCESSOR, [], ['v1/search', ...tokens], context()))).toEqual([
+      5,
+      `error: Failed to parse inline request input: attempted to access ${detail}\n` +
+        '  hint: Use `Header:Value`, `name==value`, `path=value`, or `path:=json`.\n',
+    ])
+  })
+
+  it('api names an empty method in its own words', async () => {
+    const [, io] = unwrap(
+      await api(ACCESSOR, [], ['v1/users/me'], context({ flags: { method: '' } })),
+    )
+    expect(io.exitCode).toBe(5)
+    expect(DEC.decode(io.stderr as Uint8Array)).toBe(
+      'error: Invalid HTTP method ``.\n  hint: Use a standard method such as GET, POST, PATCH, PUT, or DELETE.\n',
+    )
+  })
+
+  it('api refuses a method outside the API', async () => {
+    expect(
+      refused(await api(ACCESSOR, [], ['v1/users/me'], context({ flags: { method: 'trace' } }))),
+    ).toEqual([2, 'unsupported method: TRACE\n'])
+  })
+
+  it('datasources query passes its window and prints JSON', async () => {
+    // The cursor is a made-up one, so the fake's answer is armed: what is
+    // checked is the request the line sends.
+    await notion.run.answerNext('POST', QUERY_ROUTE, 200, {
+      object: 'list',
+      results: [],
+      has_more: false,
+      next_cursor: null,
+    })
+    const [out] = unwrap(
+      await query(
+        notion.accessor(),
+        [],
+        [SOURCE],
+        context({ flags: { sort: ['Name'], start_cursor: 'c1', json: true } }),
+      ),
+    )
+    expect((JSON.parse(DEC.decode(out as Uint8Array)) as { object: string }).object).toBe('list')
+    expect(await notion.run.bodies('POST', QUERY_ROUTE)).toEqual([
+      { page_size: 25, sorts: [{ property: 'Name', direction: 'ascending' }], start_cursor: 'c1' },
+    ])
+  })
+
+  it('datasources query refuses a limit under one', async () => {
+    const [code, stderr] = refused(
+      await query(ACCESSOR, [], [SOURCE], context({ flags: { limit: 0 } })),
+    )
+    expect(code).toBe(2)
+    expect(stderr).toContain('--limit')
+  })
+
+  it('datasources query needs a workspace for --filter-file', async () => {
+    expect(
+      refused(
+        await query(
+          ACCESSOR,
+          [],
+          [SOURCE],
+          context({ flags: { filter_file: PathSpec.fromStrPath('/f') } }),
+        ),
+      ),
+    ).toEqual([2, '--filter-file needs a workspace to read files from\n'])
+  })
+
+  it('datasources query sends a --filter-file in its body', async () => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const path = PathSpec.fromStrPath('/filter.json')
+      await ws.vfs.write(path, ENC.encode('{"property": "Name", "title": {}}'))
+      await query(
+        notion.accessor(),
+        [],
+        [SOURCE],
+        context({ flags: { filter_file: path }, vfs: ws.vfs }),
+      )
+    } finally {
+      await ws.close()
+    }
+    const [body] = (await notion.run.bodies('POST', QUERY_ROUTE)) as Record<string, unknown>[]
+    expect(body?.filter).toEqual({ property: 'Name', title: {} })
+  })
+
+  it('datasources query hints at an id that is neither source nor database', async () => {
+    await expect(
+      query(notion.accessor(), [], ['00000000-0000-4000-8000-000000000009'], context()),
+    ).rejects.toBeInstanceOf(HintedAPIError)
+  })
+
+  it('datasources query does not retry a failure other than a miss as a database', async () => {
+    await notion.run.answerNext('GET', DATA_SOURCE, 403, {
+      object: 'error',
+      status: 403,
+      code: 'restricted_resource',
+    })
+    await expect(query(notion.accessor(), [], [SOURCE], context())).rejects.toMatchObject({
+      status: 403,
+    })
+    expect(await notion.count(DATABASE)).toBe(0)
+  })
+
+  it('datasources query raises a database failure other than a miss', async () => {
+    await notion.run.answerNext('GET', DATABASE, 500, {
+      object: 'error',
+      status: 500,
+      code: 'internal_server_error',
+    })
+    const failure = query(
+      notion.accessor(),
+      [],
+      ['00000000-0000-4000-8000-000000000009'],
+      context(),
+    )
+    await expect(failure).rejects.toMatchObject({ status: 500 })
+    await expect(failure).rejects.not.toBeInstanceOf(HintedAPIError)
+  })
+
+  it('datasources query refuses a database without data sources', async () => {
+    await notion.run.answerNext('GET', DATABASE, 200, { object: 'database', data_sources: [] })
+    const missing = '00000000-0000-4000-8000-000000000009'
+    await expect(query(notion.accessor(), [], [missing], context())).rejects.toThrow(
+      `database ${missing} has no data sources`,
+    )
+  })
+
+  it.each([
+    ['datasources resolve', resolve, 'database id is required'],
+    ['pages edit', edit, 'page id is required'],
+    ['pages trash', trash, 'page id is required'],
+  ] as const)('%s refuses a missing id with exit 2', async (_name, leafFn, message) => {
+    const [, io] = unwrap(await leafFn(ACCESSOR, [], [], context({ flags: { content: 'x' } })))
+    expect(io.exitCode).toBe(2)
+    expect(DEC.decode(io.stderr as Uint8Array)).toBe(`${message}\n`)
+  })
+
+  it('pages create and edit print the API object under --json', async () => {
+    const [created] = unwrap(
+      await create(
+        notion.accessor(),
+        [],
+        [],
+        context({ flags: { parent: `page:${TOP}`, content: '# New', json: true } }),
+      ),
+    )
+    const page = JSON.parse(DEC.decode(created as Uint8Array)) as { object: string; id: string }
+    expect(page.object).toBe('page')
+    const [edited] = unwrap(
+      await edit(
+        notion.accessor(),
+        [],
+        [page.id],
+        context({ flags: { content: 'new body', json: true } }),
+      ),
+    )
+    expect((JSON.parse(DEC.decode(edited as Uint8Array)) as { object: string }).object).toBe(
+      'page_markdown',
+    )
+  })
+
+  it('whoami prints JSON when asked', async () => {
+    const [out] = unwrap(
+      await whoami(notion.accessor(), [], [], context({ flags: { json: true } })),
+    )
+    expect((JSON.parse(DEC.decode(out as Uint8Array)) as { id: string }).id).toBe(BOT)
+  })
+
+  it('files list prints rows or JSON', async () => {
+    const upload = await notion.run.call<Record<string, JsonValue>>('POST', '/v1/file_uploads', {
+      json: { filename: 'a.txt' },
+    })
+    const [rows] = unwrap(await filesList(notion.accessor(), [], [], context()))
+    expect(DEC.decode(rows as Uint8Array).split('\t')[0]).toBe(upload.id)
+    const [out] = unwrap(
+      await filesList(notion.accessor(), [], [], context({ flags: { json: true } })),
+    )
+    expect(
+      (JSON.parse(DEC.decode(out as Uint8Array)) as { id: string }[]).map((row) => row.id),
+    ).toEqual([upload.id])
+  })
+
   it('api prints compact JSON with sorted keys', async () => {
     await notion.run.answerNext('GET', USERS_ME, 200, {
       b: 1,
@@ -553,6 +867,11 @@ describe('ntn rendering', () => {
     expect(DEC.decode(row as Uint8Array)).toBe(
       'ID\tNAME\tbot\t\tWSID\tWSNAME\tWSID\tWSNAME\tworkspace\n',
     )
+  })
+
+  it('whoami leaves the owner columns empty for a person', () => {
+    const row = whoamiRow({ id: 'U1', name: 'Ada', type: 'person', person: { email: 'ada@x.com' } })
+    expect(DEC.decode(row as Uint8Array)).toBe('U1\tAda\tperson\tada@x.com\t\t\t\t\t\n')
   })
 
   it('whoami names the owning user and their email for a user-owned bot', () => {

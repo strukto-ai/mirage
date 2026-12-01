@@ -13,17 +13,83 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { MemoryExhausted } from '../../../../io/errors.ts'
+import type { JsonValue } from '../../../../types.ts'
 import { UsageError } from '../../../errors.ts'
 import { INITIAL, PAGE } from './config.ts'
 
-interface Reply {
+/** What a refused request answers with; a reply that succeeded has none. */
+interface Failure {
+  error?: string
+  causes?: string[]
+  part?: string | null
+  unsupported?: boolean
+}
+
+/**
+ * A project's rule directories (`config`), a pattern's fixed text (`literal`)
+ * or what `--debug-query` prints of a pattern (`debug`).
+ */
+export interface Values {
+  values: string[]
+}
+
+/** A rule stream's languages, its rules' ids, and why its globs do not build. */
+export interface Rules extends Values {
+  ids: string[]
+  glob: string[] | null
+}
+
+/** A run's matcher, built once: whether its pattern holds an ERROR node. */
+export interface Check extends Values {
+  error_node: boolean
+}
+
+/** One file run, scanned or outlined: what it printed and what it changed. */
+export interface Run {
   output: string
   updated: string | null
   count: number
-  values: string[]
-  applied: number
   errors: number
-  error?: string
+  applied: number
+}
+
+export type Reply = Values | Rules | Check | Run
+
+/** What the engine answers a request of `verb` with; a file's run for any other verb. */
+export type ReplyOf<V extends string> = V extends 'config' | 'literal' | 'debug'
+  ? Values
+  : V extends 'rules'
+    ? Rules
+    : V extends 'check'
+      ? Check
+      : Run
+
+/** One request: its verb, and the fields that verb reads. */
+export type Request<V extends string = string> = Record<string, JsonValue> & { verb: V }
+
+/**
+ * A refusal the engine answered with, worded by the caller: the error and the
+ * errors it was caused by, the part of the request that failed (a run's
+ * `pattern` or `selector`, or a `source` that is not UTF-8), and whether it is
+ * a capability this build leaves out. Mirrors Python's `EngineError`.
+ */
+export class EngineError extends Error {
+  readonly causes: readonly string[]
+  readonly part: string | null
+  readonly unsupported: boolean
+
+  constructor(reply: Failure) {
+    super(reply.error ?? '')
+    this.name = 'EngineError'
+    this.causes = reply.causes ?? []
+    this.part = reply.part ?? null
+    this.unsupported = reply.unsupported ?? false
+  }
+
+  /** The error, then each error it was caused by. */
+  get lines(): string[] {
+    return [this.message, ...this.causes]
+  }
 }
 
 async function module(): Promise<WebAssembly.Module> {
@@ -33,7 +99,11 @@ async function module(): Promise<WebAssembly.Module> {
   return load()
 }
 
-/** Reuse the bounded guest for successive files in one command. */
+/**
+ * Reuse the bounded guest for successive files in one command. Each verb's
+ * reply carries only its own fields, so a caller reads `ids` off a `rules`
+ * reply and nothing else.
+ */
 export function processor(maxMemory: number) {
   type Exports = WebAssembly.Exports & {
     input(length: number): number
@@ -41,11 +111,11 @@ export function processor(maxMemory: number) {
     output(): number
   }
   let guest: { maximum: number; memory: WebAssembly.Memory; exports: Exports } | undefined
-  return async function process(
-    options: Record<string, string | boolean | null>,
+  return async function process<V extends string>(
+    options: Request<V>,
     data: Uint8Array,
     room: number,
-  ): Promise<Reply> {
+  ): Promise<ReplyOf<V>> {
     const header = new TextEncoder().encode(JSON.stringify(options))
     const available = room - header.length * 3 - data.length
     const maximum = Math.floor(Math.min(maxMemory, available) / PAGE)
@@ -69,8 +139,8 @@ export function processor(maxMemory: number) {
       if (size * 4 > available - memory.buffer.byteLength) throw new MemoryExhausted()
       const result = JSON.parse(
         new TextDecoder().decode(new Uint8Array(memory.buffer, exports.output(), size)),
-      ) as Reply
-      if (result.error !== undefined) throw new UsageError(`ast-grep: ${result.error}`)
+      ) as ReplyOf<V> & Failure
+      if (result.error !== undefined) throw new EngineError(result)
       return result
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) {

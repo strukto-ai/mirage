@@ -68,7 +68,7 @@ async function tableGetBody(
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const ref = oneOperand(texts, 'TABLE')
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   const table = findTable(await listTables(accessor, baseId), ref)
   if (table === undefined) throw new Error(`${ref}: no such table in ${baseId}`)
   return [jsonBytes(normalizeTable(table, baseId)), new IOResult()]
@@ -83,11 +83,11 @@ async function recordListBody(
   noOperands(texts)
   const asked = fl.asInt('max_records')
   if (asked !== undefined && asked < 1) throw new UsageError('--max-records must be at least 1')
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
   const cap = accessor.maxReadRecords
   const view = fl.asStr('view')
   const formula = fl.asStr('formula')
-  const records = await listRecords(accessor, baseId, fl.asStr('table') ?? '', {
+  const records = await listRecords(accessor, baseId, fl.asStr('table', ''), {
     ...(view !== undefined ? { view } : {}),
     ...(formula !== undefined ? { formula } : {}),
     maxRecords: asked ?? cap + 1,
@@ -108,8 +108,8 @@ async function recordGetBody(
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const recordId = oneOperand(texts, 'RECORD')
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
-  const record = await getRecord(accessor, baseId, fl.asStr('table') ?? '', recordId)
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
+  const record = await getRecord(accessor, baseId, fl.asStr('table', ''), recordId)
   return [recordsJsonl([record]), new IOResult()]
 }
 
@@ -120,8 +120,8 @@ async function commentListBody(
   fl: FlagView,
 ): Promise<CommandFnResult> {
   const recordId = oneOperand(texts, 'RECORD')
-  const baseId = scopedBase(accessor.config, fl.asStr('base') ?? '')
-  const comments = await listComments(accessor, baseId, fl.asStr('table') ?? '', recordId)
+  const baseId = scopedBase(accessor.config, fl.asStr('base', ''))
+  const comments = await listComments(accessor, baseId, fl.asStr('table', ''), recordId)
   return [jsonBytes(comments.map(normalizeComment)), new IOResult()]
 }
 

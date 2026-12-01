@@ -105,6 +105,22 @@ describe('tvly auth', () => {
       '',
     ])
   })
+
+  it('names how a keyed install signs in, in JSON', async () => {
+    expect(await run('tvly auth --json', { api_key: 'tvly-k' })).toEqual([
+      0,
+      '{"authenticated":true,"method":"api_key","source":"the tvly install\'s api_key"}\n',
+      '',
+    ])
+  })
+
+  it('refuses an operand', async () => {
+    expect(await run('tvly auth extra', { api_key: 'tvly-k' })).toEqual([
+      2,
+      '',
+      "error: too many arguments for 'auth'. Expected 0 arguments but got 1: extra.\n",
+    ])
+  })
 })
 
 // Mirrors python's tests/commands/cli/builtin/tvly/test_failure.py.
@@ -170,5 +186,21 @@ describe('tvly failures', () => {
   it('prints a failure as an object on stdout under --json', async () => {
     const [out, code] = await failure(new TavilyAPIError('bad', 400), true)
     expect([out, code]).toEqual(['{"error":"bad"}\n', 4])
+  })
+
+  it('answers a bare keyless cap as text, or with each field null under --json', async () => {
+    const cap = new TavilyKeylessLimit('Daily cap reached', 429, {})
+    expect(await failure(cap, false)).toEqual([
+      '',
+      3,
+      '\n  > Tavily rate limit reached.\n    Daily cap reached\n\n' +
+        "  Setting api_key in the tvly install's config removes this cap.\n\n",
+    ])
+    expect(await failure(cap, true)).toEqual([
+      '{"error":{"code":null,"message":"Daily cap reached","window":null,' +
+        '"retry_after_seconds":null,"next_actions":null}}\n',
+      3,
+      '',
+    ])
   })
 })

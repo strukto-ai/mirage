@@ -27,6 +27,6 @@ export async function deleteMessage(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const result = await deleteMessageCore(accessor, fl.asStr('channel') ?? '', fl.asStr('ts') ?? '')
+  const result = await deleteMessageCore(accessor, fl.asStr('channel', ''), fl.asStr('ts', ''))
   return [compactJsonBytes(result), new IOResult()]
 }

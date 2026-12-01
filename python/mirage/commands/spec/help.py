@@ -277,31 +277,21 @@ def clap_unexpected_argument(token: str) -> str:
     return f"error: unexpected argument '{token}' found"
 
 
-def clap_group_refusal(
-    name: str,
-    spec: CommandSpec,
-    subcommands: Sequence[tuple[str, str]],
-    message: str,
-) -> bytes:
+def clap_group_refusal(usage: str, message: str) -> str:
     """A group-level refusal in clap's shape: message, usage, footer.
 
     clap answers with the one usage line, not the whole help page git
     prints, and it does so at every level of the tree. This lives beside
     the renderer rather than beside the leaf refusals because the walk
     calls it, and the walk cannot reach a module that imports the
-    workspace.
+    workspace. The message may carry the user's own word, so the usage
+    line comes finished and nothing rewrites the text around it.
 
     Args:
-        name (str): display path walked so far, e.g. "ntn pages".
-        spec (CommandSpec): the node as the renderer lists it.
-        subcommands (Sequence[tuple[str, str]]): child rows, which decide whether
-            the usage line carries a ``<COMMAND>`` slot.
+        usage (str): the group's ``Usage:`` line.
         message (str): the first line, already worded.
     """
-    usage = usage_line(name, spec, subcommands, UsageStyle.CLAP)
-    return (
-        f"{message}\n\n{usage}\n\nFor more information, try '--help'.\n"
-    ).encode()
+    return f"{message}\n\n{usage}\n\nFor more information, try '--help'.\n"
 
 
 def argparse_parts(

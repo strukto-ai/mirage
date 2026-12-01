@@ -31,6 +31,22 @@ describe('tvly urls', () => {
     expect(hostOf('http://example.com:80')).toBe('example.com')
   })
 
+  it('keeps the brackets and port of a bracketed host', () => {
+    const parsed = parseUrl('http://[::1]:8080/p')
+    expect([parsed?.hostname, parsed?.host]).toEqual(['[::1]', '[::1]:8080'])
+  })
+
+  it('reads a unicode host as punycode', () => {
+    expect(hostnameOf('https://bücher.example/')).toBe('xn--bcher-kva.example')
+  })
+
+  it.each(['gopher://x/', 'http://[::1/', 'http://h:abc/', 'http://:80/'])(
+    'is null for a url that would not parse (%s)',
+    (url) => {
+      expect(parseUrl(url)).toBeNull()
+    },
+  )
+
   it('keeps the fallbacks of text that is no url', () => {
     expect(parseUrl('not a url')).toBeNull()
     expect(hostnameOf('not a url')).toBe('')

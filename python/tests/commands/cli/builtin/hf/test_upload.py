@@ -24,8 +24,10 @@ from mirage.commands.cli.builtin.hf.upload import (
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.core.hf_hub.commit import Addition
+from mirage.core.hf_hub.tree import parse_entry
 from mirage.types import PathSpec
 from tests.commands.cli.builtin.hf.conftest import ANON, leaf_args
+from tests.core.hf_hub.conftest import file_row
 
 
 @pytest.mark.asyncio
@@ -139,3 +141,74 @@ def test_in_repo_base_normalizes(value, expected):
 def test_in_repo_base_refuses_climbing_out(value):
     with pytest.raises(UsageError, match="stay inside the repository"):
         in_repo_base(value)
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.upload.fetch_tree")
+@patch("mirage.commands.cli.builtin.hf.upload.create_repo")
+@patch("mirage.commands.cli.builtin.hf.upload.commit")
+async def test_a_folder_deletes_the_matching_repo_files_it_does_not_readd(
+    mock_commit, mock_create, mock_tree, view
+):
+    record, _, _, _ = view
+    mock_tree.return_value = {
+        "a.txt": parse_entry(file_row("a.txt")),
+        "old.txt": parse_entry(file_row("old.txt")),
+    }
+    await upload_cmd(
+        *leaf_args(
+            texts=("acme/widget",),
+            paths=("/work",),
+            flags={"delete": ["*.txt"]},
+            vfs=record,
+        )
+    )
+    assert mock_commit.await_args.kwargs["deletions"] == ["old.txt"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paths,message",
+    [
+        (("/work/nope.txt",), "/work/nope.txt: No such file or directory"),
+        (
+            (),
+            "'model' is not a local file or folder. "
+            "Please set local_path explicitly.",
+        ),
+    ],
+    ids=["named", "named-after-the-repo"],
+)
+async def test_a_source_that_is_not_there_is_refused_as_upstream_words_it(
+    view, paths, message
+):
+    record, _, _, _ = view
+    with pytest.raises(UsageError) as caught:
+        await upload_cmd(
+            *leaf_args(texts=("acme/model",), paths=paths, vfs=record)
+        )
+    assert str(caught.value) == message
+
+
+@pytest.mark.asyncio
+@patch("mirage.commands.cli.builtin.hf.upload.create_repo")
+@patch("mirage.commands.cli.builtin.hf.upload.commit")
+async def test_a_single_file_ignores_a_filter_and_an_empty_commit_warns(
+    mock_commit, mock_create, view
+):
+    record, _, _, _ = view
+    mock_commit.return_value = None
+    _, io = await upload_cmd(
+        *leaf_args(
+            texts=("acme/widget",),
+            paths=("/work/a.txt",),
+            flags={"include": ["*.md"], "commit_message": ""},
+            vfs=record,
+        )
+    )
+    assert mock_commit.await_args.kwargs["message"] == "Update from mirage"
+    assert io.stderr == (
+        b"Ignoring --include since a single file is uploaded.\n"
+        b"No files have been modified since last commit. "
+        b"Skipping to prevent empty commit.\n"
+    )

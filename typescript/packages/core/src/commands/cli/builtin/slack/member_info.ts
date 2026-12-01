@@ -27,6 +27,6 @@ export async function memberInfo(
   ctx: Context,
 ): Promise<CommandFnResult> {
   const fl = new FlagView(ctx.flags, ctx.spec)
-  const user = await getUserProfile(accessor, fl.asStr('user') ?? '')
+  const user = await getUserProfile(accessor, fl.asStr('user', ''))
   return [compactJsonBytes(user), new IOResult()]
 }
