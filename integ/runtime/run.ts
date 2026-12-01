@@ -1265,13 +1265,52 @@ function bashAnswer(command: string, stdin: string | undefined): Promise<Expect>
 }
 
 /**
- * Print what a step still running after STUCK_STEP_MS waits on: the event
- * loop's active resources and the processes running on the workspace's
- * machines. A step that then hits its line deadline says where it hung.
- * Node keeps no stack of a pending promise, so the resources stand in for
- * the await chains the python runner prints.
+ * Print who holds each end of the stdin pipes a stuck machine write runs
+ * through (stdin-holders.sh), giving it STUCK_HOLDERS_MS. It leads a process
+ * group of its own, and the whole group goes when it runs out of time or the
+ * step ends first.
  */
-async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
+async function printStdinHolders(ended: AbortSignal): Promise<void> {
+  if (ended.aborted) return
+  const child = spawn('bash', [join(SUITE_DIR, 'stdin-holders.sh')], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    detached: true,
+  })
+  const stop = (): void => {
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      // The group is gone already.
+    }
+  }
+  const late = setTimeout(() => {
+    process.stderr.write(`--- stdin holders: no answer in ${String(STUCK_HOLDERS_MS / 1000)}s\n`)
+    stop()
+  }, STUCK_HOLDERS_MS)
+  ended.addEventListener('abort', stop, { once: true })
+  await new Promise<void>((resolve) => {
+    child.on('close', () => {
+      resolve()
+    })
+    child.on('error', (error) => {
+      process.stderr.write(`--- stdin holders: ${error.message}\n`)
+      resolve()
+    })
+  })
+  clearTimeout(late)
+  ended.removeEventListener('abort', stop)
+}
+
+/**
+ * Print what a step still running after STUCK_STEP_MS waits on: the event
+ * loop's active resources, the processes running on the workspace's
+ * machines and who holds their stdin. A step that then hits its line
+ * deadline says where it hung. Node keeps no stack of a pending promise, so
+ * the resources stand in for the await chains the python runner prints.
+ * `ended` fires when the step ends, after which the report prints nothing
+ * more and its script goes.
+ */
+async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): Promise<void> {
   process.stderr.write(
     `--- ${where}: still running after ${String(STUCK_STEP_MS / 1000)}s\n` +
       `--- ${where}: active resources ${process.getActiveResourcesInfo().join(' ')}\n`,
@@ -1282,19 +1321,29 @@ async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
       resolve(null)
     }, STUCK_SCAN_MS)
   })
-  const running = await Promise.race([ws.processes({ state: 'running' }), late])
+  const stopped = new Promise<null>((resolve) => {
+    ended.addEventListener(
+      'abort',
+      () => {
+        resolve(null)
+      },
+      { once: true },
+    )
+  })
+  const running = await Promise.race([ws.processes({ state: 'running' }), late, stopped])
   clearTimeout(answered)
+  if (ended.aborted) return
   if (running === null) {
     process.stderr.write(
       `--- ${where}: the machines' scan did not answer in ${String(STUCK_SCAN_MS / 1000)}s\n`,
     )
-    return
   }
-  for (const record of running) {
+  for (const record of running ?? []) {
     process.stderr.write(
       `--- ${where}: running ${String(record.id.pid)} on ${record.machine}: ${record.command}\n`,
     )
   }
+  await printStdinHolders(ended)
 }
 
 async function runStep(
@@ -1305,8 +1354,10 @@ async function runStep(
   sessionId?: string,
   handles?: RetainedHandles,
 ): Promise<string[]> {
+  const ended = new AbortController()
   const stuck = setTimeout(() => {
-    sayWhereStuck(ws, `${caseId} ${label}`).catch((error: unknown) => {
+    sayWhereStuck(ws, `${caseId} ${label}`, ended.signal).catch((error: unknown) => {
+      if (ended.signal.aborted) return
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
     })
   }, STUCK_STEP_MS)
@@ -1325,6 +1376,7 @@ async function runStep(
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
     clearTimeout(stuck)
+    ended.abort()
   }
   if (step.expect?.native_calls !== undefined) {
     const actual = nativeCalls(ws).slice(nativeBefore)
@@ -1583,6 +1635,8 @@ const STUCK_STEP_MS = 240_000
 // How long that print waits for the processes running on the machines, since
 // a hung machine may not answer the scan either.
 const STUCK_SCAN_MS = 20_000
+// How long it gives stdin-holders.sh, which asks the box too.
+const STUCK_HOLDERS_MS = 60_000
 // What a `runtimes` entry needs on this host before it can run. A runtime
 // missing here does not exist on this host (wasi is python's), so its
 // variant is not listed at all. e2b is left out: E2B's sandbox proxy drops
