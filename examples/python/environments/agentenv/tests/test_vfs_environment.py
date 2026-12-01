@@ -47,7 +47,7 @@ from vfs_environment import VFSEnvironment
 
 MIRAGE_PYTHON = os.environ.get(
     "VFS_MIRAGE_PYTHON",
-    str(Path(__file__).parents[4] / "python" / ".venv" / "bin" / "python"),
+    str(Path(__file__).parents[5] / "python" / ".venv" / "bin" / "python"),
 )
 USER = "pat@example.com"
 CLOCK_TIME = {"now": "2026-07-01T21:58:17Z"}
