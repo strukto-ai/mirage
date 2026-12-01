@@ -764,6 +764,48 @@ async def test_close_children_does_not_wait_on_a_descendant_that_left(
         os.kill(escaped, signal.SIGKILL)
 
 
+# An open cancelled while asyncio connects the helper's pipes ends the
+# helper's whole group, as a stopped pipe does: asyncio alone kills the
+# helper and leaves what it started running. The connection is held
+# until the cancel has landed.
+@pytest.mark.asyncio
+async def test_a_pipe_cancelled_while_it_starts_ends_its_group(
+    tmp_path, monkeypatch
+):
+    pid_file = tmp_path / "pid"
+    connect = base_subprocess.BaseSubprocessTransport._connect_pipes
+    cancelled = asyncio.Event()
+
+    async def connect_after_the_cancel(transport, waiter) -> None:
+        await cancelled.wait()
+        await connect(transport, waiter)
+
+    monkeypatch.setattr(
+        base_subprocess.BaseSubprocessTransport,
+        "_connect_pipes",
+        connect_after_the_cancel,
+    )
+    opening = asyncio.create_task(
+        open_program_pipe(
+            "sh", ["-c", f"sleep 30 & echo $! > {pid_file}; wait"]
+        )
+    )
+    started = await _wait_for_pid(pid_file)
+    try:
+        opening.cancel()
+        await asyncio.sleep(0.05)
+        cancelled.set()
+        async with asyncio.timeout(5):
+            with pytest.raises(asyncio.CancelledError):
+                await opening
+        assert await _ended(started)
+    finally:
+        try:
+            os.kill(started, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 @pytest.mark.asyncio
 async def test_a_pipe_keeps_the_tail_of_its_stderr():
     pipe = await open_program_pipe(

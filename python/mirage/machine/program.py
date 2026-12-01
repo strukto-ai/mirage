@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import Context
 from dataclasses import replace
 
@@ -188,21 +188,19 @@ async def run_program(
 
     args, handed = _extra_channel(extra_input, args)
     try:
-        process, transport, cancel = await _spawn_through_cancel(
-            _spawn(
-                executable,
-                args,
-                cwd=cwd,
-                env=env,
-                exited=exited,
-                pass_fds=handed,
-                stdin=(
-                    asyncio.subprocess.PIPE
-                    if stdin is not None
-                    else asyncio.subprocess.DEVNULL
-                ),
-                stderr=asyncio.subprocess.PIPE,
-            )
+        process, transport, cancel = await _spawn(
+            executable,
+            args,
+            cwd=cwd,
+            env=env,
+            exited=exited,
+            pass_fds=handed,
+            stdin=(
+                asyncio.subprocess.PIPE
+                if stdin is not None
+                else asyncio.subprocess.DEVNULL
+            ),
+            stderr=asyncio.subprocess.PIPE,
         )
     except FileNotFoundError:
         if hint is None:
@@ -772,10 +770,23 @@ async def _spawn(
     env: dict[str, str] | None = None,
     exited: Callable[[], None] | None = None,
     pass_fds: tuple[int, ...] = (),
-) -> tuple[asyncio.subprocess.Process, asyncio.SubprocessTransport]:
+) -> tuple[
+    asyncio.subprocess.Process,
+    asyncio.SubprocessTransport,
+    asyncio.CancelledError | None,
+]:
     """Start a child leading a process group of its own, keeping the
-    transport that closes our ends of its pipes (``stop_tree``). One in
-    or from a ``SERVED`` folder starts through the packaged ``exec.sh``.
+    transport that closes our ends of its pipes (``stop_tree``), and the
+    cancel that arrived while it started, if one did. One in or from a
+    ``SERVED`` folder starts through the packaged ``exec.sh``.
+
+    The child runs its program before asyncio has connected its pipes,
+    and a cancel during that wait has asyncio kill the child outright,
+    so a signal the program handles never reaches it and its runner
+    never learns how it ended. That wait runs to its end instead, and
+    the caller stops the child as it stops one cancelled while running.
+    A cancel before the child exists, during the interpreter check,
+    raises at once, and so does one whose start failed.
 
     Args:
         executable (str): the program.
@@ -799,47 +810,20 @@ async def _spawn(
         args = [script, cwd or ".", executable, *args]
         executable, cwd = "/bin/sh", None
     loop = asyncio.get_running_loop()
-    transport, protocol = await loop.subprocess_exec(
-        lambda: _ExitWatch(exited, limit=STREAM_LIMIT, loop=loop),
-        executable,
-        *args,
-        cwd=cwd,
-        env=env,
-        stdin=stdin,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=stderr,
-        start_new_session=True,
-        pass_fds=pass_fds,
+    starting = asyncio.create_task(
+        loop.subprocess_exec(
+            lambda: _ExitWatch(exited, limit=STREAM_LIMIT, loop=loop),
+            executable,
+            *args,
+            cwd=cwd,
+            env=env,
+            stdin=stdin,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=stderr,
+            start_new_session=True,
+            pass_fds=pass_fds,
+        )
     )
-    return asyncio.subprocess.Process(transport, protocol, loop), transport
-
-
-async def _spawn_through_cancel(
-    spawning: Coroutine[
-        None,
-        None,
-        tuple[asyncio.subprocess.Process, asyncio.SubprocessTransport],
-    ],
-) -> tuple[
-    asyncio.subprocess.Process,
-    asyncio.SubprocessTransport,
-    asyncio.CancelledError | None,
-]:
-    """``_spawn``'s child and transport, and the cancel that arrived while
-    it started, if one did.
-
-    The child runs its program before asyncio has connected its pipes,
-    and a cancel during that wait has asyncio kill the child outright, so
-    a signal the program handles never reaches it and the runner never
-    learns how it ended. The start runs to its end instead, and the
-    caller stops the child as it stops one cancelled while running. A
-    start that failed raises the cancel, if one came, since nothing ran.
-
-    Args:
-        spawning (Coroutine[None, None, tuple[asyncio.subprocess.Process,
-            asyncio.SubprocessTransport]]): the ``_spawn`` call.
-    """
-    starting = asyncio.create_task(spawning)
     cancel: asyncio.CancelledError | None = None
     while not starting.done():
         try:
@@ -848,7 +832,8 @@ async def _spawn_through_cancel(
             cancel = exc
     if cancel is not None and starting.exception() is not None:
         raise cancel
-    process, transport = starting.result()
+    transport, protocol = starting.result()
+    process = asyncio.subprocess.Process(transport, protocol, loop)
     return process, transport, cancel
 
 
@@ -1202,7 +1187,7 @@ async def open_program_pipe(
     """
     args, handed = _extra_channel(extra_input, args)
     try:
-        child, transport = await _spawn(
+        child, transport, cancel = await _spawn(
             executable,
             args,
             stdin=asyncio.subprocess.PIPE,
@@ -1212,6 +1197,10 @@ async def open_program_pipe(
     finally:
         for fd in handed:
             os.close(fd)
+    if cancel is not None:
+        stop_tree(child, transport)
+        await child.wait()
+        raise cancel
     assert child.stdin is not None and child.stdout is not None
     said = bytearray()
 
