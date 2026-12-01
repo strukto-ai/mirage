@@ -15,6 +15,7 @@
 import base64
 import shlex
 
+import frontmatter
 from agentenv_protocol import (
     DATA_OBJECTS_EXTENSION_URI,
     DEFAULT_ROLE,
@@ -32,30 +33,10 @@ from agentenv_protocol import (
 )
 from agentenv_protocol.types import FileWithBytes
 from clock import GatewayClock
-from constants import ACTING_USER, CLOCK, DAEMON, SKILL_LEAD, SNAPSHOT
+from constants import ACTING_USER, CLOCK, SKILL_LEAD, SNAPSHOT
 from daemon import Daemon
 from mcp.types import CallToolResult, TextContent
-from workspaces import Workspaces
-
-
-def frontmatter(text: str) -> tuple[str, str]:
-    """A Mirage document's ``description`` and the body under its
-    frontmatter.
-
-    Args:
-        text (str): the document.
-    """
-    _, sep, rest = text.partition("---\n")
-    head, sep, body = rest.partition("\n---\n") if sep else ("", "", text)
-    description = next(
-        (
-            line.removeprefix("description:").strip()
-            for line in head.splitlines()
-            if line.startswith("description:")
-        ),
-        "",
-    )
-    return description, body.lstrip("\n") if sep else text
+from mirage_workspace import MirageWorkspace
 
 
 def file_part(path: str, data: bytes) -> FilePart:
@@ -74,28 +55,23 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 @environment_card(name="vfs")
 class VFSEnvironment(AgentEnvEnvironment):
-    """agent-env envs as one Mirage workspace; its one tool is ``shell``.
+    """The env gateway's tools as a CLI in a Mirage workspace; its one
+    tool is ``shell``.
 
     Args:
-        envs (dict[str, str]): each env's name and its gateway's MCP
-            endpoint.
-        daemon (str): the Mirage daemon the workspaces live on.
-        token (str | None): the daemon's bearer token.
+        daemon (Daemon): the Mirage daemon the workspaces live on.
+        cli (str): the name the agent calls the gateway's tools by.
+        gateway_url (str): the env gateway's MCP endpoint.
     """
 
-    def __init__(
-        self,
-        envs: dict[str, str],
-        daemon: str = DAEMON,
-        token: str | None = None,
-    ) -> None:
-        self.daemon = Daemon(daemon, token)
+    def __init__(self, daemon: Daemon, cli: str, gateway_url: str) -> None:
+        self.daemon = daemon
         self.clock = GatewayClock()
-        self.workspaces = Workspaces(envs, self.daemon, self.clock)
+        self.workspace = MirageWorkspace(cli, gateway_url, daemon, self.clock)
         self.acting_user: str | None = None
 
     def user(self, role: str | None = None) -> str:
-        """Who the CLIs act as for a caller: the acting user, else the
+        """Who the CLI calls as for a caller: the acting user, else the
         caller's role, else the default role (the data plane's).
 
         Args:
@@ -103,12 +79,12 @@ class VFSEnvironment(AgentEnvEnvironment):
         """
         return self.acting_user or role or DEFAULT_ROLE
 
-    @extension(uri=ACTING_USER, description="Set the user the CLIs act as.")
+    @extension(uri=ACTING_USER, description="Set the user the CLI calls as.")
     async def set_acting_user(self, user_email: str) -> dict:
         """Act as ``user_email`` from the next workspace on.
 
         Args:
-            user_email (str): the agent-env role the CLIs call as.
+            user_email (str): the agent-env role the CLI calls as.
         """
         await self.close()
         self.acting_user = user_email
@@ -133,11 +109,9 @@ class VFSEnvironment(AgentEnvEnvironment):
         self, command: str, context: ToolContext
     ) -> CallToolResult:
         """Run a bash command line in the workspace. /VFS.md lists the
-        mounts and /SKILL.md the CLIs: each agent-env env is a CLI of its
-        name, and `<env> <tool> '<JSON arguments>'` calls one as you."""
-        workspace_id = await self.workspaces.get(
-            self.user(context.caller.role)
-        )
+        mounts and /SKILL.md the CLIs: the env's tools are one CLI, and
+        `<cli> <tool> '<JSON arguments>'` calls one as you."""
+        workspace_id = await self.workspace.get(self.user(context.caller.role))
         done = await self.daemon.shell(workspace_id, command)
         text = done["stdout"]
         if done["stderr"]:
@@ -150,11 +124,16 @@ class VFSEnvironment(AgentEnvEnvironment):
     @agent_skill
     async def skill(self) -> tuple[str, str, dict[str, str]]:
         """The workspace's ``/SKILL.md``, with its ``/VFS.md`` beside it."""
-        workspace_id = await self.workspaces.get(self.user())
-        text = (await self.daemon.read(workspace_id, "/SKILL.md")).decode()
-        description, body = frontmatter(text)
-        vfs = (await self.daemon.read(workspace_id, "/VFS.md")).decode()
-        return description, SKILL_LEAD + body, {"VFS.md": vfs}
+        workspace_id = await self.workspace.get(self.user())
+        skill = frontmatter.loads(
+            await self.daemon.document(workspace_id, "skill")
+        )
+        vfs = await self.daemon.document(workspace_id, "vfs")
+        return (
+            skill["description"],
+            SKILL_LEAD + skill.content,
+            {"VFS.md": vfs},
+        )
 
     @add_data
     async def add(self, parts: list) -> None:
@@ -172,7 +151,7 @@ class VFSEnvironment(AgentEnvEnvironment):
                 continue
             marker = (part.metadata or {}).get(DATA_OBJECTS_EXTENSION_URI)
             if marker is not None:
-                workspace_id = await self.workspaces.get(user)
+                workspace_id = await self.workspace.get(user)
                 path = "/" + marker["path"].lstrip("/")
                 parent = path.rsplit("/", 1)[0] or "/"
                 await self.daemon.shell(
@@ -181,7 +160,7 @@ class VFSEnvironment(AgentEnvEnvironment):
                 await self.daemon.write(workspace_id, path, part.file.bytes)
             elif part.file.mimeType == SNAPSHOT:
                 tar = base64.b64decode(part.file.bytes)
-                await self.workspaces.load(user, tar)
+                await self.workspace.load(user, tar)
 
     @get_data
     async def get(self, paths: list[str] | None = None) -> list:
@@ -191,7 +170,7 @@ class VFSEnvironment(AgentEnvEnvironment):
         Args:
             paths (list[str] | None): the paths, relative to ``/``.
         """
-        workspace_id = await self.workspaces.get(self.user())
+        workspace_id = await self.workspace.get(self.user())
         if not paths:
             tar = await self.daemon.snapshot(workspace_id)
             snapshot = FileWithBytes(
@@ -214,4 +193,4 @@ class VFSEnvironment(AgentEnvEnvironment):
     @reset_data
     async def close(self) -> None:
         """Delete every workspace."""
-        await self.workspaces.close()
+        await self.workspace.close()

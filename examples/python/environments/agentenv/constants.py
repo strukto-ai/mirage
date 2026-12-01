@@ -12,10 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-DAEMON = "http://127.0.0.1:8765"
+
 ACTING_USER = "urn:agentenv:set-acting-user/v1"
 CLOCK = "urn:agentenv:clock/v1"
 SNAPSHOT = "application/x-tar"
 DOCUMENTS = (("vfs", "/VFS.md"), ("skill", "/SKILL.md"))
+DAEMON_PORT = 8765
+STARTUP_SECONDS = 60.0
 DRIFT_SECONDS = 1.0
 SKILL_LEAD = "Run these commands through this env's `shell` tool.\n\n"
