@@ -85,7 +85,8 @@ export interface BlockSize {
  * context column before the size, each `?` since a VFS has no inode or
  * context; -s leads with the blocks each entry takes, after the inode;
  * timeKind picks the timestamp; timeStyle is `locale` (the six-month
- * rule), `full-iso`, `long-iso`, `iso` or `+FORMAT`. */
+ * rule), `full-iso`, `long-iso`, `iso` or `+FORMAT`; zone is the one the
+ * command's `TZ` names, UTC when unset, which the time column reads in. */
 export interface LsColumns {
   readonly owner: boolean
   readonly group: boolean
@@ -97,6 +98,7 @@ export interface LsColumns {
   readonly timeKind: LsTimeKind
   readonly timeStyle: string
   readonly blockSize: BlockSize | null
+  readonly zone: Zone
 }
 
 export const DEFAULT_COLUMNS: LsColumns = Object.freeze({
@@ -110,6 +112,7 @@ export const DEFAULT_COLUMNS: LsColumns = Object.freeze({
   timeKind: 'mtime',
   timeStyle: 'locale',
   blockSize: null,
+  zone: UTC_ZONE,
 })
 
 export function blockSizeOf(raw: JsonValue | undefined): BlockSize | null {
@@ -208,15 +211,21 @@ function isRecent(when: number, findRule: boolean): boolean {
   return now - LS_RECENT_SECONDS < when && when < now
 }
 
-function lsTimeString(modified: string | null | undefined, findRule = false): string {
+// The time column on `zone`'s clock: `Mon DD HH:MM` for a recent time,
+// `Mon DD  YYYY` for an old or future one, as GNU prints it.
+function lsTimeString(
+  modified: string | null | undefined,
+  findRule = false,
+  zone: Zone = UTC_ZONE,
+): string {
   const d = parseWhen(modified)
   if (d === null) return EPOCH_LS_TIME
-  const month = MONTHS[d.getUTCMonth()] ?? 'Jan'
-  const day = String(d.getUTCDate()).padStart(2)
-  if (!isRecent(d.getTime() / 1000, findRule))
-    return `${month} ${day}  ${String(d.getUTCFullYear())}`
-  const hh = String(d.getUTCHours()).padStart(2, '0')
-  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  const wall = zone.parts(d)
+  const month = MONTHS[wall.month] ?? 'Jan'
+  const day = String(wall.day).padStart(2)
+  if (!isRecent(d.getTime() / 1000, findRule)) return `${month} ${day}  ${String(wall.year)}`
+  const hh = String(wall.hour).padStart(2, '0')
+  const mm = String(wall.minute).padStart(2, '0')
   return `${month} ${day} ${hh}:${mm}`
 }
 
@@ -261,17 +270,21 @@ export function contextTime(modified: string | null | undefined, zone: Zone = UT
   return gnuStrftime(new Date(Math.floor(seconds ?? 0) * 1000), '%a %b %e %H:%M:%S %Y', zone)
 }
 
-export function styledTime(modified: string | null | undefined, style: string): string {
-  if (style === 'locale') return lsTimeString(modified)
-  if (style === 'full-iso') return fullIsoTime(modified)
+export function styledTime(
+  modified: string | null | undefined,
+  style: string,
+  zone: Zone = UTC_ZONE,
+): string {
+  if (style === 'locale') return lsTimeString(modified, false, zone)
+  if (style === 'full-iso') return fullIsoTime(modified, zone)
   const dt = parseWhen(modified) ?? EPOCH
-  if (style === 'long-iso') return gnuStrftime(dt, '%Y-%m-%d %H:%M', UTC_ZONE)
+  if (style === 'long-iso') return gnuStrftime(dt, '%Y-%m-%d %H:%M', zone)
   const recent = isRecent(dt.getTime() / 1000, false)
-  if (style === 'iso') return gnuStrftime(dt, recent ? '%m-%d %H:%M' : '%Y-%m-%d ', UTC_ZONE)
+  if (style === 'iso') return gnuStrftime(dt, recent ? '%m-%d %H:%M' : '%Y-%m-%d ', zone)
   const fmt = style.slice(1)
   const cut = fmt.indexOf('\n')
-  if (cut === -1) return gnuStrftime(dt, fmt, UTC_ZONE)
-  return gnuStrftime(dt, recent ? fmt.slice(cut + 1) : fmt.slice(0, cut), UTC_ZONE)
+  if (cut === -1) return gnuStrftime(dt, fmt, zone)
+  return gnuStrftime(dt, recent ? fmt.slice(cut + 1) : fmt.slice(0, cut), zone)
 }
 
 // The timestamp an ls column shows for one row. A backend reports one
@@ -366,8 +379,8 @@ function lsSizeAndTime(
     !knownTime
       ? UNKNOWN_NAME
       : findRule
-        ? lsTimeString(whenIso, true)
-        : styledTime(whenIso, columns.timeStyle)
+        ? lsTimeString(whenIso, true, columns.zone)
+        : styledTime(whenIso, columns.timeStyle, columns.zone)
   const device = s.extra[DEVICE_NUMBERS_KEY]
   if (Array.isArray(device) && device.length === 2) {
     return [
@@ -512,8 +525,12 @@ function findLsName(s: FileStat): string {
   return typeof target === 'string' && target !== '' ? `${name} -> ${escapeFindName(target)}` : name
 }
 
-export function formatFindLs(s: FileStat, identity: Identity | null): string {
-  const [size, time] = lsSizeAndTime(s, false, true)
+export function formatFindLs(
+  s: FileStat,
+  identity: Identity | null,
+  zone: Zone = UTC_ZONE,
+): string {
+  const [size, time] = lsSizeAndTime(s, false, true, { ...DEFAULT_COLUMNS, zone })
   const who = ownerLabel(s.uid, identity)
   const grp = groupLabel(s.gid, identity)
   const blocks = blockText(blockCount(s), null, false)

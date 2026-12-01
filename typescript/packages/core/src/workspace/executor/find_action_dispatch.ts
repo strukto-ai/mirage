@@ -72,6 +72,7 @@ import { onPath } from '../lookup/search.ts'
 import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
+import { zoneFromEnv, type Zone } from '../../utils/timezone.ts'
 
 /**
  * The shell line one `-exec` run becomes. GNU execs the words directly, so
@@ -442,9 +443,9 @@ async function rowStat(
 }
 
 /** Render one accepted row in `find -ls`'s own layout. */
-function lsRow(ps: PathSpec, st: FileStat, identity: Identity | null): Uint8Array {
+function lsRow(ps: PathSpec, st: FileStat, identity: Identity | null, zone: Zone): Uint8Array {
   const path = ps.rawPath || ps.virtual
-  return encodeText(`${formatFindLs(st.with({ name: path }), identity)}\n`)
+  return encodeText(`${formatFindLs(st.with({ name: path }), identity, zone)}\n`)
 }
 
 /**
@@ -828,6 +829,7 @@ export async function applyFindActions(
     return null
   }
   const session = options.session ?? getCurrentSession()
+  const zone = zoneFromEnv(session?.env)
   const vfs = options.vfs ?? null
   const statPath = options.statPath ?? null
   const links = vfs !== null ? readerOf(vfs) : null
@@ -1021,7 +1023,7 @@ export async function applyFindActions(
             route(action.kind === 'printf' || action.kind === 'ls' ? action.file : null),
             formatter !== undefined
               ? await printfRow(formatter, match, base, known, vfs, identity, signal)
-              : lsRow(match, known, identity),
+              : lsRow(match, known, identity, zone),
           )
         } else if (formatter !== undefined) {
           put(

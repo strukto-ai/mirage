@@ -4,6 +4,7 @@ import {
   blockSizeOf,
   contextTime,
   DEFAULT_COLUMNS,
+  formatFindLs,
   formatLsLong,
   fullIsoTime,
   humanSize,
@@ -38,6 +39,24 @@ it('renders full-iso with the stamp digits in the zone', () => {
     '2026-03-04 13:06:07.123456789 +0800',
   )
   expect(fullIsoTime(null, resolveTz('UTC-8'))).toBe('1970-01-01 08:00:00.000000000 +0800')
+})
+
+it('reads ls and find -ls times in the zone TZ names', () => {
+  // GNU: `TZ=Asia/Shanghai ls -l` and `find -ls` print the wall clock of
+  // the zone `TZ` names, the date included; unset is UTC here.
+  const old = new FileStat({
+    name: 'old',
+    type: FileType.FILE,
+    size: 1,
+    modified: '2020-01-02T20:04:00Z',
+  })
+  const shanghai = resolveTz('Asia/Shanghai')
+  const columns = { ...DEFAULT_COLUMNS, zone: shanghai }
+  expect(formatLsLong([old], { columns })[0]).toMatch(/ 1 Jan {2}3 {2}2020 old$/)
+  expect(formatFindLs(old, null, shanghai)).toMatch(/ Jan {2}3 {2}2020 old$/)
+  expect(formatLsLong([old])[0]).toMatch(/ 1 Jan {2}2 {2}2020 old$/)
+  expect(styledTime(old.modified, '+%F %H %z', shanghai)).toBe('2020-01-03 04 +0800')
+  expect(styledTime(old.modified, 'full-iso', shanghai)).toBe('2020-01-03 04:04:00.000000000 +0800')
 })
 
 it.each([
