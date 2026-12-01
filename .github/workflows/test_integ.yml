@@ -3117,6 +3117,17 @@ jobs:
           grep -q "MCP_URL=" /tmp/mcp.log
           echo "MCP_URL=http://127.0.0.1:5110/mcp" >> "$GITHUB_ENV"
 
+      # The openapi CLI reads its spec from one stateless fake API that
+      # answers each call with what it received; both hosts share it.
+      - name: Start fake OpenAPI server
+        working-directory: integ
+        run: |
+          nohup ./node_modules/.bin/tsx server/openapi/main.ts --port 5111 > /tmp/openapi.log 2>&1 &
+          for i in $(seq 1 30); do grep -q "OPENAPI_URL=" /tmp/openapi.log && break; sleep 1; done
+          cat /tmp/openapi.log
+          grep -q "OPENAPI_URL=" /tmp/openapi.log
+          echo "OPENAPI_URL=http://127.0.0.1:5111" >> "$GITHUB_ENV"
+
       # The ntn CLI rides the notion mock (self-started by each runner under
       # NOTION_ENABLED); the linear and trello CLIs ride the Linear and Trello
       # fakes started above.
