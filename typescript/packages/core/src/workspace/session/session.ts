@@ -906,6 +906,7 @@ export class SessionState {
     forked.sourceFiles = this.sourceFiles
     forked.exitTrap = this.exitTrap
     forked.exitTrapInherited = this.exitTrapInherited
+    forked.readsInput = this.readsInput
     forked.errTrap = this.errTrap
     forked.returnTrap = this.returnTrap
     forked.errTrapHidden = this.errTrapHidden

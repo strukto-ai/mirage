@@ -453,8 +453,12 @@ async function runAction(
   const immune = session.errexitImmune
   const outerHead = session.parseHead
   const outerFrom = session.parseFrom
+  const readsInput = session.readsInput
   session.parseHead = `${voiceName(session)}: ${name}: `
   if (ownLines) session.parseFrom = 0
+  // The action is a string the shell runs, not a statement it reads, so an
+  // `exit` in it leaves its redirections before the EXIT action.
+  session.readsInput = false
   let io: IOResult
   try {
     io = await executeFn(action, {
@@ -470,6 +474,7 @@ async function runAction(
     session.errexitImmune = immune
     session.parseHead = outerHead
     session.parseFrom = outerFrom
+    session.readsInput = readsInput
   }
   const stdout = await materialize(io.stdout)
   const stderr = await io.materializeStderr()

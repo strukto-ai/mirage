@@ -57,16 +57,23 @@ async def test_source_reports_a_missing_file():
 @pytest.mark.asyncio
 async def test_source_and_bash_read_a_script_from_dev_stdin():
     # bash reads the script from its own input when the operand names it
-    # (/dev/stdin, /dev/fd/0), a here-string or a pipe alike.
+    # (/dev/stdin, /dev/fd/0), a here-string or a pipe alike; a bare name
+    # is looked up on PATH first, so `. stdin` in /dev reads a PATH file
+    # of that name and the input only where PATH holds none.
     ws = Workspace(
         {"/data": (RAMVFS(), MountMode.WRITE)}, mode=MountMode.WRITE
     )
+    await ws.shell(
+        "mkdir /data/scripts && echo 'echo from-scripts' > /data/scripts/stdin"
+    )
     r = await ws.shell(
         ". /dev/stdin S1 <<< 'echo \"s=$1 $#\"'; . /dev/fd/0 <<< 'echo fd';"
-        " echo 'echo piped' | . /dev/stdin; echo 'echo b' | bash /dev/stdin"
+        " echo 'echo piped' | . /dev/stdin; echo 'echo b' | bash /dev/stdin;"
+        " cd /dev && echo 'echo from-input' | (PATH=/data/scripts; . stdin);"
+        " echo 'echo from-input' | (PATH=/nowhere; . stdin)"
     )
     assert (r.exit_code, r.stdout, r.stderr or b"") == (
         0,
-        b"s=S1 1\nfd\npiped\nb\n",
+        b"s=S1 1\nfd\npiped\nb\nfrom-scripts\nfrom-input\n",
         b"",
     )

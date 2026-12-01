@@ -46,7 +46,9 @@ async def test_chmod_reads_a_dashed_word_as_a_mode():
     """GNU chmod 9.7 takes ``-x`` as a mode, joins two dashed modes with
     a comma, refuses a word mixing in an option letter as one invalid
     mode and a dashed mode beside --reference, and reads every other
-    word as a file."""
+    word as a file. The first letter that is not an option decides:
+    ``-cx`` is a mode, ``-qx`` an invalid option. The word after
+    ``--reference``, abbreviated or not, is its file."""
     ws = _make_ws()
     hint = "Try 'chmod --help' for more information.\n"
     await _run(ws, "chmod 755 /data/f.txt")
@@ -56,11 +58,32 @@ async def test_chmod_reads_a_dashed_word_as_a_mode():
     assert await _stat_mode(ws, "/data/f.txt") == 0o444
     assert await _run(ws, "chmod -w,+x /data/f.txt") == (0, "", "")
     assert await _stat_mode(ws, "/data/f.txt") == 0o555
+    await _run(ws, "chmod 600 /data/f.txt")
+    assert await _run(ws, "chmod -w+x /data/f.txt") == (0, "", "")
+    assert await _stat_mode(ws, "/data/f.txt") == 0o511
     assert await _run(ws, "chmod -xc /data/f.txt") == (
         1,
         "",
         f"chmod: invalid mode: '-xc'\n{hint}",
     )
+    assert await _run(ws, "chmod -cx /data/f.txt") == (
+        1,
+        "",
+        f"chmod: invalid mode: '-cx'\n{hint}",
+    )
+    assert await _run(ws, "chmod -qx /data/f.txt") == (
+        1,
+        "",
+        f"chmod: invalid option -- 'q'\n{hint}",
+    )
+    await _run(ws, "touch /data/-x && chmod 640 /data/-x")
+    for option in ("--reference", "--ref"):
+        await _run(ws, "chmod 600 /data/f.txt")
+        assert await _run(
+            ws, f"cd /data && chmod {option} -x /data/f.txt"
+        ) == (0, "", "")
+        assert await _stat_mode(ws, "/data/f.txt") == 0o640
+    await _run(ws, "chmod 555 /data/f.txt")
     assert await _run(ws, "chmod -x --reference=/data/f.txt /data/f.txt") == (
         1,
         "",

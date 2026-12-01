@@ -47,19 +47,42 @@ from mirage.workspace.session.state import (
 from mirage.workspace.types import ExecutionNode
 
 
+async def _read_source(
+    dispatch: DispatchFn, file: str, cwd: str
+) -> str | None:
+    """A file's text, or None where the file is the shell's own input
+    (``/dev/stdin``, ``/dev/fd/0``), which the caller reads instead.
+
+    Args:
+        dispatch (DispatchFn): op dispatcher, used to read the file.
+        file (str): the file as looked up.
+        cwd (str): working directory a relative file resolves against.
+    """
+    if names_stdin(file, cwd):
+        return None
+    return await read_script_text(dispatch, file, cwd)
+
+
 async def _source_file(
-    dispatch: DispatchFn, session: SessionState, path: str | PathSpec
-) -> tuple[str, str]:
-    """The file ``source`` reads, as ``BASH_SOURCE`` names it, and its
-    text: a name with no slash is looked up on PATH first under
-    ``sourcepath``, then, outside posix mode, in the working directory.
+    dispatch: DispatchFn,
+    session: SessionState,
+    path: str | PathSpec,
+    stdin: ByteSource | None,
+) -> tuple[str, str, bool]:
+    """The file ``source`` reads, as ``BASH_SOURCE`` names it, its text
+    and whether it is the shell's own input: a name with no slash is
+    looked up on PATH first under ``sourcepath``, then, outside posix
+    mode, in the working directory, where ``/dev/stdin`` is the input.
 
     Args:
         dispatch (DispatchFn): op dispatcher, used to read the file.
         session (SessionState): shell session state.
         path (str | PathSpec): the operand as typed.
+        stdin (ByteSource | None): the shell's input, read whole where
+            the file found is ``/dev/stdin``.
     """
     name = word_text(path)
+    found: tuple[str, str | None] | None = None
     if "/" not in name and session.shopts.get("sourcepath", True):
         search = visible_env(session).get("PATH")
         if search is not None:
@@ -68,9 +91,11 @@ async def _source_file(
                     f"{directory.rstrip('/')}/{name}" if directory else name
                 )
                 try:
-                    return candidate, await read_script_text(
-                        dispatch, candidate, session.cwd
+                    found = (
+                        candidate,
+                        await _read_source(dispatch, candidate, session.cwd),
                     )
+                    break
                 except (
                     FileNotFoundError,
                     NotADirectoryError,
@@ -78,11 +103,18 @@ async def _source_file(
                     NoMountError,
                 ):
                     continue
-            if session.shell_options.get("posix"):
+            if found is None and session.shell_options.get("posix"):
                 raise enoent(name)
-    return name, await read_script_text(
-        dispatch, _scope_path(path), session.cwd
-    )
+    if found is None:
+        found = (
+            name,
+            await _read_source(dispatch, _scope_path(path), session.cwd),
+        )
+    origin, text = found
+    if text is not None:
+        return origin, text, False
+    data = b"" if stdin is None else await materialize(stdin)
+    return origin, decode_text(data), True
 
 
 async def handle_source(
@@ -131,14 +163,11 @@ async def handle_source(
             shell_voice(), "No such file or directory", 1, command="source "
         )
     try:
-        if names_stdin(raw, session.cwd):
-            origin = word_text(path)
-            script = decode_text(
-                b"" if stdin is None else await materialize(stdin)
-            )
+        origin, script, took_input = await _source_file(
+            dispatch, session, path, stdin
+        )
+        if took_input:
             stdin = None
-        else:
-            origin, script = await _source_file(dispatch, session, path)
     except IsADirectoryError:
         return script_error(
             f"{shell_voice()}{name}",

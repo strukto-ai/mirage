@@ -14,6 +14,8 @@
 
 import { lsModeString } from '../../../../commands/builtin/utils/formatting.ts'
 import { UsageError } from '../../../../commands/errors.ts'
+import { specOf } from '../../../../commands/spec/builtins.ts'
+import { compileSpec, expandLong } from '../../../../commands/spec/compile.ts'
 import { missingOperandError, usageHint } from '../../../../commands/spec/usage.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { isRefusal } from '../../../../errors/fs.ts'
@@ -65,30 +67,56 @@ export function linkLine(name: string): string {
 
 const MODE_LETTERS = /[rwxXstugoa,+=0-7-]/
 
-// Split the modes typed with a leading dash (-x, -w,+x) from chmod's other
+// Whether a word of one dash and letters is a mode. The first letter that is
+// not one of chmod's own short options decides: a mode letter makes the whole
+// word a mode (`-cx` is the invalid mode `-cx`), any other letter leaves the
+// word to the option parser, which refuses that letter (`-qx`). Mirrors
+// Python's _is_dash_mode.
+function isDashMode(word: string): boolean {
+  if (!word.startsWith('-') || word.length < 2 || word[1] === '-') return false
+  const options = compileSpec(specOf('chmod')).dest
+  for (const letter of word.slice(1)) {
+    if (MODE_LETTERS.test(letter)) return true
+    if (!options.has(`-${letter}`)) return false
+  }
+  return false
+}
+
+// Whether a word is a long option of chmod's that takes its value from the
+// next word (`--reference FILE`, `--ref FILE`). Mirrors Python's _takes_value.
+function takesValue(word: string): boolean {
+  if (!word.startsWith('--') || word.includes('=')) return false
+  const compiled = compileSpec(specOf('chmod'))
+  const found = expandLong(compiled, word)
+  return found.length === 1 && compiled.longValueSpellings.has(found[0] ?? '')
+}
+
+// Split the modes typed with a leading dash (`-x`, `-w,+x`) from chmod's other
 // words. GNU chmod reads a mode's letters as options of its own, so before
-// `--` a word of one dash and letters, any of them a mode letter, is a mode,
-// whole (-xc is the invalid mode -xc), and two of them join with a comma
-// (-x -w is -x,-w). Mirrors Python's _dash_modes.
+// `--` a word of one dash and letters is a mode, whole, where isDashMode says
+// so, and two of them join with a comma (`-x -w` is `-x,-w`). The word after
+// `--reference` is its file, whatever it looks like. Mirrors Python's
+// _dash_modes.
 function dashModes(args: readonly (string | PathSpec)[]): [string[], (string | PathSpec)[]] {
   const modes: string[] = []
   const rest: (string | PathSpec)[] = []
+  let valueNext = false
   for (const [index, word] of args.entries()) {
+    if (valueNext) {
+      valueNext = false
+      rest.push(word)
+      continue
+    }
     if (word === '--') {
       rest.push(...args.slice(index))
       break
     }
-    if (
-      typeof word === 'string' &&
-      word.startsWith('-') &&
-      word.length > 1 &&
-      word[1] !== '-' &&
-      MODE_LETTERS.test(word.slice(1))
-    ) {
+    if (typeof word === 'string' && isDashMode(word)) {
       modes.push(word)
-    } else {
-      rest.push(word)
+      continue
     }
+    valueNext = typeof word === 'string' && takesValue(word)
+    rest.push(word)
   }
   return [modes, rest]
 }

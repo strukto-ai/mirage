@@ -544,9 +544,13 @@ async def _run_action(
     immune = session.errexit_immune
     outer_head = session._parse_head
     outer_from = session._parse_from
+    reads_input = session.reads_input
     session._parse_head = f"{voice_name(session)}: {name}: "
     if own_lines:
         session._parse_from = 0
+    # The action is a string the shell runs, not a statement it reads,
+    # so an `exit` in it leaves its redirections before the EXIT action.
+    session.reads_input = False
     try:
         io = await execute_fn(
             action,
@@ -565,6 +569,7 @@ async def _run_action(
         session.errexit_immune = immune
         session._parse_head = outer_head
         session._parse_from = outer_from
+        session.reads_input = reads_input
     stdout = await materialize(io.stdout)
     stderr = await materialize(io.stderr)
     if session.errexit_exiting:

@@ -16,6 +16,8 @@ from dataclasses import replace
 
 from mirage.commands.builtin.utils.formatting import ls_mode_string
 from mirage.commands.errors import UsageError
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.compile import compile_spec, expand_long
 from mirage.commands.spec.usage import missing_operand_error, usage_hint
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
@@ -51,6 +53,42 @@ from mirage.workspace.session import SessionState
 _MODE_LETTERS = frozenset("rwxXstugoa,+-=01234567")
 
 
+def _is_dash_mode(word: str) -> bool:
+    """Whether a word of one dash and letters is a mode.
+
+    The first letter that is not one of chmod's own short options
+    decides: a mode letter makes the whole word a mode (``-cx`` is the
+    invalid mode ``-cx``), any other letter leaves the word to the
+    option parser, which refuses that letter (``-qx``).
+
+    Args:
+        word (str): the word as typed.
+    """
+    if word[:1] != "-" or word[1:2] in ("", "-"):
+        return False
+    options = compile_spec(SPECS["chmod"]).dest
+    for letter in word[1:]:
+        if letter in _MODE_LETTERS:
+            return True
+        if f"-{letter}" not in options:
+            return False
+    return False
+
+
+def _takes_value(word: str) -> bool:
+    """Whether a word is a long option of chmod's that takes its value
+    from the next word (``--reference FILE``, ``--ref FILE``).
+
+    Args:
+        word (str): the word as typed.
+    """
+    if not word.startswith("--") or "=" in word:
+        return False
+    compiled = compile_spec(SPECS["chmod"])
+    found = expand_long(compiled, word)
+    return len(found) == 1 and found[0] in compiled.long_value_spellings
+
+
 def _dash_modes(
     args: list[str | PathSpec],
 ) -> tuple[list[str], list[str | PathSpec]]:
@@ -58,9 +96,10 @@ def _dash_modes(
     from chmod's other words.
 
     GNU chmod reads a mode's letters as options of its own, so before
-    ``--`` a word of one dash and letters, any of them a mode letter,
-    is a mode, whole (``-xc`` is the invalid mode ``-xc``), and two
-    of them join with a comma (``-x -w`` is ``-x,-w``).
+    ``--`` a word of one dash and letters is a mode, whole, where
+    ``_is_dash_mode`` says so, and two of them join with a comma
+    (``-x -w`` is ``-x,-w``). The word after ``--reference`` is its
+    file, whatever it looks like.
 
     Args:
         args (list[str | PathSpec]): the classified words after the name.
@@ -71,19 +110,20 @@ def _dash_modes(
     """
     modes: list[str] = []
     rest: list[str | PathSpec] = []
+    value_next = False
     for index, word in enumerate(args):
+        if value_next:
+            value_next = False
+            rest.append(word)
+            continue
         if isinstance(word, str) and word == "--":
             rest.extend(args[index:])
             break
-        if (
-            isinstance(word, str)
-            and word[:1] == "-"
-            and word[1:2] not in ("", "-")
-            and not _MODE_LETTERS.isdisjoint(word[1:])
-        ):
+        if isinstance(word, str) and _is_dash_mode(word):
             modes.append(word)
-        else:
-            rest.append(word)
+            continue
+        value_next = isinstance(word, str) and _takes_value(word)
+        rest.append(word)
     return modes, rest
 
 
