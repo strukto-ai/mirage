@@ -595,6 +595,7 @@ def main() -> int:
             "new",
             "new-reference",
             "mcp",
+            "openapi",
         }
         listed = set(BUILTIN_CLI_SPECS) - UNLISTED
         if documented != listed:

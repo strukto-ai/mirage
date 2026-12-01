@@ -353,6 +353,7 @@
               },
               "home/setup/cli/new",
               "home/setup/cli/mcp",
+              "home/setup/cli/openapi",
               "home/setup/cli/skill-md"
             ]
           },
@@ -712,7 +713,8 @@
               },
               "python/cli/new",
               "python/cli/new-reference",
-              "python/cli/mcp"
+              "python/cli/mcp",
+              "python/cli/openapi"
             ]
           },
           {
@@ -993,7 +995,8 @@
               },
               "typescript/cli/new",
               "typescript/cli/new-reference",
-              "typescript/cli/mcp"
+              "typescript/cli/mcp",
+              "typescript/cli/openapi"
             ]
           },
           {

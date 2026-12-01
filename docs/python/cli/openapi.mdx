@@ -1,0 +1,203 @@
+---
+title: CLIs from OpenAPI in Python
+sidebarTitle: From OpenAPI
+description: "Install an API an OpenAPI 3 spec describes as one CLI."
+icon: code
+---
+
+An OpenAPI 3 spec's operations become one CLI: each operation is a
+subcommand that takes its parameters and body as one flat JSON object.
+Profiles, network rules and snapshots apply to it as to any CLI.
+
+## Register an API
+
+`openapi_cli` reads the spec and returns a `CLI`; install it with
+`register_cli`, passing the same config:
+
+```python
+import os
+
+from mirage import Workspace, openapi_cli
+
+config = {
+    "spec": "https://api.example.com/openapi.json",
+    "base_url": "https://api.example.com",
+    "tags": ["notes"],
+    "auth": {"type": "bearer", "token": os.environ["NOTES_TOKEN"]},
+}
+ws = Workspace({})
+ws.register_cli("notes", await openapi_cli(config), config)
+```
+
+```bash
+notes --help
+notes create-note --help
+notes create-note '{"title": "Buy milk", "tags": ["home"]}'
+notes get-note '{"id": 1}' | jq .title
+```
+
+| Config | Meaning |
+| --- | --- |
+| `spec` | the spec's http(s) URL; in YAML also a path to a JSON or YAML file |
+| `base_url` | every request goes here plus the operation's path; the spec's `servers` are never used |
+| `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
+| `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |
+| `auth` | how requests authenticate; leave it out for a public API |
+
+To build from a spec already in memory, pass it as `document`:
+`await openapi_cli(config, document=spec)`.
+
+## Commands
+
+An operation's command is its operationId in lower-case words joined by
+dashes (`createNote` becomes `create-note`), or its method and path when it
+has none (`GET /notes/{id}` becomes `get-notes-id`). Its `--help` prints the
+summary, the description and the JSON schema of its object; a schema longer
+than 16,384 characters is cut there, and the heading says where.
+
+The object holds every path, query and header parameter by name, and the
+body's top-level properties beside them. A parameter whose name another
+parameter or a body property also uses is spelled `<name>__<in>`
+(`id__path`); a body that is not an object goes under `body`. `Accept`, `Content-Type` and
+`Authorization` header parameters are left to the client.
+
+## Coverage
+
+| Part of a spec | Supported |
+| --- | --- |
+| Versions | OpenAPI 3.0 and 3.1; convert a Swagger 2.0 spec first |
+| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, nested objects in brackets; not multipart, binary, XML or plain text |
+| Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
+| `$ref` | inside the document only, path items included; a cycle is cut |
+| Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |
+| Servers | not read: every call goes to `base_url`; an operation that names servers of its own is refused |
+| Responses | printed as received, one call per command; pagination is not followed |
+
+An API whose spec uses something outside this list still installs when
+`tags` or `operations` leave those operations out.
+
+## What a spec must hold
+
+The whole spec is refused, with `OpenAPISpecError` naming every operation
+at fault, when any selected operation:
+
+- has neither a summary nor a description;
+- sends a body other than JSON or `application/x-www-form-urlencoded`, or
+  takes a cookie parameter;
+- has a path that does not start with `/`;
+- names servers of its own, other than the spec's;
+- has a parameter without a name, or one not in the path, query, header or
+  cookie.
+
+`openapi_cli` also raises `OpenAPISpecError` when the spec cannot be read,
+is not OpenAPI 3 (convert a Swagger 2.0 spec first), names a tag or an
+operation it doesn't have, selects no operation or more than 1024, has a
+path item or operation that is not a mapping, has a `$ref` outside the
+document or to nothing, or has two operations that become one command. Narrow the selection with `tags`
+or `operations` to leave an operation out.
+
+## Authentication
+
+| `auth` | Sent |
+| --- | --- |
+| `{"type": "bearer", "token": T}` | `Authorization: Bearer T` |
+| `{"type": "header", "name": N, "token": T}` | header `N: T` |
+| `{"type": "query", "name": N, "token": T}` | query parameter `N=T` |
+| `{"type": "basic", "username": U, "token": T}` | basic auth `U:T` |
+
+Credentials go only to `base_url`: a call whose URL would leave its origin
+is refused, and a redirect from the API is never followed. The spec is
+fetched without them (following redirects). `base_url` must be an http(s)
+URL with a host and no query, fragment or credentials, and a basic
+`username` cannot hold `:`. The token is redacted in snapshots.
+
+`headers` adds headers to every call, for an API that wants a `User-Agent`
+naming the caller, a version header or a tenant ID. The spec fetch carries
+them too when the spec is on `base_url`'s origin. Auth wins over a header of
+the same name; values are checked like the token and redacted in snapshots.
+
+```python
+config = {
+    "spec": "https://en.wikipedia.org/api/rest_v1/?spec",
+    "base_url": "https://en.wikipedia.org/api/rest_v1",
+    "headers": {"User-Agent": "my-agent/1.0 (ops@example.com)"},
+}
+```
+
+## Register from YAML
+
+An API is a `clis:` entry with `cli: openapi`:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+clis:
+  notes:
+    cli: openapi
+    machine: in_process
+    config:
+      spec: https://api.example.com/openapi.json
+      base_url: https://api.example.com
+      auth:
+        type: bearer
+        token:
+          from: env
+          key: NOTES_TOKEN
+```
+
+`mirage workspace create workspace.yaml` builds it on the server. A
+program that loads the file itself passes the built CLIs to
+`to_workspace_kwargs`, which raises `ValueError` without them:
+
+```python
+from mirage import Workspace
+from mirage.config import build_source_clis, load_config, resolve_secrets
+
+config = await resolve_secrets(load_config("workspace.yaml"))
+ws = Workspace(
+    **config.to_workspace_kwargs(source_clis=await build_source_clis(config))
+)
+```
+
+A config's `network:` also holds fetching the spec.
+
+## Call an operation
+
+| Call | Result |
+| --- | --- |
+| `notes get-note '{"id": 1}'` | the response body on stdout, exit 0 |
+| the API answers 400 or above | `get-note: HTTP <status>: <body>` on stderr, exit 1 |
+| the API cannot be reached | `get-note: request failed: <reason>`, exit 1 |
+| the API answers a redirect | `get-note: HTTP 302: redirect to <url> not followed`, exit 1 |
+| the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
+| a key no parameter or property takes, or a path value missing, empty, `.` or `..` | `unknown argument 'k'`, `missing 'k'` or `'k' cannot be '..'`, exit 2, nothing sent |
+| a non-object value for a form body | `a form body must be an object`, exit 2, nothing sent |
+
+A path value is percent-encoded whole, a list repeats its query parameter,
+and a `null` query, header or body value is left out. A form body writes nested objects and lists in
+brackets (`metadata[plan]=pro`, `items[0][price]=p_1`).
+
+## Profiles
+
+A profile names an operation the way it names any CLI subcommand. `GET`,
+`HEAD`, `OPTIONS` and `TRACE` operations run as reads; every other counts
+as a write.
+
+## Snapshots
+
+A snapshot keeps the selected operations, so loading one rebuilds the CLI
+without the spec. The token is redacted, so pass the config again:
+
+```python
+ws = await Workspace.load("snap.tar", clis={"notes": config})
+```
+
+## Example
+
+`examples/python/cli/openapi/` serves a small notes API, installs it, and
+writes the same CLI out as a module with `openapi_to_mirage.py`:
+
+```bash
+./python/.venv/bin/python examples/python/cli/openapi/demo.py
+```

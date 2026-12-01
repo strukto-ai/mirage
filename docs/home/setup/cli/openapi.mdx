@@ -1,0 +1,80 @@
+---
+title: From OpenAPI
+icon: code
+description: Install an API an OpenAPI 3 spec describes as one CLI, with Python or TypeScript.
+---
+
+An OpenAPI 3 spec's operations become one CLI: each operation is a
+subcommand that takes its parameters and body as one flat JSON object.
+Every selected operation needs a summary or a description; a spec with one
+that has neither is refused whole.
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+clis:
+  notes:
+    cli: openapi
+    machine: in_process
+    config:
+      spec: https://api.example.com/openapi.json
+      base_url: https://api.example.com
+      tags: [notes]
+      auth:
+        type: bearer
+        token:
+          from: env
+          key: NOTES_TOKEN
+```
+
+`mirage workspace create workspace.yaml` builds it on the server. In code,
+read the spec and register it on an existing `ws`:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    import os
+
+    from mirage import openapi_cli
+
+    config = {
+        "spec": "https://api.example.com/openapi.json",
+        "base_url": "https://api.example.com",
+        "auth": {"type": "bearer", "token": os.environ["NOTES_TOKEN"]},
+    }
+    ws.register_cli("notes", await openapi_cli(config), config)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { openapiCli } from '@struktoai/mirage-node'
+
+    const config = {
+      spec: 'https://api.example.com/openapi.json',
+      base_url: 'https://api.example.com',
+      auth: { type: 'bearer', token: process.env.NOTES_TOKEN! },
+    }
+    ws.registerCli('notes', await openapiCli(config), config)
+    ```
+  </Tab>
+</Tabs>
+
+An operation `createNote` becomes the subcommand `create-note`:
+
+```bash
+notes --help
+notes create-note --help
+notes create-note '{"title": "Buy milk", "tags": ["home"]}'
+```
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/openapi">
+    Spec options, how operations become commands, and what a spec must hold.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/openapi">
+    Spec options, how operations become commands, and what a spec must hold.
+  </Card>
+</CardGroup>
