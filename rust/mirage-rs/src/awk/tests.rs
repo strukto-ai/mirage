@@ -895,6 +895,27 @@ fn a_long_number_read_repeatedly_is_scanned_once() {
     }
 }
 
+// A long number only copied, stored and printed is never scanned: the
+// scan waits for a numeric read, so the copies cost no more drains than
+// reading the record does, and one numeric read adds a scan's worth.
+#[test]
+fn a_long_number_only_copied_is_never_scanned() {
+    let scan = crate::constants::DRAIN_STEPS * 40;
+    let input = format!("{}1\n", "0".repeat(scan));
+    let drains = |program: &str, expected: &str| {
+        let config = json!({"program": program});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], &input);
+        host.chunk = Some(input.len());
+        assert_eq!(host.drive(stream.as_mut()), 0, "{program}");
+        assert_eq!(String::from_utf8_lossy(&host.out), expected, "{program}");
+        host.drains
+    };
+    let copied = drains("{a[1]=$0; s=$0; t=s; u=a[1]; print \"ok\"}", "ok\n");
+    let read = drains("{a[1]=$0; s=$0; t=s; u=a[1]; print \"ok\", t+0}", "ok 1\n");
+    assert!(read > copied + 30, "copied {copied}, read {read}");
+}
+
 #[test]
 fn control_formats_preserve_numeric_identity_and_assignment_results() {
     let program = br#"

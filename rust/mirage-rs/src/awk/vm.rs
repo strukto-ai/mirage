@@ -199,6 +199,14 @@ impl Record {
         }
     }
 
+    /// Every text the record holds: the record itself, the field selected
+    /// for reading and each field once they are rebuilt.
+    fn texts_mut(&mut self) -> impl Iterator<Item = &mut Text> {
+        std::iter::once(&mut self.text)
+            .chain(self.selected.as_mut().map(|(_, text)| text))
+            .chain(self.fields.values.iter_mut())
+    }
+
     /// Field `index`, from 0 and after preparation; past NF it is empty.
     fn field_text(&self, index: i128) -> &Text {
         if index == 0 {
@@ -451,14 +459,6 @@ struct Coercion {
     target: CoerceTarget,
 }
 
-/// Where a load reads from, kept while its number is prepared there.
-enum Source {
-    Var(Var),
-    Field(i128),
-    Elem { id: usize, key: Text },
-    Str(u32),
-}
-
 enum Pending {
     Coerce(Box<Coercion>),
     Store {
@@ -466,7 +466,6 @@ enum Pending {
         value: Value,
         scan: Option<NumberScan>,
     },
-    Load(Source),
     Compare {
         left: Text,
         right: Text,
@@ -510,6 +509,9 @@ pub(super) struct Machine {
     pending: Option<Pending>,
     retirement: Option<Retirement>,
     number: Option<NumberScan>,
+    /// The array and key of the element last loaded, the one element a
+    /// finished scan gives its number back to.
+    last_elem: Option<(usize, Text)>,
     pc: usize,
     stage: u8,
     stack: Vec<Value>,
@@ -558,6 +560,7 @@ impl Machine {
             pending: None,
             retirement: None,
             number: None,
+            last_elem: None,
             pc: 0,
             stage: 0,
             stack: Vec::new(),
@@ -747,13 +750,12 @@ impl Machine {
             | Op::Store(Var::Nf | Var::Nr | Var::Fnr) => 1,
             _ => 0,
         };
-        for value in self
+        let top = self
             .stack
-            .iter_mut()
-            .rev()
-            .skip(usize::from(matches!(op, Op::StoreField)))
-            .take(count)
-        {
+            .len()
+            .saturating_sub(usize::from(matches!(op, Op::StoreField)));
+        for at in (top.saturating_sub(count)..top).rev() {
+            let value = &self.stack[at];
             if matches!(value, Value::Str(_))
                 && matches!(
                     op,
@@ -767,7 +769,7 @@ impl Machine {
             {
                 continue;
             }
-            if !value.prepare_number(&mut self.number, work) {
+            if value.needs_scan() && !self.prepare_operand(at, work) {
                 return Ok(false);
             }
         }
@@ -905,10 +907,6 @@ impl Machine {
                     self.pending = Some(Pending::Store { var, value, scan });
                 }
             }
-            Pending::Load(Source::Var(var)) => self.load_var(var, work)?,
-            Pending::Load(Source::Field(index)) => self.load_field(index, work),
-            Pending::Load(Source::Str(at)) => self.load_str(at, work),
-            Pending::Load(Source::Elem { id, key }) => self.load_elem(id, key, work),
             Pending::Compare {
                 left,
                 right,
@@ -1347,53 +1345,48 @@ impl Machine {
         self.record.set(text, fs, paragraph);
     }
 
-    /// Push variable `var`, its number prepared where it lives first, so
-    /// later reads and every copy keep what one scan found. Done in the
-    /// load rather than ahead of it so the source is looked up once; a
-    /// scan the budget cuts short resumes on the next turn.
-    fn load_var(&mut self, var: Var, work: &mut u64) -> Step {
-        let Some(value) = scalar(&mut self.globals, &mut self.locals, &self.frames, var) else {
-            let value = self.load(var)?;
-            self.stack.push(value);
-            return Ok(());
+    /// Scan operand `at`'s number within `work`, then give the result to
+    /// every place that holds the same text, so the value it was read
+    /// from keeps what one scan found and a later read scans nothing.
+    #[cold]
+    #[inline(never)]
+    fn prepare_operand(&mut self, at: usize, work: &mut u64) -> bool {
+        if !self.stack[at].prepare_number(&mut self.number, work) {
+            return false;
+        }
+        if let Some(prepared) = self.stack[at].text().cloned() {
+            self.share_number(&prepared);
+        }
+        true
+    }
+
+    /// Put `prepared` in place of every unprepared text sharing its bytes:
+    /// on the stack, in the scalars, in the record, among the string
+    /// constants and in the element last loaded.
+    fn share_number(&mut self, prepared: &Text) {
+        let adopt = |text: &mut Text| {
+            if text.same_place(prepared) && text.needs_scan() {
+                *text = prepared.clone();
+            }
         };
-        if value.prepare_number(&mut self.number, work) {
-            self.stack.push(value.clone());
-        } else {
-            self.pending = Some(Pending::Load(Source::Var(var)));
+        let slots = self.globals.iter_mut().chain(self.locals.iter_mut());
+        let scalars = slots.filter_map(|slot| slot.scalar.as_mut());
+        for value in self.stack.iter_mut().chain(scalars) {
+            if let Some(text) = value.text_mut() {
+                adopt(text);
+            }
         }
-        Ok(())
-    }
-
-    /// Push field `index`, prepared where it lives as `load_var` does.
-    fn load_field(&mut self, index: i128, work: &mut u64) {
-        let text = self.record.field_text_mut(index);
-        if text.prepare_number(&mut self.number, work) {
-            self.stack.push(strnum(text.clone()));
-        } else {
-            self.pending = Some(Pending::Load(Source::Field(index)));
-        }
-    }
-
-    /// Push string constant `at`, prepared where it lives as `load_var`
-    /// does, so a long number written in a loop is scanned once.
-    fn load_str(&mut self, at: u32, work: &mut u64) {
-        let text = &mut self.code.strings[at as usize];
-        if text.prepare_number(&mut self.number, work) {
-            self.stack.push(string(text.clone()));
-        } else {
-            self.pending = Some(Pending::Load(Source::Str(at)));
-        }
-    }
-
-    /// Push element `key` of array `id`, prepared where it lives as
-    /// `load_var` does, with the key looked up once.
-    fn load_elem(&mut self, id: usize, key: Text, work: &mut u64) {
-        let slot = self.arrays.items[id].entry(&key, || Value::Uninit);
-        if slot.prepare_number(&mut self.number, work) {
-            self.stack.push(slot.clone());
-        } else {
-            self.pending = Some(Pending::Load(Source::Elem { id, key }));
+        self.record.texts_mut().for_each(adopt);
+        self.code.strings.iter_mut().for_each(adopt);
+        if let Some((id, key)) = &self.last_elem {
+            let element = self
+                .arrays
+                .items
+                .get_mut(*id)
+                .and_then(|items| items.get_mut(key));
+            if let Some(text) = element.and_then(Value::text_mut) {
+                adopt(text);
+            }
         }
     }
 
@@ -1473,14 +1466,20 @@ impl Machine {
         self.pc += 1;
         match op {
             Op::Num(value) => self.stack.push(Value::Num(value)),
-            Op::Str(at) => self.load_str(at, work),
+            Op::Str(at) => {
+                let text = self.code.strings[at as usize].clone();
+                self.stack.push(string(text));
+            }
             Op::Uninit => self.stack.push(Value::Uninit),
             Op::MatchRecord(at) => {
                 self.record_text()?;
                 self.regexes.get(&self.code.strings[at as usize])?;
                 self.pending = Some(Pending::MatchRecord(at as usize));
             }
-            Op::Load(var) => self.load_var(var, work)?,
+            Op::Load(var) => {
+                let value = self.load(var)?;
+                self.stack.push(value);
+            }
             Op::Store(var) => {
                 let value = self.pop();
                 self.store(var, value.clone())?;
@@ -1494,10 +1493,8 @@ impl Machine {
             }
             Op::LoadField => {
                 let index = to_int(self.pop().num());
-                if index < 0 {
-                    return Err(format!("awk: trying to access field {index}").into_bytes());
-                }
-                self.load_field(index, work);
+                let value = self.get_field(index)?;
+                self.stack.push(value);
             }
             Op::StoreField => {
                 let value = self.pop();
@@ -1545,7 +1542,9 @@ impl Machine {
             Op::LoadElem(arr) => {
                 let key = self.pop_text();
                 let id = self.array(arr);
-                self.load_elem(id, key, work);
+                let value = self.arrays.items[id].entry(&key, || Value::Uninit).clone();
+                self.stack.push(value);
+                self.last_elem = Some((id, key));
             }
             Op::StoreElem(arr) => {
                 let value = self.pop();
@@ -1663,7 +1662,7 @@ impl Machine {
                     self.pc = to as usize;
                 }
             }
-            Op::Arg(var) => self.arg(var, work)?,
+            Op::Arg(var) => self.arg(var)?,
             Op::Call(function, count) => self.call(function, count as usize)?,
             Op::Return => {
                 let value = self.pop();
@@ -1953,20 +1952,21 @@ impl Machine {
 
     /// A bare name passed to a function: its array when it holds one or
     /// was never assigned (the callee may subscript it), else its value.
-    fn arg(&mut self, var: Var, work: &mut u64) -> Step {
+    fn arg(&mut self, var: Var) -> Step {
         let array = match self.slot(var) {
             Some(slot) => slot.array.is_some() || slot.scalar.is_none(),
             None => false,
         };
-        if !array {
-            return self.load_var(var, work);
-        }
-        let arr = match var {
-            Var::Local(index) => Arr::Local(index),
-            Var::Global(index) => Arr::Global(index),
-            _ => unreachable!("counters hold no array"),
+        let value = if array {
+            let arr = match var {
+                Var::Local(index) => Arr::Local(index),
+                Var::Global(index) => Arr::Global(index),
+                _ => unreachable!("counters hold no array"),
+            };
+            Value::Array(self.array(arr))
+        } else {
+            self.load(var)?
         };
-        let value = Value::Array(self.array(arr));
         self.stack.push(value);
         Ok(())
     }

@@ -160,6 +160,23 @@ impl Text {
             })
     }
 
+    /// Whether a numeric read needs a scan first: the text is shared, its
+    /// number not yet worked out, and may read past `QUICK` bytes.
+    #[inline]
+    pub(super) fn needs_scan(&self) -> bool {
+        matches!(self.store, Store::Shared { .. }) && !self.reads_quickly()
+    }
+
+    /// Whether both texts are the same bytes of the same buffer.
+    pub(super) fn same_place(&self, other: &Text) -> bool {
+        match (self.buffer(), other.buffer()) {
+            (Some((left, at)), Some((right, other_at))) => {
+                Arc::ptr_eq(left, right) && at == other_at
+            }
+            _ => false,
+        }
+    }
+
     /// Work out the number ahead of use, within `work`: a text whose
     /// number may read past `QUICK` bytes resumes `scan` across calls and
     /// keeps what it finds; any other is read when it is used.
@@ -473,6 +490,25 @@ impl Value {
         match self {
             Value::Str(raw) | Value::Strnum(raw) => raw.prepare_number(scan, work),
             _ => true,
+        }
+    }
+
+    #[inline]
+    pub(super) fn needs_scan(&self) -> bool {
+        self.text().is_some_and(Text::needs_scan)
+    }
+
+    pub(super) fn text(&self) -> Option<&Text> {
+        match self {
+            Value::Str(text) | Value::Strnum(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(super) fn text_mut(&mut self) -> Option<&mut Text> {
+        match self {
+            Value::Str(text) | Value::Strnum(text) => Some(text),
+            _ => None,
         }
     }
 
