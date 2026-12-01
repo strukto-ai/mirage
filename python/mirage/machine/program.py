@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextvars import Context
 from dataclasses import replace
 
@@ -143,7 +143,9 @@ async def run_program(
     ``kill`` stopped the runner with a signal other than KILL, the group
     gets that signal first (``end_tree``), so the program's handlers get
     to run, and a ``direct`` child that exits on its own then leaves its
-    status with the runner.
+    status with the runner. A cancel that arrives while the child starts
+    takes the same path once the start is done, since the child already
+    runs its program by then.
 
     Args:
         executable (str): the program (``docker``, ``sandlock``, a host
@@ -186,19 +188,21 @@ async def run_program(
 
     args, handed = _extra_channel(extra_input, args)
     try:
-        process, transport = await _spawn(
-            executable,
-            args,
-            cwd=cwd,
-            env=env,
-            exited=exited,
-            pass_fds=handed,
-            stdin=(
-                asyncio.subprocess.PIPE
-                if stdin is not None
-                else asyncio.subprocess.DEVNULL
-            ),
-            stderr=asyncio.subprocess.PIPE,
+        process, transport, cancel = await _spawn_through_cancel(
+            _spawn(
+                executable,
+                args,
+                cwd=cwd,
+                env=env,
+                exited=exited,
+                pass_fds=handed,
+                stdin=(
+                    asyncio.subprocess.PIPE
+                    if stdin is not None
+                    else asyncio.subprocess.DEVNULL
+                ),
+                stderr=asyncio.subprocess.PIPE,
+            )
         )
     except FileNotFoundError:
         if hint is None:
@@ -271,6 +275,8 @@ async def run_program(
     reading = asyncio.create_task(read_into(process.stdout, watched(output)))
     erring = asyncio.create_task(read_into(process.stderr, watched(errors)))
     try:
+        if cancel is not None:
+            raise cancel
         await asyncio.gather(reading, erring, feeding, waiting)
     except BaseException:
         signum = stop_signal(runner)
@@ -806,6 +812,44 @@ async def _spawn(
         pass_fds=pass_fds,
     )
     return asyncio.subprocess.Process(transport, protocol, loop), transport
+
+
+async def _spawn_through_cancel(
+    spawning: Coroutine[
+        None,
+        None,
+        tuple[asyncio.subprocess.Process, asyncio.SubprocessTransport],
+    ],
+) -> tuple[
+    asyncio.subprocess.Process,
+    asyncio.SubprocessTransport,
+    asyncio.CancelledError | None,
+]:
+    """``_spawn``'s child and transport, and the cancel that arrived while
+    it started, if one did.
+
+    The child runs its program before asyncio has connected its pipes,
+    and a cancel during that wait has asyncio kill the child outright, so
+    a signal the program handles never reaches it and the runner never
+    learns how it ended. The start runs to its end instead, and the
+    caller stops the child as it stops one cancelled while running. A
+    start that failed raises the cancel, if one came, since nothing ran.
+
+    Args:
+        spawning (Coroutine[None, None, tuple[asyncio.subprocess.Process,
+            asyncio.SubprocessTransport]]): the ``_spawn`` call.
+    """
+    starting = asyncio.create_task(spawning)
+    cancel: asyncio.CancelledError | None = None
+    while not starting.done():
+        try:
+            await asyncio.wait([starting])
+        except asyncio.CancelledError as exc:
+            cancel = exc
+    if cancel is not None and starting.exception() is not None:
+        raise cancel
+    process, transport = starting.result()
+    return process, transport, cancel
 
 
 def _extra_channel(
