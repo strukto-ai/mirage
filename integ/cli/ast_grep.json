@@ -845,6 +845,19 @@
         "stdout": "src/b.py:2:    print(42)\nsrc/b.py:2:    print(42)\n",
         "stderr": "Debug Pattern:\ncall\n  identifier print\n  argument_list\n    (\n    MetaVar $A\n    )\n\nDebug AST:\nmodule (0,0)-(0,9)\n  print_statement (0,0)-(0,9)\n    argument: parenthesized_expression (0,5)-(0,9)\n      ERROR (0,6)-(0,7)\n        ERROR (0,6)-(0,7)\n      identifier (0,7)-(0,8)\n\nDebug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list))))\nERROR: gone.py: No such file or directory (os error 2)\nerror: the following required arguments were not provided:\n  --lang <LANG>\n\nUsage: ast-grep run --lang <LANG> --debug-query[=<format>] <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
       }
+    },
+    {
+      "id": "ast_grep_requires_before_the_line_then_required_if",
+      "seq": 568815,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -U --debug-query --selector call src/b.py",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "error: the following required arguments were not provided:\n  --lang <LANG>\n  --pattern <PATTERN>\n  --rewrite <FIX>\n\nUsage: ast-grep run --lang <LANG> --update-all --debug-query[=<format>] --rewrite <FIX> <--pattern <PATTERN>|--selector <KIND>|--strictness <STRICTNESS>|--kind <KIND>> <PATHS>...\n\nFor more information, try '--help'.\n"
+      }
     }
   ]
 }
