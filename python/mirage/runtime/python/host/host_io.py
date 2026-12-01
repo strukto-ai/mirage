@@ -54,8 +54,10 @@ T = TypeVar("T")
 # the lines it prints. Under a mount at `/` each of those is a mounted
 # path, and routing it sends the loop that serves the call back into the
 # workspace to wait on itself. That code runs in the coroutine the bridge
-# started for the call (`SERVING`), which is a context it keeps wherever
-# it is run, so no other thread's call is let through for it.
+# started for the call, or in the one an async caller awaits, which the
+# workspace marks where it takes the call (`serving`); either is a
+# context it keeps wherever it is run, so no other thread's call is let
+# through for it.
 _lock = Lock()
 _depth = 0
 
