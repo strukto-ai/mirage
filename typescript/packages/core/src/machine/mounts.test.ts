@@ -527,7 +527,7 @@ const REFUSED = [
     'give session second a machine of its own\n',
 ]
 
-function opAnswer(sessionId: string, path: string, outcome: Outcome): Decision {
+function opAnswer(sessionId: string, path: string, outcome: Outcome | null): Decision {
   return {
     id: path,
     sessionId,
@@ -1153,9 +1153,10 @@ describe('MachineMounts', () => {
 
   it.each([
     [[Outcome.ALLOW], []],
+    [[null], []],
     [[], [Outcome.DENY]],
     [[Outcome.ALLOW], [Outcome.ALLOW]],
-  ])('keeps a session with a once answer on a served op apart (%j, %j)', async (held, lacked) => {
+  ])('keeps a session with an unspent ask on a served op apart (%j, %j)', async (held, lacked) => {
     const sandbox = new FakeMachine('ssh')
     const ws = asking(sandbox)
     const first = await ws.session('first')

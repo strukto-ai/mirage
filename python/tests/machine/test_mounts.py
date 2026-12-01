@@ -1042,11 +1042,12 @@ def op_answer(session_id, path, outcome):
     "held,lacked",
     [
         ((Outcome.ALLOW,), ()),
+        ((None,), ()),
         ((), (Outcome.DENY,)),
         ((Outcome.ALLOW,), (Outcome.ALLOW,)),
     ],
 )
-async def test_a_once_answer_on_a_served_op_keeps_its_session_apart(
+async def test_an_unspent_ask_on_a_served_op_keeps_its_session_apart(
     held, lacked
 ):
     sandbox = FakeMachine("ssh")
