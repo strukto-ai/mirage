@@ -785,6 +785,8 @@ async def _spawn(
     so a signal the program handles never reaches it and its runner
     never learns how it ended. That wait runs to its end instead, and
     the caller stops the child as it stops one cancelled while running.
+    The start runs eagerly, so the child forks before anything else on
+    the loop runs, as an awaited start does.
     A cancel before the child exists, during the interpreter check,
     raises at once, and so does one whose start failed.
 
@@ -810,7 +812,7 @@ async def _spawn(
         args = [script, cwd or ".", executable, *args]
         executable, cwd = "/bin/sh", None
     loop = asyncio.get_running_loop()
-    starting = asyncio.create_task(
+    starting = asyncio.Task(
         loop.subprocess_exec(
             lambda: _ExitWatch(exited, limit=STREAM_LIMIT, loop=loop),
             executable,
@@ -822,7 +824,9 @@ async def _spawn(
             stderr=stderr,
             start_new_session=True,
             pass_fds=pass_fds,
-        )
+        ),
+        loop=loop,
+        eager_start=True,
     )
     cancel: asyncio.CancelledError | None = None
     while not starting.done():

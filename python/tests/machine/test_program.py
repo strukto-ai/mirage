@@ -518,7 +518,7 @@ async def test_a_kill_while_the_child_starts_reaches_its_handler(
     )
     runner = _start_runner(
         ProcessTable(bind=run_as_process),
-        f"trap 'exit 3' TERM; echo $$ > {pid_file}; "
+        f"trap 'exit 3' TERM; echo $$ > {shlex.quote(str(pid_file))}; "
         "while :; do sleep 0.05; done",
         True,
     )
@@ -787,7 +787,8 @@ async def test_a_pipe_cancelled_while_it_starts_ends_its_group(
     )
     opening = asyncio.create_task(
         open_program_pipe(
-            "sh", ["-c", f"sleep 30 & echo $! > {pid_file}; wait"]
+            "sh",
+            ["-c", f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}; wait"],
         )
     )
     started = await _wait_for_pid(pid_file)
@@ -857,8 +858,8 @@ async def test_a_program_run_directly_names_its_host_pid(tmp_path, direct):
             None,
             [
                 "-c",
-                f"echo $$ > {pid_file}; "
-                f"while [ ! -e {looked} ]; do sleep 0.01; done",
+                f"echo $$ > {shlex.quote(str(pid_file))}; "
+                f"while [ ! -e {shlex.quote(str(looked))} ]; do sleep 0.01; done",
             ],
             None,
             children=children,
