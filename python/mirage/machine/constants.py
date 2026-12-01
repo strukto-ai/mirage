@@ -129,7 +129,7 @@ SSHFS_SOURCE_PREFIX = "mirage-"
 
 # The keys of a session's record a served machine's view rests on: the
 # narrowing its profile stamps, which no line edits, and the host's standing
-# decisions. A session whose record matches on every one sees what the
+# grants. A session whose record matches on every one sees what the
 # served session sees, so the machine shows it the same mounts.
 VIEW_KEYS = (
     "mount_modes",

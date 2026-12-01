@@ -35,8 +35,9 @@ import {
 import { edquot, enoent } from '../errors/fs.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { Limit, MountMode } from '../types.ts'
-import { Workspace } from '../workspace/workspace/workspace.ts'
-import type { ProfileMount } from '../policy/profile.ts'
+import { Workspace, type Session } from '../workspace/workspace/workspace.ts'
+import { SessionProfile, type ProfileMount } from '../policy/profile.ts'
+import { Outcome, Scope, type Decision } from '../policy/types.ts'
 import type { SessionState } from '../workspace/session/session.ts'
 import { materialize, type ByteSource } from '../io/types.ts'
 import { shellJoin } from '../shell/join.ts'
@@ -489,6 +490,44 @@ function workspace(
       ...(workspaceId === undefined ? {} : { workspaceId }),
     },
   )
+}
+
+function asking(sandbox: FakeMachine): Workspace {
+  return new Workspace(
+    { '/': new RAMVFS(), '/data': new RAMVFS() },
+    {
+      mode: MountMode.WRITE,
+      profiles: {
+        agent: SessionProfile({
+          commands: { '*': 'allow', rm: { decision: 'ask', reason: 'sign-off' } },
+        }),
+      },
+      profile: 'agent',
+      ...on(sandbox),
+    },
+  )
+}
+
+async function askedRm(session: Session, path = '/data/x'): Promise<string> {
+  const result = await session.shell(`rm ${path}`)
+  expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([126, 'rm: Permission denied\n'])
+  return result.decision?.askId ?? ''
+}
+
+function opGrant(sessionId: string, path: string): Decision {
+  return {
+    id: path,
+    sessionId,
+    command: '',
+    argv: [path],
+    cwd: '',
+    paths: [path],
+    reason: 'sign-off',
+    rule: { reason: 'sign-off' },
+    outcome: Outcome.ALLOW,
+    scope: Scope.ONCE,
+    note: '',
+  }
 }
 
 // Whether `run` runs a request with a line's write admission.
@@ -1039,6 +1078,97 @@ describe('MachineMounts', () => {
     expect((await first.shell('python3 job.py')).exitCode).toBe(0)
     await ws.close()
   })
+
+  it('leaves sibling sessions on the machine while an ask is pending', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = asking(sandbox)
+    const first = await ws.session('hermes-default-2222-0')
+    const second = await ws.session('hermes-default-2222-1')
+    expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+    await askedRm(first)
+    const result = await second.shell('python3 job.py')
+    expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+    await ws.close()
+  })
+
+  it.each([
+    [Outcome.DENY, Scope.ONCE],
+    [Outcome.DENY, Scope.SESSION],
+    [Outcome.ALLOW, Scope.ONCE],
+  ])('shares after an answer that grants nothing lasting (%s, %s)', async (outcome, scope) => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = asking(sandbox)
+    const first = await ws.session('first')
+    const second = await ws.session('second')
+    expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+    await ws.decisions.answer(await askedRm(first), outcome, scope)
+    const result = await second.shell('python3 job.py')
+    expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+    await ws.close()
+  })
+
+  it('lets sessions holding one session grant share the machine', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = asking(sandbox)
+    const first = await ws.session('first')
+    const second = await ws.session('second')
+    for (const [session, paths] of [
+      [first, ['/data/x', '/data/y']],
+      [second, ['/data/z']],
+    ] as const) {
+      const asked: string[] = []
+      for (const path of paths) asked.push(await askedRm(session, path))
+      for (const id of asked) await ws.decisions.answer(id, Outcome.ALLOW, Scope.SESSION)
+    }
+    expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+    const result = await second.shell('python3 job.py')
+    expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([0, ''])
+    await ws.close()
+  })
+
+  it('keeps a sibling off the machine without the session grant it holds', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = asking(sandbox)
+    const first = await ws.session('first')
+    const second = await ws.session('second')
+    expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+    await ws.decisions.answer(await askedRm(first), Outcome.ALLOW, Scope.SESSION)
+    const result = await second.shell('python3 job.py')
+    expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([
+      1,
+      "fake: this machine shows session first's view of the workspace; " +
+        'give session second a machine of its own\n',
+    ])
+    await ws.close()
+  })
+
+  it.each([
+    [['/data/x'], [], false],
+    [['/data/x'], ['/data/y'], false],
+    [['/data/x', '/data/y'], ['/data/y', '/data/x'], true],
+  ])(
+    'compares unspent once grants on served ops by path (%j, %j)',
+    async (held, lacked, shared) => {
+      const sandbox = new FakeMachine('ssh')
+      const ws = asking(sandbox)
+      const first = await ws.session('first')
+      const second = await ws.session('second')
+      expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+      ws.getSession('first').decisions = held.map((path) => opGrant('first', path))
+      ws.getSession('second').decisions = lacked.map((path) => opGrant('second', path))
+      const result = await second.shell('python3 job.py')
+      expect([result.exitCode, DEC.decode(result.stderr)]).toEqual(
+        shared
+          ? [0, '']
+          : [
+              1,
+              "fake: this machine shows session first's view of the workspace; " +
+                'give session second a machine of its own\n',
+            ],
+      )
+      await ws.close()
+    },
+  )
 
   it('lets sessions share whatever order their mounts were listed in', async () => {
     const sandbox = new FakeMachine('ssh')

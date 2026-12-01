@@ -31,6 +31,8 @@ import { FileType } from '../types.ts'
 import { readerOf, type Files } from '../workspace/files.ts'
 import type { MountRow } from '../workspace/types.ts'
 import type { SessionState } from '../workspace/session/session.ts'
+import { ruleToDict } from '../workspace/session/serialize.ts'
+import { Outcome, Scope } from '../policy/types.ts'
 import { refusedRun, restrictedMountsFor, type WorkspaceBinding } from '../runtime/binding.ts'
 import { CANNOT_EXECUTE_STATUS } from '../shell/constants.ts'
 import type { MachinePipe, MountType, Transport } from './types.ts'
@@ -108,9 +110,26 @@ const ENCODER = new TextEncoder()
  * login, port forward and reconnect is a session of its own, so a machine
  * compares views, not sessions: one whose view matches the session it first
  * served runs there too, and that session stays the one compared against. Keys compare in any order, as Python's dicts do.
+ *
+ * Its decisions are the grants it holds: every session-scope allow, by rule,
+ * and every unspent once allow asked about an op, by rule and path, which a
+ * served op could spend. A question, a denial and a once allow for a command or
+ * a line grant nothing lasting.
  */
 function viewOf(session: SessionState): string {
+  const grants = new Set(
+    session.decisions
+      .filter(
+        (d) =>
+          d.outcome === Outcome.ALLOW &&
+          (d.scope === Scope.SESSION || (d.command === '' && d.cwd === '')),
+      )
+      .map((d) =>
+        JSON.stringify([ruleToDict(d.rule), d.scope === Scope.SESSION ? [] : d.argv], keysInOrder),
+      ),
+  )
   const record = session.toDict(false)
+  record.decisions = [...grants].sort(compareCodePoints)
   return JSON.stringify(
     VIEW_KEYS.map((key) => record[key] ?? null),
     keysInOrder,
