@@ -30,3 +30,13 @@ it('decodes adjacent encoded subject words for listing and display', () => {
     '=?unknown?Q?word?=',
   )
 })
+
+it.each([
+  ['=?US-ASCII?Q?Meeting_notes?=', 'Meeting notes'],
+  ['=?us-ascii?Q?=FF?=', '=?us-ascii?Q?=FF?='],
+  ['=?ASCII?B?/w==?=', '=?ASCII?B?/w==?='],
+  ['=?ANSI_X3.4-1968?Q?=FF?=', '=?ANSI_X3.4-1968?Q?=FF?='],
+  ['=?utf-8?B?8J+YgA==?=', '😀'],
+])('honors the charset of %s', (value, expected) => {
+  expect(extractHeader([{ name: 'Subject', value }], 'Subject')).toBe(expected)
+})

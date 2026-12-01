@@ -226,3 +226,20 @@ def test_folded_subject_and_unknown_encoding():
         )
         == "=?unknown?Q?word?="
     )
+
+
+@pytest.mark.parametrize(
+    ("subject", "expected"),
+    [
+        ("=?US-ASCII?Q?Meeting_notes?=", "Meeting notes"),
+        ("=?us-ascii?Q?=FF?=", "=?us-ascii?Q?=FF?="),
+        ("=?ASCII?B?/w==?=", "=?ASCII?B?/w==?="),
+        ("=?ANSI_X3.4-1968?Q?=FF?=", "=?ANSI_X3.4-1968?Q?=FF?="),
+        ("=?utf-8?B?8J+YgA==?=", "😀"),
+    ],
+)
+def test_subject_charset(subject, expected):
+    assert (
+        _extract_header([{"name": "Subject", "value": subject}], "Subject")
+        == expected
+    )

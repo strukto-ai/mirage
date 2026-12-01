@@ -166,6 +166,8 @@ def _decoded_subject(value: str) -> str:
                 else quopri.decodestring(payload.replace("_", " "))
             )
             decoded = data.decode(charset)
+            # Some Python codecs can return text the UTF-8 listing cannot store.
+            decoded.encode("utf-8")
         except (ValueError, LookupError):
             return match[0]
         if any(ch in decoded for ch in "\r\n\0"):

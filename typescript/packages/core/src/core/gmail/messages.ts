@@ -144,6 +144,9 @@ function decodedSubject(value: string): string {
                   ),
                 (c) => c.charCodeAt(0),
               )
+        // TextDecoder maps these ASCII labels to Windows-1252. MIME ASCII is 7-bit.
+        if (/^(?:us-ascii|ascii|ansi_x3\.4-1968)$/i.test(charset) && bytes.some((b) => b > 0x7f))
+          return word
         const decoded = new TextDecoder(charset, { fatal: true }).decode(bytes)
         if (decoded.includes('\r') || decoded.includes('\n') || decoded.includes('\0')) return word
         const prefix = end === offset ? '' : space
