@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createServer, type AddressInfo, type Server } from 'node:net'
+import { createServer, type Server } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
 import {
@@ -257,14 +257,16 @@ async function hasLoopback6(): Promise<boolean> {
   return ok
 }
 
-function portOf(server: Server): number {
-  return (server.address() as AddressInfo).port
-}
-
 // Listen on [::1] at each of the fake's first `times` ports just before the
-// fake does, as another process holding them would.
-function holdLoopback6(fake: FakeDrive9, times: number): Server[] {
-  const held: Server[] = []
+// fake does, as another process holding them would. A port the kernel hands
+// out again keeps the listener it already has. Answers the listeners by port
+// and the port of each try refused.
+function holdLoopback6(
+  fake: FakeDrive9,
+  times: number,
+): { held: Map<number, Server>; tried: number[] } {
+  const held = new Map<number, Server>()
+  const tried: number[] = []
   const loopback6 = (fake as unknown as { loopback6: Server }).loopback6
   const listen = loopback6.listen.bind(loopback6) as (
     port: number,
@@ -276,13 +278,15 @@ function holdLoopback6(fake: FakeDrive9, times: number): Server[] {
     host: string,
     done: () => void,
   ) => {
-    if (held.length === times) return listen(port, host, done)
+    if (tried.length === times) return listen(port, host, done)
+    tried.push(port)
+    if (held.has(port)) return listen(port, host, done)
     const holder = createServer()
-    held.push(holder)
+    held.set(port, holder)
     holder.listen(port, '::1', () => listen(port, host, done))
     return loopback6
   }) as never)
-  return held
+  return { held, tried }
 }
 
 // The objects' `localhost` resolves to ::1 first on most hosts. A fake that
@@ -302,29 +306,27 @@ describe('the drive9 fake', () => {
   it('takes another port when [::1] holds its own', async (ctx) => {
     if (!(await hasLoopback6())) ctx.skip()
     const fake = new FakeDrive9()
-    const held = holdLoopback6(fake, 1)
+    const { held, tried } = holdLoopback6(fake, 1)
     await fake.start()
     try {
-      expect(held).toHaveLength(1)
-      expect(held.map((holder) => `http://127.0.0.1:${String(portOf(holder))}`)).not.toContain(
-        fake.url,
-      )
+      expect(tried).toHaveLength(1)
+      expect(tried.map((port) => `http://127.0.0.1:${String(port)}`)).not.toContain(fake.url)
     } finally {
       await fake.close()
-      await Promise.all(held.map(closeServer))
+      await Promise.all([...held.values()].map(closeServer))
     }
   })
 
   it('gives up once [::1] holds every port it tries', async (ctx) => {
     if (!(await hasLoopback6())) ctx.skip()
     const fake = new FakeDrive9()
-    const held = holdLoopback6(fake, PORT_ATTEMPTS)
+    const { held, tried } = holdLoopback6(fake, PORT_ATTEMPTS)
     try {
       await expect(fake.start()).rejects.toThrow('EADDRINUSE')
-      expect(held).toHaveLength(PORT_ATTEMPTS)
+      expect(tried).toHaveLength(PORT_ATTEMPTS)
       expect((fake as unknown as { server: Server }).server.listening).toBe(false)
     } finally {
-      await Promise.all(held.map(closeServer))
+      await Promise.all([...held.values()].map(closeServer))
     }
   })
 })

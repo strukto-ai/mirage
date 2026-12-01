@@ -331,27 +331,35 @@ async def test_the_fake_serves_objects_on_each_address_localhost_names(drive9):
 
 def _hold_loopback6(
     monkeypatch: pytest.MonkeyPatch, times: int
-) -> list[socket.socket]:
+) -> tuple[dict[int, socket.socket], list[int]]:
     """Listen on ``[::1]`` at each of the fake's first ``times`` ports just
-    before the fake does, as another process holding them would.
+    before the fake does, as another process holding them would. A port
+    the kernel hands out again keeps the listener it already has.
 
     Args:
         monkeypatch (pytest.MonkeyPatch): patches the fake's site class.
-        times (int): how many of its ports to take.
+        times (int): how many of its tries to refuse.
+
+    Returns:
+        tuple[dict[int, socket.socket], list[int]]: the listeners by port,
+        and the port of each try refused.
     """
-    held: list[socket.socket] = []
+    held: dict[int, socket.socket] = {}
+    tried: list[int] = []
 
     class Site(web.TCPSite):
         async def start(self) -> None:
-            if self._host == "::1" and len(held) < times:
-                holder = socket.socket(socket.AF_INET6)
-                holder.bind(("::1", self._port))
-                holder.listen()
-                held.append(holder)
+            if self._host == "::1" and len(tried) < times:
+                tried.append(self._port)
+                if self._port not in held:
+                    holder = socket.socket(socket.AF_INET6)
+                    holder.bind(("::1", self._port))
+                    holder.listen()
+                    held[self._port] = holder
             await super().start()
 
     monkeypatch.setattr(web, "TCPSite", Site)
-    return held
+    return held, tried
 
 
 def test_the_fake_takes_another_port_when_loopback6_holds_its_own(
@@ -359,14 +367,13 @@ def test_the_fake_takes_another_port_when_loopback6_holds_its_own(
 ):
     if not _has_loopback6():
         pytest.skip("no IPv6 loopback, so localhost is 127.0.0.1 alone")
-    held = _hold_loopback6(monkeypatch, 1)
+    held, tried = _hold_loopback6(monkeypatch, 1)
     try:
         with serve() as fake:
-            assert len(held) == 1
-            port = held[0].getsockname()[1]
-            assert fake.url != f"http://127.0.0.1:{port}"
+            assert len(tried) == 1
+            assert fake.url != f"http://127.0.0.1:{tried[0]}"
     finally:
-        for holder in held:
+        for holder in held.values():
             holder.close()
 
 
@@ -375,16 +382,16 @@ def test_the_fake_gives_up_once_loopback6_holds_every_port_it_tries(
 ):
     if not _has_loopback6():
         pytest.skip("no IPv6 loopback, so localhost is 127.0.0.1 alone")
-    held = _hold_loopback6(monkeypatch, PORT_ATTEMPTS)
+    held, tried = _hold_loopback6(monkeypatch, PORT_ATTEMPTS)
     try:
         with pytest.raises(OSError) as refused:
             with serve():
                 pass
         assert refused.value.errno == errno.EADDRINUSE
-        assert len(held) == PORT_ATTEMPTS
-        for holder in held:
+        assert len(tried) == PORT_ATTEMPTS
+        for port in held:
             with socket.socket() as probe:
-                probe.bind(("127.0.0.1", holder.getsockname()[1]))
+                probe.bind(("127.0.0.1", port))
     finally:
-        for holder in held:
+        for holder in held.values():
             holder.close()
