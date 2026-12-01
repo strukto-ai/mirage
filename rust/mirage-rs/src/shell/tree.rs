@@ -810,6 +810,18 @@ impl Tree {
             || self.error.as_ref().is_some_and(|refusal| refusal.eof)
             || self.heredocs.iter().any(|heredoc| !heredoc.terminated)
     }
+
+    /// The heredoc whose body the input ended in: its delimiter, and
+    /// whether a line's leading tabs go before it is compared (`<<-`).
+    /// Until a line starting with the delimiter comes, every line is
+    /// more of that body, so a reader need not parse the input again.
+    pub fn awaited(&self) -> Option<(&[u8], bool)> {
+        self.heredocs
+            .iter()
+            .filter(|heredoc| !heredoc.terminated)
+            .min_by_key(|heredoc| heredoc.body_start)
+            .map(|heredoc| (heredoc.delimiter.as_slice(), heredoc.dash))
+    }
 }
 
 /// `KINDS`' names sorted, with their ids.

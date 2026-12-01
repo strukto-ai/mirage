@@ -16,6 +16,7 @@ import { resolvePathStat } from '../../../../commands/builtin/utils/paths.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
 import type { SharedInput } from '../../../../io/async_line_iterator.ts'
+import { checkMemory } from '../../../../io/memory.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { parseShell } from '../../../../rs/shell.ts'
@@ -29,6 +30,7 @@ import {
 } from '../../../../shell/constants.ts'
 import { NodeType as NT } from '../../../../shell/types.ts'
 import { FileType } from '../../../../types.ts'
+import type { PolicyDecision } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -182,16 +184,23 @@ export const ARRAY_REFUSAL_STATUS = 1
  * stopped. Each command keeps its rows in the script, so its diagnostics and
  * `$LINENO` count from the script's first line. A command bash cannot parse
  * ends the shell after its refusal, as `exit` and `set -e` do; a blank or
- * comment line leaves `$?`. `execute` runs one command in the shell, on
- * `source`. Mirrors Python's run_input.
+ * comment line leaves `$?`. Inside a heredoc's body only a line that could
+ * end it is parsed again, and the command read so far counts against the
+ * memory budget as reading the whole input did; `signal` stops a read that
+ * waits for input. `execute` runs one command in the shell, on
+ * `source`. The result carries the status of the last command that ran and
+ * the latest policy decision that refused one, as merging the results of a
+ * `-c` string keeps it. Mirrors Python's run_input.
  */
 export async function runInput(
   execute: (text: string) => Promise<IOResult>,
   session: SessionState,
   source: SharedInput,
+  signal: AbortSignal | null = null,
 ): Promise<IOResult> {
   let row = 0
   let status = 0
+  let decision: PolicyDecision | null = null
   const stdout: Uint8Array[] = []
   const stderr: Uint8Array[] = []
   session.shellExited = false
@@ -199,17 +208,27 @@ export async function runInput(
   const exited = (): boolean => session.shellExited
   while (!exited()) {
     let text = ''
+    let size = 0
     let rows = 0
+    let parsed = 0
     let tree: ShellTree | null = null
+    let awaited: ShellTree['awaits'] = null
     for (;;) {
-      const line = await source.lines.readline()
+      const line = await source.lines.readline(signal ?? undefined)
       if (line === null) break
-      text += `${decodeText(line)}\n`
+      size += line.byteLength + 1
+      checkMemory(size)
+      const decoded = decodeText(line)
+      text += `${decoded}\n`
       rows += 1
-      tree = parseShell(text, expandingAliases(session), session.shopts.extglob ?? false)
+      if (awaited !== null && !closesBody(decoded, awaited)) continue
+      tree = parseInput(text, session)
+      parsed = rows
+      awaited = tree.awaits
       if (!tree.readsOn) break
     }
     if (tree === null) break
+    if (parsed !== rows) tree = parseInput(text, session)
     const commands = tree.rootNode.children.some(
       (child) => child.isNamed && child.type !== NT.COMMENT,
     )
@@ -221,6 +240,7 @@ export async function runInput(
     row += rows
     if (commands || exited()) status = io.exitCode
     else restoreStatus(session, held, session.statusWriter)
+    if (io.decision !== null) decision = io.decision
     const refusal = tree.error
     if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
   }
@@ -230,5 +250,17 @@ export async function runInput(
     stdout: out.length > 0 ? out : null,
     stderr: err.length > 0 ? err : null,
     exitCode: status,
+    decision,
   })
+}
+
+function parseInput(text: string, session: SessionState): ShellTree {
+  return parseShell(text, expandingAliases(session), session.shopts.extglob ?? false)
+}
+
+function closesBody(
+  line: string,
+  awaited: { readonly delimiter: string; readonly dash: boolean },
+): boolean {
+  return (awaited.dash ? line.replace(/^\t+/, '') : line).startsWith(awaited.delimiter)
 }
