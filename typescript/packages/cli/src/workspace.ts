@@ -611,19 +611,46 @@ async function deleteCmd(ids: string[]): Promise<void> {
   const deleted: Record<string, unknown>[] = []
   let failed = 0
   for (const id of ids) {
-    const r = await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`)
-    const text = await r.text()
+    let r: Response
+    let text: string
+    try {
+      r = await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`)
+      text = await r.text()
+    } catch (e) {
+      failed += 1
+      const err = e as Error
+      const reason =
+        err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message
+      process.stderr.write(`${id}: ${reason}\n`)
+      continue
+    }
     if (r.status >= 400) {
       failed += 1
       process.stderr.write(`${id}: error ${String(r.status)}: ${errorMessage(text)}\n`)
       continue
     }
-    const body = text === '' ? {} : (JSON.parse(text) as Record<string, unknown>)
-    deleted.push({ id, ...body })
+    deleted.push({ id, ...deletedBody(text) })
   }
   if (deleted.length > 0) header(`deleted ${deletedNames(deleted)}`)
   emit({ items: deleted }, formatDeleted)
   if (failed > 0) process.exitCode = 2
+}
+
+/**
+ * The fields a delete answered with, or none when its body is empty or not a
+ * JSON object, such as a proxy's page: the delete succeeded either way.
+ */
+function deletedBody(text: string): Record<string, unknown> {
+  if (text === '') return {}
+  let body: unknown
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return {}
+  }
+  return typeof body === 'object' && body !== null && !Array.isArray(body)
+    ? (body as Record<string, unknown>)
+    : {}
 }
 
 function deletedNames(deleted: Record<string, unknown>[]): string {

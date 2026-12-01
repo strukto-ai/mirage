@@ -141,6 +141,10 @@ class _FakeClient:
                 for name, part in files.items()
             }
         self.calls.append((method, path, kwargs))
+        if path.endswith("/dropped"):
+            raise httpx.RemoteProtocolError(
+                "Server disconnected without sending a response."
+            )
         return self.answers.get(path, self.answer)
 
 
@@ -430,6 +434,24 @@ def test_delete_goes_on_past_a_failure_and_exits_2(fake):
     ]
     assert json.loads(result.stdout) == {"items": [{"id": "a"}, {"id": "b"}]}
     assert result.stderr == "missing: error 404: no workspace missing\n"
+
+
+def test_delete_goes_on_past_a_dropped_connection(fake):
+    fake.answer = _FakeResponse(204, b"")
+    fake.answers["/v1/workspaces/proxied"] = _FakeResponse(
+        200, b"<html>ok</html>"
+    )
+    result = CliRunner().invoke(
+        workspace_cli.app, ["delete", "a", "dropped", "proxied", "b"]
+    )
+    assert result.exit_code == 2
+    assert fake.calls[-1][1] == "/v1/workspaces/b"
+    assert json.loads(result.stdout) == {
+        "items": [{"id": "a"}, {"id": "proxied"}, {"id": "b"}]
+    }
+    assert result.stderr == (
+        "dropped: Server disconnected without sending a response.\n"
+    )
 
 
 def test_the_list_shows_each_workspace_status():

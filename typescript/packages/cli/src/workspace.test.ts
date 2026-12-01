@@ -209,13 +209,21 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         }
         return
       }
-      // As the console answers a delete: no body.
       if (req.method === 'DELETE' && url.endsWith('/missing')) {
         res
           .writeHead(404, { 'content-type': 'application/json' })
           .end('{"error":{"code":"not_found","message":"no workspace missing"}}')
         return
       }
+      if (req.method === 'DELETE' && url.endsWith('/dropped')) {
+        req.socket.destroy()
+        return
+      }
+      if (req.method === 'DELETE' && url.endsWith('/proxied')) {
+        res.writeHead(200, { 'content-type': 'text/html' }).end('<html>ok</html>')
+        return
+      }
+      // As the console answers a delete: no body.
       if (req.method === 'DELETE') {
         res.writeHead(204).end()
         return
@@ -389,6 +397,24 @@ describe('mirage workspace delete', () => {
       ])
       expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'b' }] })
       expect(stderr).toBe('missing: error 404: no workspace missing\n')
+    } finally {
+      server.close()
+    }
+  })
+
+  it('goes on past a dropped connection and counts a non-JSON answer as deleted', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(
+        ['workspace', 'delete', 'a', 'dropped', 'proxied', 'b'],
+        { MIRAGE_HOME: home, MIRAGE_DAEMON_URL: url },
+      )
+      expect(code).toBe(2)
+      expect(seen.map((s) => s.url)).toContain('/v1/workspaces/b')
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'proxied' }, { id: 'b' }] })
+      expect(stderr).toMatch(/^dropped: fetch failed: .+\n$/)
     } finally {
       server.close()
     }

@@ -14,12 +14,14 @@
 
 import codecs
 import json
+import logging
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import quote
 
+import httpx
 import typer
 import yaml
 
@@ -38,6 +40,8 @@ from mirage.cli.settings import header, is_local_url, resolve_workspace
 from mirage.cli.vfs import WORKSPACE
 from mirage.utils.ids import new_workspace_id
 from mirage.utils.yaml import parse_yaml
+
+logger = logging.getLogger(__name__)
 
 app = typer.Typer(no_args_is_help=True, help="Manage workspaces.")
 
@@ -467,9 +471,14 @@ def delete_cmd(
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
         for workspace_id in workspace_ids:
-            r = client.request(
-                "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
-            )
+            try:
+                r = client.request(
+                    "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
+                )
+            except httpx.HTTPError as exc:
+                failed += 1
+                typer.echo(f"{workspace_id}: {exc}", err=True)
+                continue
             if r.status_code >= 400:
                 failed += 1
                 typer.echo(
@@ -478,13 +487,30 @@ def delete_cmd(
                     err=True,
                 )
                 continue
-            body = cast(dict[str, Any], r.json()) if r.content else {}
-            deleted.append({"id": workspace_id, **body})
+            deleted.append({"id": workspace_id, **_deleted_body(r)})
     if deleted:
         header(f"deleted {_deleted_names(deleted)}")
     emit({"items": deleted}, human=_format_deleted)
     if failed:
         raise typer.Exit(code=2)
+
+
+def _deleted_body(r: httpx.Response) -> dict[str, Any]:
+    """The fields a delete answered with, or none when its body is empty
+    or not a JSON object, such as a proxy's page: the delete succeeded
+    either way.
+
+    Args:
+        r (httpx.Response): the delete's 2xx answer.
+    """
+    if not r.content:
+        return {}
+    try:
+        body = r.json()
+    except ValueError as exc:
+        logger.debug("delete answer is not JSON: %s", exc)
+        return {}
+    return cast(dict[str, Any], body) if isinstance(body, dict) else {}
 
 
 def _deleted_names(deleted: list[dict[str, Any]]) -> str:
