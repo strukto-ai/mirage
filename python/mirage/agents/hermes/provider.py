@@ -25,11 +25,7 @@ from agent.secret_scope import current_secret_scope_home, get_secret
 from agent.terminal_env_provider import TerminalEnvironmentProvider
 from hermes_cli.plugins import PluginContext
 
-from mirage.agents.hermes.ask import make_ask
 from mirage.agents.hermes.constants import (
-    ASK_TIMEOUT,
-    ASK_TOKEN,
-    ASK_URL,
     BACKEND,
     SESSION_PREFIX,
     SETTING,
@@ -45,7 +41,6 @@ from mirage.agents.hermes.credentials import (
 )
 from mirage.agents.hermes.environment import MirageEnvironment
 from mirage.config import WorkspaceConfig, load_config
-from mirage.policy import AskHandler
 from mirage.secrets.registry import register_secrets
 from mirage.server.workspace_config import build_workspace_from_config
 from mirage.workspace.workspace import Workspace
@@ -64,43 +59,25 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
     ``{from: env, key: NAME}`` read ``get_secret(NAME)`` on hermes'
     thread, and a YAML that would reach a key any other way is refused.
     A workspace closes once no profile uses its keys any more and no
-    task holds a session in it. When an ask endpoint is set, the
-    profile's ``ask`` rules are answered by it and hermes' own
-    dangerous-command guard stands down: one line gets one card.
+    task holds a session in it.
 
     Args:
         config_path (Callable[[], str | None]): Returns the workspace
             YAML's path, read on every call so a changed setting applies.
-        ask_for (Callable[[], AskHandler | None] | None): Returns the
-            handler the ``ask_url`` setting describes, read on every
-            workspace build so a changed setting applies; None means the
-            profile's asks have nobody to answer them.
     """
 
     name = BACKEND
     display_name = "Mirage"
+    skip_container_guards = False
     default_cwd = "/"
 
-    @property
-    def skip_container_guards(self) -> bool:
-        """Whether hermes' own guard stands down: yes when we ask."""
-        return self._ask_for() is not None
-
-    def __init__(
-        self,
-        config_path: Callable[[], str | None],
-        ask_for: Callable[[], AskHandler | None] | None = None,
-    ) -> None:
+    def __init__(self, config_path: Callable[[], str | None]) -> None:
         register_secrets(SOURCE, HermesSourceConfig, fetch_hermes)
         self._config_path = config_path
-        self._ask_for = ask_for or _no_ask
         self._lock = threading.Lock()
         self._workspaces: dict[WorkspaceKey, Future[Workspace]] = {}
         self._serving: dict[str | None, WorkspaceKey] = {}
         self._entering: dict[WorkspaceKey, int] = {}
-        # 一条终端后端共用一个 MirageEnvironment：mount_type mirage 的机器只认一个会话的视图，
-        # Hermes 的 prompt 探测和真正的回合却是两个 task id，各自建环境会互相顶掉。
-        self._environments: dict[WorkspaceKey, MirageEnvironment] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
@@ -136,23 +113,13 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
     ) -> MirageEnvironment:
         key, built, values = self._workspace()
         try:
-            workspace = built.result()
-            with self._lock:
-                environment = self._environments.get(key)
-                if environment is None:
-                    environment = MirageEnvironment(
-                        workspace,
-                        cwd=cwd,
-                        timeout=timeout,
-                        task_id=task_id,
-                        secrets=values,
-                    )
-                    # 会话要活到进程退出，不能因为 Hermes 结束某一次回合就被关掉；
-                    # 真正的关闭在 provider.close()。
-                    environment._original_cleanup = environment.cleanup  # type: ignore[attr-defined]
-                    environment.cleanup = _noop  # type: ignore[method-assign]
-                    self._environments[key] = environment
-            return environment
+            return MirageEnvironment(
+                built.result(),
+                cwd=cwd,
+                timeout=timeout,
+                task_id=task_id,
+                secrets=values,
+            )
         finally:
             with self._lock:
                 self._entering[key] -= 1
@@ -211,10 +178,7 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
             if built is None:
                 # Awaited off the lock, so a slow build holds up no other task.
                 built = asyncio.run_coroutine_threadsafe(
-                    build_owned_workspace(
-                        config, values, on_ask=self._ask_for()
-                    ),
-                    self._owner(),
+                    build_owned_workspace(config, values), self._owner()
                 )
                 self._workspaces[key] = built
             self._entering[key] = self._entering.get(key, 0) + 1
@@ -251,12 +215,6 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
             loop, thread = self._loop, self._thread
             if loop is None or thread is None:
                 return
-            for environment in self._environments.values():
-                try:
-                    environment._original_cleanup()  # type: ignore[attr-defined]
-                except Exception as exc:
-                    logger.warning("closing a mirage environment failed: %r", exc)
-            self._environments.clear()
             for built in self._workspaces.values():
                 self._shut(built)
             self._workspaces.clear()
@@ -289,19 +247,8 @@ def in_use(workspace: Workspace) -> bool:
     )
 
 
-def _no_ask() -> None:
-    return None
-
-
-def _noop() -> None:
-    """占位：共用环境的 cleanup 由 provider.close() 调用原文那次。"""
-    return None
-
-
 async def build_owned_workspace(
-    config: WorkspaceConfig,
-    secrets: Mapping[str, str],
-    on_ask: AskHandler | None = None,
+    config: WorkspaceConfig, secrets: Mapping[str, str]
 ) -> Workspace:
     """Build the workspace a config describes and make the running loop
     its owner, so hermes' threads run its lines there.
@@ -310,11 +257,9 @@ async def build_owned_workspace(
         config (WorkspaceConfig): The workspace YAML, read through hermes.
         secrets (Mapping[str, str]): The values hermes gave for it, which
             its ``hermes`` pointers read.
-        on_ask (AskHandler | None): Who answers the profile's ``ask``
-            rules; None leaves them pending.
     """
     SCOPE.set(secrets)
-    workspace = await build_workspace_from_config(config, on_ask=on_ask)
+    workspace = await build_workspace_from_config(config)
     workspace._sync_bridge.observe()
     return workspace
 
@@ -326,12 +271,5 @@ def register(ctx: PluginContext) -> None:
         ctx (PluginContext): The plugin context hermes passes.
     """
     ctx.register_terminal_environment_provider(
-        MirageTerminalProvider(
-            partial(ctx.get_config, SETTING),
-            lambda: make_ask(
-                ctx.get_config(ASK_URL),
-                ctx.get_config(ASK_TOKEN),
-                ctx.get_config(ASK_TIMEOUT),
-            ),
-        )
+        MirageTerminalProvider(partial(ctx.get_config, SETTING))
     )

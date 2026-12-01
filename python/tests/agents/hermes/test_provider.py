@@ -25,13 +25,6 @@ from agent.secret_scope import reset_secret_scope, set_secret_scope
 
 import mirage.agents.hermes.provider as provider_module
 from mirage.agents.hermes import MirageTerminalProvider, register
-from mirage.agents.hermes.ask import HttpAsk
-
-import pytest
-
-pytest.importorskip("agent.terminal_env_provider")
-
-from mirage.agents.hermes import MirageTerminalProvider, register
 
 WORKSPACE_YAML = """
 processes: workspace
@@ -81,32 +74,6 @@ def test_hermes_approvals_stay_on(config):
     provider = MirageTerminalProvider(lambda: str(config))
     assert provider.skip_container_guards is False
     assert provider.is_remote is True
-
-
-def test_an_ask_endpoint_stands_hermes_guards_down(config):
-    asks = HttpAsk("http://127.0.0.1:9/ask")
-    provider = MirageTerminalProvider(lambda: str(config), lambda: asks)
-    assert provider.skip_container_guards is True
-
-
-def test_register_wires_the_ask_setting(config):
-    ctx = FakeContext(
-        {"config": str(config), "ask_url": "http://127.0.0.1:9/ask"}
-    )
-    register(ctx)
-    [provider] = ctx.providers
-    assert provider.skip_container_guards is True
-
-
-def test_every_task_shares_one_environment(config):
-    """mount_type mirage 的机器只认一个会话视图，所有 task id 必须拿到同一个环境。"""
-    provider = MirageTerminalProvider(lambda: str(config))
-    first = provider.create_environment(cwd="/", timeout=30, task_id="prompt-backend-probe")
-    second = provider.create_environment(cwd="/", timeout=30, task_id="real-turn")
-    try:
-        assert first is second
-    finally:
-        provider.close()
 
 
 def test_tasks_share_one_workspace(config):
