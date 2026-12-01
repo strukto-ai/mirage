@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Who holds each end of the stdin pipes a stuck machine write runs through,
+# printed by a step's stuck report on every driver.
+#
+# A machine write streams its bytes to `cat` on the machine through an exec
+# client on this host (`docker exec -i`, `kubectl exec -i`). When a step hangs
+# with that `cat` still alive, its stdin never reached its end, and one of
+# three places kept it open:
+#   - the driver still holds the write end of the client's stdin;
+#   - the client's stdin has no writer left but the client still runs;
+#   - the container's shim still holds the write end of `cat`'s stdin.
+# A pipe's inode number is the same in every pid namespace, so this host's
+# /proc names the holders of a pipe seen inside the box. Another user's fds
+# (the shim runs as root) take root to read, hence sudo where it needs no
+# password.
+set -u
+
+if [ ! -d /proc/self/fd ]; then
+  echo "--- stdin holders: no /proc on this host"
+  exit 0
+fi
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
+
+pipes=()
+
+echo "--- exec clients on this host: pid, stdin, command"
+while read -r pid args; do
+  stdin=$($SUDO readlink "/proc/$pid/fd/0" 2>/dev/null)
+  echo "$pid ${stdin:-?} $args"
+  case "$stdin" in pipe:*) pipes+=("$stdin") ;; esac
+done < <(ps -eo pid=,args= | awk '$2 ~ /(^|\/)(docker|kubectl)$/ && $3 == "exec"')
+
+# Each process in the box with its stdin; the pid is the box's own.
+box_list='for p in /proc/[0-9]*; do printf "%s %s %s\n" "${p#/proc/}" "$(readlink "$p/fd/0")" "$(tr "\0" " " < "$p/cmdline")"; done'
+box=""
+if [ -n "${MIRAGE_INTEG_DOCKER_CONTAINER:-}" ]; then
+  echo "--- the processes in $MIRAGE_INTEG_DOCKER_CONTAINER: pid, stdin, command"
+  box=$(timeout 20 docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c "$box_list" 2>&1)
+elif [ -n "${MIRAGE_INTEG_KUBERNETES_POD:-}" ]; then
+  echo "--- the processes in pod $MIRAGE_INTEG_KUBERNETES_POD: pid, stdin, command"
+  box=$(timeout 20 kubectl exec "$MIRAGE_INTEG_KUBERNETES_POD" -- sh -c "$box_list" 2>&1)
+fi
+if [ -n "$box" ]; then
+  echo "$box"
+  while read -r _ stdin _; do
+    case "$stdin" in pipe:*) pipes+=("$stdin") ;; esac
+  done <<<"$box"
+fi
+
+[ "${#pipes[@]}" -eq 0 ] && exit 0
+echo "--- who holds those pipes on this host: pipe, pid, name, fd, r/w"
+# One find over every process's fds, matching the pipes by name; the access
+# mode is the low two bits of the fd's flags.
+$SUDO bash -c '
+  want=" $1 "
+  find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -type l -printf "%p %l\n" 2>/dev/null |
+  while read -r link target; do
+    case "$want" in *" $target "*) ;; *) continue ;; esac
+    rest=${link#/proc/}; pid=${rest%%/*}; fd=${link##*/}
+    flags=$(sed -n "s/^flags:[[:space:]]*//p" "/proc/$pid/fdinfo/$fd" 2>/dev/null)
+    case $(( 8#${flags:-0} & 3 )) in 0) mode=r ;; 1) mode=w ;; *) mode=rw ;; esac
+    echo "$target $pid $(cat "/proc/$pid/comm" 2>/dev/null) $fd $mode"
+  done | sort
+' holders "$(printf '%s\n' "${pipes[@]}" | sort -u | tr '\n' ' ')"

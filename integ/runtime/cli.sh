@@ -265,10 +265,10 @@ STUCK_STEP_SECONDS="${STUCK_STEP_SECONDS:-120}"
 
 # Print what a step still running after STUCK_STEP_SECONDS waits on, while
 # it waits: its workspace's lines and processes as the daemon keeps them,
-# the end of the daemon's log, and the processes in the docker box. The
-# CLI's own timeout ends a hung step at five minutes with nothing but
-# "fetch failed"; this names the side it hung on before then. Ended early
-# by a TERM once the step is done.
+# the end of the daemon's log, and the processes in the box with who holds
+# their stdin (stdin-holders.sh). The CLI's own timeout ends a hung step at
+# five minutes with nothing but "fetch failed"; this names the side it hung
+# on before then. Ended early by a TERM once the step is done.
 watch_step() {
   local cli="$1" wsid="$2" label="$3" sleeper
   sleep "$STUCK_STEP_SECONDS" &
@@ -281,11 +281,7 @@ watch_step() {
     $cli workspace list-processes -w "$wsid" </dev/null 2>&1
     echo "--- the last 40 lines of $MIRAGE_HOME/daemon.log"
     tail -n 40 "$MIRAGE_HOME/daemon.log" 2>&1
-    if [ -n "${MIRAGE_INTEG_DOCKER_CONTAINER:-}" ]; then
-      echo "--- the processes in $MIRAGE_INTEG_DOCKER_CONTAINER"
-      docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c \
-        'for p in /proc/[0-9]*; do printf "%s %s\n" "${p#/proc/}" "$(tr "\0" " " < "$p/cmdline")"; done' 2>&1
-    fi
+    bash "$SUITE_DIR/stdin-holders.sh" 2>&1
   } >&2
 }
 

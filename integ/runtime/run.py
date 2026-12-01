@@ -37,7 +37,7 @@ import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
 import weakref  # noqa: E402
-from typing import Any  # noqa: E402
+from typing import Any, TextIO  # noqa: E402
 
 from mirage import (  # noqa: E402
     EXTERNAL_COMMANDS,
@@ -141,6 +141,8 @@ STUCK_STEP_SECONDS = 240.0
 # How long that print waits for the processes running on the machines, since
 # a hung machine may not answer the scan either.
 STUCK_SCAN_SECONDS = 20.0
+# How long it gives stdin-holders.sh, which asks the box too.
+STUCK_HOLDERS_SECONDS = 60.0
 # What a `runtimes` entry needs on this host before it can run. A runtime
 # missing here does not exist on this host (pyodide is typescript's), so
 # its variant is not listed at all.
@@ -1335,12 +1337,35 @@ def _await_chain(task: asyncio.Task[Any]) -> list[str]:
     return lines
 
 
+async def _print_stdin_holders(err: TextIO) -> None:
+    """Print who holds each end of the stdin pipes a stuck machine write
+    runs through (``stdin-holders.sh``), giving it
+    ``STUCK_HOLDERS_SECONDS``.
+
+    Args:
+        err (TextIO): the process's own stderr.
+    """
+    child = await asyncio.create_subprocess_exec(
+        "bash",
+        str(SUITE_DIR / "stdin-holders.sh"),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=err,
+        stderr=err,
+    )
+    try:
+        await asyncio.wait_for(child.wait(), STUCK_HOLDERS_SECONDS)
+    except TimeoutError:
+        child.kill()
+        await child.wait()
+
+
 async def _say_where_stuck(ws: Workspace, where: str) -> None:
     """Print what a step still running after ``STUCK_STEP_SECONDS`` waits
-    on: every task's await chain, every thread's stack and the processes
-    running on the workspace's machines. A step that then hits its line
-    deadline says where it hung. It writes to the process's own stderr,
-    since a host program may hold ``sys.stderr`` meanwhile.
+    on: every task's await chain, every thread's stack, the processes
+    running on the workspace's machines and who holds their stdin. A step
+    that then hits its line deadline says where it hung. It writes to the
+    process's own stderr, since a host program may hold ``sys.stderr``
+    meanwhile.
 
     Args:
         ws (Workspace): the case's workspace.
@@ -1367,7 +1392,7 @@ async def _say_where_stuck(ws: Workspace, where: str) -> None:
             file=err,
             flush=True,
         )
-        return
+        running = []
     for record in running:
         print(
             f"--- {where}: running {record.id.pid} on {record.machine}: "
@@ -1375,6 +1400,7 @@ async def _say_where_stuck(ws: Workspace, where: str) -> None:
             file=err,
             flush=True,
         )
+    await _print_stdin_holders(err)
 
 
 async def _run_step(

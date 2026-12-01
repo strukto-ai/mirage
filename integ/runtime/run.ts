@@ -1265,11 +1265,34 @@ function bashAnswer(command: string, stdin: string | undefined): Promise<Expect>
 }
 
 /**
+ * Print who holds each end of the stdin pipes a stuck machine write runs
+ * through (stdin-holders.sh), giving it STUCK_HOLDERS_MS.
+ */
+async function printStdinHolders(): Promise<void> {
+  const child = spawn('bash', [join(SUITE_DIR, 'stdin-holders.sh')], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+  })
+  const late = setTimeout(() => {
+    child.kill('SIGKILL')
+  }, STUCK_HOLDERS_MS)
+  await new Promise<void>((resolve) => {
+    child.on('close', () => {
+      resolve()
+    })
+    child.on('error', (error) => {
+      process.stderr.write(`--- stdin holders: ${error.message}\n`)
+      resolve()
+    })
+  })
+  clearTimeout(late)
+}
+
+/**
  * Print what a step still running after STUCK_STEP_MS waits on: the event
- * loop's active resources and the processes running on the workspace's
- * machines. A step that then hits its line deadline says where it hung.
- * Node keeps no stack of a pending promise, so the resources stand in for
- * the await chains the python runner prints.
+ * loop's active resources, the processes running on the workspace's
+ * machines and who holds their stdin. A step that then hits its line
+ * deadline says where it hung. Node keeps no stack of a pending promise, so
+ * the resources stand in for the await chains the python runner prints.
  */
 async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
   process.stderr.write(
@@ -1288,13 +1311,13 @@ async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
     process.stderr.write(
       `--- ${where}: the machines' scan did not answer in ${String(STUCK_SCAN_MS / 1000)}s\n`,
     )
-    return
   }
-  for (const record of running) {
+  for (const record of running ?? []) {
     process.stderr.write(
       `--- ${where}: running ${String(record.id.pid)} on ${record.machine}: ${record.command}\n`,
     )
   }
+  await printStdinHolders()
 }
 
 async function runStep(
@@ -1583,6 +1606,8 @@ const STUCK_STEP_MS = 240_000
 // How long that print waits for the processes running on the machines, since
 // a hung machine may not answer the scan either.
 const STUCK_SCAN_MS = 20_000
+// How long it gives stdin-holders.sh, which asks the box too.
+const STUCK_HOLDERS_MS = 60_000
 // What a `runtimes` entry needs on this host before it can run. A runtime
 // missing here does not exist on this host (wasi is python's), so its
 // variant is not listed at all. e2b is left out: E2B's sandbox proxy drops
