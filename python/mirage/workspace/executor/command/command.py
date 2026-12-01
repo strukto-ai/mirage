@@ -26,6 +26,7 @@ from mirage.commands.builtin.generic.crossmount.constants import (
 )
 from mirage.commands.builtin.generic.crossmount.detect import aggregate_for
 from mirage.commands.builtin.generic.crossmount.types import OperandMount
+from mirage.commands.builtin.generic.find import execdir_refusal
 from mirage.commands.builtin.generic.program import (
     PROGRAM_FILE_COMMANDS,
     prepare_program,
@@ -483,6 +484,9 @@ async def _bound_find(
         )
     except UsageError as exc:
         return _failed(cmd_str, exc.exit_code, encode_text(f"{exc}\n"))
+    refused = execdir_refusal(find_expr, env_snapshot(session), utf8)
+    if refused is not None:
+        return _failed(cmd_str, 1, encode_text(refused))
     if find_expr.files0_from is not None:
         listed = await run_listed_find(
             find_expr,

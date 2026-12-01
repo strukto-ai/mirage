@@ -300,4 +300,20 @@ describe('command search on PATH', () => {
       1,
     ])
   })
+  // The refusal comes before any walk, so a find that crosses into a mount
+  // below its start point (each mount's own find, under -prune) is refused
+  // the same way.
+  it('refuses find -execdir across mounts on a PATH with a relative entry', async () => {
+    const ws = new Workspace(
+      { '/data': new RAMVFS(), '/data/inner': new RAMVFS() },
+      { mode: MountMode.EXEC },
+    )
+    await ws.shell('touch /data/a /data/inner/b')
+    const io = await ws.shell(
+      '(export PATH=bin:/usr/bin; find /data -path /data/x -prune -o -execdir echo {} \\;)',
+    )
+    expect([stdoutStr(io), io.exitCode]).toEqual(['', 1])
+    expect(stderrStr(io).startsWith("find: The relative path 'bin' is included")).toBe(true)
+    await ws.close()
+  })
 })

@@ -164,10 +164,11 @@ function parseFlags(bag: Record<string, FlagValue>): FindFlags {
 /**
  * GNU find's refusal of `-execdir` while the PATH it hands its commands holds
  * the working directory (`.` or an empty entry) or a relative entry, the
- * first such entry named; null when it runs. Mirrors Python's
- * `_execdir_refusal`.
+ * first such entry named; null when it runs. GNU refuses before it walks, so
+ * the line refuses it once, whichever mounts the walk would cross. Mirrors
+ * Python's `execdir_refusal`.
  */
-function execdirRefusal(
+export function execdirRefusal(
   expr: FindExpr | null,
   env: Readonly<Record<string, string>> | null,
   utf8: boolean,
@@ -215,10 +216,6 @@ export function findGeneric(
   // Whether the walk reached a -quit, which ends the line.
   quitted?: () => boolean,
 ): Promise<CommandFnResult> {
-  const refused = execdirRefusal(ctx.find ?? null, ctx.env ?? null, utf8Locale(ctx.env))
-  if (refused !== null) {
-    return Promise.resolve([null, new IOResult({ exitCode: 1, stderr: ENC.encode(refused) })])
-  }
   const parsed = parseFlags(ctx.flags)
   const nameFlag = parsed.name
   const inameFlag = parsed.iname

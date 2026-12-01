@@ -21,6 +21,7 @@ import {
   type RunSingle,
 } from '../../../commands/builtin/generic/crossmount/index.ts'
 import type { OperandMount } from '../../../commands/builtin/generic/crossmount/types.ts'
+import { execdirRefusal } from '../../../commands/builtin/generic/find.ts'
 import {
   prepareProgram,
   PROGRAM_FILE_COMMANDS,
@@ -369,6 +370,9 @@ async function boundFind(
     }
     throw err
   }
+  const environ = envSnapshot(session)
+  const refused = execdirRefusal(findExpr, environ, utf8Locale(environ))
+  if (refused !== null) return failed(cmdStr, 1, encodeText(refused))
   if (findExpr.files0From !== null && findExpr.files0From !== undefined) {
     const listed = await runListedFind(
       findExpr,

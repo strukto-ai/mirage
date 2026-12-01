@@ -407,3 +407,22 @@ async def test_find_execdir_refuses_a_path_with_a_relative_entry():
         1,
     )
     await ws.close()
+
+
+# The refusal comes before any walk, so a find that crosses into a mount
+# below its start point (each mount's own find, under -prune) is refused
+# the same way.
+@pytest.mark.asyncio
+async def test_find_execdir_across_mounts_refuses_a_relative_entry():
+    ws = Workspace(
+        {"data": RAMVFS(), "data/inner": RAMVFS()}, mode=MountMode.EXEC
+    )
+    await ws.shell("touch /data/a /data/inner/b")
+    out = await _run(
+        ws,
+        "(export PATH=bin:/usr/bin; find /data -path /data/x -prune -o"
+        " -execdir echo {} \\;)",
+    )
+    assert out[0] == "" and out[2] == 1
+    assert out[1].startswith("find: The relative path 'bin' is included")
+    await ws.close()

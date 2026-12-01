@@ -37,7 +37,7 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.find import FindExpr, parse_find_expression
-from mirage.shell.bytes import encode_text, utf8_locale
+from mirage.shell.bytes import utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -251,12 +251,14 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> FindFlags:
     )
 
 
-def _execdir_refusal(
+def execdir_refusal(
     expr: FindExpr | None, env: Mapping[str, str] | None, utf8: bool
 ) -> str | None:
     """GNU find's refusal of ``-execdir`` while the PATH it hands its
     commands holds the working directory (``.`` or an empty entry) or a
-    relative entry, the first such entry named; None when it runs.
+    relative entry, the first such entry named; None when it runs. GNU
+    refuses before it walks, so the line refuses it once, whichever
+    mounts the walk would cross.
 
     Args:
         expr (FindExpr | None): the line's parsed expression.
@@ -319,9 +321,6 @@ async def find_generic(
             when no ``-maxdepth`` bounds it (one the mount answers whole),
             else ``readdir`` and ``stat``.
     """
-    refused = _execdir_refusal(ctx.find, ctx.env, utf8_locale(ctx.env))
-    if refused is not None:
-        return None, IOResult(exit_code=1, stderr=encode_text(refused))
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
     bounded = flags.as_bool("xdev") or flags.as_bool("mount")
