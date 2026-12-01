@@ -47,7 +47,12 @@ import {
 import { Buffer } from 'node:buffer'
 import { completedLogs, logAttachment, logLines, logPage, sessionFilter } from '../logs.ts'
 import { createHash } from 'node:crypto'
-import { buildOverrideMounts, cloneWorkspaceWithOverride } from '../clone.ts'
+import {
+  buildOverrideMounts,
+  cloneWorkspaceWithOverride,
+  overrideClis,
+  overrideSystemTime,
+} from '../clone.ts'
 import { MAX_SNAPSHOT_BYTES, SERVER_FULL_FIX } from '../constants.ts'
 import { explanationToDict, decisionToDict } from '../io_serde.ts'
 import { refused } from '../metrics.ts'
@@ -66,6 +71,7 @@ import {
 } from '../schemas.ts'
 import { HttpError, INTERNAL_MESSAGE, loaderError, validationError } from '../errors.ts'
 import type { OverrideShape } from '../clone.ts'
+import type { CLIOverrides } from '@struktoai/mirage-core/workspace/snapshot/state'
 import { withPolicies } from '../resources/policies.ts'
 import { withEntries } from '../resources/strukto.ts'
 import { makeBrief, makeDetail, makeStoppedBrief, makeStoppedDetail } from '../summary.ts'
@@ -819,6 +825,8 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
   const rule = deps.registry.ruleFor()
   return building(deps, req, reply, wid, async () => {
     let overrides: Record<string, BaseVFS | Mount>
+    let systemTime: string | undefined
+    let clis: CLIOverrides
     try {
       // An override mount's credential may be a pointer at one of
       // these declarations; a container the constructor will reject
@@ -828,6 +836,8 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
           deps.host.buildVfs(name, config, sources),
         ),
       )
+      systemTime = overrideSystemTime(override)
+      clis = overrideClis(override)
     } catch (e) {
       throw refusedBuild(e, 'override could not be built')
     }
@@ -846,10 +856,12 @@ async function loadWorkspace(deps: WorkspaceRoutesDeps, req: RouteRequest, reply
               maxSnapshotEncodedBytes: MAX_SNAPSHOT_PART,
               ...(override?.secrets !== undefined ? { secrets: override.secrets } : {}),
               ...(store !== undefined ? { s3: store } : {}),
+              ...(systemTime !== undefined ? { systemTime } : {}),
               policies,
               ceilings: deps.registry.ceilings,
             },
             overrides,
+            clis,
           ),
         )
       })
