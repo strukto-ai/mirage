@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { eacces, eexist, enoent, fsError } from '../../errors/fs.ts'
 import { PathSpec } from '../../types.ts'
 import type { Files } from '../../workspace/files.ts'
-import { ensureDir, firstText, readOperand } from './operand.ts'
+import { ensureDir, firstText, jsonObject, readOperand } from './operand.ts'
 
 const ENC = new TextEncoder()
 
@@ -99,5 +99,36 @@ describe('ensureDir', () => {
     await expect(ensureDir(vfs, path('/locked/b'))).rejects.toMatchObject({ code: 'EACCES' })
     await expect(ensureDir(vfs, path('/a/denied'))).rejects.toMatchObject({ code: 'EACCES' })
     expect(created).toEqual([])
+  })
+})
+
+describe('jsonObject', () => {
+  it('reads one object', () => {
+    expect(jsonObject(['{"b": [1, 2], "a": "x"}'])).toEqual({ b: [1, 2], a: 'x' })
+  })
+
+  it('reads a whole-number float as an integer', () => {
+    expect(jsonObject(['{"a": 5.0, "b": 1e2, "c": 1.5}'])).toEqual({ a: 5, b: 100, c: 1.5 })
+  })
+
+  it('keeps the largest safe integer', () => {
+    expect(jsonObject(['{"id": 9007199254740991}'])).toEqual({ id: Number.MAX_SAFE_INTEGER })
+  })
+
+  it('reads no operand as an empty object', () => {
+    expect(jsonObject([])).toEqual({})
+  })
+
+  it.each([
+    [['{}', '{}'], 'takes one JSON object'],
+    [['{nope'], 'invalid JSON'],
+    [['{"n": NaN}'], 'invalid JSON'],
+    [['{"n": 1e999}'], 'invalid JSON'],
+    [[`{"n": ${'1'.repeat(400)}}`], 'invalid JSON'],
+    [['[1]'], 'JSON must be an object'],
+    [['{"id": 9007199254740993}'], 'invalid JSON'],
+    [['{"n": 1e20}'], 'invalid JSON'],
+  ])('refuses %j: %s', (texts, reason) => {
+    expect(() => jsonObject(texts)).toThrow(new Error(reason))
   })
 })

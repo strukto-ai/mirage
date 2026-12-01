@@ -12,13 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import json
-import math
 from collections.abc import Iterator
 
 from mcp import types
 
 from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
+from mirage.commands.cli.operand import json_object
 from mirage.commands.config import Context
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
@@ -45,30 +44,6 @@ def command_name(tool_name: str) -> str:
         tool_name (str): the MCP tool name.
     """
     return tool_name.replace("_", "-")
-
-
-def _whole(digits: str) -> int:
-    """Read a whole number, refusing one too large for a double, which
-    JSON.parse reads as Infinity.
-
-    Args:
-        digits (str): the number's digits.
-    """
-    _finite(digits)
-    return int(digits)
-
-
-def _finite(constant: str) -> float:
-    """Refuse ``NaN``, ``Infinity`` and a number too large for a double,
-    which JSON cannot carry; read any other number as a float.
-
-    Args:
-        constant (str): the constant or number the parser met.
-    """
-    value = float(constant)
-    if not math.isfinite(value):
-        raise ValueError(f"{constant} is not a finite number")
-    return value
 
 
 def render(result: types.CallToolResult) -> str:
@@ -112,24 +87,10 @@ async def call_tool(
         ctx (Context): the command context.
     """
     command = command_name(tool)
-    if len(texts) > 1:
-        return _refuse(f"{command}: takes one JSON object", 2)
     try:
-        arguments = (
-            json.loads(
-                texts[0],
-                parse_constant=_finite,
-                parse_float=_finite,
-                parse_int=_whole,
-            )
-            if texts
-            else {}
-        )
-    except ValueError:
-        # The parser's own wording differs by host, so neither host prints it.
-        return _refuse(f"{command}: invalid JSON", 2)
-    if not isinstance(arguments, dict):
-        return _refuse(f"{command}: JSON must be an object", 2)
+        arguments = json_object(texts)
+    except ValueError as error:
+        return _refuse(f"{command}: {error}", 2)
     try:
         result = await accessor.call_tool(tool, arguments)
     except Exception as error:
