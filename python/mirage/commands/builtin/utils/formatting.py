@@ -14,7 +14,7 @@
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone, tzinfo
 from stat import filemode
 
@@ -95,6 +95,8 @@ class LsColumns:
         time_style (str): ``locale`` (GNU's default six-month rule),
             ``full-iso``, ``long-iso``, ``iso``, or ``+FORMAT``.
         block_size (BlockSize | None): ``--block-size``, None for bytes.
+        zone (tzinfo): the zone the command's ``TZ`` names, which the
+            time column reads in; UTC when ``TZ`` is unset.
     """
 
     owner: bool = True
@@ -107,6 +109,7 @@ class LsColumns:
     time_kind: LsTimeKind = LsTimeKind.MTIME
     time_style: str = "locale"
     block_size: BlockSize | None = None
+    zone: tzinfo = timezone.utc
 
 
 DEFAULT_COLUMNS = LsColumns()
@@ -240,19 +243,29 @@ def _is_recent(when: float, *, find_rule: bool) -> bool:
     return now - constants.LS_RECENT_SECONDS < when < now
 
 
-def _ls_time_string(modified: str | None, *, find_rule: bool = False) -> str:
+def _ls_time_string(
+    modified: str | None,
+    *,
+    find_rule: bool = False,
+    zone: tzinfo = timezone.utc,
+) -> str:
     """The time column: ``Mon DD HH:MM`` for a recent time, ``Mon DD  YYYY``
-    for an old or future one, as GNU prints it.
+    for an old or future one, as GNU prints it, on ``zone``'s clock.
 
     Args:
         modified (str | None): the ISO timestamp, None when unknown.
         find_rule (bool): use findutils' window (old past 180 days,
             future past an hour) rather than ls's (the last half year,
             never the future).
+        zone (tzinfo): the zone the command's ``TZ`` names.
     """
     dt = _parse_when(modified)
     if dt is None:
         return constants.EPOCH_LS_TIME
+    try:
+        dt = dt.astimezone(zone)
+    except OverflowError as exc:
+        logger.debug("%s does not fit a datetime in %s: %s", dt, zone, exc)
     month = constants.MONTHS[dt.month - 1]
     day = f"{dt.day:>2}"
     if _is_recent(dt.timestamp(), find_rule=find_rule):
@@ -329,7 +342,9 @@ def context_time(modified: str | None, zone: tzinfo | None = None) -> str:
     return gnu_strftime(whole, "%a %b %e %H:%M:%S %Y")
 
 
-def styled_time(modified: str | None, style: str) -> str:
+def styled_time(
+    modified: str | None, style: str, zone: tzinfo = timezone.utc
+) -> str:
     """The time column under ``--time-style``.
 
     ``full-iso``, ``long-iso`` and ``iso`` are GNU's three ISO shapes
@@ -337,17 +352,23 @@ def styled_time(modified: str | None, style: str) -> str:
     is where its trailing space comes from); ``+FORMAT`` is a ``date``
     format, and one holding a newline names two, the first for a time
     outside the recent window and the second for one inside it. An
-    unknown time renders the epoch, as the default style does.
+    unknown time renders the epoch, as the default style does. Each
+    reads on ``zone``'s clock.
 
     Args:
         modified (str | None): the ISO timestamp, None when unknown.
         style (str): the style, ``posix-`` prefix already stripped.
+        zone (tzinfo): the zone the command's ``TZ`` names.
     """
     if style == "locale":
-        return _ls_time_string(modified)
+        return _ls_time_string(modified, zone=zone)
     if style == "full-iso":
-        return full_iso_time(modified)
+        return full_iso_time(modified, zone)
     dt = _parse_when(modified) or _EPOCH
+    try:
+        dt = dt.astimezone(zone)
+    except OverflowError as exc:
+        logger.debug("%s does not fit a datetime in %s: %s", dt, zone, exc)
     if style == "long-iso":
         return gnu_strftime(dt, "%Y-%m-%d %H:%M")
     recent = _is_recent(dt.timestamp(), find_rule=False)
@@ -419,9 +440,11 @@ def _ls_size_and_time(
         when = (
             UNKNOWN_NAME
             if not known_time or when_iso is None
-            else _ls_time_string(when_iso, find_rule=find_rule)
+            else _ls_time_string(
+                when_iso, find_rule=find_rule, zone=columns.zone
+            )
             if find_rule
-            else styled_time(when_iso, columns.time_style)
+            else styled_time(when_iso, columns.time_style, columns.zone)
         )
         return f"{dev[0]}, {dev[1]}", when
     size = (
@@ -432,8 +455,10 @@ def _ls_size_and_time(
     if not known_time or when_iso is None:
         return size, UNKNOWN_NAME
     if find_rule:
-        return size, _ls_time_string(when_iso, find_rule=True)
-    return size, styled_time(when_iso, columns.time_style)
+        return size, _ls_time_string(
+            when_iso, find_rule=True, zone=columns.zone
+        )
+    return size, styled_time(when_iso, columns.time_style, columns.zone)
 
 
 def block_text(
@@ -694,7 +719,9 @@ def _find_ls_name(s: FileStat) -> str:
     return f"{name} -> {escape_find_name(target)}" if target else name
 
 
-def format_find_ls(s: FileStat, identity: Identity | None) -> str:
+def format_find_ls(
+    s: FileStat, identity: Identity | None, zone: tzinfo = timezone.utc
+) -> str:
     """Render one ``find -ls`` row in findutils' own layout.
 
     GNU's ``find -ls`` row is not ``ls -l``: it leads with the inode and
@@ -713,8 +740,12 @@ def format_find_ls(s: FileStat, identity: Identity | None) -> str:
         s (FileStat): the row, named as find printed it.
         identity (Identity | None): who the session is; None outside a
             workspace, which is root.
+        zone (tzinfo): the zone the command's ``TZ`` names, which the
+            time column reads in.
     """
-    size, when = _ls_size_and_time(s, False, find_rule=True)
+    size, when = _ls_size_and_time(
+        s, False, find_rule=True, columns=replace(DEFAULT_COLUMNS, zone=zone)
+    )
     who = owner_label(s.uid, identity)
     grp = group_label(s.gid, identity)
     blocks = block_text(block_count(s), None, False)

@@ -47,6 +47,29 @@ def test_find_ls_and_ls_show_the_year_for_an_old_or_future_time():
     assert formatting.format_ls_long([far])[0].endswith(" Sep  6  2999 far")
 
 
+def test_ls_and_find_ls_read_the_time_in_the_zone_tz_names():
+    # GNU: `TZ=Asia/Shanghai ls -l` and `find -ls` print the wall clock
+    # of the zone `TZ` names, the date included; unset is UTC here.
+    old = FileStat(
+        name="old", size=1, modified="2020-01-02T20:04:00Z", type=FileType.FILE
+    )
+    shanghai = resolve_tz("Asia/Shanghai")
+    columns = replace(formatting.DEFAULT_COLUMNS, zone=shanghai)
+    assert formatting.format_ls_long([old], columns=columns)[0].endswith(
+        " 1 Jan  3  2020 old"
+    )
+    assert formatting.format_find_ls(old, None, shanghai).endswith(
+        " Jan  3  2020 old"
+    )
+    assert formatting.format_ls_long([old])[0].endswith(" 1 Jan  2  2020 old")
+    assert formatting.styled_time(old.modified, "+%F %H %z", shanghai) == (
+        "2020-01-03 04 +0800"
+    )
+    assert formatting.styled_time(old.modified, "full-iso", shanghai) == (
+        "2020-01-03 04:04:00.000000000 +0800"
+    )
+
+
 def test_scaled_size_rounds_up_like_gnu():
     # `ls -l --block-size=K` on 6 bytes prints 1K; =4 on 10 bytes prints 3.
     assert (
