@@ -14,22 +14,105 @@ struct Reference {
     to: (u32, u32),
 }
 
+#[derive(Clone)]
 enum Input {
     Value(Cell),
     Formula(Arc<str>),
     Unknown,
 }
-struct Calculator<'a> {
+#[derive(Clone, Default)]
+struct SheetInputs {
+    last_row: u32,
+    cells: HashMap<(u32, u32), Input>,
+}
+impl SheetInputs {
+    fn read(doc: &Doc, grid: &Grid) -> Self {
+        let mut cells = HashMap::new();
+        for c in grid.cells().filter(|c| !c.is_blank()) {
+            let input = if c.uncached() {
+                grid.formula_text(c)
+                    .map_or(Input::Unknown, |s| Input::Formula(s.into()))
+            } else if let Some(number) = doc.numeric_input(c) {
+                Input::Value(match number {
+                    Ok(n) => Cell::Number(n),
+                    Err(e) => Cell::Error(e.into()),
+                })
+            } else if super::read::type_name(c) == "Boolean" {
+                Input::Value(Cell::Bool(doc.display(c) == "TRUE"))
+            } else {
+                Input::Value(Cell::Text(doc.display(c).into()))
+            };
+            cells.insert((c.row, c.col), input);
+        }
+        Self {
+            last_row: grid.rows.iter().map(|r| r.r).max().unwrap_or(1).max(1),
+            cells,
+        }
+    }
+}
+
+const CACHE_BYTES: u64 = 32 * 1024 * 1024;
+
+// Shared only for the duration of one get or query. Batch mutations therefore
+// cannot leave a previous command's parsed inputs in the next preview.
+#[derive(Default)]
+pub(super) struct InputCache {
+    sheets: HashMap<usize, Arc<SheetInputs>>,
+    bytes: u64,
+}
+impl InputCache {
+    pub(super) fn release(self, book: &mut Book<'_>) {
+        book.held -= self.bytes;
+    }
+}
+struct Source<'a, 'h> {
+    book: &'a mut Book<'h>,
+    doc: &'a Doc,
+    cache: &'a mut InputCache,
+    requested: HashSet<usize>,
+    bytes: u64,
+}
+impl Source<'_, '_> {
+    async fn index(&mut self, grid: &Grid) -> (Arc<SheetInputs>, u64) {
+        let cost = grid.input_cost(self.doc);
+        self.book.reserve(cost).await;
+        (Arc::new(SheetInputs::read(self.doc, grid)), cost)
+    }
+    async fn dependency(&mut self, sheet: usize) -> Option<Arc<SheetInputs>> {
+        if let Some(index) = self.cache.sheets.get(&sheet) {
+            return Some(index.clone());
+        }
+        let part = &self.doc.sheets.get(sheet)?.part;
+        if self.requested.len() >= 64 || !self.requested.insert(sheet) {
+            return None;
+        }
+        let bytes = self.book.size(part)?;
+        if bytes > 8 * 1024 * 1024 || self.bytes + bytes > CACHE_BYTES {
+            return None;
+        }
+        self.bytes += bytes;
+        let before = self.book.held;
+        let xml = self.book.keep(part).await?;
+        let grid_cost = self.book.held - before;
+        let grid = Grid::read(xml);
+        let (inputs, cost) = self.index(&grid).await;
+        if self.cache.sheets.len() < 64 && self.cache.bytes + cost <= CACHE_BYTES {
+            self.cache.bytes += cost;
+            self.cache.sheets.insert(sheet, inputs.clone());
+        }
+        self.book.held -= grid_cost;
+        Some(inputs)
+    }
+}
+struct Calculator<'a, 'h> {
     sheets: &'a [super::read::Entry],
-    loaded: HashMap<usize, u32>,
-    needed: HashSet<usize>,
-    inputs: HashMap<Address, Input>,
+    source: Option<Source<'a, 'h>>,
+    loaded: HashMap<usize, Arc<SheetInputs>>,
     memo: HashMap<Address, Cell>,
     active: HashSet<Address>,
     budget: usize,
     frames: usize,
 }
-
 impl Grid {
     pub(super) async fn calculate(
         &mut self,
@@ -37,6 +120,7 @@ impl Grid {
         book: &mut Book<'_>,
         sheet: usize,
         target: Option<(u32, u32)>,
+        cache: &mut InputCache,
     ) {
         if !self
             .cells()
@@ -45,105 +129,75 @@ impl Grid {
             return;
         }
         let held = book.held;
+        let cached = cache.bytes;
         let tag_cost = book.tag_cost;
         book.tag_cost = super::package::TAG_COST;
         book.reserve(self.parsed_cost()).await;
-        let positions: Vec<_> = self
-            .cells()
-            .filter(|c| c.uncached() && target.is_none_or(|p| p == (c.row, c.col)))
-            .map(|c| (sheet, c.row, c.col))
-            .collect();
-
+        let mut source = Source {
+            book,
+            doc,
+            cache,
+            requested: HashSet::new(),
+            bytes: 0,
+        };
+        let inputs = match source.cache.sheets.get(&sheet) {
+            Some(inputs) => inputs.clone(),
+            None => source.index(self).await.0,
+        };
         let mut calc = Calculator {
             sheets: &doc.sheets,
-            loaded: HashMap::new(),
-            needed: HashSet::new(),
-            inputs: HashMap::new(),
+            source: Some(source),
+            loaded: HashMap::from([(sheet, inputs)]),
             memo: HashMap::new(),
             active: HashSet::new(),
             budget: 1_000_000,
             frames: 0,
         };
-
-        // Resolve only referenced workbook parts. A refused part stays unknown.
-        let mut dependency_bytes = 0;
-        book.reserve(self.input_cost(doc)).await;
-        calc.load(doc, sheet, self);
-        let mut pending = positions;
-        let mut seen = HashSet::new();
-        loop {
-            pending.retain(|p| calc.value(*p).is_none());
-            let mut progress = false;
-            let mut needs: Vec<_> = calc.needed.drain().collect();
-            needs.sort_unstable();
-            for index in needs {
-                let part = &doc.sheets[index].part;
-                if seen.len() >= 64
-                    || !seen.insert(index)
-                    || book.size(part).is_none_or(|n| {
-                        n > 8 * 1024 * 1024 || dependency_bytes + n > 32 * 1024 * 1024
-                    })
-                {
-                    continue;
-                }
-                if let Some(xml) = book.keep(part).await {
-                    dependency_bytes += xml.len() as u64;
-                    let grid = Grid::read(xml);
-                    book.reserve(grid.input_cost(doc)).await;
-                    calc.load(doc, index, &grid);
-                    progress = true;
-                }
-            }
-            if !progress || pending.is_empty() || calc.budget == 0 {
-                break;
+        let positions: Vec<_> = self
+            .cells()
+            .filter(|c| c.uncached() && target.is_none_or(|p| p == (c.row, c.col)))
+            .map(|c| (sheet, c.row, c.col))
+            .collect();
+        calc.preview(positions).await;
+        for c in self.rows.iter_mut().flat_map(|r| &mut r.cells) {
+            if c.uncached()
+                && let Some(v) = calc.memo.get(&(sheet, c.row, c.col))
+            {
+                c.computed = Some(v.cell_text());
             }
         }
-        book.held = held;
+        book.held = held + (cache.bytes - cached);
         book.tag_cost = tag_cost;
-        for row in &mut self.rows {
-            for c in &mut row.cells {
-                if c.uncached()
-                    && let Some(value) = calc.memo.get(&(sheet, c.row, c.col))
-                {
-                    c.computed = Some(value.cell_text());
-                }
-            }
-        }
     }
 }
-
-impl Calculator<'_> {
-    fn load(&mut self, doc: &Doc, sheet: usize, grid: &Grid) {
-        self.loaded.insert(
-            sheet,
-            grid.rows.iter().map(|r| r.r).max().unwrap_or(1).max(1),
-        );
-        for c in grid.cells().filter(|c| !c.is_blank()) {
-            let input = if c.uncached() {
-                grid.formula_text(c)
-                    .map_or(Input::Unknown, |s| Input::Formula(s.into()))
-            } else if let Some(number) = doc.numeric_input(c) {
-                Input::Value(match number {
-                    Ok(n) => Cell::Number(n),
-                    Err(e) => Cell::Error(e),
-                })
-            } else if super::read::type_name(c) == "Boolean" {
-                Input::Value(Cell::Bool(doc.display(c) == "TRUE"))
-            } else {
-                Input::Value(Cell::Text(doc.display(c).into()))
-            };
-            self.inputs.insert((sheet, c.row, c.col), input);
+impl Calculator<'_, '_> {
+    async fn preview(&mut self, mut pending: Vec<Address>) {
+        while !pending.is_empty() && self.budget > 0 {
+            let before = self.memo.len();
+            let mut unresolved = Vec::new();
+            for pos in pending {
+                if self.value(pos).await.is_none() {
+                    unresolved.push(pos);
+                }
+            }
+            if self.memo.len() == before {
+                break;
+            }
+            pending = unresolved;
         }
     }
-    fn value(&mut self, pos: Address) -> Option<Cell> {
-        if !self.loaded.contains_key(&pos.0) {
-            self.needed.insert(pos.0);
-            return None;
+    async fn ensure(&mut self, sheet: usize) -> Option<()> {
+        if !self.loaded.contains_key(&sheet) {
+            let inputs = self.source.as_mut()?.dependency(sheet).await?;
+            self.loaded.insert(sheet, inputs);
         }
+        Some(())
+    }
+    async fn value(&mut self, pos: Address) -> Option<Cell> {
         if let Some(v) = self.memo.get(&pos) {
             return Some(v.clone());
         }
-        let formula = match self.inputs.get(&pos) {
+        let formula = match self.loaded.get(&pos.0)?.cells.get(&(pos.1, pos.2)) {
             None => return Some(Cell::Blank),
             Some(Input::Unknown) => return None,
             Some(Input::Value(v)) => return Some(v.clone()),
@@ -160,6 +214,7 @@ impl Calculator<'_> {
         };
         let result = parser
             .expression(0)
+            .await
             .filter(|_| parser.rest.trim().is_empty())
             .map(|v| match v.first() {
                 Cell::Blank => Cell::Number(0.),
@@ -171,11 +226,8 @@ impl Calculator<'_> {
         }
         result
     }
-    fn range(&mut self, sheet: usize, from: (u32, u32), to: (u32, u32)) -> Option<Values> {
-        if !self.loaded.contains_key(&sheet) {
-            self.needed.insert(sheet);
-            return None;
-        }
+    async fn range(&mut self, sheet: usize, from: (u32, u32), to: (u32, u32)) -> Option<Values> {
+        self.ensure(sheet).await?;
         let r = from.0.min(to.0);
         let c = from.1.min(to.1);
         let rows = from.0.abs_diff(to.0) as usize + 1;
@@ -185,7 +237,7 @@ impl Calculator<'_> {
         let mut cells = Vec::with_capacity(size);
         for y in r..=from.0.max(to.0) {
             for x in c..=from.1.max(to.1) {
-                cells.push(self.value((sheet, y, x))?);
+                cells.push(self.value((sheet, y, x)).await?);
             }
         }
         Some(Values {
@@ -202,13 +254,13 @@ impl Calculator<'_> {
     }
 }
 
-struct Parser<'f, 'c, 's> {
+struct Parser<'f, 'c, 's, 'h> {
     rest: &'f str,
-    calc: &'c mut Calculator<'s>,
+    calc: &'c mut Calculator<'s, 'h>,
     pos: Address,
     depth: usize,
 }
-impl<'f> Parser<'f, '_, '_> {
+impl<'f> Parser<'f, '_, '_, '_> {
     fn take(&mut self, t: &str) -> bool {
         self.rest = self.rest.trim_start();
         if let Some(rest) = self.rest.strip_prefix(t) {
@@ -218,27 +270,27 @@ impl<'f> Parser<'f, '_, '_> {
             false
         }
     }
-    fn expression(&mut self, min: u8) -> Option<Values> {
+    async fn expression(&mut self, min: u8) -> Option<Values> {
         if self.depth >= 48 || self.calc.frames >= 96 {
             return None;
         }
         self.calc.budget = self.calc.budget.checked_sub(1)?;
         self.depth += 1;
         self.calc.frames += 1;
-        let result = self.expression_inner(min);
+        let result = Box::pin(self.expression_inner(min)).await;
         self.calc.frames -= 1;
         self.depth -= 1;
         result
     }
-    fn expression_inner(&mut self, min: u8) -> Option<Values> {
+    async fn expression_inner(&mut self, min: u8) -> Option<Values> {
         let mut v = if self.take("-") {
-            self.expression(6)?.map(&mut self.calc.budget, |x| {
+            self.expression(6).await?.map(&mut self.calc.budget, |x| {
                 binary("*", x, &Cell::Number(-1.))
             })?
         } else if self.take("+") {
-            self.expression(6)?
+            self.expression(6).await?
         } else {
-            self.atom()?
+            self.atom().await?
         };
         while self.take("%") {
             v = v.map(&mut self.calc.budget, |x| {
@@ -269,8 +321,14 @@ impl<'f> Parser<'f, '_, '_> {
                 break;
             }
             self.rest = &text[op.len()..];
-            let right = self.expression(prec + 1)?;
-            v = v.zip(&right, &mut self.calc.budget, |a, b| binary(op, a, b))?;
+            let right = self.expression(prec + 1).await?;
+            v = v.zip(&right, &mut self.calc.budget, |a, b, remaining| {
+                if op == "&" {
+                    value::concatenate(a, b, remaining)
+                } else {
+                    Some(binary(op, a, b))
+                }
+            })?;
         }
         Some(v)
     }
@@ -303,7 +361,7 @@ impl<'f> Parser<'f, '_, '_> {
         self.rest = r;
         Some(s.into())
     }
-    fn bounds(&mut self, first: String) -> Option<Reference> {
+    async fn bounds(&mut self, first: String) -> Option<Reference> {
         let (sheet, first) = if self.take("!") {
             (self.calc.sheet(&first)?, self.word()?)
         } else {
@@ -313,10 +371,8 @@ impl<'f> Parser<'f, '_, '_> {
         if first.bytes().all(|b| b.is_ascii_alphabetic()) && self.take(":") {
             let (_, c1) = cell_ref(&format!("{first}1"))?;
             let (_, c2) = cell_ref(&format!("{}1", self.word()?.replace('$', "")))?;
-            let Some(&last_row) = self.calc.loaded.get(&sheet) else {
-                self.calc.needed.insert(sheet);
-                return None;
-            };
+            self.calc.ensure(sheet).await?;
+            let last_row = self.calc.loaded.get(&sheet)?.last_row;
             return Some(Reference {
                 sheet,
                 from: (1, c1),
@@ -331,13 +387,13 @@ impl<'f> Parser<'f, '_, '_> {
         };
         Some(Reference { sheet, from, to })
     }
-    fn reference(&mut self, first: String) -> Option<Values> {
-        let r = self.bounds(first)?;
-        self.calc.range(r.sheet, r.from, r.to)
+    async fn reference(&mut self, first: String) -> Option<Values> {
+        let r = self.bounds(first).await?;
+        self.calc.range(r.sheet, r.from, r.to).await
     }
     // Direct address arguments only need their coordinates. Other expressions
     // (such as INDEX) still go through the regular value-returning dispatch.
-    fn direct_reference(&mut self) -> Option<Reference> {
+    async fn direct_reference(&mut self) -> Option<Reference> {
         let rest = self.rest;
         self.rest = self.rest.trim_start();
         let first = if self.rest.starts_with('\'') {
@@ -345,7 +401,10 @@ impl<'f> Parser<'f, '_, '_> {
         } else {
             self.word()
         };
-        let bounds = first.and_then(|name| self.bounds(name));
+        let bounds = match first {
+            Some(name) => self.bounds(name).await,
+            None => None,
+        };
         if bounds.is_some() && self.rest.trim_start().starts_with([',', ')']) {
             bounds
         } else {
@@ -353,48 +412,50 @@ impl<'f> Parser<'f, '_, '_> {
             None
         }
     }
-    fn eval_arg(&mut self, text: &str) -> Option<Values> {
+    async fn eval_arg(&mut self, text: &str) -> Option<Values> {
         let mut sub = Parser {
             rest: text,
             calc: self.calc,
             pos: self.pos,
             depth: self.depth,
         };
-        sub.expression(0).filter(|_| sub.rest.trim().is_empty())
+        sub.expression(0)
+            .await
+            .filter(|_| sub.rest.trim().is_empty())
     }
-    fn conditional(&mut self, name: &str) -> Option<Values> {
+    async fn conditional(&mut self, name: &str) -> Option<Values> {
         let (args, rest) = arguments(self.rest)?;
         self.rest = rest;
-        let first = self.eval_arg(args.first()?)?;
+        let first = self.eval_arg(args.first()?).await?;
         if name.eq_ignore_ascii_case("IFERROR") && args.len() == 2 {
             if first.cells.iter().all(|c| !matches!(c, Cell::Error(_))) {
                 return Some(first);
             }
-            let other = self.eval_arg(args[1])?;
-            return self.function("IFERROR", &[first, other]);
+            let other = self.eval_arg(args[1]).await?;
+            return self.function("IFERROR", &[first, other]).await;
         }
         if !name.eq_ignore_ascii_case("IF") || !(2..=3).contains(&args.len()) {
             return None;
         }
         if first.cells.len() == 1 {
             return match first.first().number() {
-                Ok(n) if n != 0. => self.eval_arg(args[1]),
-                Ok(_) if args.len() == 3 => self.eval_arg(args[2]),
+                Ok(n) if n != 0. => self.eval_arg(args[1]).await,
+                Ok(_) if args.len() == 3 => self.eval_arg(args[2]).await,
                 Ok(_) => Some(Values::one(Cell::Bool(false))),
-                Err(e) => Some(Values::one(Cell::Error(e))),
+                Err(e) => Some(Values::one(Cell::Error(e.into()))),
             };
         }
-        let yes = self.eval_arg(args[1])?;
+        let yes = self.eval_arg(args[1]).await?;
         let no = if args.len() == 3 {
-            self.eval_arg(args[2])?
+            self.eval_arg(args[2]).await?
         } else {
             Values::one(Cell::Bool(false))
         };
-        self.function("IF", &[first, yes, no])
+        self.function("IF", &[first, yes, no]).await
     }
-    fn atom(&mut self) -> Option<Values> {
+    async fn atom(&mut self) -> Option<Values> {
         if self.take("(") {
-            let v = self.expression(0)?;
+            let v = self.expression(0).await?;
             return self.take(")").then_some(v);
         }
         if self.rest.starts_with('"') {
@@ -402,14 +463,14 @@ impl<'f> Parser<'f, '_, '_> {
         }
         if self.rest.starts_with('\'') {
             let name = self.quoted('\'')?;
-            return self.reference(name);
+            return self.reference(name).await;
         }
         if self.rest.starts_with('#') {
             for e in [
                 "#REF!", "#DIV/0!", "#VALUE!", "#NAME?", "#NULL!", "#NUM!", "#N/A",
             ] {
                 if self.take(e) {
-                    return Some(Values::one(Cell::Error(e)));
+                    return Some(Values::one(Cell::Error(e.into())));
                 }
             }
             return None;
@@ -419,7 +480,7 @@ impl<'f> Parser<'f, '_, '_> {
             .bytes()
             .take_while(|b| b.is_ascii_digit() || *b == b'.')
             .count();
-        if n > 0 && !s[n..].starts_with('!') {
+        if n > 0 {
             if matches!(s.as_bytes().get(n), Some(b'E' | b'e')) {
                 n += 1;
                 if matches!(s.as_bytes().get(n), Some(b'+' | b'-')) {
@@ -434,12 +495,12 @@ impl<'f> Parser<'f, '_, '_> {
         let name = self.word()?;
         if self.take("(") {
             if name.eq_ignore_ascii_case("IF") || name.eq_ignore_ascii_case("IFERROR") {
-                return self.conditional(&name);
+                return self.conditional(&name).await;
             }
             let upper = name.to_ascii_uppercase();
             let name = upper.strip_prefix("_XLFN.").unwrap_or(&upper);
             let reference = if matches!(name, "ROW" | "COLUMN" | "ROWS" | "COLUMNS" | "OFFSET") {
-                self.direct_reference()
+                self.direct_reference().await
             } else {
                 None
             };
@@ -452,7 +513,7 @@ impl<'f> Parser<'f, '_, '_> {
                     if args.len() >= 255 {
                         return None;
                     }
-                    args.push(self.expression(0)?);
+                    args.push(self.expression(0).await?);
                     if self.take(")") || self.rest.trim().is_empty() {
                         break;
                     }
@@ -467,7 +528,7 @@ impl<'f> Parser<'f, '_, '_> {
                 let rows = r.from.0.abs_diff(r.to.0) as usize + 1;
                 let cols = r.from.1.abs_diff(r.to.1) as usize + 1;
                 if name == "OFFSET" {
-                    return self.offset((r.sheet, row, col), rows, cols, &args);
+                    return self.offset((r.sheet, row, col), rows, cols, &args).await;
                 }
                 if !args.is_empty() {
                     return None;
@@ -481,12 +542,12 @@ impl<'f> Parser<'f, '_, '_> {
                 };
                 return Some(Values::one(Cell::Number(n as f64)));
             }
-            return self.function(name, &args);
+            return self.function(name, &args).await;
         }
         if name.eq_ignore_ascii_case("TRUE") || name.eq_ignore_ascii_case("FALSE") {
             return Some(Values::one(Cell::Bool(name.eq_ignore_ascii_case("TRUE"))));
         }
-        self.reference(name)
+        self.reference(name).await
     }
 }
 
@@ -562,28 +623,52 @@ fn decimal_round(value: f64, places: f64) -> Option<f64> {
 mod tests {
     use super::*;
 
-    fn calculator(sheets: &[super::super::read::Entry]) -> Calculator<'_> {
+    fn calculator<'a>(sheets: &'a [super::super::read::Entry]) -> Calculator<'a, 'a> {
         Calculator {
             sheets,
-            loaded: (0..sheets.len().max(1)).map(|i| (i, 1)).collect(),
-            needed: HashSet::new(),
-            inputs: HashMap::new(),
+            loaded: (0..sheets.len().max(1))
+                .map(|i| {
+                    (
+                        i,
+                        Arc::new(SheetInputs {
+                            last_row: 1,
+                            ..Default::default()
+                        }),
+                    )
+                })
+                .collect(),
+            source: None,
             memo: HashMap::new(),
             active: HashSet::new(),
             budget: 1_000_000,
             frames: 0,
         }
     }
-    fn formula(calc: &mut Calculator<'_>, row: u32, formula: &str) -> Option<Cell> {
+    fn ready<F: std::future::Future>(f: F) -> F::Output {
+        use std::task::{Context, Poll, Waker};
+        let Poll::Ready(out) = std::pin::pin!(f).poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("in-memory test unexpectedly requested I/O");
+        };
+        out
+    }
+    impl Calculator<'_, '_> {
+        fn input(&mut self, (sheet, row, col): Address, input: Input) {
+            Arc::make_mut(self.loaded.get_mut(&sheet).unwrap())
+                .cells
+                .insert((row, col), input);
+        }
+    }
+    fn formula(calc: &mut Calculator<'_, '_>, row: u32, formula: &str) -> Option<Cell> {
         let pos = (0, row, 1);
-        calc.inputs.insert(pos, Input::Formula(formula.into()));
-        calc.value(pos)
+        calc.input(pos, Input::Formula(formula.into()));
+        ready(calc.value(pos))
     }
     #[test]
     fn a_long_chain_does_not_poison_shorter_paths() {
         let mut calc = calculator(&[]);
         for r in 1..=49 {
-            calc.inputs.insert(
+            calc.input(
                 (0, r, 1),
                 Input::Formula(if r == 49 {
                     "1".into()
@@ -592,9 +677,8 @@ mod tests {
                 }),
             );
         }
-        assert_eq!(calc.value((0, 1, 1)), None);
-        assert_eq!(calc.value((0, 48, 1)), Some(Cell::Number(2.)));
-        assert_eq!(calc.value((0, 1, 1)), Some(Cell::Number(49.)));
+        ready(calc.preview((1..=49).map(|r| (0, r, 1)).collect()));
+        assert_eq!(calc.memo.get(&(0, 1, 1)), Some(&Cell::Number(49.)));
     }
     #[test]
     fn round_uses_decimal_midpoints_in_both_directions() {
@@ -606,18 +690,20 @@ mod tests {
     #[test]
     fn preview_arithmetic_errors_blank_references_and_cycles() {
         let mut c = calculator(&[]);
-        c.inputs.insert((0, 1, 1), Input::Value(Cell::Number(4.)));
-        c.inputs
-            .insert((0, 1, 2), Input::Value(Cell::Text("text".into())));
+        c.input((0, 1, 1), Input::Value(Cell::Number(4.)));
+        c.input((0, 1, 2), Input::Value(Cell::Text("text".into())));
         assert_eq!(
             formula(&mut c, 2, "ROUND(SUM(A1:B1)/3,2)"),
             Some(Cell::Number(1.33))
         );
         assert_eq!(
             formula(&mut c, 3, "AVERAGE(B1,C1)"),
-            Some(Cell::Error("#DIV/0!"))
+            Some(Cell::Error("#DIV/0!".into()))
         );
-        assert_eq!(formula(&mut c, 4, "A1/0"), Some(Cell::Error("#DIV/0!")));
+        assert_eq!(
+            formula(&mut c, 4, "A1/0"),
+            Some(Cell::Error("#DIV/0!".into()))
+        );
         assert_eq!(formula(&mut c, 6, "A6"), None);
         assert_eq!(formula(&mut c, 7, "Other!A1"), None);
     }
@@ -629,7 +715,10 @@ mod tests {
             formula(&mut c, 2, r#"IFERROR(#REF!,"")"#),
             Some(Cell::Text("".into()))
         );
-        assert_eq!(formula(&mut c, 3, "ABS(1/0)"), Some(Cell::Error("#DIV/0!")));
+        assert_eq!(
+            formula(&mut c, 3, "ABS(1/0)"),
+            Some(Cell::Error("#DIV/0!".into()))
+        );
         assert_eq!(formula(&mut c, 4, "TRUE()").unwrap().cell_text(), "1");
         assert_eq!(
             formula(&mut c, 5, "1/3").unwrap().cell_text(),
@@ -646,14 +735,12 @@ mod tests {
     fn reviewed_formula_previews_match_officecli() {
         let mut c = calculator(&[]);
         for (r, n) in [(1, 2.), (2, -3.)] {
-            c.inputs.insert((0, r, 2), Input::Value(Cell::Number(n)));
+            c.input((0, r, 2), Input::Value(Cell::Number(n)));
         }
-        c.inputs
-            .insert((0, 1, 3), Input::Value(Cell::Text("Retail".into())));
-        c.inputs.insert((0, 2, 4), Input::Value(Cell::Number(0.)));
-        c.inputs
-            .insert((0, 1, 4), Input::Value(Cell::Text("Retail".into())));
-        c.loaded.insert(0, 2);
+        c.input((0, 1, 3), Input::Value(Cell::Text("Retail".into())));
+        c.input((0, 2, 4), Input::Value(Cell::Number(0.)));
+        c.input((0, 1, 4), Input::Value(Cell::Text("Retail".into())));
+        Arc::make_mut(c.loaded.get_mut(&0).unwrap()).last_row = 2;
         for (i, (f, want)) in [
             (r#"COUNTIF(C1:C2,"")"#, "2"),
             ("COUNTIF(D1:D2,0)", "2"),
@@ -664,6 +751,10 @@ mod tests {
             ("MATCH(1/0,B1:B2,0)", "#DIV/0!"),
             ("INDEX(B1:B2,1/0)", "#DIV/0!"),
             ("MMULT(1/0,1)", "#DIV/0!"),
+            ("MEDIAN(9E307)", "9E+307"),
+            ("MEDIAN(9E307,9E307)", "#NUM!"),
+            ("SUM(1", "1"),
+            ("IF(FALSE,1,2", "2"),
             ("AND(C1:C2)", "0"),
             ("OR(C1:C2)", "0"),
             (r#"SUMIFS(B1:B2,C1:C3,"")"#, "-1"),
@@ -689,6 +780,30 @@ mod tests {
     }
 
     #[test]
+    fn concatenation_charges_bytes_without_changing_native_text() {
+        let mut c = calculator(&[]);
+        for (col, text) in [
+            (2, "é".repeat(10000)),
+            (3, "😀".repeat(9000)),
+            (4, "x".repeat(17000)),
+        ] {
+            c.input((0, 1, col), Input::Value(Cell::Text(text.into())));
+        }
+        for (row, f, len) in [
+            (2, "B1&B1", 20000),
+            (3, "C1&C1", 18000),
+            (4, "D1&D1", 34000),
+        ] {
+            let Some(Cell::Text(s)) = formula(&mut c, row, f) else {
+                panic!("expected text");
+            };
+            assert_eq!(s.chars().count(), len);
+        }
+        c.budget = 100;
+        assert_eq!(formula(&mut c, 5, "B1&B1"), None);
+    }
+
+    #[test]
     fn each_unary_array_pass_uses_the_workbook_budget() {
         let mut c = calculator(&[]);
         c.budget = 20;
@@ -710,11 +825,9 @@ mod tests {
             .enumerate()
         {
             let r = i as u32 + 1;
-            c.inputs
-                .insert((1, r, 1), Input::Value(Cell::Text(key.into())));
-            c.inputs
-                .insert((1, r, 2), Input::Value(Cell::Number(amount)));
-            c.inputs.insert((1, r, 3), Input::Value(Cell::Number(day)));
+            c.input((1, r, 1), Input::Value(Cell::Text(key.into())));
+            c.input((1, r, 2), Input::Value(Cell::Number(amount)));
+            c.input((1, r, 3), Input::Value(Cell::Number(day)));
         }
         assert_eq!(
             formula(
@@ -742,7 +855,7 @@ mod tests {
                 4,
                 "SUMPRODUCT(MMULT('Sales 22'!A1:B2,TRANSPOSE('Sales 22'!B1:C1)))"
             ),
-            Some(Cell::Error("#VALUE!"))
+            Some(Cell::Error("#VALUE!".into()))
         );
         assert_eq!(
             formula(&mut c, 5, "SUMPRODUCT('Sales 22'!B1:B3,'Sales 22'!B1:B3)"),

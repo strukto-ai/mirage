@@ -593,23 +593,23 @@ impl Doc {
             .get(cell.v.as_deref()?.trim().parse::<usize>().ok()?)
     }
 
-    pub(super) fn numeric_input(&self, cell: &CellData) -> Option<Result<f64, &'static str>> {
+    pub(super) fn numeric_input<'a>(&self, cell: &'a CellData) -> Option<Result<f64, &'a str>> {
         let v = cell.v.as_deref().unwrap_or_default();
         if cell.t.as_deref() == Some("e") {
-            return Some(Err(match v {
-                "#DIV/0!" => "#DIV/0!",
-                "#N/A" => "#N/A",
-                "#REF!" => "#REF!",
-                "#NUM!" => "#NUM!",
-                "#NAME?" => "#NAME?",
-                "#NULL!" => "#NULL!",
-                _ => "#VALUE!",
-            }));
+            return Some(Err(v));
         }
         if matches!(cell.t.as_deref(), None | Some("n")) {
             return numeric(v).map(Ok);
         }
         None
+    }
+
+    pub(super) fn stored_display(&self, cell: &CellData) -> String {
+        if cell.uncached() {
+            "#OCLI_NOTEVAL!".into()
+        } else {
+            self.display(cell)
+        }
     }
 
     /// What the cell shows.
@@ -908,7 +908,7 @@ impl Doc {
             node.search = Some(
                 row.cells
                     .iter()
-                    .map(|c| self.display(c))
+                    .map(|c| self.stored_display(c))
                     .collect::<Vec<_>>()
                     .join(" "),
             );
@@ -1182,10 +1182,11 @@ impl Doc {
                 }
             }
         }
+        let mut inputs = super::formula::InputCache::default();
         for (index, entry) in self.sheets.iter().enumerate() {
             let mut grid = Grid::load(book, &entry.part).await;
             if depth > 1 {
-                grid.calculate(self, book, index, None).await;
+                grid.calculate(self, book, index, None, &mut inputs).await;
             }
             let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
             sheet.preview = Some(entry.name.clone());
@@ -1196,6 +1197,7 @@ impl Doc {
             }
             node.children.push(sheet);
         }
+        inputs.release(book);
         node.child_count = node.children.len();
         node
     }

@@ -2030,7 +2030,7 @@ impl Parsed {
                 return false;
             }
         }
-        let value = doc.display(cell);
+        let value = doc.stored_display(cell);
         let raw = doc.compared(cell);
         let hit = |t: &str| value.eq_ignore_ascii_case(t) || raw.eq_ignore_ascii_case(t);
         if self.value_eq.as_deref().is_some_and(|t| !hit(t))
@@ -2267,7 +2267,7 @@ impl Scope<'_> {
                         continue;
                     }
                     for cell in self.grids[i].cells() {
-                        let text = self.doc.display(cell);
+                        let text = self.doc.stored_display(cell);
                         if let Some(w) = wanted.iter().find(|w| w.eq_ignore_ascii_case(&text)) {
                             let at = format!("{}{}", super::sheet::col_name(cell.col), cell.row);
                             return Err(Fail::coded(
