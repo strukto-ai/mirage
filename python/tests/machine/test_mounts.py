@@ -983,9 +983,7 @@ async def test_an_answer_that_grants_nothing_lasting_shares(outcome, scope):
     first = await ws.session("first")
     second = await ws.session("second")
     assert (await first.shell("python3 job.py")).exit_code == 0
-    await ws.decisions.answer(
-        await asked(first, "rm /data/x"), outcome, scope
-    )
+    await ws.decisions.answer(await asked(first, "rm /data/x"), outcome, scope)
     result = await second.shell("python3 job.py")
     assert (result.exit_code, await result.stderr_str()) == (0, "")
     await ws.close()

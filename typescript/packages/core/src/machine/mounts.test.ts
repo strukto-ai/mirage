@@ -516,7 +516,7 @@ async function asked(session: Session, line: string): Promise<string> {
   const result = await session.shell(line)
   expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([
     126,
-    `${line.split(' ')[0]}: Permission denied\n`,
+    `${line.slice(0, line.indexOf(' '))}: Permission denied\n`,
   ])
   return result.decision?.askId ?? ''
 }
@@ -1155,21 +1155,18 @@ describe('MachineMounts', () => {
     [[Outcome.ALLOW], []],
     [[], [Outcome.DENY]],
     [[Outcome.ALLOW], [Outcome.ALLOW]],
-  ])(
-    'keeps a session with a once answer on a served op apart (%j, %j)',
-    async (held, lacked) => {
-      const sandbox = new FakeMachine('ssh')
-      const ws = asking(sandbox)
-      const first = await ws.session('first')
-      const second = await ws.session('second')
-      expect((await first.shell('python3 job.py')).exitCode).toBe(0)
-      ws.getSession('first').decisions = held.map((o) => opAnswer('first', '/data/x', o))
-      ws.getSession('second').decisions = lacked.map((o) => opAnswer('second', '/data/x', o))
-      const result = await second.shell('python3 job.py')
-      expect([result.exitCode, DEC.decode(result.stderr)]).toEqual(REFUSED)
-      await ws.close()
-    },
-  )
+  ])('keeps a session with a once answer on a served op apart (%j, %j)', async (held, lacked) => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = asking(sandbox)
+    const first = await ws.session('first')
+    const second = await ws.session('second')
+    expect((await first.shell('python3 job.py')).exitCode).toBe(0)
+    ws.getSession('first').decisions = held.map((o) => opAnswer('first', '/data/x', o))
+    ws.getSession('second').decisions = lacked.map((o) => opAnswer('second', '/data/x', o))
+    const result = await second.shell('python3 job.py')
+    expect([result.exitCode, DEC.decode(result.stderr)]).toEqual(REFUSED)
+    await ws.close()
+  })
 
   it('lets sessions share whatever order their mounts were listed in', async () => {
     const sandbox = new FakeMachine('ssh')
