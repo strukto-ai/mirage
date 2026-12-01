@@ -1376,7 +1376,7 @@ async function runRedirects(
             await recorder.emit(Channel.STDERR, builtinError(name, 'write error: Broken pipe'))
           } catch (failed) {
             if (!(failed instanceof PipeClosed)) throw failed
-            logger.debug(`${name}: its stderr is the closed pipe`)
+            console.debug(`${name}: its stderr is the closed pipe`)
           }
           io = new IOResult({ exitCode: 1 })
         } else {
