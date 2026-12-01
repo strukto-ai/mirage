@@ -272,6 +272,44 @@ def test_profiles_taking_turns_keep_their_workspaces(tmp_path, profile):
         provider.close()
 
 
+def test_a_build_that_fails_after_the_hook_gave_up_blocks_nothing(
+    tmp_path, monkeypatch
+):
+    first, second = tmp_path / "first.yaml", tmp_path / "second.yaml"
+    for path in (first, second):
+        path.write_text(WORKSPACE_YAML)
+    build = provider_module.build_owned_workspace
+    release = threading.Event()
+    calls = []
+
+    async def failing_late(*args):
+        calls.append(args)
+        if len(calls) == 1:
+            await asyncio.to_thread(release.wait)
+            raise OSError("no route to the backend")
+        return await build(*args)
+
+    monkeypatch.setattr(provider_module, "build_owned_workspace", failing_late)
+    monkeypatch.setattr(provider_module, "EXPLAIN_TIMEOUT", 0.05)
+    monkeypatch.setenv("TERMINAL_ENV", "mirage")
+    chosen = [first]
+    provider = MirageTerminalProvider(lambda: str(chosen[0]))
+    try:
+        with pytest.raises(TimeoutError):
+            provider._served()
+        [late] = provider._workspaces.values()
+        release.set()
+        assert isinstance(late.exception(timeout=10), OSError)
+        chosen[0] = second
+        environment = provider.create_environment(
+            cwd="/", timeout=30, task_id="b"
+        )
+        assert environment.execute("echo hi")["output"].strip() == "hi"
+        environment.cleanup()
+    finally:
+        provider.close()
+
+
 def test_a_failed_build_is_tried_again(config, monkeypatch):
     build = provider_module.build_owned_workspace
     calls = []

@@ -210,7 +210,7 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
         for key, built in list(self._workspaces.items()):
             if key in serving or key in self._entering or not built.done():
                 continue
-            if in_use(built.result()):
+            if not failed(built) and in_use(built.result()):
                 continue
             del self._workspaces[key]
             self._shut(built)
