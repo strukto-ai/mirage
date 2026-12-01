@@ -63,10 +63,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "chmod u+x,go-r /data/metad/f.txt && ls -l /data/metad",
+      "command": "chmod u+x,go-r /data/metad/f.txt && ls -l /data/metad && chmod -x /data/metad/f.txt && stat -c %a /data/metad/f.txt && chmod -w,+x /data/metad/f.txt && stat -c %a /data/metad/f.txt && chmod u=rw+x,g-r+w /data/metad/f.txt && stat -c %a /data/metad/f.txt && chmod 701 /data/metad/f.txt",
       "expect": {
         "exit": 0,
-        "stdout": "total 4\n-rwx-----x 1 root root 6 Jan  2  2026 f.txt\n",
+        "stdout": "total 4\n-rwx-----x 1 root root 6 Jan  2  2026 f.txt\n600\n511\n731\n",
         "stderr": ""
       }
     },
@@ -101,7 +101,7 @@
       "command": "chmod 999 /data/metad/g.txt 2>&1",
       "expect": {
         "exit": 1,
-        "stdout": "chmod: invalid mode: '999'\n",
+        "stdout": "chmod: invalid mode: '999'\nTry 'chmod --help' for more information.\n",
         "stderr": ""
       }
     },
@@ -133,10 +133,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "chmod u+q /data/metad/g.txt 2>&1",
+      "command": "chmod u+q /data/metad/g.txt 2>&1; chmod -xc /data/metad/g.txt 2>&1; chmod -cx /data/metad/g.txt 2>&1; chmod -qx /data/metad/g.txt 2>&1; chmod --ref -x /data/metad/g.txt 2>&1",
       "expect": {
         "exit": 1,
-        "stdout": "chmod: invalid mode: 'u+q'\n",
+        "stdout": "chmod: invalid mode: 'u+q'\nTry 'chmod --help' for more information.\nchmod: invalid mode: '-xc'\nTry 'chmod --help' for more information.\nchmod: invalid mode: '-cx'\nTry 'chmod --help' for more information.\nchmod: invalid option -- 'q'\nTry 'chmod --help' for more information.\nchmod: failed to get attributes of '-x': No such file or directory\n",
         "stderr": ""
       }
     },

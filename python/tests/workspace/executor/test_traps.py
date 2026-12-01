@@ -18,6 +18,9 @@ from mirage.io import IOResult
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, Terminal
 from mirage.shell.errors import ExitSignal, PipeClosed
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.executor.traps import (
     clear_traps,
     ignored_signals,
@@ -257,3 +260,22 @@ def test_only_a_shells_own_action_counts_as_its_own():
     ]
     session.signal_traps_inherited = True
     assert not own_action(session, 10)
+
+
+# bash numbers an EXIT or signal action's lines from 1, $LINENO with them,
+# where an ERR action keeps the line its command stands on.
+@pytest.mark.asyncio
+async def test_an_exit_or_signal_action_counts_its_own_lines():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    io = await ws.shell(
+        "echo a\n( trap 'nosuch1' EXIT; : )\n( trap 'echo L=$LINENO\n"
+        "nosuch2' INT; kill -INT $BASHPID )\n( trap 'nosuch3' ERR; false )"
+    )
+    assert (await io.stdout_str(), await io.stderr_str(), io.exit_code) == (
+        "a\nL=1\n",
+        "bash: line 1: nosuch1: command not found\n"
+        "bash: line 2: nosuch2: command not found\n"
+        "bash: line 5: nosuch3: command not found\n",
+        1,
+    )
+    await ws.close()

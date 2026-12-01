@@ -117,7 +117,15 @@ export async function handleExit(
   } else {
     code = (session.trapStatus ?? session.lastExitCode) % 256
   }
-  if (callStack === null || (callStack.functionDepth === 0 && !callStack.paren))
+  // A shell reading a file or its input runs the action at once for its own
+  // statements, as a function or `( )` does; a `-c` string, `eval`, a sourced
+  // file and a substitution leave it until the redirections are undone.
+  const reader =
+    callStack !== null &&
+    session.readsInput &&
+    !callStack.subshell &&
+    callStack.nesting === session.shellNesting
+  if (callStack === null || (callStack.functionDepth === 0 && !callStack.paren && !reader))
     throw new ExitSignal(code, err)
   const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) throw new ExitSignal(code, err)

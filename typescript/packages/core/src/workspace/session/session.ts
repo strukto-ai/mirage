@@ -529,6 +529,11 @@ export class SessionState {
   scriptName: string | null
   exitTrap: string | null = null
   exitTrapInherited = false
+  // The shell reads its commands from a file or its input (`bash script`,
+  // `bash < file`), not a `-c` string: an `exit` among the reader's own
+  // statements runs the EXIT action where it stands, its redirections still
+  // in place, as bash's reader does. Mirrors Python's `reads_input`.
+  readsInput = false
   // The `trap ... ERR` and `trap ... RETURN` actions, '' for an ignored
   // one, and whether the running scope hides each: a child shell lists but
   // runs neither unless `set -E` / `set -T`, and a scope that sets one sees
@@ -901,6 +906,7 @@ export class SessionState {
     forked.sourceFiles = this.sourceFiles
     forked.exitTrap = this.exitTrap
     forked.exitTrapInherited = this.exitTrapInherited
+    forked.readsInput = this.readsInput
     forked.errTrap = this.errTrap
     forked.returnTrap = this.returnTrap
     forked.errTrapHidden = this.errTrapHidden

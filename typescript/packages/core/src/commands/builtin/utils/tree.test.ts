@@ -15,7 +15,7 @@
 import type { ByteSource } from '../../../io/types.ts'
 import { describe, expect, it } from 'vitest'
 import type { Handed } from '../../../vfs/types.ts'
-import { enotdir, enotsup, walkDeclined } from '../../../errors/fs.ts'
+import { enotdir, enotsup, fsError, walkDeclined } from '../../../errors/fs.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
@@ -391,5 +391,60 @@ describe('WalkBudget', () => {
     }
     expect(asked).toEqual(['/m', '/m/a'])
     expect(budget.spent).toEqual(new Map([['/m', 80]]))
+  })
+})
+
+class SealedRAM extends RAMVFS {
+  override readTree(): Promise<Map<string, FileStat> | null> {
+    return Promise.resolve(null)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    if (path.virtual.replace(/\/$/, '').split('/').pop() === 'locked')
+      return Promise.reject(fsError(path, 'EACCES', 'Permission denied'))
+    return super.readdir(path)
+  }
+}
+
+// The guard leaves a directory it cannot list to the command's own walk,
+// which names it in GNU's words (tar 1.35 and coreutils 9.7 over a mode 000
+// directory on debian:stable-slim). A move across mounts lists the tree
+// before it touches the destination, so the empty directory there and the
+// source both stay. Twin of
+// test_a_directory_the_mount_cannot_list_is_the_walks_to_report.
+describe('a directory the mount cannot list', () => {
+  it.each([
+    [
+      'cd /s && tar -cf /out/t.tar locked',
+      'tar: locked: Cannot open: Permission denied\n' +
+        'tar: Exiting with failure status due to previous errors\n',
+      2,
+    ],
+    ['cd /s && cp -r locked /out/c', "cp: cannot access 'locked': Permission denied\n", 1],
+    [
+      'mkdir /out/c && cd /s && mv -T locked /out/c',
+      "mv: cannot access 'locked': Permission denied\n",
+      1,
+    ],
+    [
+      'mkdir /out/c && cd /s && mv locked /out/c',
+      "mv: cannot access 'locked': Permission denied\n",
+      1,
+    ],
+  ])("is the walk's to report: %s", async (line, said, code) => {
+    const vfs = new SealedRAM()
+    vfs.store.dirs.add('/locked')
+    vfs.store.files.set('/locked/x.txt', new TextEncoder().encode('x\n'))
+    const ws = new Workspace({ '/s': vfs, '/out': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      const out = await ws.shell(line)
+      expect([new TextDecoder().decode(out.stderr), out.exitCode]).toEqual([said, code])
+      if (line.startsWith('mkdir')) {
+        const kept = await ws.shell('ls -A /out /out/c /s/locked/x.txt')
+        expect(kept.stdoutText).toBe('/s/locked/x.txt\n\n/out:\nc\n\n/out/c:\n')
+      }
+    } finally {
+      await ws.close()
+    }
   })
 })

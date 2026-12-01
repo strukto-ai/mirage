@@ -13,6 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
 import { parseBashArgs } from './bash.ts'
 import type { BashArgs } from './types.ts'
 
@@ -179,4 +182,46 @@ describe('parseBashArgs', () => {
       expect(parseBashArgs(args)[field]).toEqual(expected)
     },
   )
+})
+
+// bash reads the script from its own input when the operand names it
+// (/dev/stdin, /dev/fd/0), a here-string or a pipe alike; a bare name is
+// looked up on PATH first, so `. stdin` in /dev reads a PATH file of that
+// name and the input only where PATH holds none.
+describe('a script read from /dev/stdin', () => {
+  it('runs for source, . and bash', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.shell("mkdir /data/scripts && echo 'echo from-scripts' > /data/scripts/stdin")
+    const io = await ws.shell(
+      ". /dev/stdin S1 <<< 'echo \"s=$1 $#\"'; . /dev/fd/0 <<< 'echo fd';" +
+        " echo 'echo piped' | . /dev/stdin; echo 'echo b' | bash /dev/stdin;" +
+        " cd /dev && echo 'echo from-input' | (PATH=/data/scripts; . stdin);" +
+        " echo 'echo from-input' | (PATH=/nowhere; . stdin)",
+    )
+    expect([io.exitCode, io.stdoutText, io.stderrText]).toEqual([
+      0,
+      's=S1 1\nfd\npiped\nb\nfrom-scripts\nfrom-input\n',
+      '',
+    ])
+    await ws.close()
+  })
+})
+
+// bash's reader of a file or its input runs the EXIT action where `exit`
+// stands, its redirection still in place, where `-c`, `eval`, a substitution
+// and a trap action undo the redirection first (bash 5.2.37 on
+// debian:stable-slim).
+describe("a script shell's exit", () => {
+  it('keeps its redirect for the EXIT action', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(
+      'printf \'trap "echo file" EXIT\\nexit 6 > /data/o\\n\' | bash;' +
+        ' echo "rc=$? [$(cat /data/o)]";' +
+        ' bash -c \'trap "echo c" EXIT; exit 4 > /data/o\'; echo "[$(cat /data/o)]";' +
+        ' printf \'trap "echo cleanup" EXIT\\ntrap "exit 5 > /data/q" ERR' +
+        '\\nfalse\\necho after\\n\' | bash; echo "rc=$? [$(cat /data/q)]"',
+    )
+    expect([io.stdoutText, io.exitCode]).toEqual(['rc=6 [file]\nc\n[]\ncleanup\nrc=5 []\n', 0])
+    await ws.close()
+  })
 })

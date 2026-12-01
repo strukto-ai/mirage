@@ -24,7 +24,7 @@ import { UsageError } from '../../errors.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 
 // The conditions under which a guard's path reaches no directory to walk.
-const NO_DIRECTORY: ReadonlySet<FsCondition> = new Set(['ENOENT', 'ENOTDIR', 'ELOOP'])
+const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'])
 
 export type ReadTree = (
   path: PathSpec,
@@ -53,7 +53,7 @@ export async function beforeFullWalk(
     await dispatch('before_full_walk', PathSpec.fromStrPath(path.virtual))
   } catch (err) {
     const condition = classify(err)
-    if (condition !== null && NO_DIRECTORY.has(condition)) {
+    if (condition !== null && REPORTED_BY_WALK.has(condition)) {
       console.debug(`walk guard at ${path.virtual}: ${String(err)}`)
       return
     }

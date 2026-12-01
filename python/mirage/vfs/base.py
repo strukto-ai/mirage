@@ -868,8 +868,10 @@ class BaseVFS:
         Once per directory a command copies, compares, changes or removes
         whole, before the first file it touches there: tar -c, zip -r,
         cp -r, mv across mounts, diff -r, rm -r, chmod -R, chown -R and
-        chgrp -R. Return to let the walk run; raise to refuse it, and the
-        error's message is what the command prints. The dispatcher has
+        chgrp -R. Return to let the walk run; raise ValueError to refuse
+        it, and its message is what the command prints. A file-system
+        error is left to the command's walk, which meets and reports it
+        as GNU's does (a directory it cannot list). The dispatcher has
         already refused more than the command's ``walk_limit`` files, so
         the default lets the walk run. Searches and listings are never
         refused: they stop after ``walk_limit`` files.

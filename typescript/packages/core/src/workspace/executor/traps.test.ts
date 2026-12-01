@@ -17,7 +17,10 @@ import { IOResult, materialize } from '../../io/types.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import { Terminal, type JobConsole } from '../../shell/console/index.ts'
 import { ExitSignal, PipeClosed } from '../../shell/errors.ts'
+import { MountMode } from '../../types.ts'
+import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { SessionState } from '../session/session.ts'
+import { Workspace } from '../workspace/workspace.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import {
   clearTraps,
@@ -275,5 +278,22 @@ describe('ownAction', () => {
     expect([10, 15, 1].map((s) => ownAction(session, s))).toEqual([true, false, false])
     session.signalTrapsInherited = true
     expect(ownAction(session, 10)).toBe(false)
+  })
+})
+
+// bash numbers an EXIT or signal action's lines from 1, $LINENO with them,
+// where an ERR action keeps the line its command stands on.
+describe('trap action lines', () => {
+  it('counts an EXIT or signal action from its own first line', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(
+      "echo a\n( trap 'nosuch1' EXIT; : )\n( trap 'echo L=$LINENO\nnosuch2' INT; kill -INT $BASHPID )\n( trap 'nosuch3' ERR; false )",
+    )
+    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+      'a\nL=1\n',
+      'bash: line 1: nosuch1: command not found\nbash: line 2: nosuch2: command not found\nbash: line 5: nosuch3: command not found\n',
+      1,
+    ])
+    await ws.close()
   })
 })

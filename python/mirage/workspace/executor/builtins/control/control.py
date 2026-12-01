@@ -140,8 +140,18 @@ async def handle_exit(
     else:
         bare = session._trap_status
         code = (bare if bare is not None else session.last_exit_code) % 256
+    # A shell reading a file or its input runs the action at once for
+    # its own statements, as a function or `( )` does; a `-c` string,
+    # `eval`, a sourced file and a substitution leave it until the
+    # redirections are undone.
+    reader = (
+        call_stack is not None
+        and session.reads_input
+        and not call_stack.subshell
+        and call_stack.nesting == session.shell_nesting
+    )
     if call_stack is None or (
-        call_stack.function_depth == 0 and not call_stack.paren
+        call_stack.function_depth == 0 and not call_stack.paren and not reader
     ):
         raise ExitSignal(code, stderr=err)
     cleanup = await run_exit_trap(

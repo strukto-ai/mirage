@@ -33,7 +33,12 @@ from mirage.view.types import MountView
 logger = logging.getLogger(__name__)
 
 # The conditions under which a guard's path reaches no directory to walk.
-_NO_DIRECTORY = (FsCondition.ENOENT, FsCondition.ENOTDIR, FsCondition.ELOOP)
+_REPORTED_BY_WALK = (
+    FsCondition.ENOENT,
+    FsCondition.ENOTDIR,
+    FsCondition.ELOOP,
+    FsCondition.EACCES,
+)
 
 ReadTree = Callable[..., Awaitable[dict[str, FileStat] | None]]
 WalkCall = Callable[..., Awaitable[Any]]
@@ -47,9 +52,10 @@ async def before_full_walk(
 
     The mount is asked at the resolved path: the command already judged
     the spelling it was typed in, and reports a path that reaches no
-    directory (missing, not one, a link loop) itself. The mount refuses
-    with a ValueError, which becomes the command's own error,
-    ``command: message`` and exit 1, on one mount or across several.
+    directory (missing, not one, a link loop) itself, and one it cannot
+    list, which its walk meets as GNU's does. The mount refuses with a
+    ValueError, which becomes the command's own error, ``command:
+    message`` and exit 1, on one mount or across several.
 
     Args:
         dispatch (DispatchFn | None): the command's dispatcher; None
@@ -71,7 +77,7 @@ async def before_full_walk(
     except ValueError as exc:
         raise UsageError(f"{command}: {exc}", exit_code=1) from exc
     except OSError as exc:
-        if classify(exc) not in _NO_DIRECTORY:
+        if classify(exc) not in _REPORTED_BY_WALK:
             raise
         logger.debug("walk guard at %s: %s", path.virtual, exc)
 

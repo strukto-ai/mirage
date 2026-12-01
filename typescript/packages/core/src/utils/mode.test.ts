@@ -35,6 +35,17 @@ describe('parseChmod', () => {
     expect(parseChmod('u+x,g-r', 0o644)).toBe(0o704)
   })
 
+  // GNU chmod 9.7 on debian:stable-slim: each clause takes several actions for
+  // its classes, an empty one changing nothing. Twin of
+  // test_parse_chmod_applies_a_clause_s_actions_in_order.
+  it("applies a clause's actions in order", () => {
+    expect(parseChmod('-w+x', 0o600)).toBe(0o511)
+    expect(parseChmod('u+x-w', 0o600)).toBe(0o500)
+    expect(parseChmod('u=rw+x,g-r+w', 0o644)).toBe(0o724)
+    expect(parseChmod('-wx-r', 0o644)).toBe(0)
+    expect(parseChmod('-x+', 0o644)).toBe(0o644)
+  })
+
   it('rejects invalid symbolic text', () => {
     expect(parseChmod('zz', 0o644)).toBeNull()
     expect(parseChmod('u~x', 0o644)).toBeNull()

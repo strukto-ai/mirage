@@ -16,7 +16,9 @@ from dataclasses import replace
 
 from mirage.commands.builtin.utils.formatting import ls_mode_string
 from mirage.commands.errors import UsageError
-from mirage.commands.spec.usage import missing_operand_error
+from mirage.commands.spec import SPECS
+from mirage.commands.spec.compile import compile_spec, expand_long
+from mirage.commands.spec.usage import missing_operand_error, usage_hint
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.types import FileStat, FileType, PathSpec
@@ -47,6 +49,91 @@ from mirage.workspace.executor.builtins.shared import (
 from mirage.workspace.executor.builtins.types import Result
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.session import SessionState
+
+_MODE_LETTERS = frozenset("rwxXstugoa,+-=01234567")
+
+
+def _is_dash_mode(word: str) -> bool:
+    """Whether a word of one dash and letters is a mode.
+
+    The first letter that is not one of chmod's own short options
+    decides: a mode letter makes the whole word a mode (``-cx`` is the
+    invalid mode ``-cx``), any other letter leaves the word to the
+    option parser, which refuses that letter (``-qx``).
+
+    Args:
+        word (str): the word as typed.
+    """
+    if word[:1] != "-" or word[1:2] in ("", "-"):
+        return False
+    options = compile_spec(SPECS["chmod"]).dest
+    for letter in word[1:]:
+        if letter in _MODE_LETTERS:
+            return True
+        if f"-{letter}" not in options:
+            return False
+    return False
+
+
+def _takes_value(word: str) -> bool:
+    """Whether a word is a long option of chmod's that takes its value
+    from the next word (``--reference FILE``, ``--ref FILE``).
+
+    Args:
+        word (str): the word as typed.
+    """
+    if not word.startswith("--") or "=" in word:
+        return False
+    compiled = compile_spec(SPECS["chmod"])
+    found = expand_long(compiled, word)
+    return len(found) == 1 and found[0] in compiled.long_value_spellings
+
+
+def _dash_modes(
+    args: list[str | PathSpec],
+) -> tuple[list[str], list[str | PathSpec]]:
+    """Split the modes typed with a leading dash (``-x``, ``-w,+x``)
+    from chmod's other words.
+
+    GNU chmod reads a mode's letters as options of its own, so before
+    ``--`` a word of one dash and letters is a mode, whole, where
+    ``_is_dash_mode`` says so, and two of them join with a comma
+    (``-x -w`` is ``-x,-w``). The word after ``--reference`` is its
+    file, whatever it looks like.
+
+    Args:
+        args (list[str | PathSpec]): the classified words after the name.
+
+    Returns:
+        tuple[list[str], list[str | PathSpec]]: the dashed modes in
+        order and the words left for chmod's own options and operands.
+    """
+    modes: list[str] = []
+    rest: list[str | PathSpec] = []
+    value_next = False
+    for index, word in enumerate(args):
+        if value_next:
+            value_next = False
+            rest.append(word)
+            continue
+        if isinstance(word, str) and word == "--":
+            rest.extend(args[index:])
+            break
+        if isinstance(word, str) and _is_dash_mode(word):
+            modes.append(word)
+            continue
+        value_next = isinstance(word, str) and _takes_value(word)
+        rest.append(word)
+    return modes, rest
+
+
+def _chmod_usage(line: str) -> Result:
+    """A chmod refusal followed by its ``Try`` line, exiting 1.
+
+    Args:
+        line (str): what chmod says, without the newline.
+    """
+    return fail("chmod", f"chmod: {line}\n{usage_hint('chmod')}\n", 1)
 
 
 def mode_line(name: str, stat: FileStat, new: int, failed: bool) -> str:
@@ -107,14 +194,23 @@ async def handle_chmod(
         session (SessionState): session whose cwd resolves operands.
         args (list[str | PathSpec]): args after the command name.
     """
-    parsed, fl, refused = parse_line("chmod", args, session.cwd)
+    modes, words = _dash_modes(args)
+    parsed, fl, refused = parse_line("chmod", words, session.cwd)
     if refused is not None:
         return refused
     links = namespace.session_links(session)
     reference = fl.as_path("reference")
     copied: int | None = None
     operands = parsed.paths
-    if reference is not None:
+    if modes and reference is not None:
+        return _chmod_usage("cannot combine mode and --reference options")
+    if modes:
+        operands = reference_operands(parsed.texts, parsed.paths, session.cwd)
+        if not operands:
+            error = missing_operand_error("chmod", None)
+            return fail("chmod", f"{error}\n", error.exit_code)
+        mode_text = ",".join(modes)
+    elif reference is not None:
         operands = reference_operands(parsed.texts, parsed.paths, session.cwd)
         if not operands:
             error = missing_operand_error("chmod", None)
@@ -137,7 +233,7 @@ async def handle_chmod(
     else:
         mode_text = parsed.texts[0]
     if parse_chmod(mode_text, 0) is None:
-        return fail("chmod", f"chmod: invalid mode: '{mode_text}'\n", 1)
+        return _chmod_usage(f"invalid mode: '{mode_text}'")
 
     report = verbosity(fl)
     walk = traversal(fl, "H")
@@ -203,9 +299,7 @@ async def handle_chmod(
                 )
             new_mode = parse_chmod(mode_text, path_stat.mode or 0)
             if new_mode is None:
-                return fail(
-                    "chmod", f"chmod: invalid mode: '{mode_text}'\n", 1
-                )
+                return _chmod_usage(f"invalid mode: '{mode_text}'")
             name = walked_name(target.raw_path, resolved, path)
             failed = False
             try:

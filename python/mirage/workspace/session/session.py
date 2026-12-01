@@ -499,6 +499,11 @@ class SessionState:
     # that started it had re-entered, which its call stack counts on from
     # (``CallStack.nesting``).
     shell_nesting: int = 0
+    # The shell reads its commands from a file or its input (`bash
+    # script`, `bash < file`), not a `-c` string: an `exit` among the
+    # reader's own statements runs the EXIT action where it stands, its
+    # redirections still in place, as bash's reader does.
+    reads_input: bool = False
     # The host's standing answers to asked lines (design 3.9): session
     # state like functions and cwd, persisted, read and written through
     # the manager by id so a fork shares them, never another session's.

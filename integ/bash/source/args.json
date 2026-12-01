@@ -28,10 +28,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'echo argc=$# a1=$1 a2=$2\\n' > /data/sa.sh && source /data/sa.sh AA BB && rm /data/sa.sh; printf 'break\\n' > /data/sd.sh; for sdi in 1 2; do . /data/sd.sh; echo no; done; echo \"sdi=$sdi\"; printf 'echo \"fn=[${FUNCNAME[*]}]\"; return 5; echo no\\n' > /data/se.sh; sdf() { . /data/se.sh; echo \"r=$?\"; }; sdf; . /data/se.sh; echo \"top=$?\"; printf '. /data/sr.sh\\n' > /data/sr.sh; . /data/sr.sh; echo \"deep=$?\"; rm /data/sd.sh /data/se.sh /data/sr.sh",
+      "command": "printf 'echo argc=$# a1=$1 a2=$2\\n' > /data/sa.sh && source /data/sa.sh AA BB && rm /data/sa.sh; printf 'break\\n' > /data/sd.sh; for sdi in 1 2; do . /data/sd.sh; echo no; done; echo \"sdi=$sdi\"; printf 'echo \"fn=[${FUNCNAME[*]}]\"; return 5; echo no\\n' > /data/se.sh; sdf() { . /data/se.sh; echo \"r=$?\"; }; sdf; . /data/se.sh; echo \"top=$?\"; printf '. /data/sr.sh\\n' > /data/sr.sh; . /data/sr.sh; echo \"deep=$?\"; rm /data/sd.sh /data/se.sh /data/sr.sh; . /dev/stdin S1 <<< 'echo \"stdin=$1 $#\"'; echo 'echo piped' | bash /dev/stdin; mkdir /data/sp && echo 'echo from-path' > /data/sp/stdin; (cd /dev && PATH=/data/sp; . stdin) <<< 'echo from-input'; (cd /dev && PATH=/nowhere; . stdin) <<< 'echo from-input'; rm -r /data/sp",
       "expect": {
         "exit": 0,
-        "stdout": "argc=2 a1=AA a2=BB\nsdi=1\nfn=[source sdf]\nr=5\nfn=[]\ntop=5\ndeep=1\n",
+        "stdout": "argc=2 a1=AA a2=BB\nsdi=1\nfn=[source sdf]\nr=5\nfn=[]\ntop=5\ndeep=1\nstdin=S1 1\npiped\nfrom-path\nfrom-input\n",
         "stderr": "/data/sr.sh: line 1: .: maximum nesting level exceeded (32)\n"
       }
     },

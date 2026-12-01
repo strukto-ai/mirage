@@ -43,6 +43,16 @@ def test_parse_chmod_symbolic_comma_clauses():
     assert parse_chmod("u+x,g-r", 0o644) == 0o704
 
 
+def test_parse_chmod_applies_a_clause_s_actions_in_order():
+    # GNU chmod 9.7 on debian:stable-slim: each clause takes several
+    # actions for its classes, an empty one changing nothing.
+    assert parse_chmod("-w+x", 0o600) == 0o511
+    assert parse_chmod("u+x-w", 0o600) == 0o500
+    assert parse_chmod("u=rw+x,g-r+w", 0o644) == 0o724
+    assert parse_chmod("-wx-r", 0o644) == 0
+    assert parse_chmod("-x+", 0o644) == 0o644
+
+
 def test_parse_chmod_invalid():
     assert parse_chmod("zz", 0o644) is None
     assert parse_chmod("u~x", 0o644) is None

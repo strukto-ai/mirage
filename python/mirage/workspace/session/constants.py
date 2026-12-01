@@ -84,6 +84,7 @@ INHERITED_FIELDS: tuple[str, ...] = (
     "shell_started_us",
     "process_depth",
     "shell_nesting",
+    "reads_input",
     "decisions",
     "generation",
     "last_bg_job_id",

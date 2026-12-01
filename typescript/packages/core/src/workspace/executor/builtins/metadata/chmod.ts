@@ -14,7 +14,9 @@
 
 import { lsModeString } from '../../../../commands/builtin/utils/formatting.ts'
 import { UsageError } from '../../../../commands/errors.ts'
-import { missingOperandError } from '../../../../commands/spec/usage.ts'
+import { specOf } from '../../../../commands/spec/builtins.ts'
+import { compileSpec, expandLong } from '../../../../commands/spec/compile.ts'
+import { missingOperandError, usageHint } from '../../../../commands/spec/usage.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { isRefusal } from '../../../../errors/fs.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
@@ -63,6 +65,68 @@ export function linkLine(name: string): string {
   return `neither symbolic link ${shellQuoteAlways(name)} nor referent has been changed\n`
 }
 
+const MODE_LETTERS = /[rwxXstugoa,+=0-7-]/
+
+// Whether a word of one dash and letters is a mode. The first letter that is
+// not one of chmod's own short options decides: a mode letter makes the whole
+// word a mode (`-cx` is the invalid mode `-cx`), any other letter leaves the
+// word to the option parser, which refuses that letter (`-qx`). Mirrors
+// Python's _is_dash_mode.
+function isDashMode(word: string): boolean {
+  if (!word.startsWith('-') || word.length < 2 || word[1] === '-') return false
+  const options = compileSpec(specOf('chmod')).dest
+  for (const letter of word.slice(1)) {
+    if (MODE_LETTERS.test(letter)) return true
+    if (!options.has(`-${letter}`)) return false
+  }
+  return false
+}
+
+// Whether a word is a long option of chmod's that takes its value from the
+// next word (`--reference FILE`, `--ref FILE`). Mirrors Python's _takes_value.
+function takesValue(word: string): boolean {
+  if (!word.startsWith('--') || word.includes('=')) return false
+  const compiled = compileSpec(specOf('chmod'))
+  const found = expandLong(compiled, word)
+  return found.length === 1 && compiled.longValueSpellings.has(found[0] ?? '')
+}
+
+// Split the modes typed with a leading dash (`-x`, `-w,+x`) from chmod's other
+// words. GNU chmod reads a mode's letters as options of its own, so before
+// `--` a word of one dash and letters is a mode, whole, where isDashMode says
+// so, and two of them join with a comma (`-x -w` is `-x,-w`). The word after
+// `--reference` is its file, whatever it looks like. Mirrors Python's
+// _dash_modes.
+function dashModes(args: readonly (string | PathSpec)[]): [string[], (string | PathSpec)[]] {
+  const modes: string[] = []
+  const rest: (string | PathSpec)[] = []
+  let valueNext = false
+  for (const [index, word] of args.entries()) {
+    if (valueNext) {
+      valueNext = false
+      rest.push(word)
+      continue
+    }
+    if (word === '--') {
+      rest.push(...args.slice(index))
+      break
+    }
+    if (typeof word === 'string' && isDashMode(word)) {
+      modes.push(word)
+      continue
+    }
+    valueNext = typeof word === 'string' && takesValue(word)
+    rest.push(word)
+  }
+  return [modes, rest]
+}
+
+// A chmod refusal followed by its Try line, exiting 1. Mirrors Python's
+// _chmod_usage.
+function chmodUsage(line: string): RedirectResult {
+  return fail('chmod', `chmod: ${line}\n${usageHint('chmod')}\n`, 1)
+}
+
 // chmod MODE FILE...: set permission bits via setattr. Follows symlinks
 // (GNU chmod always dereferences). Stored, not enforced: mount mode does
 // real access control. -R walks the operand's subtree and applies the mode
@@ -78,13 +142,24 @@ export async function handleChmod(
   session: SessionState,
   args: readonly (string | PathSpec)[],
 ): Promise<RedirectResult> {
-  const [parsed, fl, refused] = parseLine('chmod', args, session.cwd)
+  const [modes, words] = dashModes(args)
+  const [parsed, fl, refused] = parseLine('chmod', words, session.cwd)
   if (refused !== null) return refused
   const links = namespace.sessionLinks(session)
   const reference = fl.asPath('reference')
   let operands = parsed.paths
   let modeText: string
-  if (reference !== undefined) {
+  if (modes.length > 0 && reference !== undefined) {
+    return chmodUsage('cannot combine mode and --reference options')
+  }
+  if (modes.length > 0) {
+    operands = referenceOperands(parsed.texts, parsed.paths, session.cwd)
+    if (operands.length === 0) {
+      const error = missingOperandError('chmod', null)
+      return fail('chmod', `${error.message}\n`, error.exitCode)
+    }
+    modeText = modes.join(',')
+  } else if (reference !== undefined) {
     operands = referenceOperands(parsed.texts, parsed.paths, session.cwd)
     if (operands.length === 0) {
       const error = missingOperandError('chmod', null)
@@ -104,7 +179,7 @@ export async function handleChmod(
     modeText = typed
   }
   if (parseChmod(modeText, 0) === null) {
-    return fail('chmod', `chmod: invalid mode: '${modeText}'\n`, 1)
+    return chmodUsage(`invalid mode: '${modeText}'`)
   }
 
   const report = verbosity(fl)
@@ -161,7 +236,7 @@ export async function handleChmod(
       const current = pathStat.mode ?? 0
       const newMode = parseChmod(modeText, current)
       if (newMode === null) {
-        return fail('chmod', `chmod: invalid mode: '${modeText}'\n`, 1)
+        return chmodUsage(`invalid mode: '${modeText}'`)
       }
       const name = walkedName(target.rawPath, resolved, path)
       let failed = false

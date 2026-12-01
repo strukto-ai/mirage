@@ -16,7 +16,8 @@ import re
 
 _MODE_CLASS_BITS = {"u": 0o700, "g": 0o070, "o": 0o007, "a": 0o777}
 _MODE_PERM_BITS = {"r": 0o444, "w": 0o222, "x": 0o111}
-_MODE_CLAUSE_RE = re.compile(r"([ugoa]*)([+\-=])([rwx]*)")
+_MODE_CLAUSE_RE = re.compile(r"([ugoa]*)((?:[+\-=][rwx]*)+)")
+_MODE_ACTION_RE = re.compile(r"([+\-=])([rwx]*)")
 
 DEFAULT_DIR_MODE = 0o755
 DEFAULT_FILE_MODE = 0o644
@@ -25,8 +26,9 @@ DEFAULT_FILE_MODE = 0o644
 def parse_chmod(text: str, current: int) -> int | None:
     """Parse a chmod MODE argument (octal or symbolic).
 
-    Symbolic supports the common grammar: ``[ugoa...][+-=][rwx...]``
-    clauses joined by commas (``u+x``, ``go-w``, ``a=r``, ``+x``).
+    Symbolic supports the common grammar: ``[ugoa...]`` followed by one
+    or more ``[+-=][rwx...]`` actions applied in order, clauses joined
+    by commas (``u+x``, ``go-w``, ``a=r``, ``+x``, ``u=rw+x``).
     Special bits (s, t, X) are not supported.
 
     Args:
@@ -51,20 +53,21 @@ def parse_chmod(text: str, current: int) -> int | None:
         match = _MODE_CLAUSE_RE.fullmatch(clause)
         if match is None:
             return None
-        classes, action, perms = match.groups()
+        classes, actions = match.groups()
         class_mask = 0
         for c in classes or "a":
             class_mask |= _MODE_CLASS_BITS[c]
-        perm_mask = 0
-        for c in perms:
-            perm_mask |= _MODE_PERM_BITS[c]
-        bits = class_mask & perm_mask
-        if action == "+":
-            mode |= bits
-        elif action == "-":
-            mode &= ~bits
-        else:
-            mode = (mode & ~class_mask) | bits
+        for action, perms in _MODE_ACTION_RE.findall(actions):
+            perm_mask = 0
+            for c in perms:
+                perm_mask |= _MODE_PERM_BITS[c]
+            bits = class_mask & perm_mask
+            if action == "+":
+                mode |= bits
+            elif action == "-":
+                mode &= ~bits
+            else:
+                mode = (mode & ~class_mask) | bits
     return mode
 
 

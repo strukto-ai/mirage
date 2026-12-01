@@ -1,5 +1,8 @@
 import pytest
 
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.script import parse_bash_args
 
 
@@ -166,3 +169,24 @@ def test_parse_bash_args_refuses_an_earlier_bad_option_first():
 def test_parse_bash_args_reads_long_options_first(args, field, expected):
     """bash 5.2.37 on debian:stable-slim: long options lead, then short."""
     assert getattr(parse_bash_args(args), field) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_script_shells_exit_keeps_its_redirect_for_the_exit_action():
+    # bash's reader of a file or its input runs the EXIT action where
+    # `exit` stands, its redirection still in place, where `-c`, `eval`,
+    # a substitution and a trap action undo the redirection first (bash
+    # 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    io = await ws.shell(
+        "printf 'trap \"echo file\" EXIT\\nexit 6 > /data/o\\n' | bash;"
+        ' echo "rc=$? [$(cat /data/o)]";'
+        ' bash -c \'trap "echo c" EXIT; exit 4 > /data/o\'; echo "[$(cat /data/o)]";'
+        ' printf \'trap "echo cleanup" EXIT\\ntrap "exit 5 > /data/q" ERR'
+        '\\nfalse\\necho after\\n\' | bash; echo "rc=$? [$(cat /data/q)]"'
+    )
+    assert (await io.stdout_str(), io.exit_code) == (
+        "rc=6 [file]\nc\n[]\ncleanup\nrc=5 []\n",
+        0,
+    )
+    await ws.close()

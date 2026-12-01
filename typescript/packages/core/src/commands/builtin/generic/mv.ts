@@ -601,9 +601,19 @@ export async function mvGeneric(
       }
     }
     // Across mounts the tree is copied file by file, so the source's mount is
-    // asked before a backup or a removal touches the destination.
+    // asked, and the tree listed, before a backup or a removal touches the
+    // destination. A directory the mount cannot list is GNU's `cannot access`
+    // line, the source and the destination left as they were (GNU has made
+    // the destination directory by then).
+    let listed: { path: string; kind: FileType }[] | null = null
     if (isPrimitiveMove(move) && srcIsDir && !sourceLink) {
       await beforeFullWalk(dispatch, src, 'mv')
+      const unlisted: string[] = []
+      listed = await walk(move.readdir, stat, src, 'mv', unlisted)
+      if (unlisted.length > 0) {
+        errors.push(...unlisted)
+        continue
+      }
     }
     // A cross-mount move removes the target first, and a pipe cannot be
     // removed: GNU stops there, keeping the source (`mv f >(cat)`).
@@ -658,7 +668,7 @@ export async function mvGeneric(
       // entry instead of `renamed` (coreutils 9.7). The copy keeps each
       // entry's mode, owner and times, as a rename would.
       const verbose = flags.verbose ? lines : undefined
-      const entries = await walk(move.readdir, stat, src)
+      const entries = listed ?? (await walk(move.readdir, stat, src))
       const keeper = dispatch !== undefined ? new Keeper(MOVE_KEEPS, stat, dispatch) : null
       const copiedAll = await copyEntries('mv', move, stat, src, target, entries, errors, {
         copies,

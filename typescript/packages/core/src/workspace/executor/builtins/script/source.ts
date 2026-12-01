@@ -15,8 +15,9 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { enoent, fsStrerror, isMissingPath } from '../../../../errors/fs.ts'
-import type { ByteSource, IOResult } from '../../../../io/types.ts'
+import { type ByteSource, type IOResult, materialize } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
+import { decodeText } from '../../../../shell/bytes.ts'
 import { CallStack } from '../../../../shell/call_stack.ts'
 import type { JobConsole } from '../../../../shell/console/index.ts'
 import { ExitSignal, ReturnSignal } from '../../../../shell/errors.ts'
@@ -31,36 +32,52 @@ import { scopePath } from '../scope.ts'
 import { builtinUsage } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
-import { readScriptText, scriptError } from './script.ts'
+import { namesStdin, readScriptText, scriptError } from './script.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
 
+// A file's text, or null where the file is the shell's own input
+// (`/dev/stdin`, `/dev/fd/0`), which the caller reads instead. Mirrors
+// Python's _read_source.
+async function readSource(dispatch: DispatchFn, file: string, cwd: string): Promise<string | null> {
+  if (namesStdin(file, cwd)) return null
+  return readScriptText(dispatch, file, cwd)
+}
+
 /**
- * The file `source` reads, as `BASH_SOURCE` names it, and its text: a name
- * with no slash is looked up on PATH first under `sourcepath`, then, outside
- * posix mode, in the working directory. Mirrors Python's `_source_file`.
+ * The file `source` reads, as `BASH_SOURCE` names it, its text and whether it
+ * is the shell's own input: a name with no slash is looked up on PATH first
+ * under `sourcepath`, then, outside posix mode, in the working directory,
+ * where `/dev/stdin` is the input, read whole. Mirrors Python's _source_file.
  */
 async function sourceFile(
   dispatch: DispatchFn,
   session: SessionState,
   path: string | PathSpec,
-): Promise<[string, string]> {
+  stdin: ByteSource | null,
+): Promise<[string, string, boolean]> {
   const name = wordText(path)
+  let found: [string, string | null] | null = null
   if (!name.includes('/') && (session.shopts.sourcepath ?? true)) {
     const search = visibleEnv(session).PATH
     if (search !== undefined) {
       for (const directory of search.split(':')) {
         const candidate = directory ? rstripSlash(directory) + '/' + name : name
         try {
-          return [candidate, await readScriptText(dispatch, candidate, session.cwd)]
+          found = [candidate, await readSource(dispatch, candidate, session.cwd)]
+          break
         } catch (error) {
           const code = (error as { code?: string }).code
           if (!isMissingPath(error) && code !== 'ENOTDIR' && code !== 'EISDIR') throw error
         }
       }
-      if (session.shellOptions.posix) throw enoent(name)
+      if (found === null && session.shellOptions.posix) throw enoent(name)
     }
   }
-  return [name, await readScriptText(dispatch, scopePath(path), session.cwd)]
+  found ??= [name, await readSource(dispatch, scopePath(path), session.cwd)]
+  const [origin, text] = found
+  if (text !== null) return [origin, text, false]
+  const data = stdin === null ? new Uint8Array() : await materialize(stdin)
+  return [origin, decodeText(data), true]
 }
 
 /**
@@ -91,7 +108,9 @@ export async function handleSource(
   let origin: string
   let script: string
   try {
-    ;[origin, script] = await sourceFile(dispatch, session, path)
+    let tookInput: boolean
+    ;[origin, script, tookInput] = await sourceFile(dispatch, session, path, stdin)
+    if (tookInput) stdin = null
   } catch (err) {
     const strerror = fsStrerror(err)
     if (strerror === null) throw err

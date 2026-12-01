@@ -41,7 +41,7 @@ import { clearTraps, finishShell } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { BASH_LONG_OPTIONS, BASH_START_FLAGS, BASH_UNSUPPORTED_LONG_OPTIONS } from './constants.ts'
-import { readScriptFile, scriptError } from './script.ts'
+import { namesStdin, readScriptFile, scriptError } from './script.ts'
 import type { BashArgs } from './types.ts'
 
 function bashArgs(partial: Partial<BashArgs>): BashArgs {
@@ -200,9 +200,14 @@ export async function handleBash(
   const positional = script !== null ? parsed.argv.slice(1) : parsed.argv
   if (script === null && parsed.path !== null) {
     scriptName = parsed.path
-    const [text, failure] = await readScriptFile(dispatch, name, parsed.path, session)
-    if (failure !== null) return failure
-    script = text
+    if (namesStdin(parsed.path, session.cwd)) {
+      script = decodeText(stdin === null ? new Uint8Array() : await materialize(stdin))
+      stdin = null
+    } else {
+      const [text, failure] = await readScriptFile(dispatch, name, parsed.path, session)
+      if (failure !== null) return failure
+      script = text
+    }
   }
   if (script === null && stdin !== null) {
     const data = await materialize(stdin)
@@ -235,6 +240,7 @@ export async function handleBash(
     return [null, io, new ExecutionNode({ command: name, exitCode: io.exitCode })]
   }
   session.shellNesting = cs.nesting + 1
+  session.readsInput = parsed.script === null
   session.jobOutput = new JobOutput(session.jobOutput ?? session.tty.jobs)
   session.scriptName = scriptName
   // A script file names its diagnostics, and the functions it defines, as a
