@@ -129,6 +129,45 @@ finally:
 """
 
 
+# The same tracer while an async caller awaits the workspace on a loop of
+# its own inside the block: the first call takes the session-load lock,
+# so a lookup sent back into the workspace would wait on that lock.
+TRACED_ASYNC_CALLS = """
+import asyncio
+import os
+import sys
+import threading
+
+from mirage import MountMode, Workspace
+from mirage.vfs.ram import RAMVFS
+
+seen = set()
+
+
+def tracer(frame, event, arg):
+    name = frame.f_code.co_filename
+    if event == "call" and name not in seen:
+        seen.add(name)
+        os.path.realpath(name)
+    return None
+
+
+async def main(ws):
+    await ws.vfs.write("/a.txt", b"kept")
+    print("read", (await ws.vfs.read("/a.txt")).decode())
+
+
+with Workspace({"/": RAMVFS()}, mode=MountMode.WRITE) as ws:
+    threading.settrace(tracer)
+    sys.settrace(tracer)
+    try:
+        asyncio.run(main(ws))
+    finally:
+        sys.settrace(None)
+        threading.settrace(None)
+"""
+
+
 async def chunks(seen: list[bool]) -> AsyncIterator[bytes]:
     """A backend-shaped stream that records the bypass as it yields."""
     for text in (b"a", b"b"):
@@ -225,6 +264,16 @@ class TestServing:
         )
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["exists False", "read kept"]
+
+    def test_a_tracer_does_not_stop_an_async_call_inside_the_block(self):
+        proc = subprocess.run(
+            [sys.executable, "-c", TRACED_ASYNC_CALLS],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stdout.splitlines() == ["read kept"]
 
 
 class TestStreams:

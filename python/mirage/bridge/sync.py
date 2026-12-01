@@ -154,12 +154,27 @@ def blocking() -> Iterator[None]:
         BLOCKED.discard(loop)
 
 
-async def _await_result(awaitable: Awaitable[T]) -> T:
+@contextmanager
+def serving() -> Iterator[None]:
+    """Mark the code run inside as the workspace serving a call, so the
+    patched ``open``/``os`` functions send its own calls to the host.
+
+    A synchronous caller's call is marked where the bridge runs it; an
+    async caller awaits the workspace on a loop of its own, so the
+    workspace marks those calls where it takes them. Either way a lookup
+    made on the way (a tracer resolving a source file) never goes back
+    into the workspace to wait on a lock the call holds.
+    """
     token = SERVING.set(True)
     try:
-        return await awaitable
+        yield
     finally:
         SERVING.reset(token)
+
+
+async def _await_result(awaitable: Awaitable[T]) -> T:
+    with serving():
+        return await awaitable
 
 
 def _run_in_new_loop(awaitable: Awaitable[T]) -> T:
@@ -239,11 +254,8 @@ def run_async_from_sync(
 
 
 async def _invoke(factory: Callable[[], Awaitable[T]]) -> T:
-    token = SERVING.set(True)
-    try:
+    with serving():
         return await factory()
-    finally:
-        SERVING.reset(token)
 
 
 async def on_auxiliary_loop(factory: Callable[[], Awaitable[T]]) -> T:

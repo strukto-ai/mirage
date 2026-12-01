@@ -38,7 +38,7 @@ from typing import Any, BinaryIO, Literal, TypeVar, overload
 
 from pydantic import BaseModel
 
-from mirage.bridge.sync import SyncBridge, handed
+from mirage.bridge.sync import SyncBridge, handed, serving
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
@@ -3451,15 +3451,16 @@ class Workspace:
         the record's write in flight, so it never races the state's drop.
         """
         self._sync_bridge.observe()
-        self.job_table.stop_lapsed()
-        async with self._meta_lock:
-            self._meta_loop = asyncio.get_running_loop()
-            try:
-                await self._meta.ensure()
-            finally:
-                self._meta_loop = None
-        await self._session_mgr.ensure_loaded()
-        await self._finish_landings()
+        with serving():
+            self.job_table.stop_lapsed()
+            async with self._meta_lock:
+                self._meta_loop = asyncio.get_running_loop()
+                try:
+                    await self._meta.ensure()
+                finally:
+                    self._meta_loop = None
+            await self._session_mgr.ensure_loaded()
+            await self._finish_landings()
 
     async def _finish_landings(self) -> None:
         """Finish, once per process, the staged landings a crash cut off
@@ -3846,22 +3847,26 @@ class Workspace:
             run (Callable[[], Awaitable[T]]): the dispatcher call.
         """
         self._sync_bridge.observe()
-        if get_current_session_unless_foreign(self._session_mgr) is not None:
-            return await run()
-        # The full hydration path, discovery record first: a workspace
-        # attached to a shared store adopts the persisted default
-        # session's id there, and binding before that would run as a
-        # freshly minted, unrestricted default instead.
-        await self.ensure_sessions_loaded()
-        if session_id is None:
-            session_id = self._session_mgr.default_id
-        token = set_current_session(
-            self._session_mgr.get(session_id), owner=self._session_mgr
-        )
-        try:
-            return await run()
-        finally:
-            reset_caller(token)
+        with serving():
+            if (
+                get_current_session_unless_foreign(self._session_mgr)
+                is not None
+            ):
+                return await run()
+            # The full hydration path, discovery record first: a workspace
+            # attached to a shared store adopts the persisted default
+            # session's id there, and binding before that would run as a
+            # freshly minted, unrestricted default instead.
+            await self.ensure_sessions_loaded()
+            if session_id is None:
+                session_id = self._session_mgr.default_id
+            token = set_current_session(
+                self._session_mgr.get(session_id), owner=self._session_mgr
+            )
+            try:
+                return await run()
+            finally:
+                reset_caller(token)
 
     async def dispatch(
         self, name: str, path: PathSpec, /, **kwargs: Any
