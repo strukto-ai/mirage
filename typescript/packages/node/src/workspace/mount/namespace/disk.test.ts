@@ -15,7 +15,10 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DiskRecordClient } from '../../record/disk.ts'
+import { Workspace } from '../../../workspace.ts'
 import { DiskNamespaceStore } from './disk.ts'
 
 describe('DiskNamespaceStore', () => {
@@ -46,6 +49,29 @@ describe('DiskNamespaceStore', () => {
     expect([...(await store.load()).keys()]).toEqual(['/b'])
     await store.replaceAll(new Map([['/c', { mode: 3 }]]))
     expect([...(await store.load()).keys()]).toEqual(['/c'])
+  })
+
+  it('writes the rename destinations under one lock before deleting the sources', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
+    const lock = vi.spyOn(DiskRecordClient.prototype, 'lock')
+    const put = vi.spyOn(DiskRecordClient.prototype, 'put')
+    try {
+      await ws.namespace.symlink('/data/old/a', '/a', 1)
+      await ws.namespace.symlink('/data/old/b', '/b', 1)
+      lock.mockClear()
+      put.mockClear()
+      expect(await ws.namespace.renameUnder('/data/old', '/data/new')).toBe(2)
+      expect(lock).toHaveBeenCalledTimes(2)
+      expect(put.mock.calls.map(([, fields]) => new Set(Object.keys(fields.nodes ?? {})))).toEqual([
+        new Set(['/data/old/a', '/data/old/b', '/data/new/a', '/data/new/b']),
+        new Set(['/data/new/a', '/data/new/b']),
+      ])
+      expect(new Set((await store.load()).keys())).toEqual(new Set(['/data/new/a', '/data/new/b']))
+    } finally {
+      lock.mockRestore()
+      put.mockRestore()
+      await ws.close()
+    }
   })
 
   it('clears everything', async () => {

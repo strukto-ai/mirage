@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { MountMode } from '../../../types.ts'
@@ -359,8 +359,9 @@ describe('Namespace + NamespaceStore', () => {
     const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
     await ws.namespace.symlink('/data/src/a', '/t1', 1)
     await ws.namespace.symlink('/data/src/b', '/t2', 1)
-    store.read = () => ws.namespace.symlinkTargets()
+    store.read = vi.fn(() => ws.namespace.symlinkTargets())
     expect(await ws.namespace.renameUnder('/data/src', '/data/dst')).toBe(2)
+    expect(store.read).toHaveBeenCalledTimes(2)
     expect(new Map(ws.namespace.symlinkTargets())).toEqual(
       new Map([
         ['/data/dst/a', '/t1'],
@@ -368,6 +369,41 @@ describe('Namespace + NamespaceStore', () => {
       ]),
     )
     await ws.close()
+  })
+
+  it('renameUnder preserves concurrent destination attrs', async () => {
+    const store = new RAMNamespaceStore()
+    let entered: () => void = () => undefined
+    let release: () => void = () => undefined
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const set = store.set.bind(store)
+    vi.spyOn(store, 'set').mockImplementation(async (path, fields) => {
+      if (path === '/data/dst/a') {
+        entered()
+        await resume
+      }
+      await set(path, fields)
+    })
+
+    const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
+    await ws.namespace.setAttrs('/data/src/a', { mode: 0o600 })
+    await ws.namespace.setAttrs('/data/src/b', { mode: 0o600 })
+    const rename = ws.namespace.renameUnder('/data/src', '/data/dst')
+    await started
+    const update = ws.namespace.setAttrs('/data/dst/b', { mode: 0o644 })
+    try {
+      await ws.namespace.setAttrs('/other', { mode: 0o640 })
+    } finally {
+      release()
+      await Promise.all([rename, update])
+      await ws.close()
+    }
+    expect((await store.load()).get('/data/dst/b')).toEqual({ mode: 0o644 })
   })
 
   it('ensureLoaded hydrates the table from the store', async () => {

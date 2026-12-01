@@ -294,11 +294,13 @@ async def test_mutations_write_through_to_store(registry):
 class _ReadingStore(RAMNamespaceStore):
     # A durable store yields on every write, and a read gets in there.
     namespace: Namespace | None = None
+    reads = 0
 
     async def set(self, path: str, fields: NodeFields) -> None:
         await asyncio.sleep(0)
         if self.namespace is not None:
             self.namespace.symlink_targets()
+            self.reads += 1
         await super().set(path, fields)
 
 
@@ -312,10 +314,53 @@ async def test_rename_under_moves_every_link_a_read_between_writes_sees(
     await namespace.symlink("/data/src/b", "/t2", 1.0)
     store.namespace = namespace
     assert await namespace.rename_under("/data/src", "/data/dst") == 2
+    assert store.reads == 2
     assert dict(namespace.symlink_targets()) == {
         "/data/dst/a": "/t1",
         "/data/dst/b": "/t2",
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel_update", [False, True])
+async def test_rename_under_preserves_concurrent_destination_attrs(
+    registry, cancel_update: bool
+):
+    started = asyncio.Event()
+    resume = asyncio.Event()
+
+    class PausedStore(RAMNamespaceStore):
+        async def set(self, path: str, fields: NodeFields) -> None:
+            if path == "/data/dst/a":
+                started.set()
+                await resume.wait()
+            await super().set(path, fields)
+
+    store = PausedStore()
+    namespace = Namespace(registry, store=store)
+    await namespace.set_attrs("/data/src/a", mode=0o600)
+    await namespace.set_attrs("/data/src/b", mode=0o600)
+    rename = asyncio.create_task(
+        namespace.rename_under("/data/src", "/data/dst")
+    )
+    await started.wait()
+    update = asyncio.create_task(
+        namespace.set_attrs("/data/dst/b", mode=0o644)
+    )
+    try:
+        await asyncio.sleep(0)
+        if cancel_update:
+            update.cancel()
+        await asyncio.wait_for(namespace.set_attrs("/other", mode=0o640), 5)
+    finally:
+        resume.set()
+        await rename
+        if cancel_update:
+            with pytest.raises(asyncio.CancelledError):
+                await update
+        else:
+            await update
+    assert (await store.load())["/data/dst/b"] == {"mode": 0o644}
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -24,6 +25,7 @@ from urllib.parse import quote
 from opentelemetry import context as context_api
 from opentelemetry import trace
 
+from mirage.concurrency.limiter import owned_task
 from mirage.execution.constants import HISTORY_MAX_RECORDS
 from mirage.execution.job.types import Job
 from mirage.execution.process.types import Process, ProcessState
@@ -49,6 +51,7 @@ from mirage.observe.log_entry import (
 )
 from mirage.observe.record import OpRecord
 from mirage.observe.store import ObserverStore, RAMObserverStore
+from mirage.utils.abort import ABORT_JOIN_SECONDS, run_abort_cleanup
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.dates import utc_date_folder
 
@@ -63,6 +66,7 @@ _KNOWN_EVENTS = (
 )
 
 _NS_PER_MS = 1_000_000
+_APPEND_BYTES = 1024 * 1024
 
 
 def _env_var(name: str) -> str:
@@ -373,34 +377,34 @@ class Observer:
     def store(self) -> ObserverStore:
         return self._store
 
-    async def _floor(self, session: str) -> int | None:
-        """The newest stamp ``session`` holds, None when it holds none.
+    async def _load_floor(self, session: str, file: str) -> None:
+        """Load the session's newest stamp from its log files on first use.
 
-        Read once per session, from that session's files only (the
-        files its history view reads); an entry stamped while they are
-        read is newer still and is kept.
+        Keep any newer stamp assigned while those files are read.
 
         Args:
             session (str): the session the next entry belongs to.
+            file (str): the session's log filename.
         """
         if session not in self._newest:
-            files = await self._store.read_matching(
-                f"/{_session_file(session)}"
-            )
+            files = await self._store.read_matching(f"/{file}")
             found = _newest_stamp(_parse_files(files))
             self._newest[session] = _later(found, self._newest.get(session))
-        return self._newest[session]
+
+    def _stamp(self, entry: LogEntry) -> LogEntry:
+        floor = self._newest.get(entry.session)
+        if floor is not None and entry.timestamp < floor:
+            return replace(entry, timestamp=floor)
+        return entry
 
     async def _log(self, entry: LogEntry) -> None:
-        floor = await self._floor(entry.session)
-        if floor is not None and entry.timestamp < floor:
-            entry = replace(entry, timestamp=floor)
+        file = _session_file(entry.session)
+        await self._load_floor(entry.session, file)
+        entry = self._stamp(entry)
         self._newest[entry.session] = entry.timestamp
         line = (entry.to_json_line() + "\n").encode()
         day = utc_date_folder(entry.timestamp / 1000)
-        await self._store.append(
-            f"/{day}/{_session_file(entry.session)}", line
-        )
+        await self._store.append(f"/{day}/{file}", line)
 
     async def log_op(
         self,
@@ -483,19 +487,91 @@ class Observer:
             cwd (str | None): Session cwd at completion.
             line (str | None): The line's id.
         """
-        # TODO: batch the vfs lines and the result line into a single
-        # store.append so one typed line costs one roundtrip and lands
-        # atomically in the store. A store whose append never suspends
-        # still lets the loop run between a long line's records.
         started = self._started.pop(line, None) if line is not None else None
         if line is not None and started is None:
             return
+        file = _session_file(session)
+        await self._load_floor(session, file)
+        day = ""
+        lines: list[bytes] = []
+        size = 0
+        standalone: list[OpRecord] = []
+        caller = asyncio.current_task()
+
+        async def flush(*, recovering: bool = False) -> None:
+            nonlocal lines, size, standalone
+            path = f"/{day}/{file}"
+            data = b"".join(lines)
+            records = standalone
+            # An interrupted append may already have committed this chunk.
+            lines = []
+            standalone = []
+            size = 0
+
+            async def append() -> None:
+                await self._store.append(path, data)
+                for rec in records:
+                    _call_span(self._workspace_id, self._machine, rec, session)
+
+            if recovering:
+                await run_abort_cleanup(append(), ABORT_JOIN_SECONDS)
+                return
+
+            pending = owned_task(append())
+            try:
+                await asyncio.shield(pending)
+            except asyncio.CancelledError:
+                # A second cancellation ends the line's epilogue grace.
+                grace = (
+                    0
+                    if caller is not None and caller.cancelling() > 1
+                    else ABORT_JOIN_SECONDS
+                )
+                try:
+                    await run_abort_cleanup(pending, grace)
+                except Exception:
+                    logger.debug(
+                        "failed to settle the observer append", exc_info=True
+                    )
+                raise
+
+        async def stage(entry: LogEntry, rec: OpRecord | None = None) -> None:
+            nonlocal day, size
+            while True:
+                stamped = self._stamp(entry)
+                next_day = utc_date_folder(stamped.timestamp / 1000)
+                data = (stamped.to_json_line() + "\n").encode()
+                if not size or (
+                    day == next_day and size + len(data) <= _APPEND_BYTES
+                ):
+                    break
+                await flush()
+            self._newest[session] = stamped.timestamp
+            day = next_day
+            lines.append(data)
+            size += len(data)
+            if rec is not None:
+                standalone.append(rec)
+
         budget = YieldBudget()
-        for rec in op_records:
-            await budget.run()
-            await self.log_op(rec, session, cwd, line)
-        stdout = await io.materialize_stdout()
-        stderr = await io.materialize_stderr()
+        try:
+            for rec in op_records:
+                await budget.run()
+                await stage(
+                    LogEntry.from_op_record(rec, session, cwd, line),
+                    rec if line is None else None,
+                )
+            stdout = await io.materialize_stdout()
+            stderr = await io.materialize_stderr()
+        except (asyncio.CancelledError, Exception):
+            if lines and (caller is None or caller.cancelling() < 2):
+                try:
+                    await flush(recovering=True)
+                except Exception:
+                    logger.debug(
+                        "failed to flush staged operations", exc_info=True
+                    )
+            raise
         out = stdout.decode(errors="replace")[:STDOUT_TRUNCATE]
         err = stderr.decode(errors="replace")[:STDOUT_TRUNCATE]
         now = self._now_ms()
@@ -504,14 +580,7 @@ class Observer:
             if started is None
             else round((self._clock.monotonic() - started[1]) * 1000)
         )
-        if started is not None and took is not None:
-            _end_line(
-                started[2],
-                (started[0], started[0] + took),
-                io.exit_code,
-                (stdout, stderr),
-            )
-        await self._log(
+        await stage(
             LogEntry(
                 type=EVENT_RESULT,
                 session=session,
@@ -524,6 +593,14 @@ class Observer:
                 duration_ms=took,
             )
         )
+        if started is not None and took is not None:
+            _end_line(
+                started[2],
+                (started[0], started[0] + took),
+                io.exit_code,
+                (stdout, stderr),
+            )
+        await flush()
 
     def trace_process(self, record: Process) -> None:
         """Send an ended process to OpenTelemetry as a ``process`` span:

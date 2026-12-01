@@ -3338,6 +3338,7 @@ export class Workspace {
           () => this.scriptPolicy.close(),
           ...this.closers.splice(0),
         ],
+        settleObserver: () => this.observer.settle(),
         jobTable: this.jobTable,
         registry: this.registry,
         sharedMounts: this.sharedMounts,

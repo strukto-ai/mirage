@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from mirage.workspace.mount.namespace.store import NamespaceStore
@@ -44,10 +44,17 @@ class DiskNamespaceStore(NamespaceStore):
         return dict((await self._state()).get("nodes", {}))
 
     async def set(self, key: str, fields: RecordFields) -> None:
+        await self.set_many({key: fields})
+
+    async def set_many(self, entries: Mapping[str, RecordFields]) -> None:
+        if not entries:
+            return
         fd = await self._records.lock(NAMESPACE_RECORD)
         try:
             state = await self._state()
-            state.setdefault("nodes", {})[key] = dict(fields)
+            state.setdefault("nodes", {}).update(
+                {key: dict(fields) for key, fields in entries.items()}
+            )
             await self._records.put(NAMESPACE_RECORD, state)
         finally:
             await self._records.unlock(NAMESPACE_RECORD, fd)

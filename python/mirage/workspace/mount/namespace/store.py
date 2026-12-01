@@ -14,9 +14,15 @@
 
 import asyncio
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
-from mirage.workspace.record.types import RecordClient, RecordFields
+from mirage.concurrency.limiter import settle
+from mirage.workspace.record.types import (
+    RecordBulkReader,
+    RecordBulkWriter,
+    RecordClient,
+    RecordFields,
+)
 
 NodeFields = dict[str, str | int | float | None]
 
@@ -54,6 +60,15 @@ class NamespaceStore(ABC):
             fields (RecordFields): full field set for the record.
         """
         raise NotImplementedError
+
+    async def set_many(self, entries: Mapping[str, RecordFields]) -> None:
+        """Upsert records without removing other keys.
+
+        Args:
+            entries (Mapping[str, RecordFields]): keys and their full fields.
+        """
+        for key, fields in entries.items():
+            await self.set(key, fields)
 
     @abstractmethod
     async def cas_set(
@@ -121,6 +136,9 @@ class RecordNamespaceStore(NamespaceStore):
         self._records = records
 
     async def load(self) -> dict[str, RecordFields]:
+        if isinstance(self._records, RecordBulkReader):
+            entries = await self._records.get_all()
+            return {name: fields for name, (fields, _) in entries.items()}
         names = await self._records.list_names()
         records = await asyncio.gather(
             *(self._records.get(name) for name in names)
@@ -134,6 +152,14 @@ class RecordNamespaceStore(NamespaceStore):
     async def set(self, key: str, fields: RecordFields) -> None:
         await self._records.put(key, fields)
 
+    async def set_many(self, entries: Mapping[str, RecordFields]) -> None:
+        if not entries:
+            return
+        if isinstance(self._records, RecordBulkWriter):
+            await self._records.put_many(entries)
+            return
+        await super().set_many(entries)
+
     async def cas_set(
         self, key: str, fields: RecordFields, expected_generation: int
     ) -> bool:
@@ -145,12 +171,24 @@ class RecordNamespaceStore(NamespaceStore):
     async def replace_all(self, entries: dict[str, RecordFields]) -> None:
         stale = set(await self._records.list_names()) - set(entries)
         await self._records.delete(stale)
-        await asyncio.gather(
+        if isinstance(self._records, RecordBulkWriter):
+            await self.set_many(entries)
+            return
+        writes = asyncio.gather(
             *(
                 self._records.put(key, fields)
                 for key, fields in entries.items()
-            )
+            ),
+            return_exceptions=True,
         )
+        try:
+            results = await asyncio.shield(writes)
+        except asyncio.CancelledError:
+            await settle(writes)
+            raise
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
 
     async def clear(self) -> None:
         await self._records.clear()

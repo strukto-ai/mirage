@@ -287,10 +287,12 @@ async function casIncrement(store: RecordNamespaceStore, worker: string, rounds:
 
 describe('RecordNamespaceStore over DiskRecordClient', () => {
   let root: string
+  let client: DiskRecordClient
   let store: RecordNamespaceStore
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'mir-disk-'))
-    store = new RecordNamespaceStore(new DiskRecordClient(root, 'sessions/'))
+    client = new DiskRecordClient(root, 'sessions/')
+    store = new RecordNamespaceStore(client)
   })
   afterEach(async () => {
     await store.close()
@@ -303,6 +305,27 @@ describe('RecordNamespaceStore over DiskRecordClient', () => {
     const entries = await store.load()
     expect(entries.get('s1')?.cwd).toBe('/a')
     expect(entries.get('s2')?.mount_modes).toEqual({ '/data': 'read' })
+  })
+
+  it('does not create the record directory for an empty batch', async () => {
+    await client.putMany(new Map())
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('omits records removed between listing and reading a batch', async () => {
+    await client.putMany(
+      new Map([
+        ['kept', { mode: 0o600 }],
+        ['removed', { mode: 0o644 }],
+      ]),
+    )
+    const list = client.listNames.bind(client)
+    vi.spyOn(client, 'listNames').mockImplementationOnce(async () => {
+      const names = await list()
+      await real.unlink(client.path('removed'))
+      return names
+    })
+    expect(await client.getAll()).toEqual(new Map([['kept', [{ mode: 0o600 }, '']]]))
   })
 
   it('deletes, replaces all, and clears', async () => {

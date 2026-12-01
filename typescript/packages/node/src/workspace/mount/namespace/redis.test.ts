@@ -13,16 +13,48 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { randomUUID } from 'node:crypto'
-import { describe, expect, it } from 'vitest'
+import { createClient, type RedisClientType } from 'redis'
+import { describe, expect, it, vi } from 'vitest'
 import { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { MountMode } from '@struktoai/mirage-core/types'
 import type { FileStat } from '@struktoai/mirage-core/types'
+import { RedisConnection } from '../../../optional_peer.ts'
 import { Workspace } from '../../../workspace.ts'
 import { RedisNamespaceStore } from './redis.ts'
 
 const REDIS_URL = process.env.REDIS_URL
 const skip = REDIS_URL === undefined
+
+it('sends one HSET before HDEL for a subtree rename', async () => {
+  const client: RedisClientType = createClient({ RESP: 2 })
+  const connection = vi.spyOn(RedisConnection.prototype, 'client').mockResolvedValue(client)
+  const set = vi.spyOn(client, 'hSet').mockResolvedValue(2)
+  const del = vi.spyOn(client, 'hDel').mockResolvedValue(2)
+  const store = new RedisNamespaceStore()
+  const ws = new Workspace({ '/data': new RAMVFS() }, { namespaceStore: store })
+  try {
+    await ws.namespace.symlink('/data/old/a', '/a', 1)
+    await ws.namespace.symlink('/data/old/b', '/b', 1)
+    set.mockClear()
+    expect(await ws.namespace.renameUnder('/data/old', '/data/new')).toBe(2)
+    expect(set).toHaveBeenCalledExactlyOnceWith(
+      'mirage:namespace:nodes',
+      new Map([
+        ['/data/new/a', JSON.stringify({ target: '/a', mtime: 1 })],
+        ['/data/new/b', JSON.stringify({ target: '/b', mtime: 1 })],
+      ]),
+    )
+    expect(del).toHaveBeenCalledExactlyOnceWith('mirage:namespace:nodes', [
+      '/data/old/a',
+      '/data/old/b',
+    ])
+    expect(set).toHaveBeenCalledBefore(del)
+  } finally {
+    await ws.close()
+    connection.mockRestore()
+  }
+})
 
 function makeStore(prefix: string, table = 'nodes'): RedisNamespaceStore {
   return REDIS_URL !== undefined

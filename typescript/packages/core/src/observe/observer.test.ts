@@ -31,6 +31,7 @@ import type { Policy } from '../policy/base.ts'
 import { MountMode, PathSpec } from '../types.ts'
 import type { Process } from '../execution/process/types.ts'
 import { LineId, MachineName, ProcessId } from '../execution/types.ts'
+import { ABORT_JOIN_MS } from '../utils/abort.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { EVENT_COMMAND, LogEntry } from './log_entry.ts'
 import {
@@ -126,6 +127,10 @@ function logCommand(o: Observer, command: string, session: string, ts: number): 
   )
 }
 
+function readOp(path: string, timestamp: number): OpRecord {
+  return new OpRecord({ op: 'read', path, source: 'ram', bytes: 1, timestamp, durationMs: 1 })
+}
+
 function decode(b: Uint8Array | undefined): string {
   return b === undefined ? '' : new TextDecoder().decode(b)
 }
@@ -213,6 +218,194 @@ describe('Observer', () => {
     await o.logResult(new IOResult(), [], 's1', undefined, 'L')
     expect((await o.sessionCommandEvents('s1')).map((e) => e.command)).toEqual(['sleep 1'])
     expect((await o.commandEvents()).map((e) => e.command)).toEqual(['sleep 1'])
+  })
+
+  it('appends the ops and result of a line together', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommand('cat /a /b', 's', undefined, 'L')
+    const append = vi.spyOn(store, 'append')
+    const start = NEW_YEAR * 1000
+    const records = [readOp('/a', start + 2), readOp('/b', start + 1)]
+
+    await o.logResult(
+      new IOResult({ stdout: new TextEncoder().encode('ab') }),
+      records,
+      's',
+      undefined,
+      'L',
+    )
+
+    expect(append.mock.calls.map(([path]) => path)).toEqual(['/2021-01-01/s.jsonl'])
+    const events = (await o.events('s')).slice(1)
+    expect(events.map((e) => [e.type, e.parent, e.timestamp])).toEqual([
+      ['vfs', 'L', start + 2],
+      ['vfs', 'L', start + 2],
+      ['result', 'L', start + 2],
+    ])
+    expect(events.slice(0, 2).map((e) => e.path)).toEqual(['/a', '/b'])
+    expect(events.at(-1)?.stdout).toBe('ab')
+  })
+
+  it('keeps the ops when an output stream fails', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommand('cat /a /b', 's', undefined, 'L')
+    const append = vi.spyOn(store, 'append')
+    const stamp = NEW_YEAR * 1000
+    const records = [readOp('/a', stamp), readOp('/b', stamp)]
+    const failure = new Error('failed to read output')
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    await expect(
+      o.logResult(new IOResult({ stdout: stdout() }), records, 's', undefined, 'L'),
+    ).rejects.toBe(failure)
+
+    expect(append).toHaveBeenCalledTimes(1)
+    const events = await o.events('s')
+    expect(events.map((event) => event.type)).toEqual(['command', 'vfs', 'vfs'])
+    expect(events.slice(1).map((event) => event.path)).toEqual(['/a', '/b'])
+  })
+
+  it('reports the stream error when appending its operations stalls', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    const failure = new Error('failed to read output')
+    const appendFailure = new Error('failed to append operations')
+    const append = vi.spyOn(store, 'append').mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          setTimeout(() => {
+            reject(appendFailure)
+          }, ABORT_JOIN_MS * 2)
+        }),
+    )
+    const debug = vi.fn()
+    const rejected = vi.fn<(error: unknown) => void>()
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    logger.debug = debug
+    try {
+      void o
+        .logResult(new IOResult({ stdout: stdout() }), [readOp('/a', NEW_YEAR * 1000)], 's')
+        .catch(rejected)
+
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      expect(append).toHaveBeenCalledTimes(1)
+      expect(rejected.mock.calls[0]?.[0]).toBe(failure)
+
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining(appendFailure.message))
+      expect(append).toHaveBeenCalledTimes(1)
+    } finally {
+      delete logger.debug
+      vi.useRealTimers()
+    }
+  })
+
+  it('drains a late cleanup append before restoring history', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommandText('saved', 's')
+    const snapshot = await o.events('s')
+    const failure = new Error('failed to read output')
+    let release = (): void => undefined
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const persist = store.append.bind(store)
+    const append = vi.spyOn(store, 'append').mockImplementationOnce(async (path, data) => {
+      await stalled
+      await persist(path, data)
+    })
+
+    async function* stdout() {
+      yield new TextEncoder().encode('a')
+      await Promise.reject(failure)
+    }
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const result = expect(
+        o.logResult(new IOResult({ stdout: stdout() }), [readOp('/old', NEW_YEAR * 1000)], 's'),
+      ).rejects.toBe(failure)
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      await result
+
+      const restore = o.loadEvents(snapshot)
+      await vi.advanceTimersByTimeAsync(0)
+      release()
+      await Promise.all([restore, append.mock.results[0]?.value])
+      expect(await o.events('s')).toEqual(snapshot)
+    } finally {
+      release()
+      vi.useRealTimers()
+    }
+  })
+
+  it('batches entries by their stamped UTC day', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR - 1))
+    await o.logCommand('cat /a /b /c', 's', undefined, 'L')
+    const midnight = NEW_YEAR * 1000
+    const records = [
+      readOp('/a', midnight - 2000),
+      readOp('/b', midnight),
+      readOp('/c', midnight - 1),
+    ]
+    const persist = store.append.bind(store)
+    const append = vi.spyOn(store, 'append').mockImplementationOnce(async (path, data) => {
+      await persist(path, data)
+      await o.logOp(readOp('/other', midnight + 1), 's')
+    })
+
+    await o.logResult(new IOResult(), records, 's', undefined, 'L')
+
+    expect(append.mock.calls.map(([path]) => path)).toEqual([
+      '/2020-12-31/s.jsonl',
+      '/2021-01-01/s.jsonl',
+      '/2021-01-01/s.jsonl',
+    ])
+    const events = (await o.events('s')).slice(1)
+    expect(events.map((e) => [e.path, e.timestamp])).toEqual([
+      ['/a', midnight - 1000],
+      ['/other', midnight + 1],
+      ['/b', midnight + 1],
+      ['/c', midnight + 1],
+      [undefined, midnight + 1],
+    ])
+    expect(append.mock.calls.map(([, data]) => decode(data).split('\n').length - 1)).toEqual([
+      1, 1, 3,
+    ])
+  })
+
+  it('keeps complete JSONL lines within the append byte limit', async () => {
+    const store = new RAMObserverStore()
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    await o.logCommand('cat files', 's', undefined, 'L')
+    const append = vi.spyOn(store, 'append')
+    const limit = 1024 * 1024
+    const wide = `/${'é'.repeat(180_000)}`
+    const paths = [wide, wide, wide, `/${'x'.repeat(limit)}`]
+    const records = paths.map((path) => readOp(path, NEW_YEAR * 1000))
+
+    await o.logResult(new IOResult(), records, 's', undefined, 'L')
+
+    const chunks = append.mock.calls.map(([, data]) => data)
+    expect(chunks.map((chunk) => decode(chunk).split('\n').length - 1)).toEqual([2, 1, 1, 1])
+    expect(chunks.map((chunk) => chunk.byteLength <= limit)).toEqual([true, true, false, true])
+    const events = (await o.events('s')).slice(1)
+    expect(events.slice(0, -1).map((e) => e.path)).toEqual(paths)
+    expect(events.at(-1)?.type).toBe('result')
   })
 
   // Twin of test_a_long_line_lets_the_loop_run_while_it_logs.
@@ -529,6 +722,19 @@ describe('a damaged history file', () => {
     expect(names).toHaveLength(2)
     expect(names.every((name) => new TextEncoder().encode(name).length <= 255)).toBe(true)
     expect((await o.sessionCommandEvents(long)).map((e) => e.command)).toEqual(['echo 50'])
+  })
+
+  it('exports vfs spans for a result without a line', async () => {
+    const spans = exported()
+    const store = new RAMObserverStore()
+    const append = vi.spyOn(store, 'append')
+    const o = new Observer(store, new ManualClock(NEW_YEAR))
+    const rec = readOp('/a', NEW_YEAR * 1000)
+
+    await o.logResult(new IOResult(), [rec, rec], 's')
+
+    expect(append).toHaveBeenCalledTimes(1)
+    expect(spans.map((span) => span.name)).toEqual(['vfs.read', 'vfs.read'])
   })
 
   it('sends a finished line as one span its vfs calls stay out of', async () => {

@@ -55,11 +55,16 @@ export class DiskNamespaceStore extends NamespaceStore {
     return this.table()
   }
 
-  async set(key: string, fields: RecordFields): Promise<void> {
+  set(key: string, fields: RecordFields): Promise<void> {
+    return this.setMany(new Map([[key, fields]]))
+  }
+
+  override async setMany(entries: ReadonlyMap<string, RecordFields>): Promise<void> {
+    if (entries.size === 0) return
     const fh = await this.records.lock(NAMESPACE_RECORD)
     try {
       const table = await this.table()
-      table.set(key, fields)
+      for (const [key, fields] of entries) table.set(key, fields)
       await this.write(table)
     } finally {
       await this.records.unlock(NAMESPACE_RECORD, fh)

@@ -12,12 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { CHUNK_SIZE } from '../io/cooperative.ts'
+import { IOResult } from '../io/types.ts'
 import { STDOUT_TRUNCATE } from '../observe/log_entry.ts'
+import { OpRecord } from '../observe/record.ts'
 import { RAMObserverStore } from '../observe/store.ts'
 import { RAMVFS } from '../vfs/ram/ram.ts'
 import { MountMode } from '../types.ts'
+import { ABORT_JOIN_MS } from '../utils/abort.ts'
 import { ManualClock } from '../utils/clock.ts'
 import { Workspace } from './workspace/workspace.ts'
 
@@ -49,6 +52,59 @@ describe('Workspace observer wiring', () => {
     const store = new RAMObserverStore()
     const ws = buildWorkspace(store)
     expect(ws.observer.store).toBe(store)
+  })
+
+  it('waits for a late observer append before deleting workspace history', async () => {
+    const store = new RAMObserverStore()
+    const ws = buildWorkspace(store)
+    const failure = new Error('failed to read output')
+    let release = (): void => undefined
+    const stalled = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    async function* stdout() {
+      yield new Uint8Array([1])
+      await Promise.reject(failure)
+    }
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await ws.observer.logCommandText('saved', 's')
+      const persist = store.append.bind(store)
+      const append = vi.spyOn(store, 'append').mockImplementationOnce(async (path, data) => {
+        await stalled
+        await persist(path, data)
+      })
+      const op = new OpRecord({
+        op: 'read',
+        path: '/data/old',
+        source: 'ram',
+        bytes: 1,
+        timestamp: Date.now(),
+        durationMs: 1,
+      })
+      const failed = ws.observer
+        .logResult(new IOResult({ stdout: stdout() }), [op], 's')
+        .catch((error: unknown) => error)
+      await vi.advanceTimersByTimeAsync(ABORT_JOIN_MS)
+      expect(await failed).toBe(failure)
+      expect(append).toHaveBeenCalledTimes(1)
+
+      const deletion = ws.delete()
+      await vi.advanceTimersByTimeAsync(0)
+      expect((await store.readAll()).size).toBe(1)
+      release()
+      await deletion
+      await append.mock.results[0]?.value
+      expect((await store.readAll()).size).toBe(0)
+    } finally {
+      release()
+      try {
+        await ws.delete()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
   })
 
   it('writes at least one command entry after an execute', async () => {

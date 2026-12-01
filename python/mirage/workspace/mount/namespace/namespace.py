@@ -14,10 +14,13 @@
 
 import asyncio
 import base64
-from collections.abc import Callable, Iterable, Mapping
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 
+from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
 from mirage.shell.bytes import encode_text
 from mirage.types import (
@@ -37,6 +40,8 @@ from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.mount.namespace.store import NamespaceStore, NodeFields
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session.session import SessionState
+
+logger = logging.getLogger(__name__)
 
 
 class NodeMetaKey(StrEnum):
@@ -190,6 +195,7 @@ class Namespace:
         self._links: dict[str, str] | None = None
         self._loaded = False
         self._load_lock = asyncio.Lock()
+        self._node_writes: dict[str | None, asyncio.Future[None]] = {}
 
     @property
     def registry(self) -> MountRegistry:
@@ -256,6 +262,8 @@ class Namespace:
         async with self._load_lock:
             if not self._loaded:
                 entries = await self._store.load()
+                if self._loaded:
+                    return
                 self._nodes = {
                     path: NodeMeta.from_fields(entry)
                     for path, entry in entries.items()
@@ -267,9 +275,64 @@ class Namespace:
         self._nodes = dict(entries)
         self._links = None
         self._loaded = True
-        await self._store.replace_all(
-            {path: meta.to_fields() for path, meta in entries.items()}
+        fields = {path: meta.to_fields() for path, meta in entries.items()}
+        await self._write_nodes(None, partial(self._store.replace_all, fields))
+
+    async def _write_nodes(
+        self,
+        paths: Iterable[str] | None,
+        write: Callable[[], Awaitable[None]],
+    ) -> None:
+        """Persist overlapping mutations in working-table order.
+
+        Args:
+            paths (Iterable[str] | None): affected keys, or None for a restore.
+            write (Callable[[], Awaitable[None]]): the captured store mutation.
+        """
+        writes = self._node_writes
+        keys = set(paths) if paths is not None else {None}
+        pending = (
+            {writes[key] for key in {*keys, None} if key in writes}
+            if paths is not None
+            else set(writes.values())
         )
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        for key in keys:
+            writes[key] = done
+
+        async def persist() -> None:
+            try:
+                if pending:
+                    await asyncio.gather(*pending)
+                await write()
+            finally:
+                done.set_result(None)
+                for key in keys:
+                    if writes.get(key) is done:
+                        del writes[key]
+
+        # The working table already changed. Complete the store write before
+        # letting cancellation reach its caller or releasing overlapping writes.
+        task = owned_task(persist())
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            try:
+                await settle(task)
+            except Exception:
+                logger.debug(
+                    "node store write failed during cancellation",
+                    exc_info=True,
+                )
+            raise
+
+    async def _write_node(self, path: str, meta: NodeMeta) -> None:
+        await self._write_nodes(
+            [path], partial(self._store.set, path, meta.to_fields())
+        )
+
+    async def _delete_nodes(self, paths: list[str]) -> None:
+        await self._write_nodes(paths, partial(self._store.delete, paths))
 
     async def close(self) -> None:
         await self._store.close()
@@ -301,7 +364,7 @@ class Namespace:
         meta.target = target
         meta.mtime = mtime
         self._links = None
-        await self._store.set(link, meta.to_fields())
+        await self._write_node(link, meta)
 
     def meta_for(self, path: str) -> NodeMeta | None:
         return self._nodes.get(path)
@@ -340,7 +403,7 @@ class Namespace:
             meta.atime = atime
         if mtime is not None:
             meta.mtime = mtime
-        await self._store.set(path, meta.to_fields())
+        await self._write_node(path, meta)
 
     def xattrs(self, path: str) -> dict[str, bytes]:
         """The extended attributes a caller set on a path, by name.
@@ -370,7 +433,7 @@ class Namespace:
         """
         meta = self._nodes.setdefault(path, NodeMeta())
         meta.xattrs[name] = bytes(value)
-        await self._store.set(path, meta.to_fields())
+        await self._write_node(path, meta)
 
     async def remove_xattr(self, path: str, name: str) -> None:
         """Drop one extended attribute, and the node once it holds nothing.
@@ -384,9 +447,9 @@ class Namespace:
             return
         if meta.is_empty():
             del self._nodes[path]
-            await self._store.delete([path])
+            await self._delete_nodes([path])
             return
-        await self._store.set(path, meta.to_fields())
+        await self._write_node(path, meta)
 
     async def drop_attrs(self, path: str, fields: Iterable[str]) -> None:
         """Drop overlay fields that a backend has applied natively.
@@ -408,9 +471,9 @@ class Namespace:
                 setattr(meta, key, None)
         if meta.is_empty():
             del self._nodes[path]
-            await self._store.delete([path])
+            await self._delete_nodes([path])
             return
-        await self._store.set(path, meta.to_fields())
+        await self._write_node(path, meta)
 
     async def drop_overlay(self, path: str) -> bool:
         """Drop a metadata overlay whose backend file is gone (orphan GC).
@@ -430,7 +493,7 @@ class Namespace:
         if meta is None or meta.target is not None:
             return False
         del self._nodes[path]
-        await self._store.delete([path])
+        await self._delete_nodes([path])
         return True
 
     async def drop_overlays_under(
@@ -457,7 +520,7 @@ class Namespace:
         for key in doomed:
             del self._nodes[key]
         if doomed:
-            await self._store.delete(doomed)
+            await self._delete_nodes(doomed)
         return len(doomed)
 
     async def clear_times(
@@ -495,15 +558,15 @@ class Namespace:
         meta.observed_mtime = observed
         if meta.is_empty():
             del self._nodes[path]
-            await self._store.delete([path])
+            await self._delete_nodes([path])
             return
-        await self._store.set(path, meta.to_fields())
+        await self._write_node(path, meta)
 
     async def unlink(self, path: str) -> bool:
         if path in self._nodes:
             del self._nodes[path]
             self._links = None
-            await self._store.delete([path])
+            await self._delete_nodes([path])
             return True
         return False
 
@@ -532,7 +595,7 @@ class Namespace:
             del self._nodes[path]
         if doomed:
             self._links = None
-            await self._store.delete(doomed)
+            await self._delete_nodes(doomed)
         return len(doomed)
 
     async def rename(self, src: str, dst: str) -> bool:
@@ -541,8 +604,13 @@ class Namespace:
             return False
         self._nodes[dst] = meta
         self._links = None
-        await self._store.set(dst, meta.to_fields())
-        await self._store.delete([src])
+        fields = meta.to_fields()
+
+        async def persist() -> None:
+            await self._store.set(dst, fields)
+            await self._store.delete([src])
+
+        await self._write_nodes([src, dst], persist)
         return True
 
     def follow(self, path: str) -> str:
@@ -690,9 +758,14 @@ class Namespace:
             del self._nodes[path]
         self._nodes.update(landed)
         self._links = None
-        for path, meta in landed:
-            await self._store.set(path, meta.to_fields())
-        await self._store.delete([path for path, _meta in moved])
+        sources = [path for path, _meta in moved]
+        fields = {path: meta.to_fields() for path, meta in landed}
+
+        async def persist() -> None:
+            await self._store.set_many(fields)
+            await self._store.delete(sources)
+
+        await self._write_nodes([*sources, *fields], persist)
         return len(moved)
 
     async def purge_under(
@@ -726,7 +799,7 @@ class Namespace:
             del self._nodes[path]
         if doomed:
             self._links = None
-            await self._store.delete(doomed)
+            await self._delete_nodes(doomed)
         return len(doomed)
 
     def resolve(
