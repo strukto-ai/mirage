@@ -54,7 +54,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`ConsoleCapability` asks before every command by default. Mirage already judges each call through the session's mount modes and profile, so the example allows every call in the console and leaves the policy to Mirage.
+`ConsoleCapability` asks before every command by default. Mirage already judges each call through the session's mount modes and profile, so the example passes `PERMISSIVE_RULESET`, which asks before nothing and refuses only secret files, writes under system paths and dangerous commands, and leaves the rest of the policy to Mirage.
 
 ## Tools
 
