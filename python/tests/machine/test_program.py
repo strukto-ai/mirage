@@ -21,6 +21,7 @@ import shlex
 import signal
 import sys
 import time
+from asyncio import base_subprocess
 from collections import Counter
 from collections.abc import AsyncIterator
 from importlib.resources import files
@@ -493,6 +494,43 @@ async def test_a_direct_child_that_handles_the_signal_leaves_its_status(
     assert (info.exit, runner.program_code) == (128 + signum, code)
 
 
+# The child runs its program before asyncio has connected its pipes, and
+# a cancel during that wait would have asyncio kill it outright. A kill
+# that lands there still reaches the program as its signal once the start
+# is done, so the handler runs and leaves its status. The connection is
+# held until the kill has landed.
+@pytest.mark.asyncio
+async def test_a_kill_while_the_child_starts_reaches_its_handler(
+    tmp_path, monkeypatch
+):
+    pid_file = tmp_path / "pid"
+    connect = base_subprocess.BaseSubprocessTransport._connect_pipes
+    killed = asyncio.Event()
+
+    async def connect_after_the_kill(transport, waiter) -> None:
+        await killed.wait()
+        await connect(transport, waiter)
+
+    monkeypatch.setattr(
+        base_subprocess.BaseSubprocessTransport,
+        "_connect_pipes",
+        connect_after_the_kill,
+    )
+    runner = _start_runner(
+        ProcessTable(bind=run_as_process),
+        f"trap 'exit 3' TERM; echo $$ > {shlex.quote(str(pid_file))}; "
+        "while :; do sleep 0.05; done",
+        True,
+    )
+    await _wait_for_pid(pid_file)
+    assert runner.terminate(signal.SIGTERM)
+    await asyncio.sleep(0.05)
+    killed.set()
+    async with asyncio.timeout(5):
+        info = await runner.join()
+    assert (info.exit, runner.program_code) == (143, 3)
+
+
 # A kill reaches the program once, as bash's does: a handler that counts
 # its signals, or one already exiting, must not see a second.
 @pytest.mark.asyncio
@@ -726,6 +764,49 @@ async def test_close_children_does_not_wait_on_a_descendant_that_left(
         os.kill(escaped, signal.SIGKILL)
 
 
+# An open cancelled while asyncio connects the helper's pipes ends the
+# helper's whole group, as a stopped pipe does: asyncio alone kills the
+# helper and leaves what it started running. The connection is held
+# until the cancel has landed.
+@pytest.mark.asyncio
+async def test_a_pipe_cancelled_while_it_starts_ends_its_group(
+    tmp_path, monkeypatch
+):
+    pid_file = tmp_path / "pid"
+    connect = base_subprocess.BaseSubprocessTransport._connect_pipes
+    cancelled = asyncio.Event()
+
+    async def connect_after_the_cancel(transport, waiter) -> None:
+        await cancelled.wait()
+        await connect(transport, waiter)
+
+    monkeypatch.setattr(
+        base_subprocess.BaseSubprocessTransport,
+        "_connect_pipes",
+        connect_after_the_cancel,
+    )
+    opening = asyncio.create_task(
+        open_program_pipe(
+            "sh",
+            ["-c", f"sleep 30 & echo $! > {shlex.quote(str(pid_file))}; wait"],
+        )
+    )
+    started = await _wait_for_pid(pid_file)
+    try:
+        opening.cancel()
+        await asyncio.sleep(0.05)
+        cancelled.set()
+        async with asyncio.timeout(5):
+            with pytest.raises(asyncio.CancelledError):
+                await opening
+        assert await _ended(started)
+    finally:
+        try:
+            os.kill(started, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
 @pytest.mark.asyncio
 async def test_a_pipe_keeps_the_tail_of_its_stderr():
     pipe = await open_program_pipe(
@@ -763,17 +844,23 @@ async def test_stopping_a_pipe_does_not_wait_on_output_nobody_read(script):
 # host: the runner's record names its PID and when it started, so a
 # workspace that outlives this one can stop it. A client that runs a
 # program elsewhere (``docker exec``) is not the program, so it names none.
+# The record names it once the start is done, which can come after the
+# program wrote its own PID, so the program waits for the test to look.
 @pytest.mark.asyncio
 @pytest.mark.parametrize("direct", [True, False])
 async def test_a_program_run_directly_names_its_host_pid(tmp_path, direct):
-    pid_file = tmp_path / "pid"
+    pid_file, looked = tmp_path / "pid", tmp_path / "looked"
     children: Children = {}
 
     async def run() -> int:
         ran = await _run(
             "sh",
             None,
-            ["-c", f"echo $$ > {pid_file}; sleep 0.3"],
+            [
+                "-c",
+                f"echo $$ > {shlex.quote(str(pid_file))}; "
+                f"while [ ! -e {shlex.quote(str(looked))} ]; do sleep 0.01; done",
+            ],
             None,
             children=children,
             direct=direct,
@@ -784,7 +871,11 @@ async def test_a_program_run_directly_names_its_host_pid(tmp_path, direct):
         session_id="s", command="sh", cwd=PathSpec.from_str_path("/"), run=run
     )
     pid = await _wait_for_pid(pid_file)
+    async with asyncio.timeout(5):
+        while direct and runner.record.machine_pid is None:
+            await asyncio.sleep(0.01)
     found = runner.record.machine_pid
+    looked.touch()
     assert (await runner.join()).exit == 0
     if not direct:
         assert found is None
