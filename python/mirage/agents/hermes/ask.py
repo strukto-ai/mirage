@@ -49,16 +49,17 @@ logger = logging.getLogger(__name__)
 
 CALL: ContextVar[str] = ContextVar("mirage_hermes_call", default="")
 
+APPROVED: ContextVar[frozenset[CommandRule]] = ContextVar(
+    "mirage_hermes_approved", default=frozenset()
+)
+
 DEFINITION = re.compile(r"\s*(function\s+\S+|[^\s()]+\s*\(\s*\))")
 
 
 class Located(Protocol):
-    """An environment, as far as its working directory and sessions."""
+    """An environment, as far as its working directory."""
 
     cwd: str
-
-    @property
-    def session_ids(self) -> tuple[str, ...]: ...
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -114,8 +115,9 @@ def hidden(
 
     Args:
         node (ShellNode | CommandExplanation): Where to start.
-        defined (frozenset[str]): The functions and aliases the task's
-            sessions hold, whose bodies the explanation cannot see.
+        defined (frozenset[str]): The functions and aliases the
+            workspace's sessions hold, whose bodies the explanation cannot
+            see.
         defining (bool): Whether ``node`` sits in a function definition,
             whose body is explained where the function runs.
     """
@@ -144,8 +146,8 @@ def asked_rules(
 
     Args:
         explained (ShellExplanation): The line, explained.
-        defined (frozenset[str]): The functions and aliases the task's
-            sessions hold.
+        defined (frozenset[str]): The functions and aliases the
+            workspace's sessions hold.
     """
     if explained.outcome is Outcome.DENY or hidden(explained.node, defined):
         return frozenset()
@@ -210,7 +212,6 @@ class HermesAsk:
         self._served = served
         self._lock = threading.Lock()
         self._pending: dict[str, Grant] = {}
-        self._held: dict[str, frozenset[CommandRule]] = {}
         self._places: dict[str, weakref.ref[Located]] = {}
         self._profiles: weakref.WeakKeyDictionary[Workspace, str] = (
             weakref.WeakKeyDictionary()
@@ -265,10 +266,9 @@ class HermesAsk:
         session_key = get_session_env(SESSION_KEY)
         place = self._place(session_key)
         cwd = workdir or (place.cwd if place is not None else "")
-        sessions = place.session_ids if place is not None else ()
         line = f"cd {shlex.quote(cwd)} && {command}" if cwd else command
         future = asyncio.run_coroutine_threadsafe(
-            self._explain(served, line, sessions), loop
+            self._explain(served, line), loop
         )
         try:
             explained, profile, defined = future.result(EXPLAIN_TIMEOUT)
@@ -291,7 +291,7 @@ class HermesAsk:
         }
 
     async def _explain(
-        self, served: Served, line: str, sessions: tuple[str, ...]
+        self, served: Served, line: str
     ) -> tuple[ShellExplanation, str, frozenset[str]]:
         workspace = served.workspace
         if workspace not in self._profiles:
@@ -302,7 +302,6 @@ class HermesAsk:
         defined = frozenset(
             name
             for state in workspace.list_sessions()
-            if state.session_id in sessions
             for name in (*state.functions, *state.aliases)
         )
         return explained, self._profiles[workspace], defined
@@ -374,37 +373,16 @@ class HermesAsk:
             if ref is not None and ref() is None:
                 del self._places[session_key]
 
-    def hold(self, session_id: str, rules: frozenset[CommandRule]) -> None:
-        """Let the rules through in one Mirage session while its line runs.
-
-        Args:
-            session_id (str): The Mirage session running the line.
-            rules (frozenset[CommandRule]): What Hermes approved.
-        """
-        if rules:
-            with self._lock:
-                self._held[session_id] = rules
-
-    def release(self, session_id: str) -> None:
-        """End what ``hold`` let through.
-
-        Args:
-            session_id (str): The Mirage session whose line ended.
-        """
-        with self._lock:
-            self._held.pop(session_id, None)
-
     async def __call__(self, record: Decision) -> Decision | None:
         """Mirage's ``on_ask``: allow, once, an ask whose rule Hermes
-        approved for the line its session is running; leave any other
-        pending.
+        approved for the line that raised it; leave any other pending.
+        The approval rides on that line's own context, so a job an
+        earlier line left running in the same session never sees it.
 
         Args:
             record (Decision): The ask.
         """
-        with self._lock:
-            rules = self._held.get(record.session_id, frozenset())
-        if record.rule not in rules:
+        if record.rule not in APPROVED.get():
             return None
         return dataclasses.replace(
             record, outcome=Outcome.ALLOW, scope=Scope.ONCE
