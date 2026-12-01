@@ -140,6 +140,7 @@ export class FakeDrive9 {
         continue
       }
       if (refused !== null && refused !== 'EADDRNOTAVAIL' && refused !== 'EAFNOSUPPORT') {
+        await closeServer(this.server)
         throw new Error(`the drive9 fake cannot listen on [::1]:${String(port)}: ${refused}`)
       }
       this.url = `http://127.0.0.1:${String(port)}`
