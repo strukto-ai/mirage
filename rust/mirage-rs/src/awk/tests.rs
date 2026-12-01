@@ -867,28 +867,31 @@ fn a_long_argc_from_an_operand_is_scanned_once() {
 }
 
 // A long number read again and again is scanned once, where it lives,
-// whether a variable, an element, the field itself or a function's
-// argument holds it: a copy shares what the scan found, so fifty reads
-// take about one scan's worth of drains, not fifty.
+// whether a variable, an element, the field itself, a function's
+// argument or a string constant holds it: a copy shares what the scan
+// found, so fifty reads take about one scan's worth of drains, not fifty.
 #[test]
 fn a_long_number_read_repeatedly_is_scanned_once() {
     let scan = crate::constants::DRAIN_STEPS * 4;
-    let input = format!("{}1 x\n", "0".repeat(scan));
+    let digits = format!("{}1", "0".repeat(scan));
+    let input = format!("{digits} x\n");
     let programs = [
-        "{n=$1; for(i=0;i<50;i++) s+=n} END{print s}",
-        "{a[1]=$1; for(i=0;i<50;i++) s+=a[1]} END{print s}",
-        "{for(i=0;i<50;i++) s+=$1} END{print s}",
-        "function f(x) {return x+0} {n=$1; for(i=0;i<50;i++) s+=f(n)} END{print s}",
-        "function g(x) {for(i=0;i<50;i++) s+=x} {g($1)} END{print s}",
+        "{n=$1; for(i=0;i<50;i++) s+=n} END{print s}".to_owned(),
+        "{a[1]=$1; for(i=0;i<50;i++) s+=a[1]} END{print s}".to_owned(),
+        "{for(i=0;i<50;i++) s+=$1} END{print s}".to_owned(),
+        "function f(x) {return x+0} {n=$1; for(i=0;i<50;i++) s+=f(n)} END{print s}".to_owned(),
+        "function g(x) {for(i=0;i<50;i++) s+=x} {g($1)} END{print s}".to_owned(),
+        format!("END{{for(i=0;i<50;i++) s+=\"{digits}\"; print s}}"),
     ];
-    for program in programs {
+    for program in &programs {
+        let name = &program[..program.len().min(60)];
         let config = json!({"program": program});
         let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
         let mut host = Host::with(&[], &input);
         host.chunk = Some(input.len());
-        assert_eq!(host.drive(stream.as_mut()), 0, "{program}");
-        assert_eq!(String::from_utf8_lossy(&host.out), "50\n", "{program}");
-        assert!(host.drains < 40, "{} drains: {program}", host.drains);
+        assert_eq!(host.drive(stream.as_mut()), 0, "{name}");
+        assert_eq!(String::from_utf8_lossy(&host.out), "50\n", "{name}");
+        assert!(host.drains < 40, "{} drains: {name}", host.drains);
     }
 }
 

@@ -456,6 +456,7 @@ enum Source {
     Var(Var),
     Field(i128),
     Elem { id: usize, key: Text },
+    Str(u32),
 }
 
 enum Pending {
@@ -906,6 +907,7 @@ impl Machine {
             }
             Pending::Load(Source::Var(var)) => self.load_var(var, work)?,
             Pending::Load(Source::Field(index)) => self.load_field(index, work),
+            Pending::Load(Source::Str(at)) => self.load_str(at, work),
             Pending::Load(Source::Elem { id, key }) => self.load_elem(id, key, work),
             Pending::Compare {
                 left,
@@ -1373,6 +1375,17 @@ impl Machine {
         }
     }
 
+    /// Push string constant `at`, prepared where it lives as `load_var`
+    /// does, so a long number written in a loop is scanned once.
+    fn load_str(&mut self, at: u32, work: &mut u64) {
+        let text = &mut self.code.strings[at as usize];
+        if text.prepare_number(&mut self.number, work) {
+            self.stack.push(string(text.clone()));
+        } else {
+            self.pending = Some(Pending::Load(Source::Str(at)));
+        }
+    }
+
     /// Push element `key` of array `id`, prepared where it lives as
     /// `load_var` does, with the key looked up once.
     fn load_elem(&mut self, id: usize, key: Text, work: &mut u64) {
@@ -1460,10 +1473,7 @@ impl Machine {
         self.pc += 1;
         match op {
             Op::Num(value) => self.stack.push(Value::Num(value)),
-            Op::Str(at) => {
-                let text = self.code.strings[at as usize].clone();
-                self.stack.push(string(text));
-            }
+            Op::Str(at) => self.load_str(at, work),
             Op::Uninit => self.stack.push(Value::Uninit),
             Op::MatchRecord(at) => {
                 self.record_text()?;
