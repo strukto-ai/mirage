@@ -51,8 +51,9 @@ fi
 [ "${#pipes[@]}" -eq 0 ] && exit 0
 echo "--- who holds those pipes on this host: pipe, pid, name, fd, r/w"
 # One find over every process's fds, matching the pipes by name; the access
-# mode is the low two bits of the fd's flags.
-$SUDO bash -c '
+# mode is the low two bits of the fd's flags. It runs as root under sudo, where
+# the driver that started this script may not signal it, so it bounds itself.
+$SUDO timeout 30 bash -c '
   want=" $1 "
   find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -type l -printf "%p %l\n" 2>/dev/null |
   while read -r link target; do

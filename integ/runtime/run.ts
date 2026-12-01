@@ -1266,14 +1266,21 @@ function bashAnswer(command: string, stdin: string | undefined): Promise<Expect>
 
 /**
  * Print who holds each end of the stdin pipes a stuck machine write runs
- * through (stdin-holders.sh), giving it STUCK_HOLDERS_MS.
+ * through (stdin-holders.sh), giving it STUCK_HOLDERS_MS. It leads a process
+ * group of its own, and the whole group goes when it runs out of time.
  */
 async function printStdinHolders(): Promise<void> {
   const child = spawn('bash', [join(SUITE_DIR, 'stdin-holders.sh')], {
     stdio: ['ignore', 'inherit', 'inherit'],
+    detached: true,
   })
   const late = setTimeout(() => {
-    child.kill('SIGKILL')
+    process.stderr.write(`--- stdin holders: no answer in ${String(STUCK_HOLDERS_MS / 1000)}s\n`)
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      // The group is gone already.
+    }
   }, STUCK_HOLDERS_MS)
   await new Promise<void>((resolve) => {
     child.on('close', () => {

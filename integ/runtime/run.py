@@ -21,6 +21,7 @@ sys.path[:] = [p for p in sys.path if p not in (_RUNTIME_DIR, _INTEG_DIR, "")]
 
 import asyncio  # noqa: E402
 import builtins  # noqa: E402
+import contextlib  # noqa: E402
 import copy  # noqa: E402
 import dataclasses  # noqa: E402
 import faulthandler  # noqa: E402
@@ -33,6 +34,7 @@ import os  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import tempfile  # noqa: E402
 import traceback  # noqa: E402
 import uuid  # noqa: E402
@@ -1340,7 +1342,8 @@ def _await_chain(task: asyncio.Task[Any]) -> list[str]:
 async def _print_stdin_holders(err: TextIO) -> None:
     """Print who holds each end of the stdin pipes a stuck machine write
     runs through (``stdin-holders.sh``), giving it
-    ``STUCK_HOLDERS_SECONDS``.
+    ``STUCK_HOLDERS_SECONDS``. It leads a process group of its own, and
+    the whole group goes when it runs out of time or the step ends first.
 
     Args:
         err (TextIO): the process's own stderr.
@@ -1351,12 +1354,21 @@ async def _print_stdin_holders(err: TextIO) -> None:
         stdin=asyncio.subprocess.DEVNULL,
         stdout=err,
         stderr=err,
+        start_new_session=True,
     )
     try:
         await asyncio.wait_for(child.wait(), STUCK_HOLDERS_SECONDS)
     except TimeoutError:
-        child.kill()
-        await child.wait()
+        print(
+            f"--- stdin holders: no answer in {STUCK_HOLDERS_SECONDS:g}s",
+            file=err,
+            flush=True,
+        )
+    finally:
+        if child.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            await child.wait()
 
 
 async def _say_where_stuck(ws: Workspace, where: str) -> None:
