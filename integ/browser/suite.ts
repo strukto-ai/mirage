@@ -143,7 +143,7 @@ function battery(): [string, Check][] {
 /** The files of each fixture folder the office and pdf cases seed `/docs` with. */
 const FIXTURE_FILES: Record<string, string[]> = {
   'office/v1': ['deck.pptx', 'lines.xlsx', 'memo.docx'],
-  'office/hostile': ['orphan.docx', 'paras.docx'],
+  'office/hostile': ['large-slide.pptx', 'orphan.docx', 'paras.docx'],
   'pdf/v1': [
     'cjk.pdf',
     'far.pdf',

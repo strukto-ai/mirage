@@ -6,7 +6,9 @@
 
 use super::super::errors::Fail;
 use super::super::node::{Node, Value};
-use super::super::package::{Pkg, core_properties, extended_properties, theme_properties};
+use super::super::package::{
+    Pkg, Rel, core_properties, extended_properties, resolve_target, theme_properties,
+};
 use super::super::tree::{A, C, E, P, R, Tree};
 use super::super::units::{format_emu, format_emu_paired, hex_color, round_even};
 use super::cascade::{Resolved, complete_frame, ph_layer, placeholder_matches};
@@ -39,6 +41,48 @@ pub(crate) struct Deck<'p> {
     pub(super) pkg: &'p Pkg<'p>,
 }
 
+/// Presentation and master ID lists define the order of numbered raw and get paths.
+pub(super) fn ordered_parts(
+    owner: &str,
+    root: Option<E<'_>>,
+    rels: &[Rel],
+    kind: &str,
+) -> Vec<String> {
+    let (list, item) = match kind {
+        "slide" => ("sldIdLst", "sldId"),
+        "slideMaster" => ("sldMasterIdLst", "sldMasterId"),
+        "slideLayout" => ("sldLayoutIdLst", "sldLayoutId"),
+        _ => return Vec::new(),
+    };
+    let targets: std::collections::HashMap<_, _> = rels
+        .iter()
+        .filter(|r| !r.external && r.kind.rsplit('/').next() == Some(kind))
+        .map(|r| (r.id.as_str(), resolve_target(owner, &r.target)))
+        .collect();
+    let mut parts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(ids) = root.and_then(|r| r.child(P, list)) {
+        for id in ids.children(P, item) {
+            if let Some(part) = id.attr_ns("id", R).and_then(|rid| targets.get(rid))
+                && (kind == "slide" || seen.insert(part.as_str()))
+            {
+                parts.push(part.clone());
+            }
+        }
+    }
+    if kind != "slide" {
+        let mut rest: Vec<_> = targets
+            .values()
+            .filter(|p| !seen.contains(p.as_str()))
+            .cloned()
+            .collect();
+        rest.sort();
+        rest.dedup();
+        parts.extend(rest);
+    }
+    parts
+}
+
 impl<'p> Deck<'p> {
     pub(super) fn new(pkg: &'p Pkg<'p>) -> Deck<'p> {
         Deck { pkg }
@@ -58,21 +102,11 @@ impl<'p> Deck<'p> {
 
     /// Slide parts in `sldIdLst` order.
     pub(super) fn slide_parts(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        let ids = self
-            .presentation()
-            .and_then(|p| p.child(P, "sldIdLst"))
-            .map(|l| l.children(P, "sldId"))
-            .unwrap_or_default();
-        for id in ids {
-            let Some(rid) = id.attr_ns("id", R) else {
-                continue;
-            };
-            if let Some(part) = self.pkg.rel_part(&self.pkg.main, rid) {
-                out.push(part);
-            }
-        }
-        out
+        self.ordered(&self.pkg.main, "slide")
+    }
+
+    fn ordered(&self, owner: &str, kind: &str) -> Vec<String> {
+        ordered_parts(owner, self.root_of(owner), &self.pkg.rels(owner), kind)
     }
 
     pub(super) fn slide(&self, part: &str) -> Result<E<'p>, Fail> {
@@ -103,59 +137,11 @@ impl<'p> Deck<'p> {
 
     /// Masters in `sldMasterIdLst` order, then any others by name.
     pub(super) fn masters(&self) -> Vec<String> {
-        let all = self.pkg.related(&self.pkg.main, "slideMaster");
-        let mut out: Vec<String> = Vec::new();
-        let ids = self
-            .presentation()
-            .and_then(|p| p.child(P, "sldMasterIdLst"))
-            .map(|l| l.children(P, "sldMasterId"))
-            .unwrap_or_default();
-        for id in ids {
-            let part = id
-                .attr_ns("id", R)
-                .and_then(|rid| self.pkg.rel_part(&self.pkg.main, rid));
-            if let Some(part) = part {
-                if all.contains(&part) && !out.contains(&part) {
-                    out.push(part);
-                }
-            }
-        }
-        let mut rest = all.clone();
-        rest.sort();
-        for m in rest {
-            if !out.contains(&m) {
-                out.push(m);
-            }
-        }
-        out
+        self.ordered(&self.pkg.main, "slideMaster")
     }
 
     pub(super) fn layouts_of(&self, master: &str) -> Vec<String> {
-        let all = self.pkg.related(master, "slideLayout");
-        let mut out: Vec<String> = Vec::new();
-        let ids = self
-            .root_of(master)
-            .and_then(|m| m.child(P, "sldLayoutIdLst"))
-            .map(|l| l.children(P, "sldLayoutId"))
-            .unwrap_or_default();
-        for id in ids {
-            let part = id
-                .attr_ns("id", R)
-                .and_then(|rid| self.pkg.rel_part(master, rid));
-            if let Some(part) = part {
-                if all.contains(&part) && !out.contains(&part) {
-                    out.push(part);
-                }
-            }
-        }
-        let mut rest = all.clone();
-        rest.sort();
-        for l in rest {
-            if !out.contains(&l) {
-                out.push(l);
-            }
-        }
-        out
+        self.ordered(master, "slideLayout")
     }
 
     pub(super) fn all_layouts(&self) -> Vec<String> {

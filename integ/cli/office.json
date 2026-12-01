@@ -1008,6 +1008,21 @@
         "stderr": ""
       },
       "conformance_skip": "OfficeCLI 1.0.161 does not preserve this implicitly addressed shared follower when clearing its master"
+    },
+    {
+      "id": "office_raw_reads_only_the_selected_slide",
+      "seq": 13600077,
+      "targets": [
+        "cli-office-capped"
+      ],
+      "note": "The first slide in presentation order is small. The second has 60,000 DrawingML paragraphs and is linked first in the relationships file.",
+      "command": "officecli raw /docs/large-slide.pptx '/slide[1]' | grep -o 'Quarterly review' && officecli raw /docs/large-slide.pptx '/slide[2]' >/dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "Quarterly review\n",
+        "stderr": "officecli raw: memory exhausted\n"
+      },
+      "conformance_skip": "OfficeCLI runs under no workspace memory cap"
     }
   ]
 }

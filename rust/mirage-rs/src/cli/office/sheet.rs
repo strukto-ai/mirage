@@ -330,13 +330,15 @@ pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
             if let Some(right) = tokens.get(end) {
                 // Both names in a 3D sheet qualifier precede the exclamation mark.
                 if tokens.get(next(end + 1)) == Some(&"!") {
-                    for item in &tokens[i..=end] {
-                        out.push_str(item);
+                    let previous = tokens[..i].iter().rev().find(|t| !t.trim().is_empty());
+                    if previous != Some(&"!") {
+                        for item in &tokens[i..=end] {
+                            out.push_str(item);
+                        }
+                        i = end + 1;
+                        continue;
                     }
-                    i = end + 1;
-                    continue;
-                }
-                if let Some((left_kind, left)) = shifted_ref(token, rows, cols)
+                } else if let Some((left_kind, left)) = shifted_ref(token, rows, cols)
                     && let Some((right_kind, right)) = shifted_ref(right, rows, cols)
                     && left_kind == right_kind
                 {
