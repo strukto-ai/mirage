@@ -685,14 +685,17 @@ describe('a job as bash runs it', () => {
 describe('a job keeps the descriptors it started with', () => {
   it.each([
     [
-      '(sleep .05; echo kept >&2) & exec 2>/m/log; sleep .2; exec 2>&1; echo "log=[$(cat /m/log)]"',
+      '(sleep .05; echo kept >&2) & exec 2>/m/log; wait; exec 2>&1; echo "log=[$(cat /m/log)]"',
       ['log=[]\n', 'kept\n'],
     ],
     [
-      '(sleep .05; echo kept) & exec 3>&1 >/m/log; sleep .2; exec >&3; echo "log=[$(cat /m/log)]"',
+      '(sleep .05; echo kept) & exec 3>&1 >/m/log; wait; exec >&3; echo "log=[$(cat /m/log)]"',
       ['kept\nlog=[]\n', ''],
     ],
   ])('keeps the stream its shell had when it started: %s', async (line, expected) => {
+    // The job writes after the shell redirected its stream, and the shell
+    // waits for it rather than for a while: a job a busy runner starts late
+    // still writes before the line ends.
     const ws = buildWs()
     try {
       const io = await ws.shell(line)

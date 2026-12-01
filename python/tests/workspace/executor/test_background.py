@@ -1144,12 +1144,12 @@ async def test_ppid_is_the_shell_that_started_this_one():
     "line, expected",
     [
         (
-            "(sleep .05; echo kept >&2) & exec 2>/m/log; sleep .2; "
+            "(sleep .05; echo kept >&2) & exec 2>/m/log; wait; "
             'exec 2>&1; echo "log=[$(cat /m/log)]"',
             (b"log=[]\n", b"kept\n"),
         ),
         (
-            "(sleep .05; echo kept) & exec 3>&1 >/m/log; sleep .2; "
+            "(sleep .05; echo kept) & exec 3>&1 >/m/log; wait; "
             'exec >&3; echo "log=[$(cat /m/log)]"',
             (b"kept\nlog=[]\n", b""),
         ),
@@ -1158,6 +1158,9 @@ async def test_ppid_is_the_shell_that_started_this_one():
 async def test_a_job_keeps_the_stream_its_shell_had_when_it_started(
     line, expected
 ):
+    # The job writes after the shell redirected its stream, and the shell
+    # waits for it rather than for a while: a job a busy runner starts late
+    # still writes before the line ends.
     ws = _workspace()
     try:
         res = await ws.shell(line)
