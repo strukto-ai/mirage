@@ -312,6 +312,58 @@
         "stdout": "",
         "stderr": "ast-grep scan: rule is not valid UTF-8\n"
       }
+    },
+    {
+      "id": "ast_grep_outline_markdown",
+      "seq": 568774,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf '# Title\\n\\nText.\\n\\n## Part one\\n\\n```sh\\n# not a heading\\n```\\n\\nSetext\\n======\\n' > doc.md && ast-grep outline doc.md && ast-grep run -l md -p '# $T' doc.md && printf '# A\\n# B\\n\\n# C\\r\\ntext\\r\\n\\r\\n# D\\r\\n\\r\\n' > two.md && ast-grep run -p '# $T' two.md && mkdir -p walk && printf 'def f():\\n    pass\\n' > walk/a.py && (cd walk && ast-grep outline)",
+      "expect": {
+        "exit": 0,
+        "stdout": "doc.md\n 1: # Title\n 5: ## Part one\n11: Setext\ndoc.md:1:# Title\ntwo.md:1:# A# B\ntwo.md:4:# Ctext\r\ntwo.md:7:# D\r\n./a.py\nfunction: f\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_outline_no_rules",
+      "seq": 568775,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && printf '{\"a\": 1}\\n' > conf.json && printf 'a: 1\\n' > conf.yaml && ast-grep outline conf.json && ast-grep outline conf.yaml && ast-grep -l md -p '# $T' conf.yaml",
+      "expect": {
+        "exit": 1,
+        "stdout": "conf.json\nnothing found\nconf.yaml\nnothing found\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "ast_grep_missing_path",
+      "seq": 568776,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep outline src/b.py gone.py && ast-grep run -l py -p 'print($A)' src/b.py gone/ && ast-grep run -l py -p 'print($A)' gone.py; echo status=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "src/b.py\n1: def main():\nsrc/b.py:2:    print(42)\nstatus=1\n",
+        "stderr": "ERROR: gone.py: No such file or directory (os error 2)\nERROR: gone/: No such file or directory (os error 2)\nERROR: gone.py: No such file or directory (os error 2)\n"
+      }
+    },
+    {
+      "id": "ast_grep_debug_query",
+      "seq": 568777,
+      "targets": [
+        "ast-grep-sql"
+      ],
+      "command": "cd /repo && ast-grep run -l py -p 'print($A)' --debug-query src/b.py && ast-grep run -l py -p 'print($A)' --debug-query=ast src/b.py && ast-grep run -l py -p 'f()' --debug-query=sexp gone.py; ast-grep run -p 'print($A)' --debug-query src/b.py",
+      "expect": {
+        "exit": 2,
+        "stdout": "src/b.py:2:    print(42)\nsrc/b.py:2:    print(42)\n",
+        "stderr": "Debug Pattern:\ncall\n  identifier print\n  argument_list\n    (\n    MetaVar $A\n    )\n\nDebug AST:\nmodule (0,0)-(0,9)\n  print_statement (0,0)-(0,9)\n    argument: parenthesized_expression (0,5)-(0,9)\n      ERROR (0,6)-(0,7)\n        ERROR (0,6)-(0,7)\n      identifier (0,7)-(0,8)\n\nDebug Sexp:\n(module (expression_statement (call function: (identifier) arguments: (argument_list))))\nERROR: gone.py: No such file or directory (os error 2)\nerror: the following required arguments were not provided:\n  --lang <LANG>\n\nUsage: ast-grep run [OPTIONS] [paths]...\n\nFor more information, try '--help'.\n"
+      }
     }
   ]
 }

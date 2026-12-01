@@ -74,7 +74,7 @@ def main() -> None:
             "-C",
             "link-arg=--import-memory",
             "-C",
-            "link-arg=--initial-memory=6291456",
+            "link-arg=--initial-memory=6553600",
             "-C",
             "link-arg=--compress-relocations",
         ],

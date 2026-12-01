@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from mirage.utils.size import parse_limit
 
 PAGE = 65536
-INITIAL = 96
+INITIAL = 100
 
 
 class AstGrepConfig(BaseModel):

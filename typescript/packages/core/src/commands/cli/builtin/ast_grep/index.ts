@@ -20,6 +20,7 @@ import { checkMemory, memoryRoom } from '../../../../io/memory.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import {
@@ -32,12 +33,13 @@ import {
 import { commandFiles, dispatchedReadTree } from '../../../builtin/generic_bind/files.ts'
 import { ruledOut } from '../../../builtin/generic_bind/search.ts'
 import { searchTerms } from '../../../builtin/grep_pushdown.ts'
-import { type IgnoreReader, dirRules, rootStack } from '../../../builtin/rg_scan.ts'
+import { type IgnoreReader, dirRules, osErrorText, rootStack } from '../../../builtin/rg_scan.ts'
 import { dispatchOf, linkLocation, linkView, mountView } from '../../../builtin/utils/links.ts'
 import { WalkBudget, beforeFullWalk, treeWalk, type WalkCall } from '../../../builtin/utils/tree.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { UsageError } from '../../../errors.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
+import { usageLine } from '../../../spec/help.ts'
 import { Argument, CommandSpec, UsageStyle } from '../../../spec/types.ts'
 import { CLI, CLIHandler, DefaultCommandRoot } from '../../types.ts'
 import { AstGrepConfig } from './config.ts'
@@ -50,6 +52,8 @@ const LANGUAGES = new Map([
   ['js', 'JavaScript'],
   ['jsx', 'JavaScript'],
   ['javascript', 'JavaScript'],
+  ['markdown', 'Markdown'],
+  ['md', 'Markdown'],
   ['py', 'Python'],
   ['python', 'Python'],
   ['rs', 'Rust'],
@@ -63,6 +67,8 @@ const EXTENSIONS = new Map([
   ['jsx', 'JavaScript'],
   ['mjs', 'JavaScript'],
   ['cjs', 'JavaScript'],
+  ['markdown', 'Markdown'],
+  ['md', 'Markdown'],
   ['py', 'Python'],
   ['py3', 'Python'],
   ['pyi', 'Python'],
@@ -74,18 +80,8 @@ const EXTENSIONS = new Map([
   ['cts', 'TypeScript'],
   ['tsx', 'Tsx'],
 ])
+// Languages ast-grep outlines that this build has no grammar for.
 const UNBUNDLED_EXTENSIONS = new Set([
-  'bash',
-  'bats',
-  'cgi',
-  'command',
-  'env',
-  'fcgi',
-  'ksh',
-  'sh',
-  'tmux',
-  'tool',
-  'zsh',
   'c',
   'h',
   'cc',
@@ -97,12 +93,36 @@ const UNBUNDLED_EXTENSIONS = new Set([
   'cu',
   'ino',
   'cs',
+  'go',
+  'java',
+  'kt',
+  'ktm',
+  'kts',
+  'php',
+  'rb',
+  'rbw',
+  'gemspec',
+  'swift',
+])
+// Languages ast-grep parses and ships no outline rules for: a file of one
+// named on the line is outlined as nothing found, a grammar or not.
+const UNOUTLINED_EXTENSIONS = new Set([
+  'bash',
+  'bats',
+  'cgi',
+  'command',
+  'env',
+  'fcgi',
+  'ksh',
+  'sh',
+  'tmux',
+  'tool',
+  'zsh',
   'css',
   'scss',
   'dart',
   'ex',
   'exs',
-  'go',
   'hs',
   'hcl',
   'nomad',
@@ -112,28 +132,23 @@ const UNBUNDLED_EXTENSIONS = new Set([
   'html',
   'htm',
   'xhtml',
-  'java',
   'json',
-  'kt',
-  'ktm',
-  'kts',
   'lua',
-  'markdown',
-  'md',
   'nix',
-  'php',
-  'rb',
-  'rbw',
-  'gemspec',
   'scala',
   'sc',
   'sbt',
   'sol',
-  'swift',
   'yaml',
   'yml',
   'zig',
 ])
+
+// The format --debug-query names; the bare option is clap's default, pattern.
+function debugFormat(value: unknown): string | null {
+  if (value === true) return 'pattern'
+  return typeof value === 'string' && value !== '' ? value : null
+}
 
 function extensionOf(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1)
@@ -150,8 +165,9 @@ const PATHS = new Argument('paths', {
   help: 'Files or directories in the workspace',
 })
 const LANG = new Argument(['-l', '--lang'], {
-  help: 'JavaScript, Python, Rust, TypeScript or TSX',
+  help: 'JavaScript, Markdown, Python, Rust, TypeScript or TSX',
 })
+const DEBUG_FORMATS = ['pattern', 'ast', 'cst', 'sexp']
 const STDIN = new Argument('--stdin', {
   action: 'store_true',
   help: 'Read source from standard input',
@@ -241,6 +257,12 @@ function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number): Walk {
   }
 }
 
+/**
+ * The files under `root` the walk keeps, with their shown path. `report`
+ * takes a root gone when the walk starts and a directory that cannot be
+ * listed, as ast-grep's walker goes on past both, and an entry gone since
+ * its listing is skipped; without it they throw.
+ */
 async function* files(
   vfs: Files,
   root: PathSpec,
@@ -249,8 +271,17 @@ async function* files(
   cwd: PathSpec,
   globs: Overrides,
   walk: Walk,
+  report: ((text: string) => void) | null = null,
 ): AsyncGenerator<[PathSpec, string]> {
-  if ((await vfs.stat(root)).type === FileType.FILE) {
+  let top: FileStat
+  try {
+    top = await vfs.stat(root)
+  } catch (error) {
+    if (!isFsError(error) || report === null) throw error
+    report(`ERROR: ${shown}: ${osErrorText(error)}\n`)
+    return
+  }
+  if (top.type === FileType.FILE) {
     yield [root, shown]
     return
   }
@@ -261,7 +292,14 @@ async function* files(
     const entry = pending.pop()
     if (!entry) break
     const [path, display, stack] = entry
-    const stat = path === root ? await vfs.stat(path) : await walk.lstat(path, true)
+    let stat: FileStat
+    try {
+      stat = path === root ? top : await walk.lstat(path, true)
+    } catch (error) {
+      if (!isFsError(error) || report === null) throw error
+      console.debug(`ast-grep: ${path.virtual} is gone: ${String(error)}`)
+      continue
+    }
     const isDir = stat.type === FileType.DIRECTORY
     if (path !== root) {
       let verdict = globs.verdict(walkCandidate(display, cwd.virtual), isDir)
@@ -275,7 +313,14 @@ async function* files(
     if (stat.type === FileType.FILE) yield [path, display]
     else if (isDir && budget.opens(path.virtual)) {
       const limit = budget.listingLimit(path.virtual)
-      const children = await walk.readdir(path, false, limit ?? undefined)
+      let children: string[]
+      try {
+        children = await walk.readdir(path, false, limit ?? undefined)
+      } catch (error) {
+        if (!isFsError(error) || report === null) throw error
+        report(`ERROR: ${display}: ${osErrorText(error)}\n`)
+        continue
+      }
       const selected: [PathSpec, string][] = []
       const names = new Set<string>()
       for (const child of children) {
@@ -427,22 +472,63 @@ async function execute(
     if (filesOnly && rewrite !== null)
       throw new UsageError('ast-grep: --files-with-matches conflicts with --rewrite')
   }
+  // --debug-query prints once, before the search, and names no language of
+  // its own: clap requires --lang beside it.
+  const debug = verb === 'run' ? debugFormat(fl.raw('debug_query')) : null
+  if (debug !== null && !selected)
+    throw new UsageError(
+      'error: the following required arguments were not provided:\n  --lang <LANG>\n\n' +
+        `${usageLine(`ast-grep ${verb}`, ctx.spec, [], UsageStyle.CLAP)}\n\n` +
+        "For more information, try '--help'.",
+    )
+  const stderr: Uint8Array[] = []
+  let stderrSize = 0
+  function warn(text: string) {
+    const data = new TextEncoder().encode(text)
+    stderrSize += data.length
+    checkMemory(stderrSize)
+    stderr.push(data)
+  }
+  if (debug !== null && pattern !== null && language) {
+    const dumped = await process(
+      { verb: 'debug', language, format: debug },
+      new TextEncoder().encode(pattern),
+      memoryRoom() ?? Number.MAX_SAFE_INTEGER,
+    )
+    warn(dumped.values[0] ?? '')
+  }
   const globs = new Overrides(fl.asList('globs'), [], false)
   const walk = walkOf(new Set(fl.asList('no_ignore')), vfs, maxMemory)
-  const roots = paths.length ? paths : [ctx.cwd]
+  const roots: PathSpec[] = []
   let directory = false
   const lone = new Set<string>()
-  if (!stdin)
-    for (const root of roots) {
-      if ((await vfs.stat(root)).type === FileType.DIRECTORY) {
-        directory = true
-        await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep')
-        continue
-      }
-      lone.add(root.virtual)
-      if (!language && UNBUNDLED_EXTENSIONS.has(extensionOf(root.virtual)))
-        throw new UsageError(`ast-grep: unsupported language: ${extensionOf(root.virtual)}`)
+  // A path that is not there is reported and the rest searched, as
+  // ast-grep's walker goes on past it; the exit status stays the search's.
+  for (const root of paths.length ? paths : [ctx.cwd]) {
+    if (stdin) break
+    let stat: FileStat
+    try {
+      stat = await vfs.stat(root)
+    } catch (error) {
+      if (!isFsError(error)) throw error
+      warn(`ERROR: ${root.rawPath || root.virtual}: ${osErrorText(error)}\n`)
+      continue
     }
+    roots.push(root)
+    if (stat.type === FileType.DIRECTORY) {
+      directory = true
+      await beforeFullWalk(dispatchOf(ctx), root, 'ast-grep')
+      continue
+    }
+    lone.add(root.virtual)
+    const extension = extensionOf(root.virtual)
+    if (
+      !language &&
+      (UNBUNDLED_EXTENSIONS.has(extension) ||
+        (verb !== 'outline' && UNOUTLINED_EXTENSIONS.has(extension)))
+    )
+      throw new UsageError(`ast-grep: unsupported language: ${extension}`)
+  }
   const options = {
     verb,
     pattern,
@@ -459,6 +545,14 @@ async function execute(
     items: verb === 'outline' ? (fl.asStr('items') ?? null) : null,
     pub_members: verb === 'outline' && fl.asBool('pub_members'),
   }
+  // ast-grep reads --match and --type before any file, so a file outlined as
+  // nothing found refuses a bad one as a parsed file does.
+  if (verb === 'outline' && (options.filter !== null || options.symbol !== null))
+    await process(
+      { ...options, language: language ?? 'Python', path: '', rule_path: '' },
+      new Uint8Array(),
+      memoryRoom() ?? Number.MAX_SAFE_INTEGER,
+    )
   // The files of each language no match of a `run` pattern can be in: the
   // text ast-grep itself rules a file out by before it parses it (the
   // pattern's longest fixed token), asked of the mount's search. A file
@@ -499,7 +593,7 @@ async function execute(
     applied = 0
   function append(data: Uint8Array) {
     size += data.length
-    checkMemory(size)
+    checkMemory(size + stderrSize)
     chunks.push(data)
   }
   async function visit(data: Uint8Array, path: PathSpec | null, shown: string, lang: string) {
@@ -511,7 +605,7 @@ async function execute(
     const result = await process(
       { ...options, language: lang, path: shown, rule_path: rulePath },
       data,
-      (memoryRoom() ?? Number.MAX_SAFE_INTEGER) - size,
+      (memoryRoom() ?? Number.MAX_SAFE_INTEGER) - size - stderrSize,
     )
     matched += result.count
     errors += result.errors
@@ -532,7 +626,7 @@ async function execute(
     await visit(await read(vfs, null, maxMemory, ctx.stdin), null, 'STDIN', language)
   else
     for (const root of roots) {
-      const shown = paths.length ? root.rawPath || root.virtual : ''
+      const shown = paths.length ? root.rawPath || root.virtual : '.'
       for await (const [path, display] of files(
         vfs,
         root,
@@ -541,12 +635,35 @@ async function execute(
         ctx.cwd,
         globs,
         walk,
+        warn,
       )) {
         const lang =
           path === root && language ? language : EXTENSIONS.get(extensionOf(path.virtual))
+        if (
+          verb === 'outline' &&
+          !lang &&
+          path === root &&
+          UNOUTLINED_EXTENSIONS.has(extensionOf(path.virtual))
+        ) {
+          if (size) append(Uint8Array.of(10))
+          append(new TextEncoder().encode(`${display}\nnothing found\n`))
+        }
         if (!lang || (language && lang !== language)) continue
         if (await misses(lang, path)) continue
-        const data = await read(vfs, path, maxMemory)
+        // ast-grep skips a file it cannot read, and names it only for the
+        // outline it cannot give.
+        let data: Uint8Array
+        try {
+          data = await read(vfs, path, maxMemory)
+        } catch (error) {
+          if (!isFsError(error)) throw error
+          console.debug(`ast-grep: cannot read ${display}: ${String(error)}`)
+          if (verb === 'outline')
+            warn(
+              `ERROR: Cannot extract outline from ${display}: Cannot read file ${display}: ${osErrorText(error)}\n`,
+            )
+          continue
+        }
         if (data.length)
           await visit(
             data,
@@ -557,10 +674,12 @@ async function execute(
       }
     }
   if (verb === 'outline' && !size) append(new TextEncoder().encode('nothing found\n'))
-  let stderr = applied ? `Applied ${String(applied)} changes\n` : ''
+  if (applied) warn(`Applied ${String(applied)} changes\n`)
   if (errors)
-    stderr += `Error: ${String(errors)} error(s) found in code.\nHelp: Scan succeeded and found error level diagnostics in the codebase.\n\n`
-  checkMemory(2 * size)
+    warn(
+      `Error: ${String(errors)} error(s) found in code.\nHelp: Scan succeeded and found error level diagnostics in the codebase.\n\n`,
+    )
+  checkMemory(2 * (size + stderrSize))
   const output = new Uint8Array(size)
   let i = 0
   for (const chunk of chunks) {
@@ -571,7 +690,7 @@ async function execute(
     output,
     new IOResult({
       exitCode: errors || (verb === 'run' && !matched) ? 1 : 0,
-      stderr: new TextEncoder().encode(stderr),
+      stderr: concat(stderr),
     }),
   ]
 }
@@ -592,6 +711,13 @@ export const AST_GREP = new CLI({
           new Argument(['-r', '--rewrite'], { help: 'Replacement pattern' }),
           UPDATE,
           new Argument('--files-with-matches', { action: 'store_true' }),
+          new Argument('--debug-query', {
+            nargs: '?',
+            attachedOnly: true,
+            choices: DEBUG_FORMATS,
+            metavar: 'format',
+            help: "Print the pattern's nodes, or its tree as ast, cst or sexp",
+          }),
           LANG,
           STDIN,
           NO_IGNORE,

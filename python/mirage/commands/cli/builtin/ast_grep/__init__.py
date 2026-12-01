@@ -34,7 +34,12 @@ from mirage.commands.builtin.rg_glob import (
     Verdict,
     walk_candidate,
 )
-from mirage.commands.builtin.rg_scan import IgnoreReader, dir_rules, root_stack
+from mirage.commands.builtin.rg_scan import (
+    IgnoreReader,
+    dir_rules,
+    os_error_text,
+    root_stack,
+)
 from mirage.commands.builtin.types import SearchTerms
 from mirage.commands.builtin.utils.links import (
     dispatch_of,
@@ -54,7 +59,13 @@ from mirage.commands.cli.types import CLI, CLIHandler, DefaultCommandRoot
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.flag_view import FlagView
-from mirage.commands.spec.types import Argument, CommandSpec, UsageStyle
+from mirage.commands.spec.help import usage_line
+from mirage.commands.spec.types import (
+    Argument,
+    CommandSpec,
+    FlagValue,
+    UsageStyle,
+)
 from mirage.context.session_context import current_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.io.cooperative import read_prefix
@@ -71,6 +82,8 @@ LANGUAGES = {
     "javascript": "JavaScript",
     "js": "JavaScript",
     "jsx": "JavaScript",
+    "markdown": "Markdown",
+    "md": "Markdown",
     "py": "Python",
     "python": "Python",
     "rs": "Rust",
@@ -84,6 +97,8 @@ EXTENSIONS = {
     ".jsx": "JavaScript",
     ".mjs": "JavaScript",
     ".cjs": "JavaScript",
+    ".markdown": "Markdown",
+    ".md": "Markdown",
     ".py": "Python",
     ".py3": "Python",
     ".pyi": "Python",
@@ -95,7 +110,35 @@ EXTENSIONS = {
     ".cts": "TypeScript",
     ".tsx": "Tsx",
 }
+# Languages ast-grep outlines that this build has no grammar for.
 UNBUNDLED_EXTENSIONS = frozenset(
+    {
+        "c",
+        "h",
+        "cc",
+        "hpp",
+        "cpp",
+        "c++",
+        "hh",
+        "cxx",
+        "cu",
+        "ino",
+        "cs",
+        "go",
+        "java",
+        "kt",
+        "ktm",
+        "kts",
+        "php",
+        "rb",
+        "rbw",
+        "gemspec",
+        "swift",
+    }
+)
+# Languages ast-grep parses and ships no outline rules for: a file of one
+# named on the line is outlined as nothing found, a grammar or not.
+UNOUTLINED_EXTENSIONS = frozenset(
     {
         "bash",
         "bats",
@@ -108,23 +151,11 @@ UNBUNDLED_EXTENSIONS = frozenset(
         "tmux",
         "tool",
         "zsh",
-        "c",
-        "h",
-        "cc",
-        "hpp",
-        "cpp",
-        "c++",
-        "hh",
-        "cxx",
-        "cu",
-        "ino",
-        "cs",
         "css",
         "scss",
         "dart",
         "ex",
         "exs",
-        "go",
         "hs",
         "hcl",
         "nomad",
@@ -134,24 +165,13 @@ UNBUNDLED_EXTENSIONS = frozenset(
         "html",
         "htm",
         "xhtml",
-        "java",
         "json",
-        "kt",
-        "ktm",
-        "kts",
         "lua",
-        "markdown",
-        "md",
         "nix",
-        "php",
-        "rb",
-        "rbw",
-        "gemspec",
         "scala",
         "sc",
         "sbt",
         "sol",
-        "swift",
         "yaml",
         "yml",
         "zig",
@@ -166,6 +186,17 @@ def _extension(path: str) -> str:
     return posixpath.splitext(path)[1][1:]
 
 
+def _debug_format(value: FlagValue | None) -> str | None:
+    """The format --debug-query names; the bare option is clap's default.
+
+    Args:
+        value (FlagValue | None): the raw value, True when bare.
+    """
+    if value is True:
+        return "pattern"
+    return value if isinstance(value, str) and value else None
+
+
 GLOBS = Argument(
     "--globs", action="append", help="Include or exclude matching paths"
 )
@@ -176,8 +207,11 @@ PATHS = Argument(
     help="Files or directories in the workspace",
 )
 LANG = Argument(
-    "-l", "--lang", help="JavaScript, Python, Rust, TypeScript or TSX"
+    "-l",
+    "--lang",
+    help="JavaScript, Markdown, Python, Rust, TypeScript or TSX",
 )
+DEBUG_FORMATS = ("pattern", "ast", "cst", "sexp")
 STDIN = Argument(
     "--stdin", action="store_true", help="Read source from standard input"
 )
@@ -309,8 +343,31 @@ async def _files(
     cwd: PathSpec,
     globs: Overrides,
     walk: _Walk,
+    report: Callable[[str], None] | None = None,
 ) -> AsyncIterator[tuple[PathSpec, str]]:
-    if (await vfs.stat(root)).type == FileType.FILE:
+    """Yield the files under ``root`` the walk keeps, with their shown path.
+
+    Args:
+        vfs (Files): the session's files.
+        root (PathSpec): where the walk starts.
+        shown (str): how ``root`` is printed.
+        budget (WalkBudget): the walk's entry and mount limits.
+        cwd (PathSpec): the directory globs are relative to.
+        globs (Overrides): the ``--globs`` overrides.
+        walk (_Walk): the ignore sources and how entries are read.
+        report (Callable[[str], None] | None): takes a root gone when
+            the walk starts and a directory that cannot be listed, as
+            ast-grep's walker goes on past both, and an entry gone since
+            its listing is skipped; None raises.
+    """
+    try:
+        top = await vfs.stat(root)
+    except FS_ERRORS as exc:
+        if report is None:
+            raise
+        report(f"ERROR: {shown}: {os_error_text(exc)}\n")
+        return
+    if top.type == FileType.FILE:
         yield root, shown
         return
     pending = [
@@ -322,7 +379,13 @@ async def _files(
     ]
     while pending:
         path, display, stack = pending.pop()
-        stat = await vfs.stat(path) if path == root else await walk.lstat(path)
+        try:
+            stat = top if path == root else await walk.lstat(path)
+        except FS_ERRORS as exc:
+            if report is None:
+                raise
+            logger.debug("ast-grep: %s is gone: %s", path.virtual, exc)
+            continue
         is_dir = stat.type == FileType.DIRECTORY
         if path != root:
             verdict = globs.verdict(
@@ -340,11 +403,17 @@ async def _files(
             yield path, display
         elif is_dir and budget.opens(path.virtual):
             limit = budget.listing_limit(path.virtual)
-            children = await (
-                walk.readdir(path)
-                if limit is None
-                else walk.readdir(path, limit=limit)
-            )
+            try:
+                children = await (
+                    walk.readdir(path)
+                    if limit is None
+                    else walk.readdir(path, limit=limit)
+                )
+            except FS_ERRORS as exc:
+                if report is None:
+                    raise
+                report(f"ERROR: {display}: {os_error_text(exc)}\n")
+                continue
             selected = []
             names: set[str] = set()
             for child in children:
@@ -516,22 +585,60 @@ async def execute(
             language = meta["values"][0]
     if stdin and (paths or language is None):
         raise UsageError("ast-grep: --stdin requires a language and no paths")
+    # --debug-query prints once, before the search, and names no language
+    # of its own: clap requires --lang beside it.
+    debug = _debug_format(fl.raw("debug_query")) if verb == "run" else None
+    if debug is not None and not selected:
+        usage = usage_line(f"ast-grep {verb}", ctx.spec, (), UsageStyle.CLAP)
+        raise UsageError(
+            "error: the following required arguments were not provided:\n"
+            f"  --lang <LANG>\n\n{usage}\n\n"
+            "For more information, try '--help'."
+        )
+    stderr = bytearray()
+
+    def warn(text: str) -> None:
+        stderr.extend(text.encode())
+        check_memory(len(stderr))
+
+    if debug is not None and pattern is not None and language is not None:
+        room = memory_room()
+        reply = await asyncio.to_thread(
+            process,
+            {"verb": "debug", "language": language, "format": debug},
+            pattern.encode(),
+            room if room is not None else 2**53 - 1,
+            max_memory,
+        )
+        warn(reply["values"][0])
     globs = Overrides(fl.as_list("globs"), [], False)
     walk = _walk_of(frozenset(fl.as_list("no_ignore")), vfs, max_memory)
-    roots = paths or [ctx.cwd]
+    roots: list[PathSpec] = []
     directory = False
     lone: set[str] = set()
-    if not stdin:
-        for root in roots:
-            if (await vfs.stat(root)).type == FileType.DIRECTORY:
-                directory = True
-                await before_full_walk(dispatch_of(ctx), root, "ast-grep")
-                continue
-            lone.add(root.virtual)
-            if language is None and (ext := _extension(root.virtual)) in (
-                UNBUNDLED_EXTENSIONS
-            ):
-                raise UsageError(f"ast-grep: unsupported language: {ext}")
+    # A path that is not there is reported and the rest searched, as
+    # ast-grep's walker goes on past it; the exit status stays the search's.
+    for root in [] if stdin else paths or [ctx.cwd]:
+        try:
+            stat = await vfs.stat(root)
+        except FS_ERRORS as exc:
+            warn(
+                f"ERROR: {root.raw_path or root.virtual}: "
+                f"{os_error_text(exc)}\n"
+            )
+            continue
+        roots.append(root)
+        if stat.type == FileType.DIRECTORY:
+            directory = True
+            await before_full_walk(dispatch_of(ctx), root, "ast-grep")
+            continue
+        lone.add(root.virtual)
+        ext = _extension(root.virtual)
+        if language is None and (
+            ext in UNBUNDLED_EXTENSIONS
+            or (verb != "outline" and ext in UNOUTLINED_EXTENSIONS)
+        ):
+            raise UsageError(f"ast-grep: unsupported language: {ext}")
     # The files of each language no match of a ``run`` pattern can be in:
     # the text ast-grep itself rules a file out by before it parses it
     # (the pattern's longest fixed token), asked of the mount's search. A
@@ -589,6 +696,24 @@ async def execute(
         items=fl.as_str("items") if verb == "outline" else None,
         pub_members=verb == "outline" and fl.as_bool("pub_members"),
     )
+    # ast-grep reads --match and --type before any file, so a file outlined
+    # as nothing found refuses a bad one as a parsed file does.
+    if verb == "outline" and (
+        options["filter"] is not None or options["symbol"] is not None
+    ):
+        room = memory_room()
+        await asyncio.to_thread(
+            process,
+            {
+                **options,
+                "language": language or "Python",
+                "path": "",
+                "rule_path": "",
+            },
+            b"",
+            room if room is not None else 2**53 - 1,
+            max_memory,
+        )
     out = bytearray()
     matched = errors = applied = 0
 
@@ -614,7 +739,7 @@ async def execute(
                 "rule_path": rule_path,
             },
             data,
-            (room if room is not None else 2**53 - 1) - len(out),
+            (room if room is not None else 2**53 - 1) - len(out) - len(stderr),
             max_memory,
         )
         matched += result["count"]
@@ -623,12 +748,12 @@ async def execute(
         if output:
             if out and verb == "outline":
                 out.extend(b"\n")
-            check_memory(len(out) + len(output))
+            check_memory(len(out) + len(stderr) + len(output))
             out.extend(output)
         if update and result["updated"] is not None:
             replacement = result["updated"].encode()
             if path is None:
-                check_memory(len(out) + len(replacement) + 1)
+                check_memory(len(out) + len(stderr) + len(replacement) + 1)
                 out.extend(replacement + b"\n")
             else:
                 await vfs.write(path, replacement)
@@ -644,7 +769,7 @@ async def execute(
         )
     else:
         for root in roots:
-            shown = (root.raw_path or root.virtual) if paths else ""
+            shown = (root.raw_path or root.virtual) if paths else "."
             async for path, display in _files(
                 vfs,
                 root,
@@ -653,16 +778,40 @@ async def execute(
                 ctx.cwd,
                 globs,
                 walk,
+                warn,
             ):
                 lang = (
                     language
                     if path is root and language is not None
                     else EXTENSIONS.get(posixpath.splitext(path.virtual)[1])
                 )
+                if (
+                    verb == "outline"
+                    and lang is None
+                    and path is root
+                    and _extension(path.virtual) in UNOUTLINED_EXTENSIONS
+                ):
+                    if out:
+                        out.extend(b"\n")
+                    out.extend(f"{display}\nnothing found\n".encode())
                 if lang and (language is None or lang == language):
                     if await misses(lang, path):
                         continue
-                    data = await _read(vfs, path, max_memory)
+                    # ast-grep skips a file it cannot read, and names it
+                    # only for the outline it cannot give.
+                    try:
+                        data = await _read(vfs, path, max_memory)
+                    except FS_ERRORS as exc:
+                        logger.debug(
+                            "ast-grep: cannot read %s: %s", display, exc
+                        )
+                        if verb == "outline":
+                            warn(
+                                f"ERROR: Cannot extract outline from {display}: "
+                                f"Cannot read file {display}: "
+                                f"{os_error_text(exc)}\n"
+                            )
+                        continue
                     if not data:
                         continue
                     await visit(
@@ -675,17 +824,18 @@ async def execute(
                     )
     if verb == "outline" and not out:
         out.extend(b"nothing found\n")
-    stderr = f"Applied {applied} changes\n" if applied else ""
+    if applied:
+        warn(f"Applied {applied} changes\n")
     if errors:
-        stderr += (
+        warn(
             f"Error: {errors} error(s) found in code.\n"
             "Help: Scan succeeded and found error level diagnostics "
             "in the codebase.\n\n"
         )
-    check_memory(2 * len(out))
+    check_memory(2 * (len(out) + len(stderr)))
     return bytes(out), IOResult(
         exit_code=int(bool(errors or (verb == "run" and not matched))),
-        stderr=stderr.encode(),
+        stderr=bytes(stderr),
     )
 
 
@@ -708,6 +858,17 @@ AST_GREP = CLI(
                     Argument("-r", "--rewrite", help="Replacement pattern"),
                     UPDATE,
                     Argument("--files-with-matches", action="store_true"),
+                    Argument(
+                        "--debug-query",
+                        nargs="?",
+                        attached_only=True,
+                        choices=DEBUG_FORMATS,
+                        metavar="format",
+                        help=(
+                            "Print the pattern's nodes, or its tree as ast, "
+                            "cst or sexp"
+                        ),
+                    ),
                     LANG,
                     STDIN,
                     NO_IGNORE,

@@ -63,3 +63,95 @@ def test_a_rust_file_is_outlined() -> None:
         "s.rs\n 1: pub struct S\n      field: a, b\n"
         " 6: impl S\n      method: hidden\n10: fn f()\n"
     )
+
+
+def test_a_markdown_file_is_outlined_by_its_headings() -> None:
+    # Pinned against ast-grep 0.51.3: its Markdown outline rules list ATX
+    # and setext headings, never a ``#`` line inside a fenced block.
+    options: dict[str, str | bool | None] = {
+        "verb": "outline",
+        "language": "Markdown",
+        "path": "a.md",
+        "view": "auto",
+        "pub_members": False,
+        "directory": False,
+        "files_only": False,
+        "update": False,
+    }
+    source = (
+        b"# Title\n\n## Part\n\n```sh\n# not a heading\n```\n\n"
+        b"Setext\n======\n"
+    )
+    ceiling = 32 * 1024**2
+    assert process(options, source, ceiling, ceiling)["output"] == (
+        "a.md\n1: # Title\n3: ## Part\n9: Setext\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "source,output",
+    [
+        (b"# Title\n\ntext\n", "b.md:1:# Title\n"),
+        (b"# Title\r\n\r\ntext\r\n", "b.md:1:# Title\r\n"),
+        (b"# Title\ntext\n", "b.md:1:# Titletext\n"),
+        (b"# A\n# B\n", "b.md:1:# A# B\n"),
+        (b"# A\n\n# B\n\n# C\n", "b.md:1:# A\nb.md:2:# B\nb.md:5:# C\n"),
+    ],
+)
+def test_run_prints_a_match_ending_with_its_newline_as_ast_grep_does(
+    source: bytes, output: str
+) -> None:
+    # Pinned against ast-grep 0.51.3: a heading's node ends after its
+    # newline, which the match's lines drop, and the rest of the line it
+    # ends on follows; a match starting by the line the block's first ends
+    # on joins that block.
+    options: dict[str, str | bool | None] = {
+        "verb": "run",
+        "language": "Markdown",
+        "path": "b.md",
+        "pattern": "# $T",
+        "view": "auto",
+        "pub_members": False,
+        "directory": False,
+        "files_only": False,
+        "update": False,
+    }
+    ceiling = 32 * 1024**2
+    assert process(options, source, ceiling, ceiling)["output"] == output
+
+
+def test_debug_query_dumps_the_pattern_and_its_tree() -> None:
+    # Pinned against ast-grep 0.51.3's ``run --debug-query``, which prints
+    # these on stderr before the search: the pattern's nodes, or the tree
+    # its text parses to.
+    ceiling = 32 * 1024**2
+
+    def dump(format_: str, pattern: str) -> str:
+        options: dict[str, str | bool | None] = {
+            "verb": "debug",
+            "language": "Python",
+            "format": format_,
+        }
+        reply = process(options, pattern.encode(), ceiling, ceiling)
+        return str(reply["values"][0])
+
+    assert dump("pattern", "f($A)") == (
+        "Debug Pattern:\ncall\n  identifier f\n  argument_list\n"
+        "    (\n    MetaVar $A\n    )\n\n"
+    )
+    assert dump("cst", "f(x)") == (
+        "Debug CST:\nmodule (0,0)-(0,4)\n  expression_statement (0,0)-(0,4)\n"
+        "    call (0,0)-(0,4)\n      function: identifier (0,0)-(0,1)\n"
+        "      arguments: argument_list (0,1)-(0,4)\n        ( (0,1)-(0,2)\n"
+        "        identifier (0,2)-(0,3)\n        ) (0,3)-(0,4)\n\n"
+    )
+    assert dump("ast", "f(x)") == (
+        "Debug AST:\nmodule (0,0)-(0,4)\n  expression_statement (0,0)-(0,4)\n"
+        "    call (0,0)-(0,4)\n      function: identifier (0,0)-(0,1)\n"
+        "      arguments: argument_list (0,1)-(0,4)\n"
+        "        identifier (0,2)-(0,3)\n\n"
+    )
+    assert dump("sexp", "f(x)") == (
+        "Debug Sexp:\n(module (expression_statement (call function: "
+        "(identifier) arguments: (argument_list (identifier)))))\n"
+    )

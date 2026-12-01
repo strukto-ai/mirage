@@ -1,0 +1,224 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import errno
+import posixpath
+from collections.abc import AsyncIterator, Awaitable
+
+import pytest
+
+from mirage.commands.cli.builtin.ast_grep import AST_GREP
+from mirage.io.types import ByteSource
+from mirage.types import FileStat, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["--match '['", "--type bogus"])
+async def test_a_bad_outline_option_is_refused_for_any_file(
+    option: str,
+) -> None:
+    # ast-grep reads --match and --type before any file, so a file it
+    # outlines as nothing found (JSON) refuses a bad one as a parsed file
+    # (Python) does.
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "printf '{}\\n' > /data/conf.json && printf 'x = 1\\n' > /data/a.py"
+        )
+        json = await ws.shell(f"ast-grep outline /data/conf.json {option}")
+        python = await ws.shell(f"ast-grep outline /data/a.py {option}")
+        assert json.exit_code != 0
+        assert (
+            await json.stdout_str(),
+            await json.stderr_str(),
+            json.exit_code,
+        ) == (
+            await python.stdout_str(),
+            await python.stderr_str(),
+            python.exit_code,
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_missing_path_is_reported_and_the_rest_searched() -> None:
+    # ast-grep's walker reports a path that is not there and goes on, so
+    # the search's own status stands: 0 with a match elsewhere, 1 with
+    # none (outputs from ast-grep 0.51.3).
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell("printf 'def main():\\n    print(42)\\n' > /data/b.py")
+        found = await ws.shell(
+            "cd /data && ast-grep run -l py -p 'print($A)' b.py gone/"
+        )
+        assert (
+            await found.stdout_str(),
+            await found.stderr_str(),
+            found.exit_code,
+        ) == (
+            "b.py:2:    print(42)\n",
+            "ERROR: gone/: No such file or directory (os error 2)\n",
+            0,
+        )
+        none = await ws.shell(
+            "cd /data && ast-grep run -l py -p 'f()' gone.py"
+        )
+        assert (
+            await none.stdout_str(),
+            await none.stderr_str(),
+            none.exit_code,
+        ) == (
+            "",
+            "ERROR: gone.py: No such file or directory (os error 2)\n",
+            1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_debug_query_prints_the_pattern_before_the_search() -> None:
+    # A bare --debug-query dumps the pattern, a named format its own view,
+    # once and before any file is read, so it prints even when the only
+    # path is missing (outputs from ast-grep 0.51.3).
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell("printf 'def main():\\n    print(42)\\n' > /data/b.py")
+        bare = await ws.shell(
+            "cd /data && ast-grep run -l py -p 'print($A)' --debug-query b.py"
+        )
+        assert (
+            await bare.stdout_str(),
+            await bare.stderr_str(),
+            bare.exit_code,
+        ) == (
+            "b.py:2:    print(42)\n",
+            "Debug Pattern:\ncall\n  identifier print\n  argument_list\n"
+            "    (\n    MetaVar $A\n    )\n\n",
+            0,
+        )
+        sexp = await ws.shell(
+            "cd /data && ast-grep run -l py -p 'f()' --debug-query=sexp gone.py"
+        )
+        assert (
+            await sexp.stdout_str(),
+            await sexp.stderr_str(),
+            sexp.exit_code,
+        ) == (
+            "",
+            "Debug Sexp:\n(module (expression_statement (call function: "
+            "(identifier) arguments: (argument_list))))\n"
+            "ERROR: gone.py: No such file or directory (os error 2)\n",
+            1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_debug_query_requires_a_language() -> None:
+    # clap requires --lang beside --debug-query, since the dump names no
+    # language of its own (ast-grep 0.51.3's refusal, exit 2).
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell("printf 'print(42)\\n' > /data/b.py")
+        result = await ws.shell(
+            "ast-grep run -p 'print($A)' --debug-query /data/b.py"
+        )
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (
+            "",
+            "error: the following required arguments were not provided:\n"
+            "  --lang <LANG>\n\nUsage: ast-grep run [OPTIONS] [paths]...\n\n"
+            "For more information, try '--help'.\n",
+            2,
+        )
+
+
+class _SealedRAMVFS(RAMVFS):
+    """A RAM folder whose ``locked`` directory cannot be listed and whose
+    ``b.py`` cannot be read, as mode 000 seals them from their owner. It
+    reads no subtree in one call, so a walk lists each directory."""
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        return None
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        if posixpath.basename(path.virtual.rstrip("/")) == "locked":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().readdir(path)
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        if posixpath.basename(path.virtual) == "b.py":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        (
+            "cd /data && ast-grep run -p 'print($A)'",
+            "a.py:2:    print(1)\nsub/c.py:2:    print(3)\n",
+            "ERROR: ./sub/locked: Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data && ast-grep run -p 'print($A)' sub b.py",
+            "sub/c.py:2:    print(3)\n",
+            "ERROR: sub/locked: Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data && ast-grep outline a.py b.py",
+            "a.py\n1: def f():\n",
+            "ERROR: Cannot extract outline from b.py: Cannot read file b.py: "
+            "Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data/sub && ast-grep outline",
+            "./c.py\nfunction: h\n",
+            "ERROR: ./locked: Permission denied (os error 13)\n",
+        ),
+    ],
+)
+async def test_what_cannot_be_read_is_passed_over(
+    line: str, stdout: str, stderr: str
+) -> None:
+    # ast-grep's walker reports a directory it cannot list and goes on, and
+    # skips a file it cannot read, naming it only for the outline it cannot
+    # give; a walk with no path starts at ``.``, which outline prints
+    # (outputs from ast-grep 0.51.3 with a directory and a file mode 000).
+    with Workspace({"/data": _SealedRAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "mkdir -p /data/sub/locked"
+            " && printf 'def f():\\n    print(1)\\n' > /data/a.py"
+            " && printf 'def g():\\n    print(2)\\n' > /data/b.py"
+            " && printf 'def h():\\n    print(3)\\n' > /data/sub/c.py"
+            " && printf 'print(4)\\n' > /data/sub/locked/d.py"
+        )
+        result = await ws.shell(line)
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (stdout, stderr, 0)
