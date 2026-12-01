@@ -3704,13 +3704,9 @@ class Dispatcher:
                 0 if row is None else row.size or 0
             )
             stage.ensure_room(path, rewritten_size(name, known, len(data), at))
-            current = (
-                await self._held_bytes(held, mount)
-                if held is not None
-                else b""
-                if row is None
-                else await self._stored_bytes(mount, path)
-            ) or b""
+            current = await self._rewrite_base(
+                held, row, mount, path, name, at, stage.limit
+            )
             stage.ensure_room(
                 path, rewritten_size(name, len(current), len(data), at)
             )
@@ -3723,6 +3719,47 @@ class Dispatcher:
             call.vis,
             mount_id=mount.mount_id,
         )
+
+    async def _rewrite_base(
+        self,
+        held: StagedFile | None,
+        row: FileStat | None,
+        mount: MountEntry,
+        path: PathSpec,
+        name: str,
+        at: int,
+        limit: int,
+    ) -> bytes:
+        """What a held pwrite or truncate of ``path`` rewrites, asked of
+        the store no further than it can use: a truncate's first ``at``
+        bytes, and for a pwrite one byte past the room, EDQUOT when the
+        file runs past it. A store that reads a window natively fetches
+        no more, so a file it answers no size for is never read whole.
+
+        Args:
+            held (StagedFile | None): what the unit holds of it.
+            row (FileStat | None): the store's row, None for no file.
+            mount (MountEntry): the staged mount.
+            path (PathSpec): the file.
+            name (str): ``pwrite`` or ``truncate``.
+            at (int): the pwrite's offset or the truncate's length.
+            limit (int): the workspace's ``staged_limit``.
+        """
+        if held is not None and not held.appended:
+            return held.data
+        if held is None and row is None:
+            return b""
+        cap = at if name == "truncate" else limit
+        try:
+            data = await mount.call(
+                "read", path.virtual, filetype=None, offset=0, size=cap + 1
+            )
+        except FileNotFoundError:
+            data = b""
+        stored = await materialize(data)
+        if len(stored) > cap and name != "truncate":
+            raise edquot(path)
+        return stored[:cap] + (b"" if held is None else held.data)
 
     async def _holdable(self, call: _Call, path: PathSpec) -> FileStat | None:
         """What the store holds at a path a unit is about to hold a file

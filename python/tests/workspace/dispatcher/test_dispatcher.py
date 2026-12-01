@@ -15,6 +15,7 @@
 import asyncio
 import dataclasses
 import errno
+import inspect
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -4994,6 +4995,66 @@ async def test_a_held_write_at_a_negative_offset_is_einval():
         await ws.close()
 
 
+class DrippedRAM(RAMVFS):
+    """A RAM mount that streams a read a byte at a time and counts what it
+    hands out, so a test can tell how far a read went."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.handed = 0
+
+    def read(self, path, offset=0, size=None):
+        source = super().read(path, offset, size)
+
+        async def drip():
+            data = await source if inspect.isawaitable(source) else source
+            whole = (
+                data
+                if isinstance(data, bytes)
+                else b"".join([chunk async for chunk in data])
+            )
+            for byte in whole:
+                self.handed += 1
+                yield bytes([byte])
+
+        return drip()
+
+
+@pytest.mark.asyncio
+async def test_a_rewrite_reads_a_file_of_no_size_only_up_to_the_room():
+    # The store answers no size, so the file is read, but no further than
+    # the room: past it the pwrite is EDQUOT, the rest never pulled.
+    vfs = DrippedRAM()
+    vfs._store.files["/f"] = b"x" * 64
+    ws = Workspace(
+        {"/data": vfs},
+        mode=MountMode.WRITE,
+        write="staged",
+        cache=CacheConfig(limit=0, staged_limit=8),
+    )
+    dispatch = ws._dispatcher.dispatch
+    stored_stat = Dispatcher._stored_stat
+
+    async def unsized(self, mount, path):
+        row = await stored_stat(self, mount, path)
+        return None if row is None else replace(row, size=None)
+
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
+        vfs.handed = 0
+        with (
+            patch.object(Dispatcher, "_stored_stat", unsized),
+            pytest.raises(QuotaExceededError),
+        ):
+            await dispatch(
+                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
+            )
+        assert vfs.handed <= 9
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_held_append_lands_once_for_changes_at_once():
     # Two changes that touch a held append land it once, and an append
@@ -5205,12 +5266,12 @@ async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
         row = await stored_stat(self, mount, path)
         return None if row is None else replace(row, size=None)
 
-    stored_bytes = Dispatcher._stored_bytes
+    rewrite_base = Dispatcher._rewrite_base
     read: list[str] = []
 
-    async def reading(self, mount, path):
+    async def reading(self, held, row, mount, path, *args):
         read.append(path.virtual)
-        return await stored_bytes(self, mount, path)
+        return await rewrite_base(self, held, row, mount, path, *args)
 
     stage, unit = _unit(ws)
     try:
@@ -5225,7 +5286,7 @@ async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
                 "mirage.workspace.dispatcher.dispatcher.rewritten",
                 side_effect=AssertionError("the rewrite was made"),
             ),
-            patch.object(Dispatcher, "_stored_bytes", reading),
+            patch.object(Dispatcher, "_rewrite_base", reading),
             pytest.raises(QuotaExceededError),
         ):
             await dispatch(

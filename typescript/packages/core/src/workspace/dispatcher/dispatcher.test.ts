@@ -4786,17 +4786,27 @@ describe('a staged mount', () => {
       return sized || row === null ? row : row.with({ size: null })
     })
     const reads = Dispatcher.prototype as unknown as {
-      storedBytes: (this: unknown, mount: unknown, path: PathSpec) => Promise<Uint8Array | null>
+      rewriteBase: (
+        this: unknown,
+        held: unknown,
+        row: unknown,
+        mount: unknown,
+        path: PathSpec,
+        ...rest: unknown[]
+      ) => Promise<Uint8Array>
     }
-    const storedBytes = reads.storedBytes
+    const rewriteBase = reads.rewriteBase
     const read: string[] = []
-    const reading = vi.spyOn(reads, 'storedBytes').mockImplementation(async function (
+    const reading = vi.spyOn(reads, 'rewriteBase').mockImplementation(async function (
       this: unknown,
+      held,
+      row,
       mount,
       path,
+      ...rest
     ) {
       read.push(path.virtual)
-      return storedBytes.call(this, mount, path)
+      return rewriteBase.call(this, held, row, mount, path, ...rest)
     })
     const ws = new Workspace(
       { '/data': [new RAMVFS(), MountMode.WRITE] },
@@ -4817,6 +4827,64 @@ describe('a staged mount', () => {
       expect([text(held?.data), held?.appended]).toEqual(['a', true])
     } finally {
       reading.mockRestore()
+      unsized.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('reads a file of no size only up to the room for a rewrite', async () => {
+    // The store answers no size, so the file is read, but no further than the
+    // room: past it the pwrite is EDQUOT, the rest never pulled.
+    let pulled = 0
+    class DrippedRAM extends RAMVFS {
+      override read(
+        path: PathSpec,
+        handed?: Handed,
+        offset = 0,
+        size: number | null = null,
+      ): AsyncIterable<Uint8Array> {
+        const source = super.read(path, handed, offset, size)
+        return (async function* () {
+          const data: unknown = await source
+          const chunks: Uint8Array[] = []
+          if (data instanceof Uint8Array) chunks.push(data)
+          else for await (const chunk of data as AsyncIterable<Uint8Array>) chunks.push(chunk)
+          for (const chunk of chunks) {
+            for (const byte of chunk) {
+              pulled += 1
+              yield new Uint8Array([byte])
+            }
+          }
+        })()
+      }
+    }
+    const vfs = new DrippedRAM()
+    vfs.store.files.set('/f', new Uint8Array(64).fill(120))
+    const checks = Dispatcher.prototype as unknown as {
+      storedStat: (this: unknown, mount: unknown, path: unknown) => Promise<FileStat | null>
+    }
+    const storedStat = checks.storedStat
+    const unsized = vi.spyOn(checks, 'storedStat').mockImplementation(async function (
+      this: unknown,
+      mount,
+      path,
+    ) {
+      const row = await storedStat.call(this, mount, path)
+      return row === null ? row : row.with({ size: null })
+    })
+    const ws = new Workspace(
+      { '/data': [vfs, MountMode.WRITE] },
+      { write: 'staged', cache: { limit: 0, stagedLimit: 8 } },
+    )
+    const [, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('append', '/data/f', [ENC.encode('a')]))
+      pulled = 0
+      await expect(
+        inUnit(() => ws.dispatch('pwrite', '/data/f', [ENC.encode('X'), 0])),
+      ).rejects.toMatchObject({ code: 'EDQUOT' })
+      expect(pulled).toBeLessThanOrEqual(9)
+    } finally {
       unsized.mockRestore()
       await ws.close()
     }

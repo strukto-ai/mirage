@@ -3789,12 +3789,7 @@ export class Dispatcher {
       if (held?.appended === true) row = await this.storedStat(mount, path)
       const known = (held?.data.byteLength ?? 0) + (row?.size ?? 0)
       stage.ensureRoom(path, rewrittenSize(name, known, bytes.byteLength, at))
-      const current =
-        held !== null
-          ? await this.heldBytes(held, mount)
-          : row === null
-            ? new Uint8Array()
-            : ((await this.storedBytes(mount, path)) ?? new Uint8Array())
+      const current = await this.rewriteBase(held, row, mount, path, name, at, stage.limit)
       stage.ensureRoom(path, rewrittenSize(name, current.byteLength, bytes.byteLength, at))
       whole = rewritten(name, current, bytes, at)
     }
@@ -3807,6 +3802,42 @@ export class Dispatcher {
       false,
       mount.mountId,
     )
+  }
+
+  /**
+   * What a held pwrite or truncate of `path` rewrites, asked of the store no
+   * further than it can use: a truncate's first `at` bytes, and for a pwrite
+   * one byte past the room, EDQUOT when the file runs past it. A store that
+   * reads a window natively fetches no more, so a file it answers no size for
+   * is never read whole. Mirrors Python's `_rewrite_base`.
+   */
+  private async rewriteBase(
+    held: StagedFile | null,
+    row: FileStat | null,
+    mount: MountEntry,
+    path: PathSpec,
+    name: string,
+    at: number,
+    limit: number,
+  ): Promise<Uint8Array> {
+    if (held !== null && !held.appended) return held.data
+    if (held === null && row === null) return new Uint8Array()
+    const cap = name === 'truncate' ? at : limit
+    let stored: Uint8Array = new Uint8Array()
+    try {
+      stored = await materialize(
+        (await mount.call('read', path.virtual, [], {
+          filetype: null,
+          offset: 0,
+          size: cap + 1,
+        })) as ByteSource,
+      )
+    } catch (err) {
+      if (!isMissingPath(err)) throw err
+    }
+    if (stored.byteLength > cap && name !== 'truncate') throw edquot(path)
+    const kept = stored.subarray(0, cap)
+    return held === null ? kept.slice() : concat([kept, held.data])
   }
 
   /**
