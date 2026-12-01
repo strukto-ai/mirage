@@ -127,6 +127,41 @@ fn overwriting_a_shared_master_preserves_the_followers() {
 }
 
 #[test]
+fn shared_ranges_preserve_anchors_and_sheet_qualifiers() {
+    use super::sheet::shift;
+    assert_eq!(
+        shift(
+            r#"SUM(A:A,$C : D,$1:2,A1:B2,Q1:Q2!A1,Table1[A1],"A:A")"#,
+            2,
+            1
+        ),
+        r#"SUM(B:B,$C : E,$1:4,B3:C4,Q1:Q2!B3,Table1[A1],"A:A")"#
+    );
+    assert_eq!(
+        shift("SUM($A:$A,1:$3,XFD:XFD)", 1, 1),
+        "SUM($A:$A,2:$3,#REF!:#REF!)"
+    );
+}
+
+#[test]
+fn clearing_a_shared_master_preserves_implicit_follower_coordinates() {
+    let xml = br#"<worksheet><sheetData><row><c><f t="shared" ref="A1:B1" si="1">SUM(A:A)</f></c><c s="4"><f t="shared" si="1"/><v>9</v></c><c><v>6</v></c></row></sheetData></worksheet>"#;
+    let mut edits = Edits::new();
+    edits.entry(1).or_default().insert(1, Val::Clear);
+    let saved = rewrite(xml, edits, &mut None).unwrap().xml;
+    let grid = Grid::read(saved.clone());
+    assert!(grid.find(1, 1).is_none());
+    assert_eq!(
+        grid.formula_text(grid.find(1, 2).unwrap()).as_deref(),
+        Some("SUM(B:B)")
+    );
+    let text = String::from_utf8(saved).unwrap();
+    assert!(text.contains("<f>SUM(B:B)</f><v>9</v>"));
+    assert!(text.contains(r#"s="4""#));
+    assert!(grid.find(1, 3).is_some());
+}
+
+#[test]
 fn a_paired_custom_format_keeps_its_id() {
     let xml = br#"<styleSheet><numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"></numFmt></numFmts><cellXfs count="1"><xf numFmtId="164"/></cellXfs></styleSheet>"#;
     let mut styles = Styles::new(xml.to_vec());
