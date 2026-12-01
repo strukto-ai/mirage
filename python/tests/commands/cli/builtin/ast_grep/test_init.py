@@ -12,10 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
+import posixpath
+from collections.abc import AsyncIterator, Awaitable
+
 import pytest
 
 from mirage.commands.cli.builtin.ast_grep import AST_GREP
-from mirage.types import MountMode
+from mirage.io.types import ByteSource
+from mirage.types import FileStat, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -139,3 +144,81 @@ async def test_debug_query_requires_a_language() -> None:
             "For more information, try '--help'.\n",
             2,
         )
+
+
+class _SealedRAMVFS(RAMVFS):
+    """A RAM folder whose ``locked`` directory cannot be listed and whose
+    ``b.py`` cannot be read, as mode 000 seals them from their owner. It
+    reads no subtree in one call, so a walk lists each directory."""
+
+    async def read_tree(
+        self, path: PathSpec, limit: int | None = None
+    ) -> dict[str, FileStat] | None:
+        return None
+
+    async def readdir(self, path: PathSpec) -> list[FileStat]:
+        if posixpath.basename(path.virtual.rstrip("/")) == "locked":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return await super().readdir(path)
+
+    def read(
+        self, path: PathSpec, offset: int = 0, size: int | None = None
+    ) -> Awaitable[ByteSource] | AsyncIterator[bytes]:
+        if posixpath.basename(path.virtual) == "b.py":
+            raise PermissionError(
+                errno.EACCES, "Permission denied", path.virtual
+            )
+        return super().read(path, offset, size)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr"),
+    [
+        (
+            "cd /data && ast-grep run -p 'print($A)'",
+            "a.py:2:    print(1)\nsub/c.py:2:    print(3)\n",
+            "ERROR: ./sub/locked: Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data && ast-grep run -p 'print($A)' sub b.py",
+            "sub/c.py:2:    print(3)\n",
+            "ERROR: sub/locked: Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data && ast-grep outline a.py b.py",
+            "a.py\n1: def f():\n",
+            "ERROR: Cannot extract outline from b.py: Cannot read file b.py: "
+            "Permission denied (os error 13)\n",
+        ),
+        (
+            "cd /data/sub && ast-grep outline",
+            "./c.py\nfunction: h\n",
+            "ERROR: ./locked: Permission denied (os error 13)\n",
+        ),
+    ],
+)
+async def test_what_cannot_be_read_is_passed_over(
+    line: str, stdout: str, stderr: str
+) -> None:
+    # ast-grep's walker reports a directory it cannot list and goes on, and
+    # skips a file it cannot read, naming it only for the outline it cannot
+    # give; a walk with no path starts at ``.``, which outline prints
+    # (outputs from ast-grep 0.51.3 with a directory and a file mode 000).
+    with Workspace({"/data": _SealedRAMVFS()}, mode=MountMode.WRITE) as ws:
+        ws.register_cli("ast-grep", AST_GREP)
+        await ws.shell(
+            "mkdir -p /data/sub/locked"
+            " && printf 'def f():\\n    print(1)\\n' > /data/a.py"
+            " && printf 'def g():\\n    print(2)\\n' > /data/b.py"
+            " && printf 'def h():\\n    print(3)\\n' > /data/sub/c.py"
+            " && printf 'print(4)\\n' > /data/sub/locked/d.py"
+        )
+        result = await ws.shell(line)
+        assert (
+            await result.stdout_str(),
+            await result.stderr_str(),
+            result.exit_code,
+        ) == (stdout, stderr, 0)

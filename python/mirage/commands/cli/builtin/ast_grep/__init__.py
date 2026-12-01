@@ -343,7 +343,22 @@ async def _files(
     cwd: PathSpec,
     globs: Overrides,
     walk: _Walk,
+    report: Callable[[str], None] | None = None,
 ) -> AsyncIterator[tuple[PathSpec, str]]:
+    """Yield the files under ``root`` the walk keeps, with their shown path.
+
+    Args:
+        vfs (Files): the session's files.
+        root (PathSpec): where the walk starts.
+        shown (str): how ``root`` is printed.
+        budget (WalkBudget): the walk's entry and mount limits.
+        cwd (PathSpec): the directory globs are relative to.
+        globs (Overrides): the ``--globs`` overrides.
+        walk (_Walk): the ignore sources and how entries are read.
+        report (Callable[[str], None] | None): takes a directory that
+            cannot be listed, as ast-grep's walker goes on past it, and
+            an entry gone since its listing is skipped; None raises.
+    """
     if (await vfs.stat(root)).type == FileType.FILE:
         yield root, shown
         return
@@ -356,7 +371,17 @@ async def _files(
     ]
     while pending:
         path, display, stack = pending.pop()
-        stat = await vfs.stat(path) if path == root else await walk.lstat(path)
+        try:
+            stat = (
+                await vfs.stat(path)
+                if path == root
+                else await walk.lstat(path)
+            )
+        except FS_ERRORS as exc:
+            if report is None:
+                raise
+            logger.debug("ast-grep: %s is gone: %s", path.virtual, exc)
+            continue
         is_dir = stat.type == FileType.DIRECTORY
         if path != root:
             verdict = globs.verdict(
@@ -374,11 +399,17 @@ async def _files(
             yield path, display
         elif is_dir and budget.opens(path.virtual):
             limit = budget.listing_limit(path.virtual)
-            children = await (
-                walk.readdir(path)
-                if limit is None
-                else walk.readdir(path, limit=limit)
-            )
+            try:
+                children = await (
+                    walk.readdir(path)
+                    if limit is None
+                    else walk.readdir(path, limit=limit)
+                )
+            except FS_ERRORS as exc:
+                if report is None:
+                    raise
+                report(f"ERROR: {display}: {os_error_text(exc)}\n")
+                continue
             selected = []
             names: set[str] = set()
             for child in children:
@@ -560,7 +591,12 @@ async def execute(
             f"  --lang <LANG>\n\n{usage}\n\n"
             "For more information, try '--help'."
         )
-    stderr = ""
+    stderr = bytearray()
+
+    def warn(text: str) -> None:
+        stderr.extend(text.encode())
+        check_memory(len(stderr))
+
     if debug is not None and pattern is not None and language is not None:
         room = memory_room()
         reply = await asyncio.to_thread(
@@ -570,7 +606,7 @@ async def execute(
             room if room is not None else 2**53 - 1,
             max_memory,
         )
-        stderr += reply["values"][0]
+        warn(reply["values"][0])
     globs = Overrides(fl.as_list("globs"), [], False)
     walk = _walk_of(frozenset(fl.as_list("no_ignore")), vfs, max_memory)
     roots: list[PathSpec] = []
@@ -582,7 +618,7 @@ async def execute(
         try:
             stat = await vfs.stat(root)
         except FS_ERRORS as exc:
-            stderr += (
+            warn(
                 f"ERROR: {root.raw_path or root.virtual}: "
                 f"{os_error_text(exc)}\n"
             )
@@ -699,7 +735,7 @@ async def execute(
                 "rule_path": rule_path,
             },
             data,
-            (room if room is not None else 2**53 - 1) - len(out),
+            (room if room is not None else 2**53 - 1) - len(out) - len(stderr),
             max_memory,
         )
         matched += result["count"]
@@ -708,12 +744,12 @@ async def execute(
         if output:
             if out and verb == "outline":
                 out.extend(b"\n")
-            check_memory(len(out) + len(output))
+            check_memory(len(out) + len(stderr) + len(output))
             out.extend(output)
         if update and result["updated"] is not None:
             replacement = result["updated"].encode()
             if path is None:
-                check_memory(len(out) + len(replacement) + 1)
+                check_memory(len(out) + len(stderr) + len(replacement) + 1)
                 out.extend(replacement + b"\n")
             else:
                 await vfs.write(path, replacement)
@@ -729,7 +765,7 @@ async def execute(
         )
     else:
         for root in roots:
-            shown = (root.raw_path or root.virtual) if paths else ""
+            shown = (root.raw_path or root.virtual) if paths else "."
             async for path, display in _files(
                 vfs,
                 root,
@@ -738,6 +774,7 @@ async def execute(
                 ctx.cwd,
                 globs,
                 walk,
+                warn,
             ):
                 lang = (
                     language
@@ -756,7 +793,21 @@ async def execute(
                 if lang and (language is None or lang == language):
                     if await misses(lang, path):
                         continue
-                    data = await _read(vfs, path, max_memory)
+                    # ast-grep skips a file it cannot read, and names it
+                    # only for the outline it cannot give.
+                    try:
+                        data = await _read(vfs, path, max_memory)
+                    except FS_ERRORS as exc:
+                        logger.debug(
+                            "ast-grep: cannot read %s: %s", display, exc
+                        )
+                        if verb == "outline":
+                            warn(
+                                f"ERROR: Cannot extract outline from {display}: "
+                                f"Cannot read file {display}: "
+                                f"{os_error_text(exc)}\n"
+                            )
+                        continue
                     if not data:
                         continue
                     await visit(
@@ -770,17 +821,17 @@ async def execute(
     if verb == "outline" and not out:
         out.extend(b"nothing found\n")
     if applied:
-        stderr += f"Applied {applied} changes\n"
+        warn(f"Applied {applied} changes\n")
     if errors:
-        stderr += (
+        warn(
             f"Error: {errors} error(s) found in code.\n"
             "Help: Scan succeeded and found error level diagnostics "
             "in the codebase.\n\n"
         )
-    check_memory(2 * len(out))
+    check_memory(2 * (len(out) + len(stderr)))
     return bytes(out), IOResult(
         exit_code=int(bool(errors or (verb == "run" and not matched))),
-        stderr=stderr.encode(),
+        stderr=bytes(stderr),
     )
 
 

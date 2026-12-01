@@ -20,6 +20,7 @@ import { checkMemory, memoryRoom } from '../../../../io/memory.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { FileType, PathSpec, type FileStat } from '../../../../types.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import type { MountView } from '../../../../view/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import {
@@ -256,6 +257,12 @@ function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number): Walk {
   }
 }
 
+/**
+ * The files under `root` the walk keeps, with their shown path. `report`
+ * takes a directory that cannot be listed, as ast-grep's walker goes on
+ * past it, and an entry gone since its listing is skipped; without it
+ * both throw.
+ */
 async function* files(
   vfs: Files,
   root: PathSpec,
@@ -264,6 +271,7 @@ async function* files(
   cwd: PathSpec,
   globs: Overrides,
   walk: Walk,
+  report: ((text: string) => void) | null = null,
 ): AsyncGenerator<[PathSpec, string]> {
   if ((await vfs.stat(root)).type === FileType.FILE) {
     yield [root, shown]
@@ -276,7 +284,14 @@ async function* files(
     const entry = pending.pop()
     if (!entry) break
     const [path, display, stack] = entry
-    const stat = path === root ? await vfs.stat(path) : await walk.lstat(path, true)
+    let stat: FileStat
+    try {
+      stat = path === root ? await vfs.stat(path) : await walk.lstat(path, true)
+    } catch (error) {
+      if (!isFsError(error) || report === null) throw error
+      console.debug(`ast-grep: ${path.virtual} is gone: ${String(error)}`)
+      continue
+    }
     const isDir = stat.type === FileType.DIRECTORY
     if (path !== root) {
       let verdict = globs.verdict(walkCandidate(display, cwd.virtual), isDir)
@@ -290,7 +305,14 @@ async function* files(
     if (stat.type === FileType.FILE) yield [path, display]
     else if (isDir && budget.opens(path.virtual)) {
       const limit = budget.listingLimit(path.virtual)
-      const children = await walk.readdir(path, false, limit ?? undefined)
+      let children: string[]
+      try {
+        children = await walk.readdir(path, false, limit ?? undefined)
+      } catch (error) {
+        if (!isFsError(error) || report === null) throw error
+        report(`ERROR: ${display}: ${osErrorText(error)}\n`)
+        continue
+      }
       const selected: [PathSpec, string][] = []
       const names = new Set<string>()
       for (const child of children) {
@@ -451,14 +473,21 @@ async function execute(
         `${usageLine(`ast-grep ${verb}`, ctx.spec, [], UsageStyle.CLAP)}\n\n` +
         "For more information, try '--help'.",
     )
-  let stderr = ''
+  const stderr: Uint8Array[] = []
+  let stderrSize = 0
+  function warn(text: string) {
+    const data = new TextEncoder().encode(text)
+    stderrSize += data.length
+    checkMemory(stderrSize)
+    stderr.push(data)
+  }
   if (debug !== null && pattern !== null && language) {
     const dumped = await process(
       { verb: 'debug', language, format: debug },
       new TextEncoder().encode(pattern),
       memoryRoom() ?? Number.MAX_SAFE_INTEGER,
     )
-    stderr += dumped.values[0] ?? ''
+    warn(dumped.values[0] ?? '')
   }
   const globs = new Overrides(fl.asList('globs'), [], false)
   const walk = walkOf(new Set(fl.asList('no_ignore')), vfs, maxMemory)
@@ -474,7 +503,7 @@ async function execute(
       stat = await vfs.stat(root)
     } catch (error) {
       if (!isFsError(error)) throw error
-      stderr += `ERROR: ${root.rawPath || root.virtual}: ${osErrorText(error)}\n`
+      warn(`ERROR: ${root.rawPath || root.virtual}: ${osErrorText(error)}\n`)
       continue
     }
     roots.push(root)
@@ -556,7 +585,7 @@ async function execute(
     applied = 0
   function append(data: Uint8Array) {
     size += data.length
-    checkMemory(size)
+    checkMemory(size + stderrSize)
     chunks.push(data)
   }
   async function visit(data: Uint8Array, path: PathSpec | null, shown: string, lang: string) {
@@ -568,7 +597,7 @@ async function execute(
     const result = await process(
       { ...options, language: lang, path: shown, rule_path: rulePath },
       data,
-      (memoryRoom() ?? Number.MAX_SAFE_INTEGER) - size,
+      (memoryRoom() ?? Number.MAX_SAFE_INTEGER) - size - stderrSize,
     )
     matched += result.count
     errors += result.errors
@@ -589,7 +618,7 @@ async function execute(
     await visit(await read(vfs, null, maxMemory, ctx.stdin), null, 'STDIN', language)
   else
     for (const root of roots) {
-      const shown = paths.length ? root.rawPath || root.virtual : ''
+      const shown = paths.length ? root.rawPath || root.virtual : '.'
       for await (const [path, display] of files(
         vfs,
         root,
@@ -598,6 +627,7 @@ async function execute(
         ctx.cwd,
         globs,
         walk,
+        warn,
       )) {
         const lang =
           path === root && language ? language : EXTENSIONS.get(extensionOf(path.virtual))
@@ -612,7 +642,20 @@ async function execute(
         }
         if (!lang || (language && lang !== language)) continue
         if (await misses(lang, path)) continue
-        const data = await read(vfs, path, maxMemory)
+        // ast-grep skips a file it cannot read, and names it only for the
+        // outline it cannot give.
+        let data: Uint8Array
+        try {
+          data = await read(vfs, path, maxMemory)
+        } catch (error) {
+          if (!isFsError(error)) throw error
+          console.debug(`ast-grep: cannot read ${display}: ${String(error)}`)
+          if (verb === 'outline')
+            warn(
+              `ERROR: Cannot extract outline from ${display}: Cannot read file ${display}: ${osErrorText(error)}\n`,
+            )
+          continue
+        }
         if (data.length)
           await visit(
             data,
@@ -623,10 +666,12 @@ async function execute(
       }
     }
   if (verb === 'outline' && !size) append(new TextEncoder().encode('nothing found\n'))
-  if (applied) stderr += `Applied ${String(applied)} changes\n`
+  if (applied) warn(`Applied ${String(applied)} changes\n`)
   if (errors)
-    stderr += `Error: ${String(errors)} error(s) found in code.\nHelp: Scan succeeded and found error level diagnostics in the codebase.\n\n`
-  checkMemory(2 * size)
+    warn(
+      `Error: ${String(errors)} error(s) found in code.\nHelp: Scan succeeded and found error level diagnostics in the codebase.\n\n`,
+    )
+  checkMemory(2 * (size + stderrSize))
   const output = new Uint8Array(size)
   let i = 0
   for (const chunk of chunks) {
@@ -637,7 +682,7 @@ async function execute(
     output,
     new IOResult({
       exitCode: errors || (verb === 'run' && !matched) ? 1 : 0,
-      stderr: new TextEncoder().encode(stderr),
+      stderr: concat(stderr),
     }),
   ]
 }

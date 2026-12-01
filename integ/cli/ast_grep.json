@@ -319,10 +319,10 @@
       "targets": [
         "ast-grep-sql"
       ],
-      "command": "cd /repo && printf '# Title\\n\\nText.\\n\\n## Part one\\n\\n```sh\\n# not a heading\\n```\\n\\nSetext\\n======\\n' > doc.md && ast-grep outline doc.md && ast-grep run -l md -p '# $T' doc.md && printf '# A\\n# B\\n\\n# C\\r\\ntext\\r\\n\\r\\n# D\\r\\n\\r\\n' > two.md && ast-grep run -p '# $T' two.md",
+      "command": "cd /repo && printf '# Title\\n\\nText.\\n\\n## Part one\\n\\n```sh\\n# not a heading\\n```\\n\\nSetext\\n======\\n' > doc.md && ast-grep outline doc.md && ast-grep run -l md -p '# $T' doc.md && printf '# A\\n# B\\n\\n# C\\r\\ntext\\r\\n\\r\\n# D\\r\\n\\r\\n' > two.md && ast-grep run -p '# $T' two.md && mkdir -p walk && printf 'def f():\\n    pass\\n' > walk/a.py && (cd walk && ast-grep outline)",
       "expect": {
         "exit": 0,
-        "stdout": "doc.md\n 1: # Title\n 5: ## Part one\n11: Setext\ndoc.md:1:# Title\ntwo.md:1:# A# B\ntwo.md:4:# Ctext\r\ntwo.md:7:# D\r\n",
+        "stdout": "doc.md\n 1: # Title\n 5: ## Part one\n11: Setext\ndoc.md:1:# Title\ntwo.md:1:# A# B\ntwo.md:4:# Ctext\r\ntwo.md:7:# D\r\n./a.py\nfunction: f\n",
         "stderr": ""
       }
     },

@@ -13,8 +13,11 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { expect, it } from 'vitest'
-import { MountMode } from '../../../../types.ts'
+import { fsError } from '../../../../errors/fs.ts'
+import type { ByteSource } from '../../../../io/types.ts'
+import { MountMode, type FileStat, type PathSpec } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import type { Handed } from '../../../../vfs/types.ts'
 import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { AST_GREP } from './index.ts'
 
@@ -112,6 +115,81 @@ it('requires --lang with --debug-query', async () => {
         '  --lang <LANG>\n\nUsage: ast-grep run [OPTIONS] [paths]...\n\n' +
         "For more information, try '--help'.\n",
       2,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// A RAM folder whose `locked` directory cannot be listed and whose `b.py`
+// cannot be read, as mode 000 seals them from their owner. It reads no
+// subtree in one call, so a walk lists each directory.
+class SealedRAMVFS extends RAMVFS {
+  override readTree(): Promise<Map<string, FileStat> | null> {
+    return Promise.resolve(null)
+  }
+
+  override readdir(path: PathSpec): Promise<FileStat[]> {
+    if (path.virtual.replace(/\/$/, '').split('/').pop() === 'locked')
+      return Promise.reject(fsError(path, 'EACCES', 'Permission denied'))
+    return super.readdir(path)
+  }
+
+  override read(
+    path: PathSpec,
+    handed?: Handed,
+    offset = 0,
+    size: number | null = null,
+    signal?: AbortSignal,
+  ): Promise<ByteSource> | AsyncIterable<Uint8Array> {
+    if (path.virtual.split('/').pop() === 'b.py')
+      return Promise.reject(fsError(path, 'EACCES', 'Permission denied'))
+    return super.read(path, handed, offset, size, signal)
+  }
+}
+
+// ast-grep's walker reports a directory it cannot list and goes on, and
+// skips a file it cannot read, naming it only for the outline it cannot
+// give; a walk with no path starts at `.`, which outline prints (outputs
+// from ast-grep 0.51.3 with a directory and a file mode 000).
+it.each([
+  [
+    "cd /data && ast-grep run -p 'print($A)'",
+    'a.py:2:    print(1)\nsub/c.py:2:    print(3)\n',
+    'ERROR: ./sub/locked: Permission denied (os error 13)\n',
+  ],
+  [
+    "cd /data && ast-grep run -p 'print($A)' sub b.py",
+    'sub/c.py:2:    print(3)\n',
+    'ERROR: sub/locked: Permission denied (os error 13)\n',
+  ],
+  [
+    'cd /data && ast-grep outline a.py b.py',
+    'a.py\n1: def f():\n',
+    'ERROR: Cannot extract outline from b.py: Cannot read file b.py: Permission denied (os error 13)\n',
+  ],
+  [
+    'cd /data/sub && ast-grep outline',
+    './c.py\nfunction: h\n',
+    'ERROR: ./locked: Permission denied (os error 13)\n',
+  ],
+])('passes over what cannot be read: %s', async (line, stdout, stderr) => {
+  const ws = new Workspace({ '/data': new SealedRAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    ws.registerCli('ast-grep', AST_GREP)
+    await ws.shell(
+      'mkdir -p /data/sub/locked' +
+        " && printf 'def f():\\n    print(1)\\n' > /data/a.py" +
+        " && printf 'def g():\\n    print(2)\\n' > /data/b.py" +
+        " && printf 'def h():\\n    print(3)\\n' > /data/sub/c.py" +
+        " && printf 'print(4)\\n' > /data/sub/locked/d.py",
+    )
+    const dec = new TextDecoder()
+    const result = await ws.shell(line)
+    expect([dec.decode(result.stdout), dec.decode(result.stderr), result.exitCode]).toEqual([
+      stdout,
+      stderr,
+      0,
     ])
   } finally {
     await ws.close()
