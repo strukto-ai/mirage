@@ -112,9 +112,9 @@ const ENCODER = new TextEncoder()
  * served runs there too, and that session stays the one compared against. Keys compare in any order, as Python's dicts do.
  *
  * Its decisions are the answers a served op could meet: each session-scope
- * allow, by rule, and each once answer to an op, by the session holding it, so
- * no sibling shares a view while one is unspent. Questions, session-scope
- * denials and once answers to a command or a line never answer a served op.
+ * allow, by rule, and each question or once answer about an op, by the session
+ * holding it, so no sibling shares a view while one is open. Session-scope
+ * denials and asks about a command or a line never answer a served op.
  */
 function viewOf(session: SessionState): string {
   const grants = new Set(
@@ -122,7 +122,7 @@ function viewOf(session: SessionState): string {
       .filter(
         (d) =>
           (d.scope === Scope.SESSION && d.outcome === Outcome.ALLOW) ||
-          (d.scope === Scope.ONCE && d.outcome !== null && d.command === '' && d.cwd === ''),
+          (d.scope === Scope.ONCE && d.command === '' && d.cwd === ''),
       )
       .map((d) =>
         JSON.stringify(

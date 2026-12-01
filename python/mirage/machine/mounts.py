@@ -121,10 +121,10 @@ def view_of(session: SessionState) -> tuple[JsonValue, ...]:
     compared against.
 
     Its decisions are the answers a served op could meet: each
-    session-scope allow, by rule, and each once answer to an op, by the
-    session holding it, so no sibling shares a view while one is unspent.
-    Questions, session-scope denials and once answers to a command or a
-    line never answer a served op.
+    session-scope allow, by rule, and each question or once answer about
+    an op, by the session holding it, so no sibling shares a view while
+    one is open. Session-scope denials and asks about a command or a line
+    never answer a served op.
 
     Args:
         session (SessionState): the session a line runs as.
@@ -138,11 +138,7 @@ def view_of(session: SessionState) -> tuple[JsonValue, ...]:
         )
         for d in session.decisions
         if (d.scope is Scope.SESSION and d.outcome is Outcome.ALLOW)
-        or (
-            d.scope is Scope.ONCE
-            and d.outcome is not None
-            and not (d.command or d.cwd)
-        )
+        or (d.scope is Scope.ONCE and not (d.command or d.cwd))
     }
     record = session.to_dict(variables=False)
     record["decisions"] = sorted(grants)
