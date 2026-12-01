@@ -34,6 +34,33 @@ const CREATION_ID_URI: &str = "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}";
 
 const CONTENT: [&str; 5] = ["sp", "pic", "graphicFrame", "grpSp", "cxnSp"];
 
+/// Resolve numbered raw parts using the same presentation order as get and query.
+pub(super) async fn raw_numbered(
+    host: &crate::task::Host,
+    cfg: &super::types::Config,
+    kind: &str,
+    n: usize,
+) -> Result<String, Fail> {
+    let pkg = super::package::Pkg::open(host, cfg).await?;
+    let deck = deck::Deck::new(&pkg);
+    let parts = match kind {
+        "slide" => deck.slide_parts(),
+        "slideMaster" => deck.masters(),
+        _ => deck.all_layouts(),
+    };
+    let part = parts.get(n).ok_or_else(|| {
+        Fail::of(format!(
+            "{kind}[{}] not found (total: {})",
+            n + 1,
+            parts.len()
+        ))
+    })?;
+    let root = deck
+        .root_of(part)
+        .ok_or_else(|| Fail::of(format!("Missing part: {part}")))?;
+    Ok(super::tree::part_xml(root))
+}
+
 /// An Int32 attribute value, as the SDK parses one.
 pub(super) fn int(v: Option<&str>) -> Option<i64> {
     let t = v?.trim();

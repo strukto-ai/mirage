@@ -21,7 +21,7 @@ pub(super) fn evaluate(doc: &Doc, grid: &Grid) -> HashMap<Position, Number> {
             } else {
                 cells.insert(pos, None);
             }
-        } else {
+        } else if !cell.is_blank() {
             cells.insert(pos, doc.numeric_input(cell));
         }
     }
@@ -30,6 +30,7 @@ pub(super) fn evaluate(doc: &Doc, grid: &Grid) -> HashMap<Position, Number> {
         formulas,
         active: HashSet::new(),
         budget: 1_000_000,
+        depth_stops: 0,
     };
     let mut result = HashMap::new();
     for pos in positions {
@@ -45,6 +46,7 @@ struct Calculator {
     formulas: HashMap<Position, String>,
     active: HashSet<Position>,
     budget: usize,
+    depth_stops: usize,
 }
 
 impl Calculator {
@@ -55,7 +57,12 @@ impl Calculator {
         let Some(formula) = self.formulas.get(&pos) else {
             return Some(Ok(0.0));
         };
-        if self.budget == 0 || self.active.len() >= 48 || !self.active.insert(pos) {
+        if self.active.len() >= 48 {
+            self.depth_stops += 1;
+            return None;
+        }
+        let depth_stops = self.depth_stops;
+        if self.budget == 0 || !self.active.insert(pos) {
             return None;
         }
         let formula = formula.clone();
@@ -66,7 +73,10 @@ impl Calculator {
         };
         let value = parser.expression(0).filter(|_| parser.peek().is_none());
         self.active.remove(&pos);
-        self.cells.insert(pos, value);
+        // A shorter dependency path can still reach a value after this path hit its depth limit.
+        if self.depth_stops == depth_stops {
+            self.cells.insert(pos, value);
+        }
         value
     }
 }
@@ -261,10 +271,7 @@ impl Parser<'_> {
             "MIN" => values.into_iter().reduce(f64::min).unwrap_or(0.0),
             "MAX" => values.into_iter().reduce(f64::max).unwrap_or(0.0),
             "ABS" if values.len() == 1 => values[0].abs(),
-            "ROUND" if values.len() == 2 => {
-                let scale = 10f64.powf(values[1].trunc());
-                (values[0] * scale).round() / scale
-            }
+            "ROUND" if values.len() == 2 => decimal_round(values[0], values[1])?,
             _ => return None,
         };
         Some(if value.is_finite() {
@@ -275,11 +282,67 @@ impl Parser<'_> {
     }
 }
 
+// Excel stores 15 significant decimal digits. Round that significand using integers
+// so a binary multiplication cannot move a decimal tie below the midpoint.
+fn decimal_round(value: f64, places: f64) -> Option<f64> {
+    let scientific = format!("{:.14e}", value.abs());
+    let (digits, exponent) = scientific.split_once('e')?;
+    let exponent = exponent.parse::<i32>().ok()?;
+    let keep = f64::from(exponent + 1) + places.trunc();
+    if keep >= 15.0 {
+        return Some(value);
+    }
+    if keep < 0.0 {
+        return Some(0.0);
+    }
+    let digits = digits.replace('.', "").parse::<u64>().ok()?;
+    let discard = 15 - keep as u32;
+    let scale = 10_u64.pow(discard);
+    let rounded = (digits + scale / 2) / scale;
+    format!("{rounded}e{}", exponent - 14 + discard as i32)
+        .parse::<f64>()
+        .ok()
+        .map(|n| n.copysign(value))
+}
+
 type NumberList = Result<Vec<f64>, &'static str>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_chain_does_not_poison_shorter_paths() {
+        let mut calc = Calculator {
+            cells: HashMap::new(),
+            formulas: (1..=49)
+                .map(|r| {
+                    (
+                        (r, 1),
+                        if r == 49 {
+                            "1".into()
+                        } else {
+                            format!("A{}+1", r + 1)
+                        },
+                    )
+                })
+                .collect(),
+            active: HashSet::new(),
+            budget: 1000,
+            depth_stops: 0,
+        };
+        assert_eq!(calc.value((1, 1)), None);
+        assert_eq!(calc.value((48, 1)), Some(Ok(2.0)));
+        assert_eq!(calc.value((1, 1)), Some(Ok(49.0)));
+    }
+
+    #[test]
+    fn round_uses_decimal_midpoints_in_both_directions() {
+        assert_eq!(decimal_round(1.005, 2.0), Some(1.01));
+        assert_eq!(decimal_round(-1.005, 2.0), Some(-1.01));
+        assert_eq!(decimal_round(1.004, 2.0), Some(1.0));
+        assert_eq!(decimal_round(150.0, -2.0), Some(200.0));
+    }
 
     #[test]
     fn preview_arithmetic_errors_blank_references_and_cycles() {
@@ -295,6 +358,7 @@ mod tests {
             ]),
             active: HashSet::new(),
             budget: 1000,
+            depth_stops: 0,
         };
         assert_eq!(calc.value((2, 1)), Some(Ok(1.33)));
         assert_eq!(calc.value((3, 1)), Some(Err("#DIV/0!")));

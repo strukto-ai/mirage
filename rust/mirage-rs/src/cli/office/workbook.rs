@@ -111,17 +111,6 @@ fn truthy(v: &str) -> bool {
     )
 }
 
-// A relationship declaration on an existing sheet is outside the new sheet's
-// scope. Bind the prefix locally, without shadowing the sheet element's prefix.
-fn sheet_relationship(xml: &[u8], id: &str) -> String {
-    let prefix = if tags(xml).any(|tag| tag.is("sheets") && tag.prefix() == b"r:") {
-        "rel"
-    } else {
-        "r"
-    };
-    format!(r#"xmlns:{prefix}="{REL}" {prefix}:id="{id}""#)
-}
-
 /// A part name under `dir` not yet in the package: `{dir}{stem}{n}.xml`.
 fn free_part(book: &Book<'_>, dir: &str, stem: &str) -> String {
     (1..)
@@ -223,26 +212,13 @@ pub(super) async fn add(
         .max()
         .unwrap_or(0)
         + 1;
-    let relation = sheet_relationship(&workbook, &id);
     let hidden = get("hidden").is_some_and(|v| truthy(&v));
     let state = if hidden { " state=\"hidden\"" } else { "" };
-    let attrs = format!(
-        "name=\"{}\" sheetId=\"{sheet_id}\"{state} {relation}",
-        escape(&name)
-    );
+    let attrs = format!("name=\"{}\" sheetId=\"{sheet_id}\"{state}", escape(&name));
     let position = get("position")
         .and_then(|p| p.trim().parse::<usize>().ok())
         .filter(|p| *p < doc.sheets.len());
-    let workbook = match position {
-        Some(pos) => insert_sheet_at(&workbook, pos, &attrs)?,
-        None => {
-            if tags(&workbook).any(|t| t.kind != Kind::End && t.is("sheets")) {
-                before_end(&workbook, "sheets", "sheet", &attrs).ok_or_else(missing_sheets)?
-            } else {
-                return Err(missing_sheets());
-            }
-        }
-    };
+    let workbook = insert_sheet_at(&workbook, position, &attrs, &id)?;
     let workbook = match position {
         Some(pos) => shift_local_ids(&workbook, pos, 1),
         None => workbook,
@@ -286,23 +262,59 @@ fn missing_sheets() -> Fail {
     Fail::of("Workbook has no sheet list".to_string())
 }
 
-/// `workbook` with a `<sheet>` holding `attrs` put before its `pos`-th sheet.
-fn insert_sheet_at(workbook: &[u8], pos: usize, attrs: &str) -> Result<Vec<u8>, Fail> {
-    let anchor = tags(workbook)
-        .filter(|t| t.kind != Kind::End && t.is("sheet"))
-        .nth(pos)
-        .ok_or_else(missing_sheets)?;
+/// Insert inside the workbook's sheet list, using that list's element prefix.
+fn insert_sheet_at(
+    workbook: &[u8],
+    pos: Option<usize>,
+    attrs: &str,
+    id: &str,
+) -> Result<Vec<u8>, Fail> {
+    let mut depth = 0usize;
     let container = tags(workbook)
-        .find(|tag| tag.kind == Kind::Start && tag.is("sheets"))
+        .find(|t| {
+            if depth == 1 && t.kind != Kind::End && t.is("sheets") {
+                return true;
+            }
+            match t.kind {
+                Kind::Start => depth += 1,
+                Kind::End => depth = depth.saturating_sub(1),
+                Kind::Empty => {}
+            }
+            false
+        })
         .ok_or_else(missing_sheets)?;
     let prefix = String::from_utf8_lossy(container.prefix());
-    let entry = format!("<{prefix}sheet {attrs}/>");
-    Ok([
-        &workbook[..anchor.start],
-        entry.as_bytes(),
-        &workbook[anchor.start..],
-    ]
-    .concat())
+    let rel = if prefix == "r:" { "rel" } else { "r" };
+    let entry = format!(r#"<{prefix}sheet {attrs} xmlns:{rel}="{REL}" {rel}:id="{id}"/>"#);
+    if container.kind == Kind::Empty {
+        let mut out = workbook[..container.start].to_vec();
+        out.extend(retag(&container, &[], Kind::Start));
+        out.extend_from_slice(entry.as_bytes());
+        out.extend_from_slice(format!("</{prefix}sheets>").as_bytes());
+        out.extend_from_slice(&workbook[container.end..]);
+        return Ok(out);
+    }
+    let mut children = tags(&workbook[container.end..]);
+    let at = match pos {
+        Some(i) => {
+            container.end
+                + children
+                    .by_ref()
+                    .take_while(|t| !(t.kind == Kind::End && t.name == container.name))
+                    .filter(|t| t.kind != Kind::End && t.is("sheet"))
+                    .nth(i)
+                    .ok_or_else(missing_sheets)?
+                    .start
+        }
+        None => {
+            container.end
+                + children
+                    .find(|t| t.kind == Kind::End && t.name == container.name)
+                    .ok_or_else(missing_sheets)?
+                    .start
+        }
+    };
+    Ok([&workbook[..at], entry.as_bytes(), &workbook[at..]].concat())
 }
 
 /// `workbook` with every `localSheetId` at or past `from` moved by `by`,
@@ -989,15 +1001,17 @@ mod namespace_tests {
 
     #[test]
     fn new_sheet_binds_its_own_relationship_namespace() {
-        let parent = br#"<sheets><sheet xmlns:r="local" r:id="rId1"/></sheets>"#;
-        assert_eq!(
-            sheet_relationship(parent, "rId2"),
-            format!(r#"xmlns:r="{REL}" r:id="rId2""#)
-        );
-        let parent = br#"<r:sheets xmlns:r="main"></r:sheets>"#;
-        assert_eq!(
-            sheet_relationship(parent, "rId2"),
-            format!(r#"xmlns:rel="{REL}" rel:id="rId2""#)
-        );
+        for (sheet, rel) in [("r:", "rel"), ("rel:", "r"), ("", "r")] {
+            let xml = format!(
+                "<workbook><{sheet}sheets><{sheet}sheet/></{sheet}sheets><ext><r:sheets/></ext></workbook>"
+            );
+            for pos in [None, Some(0)] {
+                let result = insert_sheet_at(xml.as_bytes(), pos, "sheetId=\"2\"", "rId2").unwrap();
+                let entry =
+                    format!(r#"<{sheet}sheet sheetId="2" xmlns:{rel}="{REL}" {rel}:id="rId2"/>"#);
+                let inside = String::from_utf8(result).unwrap();
+                assert!(inside.split("<ext>").next().unwrap().contains(&entry));
+            }
+        }
     }
 }

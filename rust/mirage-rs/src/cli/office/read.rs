@@ -267,6 +267,13 @@ pub(super) struct CellData {
 }
 
 impl CellData {
+    pub(super) fn is_blank(&self) -> bool {
+        self.f.is_none()
+            && self.inline.is_none()
+            && matches!(self.t.as_deref(), None | Some("n"))
+            && self.v.as_deref().unwrap_or_default().is_empty()
+    }
+
     pub(super) fn uncached(&self) -> bool {
         self.f.is_some() && self.v.as_deref().unwrap_or_default().is_empty()
     }
@@ -310,6 +317,7 @@ struct Link {
 #[derive(Debug, Default)]
 pub(super) struct Grid {
     pub(super) rows: Vec<RowData>,
+    shared_masters: std::collections::HashMap<String, (usize, usize)>,
     merges: Vec<String>,
     links: Vec<Link>,
     targets: Vec<(String, String)>,
@@ -342,7 +350,7 @@ impl Grid {
             for cell in &mut row.cells {
                 if let Some(value) = values.get(&(cell.row, cell.col)) {
                     cell.computed = Some(match value {
-                        Ok(n) => number_text(format!("{n:.14e}").parse().unwrap_or(*n)),
+                        Ok(n) => number_text(*n),
                         Err(error) => error.to_string(),
                     });
                 }
@@ -376,7 +384,7 @@ impl Grid {
         let mut grid = Grid::default();
         let mut in_data = false;
         let mut cell: Option<CellData> = None;
-        let (mut implicit_row, mut implicit_col) = (0u32, 0u32);
+        let mut coords = super::sheet::Coordinates::default();
         let mut skip_to = 0usize;
         for tag in tags(&xml) {
             if tag.start < skip_to {
@@ -387,12 +395,7 @@ impl Grid {
                 (Kind::End, b"sheetData") => in_data = false,
                 (Kind::Start | Kind::Empty, b"row") if in_data => {
                     let attrs = attrs_of(&tag);
-                    let r = attrs
-                        .iter()
-                        .find(|(k, _)| k == "r")
-                        .and_then(|(_, v)| v.parse().ok())
-                        .unwrap_or(implicit_row + 1);
-                    (implicit_row, implicit_col) = (r, 0);
+                    let r = coords.row(tag.attr("r").as_deref());
                     grid.rows.push(RowData {
                         r,
                         attrs,
@@ -400,11 +403,9 @@ impl Grid {
                     });
                 }
                 (Kind::Start | Kind::Empty, b"c") if in_data => {
-                    let at = tag.attr("r").and_then(|v| cell_ref(&v));
-                    let col = at.map_or(implicit_col + 1, |(_, c)| c);
-                    implicit_col = col;
+                    let (row, col) = coords.cell(tag.attr("r").as_deref());
                     let c = CellData {
-                        row: at.map_or(implicit_row, |(r, _)| r),
+                        row,
                         col,
                         t: tag.attr("t"),
                         s: tag.attr("s").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -481,6 +482,17 @@ impl Grid {
                 _ => {}
             }
         }
+        for (r, row) in grid.rows.iter().enumerate() {
+            for (c, cell) in row.cells.iter().enumerate() {
+                if let Some(f) = &cell.f
+                    && f.kind.as_deref() == Some("shared")
+                    && !f.text.is_empty()
+                    && let Some(id) = &f.si
+                {
+                    grid.shared_masters.entry(id.clone()).or_insert((r, c));
+                }
+            }
+        }
         grid.xml = xml;
         grid
     }
@@ -511,13 +523,8 @@ impl Grid {
             return Some(f.text.clone());
         }
         let si = f.si.as_deref()?;
-        let master = self.cells().find(|c| {
-            c.f.as_ref().is_some_and(|m| {
-                m.kind.as_deref() == Some("shared")
-                    && m.si.as_deref() == Some(si)
-                    && !m.text.is_empty()
-            })
-        })?;
+        let &(row, col) = self.shared_masters.get(si)?;
+        let master = &self.rows[row].cells[col];
         let text = &master.f.as_ref()?.text;
         Some(shift(
             text,
@@ -588,7 +595,8 @@ pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
             }
             let digits: String = chars[digits_start..k].iter().collect();
             let next = chars.get(k);
-            let ends = !next.is_some_and(|n| n.is_alphanumeric() || matches!(n, '_' | '(' | '.'));
+            let ends =
+                !next.is_some_and(|n| n.is_alphanumeric() || matches!(n, '_' | '(' | '.' | '!'));
             if (1..=3).contains(&letters.len()) && !digits.is_empty() && ends {
                 if let Some((row, col)) = cell_ref(&format!("{letters}{digits}")) {
                     let col = if col_abs {

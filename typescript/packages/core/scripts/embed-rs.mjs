@@ -95,8 +95,8 @@ async function compile(crate, name, build, small) {
     .find((file) => file.endsWith(artifact))
   if (path === undefined) throw new Error(`cargo reported no ${artifact}`)
   // The shared streams module also carries the Office schema reference.
-  // Run Binaryen after linking to keep Workers importing the full CLI set within 64 MiB.
-  return crate === 'mirage-rs-wasm'
+  // Shrink it and the PDF module after linking so the full Worker stays within 64 MiB.
+  return crate === 'mirage-rs-wasm' || crate === 'mirage-pdf-wasm'
     ? optimizeWasm(path, ['-Os', '--enable-simd'])
     : stripCustomSections(readFileSync(path))
 }

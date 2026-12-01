@@ -74,7 +74,7 @@ async def run_command(
     if name == "swap":
         config["path2"] = texts[1] if len(texts) > 1 else ""
     if name == "raw":
-        config["path"] = texts[0] if texts else "/document"
+        config["path"] = texts[0] if texts else None
         config["start"] = flags.as_int("start")
         config["end"] = flags.as_int("end")
         config["cols"] = flags.as_str("cols")

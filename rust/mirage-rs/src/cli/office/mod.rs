@@ -470,8 +470,15 @@ async fn add_cell(
             return Err(Fail::of(format!("Invalid row index: {row}")));
         }
         let grid = Grid::load(book, &entry.part).await;
+        let occupied: std::collections::HashSet<u32> = grid
+            .rows
+            .iter()
+            .find(|r| r.r == row)
+            .into_iter()
+            .flat_map(|r| r.cells.iter().map(|c| c.col))
+            .collect();
         let col = (1..=16_384)
-            .find(|&col| grid.find(row, col).is_none())
+            .find(|col| !occupied.contains(col))
             .ok_or_else(|| Fail::of(format!("Row {row} is full")))?;
         (row, col)
     };
@@ -1125,6 +1132,12 @@ async fn set(
                     )
                 })
                 .map(|(_, code)| code.clone());
+            if let Some(fault) = format
+                .as_deref()
+                .and_then(|code| cell_text_fault(code, &at))
+            {
+                return Err(Fail::of(fault).into());
+            }
             let clear = get("clear").is_some_and(|value| {
                 matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes")
             });

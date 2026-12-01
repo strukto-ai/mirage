@@ -251,7 +251,25 @@
       "seq": 609784,
       "targets": [
         "ram",
-        "disk"
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
       ],
       "command": "mkdir -p /data/unzip-brackets && cd /data/unzip-brackets && printf types > '[Content_Types].xml' && printf other > other.xml && zip -q book.zip '[Content_Types].xml' other.xml && unzip -p book.zip '\\[Content_Types\\].xml' && unzip -p book.zip '*.xml' -x '\\[Content_Types\\].xml'",
       "expect": {

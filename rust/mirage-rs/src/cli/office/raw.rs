@@ -4,10 +4,12 @@
 use super::book::{Book, Refusal, relationships, rels_of};
 use super::errors::Fail;
 use super::node::Json;
-use super::tree::{self, Tree};
+use super::sheet::{Coordinates, col_name};
+use super::tree::{self, Kid, Tree};
 use super::types::{Config, Out};
 use super::xml::{Kind, tags, text};
 use crate::task::Host;
+use std::collections::HashSet;
 
 pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     let out = Out {
@@ -44,34 +46,76 @@ fn filter_rows(doc: &mut Tree, cfg: &Config) {
     let cols = cfg.cols.as_ref().map(|s| {
         s.split(',')
             .map(|s| s.trim().to_ascii_uppercase())
-            .collect::<Vec<_>>()
+            .collect::<HashSet<_>>()
     });
-    let mut remove = Vec::new();
+    let mut remove = HashSet::new();
+    let mut parents = vec![rows.id];
+    let mut coords = Coordinates::default();
     for row in rows.elements().filter(|e| e.name() == "row") {
-        let n = row
-            .attr("r")
-            .and_then(|s| s.parse::<i64>().ok())
-            .unwrap_or(0);
+        let n = i64::from(coords.row(row.attr("r")));
         if cfg.start.is_some_and(|i| n < i) || cfg.end.is_some_and(|i| n > i) {
-            remove.push(row.id);
+            remove.insert(row.id);
         } else if let Some(names) = &cols {
+            parents.push(row.id);
             for cell in row.elements().filter(|e| e.name() == "c") {
-                let col = cell
-                    .attr("r")
-                    .unwrap_or("A1")
-                    .trim_end_matches(|c: char| c.is_ascii_digit());
-                if !names.iter().any(|name| name.eq_ignore_ascii_case(col)) {
-                    remove.push(cell.id);
+                let (_, col) = coords.cell(cell.attr("r"));
+                if !names.contains(&col_name(col)) {
+                    remove.insert(cell.id);
                 }
             }
         }
     }
+    for parent in parents {
+        doc.nodes[parent]
+            .kids
+            .retain(|kid| !matches!(kid,Kid::El(id) if remove.contains(id)));
+    }
     for id in remove {
-        doc.detach(id);
+        doc.nodes[id].parent = None;
     }
 }
 
+fn indexed(path: &str) -> Option<(&str, usize)> {
+    let (name, index) = path.strip_suffix(']')?.rsplit_once('[')?;
+    Some((name, index.parse::<usize>().ok()?.checked_sub(1)?))
+}
+
+/// Chart frames live in drawing XML. The frame order determines the chart number.
+async fn sheet_charts(book: &mut Book<'_>, sheet: &str) -> Vec<String> {
+    let mut charts = Vec::new();
+    for (_, _, drawing) in rels(book, sheet)
+        .await
+        .into_iter()
+        .filter(|(_, k, _)| k.ends_with("/drawing"))
+    {
+        let Some(xml) = book.part(&drawing).await else {
+            continue;
+        };
+        let links: std::collections::HashMap<_, _> = rels(book, &drawing)
+            .await
+            .into_iter()
+            .filter(|(_, k, _)| k.ends_with("/chart") || k.ends_with("/chartEx"))
+            .map(|(id, _, target)| (id, target))
+            .collect();
+        for tag in tags(&xml).filter(|t| t.kind != Kind::End && t.is("chart")) {
+            if let Some(target) = tag.attr("id").and_then(|id| links.get(&id)) {
+                charts.push(target.clone());
+            }
+        }
+    }
+    charts
+}
+
 async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
+    let file = text(&cfg.file).to_ascii_lowercase();
+    let path = cfg.path.as_deref().unwrap_or("/document");
+    let leaf = path.trim_start_matches('/');
+    if file.ends_with(".pptx")
+        && let Some((kind, n)) = indexed(leaf)
+        && matches!(kind, "slide" | "slideMaster" | "slideLayout")
+    {
+        return super::slides::raw_numbered(host, cfg, kind, n).await;
+    }
     let mut book = Book::open(host, &cfg.file).await.map_err(|f| match f {
         Refusal::Missing => Fail::missing(&cfg.absolute),
         Refusal::Host(why) => Fail::of(text(&why)),
@@ -83,13 +127,10 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
         .find(|(_, k, _)| k.ends_with("/officeDocument"))
         .ok_or_else(|| Fail::of("Missing officeDocument relationship".into()))?
         .2;
-    let path = cfg.path.as_deref().unwrap_or("/document");
-    let leaf = path.trim_start_matches('/');
     let uri = leaf.trim().split(['?', '#']).next().unwrap_or("");
     let ext = uri.to_ascii_lowercase();
     let literal = ext.ends_with(".xml") || ext.ends_with(".rels");
     let relations = rels(&mut book, &main).await;
-    let file = text(&cfg.file).to_ascii_lowercase();
     let excel = file.ends_with(".xlsx");
     let word = file.ends_with(".docx");
     let available = if excel {
@@ -112,19 +153,37 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
         if excel {
             let wb = book.part(&main).await.ok_or_else(unknown)?;
             let (sheet, sub) = leaf.split_once('/').unwrap_or((leaf, ""));
-            let rid = tags(&wb)
-                .find(|t| {
-                    t.kind != Kind::End
-                        && t.is("sheet")
-                        && t.attr("name")
-                            .is_some_and(|n| n.eq_ignore_ascii_case(sheet))
-                })
-                .and_then(|t| t.attr("id"));
-            if let Some((_, _, sheet)) =
-                relations.iter().find(|(id, _, _)| Some(id) == rid.as_ref())
+            let worksheets: std::collections::HashMap<_, _> = relations
+                .iter()
+                .filter(|(_, k, _)| k.ends_with("/worksheet"))
+                .map(|(id, _, part)| (id.as_str(), part))
+                .collect();
+            let mut sheets = tags(&wb)
+                .filter(|t| t.kind != Kind::End && t.is("sheet"))
+                .filter_map(|t| {
+                    let rid = t.attr("id")?;
+                    let part = *worksheets.get(rid.as_str())?;
+                    Some((t.attr("name")?, part))
+                });
+            if let Some(("chart", mut n)) = indexed(leaf) {
+                for (_, sheet) in sheets {
+                    let charts = sheet_charts(&mut book, sheet).await;
+                    if n < charts.len() {
+                        target = Some(charts[n].clone());
+                        break;
+                    }
+                    n -= charts.len();
+                }
+                if target.is_none() {
+                    return Err(unknown());
+                }
+            } else if let Some((_, sheet)) =
+                sheets.find(|(name, _)| name.eq_ignore_ascii_case(sheet))
             {
                 if sub.is_empty() {
                     target = Some(sheet.clone());
+                } else if let Some(("chart", n)) = indexed(sub) {
+                    target = sheet_charts(&mut book, sheet).await.into_iter().nth(n);
                 } else {
                     target = rels(&mut book, sheet)
                         .await
@@ -132,7 +191,7 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
                         .find(|(id, k, _)| {
                             id == sub || (sub == "drawing" && k.ends_with("/drawing"))
                         })
-                        .map(|(_, _, t)| t);
+                        .map(|(_, _, target)| target);
                 }
             }
         }
@@ -193,6 +252,15 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
     let mut doc = tree::parse(&xml).map_err(|_| Fail::of(format!("Invalid XML in {path}")))?;
     if cfg.start.is_some() || cfg.end.is_some() || cfg.cols.is_some() {
         filter_rows(&mut doc, cfg);
+    }
+    // OfficeCLI normally renders spreadsheet elements with x:. Keep the authored
+    // prefixes when an extension already uses x in any nested scope.
+    if doc.nodes.iter().any(|e| {
+        e.decls
+            .iter()
+            .any(|(p, ns)| p == "x" && ns != super::xml::MAIN)
+    }) {
+        return Ok(tree::part_xml(doc.root()));
     }
     for element in &mut doc.nodes {
         if element.prefix.is_empty() && element.ns.as_ref() == super::xml::MAIN {
