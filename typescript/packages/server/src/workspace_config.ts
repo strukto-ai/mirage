@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { MountSpec } from '@struktoai/mirage-core/workspace/workspace/workspace'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
-import type { Workspace } from '@struktoai/mirage-node'
+import type { AskHandler, Workspace } from '@struktoai/mirage-node'
 
 export const WORKSPACE_CONFIG_CANDIDATES = [
   '.mirage/workspace.yaml',
@@ -68,7 +68,10 @@ export function resolveWorkspaceConfig(
   )
 }
 
-export async function buildWorkspaceFromConfig(configPath: string): Promise<Workspace> {
+export async function buildWorkspaceFromConfig(
+  configPath: string,
+  options: { onAsk?: AskHandler } = {},
+): Promise<Workspace> {
   const { Workspace, configToWorkspaceArgs, loadWorkspaceConfigFile } =
     await import('@struktoai/mirage-node')
   const config = loadWorkspaceConfigFile(configPath)
@@ -83,6 +86,7 @@ export async function buildWorkspaceFromConfig(configPath: string): Promise<Work
   const workspace = new Workspace(mounts, {
     ...args.options,
     workspaceId: args.options.workspaceId ?? newWorkspaceId(),
+    ...(options.onAsk !== undefined ? { onAsk: options.onAsk } : {}),
   })
   try {
     for (const [prefix, [backend, mountpoint]] of Object.entries(args.kernelMounts)) {

@@ -1,8 +1,10 @@
 import asyncio
+import dataclasses
 import threading
 
 import pytest
 
+from mirage.policy import Decision, Outcome
 from mirage.server.workspace_config import (
     WORKSPACE_CONFIG_CANDIDATES,
     build_workspace_from_config,
@@ -108,16 +110,32 @@ async def test_build_workspace_from_config(tree):
         await ws.close()
 
 
-@pytest.mark.asyncio
-async def test_on_ask_reaches_the_workspace_ledger(tree):
-    async def answer(decision):
-        return decision
+ASKS = MINIMAL + (
+    "profiles:\n  default:\n    commands:\n      rm:\n"
+    "        decision: ask\n        reason: sign-off\n"
+)
 
-    ws = await build_workspace_from_config(tree / "other.yaml", on_ask=answer)
+
+@pytest.mark.asyncio
+async def test_an_ask_handler_answers_the_yaml_rules(tmp_path):
+    path = tmp_path / "asks.yaml"
+    path.write_text(ASKS)
+    seen: list[Decision] = []
+
+    async def allow(record: Decision) -> Decision:
+        seen.append(record)
+        return dataclasses.replace(record, outcome=Outcome.ALLOW)
+
+    ws = await build_workspace_from_config(path, on_ask=allow)
     try:
-        assert ws._registry.policies.decisions._on_ask is answer
+        await ws.vfs.write("/a.txt", b"hi")
+        result = await ws.shell("rm /a.txt")
+        assert result.exit_code == 0
+        assert [record.command for record in seen] == ["rm"]
+        assert seen[0].reason == "sign-off"
     finally:
         await ws.close()
+
 
 @pytest.mark.asyncio
 async def test_a_canceled_build_closes_the_mounts_it_made(
