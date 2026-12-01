@@ -209,6 +209,93 @@ fn shared_formulas(xml: &[u8]) -> impl Iterator<Item = ((u32, u32), Tag<'_>)> {
     })
 }
 
+/// A formula with each relative reference moved by `rows` and `cols`.
+pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
+    let chars: Vec<char> = formula.chars().collect();
+    let mut out = String::with_capacity(formula.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' || c == '\'' {
+            let quote = c;
+            out.push(c);
+            i += 1;
+            while i < chars.len() {
+                out.push(chars[i]);
+                i += 1;
+                if chars[i - 1] == quote {
+                    if chars.get(i) == Some(&quote) {
+                        out.push(quote);
+                        i += 1;
+                        continue;
+                    }
+                    break;
+                }
+            }
+            continue;
+        }
+        let boundary =
+            i == 0 || !(chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | '.'));
+        if boundary && (c == '$' || c.is_ascii_alphabetic()) {
+            let start = i;
+            let mut j = i;
+            let col_abs = chars[j] == '$';
+            if col_abs {
+                j += 1;
+            }
+            let letters_start = j;
+            while j < chars.len() && chars[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            let letters: String = chars[letters_start..j].iter().collect();
+            let row_abs = chars.get(j) == Some(&'$');
+            let mut k = if row_abs { j + 1 } else { j };
+            let digits_start = k;
+            while k < chars.len() && chars[k].is_ascii_digit() {
+                k += 1;
+            }
+            let digits: String = chars[digits_start..k].iter().collect();
+            let next = chars.get(k);
+            let ends =
+                !next.is_some_and(|n| n.is_alphanumeric() || matches!(n, '_' | '(' | '.' | '!'));
+            if (1..=3).contains(&letters.len()) && !digits.is_empty() && ends {
+                if let Some((row, col)) = cell_ref(&format!("{letters}{digits}")) {
+                    let col = if col_abs {
+                        i64::from(col)
+                    } else {
+                        i64::from(col) + cols
+                    };
+                    let row = if row_abs {
+                        i64::from(row)
+                    } else {
+                        i64::from(row) + rows
+                    };
+                    if col >= 1 && row >= 1 {
+                        out.push_str(&format!(
+                            "{}{}{}{}",
+                            if col_abs { "$" } else { "" },
+                            col_name(col as u32),
+                            if row_abs { "$" } else { "" },
+                            row
+                        ));
+                        i = k;
+                        continue;
+                    }
+                }
+            }
+            let word_end = (start + 1..chars.len())
+                .find(|&p| !(chars[p].is_alphanumeric() || matches!(chars[p], '_' | '.')))
+                .unwrap_or(chars.len());
+            out.extend(&chars[start..word_end]);
+            i = word_end;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
 /// Expand the followers of a shared master before overwriting it. Preserve the
 /// original cache, style and metadata of every untouched cell.
 fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
@@ -244,7 +331,7 @@ fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
         let Some(((row, col), formula)) = tag.attr("si").and_then(|id| masters.get(&id)) else {
             continue;
         };
-        let formula = super::read::shift(
+        let formula = shift(
             formula,
             i64::from(r) - i64::from(*row),
             i64::from(c) - i64::from(*col),

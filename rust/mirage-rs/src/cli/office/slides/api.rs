@@ -9,6 +9,33 @@ use super::super::package::Pkg;
 use super::deck::Deck;
 use super::edit;
 
+/// Resolve numbered raw parts using the same presentation order as get and query.
+pub(in super::super) async fn raw_numbered(
+    host: &crate::task::Host,
+    cfg: &super::super::types::Config,
+    kind: &str,
+    n: usize,
+) -> Result<String, Fail> {
+    let pkg = Pkg::open(host, cfg).await?;
+    let deck = Deck::new(&pkg);
+    let parts = match kind {
+        "slide" => deck.slide_parts(),
+        "slideMaster" => deck.masters(),
+        _ => deck.all_layouts(),
+    };
+    let part = parts.get(n).ok_or_else(|| {
+        Fail::of(format!(
+            "{kind}[{}] not found (total: {})",
+            n + 1,
+            parts.len()
+        ))
+    })?;
+    let root = deck
+        .root_of(part)
+        .ok_or_else(|| Fail::of(format!("Missing part: {part}")))?;
+    Ok(super::super::tree::part_xml(root))
+}
+
 pub(in super::super) fn get(pkg: &Pkg<'_>, path: &str, depth: usize) -> Result<Node, Fail> {
     Deck::new(pkg).get(path, depth)
 }
