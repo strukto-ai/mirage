@@ -1307,7 +1307,8 @@ async function printStdinHolders(ended: AbortSignal): Promise<void> {
  * machines and who holds their stdin. A step that then hits its line
  * deadline says where it hung. Node keeps no stack of a pending promise, so
  * the resources stand in for the await chains the python runner prints.
- * `ended` fires when the step ends, which stops a report still running.
+ * `ended` fires when the step ends, after which the report prints nothing
+ * more and its script goes.
  */
 async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): Promise<void> {
   process.stderr.write(
@@ -1320,8 +1321,18 @@ async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): 
       resolve(null)
     }, STUCK_SCAN_MS)
   })
-  const running = await Promise.race([ws.processes({ state: 'running' }), late])
+  const stopped = new Promise<null>((resolve) => {
+    ended.addEventListener(
+      'abort',
+      () => {
+        resolve(null)
+      },
+      { once: true },
+    )
+  })
+  const running = await Promise.race([ws.processes({ state: 'running' }), late, stopped])
   clearTimeout(answered)
+  if (ended.aborted) return
   if (running === null) {
     process.stderr.write(
       `--- ${where}: the machines' scan did not answer in ${String(STUCK_SCAN_MS / 1000)}s\n`,
@@ -1346,6 +1357,7 @@ async function runStep(
   const ended = new AbortController()
   const stuck = setTimeout(() => {
     sayWhereStuck(ws, `${caseId} ${label}`, ended.signal).catch((error: unknown) => {
+      if (ended.signal.aborted) return
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
     })
   }, STUCK_STEP_MS)
