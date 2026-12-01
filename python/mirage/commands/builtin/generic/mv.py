@@ -739,11 +739,20 @@ async def mv_generic(
             except FS_ERRORS as exc:
                 errors.append(_move_error(src, target, strerror_of(exc)))
                 continue
+        listed: list[tuple[PathSpec, FileType]] | None = None
         if isinstance(move, PrimitiveMove) and src_is_dir and not source_link:
             # Across mounts the tree is copied file by file, so the
-            # source's mount is asked before a backup or a removal
-            # touches the destination.
+            # source's mount is asked, and the tree listed, before a
+            # backup or a removal touches the destination. A directory
+            # the mount cannot list is GNU's `cannot access` line, the
+            # source and the destination left as they were (GNU has
+            # made the destination directory by then).
             await before_full_walk(dispatch, src, "mv")
+            unlisted: list[str] = []
+            listed = await walk(move.readdir, stat, src, "mv", unlisted)
+            if unlisted:
+                errors.extend(unlisted)
+                continue
         if (
             across
             and target_exists
@@ -802,7 +811,11 @@ async def mv_generic(
             # copy keeps each entry's mode, owner and times, as a rename
             # would.
             verbose = lines if flags.verbose else None
-            entries = await walk(move.readdir, stat, src)
+            entries = (
+                listed
+                if listed is not None
+                else await walk(move.readdir, stat, src)
+            )
             keeper = (
                 Keeper(MOVE_KEEPS, stat, dispatch)
                 if dispatch is not None

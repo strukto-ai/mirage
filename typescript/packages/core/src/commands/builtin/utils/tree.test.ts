@@ -408,7 +408,9 @@ class SealedRAM extends RAMVFS {
 
 // The guard leaves a directory it cannot list to the command's own walk,
 // which names it in GNU's words (tar 1.35 and coreutils 9.7 over a mode 000
-// directory on debian:stable-slim). Twin of
+// directory on debian:stable-slim). A move across mounts lists the tree
+// before it touches the destination, so the empty directory there and the
+// source both stay. Twin of
 // test_a_directory_the_mount_cannot_list_is_the_walks_to_report.
 describe('a directory the mount cannot list', () => {
   it.each([
@@ -419,6 +421,16 @@ describe('a directory the mount cannot list', () => {
       2,
     ],
     ['cd /s && cp -r locked /out/c', "cp: cannot access 'locked': Permission denied\n", 1],
+    [
+      'mkdir /out/c && cd /s && mv -T locked /out/c',
+      "mv: cannot access 'locked': Permission denied\n",
+      1,
+    ],
+    [
+      'mkdir /out/c && cd /s && mv locked /out/c',
+      "mv: cannot access 'locked': Permission denied\n",
+      1,
+    ],
   ])("is the walk's to report: %s", async (line, said, code) => {
     const vfs = new SealedRAM()
     vfs.store.dirs.add('/locked')
@@ -427,6 +439,10 @@ describe('a directory the mount cannot list', () => {
     try {
       const out = await ws.shell(line)
       expect([new TextDecoder().decode(out.stderr), out.exitCode]).toEqual([said, code])
+      if (line.startsWith('mkdir')) {
+        const kept = await ws.shell('ls -A /out /out/c /s/locked/x.txt')
+        expect(kept.stdoutText).toBe('/s/locked/x.txt\n\n/out:\nc\n\n/out/c:\n')
+      }
     } finally {
       await ws.close()
     }

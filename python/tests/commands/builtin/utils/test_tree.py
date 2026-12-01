@@ -453,6 +453,16 @@ class SealedRAM(RAMVFS):
             "cp: cannot access 'locked': Permission denied\n",
             1,
         ),
+        (
+            "mkdir /out/c && cd /s && mv -T locked /out/c",
+            "mv: cannot access 'locked': Permission denied\n",
+            1,
+        ),
+        (
+            "mkdir /out/c && cd /s && mv locked /out/c",
+            "mv: cannot access 'locked': Permission denied\n",
+            1,
+        ),
     ],
 )
 async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
@@ -460,7 +470,9 @@ async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
 ):
     # The guard leaves a directory it cannot list to the command's own walk,
     # which names it in GNU's words (tar 1.35 and coreutils 9.7 over a mode
-    # 000 directory on debian:stable-slim).
+    # 000 directory on debian:stable-slim). A move across mounts lists the
+    # tree before it touches the destination, so the empty directory there
+    # and the source both stay.
     vfs = SealedRAM()
     vfs._store.dirs.update({"/locked"})
     vfs._store.files.update({"/locked/x.txt": b"x\n"})
@@ -471,5 +483,10 @@ async def test_a_directory_the_mount_cannot_list_is_the_walks_to_report(
             said.encode(),
             code,
         )
+        if line.startswith("mkdir"):
+            kept = await ws.shell("ls -A /out /out/c /s/locked/x.txt")
+            assert await kept.stdout_str() == (
+                "/s/locked/x.txt\n\n/out:\nc\n\n/out/c:\n"
+            )
     finally:
         await ws.close()
