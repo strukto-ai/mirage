@@ -21,7 +21,13 @@ import { Workspace, buildVfs, type SlackVFS } from '@struktoai/mirage-node'
 import * as z from '@struktoai/mirage-core/zod'
 import type { SecretEntries } from '@struktoai/mirage-core/secrets/config'
 import { registerSecrets } from '@struktoai/mirage-core/secrets/registry'
-import { buildOverrideMounts, cloneWorkspaceWithOverride } from './clone.ts'
+import {
+  buildOverrideMounts,
+  cloneWorkspaceWithOverride,
+  overrideClis,
+  overrideSystemTime,
+} from './clone.ts'
+import type { OverrideShape } from './clone.ts'
 import type { ServerHost } from './routes.ts'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { toStateDict } from '@struktoai/mirage-core/workspace/snapshot/state'
@@ -98,6 +104,49 @@ describe('cloneWorkspaceWithOverride', () => {
     } finally {
       await src.close()
     }
+  })
+
+  it('starts the clone at an override system_time', async () => {
+    const src = new Workspace(
+      { '/': new RAMVFS() },
+      { mode: MountMode.WRITE, clock: new ManualClock(), systemTime: '2026-03-02T09:00:00Z' },
+    )
+    try {
+      const kept = await cloneWorkspaceWithOverride(src, null, HOST)
+      const moved = await cloneWorkspaceWithOverride(
+        src,
+        { system_time: '2026-07-01T21:58:17Z' },
+        HOST,
+      )
+      try {
+        expect(kept.systemTime).toBe('2026-03-02T09:00:00Z')
+        expect(moved.systemTime).toBe('2026-07-01T21:58:17Z')
+        expect((await moved.shell('date -u +%FT%T')).stdoutText).toBe('2026-07-01T21:58:17\n')
+      } finally {
+        await kept.close()
+        await moved.close()
+      }
+    } finally {
+      await src.close()
+    }
+  })
+
+  it.each(['yesterday', 1782943097])('refuses an override system_time of %s', (value) => {
+    expect(() => overrideSystemTime({ system_time: value as string })).toThrow()
+  })
+
+  it.each([['fx'], { fx: 'new' }, { fx: { token: 'new' } }])(
+    'refuses override clis of %j',
+    (value) => {
+      expect(() =>
+        overrideClis({ clis: value as unknown as NonNullable<OverrideShape['clis']> }),
+      ).toThrow()
+    },
+  )
+
+  it('keeps the recorded system_time without one', () => {
+    expect(overrideSystemTime(null)).toBeUndefined()
+    expect(overrideSystemTime({ mounts: {} })).toBeUndefined()
   })
 
   it('produces an independent workspace whose writes do not touch the source', async () => {
