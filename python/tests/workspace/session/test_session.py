@@ -38,6 +38,7 @@ from tests.fixtures.command_trees import trees
 TRANSIENT_FIELDS = (
     "errexit_immune",
     "errexit_exiting",
+    "shell_exited",
     "err_trap_running",
     "return_trap_running",
     "_prefix_saves",

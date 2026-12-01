@@ -159,6 +159,21 @@ export class ShellTree {
     return new ShellTreeNode(this, 0)
   }
 
+  /**
+   * The heredoc whose body the line ended in: its delimiter, and whether a
+   * line's leading tabs go before it is compared; null outside one. Until a
+   * line starting with the delimiter comes, every line is more of that body.
+   * Mirrors `Tree::awaited`.
+   */
+  get awaits(): { readonly delimiter: string; readonly dash: boolean } | null {
+    let first: Heredoc | null = null
+    for (const heredoc of this.extras.heredocs) {
+      if (heredoc.terminated) continue
+      if (first === null || heredoc.bodyStart < first.bodyStart) first = heredoc
+    }
+    return first === null ? null : { delimiter: first.delimiter, dash: first.dash }
+  }
+
   get source(): string {
     return this.extras.source
   }

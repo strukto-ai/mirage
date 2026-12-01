@@ -281,7 +281,7 @@ export async function handleBash(
             executeFn(action, { ...opts, ...jobs, ...stops, context: shellContext }),
           shellSession,
           input !== null
-            ? await runInput(execute, shellSession, input)
+            ? await runInput(execute, shellSession, input, signal)
             : await execute(program ?? ''),
           stdin,
           null,

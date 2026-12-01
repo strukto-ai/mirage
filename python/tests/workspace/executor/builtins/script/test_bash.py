@@ -276,3 +276,18 @@ async def test_a_script_on_stdin_numbers_its_lines_and_reads_heredocs_on():
         " here-document\n",
         0,
     )
+
+
+@pytest.mark.asyncio
+async def test_a_script_on_stdin_reads_a_long_heredoc_body_to_its_end():
+    # Inside a body only a line that could end it is parsed again: a
+    # 3000-line `<<-` body still ends at its tab-led delimiter, and the
+    # `read` after it takes the line after that (bash 5.2.37 on
+    # debian:stable-slim).
+    body = "\tline\n" * 3000
+    script = f'cat <<-E | wc -l\n{body}\tE\nread y\nnext\necho "y=$y"\n'
+    assert await _read_script(script, 'bash < /data/s; echo "rc=$?"') == (
+        "3000\ny=next\nrc=0\n",
+        "",
+        0,
+    )

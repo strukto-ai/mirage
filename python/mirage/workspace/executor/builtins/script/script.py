@@ -14,11 +14,13 @@
 
 from collections.abc import Awaitable, Callable
 
+from mirage._rs import ShellTree
 from mirage.commands.builtin.utils.paths import resolve_path_stat
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eisdir, fs_strerror
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
+from mirage.io.memory import check_memory
 from mirage.io.stream import materialize
 from mirage.rs.shell import parse_shell
 from mirage.runtime.types import DispatchFn
@@ -29,7 +31,7 @@ from mirage.shell.constants import (
     STDIN_PATHS,
 )
 from mirage.shell.types import NodeType as NT
-from mirage.types import FileType
+from mirage.types import FileType, PolicyDecision
 from mirage.utils.path import resolve_path
 from mirage.workspace.executor.builtins.alias import expanding_aliases
 from mirage.workspace.executor.builtins.scope import _to_scope
@@ -201,6 +203,9 @@ async def run_input(
     its diagnostics and ``$LINENO`` count from the script's first line.
     A command bash cannot parse ends the shell after its refusal, as
     ``exit`` and ``set -e`` do; a blank or comment line leaves ``$?``.
+    Inside a heredoc's body only a line that could end it is parsed
+    again, and the command read so far counts against the memory budget
+    as reading the whole input did.
 
     Args:
         execute (Callable[[str], Awaitable[IOResult]]): runs one command
@@ -210,32 +215,42 @@ async def run_input(
 
     Returns:
         IOResult: what the commands returned of their output (none when
-        they wrote as they ran), and the status of the last that ran.
+        they wrote as they ran), the status of the last that ran, and
+        the latest policy decision that refused one, as merging the
+        results of a ``-c`` string keeps it.
     """
     row = 0
     status = 0
+    decision: PolicyDecision | None = None
     stdout: list[bytes] = []
     stderr: list[bytes] = []
     session.shell_exited = False
     while not session.shell_exited:
         text = ""
+        size = 0
         rows = 0
+        parsed = 0
         tree = None
+        awaited: tuple[bytes, bool] | None = None
         while True:
             line = await source.lines.readline()
             if line is None:
                 break
+            size += len(line) + 1
+            check_memory(size)
             text += decode_text(line) + "\n"
             rows += 1
-            tree = parse_shell(
-                text,
-                expanding_aliases(session),
-                bool(session.shopts.get("extglob", False)),
-            )
+            if awaited is not None and not _closes_body(line, awaited):
+                continue
+            tree = _parse_input(text, session)
+            parsed = rows
+            awaited = tree.awaits
             if not tree.reads_on:
                 break
         if tree is None:
             break
+        if parsed != rows:
+            tree = _parse_input(text, session)
         commands = any(
             child.is_named and child.type != NT.COMMENT
             for child in tree.root_node.children
@@ -250,6 +265,8 @@ async def run_input(
             status = io.exit_code
         else:
             restore_status(session, held, session.status_writer)
+        if io.decision is not None:
+            decision = io.decision
         refusal = tree.error
         if refusal is not None and refusal[1] != ARRAY_REFUSAL_STATUS:
             break
@@ -257,4 +274,18 @@ async def run_input(
         stdout=b"".join(stdout) or None,
         stderr=b"".join(stderr) or None,
         exit_code=status,
+        decision=decision,
     )
+
+
+def _parse_input(text: str, session: SessionState) -> ShellTree:
+    return parse_shell(
+        text,
+        expanding_aliases(session),
+        bool(session.shopts.get("extglob", False)),
+    )
+
+
+def _closes_body(line: bytes, awaited: tuple[bytes, bool]) -> bool:
+    delimiter, dash = awaited
+    return (line.lstrip(b"\t") if dash else line).startswith(delimiter)

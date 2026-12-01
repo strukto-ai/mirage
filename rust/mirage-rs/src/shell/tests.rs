@@ -1233,3 +1233,24 @@ fn a_reader_reads_on_while_a_command_is_open() {
         assert!(!parse(whole.as_bytes()).reads_on(), "{whole:?} runs");
     }
 }
+
+#[test]
+fn a_reader_awaits_the_delimiter_of_the_body_it_is_in() {
+    let awaited = |source: &str| {
+        parse(source.as_bytes())
+            .awaited()
+            .map(|(delimiter, dash)| (String::from_utf8_lossy(delimiter).into_owned(), dash))
+    };
+    assert_eq!(awaited("cat <<E\nbody\n"), Some(("E".into(), false)));
+    assert_eq!(
+        awaited("cat <<-'X' <<Y\n\tbody\n"),
+        Some(("X".into(), true))
+    );
+    assert_eq!(awaited("cat <<X <<Y\nx\nX\n"), Some(("Y".into(), false)));
+    assert_eq!(
+        awaited("if true; then\ncat <<E\n"),
+        Some(("E".into(), false))
+    );
+    assert_eq!(awaited("cat <<E\nbody\nE\n"), None);
+    assert_eq!(awaited("if true; then\n"), None);
+}

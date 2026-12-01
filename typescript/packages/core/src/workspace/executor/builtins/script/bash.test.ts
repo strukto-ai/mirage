@@ -13,10 +13,15 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { SharedInput } from '../../../../io/async_line_iterator.ts'
+import { IOResult } from '../../../../io/types.ts'
 import { MountMode } from '../../../../types.ts'
+import type { PolicyDecision } from '../../../../types.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { SessionState } from '../../../session/session.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { parseBashArgs } from './bash.ts'
+import { runInput } from './script.ts'
 import type { BashArgs } from './types.ts'
 
 describe('parseBashArgs', () => {
@@ -299,5 +304,42 @@ describe('a script on stdin', () => {
       'bash: line 4: warning: command substitution: 1 unterminated here-document\n',
       0,
     ])
+  })
+
+  it('reads a long heredoc body to its end', async () => {
+    // Inside a body only a line that could end it is parsed again: a
+    // 3000-line `<<-` body still ends at its tab-led delimiter, and the
+    // `read` after it takes the line after that.
+    const script = `cat <<-E | wc -l\n${'\tline\n'.repeat(3000)}\tE\nread y\nnext\necho "y=$y"\n`
+    expect(await readScript(script, 'bash < /data/s; echo "rc=$?"')).toEqual([
+      '3000\ny=next\nrc=0\n',
+      '',
+      0,
+    ])
+  })
+})
+
+describe('runInput', () => {
+  it('keeps the latest refusal, as a -c string does', async () => {
+    // A refused command's decision rides the shell's result past the commands
+    // after it, as merging a `-c` string's results keeps it. Mirrors Python's
+    // test_run_input_keeps_the_latest_refusal_as_a_c_string_does.
+    const session = new SessionState({ sessionId: 's' })
+    const refusal: PolicyDecision = {
+      kind: 'deny',
+      reason: 'rm is off',
+      policy: 'NoRm',
+      askId: null,
+    }
+    const ran: string[] = []
+    const execute = (text: string): Promise<IOResult> => {
+      ran.push(text)
+      return Promise.resolve(
+        text.startsWith('rm') ? new IOResult({ exitCode: 126, decision: refusal }) : new IOResult(),
+      )
+    }
+    const source = new SharedInput(new TextEncoder().encode('rm x\necho ok\n'))
+    const io = await runInput(execute, session, source)
+    expect([ran, io.exitCode, io.decision]).toEqual([['rm x\n', 'echo ok\n'], 0, refusal])
   })
 })
