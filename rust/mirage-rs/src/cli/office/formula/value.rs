@@ -109,12 +109,13 @@ impl Values {
     pub(super) fn get(&self, r: usize, c: usize) -> &Cell {
         &self.cells[r * self.cols + c]
     }
-    pub(super) fn map(mut self, f: impl Fn(&Cell) -> Cell) -> Self {
+    pub(super) fn map(mut self, budget: &mut usize, f: impl Fn(&Cell) -> Cell) -> Option<Self> {
+        *budget = budget.checked_sub(self.cells.len())?;
         self.origin = None;
         for c in &mut self.cells {
             *c = f(c);
         }
-        self
+        Some(self)
     }
     pub(super) fn zip(
         &self,
