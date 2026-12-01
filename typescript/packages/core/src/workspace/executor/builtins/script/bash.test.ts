@@ -308,11 +308,15 @@ describe('a script on stdin', () => {
 
   it('reads a long heredoc body to its end', async () => {
     // Inside a body only a line that could end it is parsed again: a
-    // 3000-line `<<-` body still ends at its tab-led delimiter, and the
-    // `read` after it takes the line after that.
-    const script = `cat <<-E | wc -l\n${'\tline\n'.repeat(3000)}\tE\nread y\nnext\necho "y=$y"\n`
+    // 3000-line `<<-` body still ends at its tab-led delimiter, a delimiter a
+    // line continuation splits (`EN\` then `D`) ends an unquoted body, and
+    // the `read` after takes the line after that.
+    const script =
+      `cat <<-E | wc -l\n${'\tline\n'.repeat(3000)}\tE\n` +
+      'cat <<END\nbody\nEN\\\nD\n' +
+      'read y\nnext\necho "y=$y"\n'
     expect(await readScript(script, 'bash < /data/s; echo "rc=$?"')).toEqual([
-      '3000\ny=next\nrc=0\n',
+      '3000\nbody\ny=next\nrc=0\n',
       '',
       0,
     ])

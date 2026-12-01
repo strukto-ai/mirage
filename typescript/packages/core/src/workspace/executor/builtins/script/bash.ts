@@ -166,6 +166,9 @@ export async function handleBash(
   jobTable?: JobTable,
   // The caller's frames, whose nesting the nested shell counts on from.
   callStack: CallStack | null = null,
+  // Fires when the run is cancelled: a shell reading its input in place
+  // stops a read that waits for more.
+  stop?: AbortSignal,
 ): Promise<RedirectResult> {
   let session = context.session
   const parsed = parseBashArgs(args)
@@ -281,7 +284,7 @@ export async function handleBash(
             executeFn(action, { ...opts, ...jobs, ...stops, context: shellContext }),
           shellSession,
           input !== null
-            ? await runInput(execute, shellSession, input, signal)
+            ? await runInput(execute, shellSession, input, signal ?? stop ?? null)
             : await execute(program ?? ''),
           stdin,
           null,
@@ -381,5 +384,6 @@ export async function bashBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.sink,
     call.jobTable,
     call.callStack,
+    call.signal,
   )
 }

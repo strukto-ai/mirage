@@ -30,6 +30,7 @@ from mirage.shell.constants import (
     NOT_FOUND_STATUS,
     STDIN_PATHS,
 )
+from mirage.shell.escapes import ends_escaped
 from mirage.shell.types import NodeType as NT
 from mirage.types import FileType, PolicyDecision
 from mirage.utils.path import resolve_path
@@ -204,8 +205,9 @@ async def run_input(
     A command bash cannot parse ends the shell after its refusal, as
     ``exit`` and ``set -e`` do; a blank or comment line leaves ``$?``.
     Inside a heredoc's body only a line that could end it is parsed
-    again, and the command read so far counts against the memory budget
-    as reading the whole input did.
+    again: one starting with its delimiter, or one a line continuation
+    joins on. The command read so far, and the output the commands
+    return when no sink takes it, count against the memory budget.
 
     Args:
         execute (Callable[[str], Awaitable[IOResult]]): runs one command
@@ -224,6 +226,7 @@ async def run_input(
     decision: PolicyDecision | None = None
     stdout: list[bytes] = []
     stderr: list[bytes] = []
+    kept = 0
     session.shell_exited = False
     while not session.shell_exited:
         text = ""
@@ -232,6 +235,7 @@ async def run_input(
         parsed = 0
         tree = None
         awaited: tuple[bytes, bool] | None = None
+        escaped = False
         while True:
             line = await source.lines.readline()
             if line is None:
@@ -240,7 +244,12 @@ async def run_input(
             check_memory(size)
             text += decode_text(line) + "\n"
             rows += 1
-            if awaited is not None and not _closes_body(line, awaited):
+            joined, escaped = escaped, ends_escaped(line)
+            if (
+                awaited is not None
+                and not joined
+                and not _closes_body(line, awaited)
+            ):
                 continue
             tree = _parse_input(text, session)
             parsed = rows
@@ -260,6 +269,8 @@ async def run_input(
         io = await execute(text)
         stdout.append(await io.materialize_stdout())
         stderr.append(await io.materialize_stderr())
+        kept += len(stdout[-1]) + len(stderr[-1])
+        check_memory(kept)
         row += rows
         if commands or session.shell_exited:
             status = io.exit_code
