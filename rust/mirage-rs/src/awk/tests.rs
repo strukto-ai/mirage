@@ -146,6 +146,7 @@ fn strings_and_regexes() {
     );
     assert_eq!(run("$0 ~ /a{2}/", "aa\na\n"), "aa\n");
     assert_eq!(run("{gsub(/\\302\\240/, \" \")}1", "A\u{a0}B\n"), "A B\n");
+    assert_eq!(run("{gsub(/^a.*z|b|z/, \"_\")}1", "baXz\n"), "_aX_\n");
     assert_eq!(
         run("{print match($0, /ab|abcd/), RLENGTH}", "xabcd\n"),
         "2 4\n"
