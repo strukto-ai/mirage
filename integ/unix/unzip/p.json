@@ -271,7 +271,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mkdir -p /data/unzip-brackets && cd /data/unzip-brackets && printf types > '[Content_Types].xml' && printf other > other.xml && zip -q book.zip '[Content_Types].xml' other.xml && unzip -p book.zip '\\[Content_Types\\].xml' && unzip -p book.zip '*.xml' -x '\\[Content_Types\\].xml'",
+      "command": "mkdir -p /data/unzip-brackets && printf types > '/data/unzip-brackets/[Content_Types].xml' && printf other > /data/unzip-brackets/other.xml && zip -q -j /data/unzip-brackets/book.zip '/data/unzip-brackets/[Content_Types].xml' /data/unzip-brackets/other.xml && unzip -p /data/unzip-brackets/book.zip '\\[Content_Types\\].xml' && unzip -p /data/unzip-brackets/book.zip '*.xml' -x '\\[Content_Types\\].xml'",
       "expect": {
         "exit": 0,
         "stdout": "typesother",
