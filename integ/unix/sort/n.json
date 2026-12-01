@@ -267,6 +267,44 @@
       "flags": [
         "n"
       ]
+    },
+    {
+      "id": "sort_n_orders_numbers_too_long_for_a_word_among_short_ones",
+      "seq": 110000231,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf '%s\\n' 123456789012345678 -0.5 99.606 '  42' 99.61 007 -7.04 1234567.12345678 abc -0 12345678901234 123456789012345677 -123456789012345678 .5 42 | sort -n",
+      "expect": {
+        "exit": 0,
+        "stdout": "-123456789012345678\n-7.04\n-0.5\n-0\nabc\n.5\n007\n  42\n42\n99.606\n99.61\n1234567.12345678\n12345678901234\n123456789012345677\n123456789012345678\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n"
+      ]
     }
   ]
 }
