@@ -130,6 +130,53 @@ mod tests {
         assert_eq!(run(old, new), "equal 0 3 0 3\ninsert 3 3 3 8\n");
     }
 
+    // git counts a line too common to anchor a match once the other file
+    // holds it 1 << ceil(bits / 2) times, bits being the bit length of its
+    // own file's line count: 8 for these 16 lines, where a square root gives
+    // 4, so the four blank lines stay matched.
+    #[test]
+    fn a_line_turns_common_at_git_s_limit() {
+        let old = "\n\na\n\nb\nc\nd\ne\nf\ng\nh\ni\nb\n\nj\nk\n";
+        assert_eq!(
+            run(old, "\n\n\n\n"),
+            "equal 0 2 0 2\ndelete 2 3 2 2\nequal 3 4 2 3\ndelete 4 13 3 3\n\
+             equal 13 14 3 4\ndelete 14 16 4 4\n"
+        );
+    }
+
+    // git counts how often a line occurs over the whole files, the shared
+    // opening a included, which moves the b it keeps to the last one.
+    #[test]
+    fn how_common_a_line_is_counts_the_shared_edges() {
+        assert_eq!(
+            run("a\na\nb\nb\nc\n", "a\nb\n"),
+            "equal 0 1 0 1\ndelete 1 3 1 1\nequal 3 4 1 2\ndelete 4 5 2 2\n"
+        );
+    }
+
+    // Myers' two searches meet on the forward one when the lengths differ by
+    // an odd count, and on the backward one otherwise.
+    #[test]
+    fn the_searches_meet_where_the_length_parity_says() {
+        assert_eq!(
+            run("\na\n\n\nb\n\n", "\n\n\na\n"),
+            "equal 0 1 0 1\ndelete 1 3 1 1\nequal 3 4 1 2\ndelete 4 5 2 2\n\
+             equal 5 6 2 3\ninsert 6 6 3 4\n"
+        );
+    }
+
+    // git drops a common line from the match when unmatched lines run on both
+    // sides of it and outnumber three times the common ones among them, the
+    // line itself counted on each side.
+    #[test]
+    fn a_common_line_counts_itself_on_both_sides() {
+        assert_eq!(
+            run("\n\n\n\n", "a\nb\n\nc\nd\n\ne\nf\ng\nh\ni\n\nj\n"),
+            "insert 0 0 0 2\nequal 0 1 2 3\ninsert 1 1 3 5\nequal 1 2 5 6\n\
+             insert 2 2 6 11\nequal 2 3 11 12\nreplace 3 4 12 13\n"
+        );
+    }
+
     #[test]
     fn a_short_input_is_refused() {
         let mut stream = open(b"{\"before\":5}").unwrap();

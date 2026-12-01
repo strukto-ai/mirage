@@ -288,12 +288,24 @@ impl Diff {
         let added = &mut self.added[range];
         match algorithm {
             Algorithm::Histogram => histogram::diff(before, after, removed, added, num_tokens),
-            Algorithm::Myers => {
-                myers::diff_whole(before, after, whole_before, whole_after, removed, added, false)
-            }
-            Algorithm::MyersMinimal => {
-                myers::diff_whole(before, after, whole_before, whole_after, removed, added, true)
-            }
+            Algorithm::Myers => myers::diff_whole(
+                before,
+                after,
+                whole_before,
+                whole_after,
+                removed,
+                added,
+                false,
+            ),
+            Algorithm::MyersMinimal => myers::diff_whole(
+                before,
+                after,
+                whole_before,
+                whole_after,
+                removed,
+                added,
+                true,
+            ),
         }
     }
 

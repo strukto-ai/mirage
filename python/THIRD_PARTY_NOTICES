@@ -3842,6 +3842,7 @@ limitations under the License.
 ------------------------------------------------------------------------
 
 Apache License 2.0, used by:
+- imara-diff 0.2.0 (https://github.com/pascalkuthe/imara-diff)
 - arrayvec 0.7.8 (https://github.com/bluss/arrayvec)
 - base64 0.23.1 (https://github.com/marshallpierce/rust-base64)
 - bitflags 2.13.2 (https://github.com/bitflags/bitflags)
@@ -3861,7 +3862,6 @@ Apache License 2.0, used by:
 - hashbrown 0.17.1 (https://github.com/rust-lang/hashbrown)
 - hashify 0.2.9 (https://github.com/stalwartlabs/hashify)
 - heck 0.5.0 (https://github.com/withoutboats/heck)
-- imara-diff 0.2.0 (https://github.com/pascalkuthe/imara-diff)
 - indexmap 2.14.2 (https://github.com/indexmap-rs/indexmap)
 - jpeg-decoder 0.3.2 (https://github.com/image-rs/jpeg-decoder)
 - js-sys 0.3.107 (https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys)
