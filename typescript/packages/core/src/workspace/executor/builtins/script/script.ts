@@ -17,6 +17,7 @@ import type { RedirectResult } from '../../../../context/session_context.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
 import type { SharedInput } from '../../../../io/async_line_iterator.ts'
 import { checkMemory } from '../../../../io/memory.ts'
+import { asyncChain } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import { parseShell } from '../../../../rs/shell.ts'
@@ -211,59 +212,62 @@ export async function runInput(
   // What it runs sets the flag as the shell ends, so each read is live.
   const exited = (): boolean => session.shellExited
   while (!exited()) {
-    let text = ''
-    let size = 0
-    let rows = 0
-    let parsed = 0
     let tree: ShellTree | null = null
-    let awaited: ShellTree['awaits'] = null
-    let escaped = false
-    for (;;) {
-      const line = await source.lines.readline(signal ?? undefined)
-      if (line === null) break
-      size += line.byteLength + 1
-      checkMemory(size)
-      const decoded = decodeText(line)
-      text += `${decoded}\n`
-      rows += 1
-      const joined = escaped
-      escaped = endsEscaped(decoded)
-      if (awaited !== null && !joined && !closesBody(decoded, awaited)) continue
+    try {
+      let text = ''
+      let size = 0
+      let rows = 0
+      let parsed = 0
+      let awaited: ShellTree['awaits'] = null
+      let escaped = false
+      for (;;) {
+        const line = await source.lines.readline(signal ?? undefined)
+        if (line === null) break
+        size += line.byteLength + 1
+        checkMemory(size)
+        const decoded = decodeText(line)
+        text += `${decoded}\n`
+        rows += 1
+        const joined = escaped
+        escaped = endsEscaped(decoded)
+        if (awaited !== null && !joined && !closesBody(decoded, awaited)) continue
+        tree?.dispose()
+        tree = parseInput(text, session)
+        parsed = rows
+        awaited = tree.awaits
+        if (!tree.readsOn) break
+      }
+      if (tree === null) break
+      if (parsed !== rows) {
+        tree.dispose()
+        tree = parseInput(text, session)
+      }
+      const commands = tree.rootNode.children.some(
+        (child) => child.isNamed && child.type !== NT.COMMENT,
+      )
+      const held = snapshotStatus(session)
+      session.parseFrom = row
+      const io = await execute(text)
+      const out = await io.materializeStdout()
+      const err = await io.materializeStderr()
+      stdout.push(out)
+      stderr.push(err)
+      kept += out.byteLength + err.byteLength
+      checkMemory(kept)
+      row += rows
+      if (commands || exited()) status = io.exitCode
+      else restoreStatus(session, held, session.statusWriter)
+      if (io.decision !== null) decision = io.decision
+      const refusal = tree.error
+      if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
+    } finally {
       tree?.dispose()
-      tree = parseInput(text, session)
-      parsed = rows
-      awaited = tree.awaits
-      if (!tree.readsOn) break
     }
-    if (tree === null) break
-    if (parsed !== rows) {
-      tree.dispose()
-      tree = parseInput(text, session)
-    }
-    const commands = tree.rootNode.children.some(
-      (child) => child.isNamed && child.type !== NT.COMMENT,
-    )
-    const held = snapshotStatus(session)
-    session.parseFrom = row
-    const io = await execute(text)
-    const out = await io.materializeStdout()
-    const err = await io.materializeStderr()
-    stdout.push(out)
-    stderr.push(err)
-    kept += out.byteLength + err.byteLength
-    checkMemory(kept)
-    row += rows
-    if (commands || exited()) status = io.exitCode
-    else restoreStatus(session, held, session.statusWriter)
-    if (io.decision !== null) decision = io.decision
-    const refusal = tree.error
-    tree.dispose()
-    if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
   }
-  const out = concat(stdout)
+  const written = stdout.filter((chunk) => chunk.byteLength > 0)
   const err = concat(stderr)
   return new IOResult({
-    stdout: out.length > 0 ? out : null,
+    stdout: written.length > 0 ? asyncChain(written) : null,
     stderr: err.length > 0 ? err : null,
     exitCode: status,
     decision,
