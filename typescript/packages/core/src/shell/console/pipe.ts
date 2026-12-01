@@ -44,11 +44,18 @@ export class PipeConsole extends JobConsole {
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    if (
+      channel === Channel.STDERR &&
+      !this.pipeStderr &&
+      this.ordered &&
+      this.errors !== undefined
+    ) {
+      // The wait can see the pipeline fail and go quiet, so where the stderr
+      // goes is decided after it.
+      await this.pipe.drain()
+    }
     if (channel === Channel.STDERR && !this.pipeStderr && this.errors !== undefined) {
-      if (!this.finished && !this.store.closed) {
-        if (this.ordered) await this.pipe.drain()
-        await this.errors.emit(channel, data)
-      }
+      if (!this.finished && !this.store.closed) await this.errors.emit(channel, data)
     } else if (channel !== Channel.STDOUT && !this.pipeStderr) {
       if (channel === Channel.STDERR) {
         this.held += data.byteLength

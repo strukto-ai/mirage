@@ -57,10 +57,17 @@ class PipeConsole(JobConsole):
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel == Channel.STDOUT or self._pipe_stderr:
             await self._pipe.write(data)
-        elif channel == Channel.STDERR and self._errors is not None:
+            return
+        if (
+            channel == Channel.STDERR
+            and self._ordered
+            and self._errors is not None
+        ):
+            # The wait can see the pipeline fail and go quiet, so where
+            # the stderr goes is decided after it.
+            await self._pipe.drain()
+        if channel == Channel.STDERR and self._errors is not None:
             if not self.finished and not self.store.closed:
-                if self._ordered:
-                    await self._pipe.drain()
                 await self._errors.emit(channel, data)
         else:
             if channel == Channel.STDERR:
