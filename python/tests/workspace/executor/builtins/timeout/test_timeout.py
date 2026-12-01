@@ -486,15 +486,17 @@ async def test_output_goes_out_as_the_command_writes_it():
 
 # timeout signals its command's whole process group, so the jobs the
 # command started end at the deadline too; --foreground signals the
-# command alone, and a job ignores INT.
+# command alone, and a job ignores INT. The two deadlines a job outlives
+# give its shell a second to reach its `&`: a shell signalled before it
+# has forked leaves no job, and at 0.05 a loaded runner got there first.
 @pytest.mark.asyncio
 async def test_the_deadline_stops_the_jobs_its_command_started():
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         io = await ws.shell(
             "timeout 0.05 sh -c 'sleep 30 & sleep 30'; echo $?; "
-            "timeout --foreground 0.05 sh -c 'sleep 31 & sleep 30'; "
-            "echo $?; timeout -s INT 0.05 sh -c 'sleep 32 & sleep 30'; "
+            "timeout --foreground 1 sh -c 'sleep 31 & sleep 30'; "
+            "echo $?; timeout -s INT 1 sh -c 'sleep 32 & sleep 30'; "
             "echo $?; ps -o args"
         )
         out = (await io.stdout_str()).splitlines()
