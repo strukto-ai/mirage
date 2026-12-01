@@ -32,7 +32,7 @@ from mirage.cli import ssh as ssh_module
 from mirage.cli import tools as tools_module
 from mirage.cli import vfs as vfs_module
 from mirage.cli import workspace as workspace_module
-from mirage.cli.client import DaemonUnreachable
+from mirage.cli.client import DaemonUnreachable, request_failed
 from mirage.cli.credentials import ContextError, LoginError
 from mirage.cli.env import ENV_CONTEXT
 from mirage.cli.settings import is_local_url
@@ -114,10 +114,7 @@ def main(argv: list[str] | None = None) -> None:
         url = e.request.url
         if is_local_url(str(url)):
             raise
-        origin = url.copy_with(
-            path="", query=None, fragment=None, username=None, password=None
-        )
-        typer.echo(f"Request to {origin} failed", err=True)
+        typer.echo(str(request_failed(url)), err=True)
         raise SystemExit(1) from e
 
 

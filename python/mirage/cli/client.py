@@ -60,6 +60,13 @@ class DaemonUnreachable(RuntimeError):
     pass
 
 
+def request_failed(url: str | httpx.URL) -> DaemonUnreachable:
+    origin = httpx.URL(url).copy_with(
+        path="", query=None, fragment=None, username=None, password=None
+    )
+    return DaemonUnreachable(f"Request to {origin} failed")
+
+
 class DaemonClient:
     """Thin httpx wrapper around the Mirage daemon REST API.
 

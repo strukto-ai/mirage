@@ -12,6 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import os
+import socket
+
 import httpx
 import pytest
 
@@ -56,6 +59,27 @@ def test_remote_machine_list_network_failure_is_one_line(
     assert output.out == ""
     assert output.err == f"Request to {url} failed\n"
     assert requests == [("GET", "/v1/machines")]
+
+
+@pytest.mark.parametrize(
+    "args", [["shell", "-w", "demo", "-c", "pwd"], ["ssh-proxy", "demo"]]
+)
+def test_remote_stream_or_tunnel_connection_failure_is_one_line(
+    home, monkeypatch, capfd, args
+):
+    with socket.socket() as port, open(os.devnull) as stdin:
+        port.bind(("127.0.0.1", 0))
+        url = f"http://[::ffff:127.0.0.1]:{port.getsockname()[1]}"
+        monkeypatch.setenv("MIRAGE_DAEMON_URL", url)
+        monkeypatch.setenv("NO_PROXY", "*")
+        monkeypatch.setattr("sys.stdin", stdin)
+        with pytest.raises(SystemExit) as exc:
+            main_module.main(args)
+
+    assert exc.value.code == 1
+    output = capfd.readouterr()
+    assert output.out == ""
+    assert output.err == f"Request to {url} failed\n"
 
 
 def test_an_unknown_context_is_one_line_and_exit_two(home, capsys):

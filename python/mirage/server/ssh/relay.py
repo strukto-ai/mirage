@@ -32,6 +32,10 @@ class TunnelRefused(Exception):
     """The server would not open the tunnel."""
 
 
+class TunnelConnectFailed(OSError):
+    """The transport failed before opening the tunnel."""
+
+
 def refusal_message(body: bytes | None) -> str:
     """The message of an upgrade's error body, or the body's text when it
     is not the server's JSON error.
@@ -63,6 +67,7 @@ async def relay_ssh(url: str, headers: dict[str, str]) -> None:
 
     Raises:
         TunnelRefused: the server answered the upgrade with an error.
+        TunnelConnectFailed: the connection or handshake failed.
     """
     try:
         ws = await connect(
@@ -72,6 +77,8 @@ async def relay_ssh(url: str, headers: dict[str, str]) -> None:
         status = exc.response.status_code
         detail = refusal_message(exc.response.body)
         raise TunnelRefused(f"the server refused: {status} {detail}") from exc
+    except OSError as exc:
+        raise TunnelConnectFailed(str(exc)) from exc
 
     async def upload() -> None:
         loop = asyncio.get_running_loop()

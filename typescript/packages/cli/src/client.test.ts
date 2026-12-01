@@ -116,6 +116,30 @@ describe('DaemonClient spawn config validation', () => {
     }
   })
 
+  it.each([{ args: ['shell', '-w', 'demo', '-c', 'pwd'] }, { args: ['ssh-proxy', 'demo'] }])(
+    'prints one line when a remote connection is refused ($args)',
+    async ({ args }) => {
+      const server = createNetServer()
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      const { port } = server.address() as AddressInfo
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve()
+        }),
+      )
+      const url = `http://[::ffff:7f00:1]:${String(port)}`
+      const result = await runCli(args, {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+        NO_PROXY: '*',
+      })
+
+      expect(result.code).toBe(1)
+      expect(result.stdout).toBe('')
+      expect(result.stderr).toBe(`Request to ${url} failed\n`)
+    },
+  )
+
   it('passes the default probe timeout for a local daemon', async () => {
     const local = new DaemonClient({
       context: 'local',

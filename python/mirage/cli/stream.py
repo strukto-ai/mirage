@@ -12,8 +12,9 @@ from urllib.request import getproxies_environment, proxy_bypass
 
 import aiohttp
 
-from mirage.cli.client import DaemonClient
+from mirage.cli.client import DaemonClient, request_failed
 from mirage.cli.output import error_message, exit_code_from_response
+from mirage.cli.settings import is_local_url
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.shell.constants import INTERRUPTED_STATUS
 from mirage.types import Matched, PolicyDecision
@@ -287,6 +288,8 @@ async def stream_shell(
                     response.content.iter_chunked(CHUNK_SIZE), stdout, stderr
                 )
     except aiohttp.ClientError as exc:
+        if not is_local_url(client.settings.url):
+            raise request_failed(url) from exc
         raise RuntimeError(f"daemon stream failed: {exc}") from exc
     if terminal["status"] == "failed":
         raise RuntimeError(f"shell failed: {terminal['error']}")

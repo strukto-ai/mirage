@@ -25,6 +25,11 @@ export class TunnelRefused extends Error {
   }
 }
 
+/** The transport failed before opening the tunnel. */
+export class TunnelConnectFailed extends Error {
+  override readonly name = 'TunnelConnectFailed'
+}
+
 /**
  * The message of an upgrade's error body, or the body's text when it is
  * not the server's JSON error. Mirrors Python's `refusal_message`.
@@ -46,7 +51,7 @@ export function refusalMessage(body: string): string {
  * over the server's HTTPS port, logged in by the bearer token instead of a
  * key. `url` is the workspace's `/v1/workspaces/:id/ssh` URL as `ws://` or
  * `wss://`. Rejects with `TunnelRefused` when the server answers the
- * upgrade with an error.
+ * upgrade with an error, and `TunnelConnectFailed` on a transport failure.
  */
 export async function relaySsh(url: string, headers: Record<string, string>): Promise<void> {
   const ws = new WebSocket(url, { headers, perMessageDeflate: false })
@@ -86,7 +91,9 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
         )
       })
     })
-    ws.once('error', reject)
+    ws.once('error', (cause) => {
+      reject(new TunnelConnectFailed(cause.message, { cause }))
+    })
   })
   const forward = (chunk: Buffer): void => {
     process.stdin.pause()

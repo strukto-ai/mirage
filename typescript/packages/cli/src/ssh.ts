@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Command } from 'commander'
-import { makeClient } from './client.ts'
+import { makeClient, requestFailed } from './client.ts'
 import { fail } from './output.ts'
 
 /**
@@ -55,11 +55,13 @@ async function sshProxyCmd(workspace: string): Promise<void> {
   const token = await client.token()
   const url = `ws${base.slice('http'.length)}/v1/workspaces/${encodeURIComponent(workspace)}/ssh`
   const headers: Record<string, string> = token === '' ? {} : { Authorization: `Bearer ${token}` }
-  const { TunnelRefused, relaySsh } = await import('@struktoai/mirage-server/ssh/relay')
+  const { TunnelConnectFailed, TunnelRefused, relaySsh } =
+    await import('@struktoai/mirage-server/ssh/relay')
   try {
     await relaySsh(url, headers)
   } catch (error) {
     if (error instanceof TunnelRefused) fail(`ssh-proxy: ${error.message}`)
+    if (error instanceof TunnelConnectFailed) throw requestFailed(base, error)
     throw error
   }
 }

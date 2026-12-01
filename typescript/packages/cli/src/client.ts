@@ -45,6 +45,10 @@ export class DaemonUnreachable extends Error {
   override readonly name = 'DaemonUnreachable'
 }
 
+export function requestFailed(url: string, cause: unknown): DaemonUnreachable {
+  return new DaemonUnreachable(`Request to ${new URL(url).origin} failed`, { cause })
+}
+
 export class DaemonClient {
   readonly settings: DaemonSettings
   private refreshing: Promise<string> | undefined
@@ -176,8 +180,7 @@ export class DaemonClient {
         !isLocalUrl(this.settings.url) &&
         ((code !== undefined && code !== 'ERR_INVALID_URL') || aborted)
       ) {
-        const { origin } = new URL(this.settings.url)
-        throw new DaemonUnreachable(`Request to ${origin} failed`, { cause: err })
+        throw requestFailed(this.settings.url, err)
       }
       throw err
     }
