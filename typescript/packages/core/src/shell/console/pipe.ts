@@ -21,8 +21,11 @@ import { Channel } from './types.ts'
  * Route a shell's piped channels through the shared bounded byte pipe.
  * Stderr that is not piped goes on to `errors` as it is written, as a
  * pipeline stage's goes to the shell's own fd 2, or is kept here, checked
- * against the workspace's memory, when there is none. Mirrors Python's
- * `PipeConsole`.
+ * against the workspace's memory, when there is none. `ordered` is the last
+ * stage's, whose stdout reaches the shell's own fd as bash writes it there
+ * directly: stderr waits until the stdout written before it has been read,
+ * so the two keep their order where they meet (`{ a | b; } 2>&1`). Mirrors
+ * Python's `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
@@ -34,6 +37,7 @@ export class PipeConsole extends JobConsole {
     bufferBytes = CAPACITY,
     gate: (() => Promise<void> | null) | null = null,
     private errors?: JobConsole,
+    private readonly ordered = false,
   ) {
     super()
     this.pipe = new BytePipe(bufferBytes, false, gate)
@@ -41,7 +45,10 @@ export class PipeConsole extends JobConsole {
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     if (channel === Channel.STDERR && !this.pipeStderr && this.errors !== undefined) {
-      if (!this.finished && !this.store.closed) await this.errors.emit(channel, data)
+      if (!this.finished && !this.store.closed) {
+        if (this.ordered) await this.pipe.drain()
+        await this.errors.emit(channel, data)
+      }
     } else if (channel !== Channel.STDOUT && !this.pipeStderr) {
       if (channel === Channel.STDERR) {
         this.held += data.byteLength

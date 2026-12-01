@@ -245,3 +245,25 @@ async def test_a_stage_stderr_streams_as_it_is_written():
         ("stdout", b"o1\n"),
         ("stdout", b"o2\n"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "{ echo 1; echo e >&2; echo 3; }",
+        "( echo 1; echo e >&2; echo 3 )",
+        "{ cat /dev/null; echo 1; echo e >&2; echo 3; }",
+        "while :; do echo 1; echo e >&2; echo 3; break; done",
+    ],
+)
+async def test_the_last_stage_keeps_its_stdout_and_stderr_in_order(stage):
+    # The last stage writes to the shell's own fds as bash's does, so under
+    # a `2>&1` around the pipeline what it prints keeps its order (bash
+    # 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("{ true | " + stage + "; } 2>&1")
+        assert await io.stdout_str() == "1\ne\n3\n"
+    finally:
+        await ws.close()

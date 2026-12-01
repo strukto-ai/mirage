@@ -54,6 +54,7 @@ from mirage.shell.constants import (
     FD_STDIN,
     FD_STDOUT,
     OUTPUT_ONLY_BUILTINS,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import (
@@ -94,6 +95,7 @@ from mirage.workspace.executor.builtins.exec.constants import (
     TO_STDIN,
     TO_STDOUT,
 )
+from mirage.workspace.executor.builtins.shared import builtin_error
 from mirage.workspace.executor.control import (
     Unwinding,
     carried,
@@ -107,6 +109,7 @@ from mirage.workspace.executor.create import (
     write_description,
 )
 from mirage.workspace.executor.statement import write_error_line
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
@@ -1744,10 +1747,22 @@ async def _handle_redirect(
 
             except PipeClosed:
                 # SIGPIPE ends a forked writer alone; a builtin's write,
-                # in a function or a group too, is the shell's, which dies.
-                if not forked:
+                # in a function or a group too, is the shell's, which dies,
+                # unless the shell ignores PIPE: then the write fails, the
+                # builtin says so on its own stderr and ends with 1.
+                if forked:
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                elif name and SIGPIPE in ignored_signals(session):
+                    try:
+                        await recorder.emit(
+                            Channel.STDERR,
+                            builtin_error(name, "write error: Broken pipe"),
+                        )
+                    except PipeClosed:
+                        logger.debug("%s: its stderr is the closed pipe", name)
+                    io = IOResult(exit_code=1)
+                else:
                     raise ExitSignal(SIGPIPE_STATUS) from None
-                io = IOResult(exit_code=SIGPIPE_STATUS)
                 await recorder.finish_writer()
     except Unwinding as sig:
         unwound, io = sig, IOResult()

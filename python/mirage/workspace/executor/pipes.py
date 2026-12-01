@@ -188,6 +188,7 @@ async def handle_pipe(
             buffer_bytes,
             while_paused,
             sink,
+            ordered=i == len(commands) - 1,
         )
         for i in range(len(commands))
     ]
