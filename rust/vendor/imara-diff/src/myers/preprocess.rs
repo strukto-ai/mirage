@@ -28,7 +28,7 @@ pub fn preprocess<'a>(
 /// `bits` being `len`'s bit length, at most `MAX_EQLIMIT` (git 2.50).
 fn common_limit(len: usize) -> u32 {
     let bits = usize::BITS - len.leading_zeros();
-    (1u64 << bits.div_ceil(2)).min(u64::from(MAX_EQLIMIT)) as u32
+    (1u64 << ((bits + 1) / 2)).min(u64::from(MAX_EQLIMIT)) as u32
 }
 
 /// How often each token occurs, in the whole file.

@@ -165,6 +165,13 @@ mod tests {
         );
     }
 
+    // Deleting a and either blank line beside it, git keeps the first: the
+    // slider counts the blank lines after a split, not where the split is.
+    #[test]
+    fn a_deletion_between_blank_lines_keeps_the_first() {
+        assert_eq!(run("\na\n\n", "\n"), "equal 0 1 0 1\ndelete 1 3 1 1\n");
+    }
+
     // git drops a common line from the match when unmatched lines run on both
     // sides of it and outnumber three times the common ones among them, the
     // line itself counted on each side.

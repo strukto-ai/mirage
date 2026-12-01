@@ -1,3 +1,7 @@
+// imara-diff 0.2.0 (Apache-2.0), https://github.com/pascalkuthe/imara-diff.
+// Changed for Mirage: the forward search's snake check compares the tokens that
+// end at the candidate, as the backward one compares those that start there.
+
 use std::ptr::NonNull;
 
 use crate::myers::slice::FileSlice;
@@ -230,8 +234,8 @@ impl<const BACK: bool> MiddleSnakeSearch<BACK> {
                 } else {
                     file1.tokens[..token_idx1 as usize]
                         .iter()
-                        .zip(&file2.tokens[..token_idx2 as usize])
                         .rev()
+                        .zip(file2.tokens[..token_idx2 as usize].iter().rev())
                         .take(SNAKE_CNT as usize)
                         .all(|(token1, token2)| token1 == token2)
                 };

@@ -1,3 +1,7 @@
+// imara-diff 0.2.0 (Apache-2.0), https://github.com/pascalkuthe/imara-diff.
+// Changed for Mirage: a split followed only by blank lines counts the blank lines
+// after it, and the end-of-file penalty goes to a split at the end of the file.
+
 use std::cmp::Ordering;
 use std::hash::Hash;
 use std::ops::{Add, Range};
@@ -139,6 +143,7 @@ pub struct Indents {
     leading_blanks: u8,
     /// How many lines after the line following the split are blank?
     trailing_blanks: u8,
+    at_eof: bool,
 }
 
 const MAX_BLANKS: usize = 20;
@@ -185,7 +190,7 @@ impl Indents {
                         }
                     }
                 })
-                .unwrap_or((token_idx, IndentLevel::BLANK))
+                .unwrap_or((tokens.len() - token_idx - 1, IndentLevel::BLANK))
         };
         let indent = tokens
             .get(token_idx)
@@ -196,6 +201,7 @@ impl Indents {
             next_indent: indent_next_line,
             leading_blanks: leading_blank_lines as u8,
             trailing_blanks: trailing_blank_lines as u8,
+            at_eof,
         }
     }
 
@@ -204,7 +210,7 @@ impl Indents {
         if self.prev_indent == IndentLevel::BLANK && self.leading_blanks == 0 {
             penalty += START_OF_FILE_PENALTY;
         }
-        if self.next_indent == IndentLevel::BLANK && self.trailing_blanks == 0 {
+        if self.at_eof {
             penalty += END_OF_FILE_PENALTY;
         }
 

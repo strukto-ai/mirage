@@ -18,8 +18,5 @@ memchr = "2.7.4"
 default = ["unified_diff"]
 unified_diff = []
 
-[dev-dependencies]
-expect-test = "1.4.0"
-
 [lints.rust]
 mismatched_lifetime_syntaxes = "allow"

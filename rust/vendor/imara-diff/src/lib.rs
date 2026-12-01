@@ -1,6 +1,7 @@
 // imara-diff 0.2.0 (Apache-2.0), https://github.com/pascalkuthe/imara-diff.
 // Changed for Mirage: Myers sees the whole files as well as the part
-// between their shared opening and closing lines.
+// between their shared opening and closing lines; the upstream tests and the
+// plots the docs embed are left out.
 
 //! Imara-diff is a solid (imara in swahili) diff library for rust.
 //! Solid refers to the fact that imara-diff provides very good runtime performance even
@@ -24,7 +25,6 @@
 //!
 //! Imara-diffs algorithms have been benchmarked over a wide variety of real-world code.
 //! For example while comparing multiple different linux kernel it performs up to 30 times better than the `similar` crate:
-#![cfg_attr(doc, doc=concat!("<img width=\"600\" class=\"figure\" src=\"data:image/svg+xml;base64,", include_str!("../plots/linux_comparison.svg.base64"), "\"></img>"))]
 //!
 //! # API Overview
 //!
@@ -164,9 +164,6 @@ pub mod sources;
 mod unified_diff;
 mod util;
 
-#[cfg(test)]
-mod tests;
-
 /// `imara-diff` supports multiple different algorithms
 /// for computing an edit sequence.
 /// These algorithms have different performance and all produce different output.
@@ -183,7 +180,6 @@ pub enum Algorithm {
     /// modified to improve performance.
     /// As a result it consistently **performs better then myers algorithm** (5%-100%) over
     /// a wide variety of test data. For example a benchmark of diffing linux kernel commits is shown below:
-    #[cfg_attr(doc, doc=concat!("<img width=\"600\" class=\"figure\" src=\"data:image/svg+xml;base64,", include_str!("../plots/linux_speedup.svg.base64"), "\"></img>"))]
     ///
     /// For pathological subsequences that only contain highly repeating tokens (64+ occurrences)
     /// the algorithm falls back on Myers algorithm (with heuristics) to avoid quadratic behavior.

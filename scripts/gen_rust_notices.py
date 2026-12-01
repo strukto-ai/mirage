@@ -16,6 +16,7 @@ ADAPTED = [
     ROOT / "licenses/third_party/go-gh.txt",
     ROOT / "licenses/third_party/go.txt",
     ROOT / "licenses/third_party/gojq.txt",
+    ROOT / "licenses/third_party/imara-diff.txt",
     ROOT / "licenses/third_party/jq.txt",
     ROOT / "licenses/third_party/nfsserve.txt",
     ROOT / "licenses/third_party/officecli.txt",

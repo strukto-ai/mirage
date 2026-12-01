@@ -255,6 +255,8 @@ cache-keys = [
   { file = "../rust/mirage-rs/src/generated/*.dfa" },
   { file = "../rust/vendor/grep-regex/Cargo.toml" },
   { file = "../rust/vendor/grep-regex/src/**/*.rs" },
+  { file = "../rust/vendor/imara-diff/Cargo.toml" },
+  { file = "../rust/vendor/imara-diff/src/**/*.rs" },
 ]
 
 [dependency-groups]
