@@ -22,6 +22,7 @@ from typing import TextIO
 
 from tools.environments.base import BaseEnvironment
 
+from mirage.agents.hermes.ask import HermesAsk
 from mirage.agents.hermes.constants import SESSION_PREFIX
 from mirage.agents.hermes.credentials import SCOPE
 from mirage.utils.abort import MirageAbortError
@@ -106,6 +107,8 @@ class MirageEnvironment(BaseEnvironment):
         task_id (str): hermes task the sessions belong to.
         secrets (Mapping[str, str]): The keys hermes gave the workspace
             YAML, which its ``env:`` entries read when a line asks.
+        ask (HermesAsk): Lets a line through the Mirage rules hermes'
+            card approved for it.
 
     Raises:
         ValueError: the workspace does not grant ``processes: workspace``.
@@ -121,10 +124,12 @@ class MirageEnvironment(BaseEnvironment):
         timeout: int,
         task_id: str,
         secrets: Mapping[str, str],
+        ask: HermesAsk,
     ) -> None:
         super().__init__(cwd=cwd, timeout=timeout)
         self._ws = workspace
         self._secrets = secrets
+        self._ask = ask
         self._ws._sync_bridge.attach()
         self._prefix = f"{SESSION_PREFIX}{task_id}-{self._session_id}-"
         self._lock = threading.Lock()
@@ -140,6 +145,12 @@ class MirageEnvironment(BaseEnvironment):
                 "another session"
             )
         self.init_session()
+
+    @property
+    def session_ids(self) -> tuple[str, ...]:
+        """The Mirage sessions this task's lines run in."""
+        with self._lock:
+            return tuple(self._sessions)
 
     async def _create_session(self, session_id: str) -> SessionState:
         SCOPE.set(self._secrets)
@@ -181,6 +192,7 @@ class MirageEnvironment(BaseEnvironment):
     ) -> LineProcess:
         stdin = stdin_data.encode() if stdin_data else None
         cancel = asyncio.Event()
+        approved = self._ask.take(self)
 
         async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
@@ -206,11 +218,13 @@ class MirageEnvironment(BaseEnvironment):
         def execute(process: LineProcess) -> int:
             try:
                 session_id = self._acquire()
+                self._ask.hold(session_id, approved)
                 try:
                     return self._ws._run_sync(
                         partial(run, session_id, process), "shell"
                     )
                 finally:
+                    self._ask.release(session_id)
                     self._release(session_id)
             except MirageAbortError:
                 return 130

@@ -14,6 +14,7 @@
 
 import asyncio
 import logging
+import os
 import threading
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -23,10 +24,13 @@ from typing import Any
 
 from agent.secret_scope import current_secret_scope_home, get_secret
 from agent.terminal_env_provider import TerminalEnvironmentProvider
+from hermes_cli.config import load_config_readonly
 from hermes_cli.plugins import PluginContext
 
+from mirage.agents.hermes.ask import HermesAsk, Served
 from mirage.agents.hermes.constants import (
     BACKEND,
+    EXPLAIN_TIMEOUT,
     SESSION_PREFIX,
     SETTING,
     SOURCE,
@@ -59,7 +63,8 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
     ``{from: env, key: NAME}`` read ``get_secret(NAME)`` on hermes'
     thread, and a YAML that would reach a key any other way is refused.
     A workspace closes once no profile uses its keys any more and no
-    task holds a session in it.
+    task holds a session in it. A workspace ``ask`` rule shows hermes'
+    own approval card (``HermesAsk``).
 
     Args:
         config_path (Callable[[], str | None]): Returns the workspace
@@ -81,6 +86,7 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._closed = False
+        self.ask = HermesAsk(self._served)
         # Registered after the thread pools' own hook, so it runs first.
         threading._register_atexit(self.close)  # type: ignore[attr-defined]
 
@@ -119,14 +125,18 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
                 timeout=timeout,
                 task_id=task_id,
                 secrets=values,
+                ask=self.ask,
             )
         finally:
-            with self._lock:
-                self._entering[key] -= 1
-                if not self._entering[key]:
-                    del self._entering[key]
-                if failed(built) and self._workspaces.get(key) is built:
-                    del self._workspaces[key]
+            self._leave(key, built)
+
+    def _leave(self, key: WorkspaceKey, built: Future[Workspace]) -> None:
+        with self._lock:
+            self._entering[key] -= 1
+            if not self._entering[key]:
+                del self._entering[key]
+            if failed(built) and self._workspaces.get(key) is built:
+                del self._workspaces[key]
 
     def _owner(self) -> asyncio.AbstractEventLoop:
         if self._loop is None:
@@ -178,11 +188,22 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
             if built is None:
                 # Awaited off the lock, so a slow build holds up no other task.
                 built = asyncio.run_coroutine_threadsafe(
-                    build_owned_workspace(config, values), self._owner()
+                    build_owned_workspace(config, values, self.ask),
+                    self._owner(),
                 )
                 self._workspaces[key] = built
             self._entering[key] = self._entering.get(key, 0) + 1
         return key, built, values
+
+    def _served(self) -> Served | None:
+        if not serves_terminal():
+            return None
+        key, built, _ = self._workspace()
+        try:
+            workspace = built.result(EXPLAIN_TIMEOUT)
+        finally:
+            self._leave(key, built)
+        return Served(workspace, str(key[0]), dict(key[1]))
 
     def _retire(self) -> None:
         serving = set(self._serving.values())
@@ -224,6 +245,14 @@ class MirageTerminalProvider(TerminalEnvironmentProvider):
             self._loop = self._thread = None
 
 
+def serves_terminal() -> bool:
+    """Whether hermes' terminal tool runs on this backend now."""
+    backend = os.environ.get("TERMINAL_ENV")
+    if backend is None:
+        backend = load_config_readonly().get("terminal", {}).get("backend")
+    return backend == BACKEND
+
+
 def failed(built: Future[Workspace]) -> bool:
     """Whether a workspace's build ended without one.
 
@@ -248,7 +277,7 @@ def in_use(workspace: Workspace) -> bool:
 
 
 async def build_owned_workspace(
-    config: WorkspaceConfig, secrets: Mapping[str, str]
+    config: WorkspaceConfig, secrets: Mapping[str, str], ask: HermesAsk
 ) -> Workspace:
     """Build the workspace a config describes and make the running loop
     its owner, so hermes' threads run its lines there.
@@ -257,9 +286,10 @@ async def build_owned_workspace(
         config (WorkspaceConfig): The workspace YAML, read through hermes.
         secrets (Mapping[str, str]): The values hermes gave for it, which
             its ``hermes`` pointers read.
+        ask (HermesAsk): Answers the workspace's ``ask`` rules.
     """
     SCOPE.set(secrets)
-    workspace = await build_workspace_from_config(config)
+    workspace = await build_workspace_from_config(config, on_ask=ask)
     workspace._sync_bridge.observe()
     return workspace
 
@@ -270,6 +300,8 @@ def register(ctx: PluginContext) -> None:
     Args:
         ctx (PluginContext): The plugin context hermes passes.
     """
-    ctx.register_terminal_environment_provider(
-        MirageTerminalProvider(partial(ctx.get_config, SETTING))
-    )
+    provider = MirageTerminalProvider(partial(ctx.get_config, SETTING))
+    ctx.register_terminal_environment_provider(provider)
+    ctx.register_hook("pre_tool_call", provider.ask.pre_tool_call)
+    ctx.register_hook("post_tool_call", provider.ask.post_tool_call)
+    ctx.register_middleware("tool_execution", provider.ask.tool_execution)

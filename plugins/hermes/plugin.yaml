@@ -4,6 +4,11 @@ version: 0.1.1
 description: Run hermes' terminal and file tools in a Mirage workspace (terminal.backend mirage).
 kind: backend
 requires_hermes: ">=0.23.3"
+provides_hooks:
+  - pre_tool_call
+  - post_tool_call
+provides_middleware:
+  - tool_execution
 python_dependencies:
   - "mirage-ai>=0.1.1,<0.2"
 config_schema:

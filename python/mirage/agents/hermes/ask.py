@@ -1,0 +1,411 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import asyncio
+import dataclasses
+import hashlib
+import logging
+import re
+import shlex
+import threading
+import weakref
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
+from typing import Protocol
+
+from gateway.session_context import get_session_env
+
+from mirage.agents.hermes.constants import (
+    EXPLAIN_SESSION,
+    EXPLAIN_TIMEOUT,
+    SESSION_KEY,
+    TOOL,
+)
+from mirage.agents.hermes.credentials import SCOPE
+from mirage.policy import Decision, Outcome, Scope
+from mirage.policy.types import (
+    Ask,
+    CommandExplanation,
+    CommandRule,
+    ShellExplanation,
+    ShellNode,
+)
+from mirage.types import JsonValue
+from mirage.workspace.node.inner_lines import Word, inner_lines
+from mirage.workspace.workspace import Workspace
+
+logger = logging.getLogger(__name__)
+
+CALL: ContextVar[str] = ContextVar("mirage_hermes_call", default="")
+
+DEFINITION = re.compile(r"\s*(function\s+\S+|[^\s()]+\s*\(\s*\))")
+
+
+class Located(Protocol):
+    """An environment, as far as its working directory and sessions."""
+
+    cwd: str
+
+    @property
+    def session_ids(self) -> tuple[str, ...]: ...
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Served:
+    """The workspace a Hermes profile runs in, as the provider built it.
+
+    Args:
+        workspace (Workspace): The workspace.
+        origin (str): The workspace YAML's path, naming it in grants.
+        secrets (Mapping[str, str]): The keys Hermes gave the YAML.
+    """
+
+    workspace: Workspace
+    origin: str
+    secrets: Mapping[str, str]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Grant:
+    """A card Hermes is showing, or has passed, for one terminal call.
+
+    Args:
+        session_key (str): The Hermes session the call belongs to.
+        rules (frozenset[CommandRule]): The Mirage rules it asks about.
+    """
+
+    session_key: str
+    rules: frozenset[CommandRule]
+
+
+def commands(
+    node: ShellNode | CommandExplanation,
+) -> Iterator[CommandExplanation]:
+    """Every command of an explained line, nested lines included.
+
+    Args:
+        node (ShellNode | CommandExplanation): Where to start.
+    """
+    if isinstance(node, CommandExplanation):
+        yield node
+    for child in node.children:
+        yield from commands(child)
+
+
+def hidden(
+    node: ShellNode | CommandExplanation,
+    defined: frozenset[str],
+    defining: bool = False,
+) -> bool:
+    """Whether a line runs something its explanation cannot show: a
+    script, a sourced file, an ``eval`` of a variable, a command word
+    built as it runs, or a function or alias an earlier line defined.
+
+    Args:
+        node (ShellNode | CommandExplanation): Where to start.
+        defined (frozenset[str]): The functions and aliases the task's
+            sessions hold, whose bodies the explanation cannot see.
+        defining (bool): Whether ``node`` sits in a function definition,
+            whose body is explained where the function runs.
+    """
+    if isinstance(node, CommandExplanation):
+        if node.command in defined:
+            return True
+        words = [Word(word.text, word.text) for word in node.words[1:]]
+        if not node.children and inner_lines(node.command, words):
+            return True
+    elif node.type == "group" and DEFINITION.match(node.text):
+        defining = True
+    elif node.type == "command" and not defining:
+        return True
+    return any(hidden(child, defined, defining) for child in node.children)
+
+
+def asked_rules(
+    explained: ShellExplanation, defined: frozenset[str] = frozenset()
+) -> frozenset[CommandRule]:
+    """The rules a line would ask about that nothing covers yet.
+
+    Empty when a card would not help or could not tell the whole story:
+    a command would be refused anyway, an ask names no document rule a
+    grant could match, or the line runs something explain cannot show,
+    whose asks a grant for the visible ones would let through.
+
+    Args:
+        explained (ShellExplanation): The line, explained.
+        defined (frozenset[str]): The functions and aliases the task's
+            sessions hold.
+    """
+    if explained.outcome is Outcome.DENY or hidden(explained.node, defined):
+        return frozenset()
+    rules: set[CommandRule] = set()
+    for node in commands(explained.node):
+        if node.outcome is Outcome.DENY:
+            return frozenset()
+        if node.outcome is not Outcome.ASK or node.decision is None:
+            continue
+        for answer in node.answers:
+            if not isinstance(answer, Ask):
+                continue
+            if answer.rule is None:
+                return frozenset()
+            rules.update(answer.rules or (answer.rule,))
+    return frozenset(rules)
+
+
+def rule_key(origin: str, profile: str, rules: frozenset[CommandRule]) -> str:
+    """The key Hermes files a "session" or "always" answer under.
+
+    Args:
+        origin (str): The workspace YAML's path.
+        profile (str): The profile the rules belong to.
+        rules (frozenset[CommandRule]): The rules the card is about.
+    """
+    ordered = sorted(rules, key=repr)
+    places = "+".join(f"{rule.mount}{rule.at}" for rule in ordered)
+    digest = hashlib.sha256(repr(ordered).encode()).hexdigest()[:8]
+    return f"mirage:{origin}:{profile}:{places}:{digest}"
+
+
+def backgrounds(command: str) -> bool:
+    """Whether Hermes would run the command as a background job.
+
+    Args:
+        command (str): The command as the agent wrote it.
+    """
+    tail = command.rstrip()
+    return tail.endswith("&") and not tail.endswith("&&")
+
+
+class HermesAsk:
+    """Mirage's ask rules on Hermes' own approval card.
+
+    Before Hermes runs a terminal call, its ``pre_tool_call`` hook asks
+    Mirage, without running anything, which ask rules the command would
+    meet. If any, the hook sends the call to Hermes' approval gate, which
+    shows the card, remembers "session" and "always" answers and follows
+    Hermes' approval settings. Hermes runs the call only once it is
+    approved, inside its ``tool_execution`` middleware, which names the
+    call to the environment; the run then lets those rules through for
+    that call's line. An ask the command did not show beforehand stays
+    pending.
+
+    Args:
+        served (Callable[[], Served | None]): The workspace the current
+            Hermes profile runs in, None when its terminal runs elsewhere.
+    """
+
+    def __init__(self, served: Callable[[], Served | None]) -> None:
+        self._served = served
+        self._lock = threading.Lock()
+        self._pending: dict[str, Grant] = {}
+        self._held: dict[str, frozenset[CommandRule]] = {}
+        self._places: dict[str, weakref.ref[Located]] = {}
+        self._profiles: weakref.WeakKeyDictionary[Workspace, str] = (
+            weakref.WeakKeyDictionary()
+        )
+
+    def pre_tool_call(
+        self,
+        tool_name: str = "",
+        args: Mapping[str, JsonValue] | None = None,
+        tool_call_id: str = "",
+        **kwargs: JsonValue,
+    ) -> dict[str, str] | None:
+        """Hermes' ``pre_tool_call`` hook. It never raises: a failure
+        leaves the call to Mirage, which refuses the ask.
+
+        Args:
+            tool_name (str): The tool Hermes is about to run.
+            args (Mapping[str, JsonValue] | None): Its arguments.
+            tool_call_id (str): The call's id; a call without one
+                gets no card.
+            **kwargs (JsonValue): Hermes' other call ids, unused.
+        """
+        if (
+            tool_name != TOOL
+            or not tool_call_id
+            or not isinstance(args, Mapping)
+        ):
+            return None
+        command = args.get("command")
+        if not isinstance(command, str) or args.get("background"):
+            return None
+        if backgrounds(command):
+            return None
+        workdir = args.get("workdir")
+        try:
+            return self._escalate(
+                command,
+                workdir if isinstance(workdir, str) else "",
+                tool_call_id,
+            )
+        except Exception as exc:
+            logger.debug("mirage could not explain %r: %r", command, exc)
+            return None
+
+    def _escalate(
+        self, command: str, workdir: str, tool_call_id: str
+    ) -> dict[str, str] | None:
+        served = self._served()
+        loop = served.workspace._sync_bridge.loop if served else None
+        if served is None or loop is None:
+            return None
+        session_key = get_session_env(SESSION_KEY)
+        place = self._place(session_key)
+        cwd = workdir or (place.cwd if place is not None else "")
+        sessions = place.session_ids if place is not None else ()
+        line = f"cd {shlex.quote(cwd)} && {command}" if cwd else command
+        future = asyncio.run_coroutine_threadsafe(
+            self._explain(served, line, sessions), loop
+        )
+        try:
+            explained, profile, defined = future.result(EXPLAIN_TIMEOUT)
+        except TimeoutError:
+            future.cancel()
+            raise
+        rules = asked_rules(explained, defined)
+        if not rules:
+            return None
+        with self._lock:
+            self._pending[tool_call_id] = Grant(session_key, rules)
+        reasons = "; ".join(
+            sorted({rule.reason for rule in rules if rule.reason})
+        )
+        message = f"Mirage asks before running: {command}"
+        return {
+            "action": "approve",
+            "message": f"{message} ({reasons})" if reasons else message,
+            "rule_key": rule_key(served.origin, profile, rules),
+        }
+
+    async def _explain(
+        self, served: Served, line: str, sessions: tuple[str, ...]
+    ) -> tuple[ShellExplanation, str, frozenset[str]]:
+        workspace = served.workspace
+        if workspace not in self._profiles:
+            SCOPE.set(served.secrets)
+            state = workspace.create_session(EXPLAIN_SESSION)
+            self._profiles[workspace] = state.profile or ""
+        explained = await workspace.explain(line, session_id=EXPLAIN_SESSION)
+        defined = frozenset(
+            name
+            for state in workspace.list_sessions()
+            if state.session_id in sessions
+            for name in (*state.functions, *state.aliases)
+        )
+        return explained, self._profiles[workspace], defined
+
+    def _place(self, session_key: str) -> Located | None:
+        with self._lock:
+            ref = self._places.get(session_key)
+        return ref() if ref is not None else None
+
+    def tool_execution(
+        self,
+        next_call: Callable[[], JsonValue],
+        tool_call_id: str = "",
+        **kwargs: JsonValue,
+    ) -> JsonValue:
+        """Hermes' ``tool_execution`` middleware: the call it wraps is
+        the one running, so only its own grant applies to the lines it
+        runs.
+
+        Args:
+            next_call (Callable[[], JsonValue]): Runs the call.
+            tool_call_id (str): The call's id.
+            **kwargs (JsonValue): The rest of Hermes' call, unused.
+        """
+        token = CALL.set(tool_call_id)
+        try:
+            return next_call()
+        finally:
+            CALL.reset(token)
+
+    def post_tool_call(
+        self, tool_call_id: str = "", **kwargs: JsonValue
+    ) -> None:
+        """Hermes' ``post_tool_call`` hook: the call is over, run,
+        refused or cancelled, so its card no longer stands.
+
+        Args:
+            tool_call_id (str): The call's id.
+            **kwargs (JsonValue): The rest of Hermes' report, unused.
+        """
+        with self._lock:
+            self._pending.pop(tool_call_id, None)
+
+    def take(self, place: Located) -> frozenset[CommandRule]:
+        """The rules approved for the call whose line is about to run.
+
+        Called on Hermes' thread for the call, where its call id and
+        session key are bound. Only that call's own grant matches, and
+        only if it was made for the same Hermes session.
+
+        Args:
+            place (Located): The environment, whose cwd later
+                explanations start from.
+        """
+        call = CALL.get()
+        session_key = get_session_env(SESSION_KEY)
+        with self._lock:
+            self._places[session_key] = weakref.ref(
+                place, lambda _: self._forget(session_key)
+            )
+            grant = self._pending.get(call) if call else None
+        if grant is None or grant.session_key != session_key:
+            return frozenset()
+        return grant.rules
+
+    def _forget(self, session_key: str) -> None:
+        with self._lock:
+            ref = self._places.get(session_key)
+            if ref is not None and ref() is None:
+                del self._places[session_key]
+
+    def hold(self, session_id: str, rules: frozenset[CommandRule]) -> None:
+        """Let the rules through in one Mirage session while its line runs.
+
+        Args:
+            session_id (str): The Mirage session running the line.
+            rules (frozenset[CommandRule]): What Hermes approved.
+        """
+        if rules:
+            with self._lock:
+                self._held[session_id] = rules
+
+    def release(self, session_id: str) -> None:
+        """End what ``hold`` let through.
+
+        Args:
+            session_id (str): The Mirage session whose line ended.
+        """
+        with self._lock:
+            self._held.pop(session_id, None)
+
+    async def __call__(self, record: Decision) -> Decision | None:
+        """Mirage's ``on_ask``: allow, once, an ask whose rule Hermes
+        approved for the line its session is running; leave any other
+        pending.
+
+        Args:
+            record (Decision): The ask.
+        """
+        with self._lock:
+            rules = self._held.get(record.session_id, frozenset())
+        if record.rule not in rules:
+            return None
+        return dataclasses.replace(
+            record, outcome=Outcome.ALLOW, scope=Scope.ONCE
+        )
