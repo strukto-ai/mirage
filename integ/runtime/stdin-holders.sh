@@ -37,15 +37,18 @@ while read -r pid args; do
   case "$stdin" in pipe:*) ends+=("$stdin") ;; socket:*) sockets+=("$stdin") ;; esac
 done < <(ps -eo pid=,args= | awk '$2 ~ /(^|\/)(docker|kubectl)$/ && $3 == "exec"')
 
-# Each process in the box with its stdin; the pid is the box's own.
+# Each process in the box with its stdin; the pid is the box's own. The
+# client stays in this script's process group (--foreground), so the driver
+# that ends the group ends it too; it is one process, which is all
+# --foreground times out.
 box_list='for p in /proc/[0-9]*; do printf "%s %s %s\n" "${p#/proc/}" "$(readlink "$p/fd/0")" "$(tr "\0" " " < "$p/cmdline")"; done'
 box=""
 if [ -n "${MIRAGE_INTEG_DOCKER_CONTAINER:-}" ]; then
   echo "--- the processes in $MIRAGE_INTEG_DOCKER_CONTAINER: pid, stdin, command"
-  box=$(timeout 20 docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c "$box_list" 2>&1)
+  box=$(timeout --foreground 20 docker exec "$MIRAGE_INTEG_DOCKER_CONTAINER" sh -c "$box_list" 2>&1)
 elif [ -n "${MIRAGE_INTEG_KUBERNETES_POD:-}" ]; then
   echo "--- the processes in pod $MIRAGE_INTEG_KUBERNETES_POD: pid, stdin, command"
-  box=$(timeout 20 kubectl exec "$MIRAGE_INTEG_KUBERNETES_POD" -- sh -c "$box_list" 2>&1)
+  box=$(timeout --foreground 20 kubectl exec "$MIRAGE_INTEG_KUBERNETES_POD" -- sh -c "$box_list" 2>&1)
 fi
 if [ -n "$box" ]; then
   echo "$box"
@@ -57,7 +60,7 @@ fi
 if [ "${#sockets[@]}" -gt 0 ]; then
   echo "--- those sockets as ss lists them: netid, state, recv-q, send-q, address, inode, peer address, peer inode, process"
   table=$($SUDO ss -xpn 2>&1)
-  for socket in "${sockets[@]}"; do
+  for socket in $(printf '%s\n' "${sockets[@]}" | sort -u); do
     inode=${socket#socket:[}
     inode=${inode%]}
     row=$(awk -v n="$inode" '$6 == n' <<<"$table")
@@ -71,9 +74,11 @@ fi
 [ "${#ends[@]}" -eq 0 ] && exit 0
 echo "--- who holds those pipes and sockets on this host: inode, pid, name, fd, r/w"
 # One find over every process's fds, matching the ends by name; the access
-# mode is the low two bits of the fd's flags. It runs as root under sudo, where
-# the driver that started this script may not signal it, so it bounds itself.
-$SUDO timeout 30 bash -c '
+# mode is the low two bits of the fd's flags. It runs as root under sudo, which
+# the driver that started this script may not signal, so it bounds itself,
+# and its output comes back here first: once this script is gone, it has no
+# one to print to.
+holders=$($SUDO timeout 30 bash -c '
   want=" $1 "
   find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -type l -printf "%p %l\n" 2>/dev/null |
   while read -r link target; do
@@ -83,4 +88,5 @@ $SUDO timeout 30 bash -c '
     case $(( 8#${flags:-0} & 3 )) in 0) mode=r ;; 1) mode=w ;; *) mode=rw ;; esac
     echo "$target $pid $(cat "/proc/$pid/comm" 2>/dev/null) $fd $mode"
   done | sort
-' holders "$(printf '%s\n' "${ends[@]}" | sort -u | tr '\n' ' ')"
+' holders "$(printf '%s\n' "${ends[@]}" | sort -u | tr '\n' ' ')")
+echo "$holders"
