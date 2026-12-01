@@ -79,6 +79,9 @@ class PipeConsole(JobConsole):
     def closed_reader(self) -> bool:
         return self._pipe.closed_reader
 
+    async def reader_gone(self) -> None:
+        await self._pipe.reader_gone()
+
     def end(self, error: BaseException | None = None) -> None:
         self._pipe.end(error)
 

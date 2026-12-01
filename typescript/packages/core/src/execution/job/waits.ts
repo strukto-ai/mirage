@@ -56,10 +56,14 @@ export class JobWaits {
    * @param output where the capture's jobs write, at its edge.
    * @param channels what the capture reads there: stdout, and stderr too
    *   for a stage piped with `|&`.
+   * @param gone resolves once the capture's reader has gone, as a pipe
+   *   stage's does when the stage after it ends; null for a reader that
+   *   reads to the end.
    */
   constructor(
     readonly output: JobOutput,
     readonly channels: ReadonlySet<Channel> = new Set([Channel.STDOUT]),
+    private readonly gone: (() => Promise<void>) | null = null,
   ) {}
 
   /**
@@ -108,12 +112,19 @@ export class JobWaits {
   /**
    * Return once every child writing into the capture has ended; what the
    * capture's other children write from then on goes to `rest`, where the
-   * capture's caller writes.
+   * capture's caller writes. Once its reader has gone nobody waits for
+   * the end of what it reads, as bash's pipeline does not wait for a job
+   * a stage left behind, so this returns then and leaves the children
+   * writing where they did: a write past a reader gone fails.
    */
   async join(rest: JobConsole): Promise<void> {
+    const gone = this.gone === null ? null : this.gone().then(() => true)
     // A child added while this waits is still reached: the loop reads the
     // list as it grows.
-    for (const ended of this.ends) await ended()
+    for (const ended of this.ends) {
+      if (gone === null) await ended()
+      else if (await Promise.race([ended().then(() => false), gone])) return
+    }
     this.output.target = rest
   }
 }

@@ -139,6 +139,11 @@ export class BytePipe {
     while (!this.reading && !this.readerClosed) await this.changed()
   }
 
+  /** Wait until the reader closes. */
+  async readerGone(): Promise<void> {
+    while (!this.readerClosed) await this.changed()
+  }
+
   /**
    * Read once; abandoning the iterator closes its endpoint. Each read is one
    * chunk as written, unless `joined`: then it takes everything buffered, as

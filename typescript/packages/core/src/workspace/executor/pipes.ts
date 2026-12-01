@@ -228,7 +228,8 @@ export async function handlePipe(
         ? callStack
         : (callStack ?? new CallStack()).fork(true, simpleCommand(cmd) ? null : true)
       // A job a stage before the last starts writes into the pipe, and
-      // the reader sees end of input only once the job has closed it.
+      // the reader sees end of input only once the job has closed it, or
+      // goes first.
       const waits =
         i < commands.length - 1
           ? new JobWaits(
@@ -236,6 +237,7 @@ export async function handlePipe(
               new Set(
                 stderrFlags[i] === true ? [Channel.STDOUT, Channel.STDERR] : [Channel.STDOUT],
               ),
+              () => output.readerGone(),
             )
           : null
       if (waits !== null) {

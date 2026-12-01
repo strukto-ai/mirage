@@ -248,7 +248,8 @@ async def handle_pipe(
             )
         )
         # A job a stage before the last starts writes into the pipe, and
-        # the reader sees end of input only once the job has closed it.
+        # the reader sees end of input only once the job has closed it, or
+        # goes first.
         waits = None
         if i < len(commands) - 1:
             piped = i < len(stderr_flags) and stderr_flags[i]
@@ -257,6 +258,7 @@ async def handle_pipe(
                 frozenset({Channel.STDOUT, Channel.STDERR})
                 if piped
                 else frozenset({Channel.STDOUT}),
+                output.reader_gone,
             )
             child.job_output = waits.output
             child.job_waits = waits

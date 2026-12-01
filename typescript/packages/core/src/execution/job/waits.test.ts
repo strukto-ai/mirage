@@ -113,4 +113,28 @@ describe('JobWaits', () => {
     await capture.emit(Channel.STDERR, new TextEncoder().encode('late'))
     expect(new TextDecoder().decode(await rest.snapshot(Channel.STDERR))).toBe('late')
   })
+
+  // A stage's job that waits on what runs after the pipeline (`( (until [ -e
+  // go ]; do sleep .1; done) & ) | true; touch go`) would hold it forever:
+  // bash's pipeline does not wait for it once the reader has gone. The job
+  // keeps writing into the pipe, where its next write fails.
+  it('stops once the reader has gone and hands nothing on', async () => {
+    const capture = new JobOutput(new JobConsole())
+    const target = capture.target
+    let leave: () => void = () => undefined
+    const gone = new Promise<void>((resolve) => {
+      leave = resolve
+    })
+    const waits = new JobWaits(capture, new Set([Channel.STDOUT]), () => gone)
+    waits.add(() => new Promise<void>(() => undefined), new Set(['&1']))
+    let joined = false
+    const join = waits.join(new JobConsole()).then(() => {
+      joined = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(joined).toBe(false)
+    leave()
+    await join
+    expect(capture.target).toBe(target)
+  })
 })

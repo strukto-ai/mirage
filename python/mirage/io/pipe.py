@@ -105,6 +105,12 @@ class BytePipe:
             self._changed.clear()
             await self._changed.wait()
 
+    async def reader_gone(self) -> None:
+        """Wait until the reader closes."""
+        while not self._reader_closed:
+            self._changed.clear()
+            await self._changed.wait()
+
     async def stream(self, joined: bool = False) -> AsyncIterator[bytes]:
         """Read once; abandoning the iterator closes its endpoint.
 

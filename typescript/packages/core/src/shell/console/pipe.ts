@@ -73,6 +73,10 @@ export class PipeConsole extends JobConsole {
     return this.pipe.closedReader
   }
 
+  readerGone(): Promise<void> {
+    return this.pipe.readerGone()
+  }
+
   end(error?: unknown): void {
     this.pipe.end(error)
   }

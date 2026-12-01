@@ -54,16 +54,21 @@ class JobWaits:
         output (JobOutput): where the capture's jobs write, at its edge.
         channels (frozenset[Channel]): what the capture reads there:
             stdout, and stderr too for a stage piped with ``|&``.
+        gone (Callable[[], Awaitable[None]] | None): returns once the
+            capture's reader has gone, as a pipe stage's does when the
+            stage after it ends; None for a reader that reads to the end.
     """
 
     def __init__(
         self,
         output: JobOutput,
         channels: frozenset[Channel] = frozenset({Channel.STDOUT}),
+        gone: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.ends: list[Callable[[], Awaitable[None]]] = []
         self.output = output
         self.channels = channels
+        self._gone = gone
 
     def reaches(
         self, start: JobConsole, streams: set[Channel | OwnedStream]
@@ -126,13 +131,38 @@ class JobWaits:
     async def join(self, rest: JobConsole) -> None:
         """Return once every child writing into the capture has ended;
         what the capture's other children write from then on goes to
-        ``rest``, where the capture's caller writes.
+        ``rest``, where the capture's caller writes. Once its reader has
+        gone nobody waits for the end of what it reads, as bash's
+        pipeline does not wait for a job a stage left behind, so this
+        returns then and leaves the children writing where they did: a
+        write past a reader gone fails.
 
         Args:
             rest (JobConsole): where the capture's caller writes.
         """
-        # A child added while this waits is still reached: the loop reads
-        # the list as it grows.
-        for ended in self.ends:
-            await ended()
+        gone = (
+            None if self._gone is None else asyncio.ensure_future(self._gone())
+        )
+        try:
+            # A child added while this waits is still reached: the loop
+            # reads the list as it grows.
+            for ended in self.ends:
+                if gone is None:
+                    await ended()
+                    continue
+                waiting = asyncio.ensure_future(ended())
+                try:
+                    await asyncio.wait(
+                        (waiting, gone), return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    if not waiting.done():
+                        waiting.cancel()
+                if waiting.done():
+                    waiting.result()
+                if gone.done():
+                    return
+        finally:
+            if gone is not None:
+                gone.cancel()
         self.output.target = rest

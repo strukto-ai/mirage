@@ -378,10 +378,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( { (sleep 1; echo j) & echo s; } | cat )",
+      "command": "( { (sleep 1; echo j) & echo s; } | cat; { (until [ -e {mount}/job-pipe-gone ]; do sleep .05; done; rm {mount}/job-pipe-gone; echo late) & echo hi; } | head -1; touch {mount}/job-pipe-gone; for i in $(seq 100); do [ -e {mount}/job-pipe-gone ] || break; sleep .05; done; echo done )",
       "expect": {
         "exit": 0,
-        "stdout": "s\nj\n",
+        "stdout": "s\nj\nhi\ndone\n",
         "stderr": ""
       }
     },
