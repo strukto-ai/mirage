@@ -17,7 +17,7 @@ import type { EmailAccessor } from '@struktoai/mirage-core/accessor/email'
 import type * as ClientModule from '@struktoai/mirage-core/core/email/client'
 import type { fetchMessage } from '@struktoai/mirage-core/core/email/client'
 import * as client from '@struktoai/mirage-core/core/email/client'
-import { readMany } from '@struktoai/mirage-core/core/email/read'
+import { batchRead } from '@struktoai/mirage-core/core/email/read'
 import { messageJsonBytes } from '@struktoai/mirage-core/core/email/render'
 
 vi.mock('@struktoai/mirage-core/core/email/client', async () => {
@@ -61,7 +61,7 @@ it('fetches a folder’s messages of a batch at once', async () => {
   const row = (uid: string, size: number): FileStat =>
     new FileStat({ name: `m__${uid}`, type: FileType.FILE, size, extra: { uid } })
   const fetch = vi.mocked(client.fetchHeaders).mockResolvedValue([message('102'), message('101')])
-  const answers = await readMany(
+  const answers = await batchRead(
     {} as EmailAccessor,
     [...names.keys(), `${DAY}/gone__103.email.json`, big].map((p) => PathSpec.fromStrPath(p)),
     1 << 20,

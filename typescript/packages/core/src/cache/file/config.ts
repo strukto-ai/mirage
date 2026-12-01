@@ -30,6 +30,9 @@ const CacheConfig = z.object({
   type: z.custom<CacheType>((value) => typeof value === 'string').optional(),
   limit: z.union([z.string(), z.number()]).optional(),
   maxDrainBytes: z.number().nullable().optional(),
+  // The bytes the units of the workspace may hold at once on its
+  // `write: staged` mounts, outside the read cache's `limit`.
+  stagedLimit: z.union([z.string(), z.number()]).optional(),
 })
 
 const RedisCacheConfig = CacheConfig.extend({
@@ -57,7 +60,7 @@ export type RedisCacheConfig = ConfigOf<typeof RedisCacheConfig>
  * spellings is refused, as python refuses the camelCase one.
  *
  * @param config the cache config as the caller passed it.
- * @throws Error when `limit` is not a size.
+ * @throws Error when `limit` or `staged_limit` is not a size.
  * @returns the checked config with every key in its camelCase spelling.
  */
 export function normalizeCacheConfig(config: CacheConfig): CacheConfig {
@@ -68,5 +71,6 @@ export function normalizeCacheConfig(config: CacheConfig): CacheConfig {
       ? parseConfigWithSchema(CacheConfig, input)
       : parseConfigWithSchema(RedisCacheConfig, input)
   if (parsed.limit !== undefined) parseLimit(parsed.limit, 'limit')
+  if (parsed.stagedLimit !== undefined) parseLimit(parsed.stagedLimit, 'staged_limit')
   return parsed
 }

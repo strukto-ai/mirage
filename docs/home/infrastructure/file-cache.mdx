@@ -10,12 +10,16 @@ without the key, every read asks the backend.
 
 | `type` | Keeps it | Keys |
 | --- | --- | --- |
-| `ram` | In the process's memory, up to `limit` | `limit`, default `32MB`; `max_drain_bytes` |
-| `redis` | On Redis, under the workspace's own keys | `url`, `key_prefix`, `limit`, default `512MB`; `max_drain_bytes` |
+| `ram` | In the process's memory, up to `limit` | `limit`, default `32MB`; `max_drain_bytes`; `staged_limit` |
+| `redis` | On Redis, under the workspace's own keys | `url`, `key_prefix`, `limit`, default `512MB`; `max_drain_bytes`; `staged_limit` |
 
 `limit` is in bytes or a size string. `max_drain_bytes` is the largest file a
 streamed read copies into the cache: 8 MiB or `limit`, whichever is smaller,
-and never more than `limit`.
+and never more than `limit`. `staged_limit`, default `64MB`, caps what the
+commands of the workspace hold at once on their
+[`write: staged`](/home/setup/vfs#staged-writes) mounts, outside `limit`: a
+write past it fails with `EDQUOT`. Setting it alone still turns the read cache
+on, so set `limit: 0` to keep reads uncached.
 
 The key is `cache`, beside `store` rather than inside it.
 
@@ -49,7 +53,11 @@ The key is `cache`, beside `store` rather than inside it.
 ## On Redis
 
 With the cache on Redis, a file one instance of the workspace read is served
-to the others without asking the backend again.
+to the others without asking the backend again. With a
+[sessions store](/home/infrastructure/sessions) other than `ram`, it also
+keeps the files a [staged](/home/setup/vfs#staged-writes) command is landing
+on a store that takes them in several requests, so a start after a crash can
+finish them.
 
 <Tabs>
   <Tab title="YAML" icon="file-code">

@@ -209,7 +209,7 @@ def _posted_within(message: SlackMessage, start: float, end: float) -> bool:
     return start <= float(message["ts"]) < end
 
 
-async def read_many(
+async def batch_read(
     accessor: SlackAccessor,
     paths: list[PathSpec],
     limit: int,

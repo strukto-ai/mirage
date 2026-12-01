@@ -17,7 +17,7 @@ import json
 import pytest
 
 from mirage.accessor.gcal import GCalAccessor
-from mirage.core.gcal.read import read_many
+from mirage.core.gcal.read import batch_read
 from mirage.types import PathSpec
 from mirage.vfs.gcal import GCalVFS
 from tests.fixtures.gcal_seed import (
@@ -132,7 +132,7 @@ async def test_a_batch_lists_each_day_once(calendar):
         f"{day}/zzzz9__0000-0100_Nope.gcal.json",
         "/primary/calendar.json",
     ]
-    answers = await read_many(
+    answers = await batch_read(
         make_accessor(calendar), [spec(path) for path in paths], 1 << 20
     )
     assert {path: json.loads(body) for path, body in answers.items()} == {
@@ -143,7 +143,7 @@ async def test_a_batch_lists_each_day_once(calendar):
     # An event past the limit is left out for its own read.
     small = min(answers, key=lambda path: len(answers[path]))
     assert list(
-        await read_many(
+        await batch_read(
             make_accessor(calendar),
             [spec(path) for path in paths],
             len(answers[small]),

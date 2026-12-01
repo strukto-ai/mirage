@@ -25,7 +25,7 @@ import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import type { ReplaceRequest } from '../../cache/types.ts'
-import { type WriteContext } from '../../cache/types.ts'
+import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   dispatchStat,
@@ -122,7 +122,7 @@ import {
   runHandler,
 } from '../executor/command/handler.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
-import { HANDED, STORED_OPS } from './constants.ts'
+import { HANDED, STAGED_COPIES, STORED_OPS } from './constants.ts'
 import {
   beyondWindow,
   entryAt,
@@ -437,6 +437,26 @@ function namedSpec(cmd: Command, cmdName: string): CommandSpec {
   return new CommandSpec({ ...spec, name: cmdName })
 }
 
+/**
+ * The version a staged landing's file was based on, which its write sends;
+ * null for a file it holds no version for. Mirrors Python's
+ * `_landed_version`.
+ */
+function landedVersion(
+  landing: ReadonlyMap<string, Measured | null>,
+  path: PathSpec,
+): Promise<Measured | null> {
+  return Promise.resolve(landing.get(path.virtual) ?? null)
+}
+
+/** `landedVersion` for several files at once. Mirrors Python's `_landed_versions`. */
+function landedVersions(
+  landing: ReadonlyMap<string, Measured | null>,
+  paths: readonly PathSpec[],
+): Promise<(Measured | null)[]> {
+  return Promise.resolve(paths.map((path) => landing.get(path.virtual) ?? null))
+}
+
 export class MountEntry {
   visible: ((sessionId: string | null) => boolean) | null = null
   readonly mountId: string
@@ -488,13 +508,16 @@ export class MountEntry {
    * The functions the VFS answers itself, read when it is mounted and again
    * when its `walkLimit` is settled (a backend answers `files_containing` only
    * under a cap), plus `read_range` when a read fetches only the range asked
-   * for. Mirrors Python's `answered_calls`.
+   * for. A staged mount answers no copy of its store's own: a copy is its
+   * destination's bytes, which the mount holds, so `cp` reads and writes.
+   * Mirrors Python's `answered_calls`.
    */
   answeredCalls(): ReadonlySet<string> {
     const vfs = this.vfs
+    const held = this.write === WritePolicy.STAGED ? STAGED_COPIES : new Set<string>()
     const calls = new Set(
-      [...declaredCalls(vfs.constructor as { prototype: unknown }).keys()].filter((name) =>
-        vfs.supports(name),
+      [...declaredCalls(vfs.constructor as { prototype: unknown }).keys()].filter(
+        (name) => vfs.supports(name) && !held.has(name),
       ),
     )
     if (vfs.readsRanges) calls.add('read_range')
@@ -532,7 +555,6 @@ export class MountEntry {
     this.prefix = prefix
     this.vfs = init.vfs
     this.backendWalkLimit = init.vfs.walkLimit
-    this.calls = this.answeredCalls()
     this.mode = init.mode ?? MountMode.READ
     // A frozen copy carrying the coerced policy, not the caller's object.
     //
@@ -554,6 +576,7 @@ export class MountEntry {
     init.vfs.accessor.govern?.(this.read)
     // Coerced so an untyped caller's bare string still matches `===`.
     this.write = coerceWritePolicy(init.write)
+    this.calls = this.answeredCalls()
     this.indexStore = init.index ?? buildIndex(undefined, init.vfs.indexTtl)
     this.indexConfig = init.indexConfig === undefined ? undefined : { ...init.indexConfig }
     this.inheritsIndex = init.inheritsIndex ?? false
@@ -1884,13 +1907,36 @@ export class MountEntry {
 
   /**
    * What a write through this mount must carry, null when its writes are
-   * unconditional. Bound by both entry points whatever the policy, so an
-   * unconditional mount clears a context an outer command's mount set.
-   * Mirrors Python's `MountEntry.write_context`.
+   * unconditional. A staged mount's writes carry one only while a unit's
+   * landing runs (`landing`, its files' versions by virtual path) on a
+   * backend that can condition a put: each file goes out on the version the
+   * unit's writes were based on, so a change made after the landing's check
+   * is refused by the store itself. Bound by both entry points whatever the
+   * policy, so an unconditional mount clears a context an outer command's
+   * mount set. Mirrors Python's `MountEntry.write_context`.
    */
-  writeContext(): WriteContext | null {
+  writeContext(landing: ReadonlyMap<string, Measured | null> | null = null): WriteContext | null {
     const manager = this.cacheManager
-    if (this.write !== WritePolicy.CONDITIONAL || manager === null) return null
+    if (manager === null) return null
+    if (this.write === WritePolicy.STAGED) {
+      if (landing === null || !this.landsConditioned()) return null
+      return {
+        vfs: this.vfs.name,
+        conditions: writeConditions(this.vfs),
+        creates: createConditions(this.vfs),
+        readVersion: (path) => landedVersion(landing, path),
+        readVersions: (paths) => landedVersions(landing, paths),
+        drop: (path) => manager.invalidate(path, FileChangeKind.UPDATE),
+        keep: (path, version) => manager.keepVersion(path, version),
+        observe: (record) => {
+          manager.observe(record)
+        },
+        lose: (path, version) => {
+          manager.lose(path, version)
+        },
+      }
+    }
+    if (this.write !== WritePolicy.CONDITIONAL) return null
     // One object per manager, so this mount's frames compare equal.
     if (this.writeContextFor?.manager !== manager) {
       const vfs = this.vfs
@@ -1922,6 +1968,15 @@ export class MountEntry {
   }
 
   /**
+   * Whether a unit's landing on this staged mount sends each file's version
+   * with its write: the backend can condition a put. Mirrors Python's
+   * `MountEntry.lands_conditioned`.
+   */
+  landsConditioned(): boolean {
+    return this.write === WritePolicy.STAGED && writeConditions(this.vfs).includes('put')
+  }
+
+  /**
    * `caller` running on this mount: its records name this mount, its writes
    * are checked against this mount's write context and its reads keep this
    * mount's revision pins.
@@ -1931,7 +1986,7 @@ export class MountEntry {
     return {
       ...caller,
       recording: caller.recording === null ? null : { ...caller.recording, mountId: this.mountId },
-      write: { prefix: this.prefix, context: this.writeContext() },
+      write: { prefix: this.prefix, context: this.writeContext(caller.landingVersions) },
       revisions: { map: this.revisions.size > 0 ? this.revisions : null },
     }
   }
@@ -2404,8 +2459,8 @@ export class MountEntry {
   async canCopyFrom(source: MountEntry, src: string): Promise<boolean> {
     return !(
       !this.vfs.supports('copyFrom') ||
-      this.write === WritePolicy.CONDITIONAL ||
-      source.write === WritePolicy.CONDITIONAL ||
+      this.write !== WritePolicy.UNCONDITIONAL ||
+      source.write !== WritePolicy.UNCONDITIONAL ||
       source.revisions.has(src) ||
       source.renders(getExtension(src)) ||
       (source.cacheManager !== null && (await source.cacheManager.isCached(source.scope(src))))
@@ -2442,10 +2497,13 @@ export class MountEntry {
   /**
    * Whether a write here may join a batch: the VFS writes one (`batchWrite`)
    * and the mount's writes carry no condition, as a conditional write's
-   * version is checked file by file. Mirrors Python's `batches_write`.
+   * version, and a staged landing's, is checked file by file. Mirrors
+   * Python's `batches_write`.
    */
   batchesWrite(): boolean {
-    return this.vfs.supports('batchWrite') && this.writeContext() === null
+    return (
+      this.vfs.supports('batchWrite') && this.writeContext() === null && !this.landsConditioned()
+    )
   }
 
   /**
@@ -2472,21 +2530,21 @@ export class MountEntry {
    * a batch and one file after another otherwise. For the dispatcher's
    * read-ahead, once it has walked and followed each path; keyed by virtual
    * path, a file left out is read on its own later. Mirrors Python's
-   * `read_many`.
+   * `batch_read`.
    *
    * @param paths the files, as virtual paths.
    * @param limit the most bytes worth fetching for one file.
    * @param heldBytes the bytes the batch this read is for already holds,
    *   which what it builds must fit beside.
    */
-  async readMany(
+  async batchRead(
     paths: readonly string[],
     limit: number,
     heldBytes = 0,
   ): Promise<Map<string, Uint8Array>> {
     return this.use(() =>
       this.framed(() =>
-        this.batchRead(
+        this.batchReadScopes(
           paths.map((p) => this.scope(p)),
           limit,
           heldBytes,
@@ -2517,15 +2575,15 @@ export class MountEntry {
    * grown while it read. A VFS with no batch read has each file read as its
    * own whole read reads it (`readEach`), and one longer than `limit`, one
    * that does not fit in what is left, or one that fails is left out. Either
-   * way the index is observed once. Mirrors Python's `_read_many`.
+   * way the index is observed once. Mirrors Python's `_batch_read`.
    */
-  private async batchRead(
+  private async batchReadScopes(
     scopes: PathSpec[],
     limit: number,
     heldBytes: number,
   ): Promise<Map<string, Uint8Array>> {
     const index = this.index
-    if (!this.vfs.supports('readMany')) {
+    if (!this.vfs.supports('batchRead')) {
       const read = await this.readEach(scopes, limit, heldBytes)
       await this.observe(
         index,
@@ -2533,7 +2591,7 @@ export class MountEntry {
       )
       return read
     }
-    const wants = this.wants('readMany')
+    const wants = this.wants('batchRead')
     const handed: Handed[] = []
     for (const scope of scopes) {
       const one: { -readonly [K in keyof Handed]: Handed[K] } = {}
@@ -2544,7 +2602,7 @@ export class MountEntry {
     const free = memoryRoom()
     const result = inRoom(
       scopes,
-      await this.vfs.readMany(scopes, limit, handed, free === null ? null : free - heldBytes),
+      await this.vfs.batchRead(scopes, limit, handed, free === null ? null : free - heldBytes),
       heldBytes,
     )
     await this.observe(

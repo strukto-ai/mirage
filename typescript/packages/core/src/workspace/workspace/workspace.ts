@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { normalizeCacheConfig } from '../../cache/file/config.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import {
   type IndexConfig,
@@ -216,6 +217,8 @@ import type { WorkspaceStateStore } from '../store/base.ts'
 import { FileVersionTracker } from '../tools/file_version.ts'
 import { MirageToolOperations } from '../tools/tool_operations.ts'
 import { resolveControlStores } from './build.ts'
+import { STAGED_LIMIT } from '../../cache/staged/constants.ts'
+import type { StagedLanding } from '../../cache/staged/types.ts'
 import { buildFileCache } from './cache.ts'
 import { EventManager } from './events.ts'
 import { type ExecuteEnv, executeLine } from './execute.ts'
@@ -338,6 +341,7 @@ export class Workspace {
   private readonly closers: (() => Promise<void>)[] = []
   private closing: Promise<void> | null = null
   private metaWrite: Promise<void> | null = null
+  private landingsFinished: Promise<void> | null = null
   private stateDropped = false
   // The machines the close that ran paused, by name (`pause`); null when it didn't pause.
   private machinesPaused: ReadonlySet<string> | null = null
@@ -619,6 +623,11 @@ export class Workspace {
     this.planes = [stores.namespace, stores.observe, stores.sessions]
     this.mountViews()
     this.registry.attachFileCache(this.cache)
+    if (options.cache !== undefined)
+      this.registry.stagedRoom.limit = parseLimit(
+        normalizeCacheConfig(options.cache).stagedLimit ?? STAGED_LIMIT,
+        'staged_limit',
+      )
     this.namespace = new Namespace(this.registry, (p) => this.resolveInternal(p), stores.namespace)
     this.dispatcher = new Dispatcher(
       this.namespace,
@@ -633,6 +642,8 @@ export class Workspace {
       this.dispatcher.dispatch,
       (owner) => this.dispatcher.forSession(owner).dispatch,
     )
+    this.registry.setWriteOut(this.dispatcher.writeOut)
+    this.dispatcher.setLandings(this.meta)
     // The file cache is a hidden store (attached above), never a mount. Arg-less
     // commands and root listing resolve against a neutral root anchor: reuse the
     // user's `/` mount if they gave one, else add a plain empty RAM mount at `/`.
@@ -690,6 +701,8 @@ export class Workspace {
         clock: this.clock,
         records: this.opLog,
         admitWrite: (write) => this.admitWrite(write),
+        openStage: () => this.registry.openStage(),
+        writeOut: (stage, caller) => this.registry.writeOut(stage, caller),
         bind: (sessionId, run) => this.bindSession(sessionId, run),
         // A facade that bound its own session dispatches as that owner,
         // so on the fallback storage a newer binding cannot judge its op.
@@ -2026,8 +2039,9 @@ export class Workspace {
    * record resolves first so a minted default session id can adopt the
    * stored pointer before hydration keys off it. The first call also starts
    * stopping what lapsed instances of the workspace left running
-   * (`JobTable.stopLapsed`). Closing waits for the record's write in
-   * flight, so it never races the state's drop.
+   * (`JobTable.stopLapsed`) and finishes the staged landings a crash cut off
+   * in them. Closing waits for the record's write in flight, so it never
+   * races the state's drop.
    */
   async ensureSessionsLoaded(): Promise<void> {
     this.jobTable.stopLapsed()
@@ -2036,6 +2050,62 @@ export class Workspace {
     })
     await this.metaWrite
     await this.sessionManager.ensureLoaded()
+    this.landingsFinished ??= this.finishLandings()
+    await this.landingsFinished
+  }
+
+  /**
+   * Finish, once per process, the staged landings a crash cut off in lapsed
+   * instances of the workspace, as the default session, and warn of the
+   * files no restart can finish. One that fails stays recorded for the next
+   * start. None starts once the workspace is closing; closing waits out one
+   * under way. Mirrors Python's `_finish_landings`.
+   */
+  private async finishLandings(): Promise<void> {
+    if (!this.meta.keepsLandings || this.isShuttingDown()) return
+    let landings: StagedLanding[]
+    try {
+      landings = await this.meta.lapsedLandings()
+    } catch (err) {
+      console.warn(`could not read the staged writes a crash cut off: ${String(err)}`)
+      return
+    }
+    if (landings.length === 0) return
+    const session = this.sessionManager.get(this.sessionManager.defaultId)
+    await setCurrentSession(
+      session,
+      async () => {
+        for (const landing of landings) {
+          try {
+            await this.finishLanding(landing)
+          } catch (err) {
+            console.warn(
+              `could not finish the staged writes a crash cut off; the next start tries again: ${String(err)}`,
+            )
+          }
+        }
+      },
+      { owner: this.sessionManager },
+    )
+  }
+
+  /**
+   * Finish one landing a crash cut off, warn of the files it could not, and
+   * forget it. It is claimed first, so of two starts at once only one writes
+   * it: a replay twice would append twice. Mirrors Python's `_finish_landing`.
+   */
+  private async finishLanding(landing: StagedLanding): Promise<void> {
+    if (!(await this.meta.claimLanding(landing.unit))) return
+    const unfinished = await this.dispatcher.finishLanding(landing, currentCaller())
+    if (unfinished.length > 0) {
+      const hint = this.cache.outlivesProcess
+        ? ''
+        : ' (a Redis cache keeps staged writes, so a restart can finish them)'
+      console.warn(
+        `a crash cut off staged writes; these files may hold their old content or part of the new: ${unfinished.join(', ')}${hint}`,
+      )
+    }
+    await this.meta.endLanding(landing.unit)
   }
 
   /**
@@ -3315,8 +3385,10 @@ export class Workspace {
         executionErrors.push(error)
       }
     // A discovery record write in flight lands before teardown drops the
-    // state or closes the store.
-    await Promise.allSettled([this.metaWrite])
+    // state or closes the store, and so does a pass finishing the landings a
+    // crash cut off: a waiter that gave up on it (an aborted line) leaves it
+    // running, and it writes through the mounts teardown closes.
+    await Promise.allSettled([this.metaWrite, this.landingsFinished])
     this.stateDropped = dropState
     this.machinesPaused = pause
     try {

@@ -133,6 +133,17 @@ async def test_clear(cache):
 
 
 @pytest.mark.asyncio
+async def test_clear_keeps_the_bytes_a_staged_landing_kept(cache):
+    # A landing's record still names them until a restart finishes it.
+    await cache.set("/a.txt", b"a")
+    await cache.set("staged:u1/0", b"kept")
+    await cache.clear()
+    assert await cache.get("/a.txt") is None
+    assert await cache.get("staged:u1/0") == b"kept"
+    await cache.remove("staged:u1/0")
+
+
+@pytest.mark.asyncio
 async def test_key_prefix_isolation(redis_prefix):
     c1 = RedisFileCacheStore(url=REDIS_URL, key_prefix=f"{redis_prefix}ns1:")
     c2 = RedisFileCacheStore(url=REDIS_URL, key_prefix=f"{redis_prefix}ns2:")

@@ -78,6 +78,30 @@ export const READ_STAND_IN_OPS: ReadonlySet<string> = new Set([
   'checksum',
 ])
 
+// The writes a staged mount holds until its unit ends: every one that changes
+// a file's bytes, a copy's among them (the bytes of its `dst`). Every other
+// change (a folder, a removal, a move, an attribute) lands at once, after the
+// held files it touches. Mirrors Python's `HELD_WRITE_OPS`.
+export const HELD_WRITE_OPS: ReadonlySet<string> = new Set([
+  'write',
+  'append',
+  'pwrite',
+  'truncate',
+  'create',
+  'copy',
+])
+
+// The reads a store answers in its own way, which a unit holding files under
+// their path has answered null, so its caller reads the files as a plain
+// read does and is served the bytes the unit holds. Mirrors Python's
+// `HELD_DECLINED_OPS`.
+export const HELD_DECLINED_OPS: ReadonlySet<string> = new Set([
+  ...READ_SHORTCUT_OPS,
+  'read_tree',
+  'search',
+  'files_containing',
+])
+
 // Backend mutations that run the dispatcher's post-write bookkeeping:
 // file-cache eviction, parent index invalidation, and overlay time
 // clearing (plus the observed-mtime stamp for the content writes in

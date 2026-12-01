@@ -465,7 +465,7 @@ async def github_batched_graphql_read_scenario(sim: Sim):
     # List to prime directory index
     await actor.sh("ls /github/src")
     # Read multiple files: first file streams, subsequent files batched
-    # via read_many
+    # via batch_read
     res = await actor.sh(
         "cat /github/src/__init__.py /github/src/main.py /github/src/utils.py"
     )

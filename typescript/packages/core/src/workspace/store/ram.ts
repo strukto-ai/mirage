@@ -29,6 +29,7 @@ import {
 // Redis-backed workspaces pass a RedisWorkspaceStateStore instead and
 // survive restarts / share state across processes.
 export class RAMWorkspaceStateStore extends WorkspaceStateStore {
+  override readonly outlivesProcess: boolean = false
   private readonly namespaces = new Map<string, RAMNamespaceStore>()
   private readonly observers = new Map<string, RAMObserverStore>()
   private readonly sessionTables = new Map<string, RAMNamespaceStore>()

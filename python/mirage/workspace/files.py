@@ -13,10 +13,11 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal, cast, overload
 
+from mirage.cache.staged.stage import Stage
 from mirage.cache.write_batch import WriteBatch
 from mirage.context import (
     Caller,
@@ -27,6 +28,7 @@ from mirage.context import (
     session_visibility,
 )
 from mirage.context.session_context import calls_as, effective_path_mode
+from mirage.errors.constants import FS_ERRORS
 from mirage.errors.types import NoMountError
 from mirage.io import IOResult, OpReport
 from mirage.io.stream import close_quietly, ensure_stream
@@ -151,9 +153,13 @@ class Files:
         clock: Clock | None = None,
         admit: Callable[[Caller], AbstractAsyncContextManager[Caller]]
         | None = None,
+        open_stage: Callable[[], Stage | None] | None = None,
+        write_out: Callable[[Stage, Caller], Awaitable[None]] | None = None,
     ) -> None:
         self._clock: Clock = clock if clock is not None else SystemClock()
         self._admit = admit
+        self._open_stage = open_stage
+        self._write_out = write_out
         self._namespace = namespace
         self._observer = observer
         self._session_id = session_id
@@ -192,6 +198,8 @@ class Files:
             records=self._records,
             clock=self._clock,
             admit=self._admit,
+            open_stage=self._open_stage,
+            write_out=self._write_out,
         )
 
     def _over(self, dispatch: DispatchFn) -> "Files":
@@ -678,6 +686,14 @@ class Files:
         let in until every file is done: a file cancelled under it is
         raised only once the others finish.
 
+        Outside a command, the call is one unit of its own: what it writes
+        on a staged mount is held and lands once every file is written,
+        checked against the versions the session read, so a file that
+        changed since fails every staged file and none of them lands; a
+        file on another mount, written already, keeps its answer. The
+        landing stays inside the batch's admission, so a capture sees all
+        of it or none.
+
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
                 path with its whole content; no file twice.
@@ -687,10 +703,110 @@ class Files:
             list[Exception | None]: one answer per file, in order: None
             for a file written, else why it was not.
         """
+        outer = current_caller().stage
+        stage = (
+            self._open_stage()
+            if self._open_stage is not None
+            and (outer is None or not outer.open)
+            else None
+        )
+        write_out = self._write_out
+        if stage is None or write_out is None:
+            return await self._write_batch(files, session_id)
+        if self._admit is None:
+            return await self._write_staged(
+                files, session_id, stage, write_out
+            )
+        async with self._admit(current_caller()) as held:
+            token = bind_caller(held)
+            try:
+                return await self._write_staged(
+                    files, session_id, stage, write_out
+                )
+            finally:
+                reset_caller(token)
+
+    async def _write_staged(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        session_id: str | None,
+        stage: Stage,
+        write_out: Callable[[Stage, Caller], Awaitable[None]],
+    ) -> list[Exception | None]:
+        """Write the files of a ``batch_write`` that is a unit of its own,
+        then land what ``stage`` held of them; a landing that fails fails
+        only the files it held and did not write. Each write notes the key
+        the dispatcher held its file under (``Caller.held_as``), so the
+        answer follows the file the write reached, whatever a link or a
+        ``..`` in its path did.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content.
+            session_id (str | None): Session to run as outside a line.
+            stage (Stage): the call's own stage.
+            write_out (Callable[[Stage, Caller], Awaitable[None]]): lands
+                what a stage holds.
+        """
+        receipts: list[list[str]] = [[] for _ in files]
+        token = bind_caller(current_caller().changed({"stage": stage}))
+        try:
+            outcomes = await self._write_batch(files, session_id, receipts)
+        except BaseException:
+            stage.drop()
+            raise
+        finally:
+            reset_caller(token)
+
+        async def land() -> None:
+            await write_out(stage, current_caller())
+
+        try:
+            if self._bind is None:
+                await land()
+            else:
+                await self._bind(
+                    self._session_id if session_id is None else session_id,
+                    land,
+                )
+        except FS_ERRORS as exc:
+            return [
+                exc
+                if outcome is None
+                and any(not stage.landed(key) for key in receipt)
+                else outcome
+                for outcome, receipt in zip(outcomes, receipts, strict=True)
+            ]
+        return outcomes
+
+    async def _write_batch(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        session_id: str | None,
+        receipts: list[list[str]] | None = None,
+    ) -> list[Exception | None]:
+        """Write the files of a ``batch_write`` together, as it describes.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content.
+            session_id (str | None): Session to run as outside a line.
+            receipts (list[list[str]] | None): one per file, where its
+                write notes the key a staged mount held it under.
+        """
         batch = WriteBatch(len(files)) if len(files) > 1 else None
 
-        async def one(path: str | PathSpec, data: bytes) -> Exception | None:
+        async def one(
+            path: str | PathSpec, data: bytes, receipt: list[str] | None
+        ) -> Exception | None:
             seat = None if batch is None else batch.seat()
+            token = (
+                None
+                if receipt is None
+                else bind_caller(
+                    current_caller().changed({"held_as": receipt})
+                )
+            )
             try:
                 await self._call(
                     "write", path, session_id, data=data, batch=seat
@@ -698,13 +814,18 @@ class Files:
             except Exception as exc:
                 return exc
             finally:
+                if token is not None:
+                    reset_caller(token)
                 if seat is not None:
                     seat.leave()
             return None
 
         async def every() -> list[Exception | None]:
             answers = await asyncio.gather(
-                *(one(path, data) for path, data in files),
+                *(
+                    one(path, data, None if receipts is None else receipts[at])
+                    for at, (path, data) in enumerate(files)
+                ),
                 return_exceptions=True,
             )
             outcomes: list[Exception | None] = []
@@ -715,7 +836,12 @@ class Files:
             return outcomes
 
         if batch is None:
-            return [await one(path, data) for path, data in files]
+            return [
+                await one(
+                    path, data, None if receipts is None else receipts[at]
+                )
+                for at, (path, data) in enumerate(files)
+            ]
         if self._admit is None:
             return await every()
         async with self._admit(current_caller()) as held:

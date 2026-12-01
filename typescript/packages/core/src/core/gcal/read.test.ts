@@ -26,7 +26,7 @@ import {
   spec,
 } from '../../../tests/fixtures/gcal_seed.ts'
 
-const { readMany } = await import('./read.ts')
+const { batchRead } = await import('./read.ts')
 const { GCalVFS } = await import('../../vfs/gcal/gcal.ts')
 const { Workspace: MountWorkspace } = await import('../../workspace/workspace/workspace.ts')
 const MOUNTS = new WeakMap<GCalAccessor, Workspace>()
@@ -147,7 +147,7 @@ it('lists each day of a batch once', async () => {
     `${day}/zzzz9__0000-0100_Nope.gcal.json`,
     '/primary/calendar.json',
   ]
-  const answers = await readMany(
+  const answers = await batchRead(
     makeAccessor(account),
     paths.map((path) => spec(path)),
     1 << 20,
@@ -162,7 +162,7 @@ it('lists each day of a batch once', async () => {
   // An event past the limit is left out for its own read.
   const [small] = [...answers].sort(([, a], [, b]) => a.byteLength - b.byteLength)
   if (small === undefined) throw new Error('two events answered')
-  const capped = await readMany(
+  const capped = await batchRead(
     makeAccessor(account),
     paths.map((path) => spec(path)),
     small[1].byteLength,

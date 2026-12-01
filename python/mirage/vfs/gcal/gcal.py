@@ -18,8 +18,8 @@ from typing import Any
 from mirage.accessor.gcal import GCalAccessor
 from mirage.core.gcal.day import bucket_name, bucket_start
 from mirage.core.gcal.events import build_delta_hook
+from mirage.core.gcal.read import batch_read as _batch_read
 from mirage.core.gcal.read import read as _read
-from mirage.core.gcal.read import read_many as _read_many
 from mirage.core.gcal.readdir import readdir as _readdir
 from mirage.core.gcal.search import files_containing as _files_containing
 from mirage.core.gcal.stat import stat as _stat
@@ -114,10 +114,10 @@ class GCalVFS(BaseVFS):
     async def read(self, path: PathSpec) -> bytes:
         return await _read(self.accessor, path)
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int
     ) -> dict[str, bytes]:
-        return await _read_many(self.accessor, paths, limit)
+        return await _batch_read(self.accessor, paths, limit)
 
     def delta_hook(self) -> DeltaHook:
         return build_delta_hook(self.accessor)

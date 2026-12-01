@@ -29,8 +29,8 @@ from mirage.core.disk.create import create as _create
 from mirage.core.disk.exists import exists as _exists
 from mirage.core.disk.mkdir import mkdir as _mkdir
 from mirage.core.disk.pwrite import pwrite as _pwrite
+from mirage.core.disk.read import batch_read as _batch_read
 from mirage.core.disk.read import read as _read
-from mirage.core.disk.read import read_many as _read_many
 from mirage.core.disk.readdir import readdir as _readdir
 from mirage.core.disk.rename import rename as _rename
 from mirage.core.disk.rm import rm_r as _rm_r
@@ -131,10 +131,10 @@ class DiskVFS(BaseVFS):
             return _read_stream(self.accessor, path)
         return await _read(self.accessor, path, offset, size)
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
-        return await _read_many(self.accessor, paths, limit, room)
+        return await _batch_read(self.accessor, paths, limit, room)
 
     async def stat(self, path: PathSpec) -> FileStat:
         return await _stat(self.accessor, path)

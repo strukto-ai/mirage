@@ -355,7 +355,7 @@ export class BatchedRAM extends RAMVFS {
   }
 
   override supports(name: string): boolean {
-    return name === 'readMany' ? this.batched : super.supports(name)
+    return name === 'batchRead' ? this.batched : super.supports(name)
   }
 
   override read(
@@ -368,7 +368,7 @@ export class BatchedRAM extends RAMVFS {
     return super.read(path, handed, offset, size)
   }
 
-  override readMany(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
+  override batchRead(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
     this.batches.push(paths.map((path) => path.virtual))
     return Promise.resolve(
       new Map(

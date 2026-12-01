@@ -220,14 +220,14 @@ class CountedDisk extends DiskVFS {
     return super.read(path, handed, offset, size)
   }
 
-  override readMany(
+  override batchRead(
     paths: PathSpec[],
     limit: number,
     handed?: readonly Handed[],
     room: number | null = null,
   ): Promise<Map<string, Uint8Array>> {
     this.batches.push(paths.map((path) => path.virtual))
-    return super.readMany(paths, limit, handed, room)
+    return super.batchRead(paths, limit, handed, room)
   }
 }
 

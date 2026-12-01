@@ -15,6 +15,8 @@
 import type { PathSpec } from '../../types.ts'
 
 export interface FileCacheMixin {
+  /** Whether what the cache holds outlives the process, so a restart after a crash still finds it. */
+  readonly outlivesProcess: boolean
   get(key: string): Promise<Uint8Array | null>
   /** Read bytes and their token atomically; null when no bytes remain. */
   getVersioned(key: string): Promise<[Uint8Array, string | null] | null>

@@ -17,6 +17,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from mirage.cache.staged.constants import STAGED_LIMIT
 from mirage.utils.size import parse_limit
 
 
@@ -31,6 +32,9 @@ class CacheConfig(BaseModel):
     type: CacheType = CacheType.RAM
     limit: str | int = "32MB"
     max_drain_bytes: int | None = None
+    # The bytes the units of the workspace may hold at once on its
+    # ``write: staged`` mounts, outside the read cache's ``limit``.
+    staged_limit: str | int = STAGED_LIMIT
 
     @field_validator("type")
     @classmethod
@@ -47,6 +51,12 @@ class CacheConfig(BaseModel):
     @classmethod
     def _v_limit(cls, v: Any) -> Any:
         parse_limit(v, "limit")
+        return v
+
+    @field_validator("staged_limit", mode="before")
+    @classmethod
+    def _v_staged_limit(cls, v: Any) -> Any:
+        parse_limit(v, "staged_limit")
         return v
 
 

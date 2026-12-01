@@ -227,7 +227,7 @@ interface Tree {
  * A command reads files in turn: its operands, each whole once the one before
  * is done, or the files a walk lists, a directory at a time. On a whole read
  * of one, the files after it in its run go to the dispatcher as one
- * `read_many`, which keeps the small files among them in the read cache (one
+ * `batch_read`, which keeps the small files among them in the read cache (one
  * request where the store reads a batch), and the batch after goes once half
  * of that one is read. Operands warm READ_AHEAD at a time, or once a batch has
  * answered as many as its mount reads at once (`concurrentReads`). A walk warms
@@ -611,7 +611,7 @@ async function warm(
   const [first, ...rest] = paths
   if (first === undefined) return new ReadBatch({ kept: true })
   try {
-    const [batch] = await dispatch('read_many', first, [], { paths: rest, stats, hold })
+    const [batch] = await dispatch('batch_read', first, [], { paths: rest, stats, hold })
     return batch instanceof ReadBatch ? batch : new ReadBatch({ kept: true })
   } catch (err) {
     console.debug(`read-ahead from ${first.virtual} failed: ${String(err)}`)

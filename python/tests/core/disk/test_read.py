@@ -19,7 +19,7 @@ import pytest
 
 from mirage.accessor.disk import DiskAccessor
 from mirage.core.disk import read as disk_read
-from mirage.core.disk.read import read, read_many
+from mirage.core.disk.read import batch_read, read
 from mirage.observe.context import RecordingScope
 from mirage.types import PathSpec
 from mirage.utils.key_prefix import mount_key
@@ -208,7 +208,7 @@ async def test_a_batch_read_answers_only_the_files_their_own_reads_would(
     ]
     scope = RecordingScope()
     try:
-        got = await read_many(
+        got = await batch_read(
             DiskAccessor(tmp_path), [_on_d(k) for k in keys], 8
         )
     finally:
@@ -229,12 +229,12 @@ async def test_a_batch_read_keeps_the_files_that_fit_its_room(tmp_path):
         (tmp_path / name).write_bytes(b"x" * size)
     accessor = DiskAccessor(tmp_path)
     files = [_on_d("/f"), _on_d("/g"), _on_d("/h")]
-    assert sorted(await read_many(accessor, files, 64, 20)) == [
+    assert sorted(await batch_read(accessor, files, 64, 20)) == [
         "/d/f",
         "/d/h",
     ]
-    assert await read_many(accessor, files, 64, -1) == {}
-    assert len(await read_many(accessor, files, 64)) == 3
+    assert await batch_read(accessor, files, 64, -1) == {}
+    assert len(await batch_read(accessor, files, 64)) == 3
 
 
 @pytest.mark.asyncio
@@ -250,7 +250,7 @@ async def test_a_batch_read_reads_on_past_a_short_read(tmp_path, monkeypatch):
         return real(fd, min(n, 3))
 
     monkeypatch.setattr(os, "read", short)
-    got = await read_many(DiskAccessor(tmp_path), [_on_d("/f")], 64)
+    got = await batch_read(DiskAccessor(tmp_path), [_on_d("/f")], 64)
     monkeypatch.undo()
     assert got == {"/d/f": b"0123456789"}
     assert len(calls) > 1
@@ -270,7 +270,7 @@ async def test_a_batch_read_proves_a_leaf_is_no_link_where_the_open_cannot(
     monkeypatch.setattr(
         disk_read, "_OPEN_CHECKED", os.O_RDONLY | os.O_NONBLOCK
     )
-    got = await read_many(
+    got = await batch_read(
         DiskAccessor(tmp_path), [_on_d("/a/x"), _on_d("/a/link")], 8
     )
     assert got == {"/d/a/x": b"x\n"}
@@ -308,7 +308,7 @@ async def test_a_batch_read_refuses_a_folder_swapped_for_a_link_mid_batch(
         return exact
 
     monkeypatch.setattr(disk_read, "exact_name", swapping)
-    got = await read_many(
+    got = await batch_read(
         DiskAccessor(root), [_on_d("/a/x"), _on_d("/a/y")], 8
     )
     assert got == {"/d/a/x": b"x\n"}
@@ -323,7 +323,7 @@ async def test_a_batch_read_leaves_out_a_name_the_host_cannot_open(tmp_path):
     (tmp_path / "a" / "x").write_bytes(b"x\n")
     scope = RecordingScope()
     try:
-        got = await read_many(
+        got = await batch_read(
             DiskAccessor(tmp_path), [_on_d("/a/n\x00ul"), _on_d("/a/x")], 8
         )
     finally:
@@ -364,6 +364,6 @@ async def test_a_batch_read_refuses_a_folder_swapped_right_after_its_proof(
         return host
 
     monkeypatch.setattr(disk_read, "resolve_inside_sync", swapping)
-    got = await read_many(DiskAccessor(root), [_on_d("/a/x")], 8)
+    got = await batch_read(DiskAccessor(root), [_on_d("/a/x")], 8)
     assert swapped
     assert got == {}

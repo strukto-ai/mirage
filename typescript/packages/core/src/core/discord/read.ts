@@ -178,9 +178,9 @@ function postedWithin(message: DiscordMessage, start: number, end: number): bool
 
 /**
  * Several chat.jsonl files, one history walk per run of a channel's
- * consecutive days (`readDays`). Mirrors Python's `read_many`.
+ * consecutive days (`readDays`). Mirrors Python's `batch_read`.
  */
-export function readMany(
+export function batchRead(
   accessor: DiscordAccessor,
   paths: readonly PathSpec[],
   limit: number,

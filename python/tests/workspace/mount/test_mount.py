@@ -898,8 +898,8 @@ async def test_a_batch_read_without_one_on_the_vfs_reads_each_file():
         {"/a": b"a\n", "/big": b"x" * 9, "/bad": b"b\n", "/e": b""}
     )
     mount = MountEntry("/d/", vfs)
-    assert not vfs.supports("read_many")
-    read = await mount.read_many(["/d/a", "/d/big", "/d/bad", "/d/e"], 8)
+    assert not vfs.supports("batch_read")
+    read = await mount.batch_read(["/d/a", "/d/big", "/d/bad", "/d/e"], 8)
     assert read == {"/d/a": b"a\n", "/d/e": b""}
 
 
@@ -934,19 +934,21 @@ async def test_a_batch_read_leaves_out_what_its_own_read_could_not_fit():
     built = MountEntry("/b/", _Built())
     streamed = MountEntry("/s/", _Streamed())
     stored = MountEntry("/r/", ram)
-    assert await run_with_memory(one, built.read_many(["/b/f"], 64)) == {}
-    assert await run_with_memory(one, streamed.read_many(["/s/f"], 64)) == {}
+    assert await run_with_memory(one, built.batch_read(["/b/f"], 64)) == {}
+    assert await run_with_memory(one, streamed.batch_read(["/s/f"], 64)) == {}
     assert await run_with_memory(
-        both, built.read_many(["/b/f", "/b/g"], 64)
+        both, built.batch_read(["/b/f", "/b/g"], 64)
     ) == {"/b/f": b"x" * 16}
-    assert await run_with_memory(both, built.read_many(["/b/f"], 64, 16)) == {}
+    assert (
+        await run_with_memory(both, built.batch_read(["/b/f"], 64, 16)) == {}
+    )
     assert await run_with_memory(
-        both, streamed.read_many(["/s/f", "/s/g"], 64)
+        both, streamed.batch_read(["/s/f", "/s/g"], 64)
     ) == {"/s/g": b"x" * 16}
     assert await run_with_memory(
-        one, stored.read_many(["/r/f", "/r/g"], 64)
+        one, stored.batch_read(["/r/f", "/r/g"], 64)
     ) == {"/r/f": b"x" * 16, "/r/g": b"x" * 16}
-    assert await streamed.read_many(["/s/f"], 64) == {"/s/f": b"x" * 16}
+    assert await streamed.batch_read(["/s/f"], 64) == {"/s/f": b"x" * 16}
 
 
 class _Remote(BaseVFS):
@@ -984,10 +986,10 @@ async def test_a_batch_read_asks_a_store_for_as_many_as_it_reads_at_once():
     # at once; a local one is read a file after another.
     paths = [f"/d/f{i}" for i in range(7)]
     remote, local = _Remote(), _Local()
-    assert await MountEntry("/d/", remote).read_many(paths, 64) == {
+    assert await MountEntry("/d/", remote).batch_read(paths, 64) == {
         p: b"x" for p in paths
     }
-    assert await MountEntry("/d/", local).read_many(paths, 64) == {
+    assert await MountEntry("/d/", local).batch_read(paths, 64) == {
         p: b"x" for p in paths
     }
     assert (remote.most, local.most) == (3, 1)
@@ -1002,7 +1004,7 @@ class _Batched(BaseVFS):
         super().__init__()
         self.rooms: list[int | None] = []
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int, room: int | None = None
     ) -> dict[str, bytes]:
         self.rooms.append(room)
@@ -1017,9 +1019,9 @@ async def test_a_batch_read_hands_its_vfs_the_room_its_files_must_fit():
     mount = MountEntry("/b/", vfs)
     budget = MemoryBudget(24, lambda: 0)
     assert await run_with_memory(
-        budget, mount.read_many(["/b/f"], 64, 16)
+        budget, mount.batch_read(["/b/f"], 64, 16)
     ) == {"/b/f": b"x"}
-    await mount.read_many(["/b/f"], 64, 16)
+    await mount.batch_read(["/b/f"], 64, 16)
     assert vfs.rooms == [8, None]
 
 
@@ -1035,7 +1037,7 @@ class _StoresGrow(BaseVFS):
         self.grows = grows
         self.held = 0
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int
     ) -> dict[str, bytes]:
         self.held += self.grows
@@ -1054,6 +1056,6 @@ async def test_a_batch_read_keeps_what_fits_in_the_room_left_once_it_is_done():
     mount = MountEntry("/g/", vfs)
     budget = MemoryBudget(32, lambda: vfs.held)
     got = await run_with_memory(
-        budget, mount.read_many(["/g/a", "/g/b", "/g/c"], 64, 16)
+        budget, mount.batch_read(["/g/a", "/g/b", "/g/c"], 64, 16)
     )
     assert got == {"/g/a": b"a" * 4, "/g/c": b"c" * 2}

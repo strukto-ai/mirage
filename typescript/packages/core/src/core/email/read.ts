@@ -58,9 +58,9 @@ export const read = makeRead<EmailAccessor>(detectScope, {
 /**
  * Several message files, one UID FETCH per folder for all of them. A path
  * that is no message file, or one its folder's listing does not hold, is
- * left out for its own read to answer. Mirrors Python's `read_many`.
+ * left out for its own read to answer. Mirrors Python's `batch_read`.
  */
-export async function readMany(
+export async function batchRead(
   accessor: EmailAccessor,
   paths: readonly PathSpec[],
   limit: number,

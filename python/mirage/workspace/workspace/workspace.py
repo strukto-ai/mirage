@@ -42,6 +42,7 @@ from mirage.bridge.sync import SyncBridge, handed
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.index import NULL_INDEX, IndexConfig
+from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.walk import owns_argv
@@ -489,6 +490,10 @@ class Workspace:
         self._close_lock = asyncio.Lock()
         self._meta_lock = asyncio.Lock()
         self._meta_loop: asyncio.AbstractEventLoop | None = None
+        self._landings_lock = asyncio.Lock()
+        self._landings_task: asyncio.Task[None] | None = None
+        self._landings_loop: asyncio.AbstractEventLoop | None = None
+        self._landings_finished = False
         self._sync_bridge = SyncBridge()
         # mounts reused from another live workspace (copy() / load
         # VFS overrides) stay open here; their origin closes them.
@@ -618,6 +623,10 @@ class Workspace:
         self._write_default = coerce_write_policy(write)
         self._registry.set_default_write(self._write_default)
         self._registry.attach_file_cache(self._cache)
+        if cache is not None:
+            self._registry.staged_room.limit = parse_limit(
+                cache.staged_limit, "staged_limit"
+            )
         self._namespace = Namespace(self._registry, store=stores.namespace)
         self._dispatcher = Dispatcher(
             self._namespace,
@@ -627,6 +636,8 @@ class Workspace:
         )
         self._registry.set_reconciler(self._dispatcher.reconciler)
         self._registry.set_dispatch(self._dispatcher.dispatch)
+        self._registry.set_write_out(self._dispatcher.write_out)
+        self._dispatcher.set_landings(self._meta)
         self._events = EventManager(self._registry)
 
         # The machines come first: a workspace with machines mounts their
@@ -675,6 +686,8 @@ class Workspace:
             records=self._op_log,
             clock=self._clock,
             admit=self._admit_write,
+            open_stage=self._registry.open_stage,
+            write_out=self._registry.write_out,
         )
         self._kernel_mounts = KernelMounts(
             self._files, self._session_mgr, lambda: self._sync_bridge.loop
@@ -2217,6 +2230,15 @@ class Workspace:
             await on_loop(
                 self._meta_settled(), writer or asyncio.get_running_loop()
             )
+        # So does a pass finishing the landings a crash cut off, which
+        # writes through the mounts teardown closes and the record a
+        # delete drops; none starts once closing has begun.
+        replaying = self._landings_loop
+        if blocked_loop is None or replaying is not blocked_loop:
+            await on_loop(
+                self._landings_settled(),
+                replaying or asyncio.get_running_loop(),
+            )
         async with self._close_lock:
             if self._async_closed:
                 if self._close_error is not None:
@@ -3424,9 +3446,9 @@ class Workspace:
         The discovery record resolves first so a minted default session
         id can adopt the stored pointer before hydration keys off it. The
         first call also starts stopping what lapsed instances of the
-        workspace left running (``JobTable.stop_lapsed``). Closing waits
-        for the record's write in flight, so it never races the state's
-        drop.
+        workspace left running (``JobTable.stop_lapsed``) and finishes
+        the staged landings a crash cut off in them. Closing waits for
+        the record's write in flight, so it never races the state's drop.
         """
         self._sync_bridge.observe()
         self.job_table.stop_lapsed()
@@ -3437,6 +3459,104 @@ class Workspace:
             finally:
                 self._meta_loop = None
         await self._session_mgr.ensure_loaded()
+        await self._finish_landings()
+
+    async def _finish_landings(self) -> None:
+        """Finish, once per process, the staged landings a crash cut off
+        in lapsed instances of the workspace. The pass runs as a task of
+        its own, which a waiter's cancellation does not stop: a landing it
+        claimed is replayed to its end, and a later call waits for the
+        same pass. One that failed outright runs again on the next call.
+        None starts once the workspace is closing; closing waits out one
+        under way."""
+        async with self._landings_lock:
+            if self._landings_finished or self._closing:
+                return
+            task = self._landings_task
+            if task is None or (
+                task.done()
+                and (task.cancelled() or task.exception() is not None)
+            ):
+                loop = asyncio.get_running_loop()
+                task = loop.create_task(self._finish_lapsed())
+                task.add_done_callback(self._landings_ended)
+                self._landings_task = task
+                self._landings_loop = loop
+        await asyncio.shield(task)
+        self._landings_finished = True
+
+    def _landings_ended(self, task: asyncio.Task[None]) -> None:
+        """Forget the loop a finished pass ran on, so closing never hops
+        to a loop that may be gone.
+
+        Args:
+            task (asyncio.Task[None]): the pass that ended.
+        """
+        if self._landings_task is task:
+            self._landings_loop = None
+
+    async def _landings_settled(self) -> None:
+        """Wait out a pass finishing crashed landings under way."""
+        task = self._landings_task
+        if task is not None and not task.done():
+            await asyncio.wait({task})
+
+    async def _finish_lapsed(self) -> None:
+        """Finish the staged landings a crash cut off, as the default
+        session, and warn of the files no restart can finish. One that
+        fails stays recorded for the next start."""
+        if not self._meta.keeps_landings:
+            return
+        try:
+            landings = await self._meta.lapsed_landings()
+        except Exception as exc:
+            logger.warning(
+                "could not read the staged writes a crash cut off: %s", exc
+            )
+            return
+        if not landings:
+            return
+        token = set_current_session(
+            self._session_mgr.get(self._session_mgr.default_id),
+            owner=self._session_mgr,
+        )
+        try:
+            for landing in landings:
+                try:
+                    await self._finish_landing(landing)
+                except Exception as exc:
+                    logger.warning(
+                        "could not finish the staged writes a crash cut "
+                        "off; the next start tries again: %s",
+                        exc,
+                    )
+        finally:
+            reset_caller(token)
+
+    async def _finish_landing(self, landing: StagedLanding) -> None:
+        """Finish one landing a crash cut off, warn of the files it could
+        not, and forget it. It is claimed first, so of two starts at once
+        only one writes it: a replay twice would append twice.
+
+        Args:
+            landing (StagedLanding): the landing the record kept.
+        """
+        if not await self._meta.claim_landing(landing.unit):
+            return
+        unfinished = await self._dispatcher.finish_landing(
+            landing, current_caller()
+        )
+        if unfinished:
+            logger.warning(
+                "a crash cut off staged writes; these files may hold their "
+                "old content or part of the new: %s%s",
+                ", ".join(unfinished),
+                ""
+                if self._cache.outlives_process
+                else " (a Redis cache keeps staged writes, so a restart can "
+                "finish them)",
+            )
+        await self._meta.end_landing(landing.unit)
 
     async def _meta_settled(self) -> None:
         """Wait out a metadata record write in flight."""
@@ -3453,12 +3573,17 @@ class Workspace:
 
     @property
     def sessions_loaded(self) -> bool:
-        """Whether sessions are hydrated and the default session settled.
+        """Whether sessions are hydrated, the default session settled and
+        the staged landings a crash cut off finished.
 
-        Both only ever turn on, so a caller on another thread can read it
+        All only ever turn on, so a caller on another thread can read it
         to skip ``ensure_sessions_loaded``, a call that would only return.
         """
-        return self._meta.written and self._session_mgr.loaded
+        return (
+            self._meta.written
+            and self._session_mgr.loaded
+            and self._landings_finished
+        )
 
     @property
     def state_store(self) -> WorkspaceStateStore:

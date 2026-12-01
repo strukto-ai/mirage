@@ -451,9 +451,9 @@ class CountedDisk(DiskVFS):
         self.reads.append(path.virtual)
         return await super().read(path, offset, size)
 
-    async def read_many(self, paths, limit, room=None):
+    async def batch_read(self, paths, limit, room=None):
         self.batches.append([path.virtual for path in paths])
-        return await super().read_many(paths, limit, room)
+        return await super().batch_read(paths, limit, room)
 
 
 @pytest.mark.asyncio
@@ -511,7 +511,7 @@ async def test_a_read_passing_a_report_is_left_to_the_dispatcher():
     async def inner(
         name: str, path: PathSpec, **options: Any
     ) -> tuple[Any, IOResult]:
-        if name == "read_many":
+        if name == "batch_read":
             held: dict[str, HeldFile] = {}
             if options["hold"]:
                 for spec in [path, *options["paths"]]:

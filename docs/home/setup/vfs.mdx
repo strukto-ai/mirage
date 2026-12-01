@@ -226,6 +226,7 @@ VFS.
 | --- | --- |
 | `unconditional` | Replaces the file; the last write wins. The default. |
 | `conditional` | Is refused when it is based on a stale read. |
+| `staged` | Is held until its command or tool call ends, then lands with the rest of its writes. |
 
 `write: conditional` works on [S3 and the VFSes built on it](/home/setup/s3#s3-compatible-vfses),
 [Box](/home/setup/box) and [Dropbox](/home/setup/dropbox), on a writable mount
@@ -243,3 +244,57 @@ Under it:
 Object stores cannot append, write at an offset or truncate in place, so
 Mirage reads the whole file and writes it back. If that read finds no file,
 the write only creates one. An append of nothing leaves the file alone.
+
+### Staged writes
+
+Under `write: staged`, what a command writes into the mount's files, its
+redirects included, is held until the command ends, then lands together. One
+tool call (`write`, `edit` and their list forms) is held and lands the same
+way. Any writable mount takes it.
+
+- The command reads what it holds: `cat`, `ls` and a script's `open` see its
+  own writes. Other commands and sessions see the files once they land.
+- SQL, Redis and RAM mounts take a command's whole files in one request, so
+  those land all together or not at all. Other stores take them in parallel,
+  and an append always lands as a request of its own, so a command that
+  appends can leave some files written when a store fails part way.
+- A crash while another store takes the files can leave some written. When
+  the [sessions store](/home/infrastructure/sessions) is not `ram`, the
+  workspace's next start finishes them: with the
+  [file cache](/home/infrastructure/file-cache#on-redis) on Redis, it writes
+  each file the crash left as it was from the bytes the cache kept, and
+  leaves any file changed since. Without a Redis cache, when the prefix
+  now mounts another store, or on a store that does not say where its files
+  live (Box, Dropbox, Google Drive), it logs the files it could not finish.
+- A file that changed since the session read it is checked as under
+  `write: conditional`, on the stores that version files: the S3 family, Box,
+  Dropbox, Google Drive, GitHub, GridFS and Hugging Face. None of the
+  command's files land, and the command exits 1 with `changed since it was
+  read; read it again before writing`. On the S3 family, Box and Dropbox each
+  file's write also carries the version it was based on, so a change that
+  lands between the check and the write is refused by the store itself, with
+  the same message; the files written before it stay, and `batch_write`
+  answers the refusal only for the files that did not land. A file the session
+  never read is overwritten, and an append lands after whatever the file
+  holds by then.
+- `mkdir`, `rm`, `rmdir`, `mv` and `chmod` run at once. Each first lands the
+  held files it touches.
+- `cp` within the mount reads and writes, so its copy is held too, where the
+  store would otherwise copy on its own.
+- `staged_limit` in the [file cache](/home/infrastructure/file-cache) block
+  caps what every command holds at once: 64MB by default. A write past it
+  fails with `EDQUOT` (`Disk quota exceeded`); what the command wrote before
+  it still lands.
+- A cancelled command lands nothing it held.
+- A browser workspace, which cannot tell concurrent commands apart, refuses
+  it.
+
+<Warning>
+  Writes become visible only when their command ends. A long command, such as
+  `cp -r` of a large tree or a script running in the background, shows
+  nothing to other sessions or to `tail -f` until it finishes. Each command in
+  a loop lands on its own, so a `for` loop is not all-or-none. A redirect on a
+  group or a loop (`{ ...; } > f`, `for ...; done > f`) writes as it goes, and
+  programs on a machine write at once. Put bulk extraction (`tar -x`,
+  `unzip`) and large copies on a mount without `write: staged`.
+</Warning>

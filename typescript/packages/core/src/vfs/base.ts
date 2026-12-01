@@ -698,13 +698,13 @@ export class BaseVFS<A extends Accessor = Accessor> {
    * it later; an error of the whole request rejects. Each file read is
    * recorded as `read` records it, fingerprint included, so the read cache
    * keeps its token. A VFS that needs what the listings hold declares
-   * `readMany` in `handed` and gets each path's `Handed`, in the order of
+   * `batchRead` in `handed` and gets each path's `Handed`, in the order of
    * `paths`. `room` is the most bytes the files it answers may come to
    * together, null for no bound; a VFS that reads a batch itself leaves out a
    * file that would pass it before fetching its bytes. Mirrors Python's
-   * `read_many`.
+   * `batch_read`.
    */
-  readMany(
+  batchRead(
     paths: PathSpec[],
     _limit: number,
     _handed?: readonly Handed[],

@@ -67,7 +67,7 @@ read = make_read(
 )
 
 
-async def read_many(
+async def batch_read(
     accessor: EmailAccessor,
     paths: list[PathSpec],
     limit: int,

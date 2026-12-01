@@ -21,3 +21,9 @@ export const HANDED = Object.freeze(['entry', 'parent', 'dstEntry', 'dstParent']
 // its parent's listing holds, and a subtree read every listing under it holds.
 // Mirrors Python's `STORED_OPS`.
 export const STORED_OPS: ReadonlySet<string> = new Set(['readdir', 'stat', 'read_tree'])
+
+// The copies a staged mount's store would make without the bytes passing
+// through mirage, which the mount therefore answers none of: the bytes a
+// copy writes are held like any other write until the unit ends. Mirrors
+// Python's `STAGED_COPIES`.
+export const STAGED_COPIES: ReadonlySet<string> = new Set(['copy', 'dir_copy'])

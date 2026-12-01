@@ -673,6 +673,9 @@
    "typescript_only": {
     "AdmitWrite": "TypeScript names the function type of the workspace's write admission hook; Python annotates the Dispatcher parameter inline as a Callable.",
     "globScope": "The TypeScript dispatcher builds the scope a backend is called with; in Python MountEntry._scope does, the glob's pattern included."
+   },
+   "python_only": {
+    "_Unheld": "Python types its sentinel for a call the stage leaves to the store as a one-member Enum, which takes a class; TypeScript's is a unique symbol, UNHELD, with no class behind it."
    }
   },
   "cli/ssh": {
@@ -1991,6 +1994,11 @@
     "hostKeyError": "Words ssh2's host-key refusal as asyncssh's HostKeyNotVerifiable does.",
     "hostMatches": "ssh2 has no known_hosts reader; asyncssh matches host patterns itself.",
     "knownHostKeys": "ssh2 has no known_hosts reader; asyncssh reads the file from its known_hosts argument."
+   }
+  },
+  "workspace/mount/registry": {
+   "typescript_only": {
+    "WriteOut": "TypeScript names the function type of the dispatcher's landing of a stage; Python annotates the registry field and set_write_out inline as a Callable."
    }
   }
  }

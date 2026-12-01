@@ -60,6 +60,18 @@ describe.skipIf(skip)('RedisFileCacheStore', () => {
     await cache.close()
   })
 
+  it('keeps the bytes a staged landing kept through a clear', async () => {
+    // A landing's record still names them until a restart finishes it.
+    await cache.set('/a', new TextEncoder().encode('a'))
+    await cache.set('staged:u1/0', new TextEncoder().encode('kept'))
+    await cache.clear()
+    expect(await cache.get('/a')).toBeNull()
+    expect(new TextDecoder().decode((await cache.get('staged:u1/0')) ?? new Uint8Array())).toBe(
+      'kept',
+    )
+    await cache.remove('staged:u1/0')
+  })
+
   it('versioned reads pair bytes with their token', async () => {
     const one = new TextEncoder().encode('one')
     const two = new TextEncoder().encode('two')

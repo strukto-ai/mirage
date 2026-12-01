@@ -13,7 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import { Stage, StagedRoom } from '../../cache/staged/stage.ts'
+import { bindCaller, currentCaller } from '../../context/session_context.ts'
 import { RecentChanges } from '../../mount/changes.ts'
+import { PathSpec } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { ReadBatch } from './read_batch.ts'
 
@@ -79,5 +82,23 @@ describe('ReadBatch', () => {
   it('hands out nothing from a batch that holds nothing', () => {
     const held = new ReadBatch({ kept: true })
     expect([held.holds, held.take('/r/a')]).toEqual([false, null])
+  })
+})
+
+describe('ReadBatch in a unit', () => {
+  // Twin of test_a_file_the_callers_unit_holds_is_not_handed_out.
+  it('hands out no file the caller unit holds', async () => {
+    // The unit wrote the file after the batch read it, so its read is the
+    // stage's, not the bytes the batch holds; a file reached through a link
+    // counts by the name it reached.
+    const stage = new Stage(new StagedRoom(1 << 20))
+    stage.hold(PathSpec.fromStrPath('/r/a'), '/r/', ENC.encode('mine\n'), null)
+    stage.hold(PathSpec.fromStrPath('/r/real'), '/r/', ENC.encode('mine\n'), null)
+    const held = batch(new RecentChanges(new ManualClock(), 1))
+    await bindCaller({ ...currentCaller(), stage }, () => {
+      expect(held.take('/r/a')).toBeNull()
+      expect(held.take('/r/link')).toBeNull()
+      return Promise.resolve()
+    })
   })
 })

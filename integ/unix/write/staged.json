@@ -1,0 +1,176 @@
+{
+  "cases": [
+    {
+      "id": "write_staged_refuses_a_stale_write",
+      "seq": 310109,
+      "targets": [
+        "s3",
+        "s3-prefix",
+        "box",
+        "dropbox",
+        "dropbox-root"
+      ],
+      "read": "bounded",
+      "ttl": 600,
+      "write": "staged",
+      "scenario": [
+        {
+          "mutate": {
+            "path": "/data/ws1.txt",
+            "content": "v1\n"
+          }
+        },
+        {
+          "command": "cat /data/ws1.txt"
+        },
+        {
+          "mutate": {
+            "command": "cat /data/ws1.txt > /dev/null; echo B > /data/ws1.txt"
+          }
+        },
+        {
+          "command": "echo A > /data/ws1.txt; echo $?"
+        },
+        {
+          "command": "echo A > /data/ws1.txt; echo $?"
+        },
+        {
+          "command": "cat /data/ws1.txt"
+        }
+      ],
+      "note": "The echo's write is held until the echo ends, then checked against the version the cat saw; the shadow's B moved it, so nothing lands and the echo exits 1. The refusal drops the cached copy but keeps the version it lost on, so a retry without a read is refused again and the next cat prints B.",
+      "expect": {
+        "exit": 0,
+        "stdout": "v1\n1\n1\nB\n",
+        "stderr": "bash: line 1: /data/ws1.txt: changed since it was read; read it again before writing\nbash: line 1: /data/ws1.txt: changed since it was read; read it again before writing\n"
+      }
+    },
+    {
+      "id": "write_staged_lands_a_command_whole_or_not_at_all",
+      "seq": 310110,
+      "targets": [
+        "s3",
+        "s3-prefix",
+        "box",
+        "dropbox",
+        "dropbox-root"
+      ],
+      "read": "bounded",
+      "ttl": 600,
+      "write": "staged",
+      "scenario": [
+        {
+          "mutate": {
+            "path": "/data/ws2a.txt",
+            "content": "v1\n"
+          }
+        },
+        {
+          "mutate": {
+            "path": "/data/ws2b.txt",
+            "content": "v1\n"
+          }
+        },
+        {
+          "command": "cat /data/ws2a.txt /data/ws2b.txt"
+        },
+        {
+          "mutate": {
+            "command": "cat /data/ws2b.txt > /dev/null; echo B > /data/ws2b.txt"
+          }
+        },
+        {
+          "command": "echo A | tee /data/ws2a.txt /data/ws2c.txt /data/ws2b.txt > /dev/null; echo $?"
+        },
+        {
+          "command": "cat /data/ws2a.txt /data/ws2b.txt; cat /data/ws2c.txt"
+        }
+      ],
+      "note": "One command's writes land together: tee's three files are held to its end, and the one the shadow moved keeps the other two from landing, the new file included.",
+      "expect": {
+        "exit": 1,
+        "stdout": "v1\nv1\n1\nv1\nB\n",
+        "stderr": "bash: line 1: /data/ws2b.txt: changed since it was read; read it again before writing\ncat: /data/ws2c.txt: No such file or directory\n"
+      }
+    },
+    {
+      "id": "write_staged_without_a_version",
+      "seq": 310111,
+      "targets": [
+        "s3",
+        "s3-prefix",
+        "box",
+        "dropbox",
+        "dropbox-root"
+      ],
+      "read": "bounded",
+      "ttl": 600,
+      "write": "staged",
+      "scenario": [
+        {
+          "command": "echo x > /data/ws3new.txt; echo $?"
+        },
+        {
+          "mutate": {
+            "path": "/data/ws3.txt",
+            "content": "v1\n"
+          }
+        },
+        {
+          "command": "echo y > /data/ws3.txt; echo $?"
+        },
+        {
+          "command": "cat /data/ws3new.txt /data/ws3.txt"
+        }
+      ],
+      "note": "A file the session never read is checked against nothing: a new name lands, and so does an overwrite of a file mirage never read.",
+      "expect": {
+        "exit": 0,
+        "stdout": "0\n0\nx\ny\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "write_staged_append_lands_after_theirs",
+      "seq": 310112,
+      "targets": [
+        "s3",
+        "s3-prefix",
+        "box",
+        "dropbox",
+        "dropbox-root"
+      ],
+      "read": "bounded",
+      "ttl": 600,
+      "write": "staged",
+      "scenario": [
+        {
+          "mutate": {
+            "path": "/data/ws4.txt",
+            "content": "v1\n"
+          }
+        },
+        {
+          "command": "cat /data/ws4.txt"
+        },
+        {
+          "mutate": {
+            "command": "cat /data/ws4.txt > /dev/null; echo B > /data/ws4.txt"
+          }
+        },
+        {
+          "command": "echo more >> /data/ws4.txt; echo $?"
+        },
+        {
+          "command": "cat /data/ws4.txt"
+        }
+      ],
+      "note": "An append is held as the bytes it adds and depends on no version, so it lands after what the store holds when the command ends.",
+      "expect": {
+        "exit": 0,
+        "stdout": "v1\n0\nB\nmore\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

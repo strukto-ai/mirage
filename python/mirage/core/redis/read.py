@@ -51,7 +51,7 @@ async def read(
     return data
 
 
-async def read_many(
+async def batch_read(
     accessor: RedisAccessor,
     paths: list[PathSpec],
     limit: int,

@@ -230,8 +230,10 @@ export type ReadPolicy = (typeof ReadPolicy)[keyof typeof ReadPolicy]
  * existing-file rewrites are last-write-wins. Shared rewrites that observed
  * a missing file require atomic create-only under either policy.
  * Conditional writes also protect the version the mount last saw. Staged
- * names a staging layer not implemented here and is refused at mount time.
- * Mirrors Python's `WritePolicy`.
+ * holds what a unit (one command, one tool call) writes into the mount's
+ * files until it ends, then lands it all together, checked as conditional
+ * checks a write; names and folders still change at once. Mirrors Python's
+ * `WritePolicy`.
  */
 export const WritePolicy = Object.freeze({
   UNCONDITIONAL: 'unconditional',

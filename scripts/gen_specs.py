@@ -67,7 +67,7 @@ VFS_FUNCTIONS = (
     "checksum",
     "follow",
     "read_tree",
-    "read_many",
+    "batch_read",
     "write",
     "append",
     "pwrite",

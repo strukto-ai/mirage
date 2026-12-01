@@ -55,7 +55,7 @@ export async function read(
  * one longer than `limit`, and one that does not fit in `room` beside the
  * files read before it is left out for its own read to meet. A path named
  * twice is read once. Each file read is recorded as a whole streamed read
- * records it. Mirrors Python's `read_many`.
+ * records it. Mirrors Python's `batch_read`.
  *
  * Args:
  *   accessor: Redis accessor.
@@ -64,7 +64,7 @@ export async function read(
  *   room: the most bytes the files read may come to together, null for no
  *     bound.
  */
-export async function readMany(
+export async function batchRead(
   accessor: RedisAccessor,
   paths: readonly PathSpec[],
   limit: number,

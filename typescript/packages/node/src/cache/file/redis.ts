@@ -18,6 +18,7 @@ import { Invalidation, withFillGuard } from '@struktoai/mirage-core/cache/file/i
 import type { FileCacheMixin } from '@struktoai/mirage-core/cache/file/mixin'
 import { validateMaxDrainBytes } from '@struktoai/mirage-core/cache/file/mixin'
 import { globEscape, tokenOrNull } from '@struktoai/mirage-core/cache/file/utils'
+import { KEPT_KEY } from '@struktoai/mirage-core/cache/staged/constants'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { underPath } from '@struktoai/mirage-core/utils/key_prefix'
 import { parseLimit } from '@struktoai/mirage-core/utils/size'
@@ -65,6 +66,7 @@ export interface RedisFileCacheOptions extends RedisVFSOptions {
 }
 
 export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
+  readonly outlivesProcess = true
   // Advisory only: unlike the RAM store there is no client-side LRU, so
   // nothing evicts on overflow. Cap memory on the Redis server instead
   // (maxmemory + maxmemory-policy allkeys-lru) to approximate the RAM
@@ -361,12 +363,17 @@ export class RedisFileCacheStore extends RedisVFS implements FileCacheMixin {
     for (const base of this.entryBases) {
       if (name.startsWith(base)) {
         const key = name.slice(base.length)
-        return !excluded.some((boundary) => underPath(key, boundary))
+        return !key.startsWith(KEPT_KEY) && !excluded.some((boundary) => underPath(key, boundary))
       }
     }
     return false
   }
 
+  /**
+   * Drop every entry but the bytes a staged landing kept for a restart
+   * (`KEPT_KEY`): its record still names them until a start finishes it,
+   * which a graceful close must not undo. Mirrors Python's `clear`.
+   */
   async clear(): Promise<void> {
     this.invalidation.invalidateAll()
     await this.deleteWithClient((client) => this.dropMatching(client, ''))

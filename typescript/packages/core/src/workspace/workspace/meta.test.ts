@@ -13,6 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
+import type { StagedLanding } from '../../cache/staged/types.ts'
+import { OwnRead } from '../../cache/types.ts'
 import type { MachineOwner, MachineStart } from '../../machine/types.ts'
 import { SessionManager } from '../session/manager.ts'
 import { RAMWorkspaceStateStore } from '../store/ram.ts'
@@ -110,5 +112,138 @@ describe('WorkspaceMeta machine starts', () => {
     const starts = await record.machineStarts()
     expect(Object.keys(starts)).toEqual(['__proto__'])
     expect(Object.getPrototypeOf(starts)).toBe(Object.prototype)
+  })
+})
+
+const LANDING: StagedLanding = {
+  unit: 'u1',
+  files: [
+    {
+      path: '/s3/a',
+      prefix: '/s3/',
+      before: 'etag-a',
+      appended: false,
+      location: 's3:aws:b',
+      kept: 'staged:u1/0',
+    },
+    {
+      path: '/s3/b',
+      prefix: '/s3/',
+      before: OwnRead.ABSENT,
+      appended: false,
+      location: 's3:aws:b',
+      kept: 'staged:u1/1',
+    },
+    {
+      path: '/s3/log',
+      prefix: '/s3/',
+      before: null,
+      appended: true,
+      location: 's3:aws:b',
+      kept: null,
+    },
+  ],
+}
+
+function stopped(store: RAMWorkspaceStateStore, runs: boolean | null): WorkspaceMeta {
+  return new WorkspaceMeta('ws1', store, new SessionManager('default'), false, {
+    owner: () => Promise.resolve(NOBODY),
+    ownerRuns: () => Promise.resolve(runs),
+  })
+}
+
+class LastingStore extends RAMWorkspaceStateStore {
+  override readonly outlivesProcess: boolean = true
+}
+
+describe('WorkspaceMeta staged landings', () => {
+  it('counts a landing lapsed only once its owner stops', async () => {
+    const store = new RAMWorkspaceStateStore()
+    await meta(store).beginLanding(LANDING)
+    expect(await stopped(store, true).lapsedLandings()).toEqual([])
+    expect(await stopped(store, null).lapsedLandings()).toEqual([])
+    expect(await stopped(store, false).lapsedLandings()).toEqual([LANDING])
+  })
+
+  it('forgets an ended landing and spares the machine starts', async () => {
+    const store = new RAMWorkspaceStateStore()
+    const record = stopped(store, false)
+    await record.beginLanding(LANDING)
+    await record.beginStart('box', start('mine'))
+    await record.endLanding('u1')
+    await record.endLanding('u1')
+    expect(await record.lapsedLandings()).toEqual([])
+    expect(await record.startOf('box')).toEqual(start('mine'))
+  })
+
+  it('lets one start alone claim a lapsed landing', async () => {
+    // Two starts find the landing lapsed at once: the record takes one of
+    // them as its owner, so only that one finishes it. Once that one stops
+    // too, the next start takes it up.
+    const store = new RAMWorkspaceStateStore()
+    await meta(store).beginLanding(LANDING)
+    const running = new Set<number>()
+    const restart = (pid: number): WorkspaceMeta =>
+      new WorkspaceMeta('ws1', store, new SessionManager('default'), false, {
+        owner: () => Promise.resolve({ host: 'host:boot', pid, started: 100 }),
+        ownerRuns: async (other) => {
+          await Promise.resolve()
+          return running.has(other.pid)
+        },
+      })
+    running.add(11).add(12)
+    const claims = await Promise.all([
+      restart(11).claimLanding('u1'),
+      restart(12).claimLanding('u1'),
+    ])
+    expect([...claims].sort()).toEqual([false, true])
+    expect(await restart(13).claimLanding('u1')).toBe(false)
+    running.clear()
+    expect(await restart(13).claimLanding('u1')).toBe(true)
+    expect(await restart(14).claimLanding('u2')).toBe(false)
+  })
+
+  it('passes over a malformed landing entry', async () => {
+    // Only an entry naming a process and whole files is a landing; any other
+    // shape (a damaged or a newer record) is left alone, neither finished nor
+    // claimed.
+    const owner = { host: 'h', pid: 1, started: 1 }
+    const file = {
+      path: '/s3/a',
+      prefix: '/s3/',
+      before: 'etag-a',
+      location: 's3:aws:b',
+      kept: null,
+    }
+    const store = new RAMWorkspaceStateStore()
+    await store.replaceMeta('ws1', {
+      workspace_id: 'ws1',
+      default_session_id: 'default',
+      staged_landings: {
+        'not-a-dict': 'x',
+        'no-files': { owner },
+        'file-not-a-dict': { owner, files: ['x'] },
+        'no-path': { owner, files: [{ ...file, path: 1 }] },
+        'no-location': { owner, files: [{ ...file, location: 1 }] },
+        'bad-before': { owner, files: [{ ...file, before: 1 }] },
+        'bad-kept': { owner, files: [{ ...file, kept: 1 }] },
+        'owner-not-a-dict': { owner: 'x', files: [file] },
+        'bad-pid': { owner: { ...owner, pid: '1' }, files: [file] },
+        'bad-started': { owner: { ...owner, started: '1' }, files: [file] },
+        good: { owner, files: [file] },
+      },
+    })
+    const record = stopped(store, false)
+    expect((await record.lapsedLandings()).map((each) => each.unit)).toEqual(['good'])
+    expect(await record.claimLanding('not-a-dict')).toBe(false)
+    expect(await record.claimLanding('bad-pid')).toBe(false)
+  })
+
+  it('keeps landings only where the sessions group outlives the process', () => {
+    expect([
+      meta(new RAMWorkspaceStateStore()).keepsLandings,
+      meta(new LastingStore()).keepsLandings,
+      meta(new RAMWorkspaceStateStore({ sessions: new LastingStore() })).keepsLandings,
+    ]).toEqual([false, true, true])
   })
 })

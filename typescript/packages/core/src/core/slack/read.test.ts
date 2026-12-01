@@ -18,7 +18,7 @@ import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { mountKey } from '../../utils/key_prefix.ts'
 import { serve } from '../../../tests/fixtures/kit_fake.ts'
 import { HISTORY, SlackWorkspace, USER as INFO } from '../../../tests/core/slack/workspace.ts'
-import { follow, read, readMany, readStream } from './read.ts'
+import { follow, read, batchRead, readStream } from './read.ts'
 
 let origin = ''
 let workspace: SlackWorkspace
@@ -240,7 +240,7 @@ it('walks each run of days of a batch once', async () => {
     each.set(path, await read(accessor, spec(path, '/mnt/slack'), chat, dayRow('C1', day)))
   }
   await workspace.record()
-  const answers = await readMany(
+  const answers = await batchRead(
     accessor,
     [...chats, '/mnt/slack/users/ana__U1.json'].map((v) => spec(v, '/mnt/slack')),
     1 << 20,
@@ -263,7 +263,7 @@ it('walks each run of days of a batch once', async () => {
     [Math.floor((first + second) / 2) - 1, [chats[2]]],
     [1, [chats[2]]],
   ] as const) {
-    const got = await readMany(
+    const got = await batchRead(
       accessor,
       chats.map((v) => spec(v, '/mnt/slack')),
       size,

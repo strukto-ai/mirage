@@ -1467,7 +1467,6 @@ async def test_a_load_override_keeps_the_saved_write_policy(override, message):
     [
         ("mount", None, "missing its write policy"),
         ("mount", 1, "unknown write policy '1'"),
-        ("mount", "staged", "write: staged needs a staging layer"),
         ("mount", "conditional", "ram does not"),
         ("workspace", None, "missing its workspace write policy"),
         ("workspace", 1, "unknown write policy '1'"),

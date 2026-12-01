@@ -35,6 +35,9 @@ class FileCacheMixin:
     """
 
     _max_drain_bytes: int | None = None
+    # Whether what the cache holds outlives the process, so a restart after
+    # a crash still finds it.
+    outlives_process: bool = False
 
     async def get_versioned(self, key: str) -> tuple[bytes, str | None] | None:
         """Read bytes and their token atomically, or None when no bytes remain.

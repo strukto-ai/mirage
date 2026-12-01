@@ -50,12 +50,12 @@
       "expect": null
     },
     {
-      "name": "staged is refused",
+      "name": "staged on a writable mount",
       "vfs": "s3",
       "policy": "staged",
       "mode": "write",
       "caches": true,
-      "expect": "mount '/x/': write: staged needs a staging layer, and mirage has none; use conditional or unconditional"
+      "expect": null
     },
     {
       "name": "conditional on a read-only mount",
@@ -82,12 +82,12 @@
       "expect": "mount '/x/': write: conditional needs a mount that caches reads; the version a write sends is the one its cached copy holds"
     },
     {
-      "name": "several faults: staged is named first",
+      "name": "staged on a read-only mount",
       "vfs": "gridfs",
       "policy": "staged",
       "mode": "read",
       "caches": false,
-      "expect": "mount '/x/': write: staged needs a staging layer, and mirage has none; use conditional or unconditional"
+      "expect": "mount '/x/': write: staged needs a writable mount; this one is read"
     },
     {
       "name": "several faults: read-only before the backend",

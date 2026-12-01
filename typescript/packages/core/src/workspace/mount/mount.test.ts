@@ -1116,8 +1116,8 @@ it('reads each file of a batch read the VFS has none of', async () => {
   vfs.store.files.set('/bad', enc.encode('b\n'))
   vfs.store.files.set('/e', new Uint8Array())
   const mount = new MountEntry({ prefix: '/d/', vfs })
-  expect(vfs.supports('readMany')).toBe(false)
-  const read = await mount.readMany(['/d/a', '/d/big', '/d/bad', '/d/e'], 8)
+  expect(vfs.supports('batchRead')).toBe(false)
+  const read = await mount.batchRead(['/d/a', '/d/big', '/d/bad', '/d/e'], 8)
   expect(read).toEqual(
     new Map([
       ['/d/a', enc.encode('a\n')],
@@ -1156,22 +1156,22 @@ it('leaves out of a batch read what its own read could not fit', async () => {
   const built = new MountEntry({ prefix: '/b/', vfs: new Built() })
   const streamed = new MountEntry({ prefix: '/s/', vfs: new Streamed() })
   const stored = new MountEntry({ prefix: '/r/', vfs: ram })
-  expect(await runWithMemory(one, () => built.readMany(['/b/f'], 64))).toEqual(new Map())
-  expect(await runWithMemory(one, () => streamed.readMany(['/s/f'], 64))).toEqual(new Map())
-  expect(await runWithMemory(both, () => built.readMany(['/b/f', '/b/g'], 64))).toEqual(
+  expect(await runWithMemory(one, () => built.batchRead(['/b/f'], 64))).toEqual(new Map())
+  expect(await runWithMemory(one, () => streamed.batchRead(['/s/f'], 64))).toEqual(new Map())
+  expect(await runWithMemory(both, () => built.batchRead(['/b/f', '/b/g'], 64))).toEqual(
     new Map([['/b/f', new Uint8Array(16)]]),
   )
-  expect(await runWithMemory(both, () => built.readMany(['/b/f'], 64, 16))).toEqual(new Map())
-  expect(await runWithMemory(both, () => streamed.readMany(['/s/f', '/s/g'], 64))).toEqual(
+  expect(await runWithMemory(both, () => built.batchRead(['/b/f'], 64, 16))).toEqual(new Map())
+  expect(await runWithMemory(both, () => streamed.batchRead(['/s/f', '/s/g'], 64))).toEqual(
     new Map([['/s/g', new Uint8Array(16)]]),
   )
-  expect(await runWithMemory(one, () => stored.readMany(['/r/f', '/r/g'], 64))).toEqual(
+  expect(await runWithMemory(one, () => stored.batchRead(['/r/f', '/r/g'], 64))).toEqual(
     new Map([
       ['/r/f', new Uint8Array(16)],
       ['/r/g', new Uint8Array(16)],
     ]),
   )
-  expect(await streamed.readMany(['/s/f'], 64)).toEqual(new Map([['/s/f', new Uint8Array(16)]]))
+  expect(await streamed.batchRead(['/s/f'], 64)).toEqual(new Map([['/s/f', new Uint8Array(16)]]))
 })
 
 // A store whose reads each wait a round trip; counts how many of them are out
@@ -1204,8 +1204,8 @@ it('asks a store for as many of a batch as it reads at once', async () => {
   const remote = new Remote()
   const local = new Local()
   const all = new Map(paths.map((p) => [p, new Uint8Array([1])]))
-  expect(await new MountEntry({ prefix: '/d/', vfs: remote }).readMany(paths, 64)).toEqual(all)
-  expect(await new MountEntry({ prefix: '/d/', vfs: local }).readMany(paths, 64)).toEqual(all)
+  expect(await new MountEntry({ prefix: '/d/', vfs: remote }).batchRead(paths, 64)).toEqual(all)
+  expect(await new MountEntry({ prefix: '/d/', vfs: local }).batchRead(paths, 64)).toEqual(all)
   expect([remote.most, local.most]).toEqual([3, 1])
 })
 
@@ -1214,7 +1214,7 @@ it('hands a VFS that reads a batch itself the room its files must fit', async ()
   // holds, and no bound without a budget.
   class Batched extends StubVFS {
     readonly rooms: (number | null | undefined)[] = []
-    override readMany(
+    override batchRead(
       paths: PathSpec[],
       _limit: number,
       _handed?: readonly Handed[],
@@ -1227,10 +1227,10 @@ it('hands a VFS that reads a batch itself the room its files must fit', async ()
   const vfs = new Batched()
   const mount = new MountEntry({ prefix: '/b/', vfs })
   const budget = new MemoryBudget(24, () => 0)
-  expect(await runWithMemory(budget, () => mount.readMany(['/b/f'], 64, 16))).toEqual(
+  expect(await runWithMemory(budget, () => mount.batchRead(['/b/f'], 64, 16))).toEqual(
     new Map([['/b/f', new Uint8Array([1])]]),
   )
-  await mount.readMany(['/b/f'], 64, 16)
+  await mount.batchRead(['/b/f'], 64, 16)
   expect(vfs.rooms).toEqual([8, null])
 })
 
@@ -1240,7 +1240,7 @@ it('a batch read keeps what fits in the room left once it is done', async () => 
   // holds in the 22 left now: /g/a, then /g/c after /g/b no longer fits.
   class StoresGrow extends StubVFS {
     held = 0
-    override readMany(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
+    override batchRead(paths: PathSpec[]): Promise<Map<string, Uint8Array>> {
       this.held += 10
       const sizes: Record<string, number> = { '/g/a': 4, '/g/b': 8, '/g/c': 2 }
       return Promise.resolve(
@@ -1251,6 +1251,6 @@ it('a batch read keeps what fits in the room left once it is done', async () => 
   const vfs = new StoresGrow()
   const mount = new MountEntry({ prefix: '/g/', vfs })
   const budget = new MemoryBudget(32, () => vfs.held)
-  const got = await runWithMemory(budget, () => mount.readMany(['/g/a', '/g/b', '/g/c'], 64, 16))
+  const got = await runWithMemory(budget, () => mount.batchRead(['/g/a', '/g/b', '/g/c'], 64, 16))
   expect([...got.keys()]).toEqual(['/g/a', '/g/c'])
 })

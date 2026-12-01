@@ -15,7 +15,7 @@
 import type { SlackAccessor } from '../../accessor/slack.ts'
 import {
   follow as slackFollow,
-  readMany as slackReadMany,
+  batchRead as slackBatchRead,
   readRange as slackReadRange,
   readStream as slackReadStream,
 } from '../../core/slack/read.ts'
@@ -68,7 +68,7 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     readdir: ['entry'],
     read: ['entry', 'parent'],
     follow: ['entry', 'parent'],
-    readMany: ['entry', 'parent'],
+    batchRead: ['entry', 'parent'],
     stat: ['entry', 'parent'],
   } as const
   // Slack search names channel and DM days; users and file blobs are read as
@@ -102,12 +102,12 @@ export class SlackVFS extends BaseVFS<SlackAccessor> {
     )
   }
 
-  override readMany(
+  override batchRead(
     paths: PathSpec[],
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return slackReadMany(this.accessor, paths, limit, handed)
+    return slackBatchRead(this.accessor, paths, limit, handed)
   }
 
   override follow(

@@ -15,6 +15,7 @@
 import asyncio
 import dataclasses
 import errno
+import inspect
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from aiohttp.test_utils import TestServer
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.index import NULL_INDEX, IndexCacheStore
 from mirage.cache.index.scope import command_scope
+from mirage.cache.staged.stage import Stage
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import (
@@ -42,6 +44,7 @@ from mirage.core.time_range import followed_day
 from mirage.errors import FsCondition, posix_errno
 from mirage.errors.fs import erofs
 from mirage.errors.types import (
+    QuotaExceededError,
     ReadOnlyError,
     WalkDeclinedError,
 )
@@ -2839,6 +2842,30 @@ async def test_a_hide_drops_its_files_from_a_search(secret_hidden):
         assert vfs.batches == [["/ram/d/a.txt", "/ram/d"]]
 
 
+@pytest.mark.asyncio
+async def test_scopes_over_a_held_file_are_searched_one_by_one():
+    # A unit's held file is in no store's index: the scope over it declines
+    # as its own search does, so the caller reads instead, and the store's
+    # batch never answers without it.
+    vfs = _searched()
+    ws = Workspace({"/ram/": vfs}, mode=MountMode.WRITE, write="staged")
+    try:
+        _, unit = _unit(ws)
+        await ws.dispatch(
+            "write", _path("/ram/d/new.txt"), caller=unit, data=b"a\n"
+        )
+        records, _ = await ws.dispatch(
+            "search",
+            _path("/ram/d/a.txt"),
+            caller=unit,
+            query=SearchQuery("a"),
+            scopes=[_path("/ram/d")],
+        )
+        assert (records, vfs.batches) == (None, [])
+    finally:
+        await ws.close()
+
+
 class SeenSearches(Policy):
     def __init__(self) -> None:
         self.done: list[str] = []
@@ -2912,7 +2939,7 @@ async def test_a_read_ahead_keeps_what_one_batch_answers():
     try:
         with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
             await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[_path("/r/b"), _path("/r/secret/c")],
             )
@@ -2937,7 +2964,7 @@ async def test_a_read_ahead_reads_only_the_files_listed_small():
             ],
         )
         await ws.dispatch(
-            "read_many", _path("/r/a"), paths=[_path("/r/big"), _path("/r/b")]
+            "batch_read", _path("/r/a"), paths=[_path("/r/big"), _path("/r/b")]
         )
         assert vfs.reads == ["/r/a"]
         await ws.dispatch("read", _path("/r/a"))
@@ -2963,7 +2990,7 @@ async def test_a_read_ahead_skips_cache_probes_for_known_directories():
         exists = AsyncMock(wraps=ws.cache.exists)
         ws.cache.exists = exists
         await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/secret"), _path("/r/empty")],
         )
@@ -2978,11 +3005,11 @@ async def test_warm_read_ahead_batches_metadata_lookups():
     vfs = BatchedRAM()
     ws = Workspace({"/r": vfs}, cache=CacheConfig())
     try:
-        await ws.dispatch("read_many", _path("/r/a"), paths=[_path("/r/b")])
+        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
         index = ws.mount("/r").index
         with patch.object(index, "get_many", wraps=index.get_many) as lookup:
             await ws.dispatch(
-                "read_many", _path("/r/a"), paths=[_path("/r/b")]
+                "batch_read", _path("/r/a"), paths=[_path("/r/b")]
             )
         lookup.assert_awaited_once_with(["/r/a", "/r/b"])
         assert vfs.batches == [["/r/a", "/r/b"]]
@@ -2996,7 +3023,7 @@ async def test_warm_read_ahead_batches_metadata_lookups():
 async def test_a_read_ahead_fetches_nothing_a_policy_could_refuse():
     vfs = BatchedRAM()
     with Workspace({"/r/": vfs}, policies=[DenyLocked()]) as ws:
-        await ws.dispatch("read_many", _path("/r/a"), paths=[_path("/r/b")])
+        await ws.dispatch("batch_read", _path("/r/a"), paths=[_path("/r/b")])
     assert (vfs.batches, vfs.reads) == ([], [])
 
 
@@ -3043,7 +3070,7 @@ async def test_a_read_ahead_on_a_local_mount_holds_each_file_for_one_read(
     vfs = HeldRAM(batched)
     with Workspace({"/r/": vfs}) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3061,7 +3088,7 @@ async def test_a_write_since_the_read_ahead_drops_the_held_file():
     vfs = HeldRAM()
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3079,7 +3106,7 @@ async def test_a_copy_since_the_read_ahead_keeps_its_held_source():
     vfs = HeldRAM()
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3102,7 +3129,7 @@ async def test_a_read_ahead_across_mounts_holds_one_batch_of_bytes():
     }
     with Workspace({"/r/": first, "/s/": second}) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/big"),
             paths=[_path("/s/big")],
             stats=stats,
@@ -3120,7 +3147,7 @@ async def test_a_link_changed_since_the_read_ahead_drops_the_held_files():
         await ws.dispatch("symlink", _path("/r/two"), target="/r/a")
         await ws.dispatch("symlink", _path("/r/one"), target="/r/two")
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/one"),
             paths=[_path("/r/b")],
             stats=_sized(one=2, b=2),
@@ -3149,7 +3176,7 @@ async def test_a_streamed_write_drops_the_held_file_as_it_starts():
 
     with Workspace({"/r/": vfs}, mode=MountMode.WRITE) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -3179,7 +3206,7 @@ async def test_a_read_ahead_holds_no_hidden_ruled_unsized_or_empty_file():
     try:
         with Workspace({"/r/": vfs}) as ws:
             batch, _ = await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[
                     _path(p) for p in ("/r/secret/c", "/r/b", "/r/d", "/r/e")
@@ -3209,7 +3236,7 @@ async def test_a_read_ahead_holds_nothing_a_policy_could_judge():
         vfs = HeldRAM(batched=False)
         with Workspace({"/r/": vfs}, policies=[policy]) as ws:
             batch, _ = await ws.dispatch(
-                "read_many",
+                "batch_read",
                 _path("/r/a"),
                 paths=[_path("/r/b")],
                 stats=_sized(a=2, b=2),
@@ -3225,7 +3252,7 @@ async def test_a_read_ahead_holds_no_file_the_read_cache_answers():
     vfs.caches_reads = True
     with Workspace({"/r/": vfs}, cache=CacheConfig()) as ws:
         batch, _ = await ws.dispatch(
-            "read_many",
+            "batch_read",
             _path("/r/a"),
             paths=[_path("/r/b")],
             stats=_sized(a=2, b=2),
@@ -4713,5 +4740,581 @@ async def test_a_link_made_removed_or_renamed_moves_its_folders_time():
             out.append(await result.stdout_str())
         assert len(out) == 3 and all(out)
         assert "2000\n" not in out
+    finally:
+        await ws.close()
+
+
+def _staged() -> tuple[Workspace, RAMVFS]:
+    ram = RAMVFS()
+    return (
+        Workspace({"/data": ram}, mode=MountMode.WRITE, write="staged"),
+        ram,
+    )
+
+
+def _unit(ws: Workspace) -> tuple[Stage, Caller]:
+    stage = ws._registry.open_stage()
+    assert stage is not None
+    return stage, current_caller().changed({"stage": stage})
+
+
+@pytest.mark.asyncio
+async def test_a_staged_unit_holds_its_writes_and_alone_reads_them():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    outside = current_caller()
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
+        with pytest.raises(FileNotFoundError):
+            await dispatch("read", _path("/data/a"), caller=outside)
+        listing, _ = await dispatch("readdir", _path("/data"), caller=outside)
+        assert listing == []
+        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
+        listing, _ = await dispatch("readdir", _path("/data"), caller=unit)
+        row, _ = await dispatch("stat", _path("/data/a"), caller=unit)
+        assert (got, listing, row.size) == (b"held", ["/data/a"], 4)
+        await ws._registry.write_out(stage, unit)
+        got, _ = await dispatch("read", _path("/data/a"), caller=outside)
+        assert got == b"held"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_two_units_appending_to_one_file_both_keep_their_bytes():
+    # An append holds only what it adds, so it lands as an append: the
+    # later landing keeps the earlier one's line instead of writing back
+    # the file as it read it.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/log", b"0\n")
+    first, one = _unit(ws)
+    second, two = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/log"), caller=one, data=b"1\n")
+        await dispatch("append", _path("/data/log"), caller=two, data=b"2\n")
+        seen, _ = await dispatch("read", _path("/data/log"), caller=one)
+        row, _ = await dispatch("stat", _path("/data/log"), caller=one)
+        assert (seen, row.size) == (b"0\n1\n", 4)
+        await ws._registry.write_out(second, two)
+        await ws._registry.write_out(first, one)
+        assert await ws.vfs.read("/data/log") == b"0\n2\n1\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_folder_change_lands_the_held_files_it_touches_first():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/d")
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/d/f"), caller=unit, data=b"x")
+        await dispatch("write", _path("/data/g"), caller=unit, data=b"y")
+        await dispatch(
+            "rename", _path("/data/d"), caller=unit, dst=_path("/data/e")
+        )
+        assert [held.path.virtual for held in stage.files()] == ["/data/g"]
+        assert await ws.vfs.read("/data/e/f") == b"x"
+        assert not await ws.vfs.exists("/data/g")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_write_is_refused_as_the_store_would_refuse_it():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/d")
+    await ws.vfs.write("/data/f", b"file")
+    stage, unit = _unit(ws)
+    try:
+        with pytest.raises(IsADirectoryError):
+            await dispatch("write", _path("/data/d"), caller=unit, data=b"x")
+        with pytest.raises(FileNotFoundError):
+            await dispatch(
+                "write", _path("/data/none/f"), caller=unit, data=b"x"
+            )
+        with pytest.raises(NotADirectoryError):
+            await dispatch("write", _path("/data/f/g"), caller=unit, data=b"x")
+        with pytest.raises(FileNotFoundError):
+            await dispatch(
+                "truncate",
+                _path("/data/gone"),
+                caller=unit,
+                length=0,
+                no_create=True,
+            )
+        assert not stage
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_rewrites_what_the_store_holds_as_the_syscall_would():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abcdef")
+    stage, unit = _unit(ws)
+    try:
+        await dispatch(
+            "pwrite", _path("/data/f"), caller=unit, data=b"XY", offset=2
+        )
+        await dispatch("truncate", _path("/data/f"), caller=unit, length=5)
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"!")
+        await dispatch("create", _path("/data/f"), caller=unit)
+        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
+        assert got == b"abXYe!"
+        assert await ws.vfs.read("/data/f") == b"abcdef"
+        await ws._registry.write_out(stage, unit)
+        assert await ws.vfs.read("/data/f") == b"abXYe!"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_store_shortcut_read_gives_way_to_what_a_unit_holds():
+    # The store's own first_lines would answer from the bytes it has, not
+    # the ones the unit holds, so it answers None and the caller reads.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/a", b"old\n")
+    _, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"1\n2\n")
+        first, _ = await dispatch(
+            "first_lines", _path("/data/a"), caller=unit, n=1
+        )
+        assert first is None
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_lands_its_files_in_one_batch_on_a_store_that_takes_one():
+    ws, ram = _staged()
+    dispatch = ws._dispatcher.dispatch
+    requests: list[list[str]] = []
+    batch_write = ram.batch_write
+
+    async def counted(files: list[tuple[PathSpec, bytes]]) -> None:
+        requests.append([p.virtual for p, _ in files])
+        await batch_write(files)
+
+    ram.batch_write = counted  # type: ignore[method-assign]
+    stage, unit = _unit(ws)
+    try:
+        for name in ("a", "b", "c"):
+            await dispatch(
+                "write", _path(f"/data/{name}"), caller=unit, data=b"x"
+            )
+        await ws._registry.write_out(stage, unit)
+        assert [sorted(r) for r in requests] == [
+            ["/data/a", "/data/b", "/data/c"]
+        ]
+        assert sorted(await ws.vfs.readdir("/data")) == [
+            "/data/a",
+            "/data/b",
+            "/data/c",
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_write_made_after_its_unit_ended_lands_at_once():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        stage.close()
+        await dispatch("write", _path("/data/late"), caller=unit, data=b"z")
+        assert not stage
+        assert await ws.vfs.read("/data/late") == b"z"
+    finally:
+        await ws.close()
+
+
+def test_a_staged_mount_answers_no_copy_of_its_store():
+    # cp then reads and writes, and the write is held like any other.
+    ws, _ = _staged()
+    mount = ws._registry.try_mount_for("/data/x")
+    assert mount is not None
+    assert {"copy", "dir_copy"}.isdisjoint(mount.calls)
+    assert "write" in mount.calls
+
+
+@pytest.mark.asyncio
+async def test_two_appends_at_once_in_one_unit_both_keep_their_bytes(
+    monkeypatch,
+):
+    # Each write of a held file builds on what the one before it left,
+    # however the two interleave: the store's stat yields, as a remote
+    # one's does, so the second starts before the first holds its bytes.
+    holdable = Dispatcher._holdable
+
+    async def slow(self, call, path):
+        await asyncio.sleep(0)
+        return await holdable(self, call, path)
+
+    monkeypatch.setattr(Dispatcher, "_holdable", slow)
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await asyncio.gather(
+            dispatch("append", _path("/data/log"), caller=unit, data=b"1\n"),
+            dispatch("append", _path("/data/log"), caller=unit, data=b"2\n"),
+        )
+        got, _ = await dispatch("read", _path("/data/log"), caller=unit)
+        assert sorted(got.splitlines()) == [b"1", b"2"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_write_at_a_negative_offset_is_einval():
+    # The store refuses it, so the stage does too, rather than cut bytes
+    # from the end.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abcdef")
+    stage, unit = _unit(ws)
+    try:
+        for name, kwargs in (
+            ("pwrite", {"data": b"XY", "offset": -2}),
+            ("truncate", {"length": -1}),
+        ):
+            with pytest.raises(OSError) as raised:
+                await dispatch(name, _path("/data/f"), caller=unit, **kwargs)
+            assert raised.value.errno == errno.EINVAL
+        assert not stage
+    finally:
+        await ws.close()
+
+
+class DrippedRAM(RAMVFS):
+    """A RAM mount that streams a read a byte at a time and counts what it
+    hands out, so a test can tell how far a read went."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.handed = 0
+
+    def read(self, path, offset=0, size=None):
+        source = super().read(path, offset, size)
+
+        async def drip():
+            data = await source if inspect.isawaitable(source) else source
+            whole = (
+                data
+                if isinstance(data, bytes)
+                else b"".join([chunk async for chunk in data])
+            )
+            for byte in whole:
+                self.handed += 1
+                yield bytes([byte])
+
+        return drip()
+
+
+@pytest.mark.asyncio
+async def test_a_rewrite_reads_a_file_of_no_size_only_up_to_the_room():
+    # The store answers no size, so the file is read, but no further than
+    # the room: past it the pwrite is EDQUOT, the rest never pulled.
+    vfs = DrippedRAM()
+    vfs._store.files["/f"] = b"x" * 64
+    ws = Workspace(
+        {"/data": vfs},
+        mode=MountMode.WRITE,
+        write="staged",
+        cache=CacheConfig(limit=0, staged_limit=8),
+    )
+    dispatch = ws._dispatcher.dispatch
+    stored_stat = Dispatcher._stored_stat
+
+    async def unsized(self, mount, path):
+        row = await stored_stat(self, mount, path)
+        return None if row is None else replace(row, size=None)
+
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
+        vfs.handed = 0
+        with (
+            patch.object(Dispatcher, "_stored_stat", unsized),
+            pytest.raises(QuotaExceededError),
+        ):
+            await dispatch(
+                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
+            )
+        assert vfs.handed <= 9
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_append_lands_once_for_changes_at_once():
+    # Two changes that touch a held append land it once, and an append
+    # made while it lands builds on what the landing left: the file is
+    # held for the landing from the moment it is chosen.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    serial = Dispatcher._serial_write
+    landing = asyncio.Event()
+
+    async def slow(self, call, mount):
+        if call.names_held:
+            landing.set()
+            await asyncio.sleep(0.02)
+        await serial(self, call, mount)
+
+    try:
+        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
+        with patch.object(Dispatcher, "_serial_write", slow):
+            touches = [
+                asyncio.create_task(
+                    dispatch("setattr", _path("/data/log"), caller=unit)
+                )
+                for _ in range(2)
+            ]
+            await landing.wait()
+            await dispatch(
+                "append", _path("/data/log"), caller=unit, data=b"y\n"
+            )
+            await asyncio.gather(*touches)
+        await ws._registry.write_out(stage, unit)
+        got, _ = await dispatch("read", _path("/data/log"))
+        assert got == b"x\ny\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_write_keeps_each_chunk_as_it_came():
+    # A producer that reuses its buffer does not change what is held.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    _, unit = _unit(ws)
+    buffer = bytearray(b"A")
+
+    async def body():
+        yield buffer
+        buffer[0] = ord("B")
+        yield buffer
+
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=body())
+        got, _ = await dispatch("read", _path("/data/a"), caller=unit)
+        assert got == b"AB"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_write_its_unit_outlived_lands_at_once():
+    # The unit ended while the stream was read: the write is late, so it
+    # lands at once and holds nothing in the ended unit.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    pulled = asyncio.Event()
+    gate = asyncio.Event()
+
+    async def body():
+        yield b"a"
+        pulled.set()
+        await gate.wait()
+        yield b"b"
+
+    try:
+        writing = asyncio.create_task(
+            dispatch("write", _path("/data/a"), caller=unit, data=body())
+        )
+        await pulled.wait()
+        stage.close()
+        await ws._registry.write_out(stage, unit)
+        gate.set()
+        await writing
+        got, _ = await dispatch("read", _path("/data/a"))
+        assert (got, bool(stage)) == (b"ab", False)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_two_landings_of_one_held_file_write_it_once():
+    # Under its name a landing writes only a file the stage still holds,
+    # and gives it up before the name, so the second finds it gone.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
+        files = stage.files()
+        await asyncio.gather(
+            ws._dispatcher.write_out(stage, unit, files),
+            ws._dispatcher.write_out(stage, unit, files),
+        )
+        got, _ = await dispatch("read", _path("/data/log"))
+        assert got == b"x\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_landing_notes_each_file_it_writes():
+    # A read-ahead batch built after the write was held still holds the
+    # store's old bytes; the landing's note keeps it from handing them out.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"new")
+        changes = ws._registry.changes
+        count = changes.count
+        assert not changes.reached_since(count, ["/data/a"])
+        await ws._registry.write_out(stage, unit)
+        assert changes.reached_since(count, ["/data/a"])
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_file_lands_only_on_the_mount_that_held_it():
+    # The prefix was mounted again on another backend after the write was
+    # held: the write was admitted for the first one, so it lands nowhere.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    replacement = RAMVFS()
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
+        await ws.unmount("/data")
+        ws.add_mount("/data", replacement, MountMode.WRITE, write="staged")
+        with pytest.raises(FileNotFoundError):
+            await ws._registry.write_out(stage, unit)
+        assert replacement._store.files == {}
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_file_stats_through_the_namespace():
+    # A held file's stat gains what a stored one's does: the attributes
+    # the namespace keeps for it and its mount's device.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abc")
+    await ws.namespace.set_attrs("/data/f", uid=4242)
+    _, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/f"), caller=unit, data=b"held!")
+        row, _ = await dispatch("stat", _path("/data/f"), caller=unit)
+        assert (row.size, row.uid, row.dev) == (5, 4242, ident("/data/"))
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_write_that_writes_its_own_file_does_not_wait():
+    # The stream is read before the write waits its turn on the file, so
+    # an append the stream makes to the same file goes first, not into a
+    # wait on the write that pulls it.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    _, unit = _unit(ws)
+
+    async def body():
+        await dispatch(
+            "append", _path("/data/f"), caller=unit, data=b"inner\n"
+        )
+        yield b"outer\n"
+
+    try:
+        await asyncio.wait_for(
+            dispatch("append", _path("/data/f"), caller=unit, data=body()),
+            5,
+        )
+        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
+        assert got == b"inner\nouter\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sized", [True, False], ids=["sized", "unsized"])
+async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
+    # A unit that only appended holds the bytes it added, not the file:
+    # the store's file counts too, so a pwrite past the room is refused
+    # before its rewrite is made, from the store's size or, when the store
+    # answers none, from the bytes read.
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        write="staged",
+        cache=CacheConfig(limit=0, staged_limit=8),
+    )
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"01234567")
+    stored_stat = Dispatcher._stored_stat
+
+    async def unsized(self, mount, path):
+        row = await stored_stat(self, mount, path)
+        return None if row is None else replace(row, size=None)
+
+    rewrite_base = Dispatcher._rewrite_base
+    read: list[str] = []
+
+    async def reading(self, held, row, mount, path, *args):
+        read.append(path.virtual)
+        return await rewrite_base(self, held, row, mount, path, *args)
+
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
+        with (
+            patch.object(
+                Dispatcher,
+                "_stored_stat",
+                stored_stat if sized else unsized,
+            ),
+            patch(
+                "mirage.workspace.dispatcher.dispatcher.rewritten",
+                side_effect=AssertionError("the rewrite was made"),
+            ),
+            patch.object(Dispatcher, "_rewrite_base", reading),
+            pytest.raises(QuotaExceededError),
+        ):
+            await dispatch(
+                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
+            )
+        assert read == ([] if sized else ["/data/f"])
+        held = stage.held("/data/f")
+        assert held is not None
+        assert (held.data, held.appended) == (b"a", True)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_lists_its_held_files_under_the_link_it_lists():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/sub")
+    await ws.vfs.write("/data/sub/old", b"o")
+    await ws.vfs.symlink("/data/link", "/data/sub")
+    _, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/sub/new"), caller=unit, data=b"n")
+        listing, _ = await dispatch(
+            "readdir", _path("/data/link"), caller=unit
+        )
+        assert sorted(listing) == ["/data/link/new", "/data/link/old"]
+        listing, _ = await dispatch("readdir", _path("/data/sub"), caller=unit)
+        assert sorted(listing) == ["/data/sub/new", "/data/sub/old"]
     finally:
         await ws.close()

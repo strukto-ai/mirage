@@ -17,8 +17,8 @@ from typing import Any
 
 from mirage.accessor.slack import SlackAccessor
 from mirage.core.slack.client import slack_search_available
+from mirage.core.slack.read import batch_read as _batch_read
 from mirage.core.slack.read import follow as _follow
-from mirage.core.slack.read import read_many as _read_many
 from mirage.core.slack.read import read_range as _read_range
 from mirage.core.slack.read import read_stream as _read_stream
 from mirage.core.slack.readdir import readdir as _readdir
@@ -110,7 +110,7 @@ class SlackVFS(BaseVFS):
             self.accessor, path, offset, size, entry, parent
         )
 
-    async def read_many(
+    async def batch_read(
         self,
         paths: list[PathSpec],
         limit: int,
@@ -118,7 +118,7 @@ class SlackVFS(BaseVFS):
         parents: list[FileStat | None] | None = None,
     ) -> dict[str, bytes]:
         unknown: list[FileStat | None] = [None] * len(paths)
-        return await _read_many(
+        return await _batch_read(
             self.accessor, paths, limit, entries or unknown, parents or unknown
         )
 

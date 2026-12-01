@@ -277,7 +277,7 @@ class ReadAhead:
     A command reads files in turn: its operands, each whole once the one
     before is done, or the files a walk lists, a directory at a time. On
     a whole read of one, the files after it in its run go to the
-    dispatcher as one ``read_many``, which keeps the small files among
+    dispatcher as one ``batch_read``, which keeps the small files among
     them in the read cache (one request where the store reads a batch),
     and the batch after goes once half of that one is read. Operands warm
     ``READ_AHEAD`` at a time, or once a batch has answered as many as its
@@ -681,7 +681,7 @@ async def _warm(
     """
     try:
         batch, _ = await dispatch(
-            "read_many", paths[0], paths=paths[1:], stats=stats, hold=hold
+            "batch_read", paths[0], paths=paths[1:], stats=stats, hold=hold
         )
     except Exception as exc:
         logger.debug("read-ahead from %s failed: %s", paths[0], exc)

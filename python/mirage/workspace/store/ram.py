@@ -28,6 +28,8 @@ class RAMWorkspaceStateStore(WorkspaceStateStore):
     instead and survive restarts / share state across processes.
     """
 
+    outlives_process = False
+
     def __init__(
         self,
         *,

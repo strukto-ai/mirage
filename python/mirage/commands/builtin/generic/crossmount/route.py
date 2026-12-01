@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import functools
 from typing import Any, Callable
 
 from mirage.commands.builtin.generic.crossmount.detect import strategy_for
@@ -35,9 +36,12 @@ from mirage.commands.config import AggregateFn
 from mirage.commands.errors import UsageError
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import read_fail_exit_code
+from mirage.context import current_caller
+from mirage.context.session_context import awaits_as, with_caller
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import format_fs_error
 from mirage.io import IOResult
+from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource
 from mirage.rs.diff_types import DiffComputer
 from mirage.runtime.types import DispatchFn, ShellFn
@@ -46,6 +50,26 @@ from mirage.types import CheckFn, PathSpec
 from mirage.utils.ids import IdSource
 from mirage.view.types import FollowOperands, SessionView
 from mirage.workspace.files import Files
+
+
+def _made_by_command(result: CrossResult) -> CrossResult:
+    """``result`` with its stream pulled and closed as the command that
+    made it: a relay's ops run as its output is pulled (tee writes as it
+    is read), and they are the command's, its unit's stage included,
+    whoever pulls and however late, as one mount's stream keeps them.
+
+    Args:
+        result (CrossResult): the relay's ``(stream, io)``.
+    """
+    stream, io = result
+    if stream is None or isinstance(stream, (bytes, bytearray)):
+        return result
+    caller = current_caller()
+    return OutputStream(
+        with_caller(stream, caller),
+        functools.partial(awaits_as(caller, close_quietly), stream),
+        eager=isinstance(stream, OutputStream) and stream.eager,
+    ), io
 
 
 async def handle_cross_mount(
@@ -166,23 +190,25 @@ async def handle_cross_mount(
             )
         strategy = strategy_for(cmd_name)
         if strategy is Strategy.RELAY:
-            return await run_relay(
-                cmd_name,
-                scopes,
-                text_args,
-                flag_kwargs,
-                dispatch,
-                run_single,
-                storage_key,
-                vfs,
-                session_view,
-                stdin,
-                cwd,
-                argv,
-                check_unlink,
-                diff=diff,
-                ids=ids,
-                shell=shell,
+            return _made_by_command(
+                await run_relay(
+                    cmd_name,
+                    scopes,
+                    text_args,
+                    flag_kwargs,
+                    dispatch,
+                    run_single,
+                    storage_key,
+                    vfs,
+                    session_view,
+                    stdin,
+                    cwd,
+                    argv,
+                    check_unlink,
+                    diff=diff,
+                    ids=ids,
+                    shell=shell,
+                )
             )
         if strategy is Strategy.STREAM:
             return await run_stream(

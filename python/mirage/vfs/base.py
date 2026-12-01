@@ -747,7 +747,7 @@ class BaseVFS:
         """
         raise enotsup(self.name, "search", paths[0] if paths else "")
 
-    async def read_many(
+    async def batch_read(
         self, paths: list[PathSpec], limit: int
     ) -> dict[str, bytes]:
         """Read several whole files in one request, for a read-ahead.

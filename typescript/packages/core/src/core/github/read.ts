@@ -70,9 +70,9 @@ export async function read(
  * their own read. Each file kept is recorded as `read` records it. An
  * anonymous account asks nothing and leaves every file to its own read,
  * since GraphQL refuses a call with no credential. Mirrors Python's
- * `read_many`.
+ * `batch_read`.
  */
-export async function readMany(
+export async function batchRead(
   accessor: GitHubAccessor,
   paths: readonly PathSpec[],
   limit: number,

@@ -18,10 +18,12 @@ import type {
   MachineOwners,
   MachineStart,
 } from '../../machine/types.ts'
+import type { LandedFile, LandingMemory, StagedLanding } from '../../cache/staged/types.ts'
+import { OwnRead } from '../../cache/types.ts'
 import { isRecord } from '../../utils/records.ts'
 import { CAS_MAX_RETRIES, generationOf } from '../record/types.ts'
 import type { SessionManager } from '../session/manager.ts'
-import type { WorkspaceStateStore } from '../store/base.ts'
+import type { WorkspaceFields, WorkspaceStateStore } from '../store/base.ts'
 
 /**
  * Changes one machine's entries in the record's `machines` and
@@ -29,22 +31,76 @@ import type { WorkspaceStateStore } from '../store/base.ts'
  */
 type MachineChange = (machines: Map<string, unknown>, starts: Map<string, unknown>) => boolean
 
-/** The start a record entry keeps; null for an entry that is not one. Mirrors Python's `_start_from`. */
-function startFrom(value: unknown): MachineStart | null {
-  if (!isRecord(value) || !isRecord(value.owner)) return null
-  const { tag, at, owner } = value
-  if (typeof tag !== 'string' || typeof at !== 'number') return null
-  const { host, pid, started } = owner
+/** The process a record entry names; null for a value that is not one. Mirrors Python's `_owner_from`. */
+function ownerFrom(value: unknown): MachineOwner | null {
+  if (!isRecord(value)) return null
+  const { host, pid, started } = value
   if (typeof host !== 'string' || typeof pid !== 'number' || typeof started !== 'number') {
     return null
   }
-  return { tag, owner: { host, pid, started }, at }
+  return { host, pid, started }
+}
+
+/** `owner` as the record keeps it. Mirrors Python's `_owner_entry`. */
+function ownerEntry(owner: MachineOwner): Record<string, unknown> {
+  return { host: owner.host, pid: owner.pid, started: owner.started }
+}
+
+/** The start a record entry keeps; null for an entry that is not one. Mirrors Python's `_start_from`. */
+function startFrom(value: unknown): MachineStart | null {
+  if (!isRecord(value)) return null
+  const { tag, at } = value
+  if (typeof tag !== 'string' || typeof at !== 'number') return null
+  const owner = ownerFrom(value.owner)
+  return owner === null ? null : { tag, owner, at }
 }
 
 /** `start` as the record keeps it. Mirrors Python's `_start_entry`. */
 function startEntry(start: MachineStart): Record<string, unknown> {
-  const { host, pid, started } = start.owner
-  return { tag: start.tag, owner: { host, pid, started }, at: start.at }
+  return { tag: start.tag, owner: ownerEntry(start.owner), at: start.at }
+}
+
+/** One file of a landing as the record keeps it. Mirrors Python's `_landed_entry`. */
+function landedEntry(file: LandedFile): Record<string, unknown> {
+  return {
+    path: file.path,
+    prefix: file.prefix,
+    before: typeof file.before === 'string' ? file.before : null,
+    absent: file.before === OwnRead.ABSENT,
+    appended: file.appended,
+    location: file.location,
+    kept: file.kept,
+  }
+}
+
+/** The landing file a record entry keeps; null for one that is not. Mirrors Python's `_landed_from`. */
+function landedFrom(value: unknown): LandedFile | null {
+  if (!isRecord(value)) return null
+  const { path, prefix, before, location, kept } = value
+  if (typeof path !== 'string' || typeof prefix !== 'string') return null
+  if (typeof location !== 'string') return null
+  if (before !== null && typeof before !== 'string') return null
+  if (kept !== null && typeof kept !== 'string') return null
+  return {
+    path,
+    prefix,
+    before: value.absent === true ? OwnRead.ABSENT : before,
+    appended: value.appended === true,
+    location,
+    kept,
+  }
+}
+
+/** The landing a record entry keeps; null for one that is not. Mirrors Python's `_landing_from`. */
+function landingFrom(unit: string, value: unknown): StagedLanding | null {
+  if (!isRecord(value) || !Array.isArray(value.files)) return null
+  const files: LandedFile[] = []
+  for (const each of value.files as unknown[]) {
+    const file = landedFrom(each)
+    if (file === null) return null
+    files.push(file)
+  }
+  return { unit, files }
 }
 
 /**
@@ -54,7 +110,7 @@ function startEntry(start: MachineStart): Record<string, unknown> {
  * A minted default session id is provisional: attaching to a workspace
  * whose record already names one adopts the stored pointer instead.
  */
-export class WorkspaceMeta implements MachineMemory {
+export class WorkspaceMeta implements MachineMemory, LandingMemory {
   private readonly wsId: string
   private readonly store: WorkspaceStateStore
   private readonly sessions: SessionManager
@@ -256,31 +312,126 @@ export class WorkspaceMeta implements MachineMemory {
   }
 
   /**
-   * Apply `change` to the record's `machines` and `machine_starts` as they
-   * are now, compare-and-set, so machines started at once each land. Writes
-   * the record, as `ensure` would, when there is none yet; a change that
-   * needs no write writes none.
+   * Whether the record outlives the process, so a landing recorded in it is
+   * found again after a crash.
    */
-  private async write(change: MachineChange): Promise<void> {
+  get keepsLandings(): boolean {
+    return this.store.metaOutlivesProcess
+  }
+
+  /**
+   * Record `landing` under the record's `staged_landings`, with this process
+   * as its owner, until `endLanding` forgets it.
+   */
+  async beginLanding(landing: StagedLanding): Promise<void> {
+    const entry = {
+      owner: ownerEntry(await this.owner()),
+      at: Date.now() / 1000,
+      files: landing.files.map(landedEntry),
+    }
+    await this.update((fields) => {
+      const kept = isRecord(fields.staged_landings) ? fields.staged_landings : {}
+      fields.staged_landings = { ...kept, [landing.unit]: entry }
+      return true
+    })
+  }
+
+  /** Forget the landing `unit`; nothing is written when the record does not keep it. */
+  endLanding(unit: string): Promise<void> {
+    return this.update((fields) => {
+      const kept = fields.staged_landings
+      if (!isRecord(kept) || !Object.hasOwn(kept, unit)) return false
+      fields.staged_landings = Object.fromEntries(
+        Object.entries(kept).filter(([key]) => key !== unit),
+      )
+      return true
+    })
+  }
+
+  /**
+   * Take the landing `unit` over from the lapsed process that recorded it, so
+   * one start alone finishes it: the record names this process as its owner,
+   * compare-and-set. False when its owner still runs, another start took it
+   * first, or it is gone. Mirrors Python's `claim_landing`.
+   */
+  async claimLanding(unit: string): Promise<boolean> {
+    const record = await this.store.loadMeta(this.wsId)
+    const kept = record?.staged_landings
+    const value = isRecord(kept) ? kept[unit] : undefined
+    if (!isRecord(value)) return false
+    const lapsed = JSON.stringify(value.owner)
+    const owner = ownerFrom(value.owner)
+    if (owner === null || (await this.ownerRuns(owner)) !== false) return false
+    const mine = ownerEntry(await this.owner())
+    let claimed = false
+    await this.update((fields) => {
+      const landings = fields.staged_landings
+      const entry = isRecord(landings) ? landings[unit] : undefined
+      claimed = isRecord(landings) && isRecord(entry) && JSON.stringify(entry.owner) === lapsed
+      if (!claimed || !isRecord(landings) || !isRecord(entry)) return false
+      fields.staged_landings = { ...landings, [unit]: { ...entry, owner: mine } }
+      return true
+    })
+    return claimed
+  }
+
+  /**
+   * The landings the record keeps whose owner no longer runs: those a crash
+   * cut off. One whose owner this host cannot see (another host's process)
+   * is left to that host.
+   */
+  async lapsedLandings(): Promise<StagedLanding[]> {
+    const record = await this.store.loadMeta(this.wsId)
+    const kept = record?.staged_landings
+    if (!isRecord(kept)) return []
+    const lapsed: StagedLanding[] = []
+    for (const [unit, value] of Object.entries(kept)) {
+      const landing = landingFrom(unit, value)
+      const owner = isRecord(value) ? ownerFrom(value.owner) : null
+      if (landing === null || owner === null) continue
+      if ((await this.ownerRuns(owner)) === false) lapsed.push(landing)
+    }
+    return lapsed
+  }
+
+  /**
+   * Apply `change` to the record's `machines` and `machine_starts` as they
+   * are now, compare-and-set, so machines started at once each land.
+   */
+  private write(change: MachineChange): Promise<void> {
+    return this.update((fields) => {
+      const machines = new Map(Object.entries(isRecord(fields.machines) ? fields.machines : {}))
+      const starts = new Map(
+        Object.entries(isRecord(fields.machine_starts) ? fields.machine_starts : {}),
+      )
+      if (!change(machines, starts)) return false
+      fields.machines = Object.fromEntries(machines)
+      fields.machine_starts = Object.fromEntries(starts)
+      return true
+    })
+  }
+
+  /**
+   * Apply `change` to a copy of the record's fields as they are now,
+   * compare-and-set; it answers whether they need writing and is asked again
+   * on a conflict. Writes the record, as `ensure` would, when there is none
+   * yet; a change that needs no write writes none. Mirrors Python's
+   * `_update`.
+   */
+  private async update(change: (fields: WorkspaceFields) => boolean): Promise<void> {
     for (let attempt = 0; attempt < CAS_MAX_RETRIES; attempt++) {
       const existing = await this.store.loadMeta(this.wsId)
-      const stored = existing ?? {
-        workspace_id: this.wsId,
-        default_session_id: this.sessions.defaultId,
-        created_at: Date.now() / 1000,
-      }
-      const machines = new Map(Object.entries(isRecord(stored.machines) ? stored.machines : {}))
-      const starts = new Map(
-        Object.entries(isRecord(stored.machine_starts) ? stored.machine_starts : {}),
-      )
-      if (!change(machines, starts)) return
+      const fields: WorkspaceFields =
+        existing !== null
+          ? { ...existing }
+          : {
+              workspace_id: this.wsId,
+              default_session_id: this.sessions.defaultId,
+              created_at: Date.now() / 1000,
+            }
+      if (!change(fields)) return
       const expected = generationOf(existing)
-      const fields = {
-        ...stored,
-        machines: Object.fromEntries(machines),
-        machine_starts: Object.fromEntries(starts),
-        generation: expected + 1,
-      }
+      fields.generation = expected + 1
       if (await this.store.casSetMeta(this.wsId, fields, expected)) return
     }
     throw new Error(`workspace ${this.wsId} meta kept conflicting with another writer`)

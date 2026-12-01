@@ -498,7 +498,7 @@ it('leaves a read passing a report to the dispatcher', async () => {
   const changes = new RecentChanges(new ManualClock(), 1)
   const reads: [string, OpReport | undefined][] = []
   const inner: DispatchFn = (name, p, _args, kwargs = {}, report) => {
-    if (name === 'read_many') {
+    if (name === 'batch_read') {
       const held = new Map<string, HeldFile>()
       if (kwargs.hold === true) {
         for (const spec of [p, ...(kwargs.paths as PathSpec[])]) {

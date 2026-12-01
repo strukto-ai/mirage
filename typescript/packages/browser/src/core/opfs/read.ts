@@ -76,7 +76,7 @@ export async function read(
  *   room: the most bytes the files read may come to together, null for no
  *     bound.
  */
-export async function readMany(
+export async function batchRead(
   accessor: OPFSAccessor,
   paths: readonly PathSpec[],
   limit: number,

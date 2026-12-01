@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from mirage.core.email.read import read_many
+from mirage.core.email.read import batch_read
 from mirage.core.email.render import message_json_bytes
 from mirage.types import FileStat, FileType, JsonValue, PathSpec
 
@@ -53,7 +53,7 @@ async def test_a_batch_fetches_a_folders_messages_at_once():
     rows = [row(uid, 300) for uid in names.values()]
     fetch = AsyncMock(return_value=[_message("102"), _message("101")])
     with patch("mirage.core.email.read.fetch_headers", fetch):
-        answers = await read_many(
+        answers = await batch_read(
             SimpleNamespace(),
             [PathSpec.from_str_path(p) for p in [*names, gone, big]],
             1 << 20,

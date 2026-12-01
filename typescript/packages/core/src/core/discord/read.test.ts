@@ -29,7 +29,7 @@ import {
   PAGE,
 } from '../../../tests/core/discord/guild.ts'
 import { jsonlBytes } from '../render/json.ts'
-import { follow, read, readMany, readStream } from './read.ts'
+import { follow, read, batchRead, readStream } from './read.ts'
 import { readdir } from './readdir.ts'
 
 let origin = ''
@@ -311,7 +311,7 @@ it('walks a run of days of a batch once', async () => {
     extra: { channel_id: GENERAL },
   })
   const chats = days.map((day) => `${CHANNEL}/${day}/chat.jsonl`)
-  const answers = await readMany(
+  const answers = await batchRead(
     guild.accessor(),
     chats.map((v) => spec(v, '/mnt/discord')),
     1 << 20,

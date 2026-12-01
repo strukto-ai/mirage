@@ -55,6 +55,10 @@ class WorkspaceStateStore(ABC):
     different server than the session table it points into.
     """
 
+    # Whether what the store holds outlives the process, so a restart after
+    # a crash still finds it.
+    outlives_process: bool = True
+
     def __init__(
         self,
         *,
@@ -103,6 +107,12 @@ class WorkspaceStateStore(ABC):
             else self
         )
         return target._make_execution(workspace_id)
+
+    @property
+    def meta_outlives_process(self) -> bool:
+        """Whether the metadata record outlives the process: the store the
+        sessions group lives on decides."""
+        return (self._sessions_override or self).outlives_process
 
     async def load_meta(self, workspace_id: str) -> WorkspaceFields | None:
         """Read one workspace's metadata record; None when never written."""

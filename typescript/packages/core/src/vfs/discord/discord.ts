@@ -15,7 +15,7 @@
 import type { DiscordAccessor } from '../../accessor/discord.ts'
 import {
   follow as discordFollow,
-  readMany as discordReadMany,
+  batchRead as discordBatchRead,
   readRange as discordReadRange,
   readStream as discordReadStream,
 } from '../../core/discord/read.ts'
@@ -59,7 +59,7 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
     readdir: ['entry'],
     read: ['entry', 'parent'],
     follow: ['entry', 'parent'],
-    readMany: ['entry', 'parent'],
+    batchRead: ['entry', 'parent'],
     stat: ['entry', 'parent'],
   } as const
 
@@ -87,12 +87,12 @@ export class DiscordVFS extends BaseVFS<DiscordAccessor> {
     )
   }
 
-  override readMany(
+  override batchRead(
     paths: PathSpec[],
     limit: number,
     handed?: readonly Handed[],
   ): Promise<Map<string, Uint8Array>> {
-    return discordReadMany(this.accessor, paths, limit, handed)
+    return discordBatchRead(this.accessor, paths, limit, handed)
   }
 
   override follow(

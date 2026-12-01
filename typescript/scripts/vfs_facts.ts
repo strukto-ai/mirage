@@ -57,7 +57,7 @@ const VFS_FUNCTIONS = new Set([
   'checksum',
   'follow',
   'readTree',
-  'readMany',
+  'batchRead',
   'write',
   'append',
   'pwrite',

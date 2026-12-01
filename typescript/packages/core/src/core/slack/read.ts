@@ -170,9 +170,9 @@ function postedWithin(message: SlackMessage, start: number, end: number): boolea
 
 /**
  * Several chat.jsonl files, one history walk per run of a channel's
- * consecutive days (`readDays`). Mirrors Python's `read_many`.
+ * consecutive days (`readDays`). Mirrors Python's `batch_read`.
  */
-export function readMany(
+export function batchRead(
   accessor: SlackAccessor,
   paths: readonly PathSpec[],
   limit: number,

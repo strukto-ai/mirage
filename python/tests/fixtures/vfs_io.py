@@ -226,13 +226,13 @@ class BatchedRAM(RAMVFS):
         )
 
     def supports(self, name: str) -> bool:
-        return self.batched if name == "read_many" else super().supports(name)
+        return self.batched if name == "batch_read" else super().supports(name)
 
     async def read(self, path, offset=0, size=None):
         self.reads.append(path.virtual)
         return await super().read(path, offset, size)
 
-    async def read_many(self, paths, limit):
+    async def batch_read(self, paths, limit):
         self.batches.append([path.virtual for path in paths])
         return {
             path.virtual: self._store.files["/" + path.vfs_path.strip("/")]
