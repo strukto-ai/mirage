@@ -901,7 +901,7 @@ def stop_line(
         "kill -CONT $l 2>/dev/null; exit 0"
         if hangup
         else "for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; alive || break; "
-        'done; left || exit 0; [ -z "$f" ] || exit 1; '
+        'done; last || exit 0; [ -z "$f" ] || exit 1; '
         "kill -KILL $l 2>/dev/null; true"
     )
     groups = (
@@ -928,6 +928,7 @@ def stop_line(
         'up() { read -r t 2>/dev/null < "/proc/$1/stat" || return 1; '
         't=${t##*")"}; set -- $t; [ "$1" != Z ] && [ "$1" != X ]; }; '
         "alive() { for p in $l; do up $p && return 0; done; return 1; }; "
+        "last() { left; }; "
         f"{own}"
         "left() { a=; l=; for p in /proc/[0-9]*; do "
         "tr '\\000' '\\n' < \"$p/environ\" 2>/dev/null | grep -qxF \"$m\" "
@@ -944,7 +945,7 @@ def stop_line(
         'k=$(printf \'%s\\n\' "$o" | M="$m" R="$r" K="$k" awk '
         f"'{darwin_runs(True, 'ids')}'); r=; l=; "
         'for w in $k; do l="$l ${w%%@*}"; done; [ -n "$l" ]; }; '
-        "alive() { left; }; fi; "
+        'alive() { left; }; last() { [ -n "$l" ]; }; fi; '
         f'left || {{ [ -z "$h" ] || exit 0; exit {NOT_RUNNING_STATUS}; }}; '
         f"kill -{signum} $l 2>/dev/null; {end}"
     )
