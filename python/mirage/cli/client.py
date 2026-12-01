@@ -51,7 +51,6 @@ from mirage.server.paths import mirage_home
 
 logger = logging.getLogger(__name__)
 
-REMOTE_PROBE_TIMEOUT_SECONDS = 10.0
 # What a server on its way out says: the code of the error it answers a
 # request with, and its status at ``/v1/daemon/ready``.
 SHUTTING_DOWN = "shutting_down"
@@ -247,13 +246,10 @@ class DaemonClient:
     def ensure_running(
         self, startup_timeout: float = 30.0, allow_spawn: bool = True
     ) -> None:
-        """Ensure the daemon is reachable, optionally spawning it.
+        """Wait for the local daemon, optionally spawning it.
 
-        A remote server has ``REMOTE_PROBE_TIMEOUT_SECONDS`` to answer
-        ``/v1/health``: a new connection over the internet, or a server
-        woken from idle, can take seconds. A local daemon answers at once
-        unless it is busy or starting; one that holds its port is waited
-        for, never reported unreachable or spawned beside.
+        Commands use their actual request to reach remote servers. A local
+        daemon that holds its port gets time to answer while busy or starting.
 
         Args:
             startup_timeout (float): seconds to wait for a daemon that
@@ -272,11 +268,7 @@ class DaemonClient:
                 come up within ``startup_timeout``.
         """
         if not is_local_url(self.settings.url):
-            if self.is_reachable(timeout=REMOTE_PROBE_TIMEOUT_SECONDS):
-                return
-            raise DaemonUnreachable(
-                f"daemon not reachable at {self.settings.url}"
-            )
+            return
         self._may_spawn = self._may_spawn or allow_spawn
         if self.is_reachable():
             return

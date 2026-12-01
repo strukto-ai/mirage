@@ -34,7 +34,6 @@ import { LoginError, freshToken, loginCommand, loginPath, readLogin } from './cr
 import { errorOf } from './output.ts'
 import { isLocalUrl, loadDaemonSettings, type DaemonSettings } from './settings.ts'
 
-const REMOTE_PROBE_TIMEOUT_SECONDS = 10
 // What a server on its way out says: the code of the error it answers a
 // request with, and its status at `/v1/daemon/ready`.
 const SHUTTING_DOWN = 'shutting_down'
@@ -312,23 +311,16 @@ export class DaemonClient {
   }
 
   /**
-   * Ensure the daemon is reachable, optionally spawning it. `timeoutMs` is
-   * how long a daemon that holds the port, or the spawned one, has to answer
-   * `/v1/health`: a first start loads the whole server. A spawned daemon that
-   * exits first ends the wait, unless another daemon already holds the port.
-   * A remote server has `REMOTE_PROBE_TIMEOUT_SECONDS` to answer
-   * `/v1/health`: a new connection over the internet, or a server woken from
-   * idle, can take seconds. A local daemon answers at once unless it is busy
-   * or starting; one that holds its port is waited for, never reported
-   * unreachable or spawned beside. Mirrors Python's `ensure_running`.
+   * Wait for the local daemon, optionally spawning it. `timeoutMs` is how
+   * long a daemon that holds the port, or the spawned one, has to answer
+   * `/v1/health`. A spawned daemon that exits first ends the wait, unless
+   * another daemon already holds the port. Commands use their actual request
+   * to reach remote servers.
    */
   async ensureRunning(opts: { allowSpawn?: boolean; timeoutMs?: number } = {}): Promise<void> {
     const allowSpawn = opts.allowSpawn ?? true
     const timeoutMs = opts.timeoutMs ?? 30_000
-    if (!isLocalUrl(this.settings.url)) {
-      if (await this.isReachable(REMOTE_PROBE_TIMEOUT_SECONDS * 1000)) return
-      throw new DaemonUnreachable(`daemon not reachable at ${this.settings.url}`)
-    }
+    if (!isLocalUrl(this.settings.url)) return
     this.maySpawn ||= allowSpawn
     if (await this.isReachable()) return
     if (await this.listening()) {

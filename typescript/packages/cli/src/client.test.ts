@@ -22,7 +22,8 @@ import { join } from 'node:path'
 import { defaultTokenFile, ensureTokenFile } from '@struktoai/mirage-server/auth/storage'
 import { DaemonConfigError } from '@struktoai/mirage-server/daemon_config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DaemonClient, DaemonUnreachable } from './client.ts'
+import { runCli } from '../tests/fixtures/run_cli.ts'
+import { DaemonClient } from './client.ts'
 import { LoginError, readLogin, removeLogin, writeLogin, type Login } from './credentials.ts'
 
 describe('DaemonClient spawn config validation', () => {
@@ -53,29 +54,44 @@ describe('DaemonClient spawn config validation', () => {
     await expect(client.ensureRunning({ timeoutMs: 500 })).rejects.toThrow(/typo_key/)
   })
 
-  it('never spawns for a remote URL', async () => {
+  it('never probes or spawns for a remote URL', async () => {
     const client = new DaemonClient({
       context: 'local',
       url: 'https://mirage.invalid',
       authToken: '',
       idleGraceSeconds: 30,
     })
-    vi.spyOn(client, 'isReachable').mockResolvedValue(false)
-    await expect(client.ensureRunning({ timeoutMs: 500 })).rejects.toThrow(DaemonUnreachable)
+    const probe = vi.spyOn(client, 'isReachable').mockResolvedValue(true)
+    await client.ensureRunning()
+    expect(probe).not.toHaveBeenCalled()
     expect(existsSync(join(home, 'auth_token'))).toBe(false)
     expect(existsSync(join(home, 'daemon.log'))).toBe(false)
   })
 
-  it('gives a remote server 10 s to answer, and a local daemon half a second', async () => {
-    const remote = new DaemonClient({
-      context: 'local',
-      url: 'https://mirage.invalid',
-      authToken: '',
-      idleGraceSeconds: 30,
+  it('only requests the machine list from a remote server', async () => {
+    const requests: [string, string][] = []
+    const items = [{ name: 'e2b', type: 'e2b' }]
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const request = new Request(input, init)
+      requests.push([request.method, new URL(request.url).pathname])
+      return Promise.resolve(Response.json({ items }))
     })
-    const remoteProbe = vi.spyOn(remote, 'isReachable').mockResolvedValue(true)
-    await remote.ensureRunning({ allowSpawn: false })
-    expect(remoteProbe).toHaveBeenCalledWith(10_000)
+
+    try {
+      const result = await runCli(['machine', 'list'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: 'https://mirage.invalid',
+      })
+      expect(result.stderr).toBe('')
+      expect(result.code).toBe(0)
+      expect(JSON.parse(result.stdout)).toEqual({ items })
+      expect(requests).toEqual([['GET', '/v1/machines']])
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
+  it('passes the default probe timeout for a local daemon', async () => {
     const local = new DaemonClient({
       context: 'local',
       url: 'http://127.0.0.1:1',

@@ -12,14 +12,17 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import json
 import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 
 import httpx
 import pytest
+from typer.testing import CliRunner
 
 from mirage.cli import credentials
 from mirage.cli.client import DaemonClient, DaemonUnreachable
@@ -30,6 +33,7 @@ from mirage.cli.credentials import (
     remove_login,
     write_login,
 )
+from mirage.cli.main import app
 from mirage.cli.settings import DaemonSettings
 from mirage.server.auth import storage as auth_storage
 from mirage.server.daemon_config import DaemonConfigError
@@ -133,47 +137,41 @@ def test_spawn_respects_config_auth_mode(tmp_path, monkeypatch):
     assert "MIRAGE_AUTH_MODE" not in spawned[0]["env"]
 
 
-def test_a_remote_url_is_never_spawned(tmp_path, monkeypatch):
+def test_a_remote_url_is_never_probed_or_spawned(tmp_path, monkeypatch):
     monkeypatch.setenv(ENV_HOME, str(tmp_path))
-    spawned = []
-    monkeypatch.setattr(
-        "mirage.cli.client.subprocess.Popen",
-        lambda *args, **kwargs: spawned.append(kwargs),
-    )
-    monkeypatch.setattr(
-        DaemonClient, "is_reachable", lambda self, timeout=0.5: False
-    )
     with DaemonClient(DaemonSettings(url="https://mirage.invalid")) as client:
-        with pytest.raises(DaemonUnreachable, match="mirage.invalid"):
+        with (
+            patch.object(client, "is_reachable") as probe,
+            patch.object(client, "_spawn_daemon") as spawn,
+        ):
             client.ensure_running()
-    assert spawned == []
-    assert not (tmp_path / "auth_token").exists()
+    probe.assert_not_called()
+    spawn.assert_not_called()
 
 
-def test_a_remote_server_slow_to_answer_is_waited_for(tmp_path, monkeypatch):
-    # A server woken from idle answers after a second, past a local probe's
-    # half second.
+def test_remote_machine_list_only_requests_machines(tmp_path, monkeypatch):
+    url = "https://mirage.invalid"
     monkeypatch.setenv(ENV_HOME, str(tmp_path))
-    monkeypatch.setattr("mirage.cli.client.is_local_url", lambda url: False)
+    monkeypatch.setenv("MIRAGE_DAEMON_URL", url)
+    requests: list[tuple[str, str]] = []
+    items = [{"name": "e2b", "type": "e2b"}]
 
-    class Waking(BaseHTTPRequestHandler):
-        def do_GET(self):
-            time.sleep(1)
-            self.send_response(200)
-            self.end_headers()
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json={"items": items})
 
-        def log_message(self, *args):
-            pass
+    http_client = httpx.Client(
+        base_url=url, transport=httpx.MockTransport(answer)
+    )
+    monkeypatch.setattr(
+        "mirage.cli.client.httpx.Client", lambda **kwargs: http_client
+    )
 
-    server = HTTPServer(("127.0.0.1", 0), Waking)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_address[1]}"
-    try:
-        with DaemonClient(DaemonSettings(url=url)) as client:
-            client.ensure_running(allow_spawn=False)
-    finally:
-        server.shutdown()
-        server.server_close()
+    result = CliRunner().invoke(app, ["machine", "list"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"items": items}
+    assert requests == [("GET", "/v1/machines")]
 
 
 def test_a_local_daemon_busy_past_the_first_probe_is_waited_for(
