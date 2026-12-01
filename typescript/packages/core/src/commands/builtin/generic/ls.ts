@@ -68,6 +68,7 @@ import { contentSize } from '../../../utils/stat_view.ts'
 import { quoteName } from '../../../utils/quote.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
 import { textWidth } from '../../../utils/width.ts'
+import { zoneFromEnv } from '../../../utils/timezone.ts'
 import { linksOf, mountsOf, owedNames } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { WalkBudget } from '../utils/tree.ts'
@@ -1259,6 +1260,7 @@ export function parseFlags(
     timeKind: values.timeKind,
     timeStyle: values.timeStyle,
     blockSize: values.blockSize,
+    zone: zoneFromEnv(env),
   })
   const shown = fl.typedOrder('all', 'almost_all', 'f').at(-1)
   const all = shown !== undefined
