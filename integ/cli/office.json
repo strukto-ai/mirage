@@ -1001,7 +1001,7 @@
       "targets": [
         "cli-office"
       ],
-      "command": "officecli create /scratch/shared.xlsx >/dev/null && mkdir -p /scratch/sharedparts/xl/worksheets && cd /scratch/sharedparts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f t=\"shared\" ref=\"A1:B1\" si=\"1\">SUM(C:C)</f></c><c><f t=\"shared\" si=\"1\"/><v>9</v></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/shared.xlsx xl/worksheets/sheet1.xml && officecli set /scratch/shared.xlsx /Sheet1/A1 --prop clear=true >/dev/null && unzip -p /scratch/shared.xlsx xl/worksheets/sheet1.xml | grep -oE 'r=\"B1\"|SUM\\(D:D\\)|>9<'",
+      "command": "officecli create /scratch/shared.xlsx >/dev/null && mkdir -p /scratch/sharedparts/xl/worksheets && cd /scratch/sharedparts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f t=\"shared\" ref=\"A1:B1\" si=\"01\">SUM(C<!--column-->:<![CDATA[C]]><?end x?>)</f></c><c><f t=\"shared\" si=\"1\"/><v>9</v></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/shared.xlsx xl/worksheets/sheet1.xml && officecli set /scratch/shared.xlsx /Sheet1/A1 --prop clear=true >/dev/null && unzip -p /scratch/shared.xlsx xl/worksheets/sheet1.xml | grep -oE 'r=\"B1\"|SUM\\(D:D\\)|>9<'",
       "expect": {
         "exit": 0,
         "stdout": "r=\"B1\"\nSUM(D:D)\n>9<\n",

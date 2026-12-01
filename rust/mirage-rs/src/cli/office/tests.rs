@@ -116,19 +116,28 @@ fn overwriting_a_formula_or_a_shared_master() {
 
 #[test]
 fn overwriting_a_shared_master_preserves_the_followers() {
-    let xml = br#"<x:worksheet xmlns:x="m"><x:sheetData><x:row r="1"><x:c r="B1"><x:f t="shared" ref="B1:B2" si="3">Q1!A1+$C$3</x:f><x:v>2</x:v></x:c></x:row><x:row><x:c r="A2"/><x:c s="4"><x:f t="shared" si="3"/><x:v>9</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
+    let xml = br#"<x:worksheet xmlns:x="m"><x:sheetData><x:row r="1"><x:c r="B1"><x:f t="shared" ref="B1:B2" si="03">Q1!A1<!--note--><?mode p?>+<![CDATA[$C$3&"a&b"]]>&amp;"z"</x:f><x:v>2</x:v></x:c></x:row><x:row><x:c r="A2"/><x:c s="4"><x:f t="shared" si="3"/><x:v>9</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
+    let grid = Grid::read(xml.to_vec());
+    assert_eq!(
+        grid.formula_text(grid.find(2, 2).unwrap()).as_deref(),
+        Some(r#"Q1!A2+$C$3&"a&b"&"z""#)
+    );
     let mut edits = Edits::new();
     edits.entry(1).or_default().insert(2, Val::Num("8".into()));
     let out = rewrite(xml, edits, &mut None).unwrap();
     assert!(out.formula_replaced);
     let text = String::from_utf8(out.xml).unwrap();
     assert!(text.contains(r#"<x:c r="B1"><x:v>8</x:v></x:c>"#));
-    assert!(text.contains(r#"<x:c s="4"><x:f>Q1!A2+$C$3</x:f><x:v>9</x:v></x:c>"#));
+    assert!(text.contains(r#"<x:c s="4"><x:f>Q1!A2+$C$3&amp;&quot;a&amp;b&quot;&amp;&quot;z&quot;</x:f><x:v>9</x:v></x:c>"#));
 }
 
 #[test]
 fn shared_ranges_preserve_anchors_and_sheet_qualifiers() {
     use super::sheet::shift;
+    assert_eq!(
+        shift("SUM(A1 (A1:A2))+LOG10(100)", 0, 1),
+        "SUM(B1 (B1:B2))+LOG10(100)"
+    );
     assert_eq!(
         shift(
             r#"SUM(A:A,$C : D,$1:2,A1:B2,Q1:Q2!A1,Table1[A1],"A:A")"#,
@@ -188,6 +197,23 @@ fn a_date_takes_the_yyyy_mm_dd_format_once() {
     assert!(text.contains(r#"<xf numFmtId="164" fontId="2" applyNumberFormat="1"><alignment wrapText="1"/></xf></cellXfs>"#));
     assert_eq!(styles.number_format(2), Some((164, "yyyy-mm-dd".into())));
     assert_eq!(styles.number_format(1), Some((49, "@".into())));
+}
+
+#[test]
+fn setting_a_disabled_format_enables_it_and_preserves_alignment() {
+    for disabled in ["false", "0"] {
+        let xml = format!(
+            r#"<styleSheet><numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd"/></numFmts><cellXfs count="1"><xf numFmtId="164" applyNumberFormat="{disabled}" fontId="2"><alignment wrapText="1"/></xf></cellXfs></styleSheet>"#
+        );
+        let mut styles = Styles::new(xml.into_bytes());
+        assert_eq!(styles.number_format(0), None);
+        assert_eq!(styles.date_style(0), 1);
+        assert_eq!(styles.date_style(1), 1);
+        let reopened = Styles::new(styles.xml);
+        assert_eq!(reopened.number_format(1), Some((164, "yyyy-mm-dd".into())));
+        let xml = String::from_utf8(reopened.xml).unwrap();
+        assert!(xml.contains(r#"applyNumberFormat="1" fontId="2"><alignment wrapText="1"/>"#));
+    }
 }
 
 #[test]
