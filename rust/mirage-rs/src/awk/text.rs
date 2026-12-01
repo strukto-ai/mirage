@@ -7,7 +7,7 @@ use crate::regex::parse::Dialect;
 use crate::regex::posix::{Options, Posix};
 
 use super::buffer::Buffer;
-use super::value::Text;
+use super::value::{INLINE, Text};
 
 /// Read one string escape whose backslash ends at `pos`, appending what it
 /// spells; returns where the escape ends. An escape awk does not know
@@ -525,22 +525,25 @@ impl IndexSearch {
     }
 }
 
+/// A piece of a text: short pieces are copied in place, pieces of a
+/// buffer much larger than themselves copied within the budget so they
+/// never pin it, and the rest share it.
 pub(super) enum View {
-    Shared(Text),
+    Ready(Text),
     Copy(StringWork),
 }
 
 impl View {
-    pub(super) fn new(subject: Text, range: Range<usize>) -> Self {
-        if subject.storage_len() > range.len().saturating_mul(4) {
+    pub(super) fn new(subject: &Text, range: Range<usize>) -> Self {
+        if range.len() > INLINE && subject.storage_len() > range.len().saturating_mul(4) {
             Self::Copy(StringWork::Copy {
                 out: Vec::with_capacity(range.len()),
-                subject,
+                subject: subject.clone(),
                 at: range.start,
                 end: range.end,
             })
         } else {
-            Self::Shared(subject.slice(range))
+            Self::Ready(subject.slice(range))
         }
     }
 
@@ -549,9 +552,9 @@ impl View {
             return Step::Paused;
         }
         match self {
-            Self::Shared(text) => {
+            Self::Ready(text) => {
                 *work -= 1;
-                Step::Done(text.clone())
+                Step::Done(std::mem::take(text))
             }
             Self::Copy(copy) => match copy.step(work) {
                 Step::Paused => Step::Paused,
@@ -1005,7 +1008,7 @@ mod string_tests {
     fn small_views_release_the_large_backing_record_after_bounded_copying() {
         for budget in [1, 7, 20000] {
             let subject: Text = vec![b'x'; 131073].into();
-            let mut view = View::new(subject, 17..8210);
+            let mut view = View::new(&subject, 17..8210);
             let mut turns = 0;
             let value = loop {
                 turns += 1;

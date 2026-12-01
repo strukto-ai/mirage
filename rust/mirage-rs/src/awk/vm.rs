@@ -16,7 +16,7 @@ use super::text::{
 use super::value::{
     NumberScan, Text, Value, compare_numbers, default_number, string, strnum, to_int,
 };
-use crate::constants::{FLUSH, MAX_HELD};
+use crate::constants::{FLUSH, KEPT, MAX_HELD};
 use crate::regex::Step as SearchStep;
 use crate::request::{Opening, Request, WriteMode};
 
@@ -25,6 +25,10 @@ const MAX_CALL_DEPTH: usize = 100;
 /// The most fields a record may be given; mawk 1.3.4 crashes well past
 /// this rather than refusing.
 const MAX_FIELDS: usize = 1 << 22;
+
+/// The most arguments a `print` argument list kept for reuse may hold
+/// room for.
+const SPARE_ARGS: usize = 64;
 
 #[derive(Default)]
 struct Slot {
@@ -154,7 +158,7 @@ impl Record {
         }
         let view = self
             .view
-            .get_or_insert_with(|| View::new(self.text.clone(), self.ranges[index - 1].clone()));
+            .get_or_insert_with(|| View::new(&self.text, self.ranges[index - 1].clone()));
         match view.step(work) {
             SearchStep::Paused => false,
             SearchStep::Done(text) => {
@@ -166,13 +170,45 @@ impl Record {
     }
 
     /// Field `index`, from 1, after preparation.
-    fn field(&self, index: usize) -> Text {
+    fn field(&self, index: usize) -> &Text {
         if self.owned {
-            self.fields[index - 1].clone()
+            &self.fields[index - 1]
         } else {
             let (selected, text) = self.selected.as_ref().expect("field prepared");
             assert_eq!(*selected, index);
-            text.clone()
+            text
+        }
+    }
+
+    /// Field `index`, from 0 and after preparation, where it lives, so a
+    /// number prepared on it stays with it; past NF it is empty.
+    fn field_text_mut(&mut self, index: i128) -> &mut Text {
+        if index == 0 {
+            debug_assert!(!self.stale);
+            return &mut self.text;
+        }
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        if index > self.nf() {
+            &mut self.empty
+        } else if self.owned {
+            &mut self.fields.values[index - 1]
+        } else {
+            let (selected, text) = self.selected.as_mut().expect("field prepared");
+            assert_eq!(*selected, index);
+            text
+        }
+    }
+
+    /// Field `index`, from 0 and after preparation; past NF it is empty.
+    fn field_text(&self, index: i128) -> &Text {
+        if index == 0 {
+            return self.text();
+        }
+        let index = usize::try_from(index).unwrap_or(usize::MAX);
+        if index > self.nf() {
+            &self.empty
+        } else {
+            self.field(index)
         }
     }
 
@@ -204,9 +240,9 @@ impl Record {
             let text = match &self.selected {
                 Some((selected, text)) if *selected == *index + 1 => text.clone(),
                 _ => {
-                    let view = self.view.get_or_insert_with(|| {
-                        View::new(self.text.clone(), self.ranges[*index].clone())
-                    });
+                    let view = self
+                        .view
+                        .get_or_insert_with(|| View::new(&self.text, self.ranges[*index].clone()));
                     match view.step(work) {
                         SearchStep::Paused => return Ok(false),
                         SearchStep::Done(text) => {
@@ -302,6 +338,24 @@ impl Arrays {
     fn release(&mut self, id: usize) -> Retired<Value> {
         self.free.push(id);
         self.items[id].retire()
+    }
+}
+
+/// A variable's value where it lives, so a number prepared on it stays
+/// with it.
+fn scalar<'a>(
+    globals: &'a mut [Slot],
+    locals: &'a mut [Slot],
+    frames: &[Frame],
+    var: Var,
+) -> Option<&'a mut Value> {
+    match var {
+        Var::Global(index) => globals[index as usize].scalar.as_mut(),
+        Var::Local(index) => {
+            let base = frames.last().map_or(0, |frame| frame.locals);
+            locals[base + index as usize].scalar.as_mut()
+        }
+        _ => None,
     }
 }
 
@@ -469,6 +523,11 @@ pub(super) struct Machine {
     main_name: Vec<u8>,
     operand: Option<Text>,
     scratch: f64,
+    /// What one `print` leaves for the next: its emptied argument list,
+    /// its emptied output and the bytes it copied out through.
+    print_args: Vec<Value>,
+    print_output: Output,
+    print_bytes: Vec<u8>,
     pub(super) status: i32,
     pub(super) done: bool,
     pub(super) io: Io,
@@ -510,6 +569,9 @@ impl Machine {
             main_name: Vec::new(),
             operand: None,
             scratch: 0.0,
+            print_args: Vec::new(),
+            print_output: Output::default(),
+            print_bytes: Vec::new(),
             status: 0,
             done: false,
             io: Io::default(),
@@ -678,7 +740,7 @@ impl Machine {
         };
         for value in self
             .stack
-            .iter()
+            .iter_mut()
             .rev()
             .skip(usize::from(matches!(op, Op::StoreField)))
             .take(count)
@@ -788,23 +850,32 @@ impl Machine {
                 }
             }
         }
-        let value = match op {
-            Op::IncDec(var, ..) => Some(self.load(var)?),
+        let var = match op {
+            Op::IncDec(var, ..) => var,
+            Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => Var::Global(ARGC),
             Op::IncDecField(..) => {
                 let index = self.stack.last().map_or(0, |value| to_int(value.num()));
-                Some(self.get_field(index)?)
+                if index < 0 {
+                    return Err(format!("awk: trying to access field {index}").into_bytes());
+                }
+                return Ok(self
+                    .record
+                    .field_text_mut(index)
+                    .prepare_number(&mut self.number, work));
             }
             Op::IncDecElem(arr, ..) => {
-                let key = self.top_text();
                 let id = self.array(arr);
-                self.arrays.items[id].get(&key).cloned()
+                let key = self.top_text();
+                return Ok(self.arrays.items[id]
+                    .get_mut(&key)
+                    .is_none_or(|value| value.prepare_number(&mut self.number, work)));
             }
-            Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => {
-                Some(self.load(Var::Global(ARGC))?)
-            }
-            _ => None,
+            _ => return Ok(true),
         };
-        Ok(value.is_none_or(|value| value.prepare_number(&mut self.number, work)))
+        Ok(
+            scalar(&mut self.globals, &mut self.locals, &self.frames, var)
+                .is_none_or(|value| value.prepare_number(&mut self.number, work)),
+        )
     }
 
     fn resume(&mut self, work: &mut u64) -> Step {
@@ -816,7 +887,7 @@ impl Machine {
             },
             Pending::Store {
                 var,
-                value,
+                mut value,
                 mut scan,
             } => {
                 if value.prepare_number(&mut scan, work) {
@@ -900,6 +971,10 @@ impl Machine {
                     if let OutputTarget::Value(bytes) = &mut target {
                         *bytes = Vec::with_capacity(output.len());
                     }
+                    let args = print.take_args();
+                    if args.capacity() <= SPARE_ARGS {
+                        self.print_args = args;
+                    }
                     self.pending = Some(Pending::Output(OutputTask { output, target }));
                 }
             },
@@ -907,15 +982,22 @@ impl Machine {
                 let done = match &mut task.target {
                     OutputTarget::Value(bytes) => task.output.copy(bytes, work),
                     OutputTarget::Print(target) => {
-                        let mut bytes = Vec::with_capacity(task.output.len().min(*work as usize));
+                        let mut bytes = std::mem::take(&mut self.print_bytes);
+                        bytes.clear();
                         let done = task.output.copy(&mut bytes, work);
                         self.emit(&bytes, target.as_ref());
+                        if bytes.capacity() <= KEPT {
+                            self.print_bytes = bytes;
+                        }
                         done
                     }
                 };
                 if done {
                     if let OutputTarget::Value(bytes) = task.target {
                         self.stack.push(string(bytes));
+                    }
+                    if let Some(output) = task.output.spare() {
+                        self.print_output = output;
                     }
                 } else {
                     self.pending = Some(Pending::Output(task));
@@ -999,7 +1081,7 @@ impl Machine {
                             break;
                         }
                         SearchStep::Done(Some((start, end))) => {
-                            split.view = Some(View::new(split.subject.clone(), start..end));
+                            split.view = Some(View::new(&split.subject, start..end));
                         }
                     }
                 }
@@ -1198,7 +1280,7 @@ impl Machine {
         })
     }
 
-    fn store(&mut self, var: Var, value: Value) -> Step {
+    fn store(&mut self, var: Var, mut value: Value) -> Step {
         if matches!(var, Var::Nf | Var::Nr | Var::Fnr) {
             let mut scan = None;
             if !value.prepare_number(&mut scan, &mut 0) {
@@ -1253,19 +1335,10 @@ impl Machine {
     }
 
     fn get_field(&mut self, index: i128) -> Result<Value, Vec<u8>> {
-        if index == 0 {
-            return Ok(strnum(self.record.text().clone()));
-        }
         if index < 0 {
             return Err(format!("awk: trying to access field {index}").into_bytes());
         }
-        let nf = self.record.nf();
-        let index = usize::try_from(index).unwrap_or(usize::MAX);
-        Ok(if index > nf {
-            string(self.record.empty.clone())
-        } else {
-            strnum(self.record.field(index))
-        })
+        Ok(strnum(self.record.field_text(index).clone()))
     }
 
     fn set_field(&mut self, index: i128, text: Text) -> Step {
@@ -1391,22 +1464,24 @@ impl Machine {
                     work,
                 )?;
             }
+            Op::Key(1) => {
+                let part = self.pop();
+                self.coerce(part, CoerceTarget::Push, work)?;
+            }
             Op::Key(count) => {
-                let count = count as usize;
-                let mut parts = self.stack.split_off(self.stack.len() - count);
-                if count == 1 {
-                    self.coerce(parts.pop().unwrap(), CoerceTarget::Push, work)?;
-                } else {
-                    self.pending = Some(Pending::Print {
-                        print: Print::new(
-                            parts,
-                            self.special_text(CONVFMT),
-                            self.special_text(SUBSEP),
-                            Text::default(),
-                        ),
-                        target: OutputTarget::Value(Vec::new()),
-                    });
-                }
+                let mut parts = std::mem::take(&mut self.print_args);
+                let base = self.stack.len() - count as usize;
+                parts.extend(self.stack.drain(base..));
+                self.pending = Some(Pending::Print {
+                    print: Print::new(
+                        parts,
+                        self.special_text(CONVFMT),
+                        self.special_text(SUBSEP),
+                        Text::default(),
+                        std::mem::take(&mut self.print_output),
+                    ),
+                    target: OutputTarget::Value(Vec::new()),
+                });
             }
             Op::LoadElem(arr) => {
                 let key = self.pop_text();
@@ -1900,7 +1975,7 @@ impl Machine {
             if *work == 0 {
                 return Ok(true);
             }
-            let argc = self.load(Var::Global(ARGC))?;
+            let mut argc = self.load(Var::Global(ARGC))?;
             if !argc.prepare_number(&mut self.number, work) {
                 return Ok(true);
             }
@@ -2180,7 +2255,8 @@ impl Machine {
         }
         self.stage = 0;
         let base = self.stack.len() - count - usize::from(redirect.is_some());
-        let mut args = self.stack.split_off(base);
+        let mut args = std::mem::take(&mut self.print_args);
+        args.extend(self.stack.drain(base..));
         args.truncate(count);
         let target = redirect.zip(name);
         if formatted {
@@ -2202,6 +2278,7 @@ impl Machine {
                     self.special_text(OFMT),
                     self.special_text(OFS),
                     self.special_text(ORS),
+                    std::mem::take(&mut self.print_output),
                 ),
                 target: OutputTarget::Print(target),
             });

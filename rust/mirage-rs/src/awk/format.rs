@@ -1,4 +1,4 @@
-use std::collections::LinkedList;
+use std::collections::VecDeque;
 
 use crate::constants::MAX_HELD;
 use crate::printf::number::Rendered;
@@ -13,7 +13,7 @@ enum Piece {
 }
 
 pub(super) struct Output {
-    pieces: LinkedList<Piece>,
+    pieces: VecDeque<Piece>,
     len: usize,
     limit: usize,
 }
@@ -21,7 +21,7 @@ pub(super) struct Output {
 impl Default for Output {
     fn default() -> Self {
         Self {
-            pieces: LinkedList::new(),
+            pieces: VecDeque::new(),
             len: 0,
             limit: MAX_HELD,
         }
@@ -140,7 +140,21 @@ impl Output {
         }
         self.pieces.is_empty()
     }
+
+    /// A copied-out output, kept for the next `print` unless it grew past
+    /// what is worth holding.
+    pub(super) fn spare(mut self) -> Option<Output> {
+        if !self.pieces.is_empty() || self.pieces.capacity() > SPARE_PIECES {
+            return None;
+        }
+        self.len = 0;
+        self.limit = MAX_HELD;
+        Some(self)
+    }
 }
+
+/// The most pieces an output kept for reuse may hold room for.
+const SPARE_PIECES: usize = 64;
 
 #[derive(Default)]
 struct Spec {
@@ -490,7 +504,7 @@ impl Formatter {
                     let count = usize::from(spec.width_star)
                         + usize::from(spec.precision_star)
                         + usize::from(b"diouxXeEfFgGaA".contains(&conv));
-                    for arg in self.args.as_slice().iter().take(count) {
+                    for arg in self.args.as_mut_slice().iter_mut().take(count) {
                         if !arg.prepare_number(&mut self.number, work) {
                             return Ok(Step::Paused);
                         }
@@ -641,7 +655,8 @@ impl Formatter {
 pub(super) struct Print {
     failure: Option<Vec<u8>>,
     text: Option<NumberText>,
-    args: std::vec::IntoIter<Value>,
+    /// The arguments still to print, last first.
+    args: Vec<Value>,
     ofmt: Text,
     ofs: Text,
     ors: Text,
@@ -659,7 +674,7 @@ impl Print {
             return false;
         }
         while *work > 0 {
-            if self.args.next().is_none() {
+            if self.args.pop().is_none() {
                 return true;
             }
             *work = work.saturating_sub(16);
@@ -667,17 +682,31 @@ impl Print {
         false
     }
 
-    pub(super) fn new(args: Vec<Value>, ofmt: Text, ofs: Text, ors: Text) -> Self {
+    /// Print `args` into `output`, an empty one kept from an earlier
+    /// print.
+    pub(super) fn new(
+        mut args: Vec<Value>,
+        ofmt: Text,
+        ofs: Text,
+        ors: Text,
+        output: Output,
+    ) -> Self {
+        args.reverse();
         Self {
-            args: args.into_iter(),
+            args,
             failure: None,
             text: None,
             ofmt,
             ofs,
             ors,
             first: true,
-            output: Output::default(),
+            output,
         }
+    }
+
+    /// The emptied argument list, for the next print to fill.
+    pub(super) fn take_args(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.args)
     }
 
     pub(super) fn step(&mut self, work: &mut u64) -> Result<Step<Output>, Vec<u8>> {
@@ -707,7 +736,7 @@ impl Print {
                 continue;
             }
             *work = work.saturating_sub(16);
-            let Some(arg) = self.args.next() else {
+            let Some(arg) = self.args.pop() else {
                 self.output.text(self.ors.clone())?;
                 return Ok(Step::Done(std::mem::take(&mut self.output)));
             };
