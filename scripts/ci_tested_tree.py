@@ -197,24 +197,41 @@ def refusal(
     return None
 
 
-def tested(tree: str, records: list[dict[str, Any]]) -> list[str]:
+def groups_in(held: Any, tree: str) -> list[str]:
+    """Read the groups an artifact says ran on a tree.
+
+    Args:
+        held (Any): what the artifact held, of any shape.
+        tree (str): the tree main holds.
+
+    Returns:
+        Its groups, or none when it is not a record of that tree.
+    """
+    if not isinstance(held, dict) or held.get("tree") != tree:
+        return []
+    ran = held.get("ran")
+    if not isinstance(ran, list):
+        return []
+    return [group for group in ran if isinstance(group, str)]
+
+
+def tested(tree: str, records: list[Any]) -> list[str]:
     """Gather the groups the records show ran on a tree.
 
     Args:
         tree (str): the tree main holds.
-        records (list[dict[str, Any]]): records of green pull request runs.
+        records (list[Any]): what green pull request runs kept.
 
     Returns:
         Every known group one of them ran on that tree.
     """
     found: set[str] = set()
-    for record in records:
-        if record.get("tree") == tree:
-            found.update(record.get("ran", []))
+    for held in records:
+        found.update(groups_in(held, tree))
     return sorted(found & set(GROUPS))
 
 
-def read_record(repository: str, artifact: int) -> dict[str, Any]:
+def read_record(repository: str, artifact: int) -> Any:
     """Download an artifact and read the record in it.
 
     Args:
@@ -222,14 +239,13 @@ def read_record(repository: str, artifact: int) -> dict[str, Any]:
         artifact (int): the artifact's id.
 
     Returns:
-        The record.
+        What the artifact held, a record when the script wrote it.
     """
     archive = output_of(
         "gh", "api", f"repos/{repository}/actions/artifacts/{artifact}/zip"
     )
     with zipfile.ZipFile(io.BytesIO(archive)) as held:
-        record: dict[str, Any] = json.loads(held.read(RECORD_FILE))
-    return record
+        return json.loads(held.read(RECORD_FILE))
 
 
 def record(outputs: str, out: Path) -> None:
@@ -299,7 +315,7 @@ def look() -> list[str]:
     listing = api(
         f"repos/{repository}/actions/artifacts?name={name}&per_page=100"
     )
-    records = []
+    records: list[Any] = []
     for artifact in listing["artifacts"]:
         if artifact["expired"]:
             continue
@@ -324,7 +340,9 @@ def lookup() -> None:
         subprocess.CalledProcessError,
         OSError,
         ValueError,
-        KeyError,
+        LookupError,
+        TypeError,
+        AttributeError,
         zipfile.BadZipFile,
     ) as error:
         detail = (
@@ -409,6 +427,16 @@ def selftest() -> None:
     ]
     assert tested("abc", records) == ["battery", "runtime"]
     assert tested("abc", []) == []
+    misshapen = [
+        "abc",
+        None,
+        7,
+        ["abc"],
+        {"tree": "abc"},
+        {"tree": "abc", "ran": "battery"},
+        {"tree": "abc", "ran": [["battery"], 3, "runtime"]},
+    ]
+    assert tested("abc", misshapen) == ["runtime"]
     print("tested tree: selftest passed")
 
 
