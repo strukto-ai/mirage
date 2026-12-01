@@ -21,7 +21,7 @@ from mirage.errors.fs import eisdir, fs_strerror
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.memory import check_memory
-from mirage.io.stream import materialize
+from mirage.io.stream import async_chain, materialize
 from mirage.rs.shell import parse_shell
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
@@ -281,8 +281,9 @@ async def run_input(
         refusal = tree.error
         if refusal is not None and refusal[1] != ARRAY_REFUSAL_STATUS:
             break
+    written = [chunk for chunk in stdout if chunk]
     return IOResult(
-        stdout=b"".join(stdout) or None,
+        stdout=async_chain(written) if written else None,
         stderr=b"".join(stderr) or None,
         exit_code=status,
         decision=decision,
