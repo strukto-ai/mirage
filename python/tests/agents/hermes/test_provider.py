@@ -16,6 +16,7 @@ import asyncio
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 
 import pytest
 
@@ -38,6 +39,8 @@ class FakeContext:
     def __init__(self, settings: dict[str, str]) -> None:
         self.settings = settings
         self.providers: list[MirageTerminalProvider] = []
+        self.hooks: dict[str, Callable[..., dict[str, str] | None]] = {}
+        self.middleware: dict[str, Callable[..., str]] = {}
 
     def get_config(self, key: str, default: str | None = None) -> str | None:
         return self.settings.get(key, default)
@@ -46,6 +49,16 @@ class FakeContext:
         self, provider: MirageTerminalProvider
     ) -> None:
         self.providers.append(provider)
+
+    def register_hook(
+        self, name: str, callback: Callable[..., dict[str, str] | None]
+    ) -> None:
+        self.hooks[name] = callback
+
+    def register_middleware(
+        self, kind: str, callback: Callable[..., str]
+    ) -> None:
+        self.middleware[kind] = callback
 
 
 @pytest.fixture
@@ -61,6 +74,11 @@ def test_register_reads_the_plugin_setting(config):
     [provider] = ctx.providers
     assert provider.name == "mirage"
     assert provider.is_available()
+    assert ctx.hooks == {
+        "pre_tool_call": provider.ask.pre_tool_call,
+        "post_tool_call": provider.ask.post_tool_call,
+    }
+    assert ctx.middleware == {"tool_execution": provider.ask.tool_execution}
 
 
 def test_unset_or_missing_config_is_unavailable(tmp_path):

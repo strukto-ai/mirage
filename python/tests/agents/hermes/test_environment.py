@@ -24,6 +24,9 @@ from tools.process_registry import ProcessRegistry
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.agents.hermes import MirageEnvironment
+from mirage.agents.hermes.ask import HermesAsk
+
+NO_ASK = HermesAsk(lambda: None)
 
 
 def build_workspace(processes: str) -> Workspace:
@@ -44,7 +47,7 @@ def ws():
 @pytest.fixture
 def env(ws):
     environment = MirageEnvironment(
-        ws, cwd="/", timeout=30, task_id="t", secrets={}
+        ws, cwd="/", timeout=30, task_id="t", secrets={}, ask=NO_ASK
     )
     yield environment
     environment.cleanup()
@@ -116,7 +119,12 @@ def test_a_workspace_without_cross_session_processes_is_refused():
     try:
         with pytest.raises(ValueError, match="processes: workspace"):
             MirageEnvironment(
-                workspace, cwd="/", timeout=30, task_id="t", secrets={}
+                workspace,
+                cwd="/",
+                timeout=30,
+                task_id="t",
+                secrets={},
+                ask=NO_ASK,
             )
         assert not [
             s.session_id
@@ -150,7 +158,9 @@ def test_cleanup_closes_the_session(ws, env):
 
 
 def test_two_environments_of_one_task_keep_their_own_sessions(ws, env):
-    other = MirageEnvironment(ws, cwd="/", timeout=30, task_id="t", secrets={})
+    other = MirageEnvironment(
+        ws, cwd="/", timeout=30, task_id="t", secrets={}, ask=NO_ASK
+    )
     other.cleanup()
     assert env.execute("echo still")["output"].strip() == "still"
 
@@ -158,7 +168,7 @@ def test_two_environments_of_one_task_keep_their_own_sessions(ws, env):
 def test_cleanup_after_the_workspace_closed_does_not_raise():
     workspace = build_workspace("workspace")
     environment = MirageEnvironment(
-        workspace, cwd="/", timeout=30, task_id="t", secrets={}
+        workspace, cwd="/", timeout=30, task_id="t", secrets={}, ask=NO_ASK
     )
     asyncio.run(workspace.close())
     environment.cleanup()

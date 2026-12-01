@@ -55,7 +55,26 @@ Hermes installs `mirage-ai` into its own environment. Every command its terminal
 
 - Each Hermes task gets its own sessions in the workspace, closed when the task ends. A background job lives as long as its task.
 - `python3`, `pip` and `git` run on a [machine](/home/setup/machine/overview); add one to the workspace YAML. Hermes' `execute_code` needs one with Python.
-- Hermes' `approvals.mode` still decides which commands ask first, and the workspace's [command rules](/home/configuration/session#command-rules) apply as well.
+- Hermes' `approvals.mode` still decides which commands ask first, and the workspace's [command rules](/home/configuration/session#command-rules) apply as well. An `ask` rule shows Hermes' own card, as below.
+
+### Asking a person
+
+A workspace `ask` rule shows Hermes' approval card before the command runs:
+
+```yaml
+profiles:
+  default:
+    commands:
+      "*": allow
+      rm: {decision: ask, reason: needs sign-off}
+```
+
+- The card names the command and the rule's reason. A denied card runs none of the command.
+- Hermes keeps "session" and "always" answers, and you revoke them in Hermes. An answer covers every later command that asks about the same rules in that workspace YAML and profile; an edited rule asks again, and so does a command that asks about a different set of rules.
+- Hermes' approval settings apply. `--yolo` or `approvals.mode: off` runs the command without a card. Cron, `-q` and unattended platforms follow `approvals.cron_mode`, `single_query_mode` and `unattended_mode`, which deny by default, and with nobody to ask the command does not run.
+- The card appears in Hermes' terminal prompt and in its chat and Desktop approval cards. An approval transport does not receive it.
+- Mirage reads the command before it runs. A command that runs something Mirage cannot read there gets no card, and its asks are refused: a script or sourced file (`sh job.sh`, `source env.sh`, `./job.sh`), `eval` of a variable, a command word built as it runs (`$(...) a`), or a function or alias an earlier command defined. So are asks from a background command (`background: true` or a trailing `&`) and from file or network rules.
+- Hermes' own dangerous-command check stays on, so a command it also flags, such as `rm` of an absolute path, asks twice.
 
 ### Keys
 

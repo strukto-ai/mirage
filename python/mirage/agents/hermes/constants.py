@@ -16,6 +16,10 @@ BACKEND = "mirage"
 SESSION_PREFIX = "hermes-"
 SETTING = "config"
 SOURCE = "hermes"
+TOOL = "terminal"
+SESSION_KEY = "HERMES_SESSION_KEY"
+EXPLAIN_SESSION = "mirage-hermes-explain"
+EXPLAIN_TIMEOUT = 5.0
 ROUTED_SOURCES = frozenset({"env", SOURCE})
 
 KEYED_MACHINES = frozenset({"e2b", "daytona", "boxd"})
