@@ -31,6 +31,7 @@ from tools.terminal_tool_lifecycle import cleanup_all_environments
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.agents.hermes import MirageTerminalProvider
 from mirage.agents.hermes.ask import (
+    APPROVED,
     CALL,
     Grant,
     HermesAsk,
@@ -57,6 +58,7 @@ profiles:
 """
 
 CARD = "<terminal> (plugin approval rule)"
+RM_ASK = {"decision": "ask", "reason": "sign-off"}
 
 
 @dataclass
@@ -101,7 +103,6 @@ class Hermes:
 @dataclass
 class Place:
     cwd: str
-    session_ids: tuple[str, ...] = ()
 
 
 class AskCp(Policy):
@@ -168,7 +169,6 @@ def test_deny_runs_nothing_and_leaves_no_grant(files):
     assert exit_code is None and "denied" in output
     assert files.left() == ["a", "b", "c"]
     assert not files.provider.ask._pending
-    assert not files.provider.ask._held
 
 
 def test_a_session_answer_lets_the_rule_through_without_a_card(files):
@@ -238,6 +238,55 @@ def test_a_function_an_earlier_command_defined_gets_no_card(files):
     assert exit_code == 126 and "requires approval: sign-off" in output
     assert files.human.cards == []
     assert files.left() == ["a", "b", "c", "job.sh"]
+
+
+def test_a_function_another_task_defined_gets_no_card(files):
+    other = files.provider.create_environment(
+        cwd="/data", timeout=30, task_id="other"
+    )
+    try:
+        assert other.execute("rm() { echo hidden; }")["returncode"] == 0
+        exit_code, output = files.run("rm a")
+        assert exit_code == 126 and "requires approval: sign-off" in output
+        assert files.human.cards == []
+        assert "a" in files.left()
+    finally:
+        other.cleanup()
+
+
+def test_a_job_an_earlier_line_left_running_cannot_use_an_approval():
+    rm = CommandRule(reason="sign-off", at="/rm/*")
+
+    async def scenario() -> tuple[int, list[str]]:
+        workspace = Workspace(
+            {"/": RAMVFS()},
+            mode=MountMode.WRITE,
+            profiles={"p": {"commands": {"*": "allow", "rm": RM_ASK}}},
+            profile="p",
+            on_ask=HermesAsk(lambda: None),
+        )
+        workspace.create_session("s")
+        try:
+            await workspace.shell(
+                "echo x > /b; echo x > /c; echo 'rm /c' > /job.sh",
+                session_id="s",
+            )
+            await workspace.shell(
+                "(while [ ! -e /go ]; do sleep 0.01; done; sh /job.sh) &",
+                session_id="s",
+            )
+            APPROVED.set(frozenset({rm}))
+            line = await workspace.shell(
+                "rm /b; echo > /go; wait", session_id="s"
+            )
+            listing = await workspace.shell("ls /", session_id="s")
+            return line.exit_code, (await listing.stdout_str()).split()
+        finally:
+            await workspace.close()
+
+    exit_code, left = asyncio.run(scenario())
+    assert exit_code == 0
+    assert "b" not in left and "c" in left
 
 
 def test_a_function_defined_in_the_line_is_read_where_it_runs(files):

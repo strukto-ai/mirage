@@ -22,7 +22,7 @@ from typing import TextIO
 
 from tools.environments.base import BaseEnvironment
 
-from mirage.agents.hermes.ask import HermesAsk
+from mirage.agents.hermes.ask import APPROVED, HermesAsk
 from mirage.agents.hermes.constants import SESSION_PREFIX
 from mirage.agents.hermes.credentials import SCOPE
 from mirage.utils.abort import MirageAbortError
@@ -146,12 +146,6 @@ class MirageEnvironment(BaseEnvironment):
             )
         self.init_session()
 
-    @property
-    def session_ids(self) -> tuple[str, ...]:
-        """The Mirage sessions this task's lines run in."""
-        with self._lock:
-            return tuple(self._sessions)
-
     async def _create_session(self, session_id: str) -> SessionState:
         SCOPE.set(self._secrets)
         return self._ws.create_session(session_id)
@@ -196,6 +190,7 @@ class MirageEnvironment(BaseEnvironment):
 
         async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
+            APPROVED.set(approved)
             execution = await self._ws.shell(
                 cmd_string,
                 session_id=session_id,
@@ -218,13 +213,11 @@ class MirageEnvironment(BaseEnvironment):
         def execute(process: LineProcess) -> int:
             try:
                 session_id = self._acquire()
-                self._ask.hold(session_id, approved)
                 try:
                     return self._ws._run_sync(
                         partial(run, session_id, process), "shell"
                     )
                 finally:
-                    self._ask.release(session_id)
                     self._release(session_id)
             except MirageAbortError:
                 return 130
