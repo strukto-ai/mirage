@@ -658,10 +658,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "(trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT; kill $BASHPID) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; (exit 141)' EXIT) | cat >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "command": "(trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; echo more; echo BAD >&2' EXIT; exit 3) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; bash -c 'trap \"echo bye; sleep 0.3; echo more; echo BAD >&2\" EXIT; exit 3' | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap 'echo bye; sleep 0.3; (exit 141)' EXIT) | cat >/dev/null; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "141 0\n141 0\n141 0\n0 0\n",
+        "stdout": "141 0\n141 0\n141 0\n141 0\n0 0\n",
         "stderr": ""
       }
     },
@@ -1429,10 +1429,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "trap 'echo cleanup' EXIT; exit 7 >&2",
+      "command": "x=$(trap 'echo sub' EXIT; exit 3 >&2); echo \"[$x]\"; (trap 'echo paren' EXIT; exit 3 >&2) 2>/dev/null; bash -c 'f() { exit 4 >&2; }; trap \"echo func\" EXIT; f' 2>/dev/null; bash -c 'trap \"echo group\" EXIT; { exit 5; } >&2' 2>/dev/null; trap 'echo cleanup' EXIT; exit 7 >&2",
       "expect": {
         "exit": 7,
-        "stdout": "cleanup\n",
+        "stdout": "[sub]\ngroup\ncleanup\n",
         "stderr": ""
       }
     },

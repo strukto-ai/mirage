@@ -474,6 +474,7 @@ export const SIGHUP = 1
 export const SIGINT = 2
 export const SIGTERM = 15
 export const SIGKILL = 9
+export const SIGPIPE = 13
 export const SIGCHLD = 17
 export const SIGSTOP = 19
 export const SIGCONT = 18

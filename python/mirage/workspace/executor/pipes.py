@@ -294,6 +294,7 @@ async def handle_pipe(
                     input_stream,
                     stage_stack,
                     run_program(cmd, child_evaluation, statement),
+                    output,
                 )
             await pump(output, Channel.STDOUT, stdout, io)
             await pump(output, Channel.STDERR, io.stderr)

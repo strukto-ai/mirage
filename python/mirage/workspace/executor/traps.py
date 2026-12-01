@@ -29,6 +29,7 @@ from mirage.shell.constants import (
     SHELL_IGNORED_SIGNALS,
     SIGINT,
     SIGKILL,
+    SIGPIPE,
     SIGPIPE_STATUS,
     SIGSTOP,
 )
@@ -581,9 +582,10 @@ async def run_exit_trap(
     status the signal found and ends with 128 plus it whatever the
     action does, its process ended by it. A write of the action that
     meets a closed pipe ends the shell there with SIGPIPE (141), over
-    any signal it was ending by. Hard stops (cancellation, a killed
-    job, a closed workspace) are not an end the shell reaches, and
-    never get here.
+    any signal it was ending by; a shell that ignores PIPE goes on past
+    it, so its action runs to its end with what it writes held. Hard
+    stops (cancellation, a killed job, a closed workspace) are not an
+    end the shell reaches, and never get here.
 
     Args:
         execute_fn (Callable[..., Any] | None): runs a line in the
@@ -600,6 +602,8 @@ async def run_exit_trap(
         IOResult | None: what the action wrote and the shell's final
         status; None when no action of this shell's own is set.
     """
+    if SIGPIPE in ignored_signals(session):
+        sink = None
     try:
         fatal = session.fatal_signal
         if fatal is None:
@@ -754,6 +758,7 @@ async def end_shell(
     stdin: ByteSource | None,
     call_stack: CallStack | None,
     body: Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]],
+    sink: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run the whole of a child shell, a pipeline stage or a job, then
     its EXIT action, then let the process substitutions it kept run out.
@@ -766,12 +771,15 @@ async def end_shell(
         stdin (ByteSource | None): its standard input.
         call_stack (CallStack | None): its frames.
         body (Awaitable): the child's run.
+        sink (JobConsole | None): where the body wrote as it ran, for
+            the action to write to as it runs; None to return what it
+            wrote after the body's output.
     """
     try:
         stdout, io, exec_node = await body
     except ExitSignal as sig:
         cleanup = await run_exit_trap(
-            execute_fn, session, sig.contained_code, stdin, call_stack
+            execute_fn, session, sig.contained_code, stdin, call_stack, sink
         )
         await session.end_substitutions()
         if cleanup is not None:
@@ -781,7 +789,7 @@ async def end_shell(
         raise
     except ReturnSignal as sig:
         cleanup = await run_exit_trap(
-            execute_fn, session, sig.exit_code, stdin, call_stack
+            execute_fn, session, sig.exit_code, stdin, call_stack, sink
         )
         await session.end_substitutions()
         if cleanup is not None:
@@ -795,7 +803,7 @@ async def end_shell(
         return stdout, io, exec_node
     stdout = await apply_barrier(stdout, io, BarrierPolicy.VALUE)
     cleanup = await run_exit_trap(
-        execute_fn, session, io.exit_code, stdin, call_stack
+        execute_fn, session, io.exit_code, stdin, call_stack, sink
     )
     await session.end_substitutions()
     if cleanup is None:

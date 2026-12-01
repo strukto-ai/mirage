@@ -98,6 +98,19 @@ function watcher(
   return { run, seen }
 }
 
+// A shell with `trap '' PIPE` goes on past a write its reader is gone for, so
+// its EXIT action runs to its end (bash prints the line after the failed
+// write): it writes nothing as it runs, and what it wrote comes back for the
+// shell to write.
+it('holds what the EXIT action writes in a shell that ignores PIPE', async () => {
+  const session = makeSession('echo bye')
+  session.signalTraps = new Map([[13, '']])
+  const { run, seen } = watcher(session, new IOResult({ stdout: ENC.encode('bye\n') }))
+  const cleanup = await runExitTrap(run, session, 0, null, null, new Terminal())
+  expect(DEC.decode(await materialize(cleanup?.stdout ?? null))).toBe('bye\n')
+  expect(seen).toEqual([['echo bye', 0, undefined]])
+})
+
 describe('runSignalTraps', () => {
   it.each<[string, () => IOResult | ExitSignal]>([
     ['returns', () => new IOResult({ stdout: ENC.encode('bye\n') })],

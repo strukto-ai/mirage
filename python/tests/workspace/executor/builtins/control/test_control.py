@@ -2,6 +2,7 @@ import pytest
 
 from mirage.io import IOResult
 from mirage.shell.call_stack import CallStack
+from mirage.shell.console import JobConsole, Terminal
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.workspace.executor.builtins.control import (
     handle_colon,
@@ -134,6 +135,53 @@ async def test_exit_runs_the_exit_action_in_its_frames():
     assert exc.value.stderr == (
         b"bash: exit: abc: numeric argument required\nwarn\n"
     )
+
+
+@pytest.mark.asyncio
+async def test_exit_outside_a_function_or_subshell_leaves_the_action():
+    # bash -c unwinds the redirections around `exit` before the EXIT
+    # action runs (`exit 7 >&2` prints it on stdout), a `$( )` too, so
+    # there the action is left to the line loop the exit unwinds to.
+    session = make_session()
+    session.exit_trap = "echo cleanup"
+    seen: list[str] = []
+
+    async def execute_fn(line: str, **kwargs) -> IOResult:
+        seen.append(line)
+        return IOResult()
+
+    for frames in (CallStack(), CallStack().fork(paren=False)):
+        with pytest.raises(ExitSignal) as exc:
+            await handle_exit(["7"], session, execute_fn, None, frames)
+        assert exc.value.exit_code == 7
+    assert (seen, session.exit_trap) == ([], "echo cleanup")
+
+
+@pytest.mark.asyncio
+async def test_exit_in_a_subshell_runs_the_action_under_its_redirections():
+    # In a `( )` the action runs where `exit` was called, under the
+    # redirections in effect there (`(trap 'echo T' EXIT; exit 7 >&2)`
+    # prints T on stderr), writing through the builtin's sink.
+    session = make_session()
+    session.exit_trap = "echo cleanup"
+    sink = Terminal()
+    seen: list[tuple[str, JobConsole | None]] = []
+
+    async def execute_fn(line: str, **kwargs) -> IOResult:
+        seen.append((line, kwargs.get("sink")))
+        return IOResult()
+
+    with pytest.raises(ExitSignal) as exc:
+        await handle_exit(
+            ["7"],
+            session,
+            execute_fn,
+            None,
+            CallStack().fork(paren=True),
+            sink,
+        )
+    assert exc.value.exit_code == 7
+    assert seen == [("echo cleanup", sink)]
 
 
 @pytest.mark.asyncio

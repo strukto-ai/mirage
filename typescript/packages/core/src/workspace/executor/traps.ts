@@ -40,6 +40,7 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGINT,
   SIGKILL,
+  SIGPIPE,
   SIGPIPE_STATUS,
   SIGSTOP,
 } from '../../shell/constants.ts'
@@ -486,8 +487,10 @@ async function runAction(
  * starts `$?` at the status the signal found and ends with 128 plus it
  * whatever the action does, its process ended by it. A write of the action
  * that meets a closed pipe ends the shell there with SIGPIPE (141), over any
- * signal it was ending by. Hard stops (cancellation, a killed job, a closed
- * workspace) are not an end the shell reaches, and never get here. `callStack` holds the frames the action runs
+ * signal it was ending by; a shell that ignores PIPE goes on past it, so its
+ * action runs to its end with what it writes held. Hard stops (cancellation,
+ * a killed job, a closed workspace) are not an end the shell reaches, and
+ * never get here. `callStack` holds the frames the action runs
  * in: the function that called `exit` is still on them, and `sink` is where
  * the action writes as it runs, null to return what it wrote. Returns null
  * when no action of this shell's own is set.
@@ -500,6 +503,7 @@ export async function runExitTrap(
   callStack: CallStack | null = null,
   sink: JobConsole | null = null,
 ): Promise<IOResult | null> {
+  if (ignoredSignals(session).has(SIGPIPE)) sink = null
   try {
     const fatal = session.fatalSignal
     if (fatal === null)
@@ -627,7 +631,9 @@ export async function finishShell(
  * Run the whole of a child shell, a pipeline stage or a job, then its EXIT
  * action, then let the process substitutions it kept run out. An `exit` or a
  * fatal error that ends it carries the action's
- * output and status on out to the boundary containing it.
+ * output and status on out to the boundary containing it. `sink` is where
+ * the body wrote as it ran, for the action to write to as it runs; null to
+ * return what it wrote after the body's output.
  */
 export async function endShell(
   executeFn: ExecuteFn | null,
@@ -635,6 +641,7 @@ export async function endShell(
   stdin: ByteSource | null,
   callStack: CallStack | null,
   body: Promise<[ByteSource | null, IOResult, ExecutionNode]>,
+  sink: JobConsole | null = null,
 ): Promise<[ByteSource | null, IOResult, ExecutionNode]> {
   let stdout: ByteSource | null
   let io: IOResult
@@ -643,7 +650,14 @@ export async function endShell(
     ;[stdout, io, execNode] = await body
   } catch (err) {
     if (err instanceof ExitSignal) {
-      const cleanup = await runExitTrap(executeFn, session, err.containedCode, stdin, callStack)
+      const cleanup = await runExitTrap(
+        executeFn,
+        session,
+        err.containedCode,
+        stdin,
+        callStack,
+        sink,
+      )
       await session.endSubstitutions()
       if (cleanup !== null) {
         err.stdout = asyncChain([err.stdout, cleanup.stdout])
@@ -651,7 +665,7 @@ export async function endShell(
         err.exitCode = err.containedCode = cleanup.exitCode
       }
     } else if (err instanceof ReturnSignal) {
-      const cleanup = await runExitTrap(executeFn, session, err.exitCode, stdin, callStack)
+      const cleanup = await runExitTrap(executeFn, session, err.exitCode, stdin, callStack, sink)
       await session.endSubstitutions()
       if (cleanup !== null)
         throw new ReturnSignal(
@@ -668,7 +682,7 @@ export async function endShell(
   )
     return [stdout, io, execNode]
   stdout = await applyBarrier(stdout, io, BarrierPolicy.VALUE)
-  const cleanup = await runExitTrap(executeFn, session, io.exitCode, stdin, callStack)
+  const cleanup = await runExitTrap(executeFn, session, io.exitCode, stdin, callStack, sink)
   await session.endSubstitutions()
   if (cleanup === null) return [stdout, io, execNode]
   io = await io.merge(new IOResult({ stderr: cleanup.stderr }))

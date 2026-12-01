@@ -272,6 +272,7 @@ export async function handlePipe(
               input,
               stageStack,
               runProgram(cmd, childEvaluation, statement),
+              output,
             )
         io = result
         childExec = execution

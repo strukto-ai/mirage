@@ -15,6 +15,7 @@
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { CallStack } from '../../../../shell/call_stack.ts'
+import type { JobConsole } from '../../../../shell/console/index.ts'
 import { ExitSignal, ReturnSignal } from '../../../../shell/errors.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
@@ -81,10 +82,15 @@ export function handleReturn(
 }
 
 /**
- * Exit the shell, with bash's argument checks, running its EXIT action
- * first, where `exit` was called: a function's locals and `$1` are still in
- * scope, as they are for bash's. `stdin` is the shell's input, which the
- * action reads; `callStack` holds the frames `exit` was called in.
+ * Exit the shell, with bash's argument checks. In a function, or a `( )` or
+ * compound command forked as a stage or job, its EXIT action runs first,
+ * where `exit` was called, under the redirections in effect there: a
+ * function's locals and `$1` are still in scope, as they are for bash's.
+ * Anywhere else, a `$( )` included, the shell unwinds those redirections
+ * first, and the line loop it unwinds to runs the action.
+ * `stdin` is the shell's input, which the action reads; `callStack` holds the
+ * frames `exit` was called in, and `sink` is where the shell writes as it
+ * runs, which the action writes to as well.
  */
 export async function handleExit(
   args: readonly string[],
@@ -92,6 +98,7 @@ export async function handleExit(
   executeFn: ExecuteFn | null = null,
   stdin: ByteSource | null = null,
   callStack: CallStack | null = null,
+  sink: JobConsole | null = null,
 ): Promise<RedirectResult> {
   const words = numericOperands(args)
   const first = words[0]
@@ -110,7 +117,9 @@ export async function handleExit(
   } else {
     code = (session.trapStatus ?? session.lastExitCode) % 256
   }
-  const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack)
+  if (callStack === null || (callStack.functionDepth === 0 && !callStack.paren))
+    throw new ExitSignal(code, err)
+  const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) throw new ExitSignal(code, err)
   const written = await cleanup.materializeStdout()
   const leaving = new ExitSignal(
@@ -188,6 +197,7 @@ export function exitBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.executeFn,
     call.stdin,
     call.callStack,
+    call.sink ?? null,
   )
 }
 
