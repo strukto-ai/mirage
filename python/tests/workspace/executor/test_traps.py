@@ -146,18 +146,17 @@ async def test_an_exit_action_a_fatal_signal_runs_ends_with_sigpipe():
 
 
 @pytest.mark.asyncio
-async def test_a_shell_ignoring_pipe_holds_what_its_action_writes():
-    # A shell with `trap '' PIPE` goes on past a write its reader is gone
-    # for, so its EXIT action runs to its end (bash prints the line after
-    # the failed write): it writes nothing as it runs, and what it wrote
-    # comes back for the shell to write.
+async def test_a_shell_ignoring_pipe_writes_its_action_as_it_runs():
+    # With `trap '' PIPE` a write the reader is gone for fails and the
+    # action goes on, but it still writes as it runs: a reader waiting for
+    # its first line (`read -r line; touch ack` while the action waits for
+    # `ack`) gets it, as bash's does.
     session = make_session("echo bye")
     session.signal_traps = {13: ""}
-    run = Watcher(session, IOResult(stdout=b"bye\n"))
-    cleanup = await run_exit_trap(run, session, 0, None, None, Terminal())
-    assert cleanup is not None
-    assert await cleanup.materialize_stdout() == b"bye\n"
-    assert run.seen == [("echo bye", 0, None)]
+    sink = Terminal()
+    run = Watcher(session, IOResult())
+    await run_exit_trap(run, session, 0, None, None, sink)
+    assert run.seen == [("echo bye", 0, sink)]
 
 
 @pytest.mark.asyncio

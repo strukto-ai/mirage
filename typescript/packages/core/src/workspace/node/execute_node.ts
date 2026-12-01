@@ -39,7 +39,7 @@ import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
 import type { JobConsole } from '../../shell/console/index.ts'
-import { SIGPIPE_STATUS } from '../../shell/constants.ts'
+import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
 import {
   commandRedirects,
@@ -77,7 +77,7 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
-import { fail, isValidName, result } from '../executor/builtins/shared.ts'
+import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
 import {
@@ -103,7 +103,7 @@ import {
   recordStatus,
   redirectedBody,
 } from '../executor/statement.ts'
-import { endShell } from '../executor/traps.ts'
+import { endShell, ignoredSignals } from '../executor/traps.ts'
 import { globOptions, resolveGlobs } from '../expand/globs.ts'
 import { expandArith, expandNode } from '../expand/node.ts'
 import { expandAndClassify } from '../expand/parts.ts'
@@ -1300,15 +1300,24 @@ async function executeNodeBody(
       return sink === undefined ? ran : await drained(sink, ...ran)
     } catch (err) {
       // SIGPIPE ends a program alone; a builtin or a function writes as the
-      // shell, which dies. What the head expanded to decides (`$cmd` naming
-      // printf is the shell's); a command that never expanded (an alias)
-      // leaves it to its caller.
-      if (
-        !(err instanceof PipeClosed) ||
-        expanded.words === null ||
-        !forks(node, session, expanded.words)
-      )
-        throw err
+      // shell, which dies, unless the shell ignores PIPE: then the write
+      // fails, the command says so and ends with 1, and the shell goes on.
+      // What the head expanded to decides (`$cmd` naming printf is the
+      // shell's); a command that never expanded (an alias) leaves it to its
+      // caller.
+      if (!(err instanceof PipeClosed) || expanded.words === null) throw err
+      if (!forks(node, session, expanded.words)) {
+        if (!ignoredSignals(session).has(SIGPIPE)) throw err
+        const failed: [ByteSource | null, IOResult, ExecutionNode] = [
+          null,
+          new IOResult({
+            exitCode: 1,
+            stderr: builtinError(expanded.words[0] ?? '', 'write error: Broken pipe'),
+          }),
+          new ExecutionNode({ command: getText(node), exitCode: 1 }),
+        ]
+        return sink === undefined ? failed : await drained(sink, ...failed)
+      }
       return [
         null,
         new IOResult({ exitCode: SIGPIPE_STATUS }),
