@@ -14,6 +14,11 @@ icon: /images/openai-logo.svg
 
 The OpenAI Agents SDK ([@openai/agents](https://github.com/openai/openai-agents-js)) ships `shellTool` and `applyPatchTool` primitives that take pluggable `Shell` and `Editor` backends. Mirage provides `MirageShellExecutor` and `MirageEditor` implementations that route every command and patch through your `Workspace` instead of the host shell. `mirageReadFileTool` adds agent-initiated file reads with structured model input for text, images, and PDFs.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-openai-agents-light.svg" alt="The agent's shell and apply_patch tools run through MirageShellExecutor and MirageEditor in a workspace in the same process." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-openai-agents-dark.svg" alt="The agent's shell and apply_patch tools run through MirageShellExecutor and MirageEditor in a workspace in the same process." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 `@struktoai/mirage-openai-agents` is runtime-agnostic. Pair it with `@struktoai/mirage-node` for Node or `@struktoai/mirage-browser` for the browser.

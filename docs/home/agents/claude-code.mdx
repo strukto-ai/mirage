@@ -52,6 +52,13 @@ The project and `/tmp` mounts keep Claude's paths and working directory the same
 
 Use the path `command -v mirage-bash` prints. Every command Claude's Bash tool runs now goes to the workspace.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-claude-code-light.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace on the Mirage server; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-code-dark.svg" alt="Claude Code's Bash tool runs mirage-bash, which sends each command to the workspace on the Mirage server; its Read, Edit, Write, Glob and Grep tools still work on this computer." className="hidden dark:block w-full" />
+</div>
+
+Claude's Read, Edit, Write, Glob and Grep tools, greyed above, still work on this computer, which is why the workspace mounts the project and `/tmp` at their own paths.
+
 ## MCP
 
 <CodeGroup>

@@ -39,6 +39,11 @@ mirage workspace create workspace.yaml --id demo
 
 ## SSH
 
+<div className="my-6">
+  <img noZoom src="/images/agent-codex-light.svg" alt="Codex reaches the Mirage server over SSH, where the codex-exec subsystem runs its commands and patches in the workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-codex-dark.svg" alt="Codex reaches the Mirage server over SSH, where the codex-exec subsystem runs its commands and patches in the workspace." className="hidden dark:block w-full" />
+</div>
+
 Turn on the daemon's [SSH server](/home/access/ssh#set-up), then:
 
 ```toml ~/.codex/environments.toml

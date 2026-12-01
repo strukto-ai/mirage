@@ -14,6 +14,11 @@ icon: /images/google-logo.svg
 
 The [Antigravity SDK](https://github.com/Google-Antigravity/antigravity-sdk-python) runs Gemini agents on Google's local harness. Mirage hands it a `Workspace` as tools, so every file and shell call the agent makes runs in the workspace, not on the host. To run the Antigravity app itself on a workspace, see [Antigravity](/home/agents/antigravity).
 
+<div className="my-6">
+  <img noZoom src="/images/agent-antigravity-sdk-light.svg" alt="An Antigravity agent calls Mirage's seven tools from mirage_tools(ws), which run in a workspace in the same process; of the harness's own tools only finish stays." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-antigravity-sdk-dark.svg" alt="An Antigravity agent calls Mirage's seven tools from mirage_tools(ws), which run in a workspace in the same process; of the harness's own tools only finish stays." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 ```bash

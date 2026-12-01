@@ -45,6 +45,11 @@ Hermes keeps its shell state and background-job logs in `/tmp`, and polls a back
 
 ## Terminal backend
 
+<div className="my-6">
+  <img noZoom src="/images/agent-hermes-light.svg" alt="Inside Hermes, the mirage terminal backend runs every terminal and file tool in the workspace, an ask rule shows Hermes' approval card, and the workspace reads its keys from the Hermes profile." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-hermes-dark.svg" alt="Inside Hermes, the mirage terminal backend runs every terminal and file tool in the workspace, an ask rule shows Hermes' approval card, and the workspace reads its keys from the Hermes profile." className="hidden dark:block w-full" />
+</div>
+
 ```bash
 hermes plugins install strukto-ai/mirage/plugins/hermes --enable
 hermes config set terminal.backend mirage

@@ -16,6 +16,11 @@ The [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/) builds agents
 
 This is distinct from [Claude Code](/home/agents/claude-code), the `claude` CLI run as it is on a workspace. Use this SDK integration when you build your own agent with the SDK's `query()` and want Mirage tools rather than the built-in file tools.
 
+<div className="my-6">
+  <img noZoom src="/images/agent-claude-agent-sdk-light.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="block dark:hidden w-full" />
+  <img noZoom src="/images/agent-claude-agent-sdk-dark.svg" alt="The Claude Agent SDK calls Mirage's seven tools from MirageServer, an in-process MCP server over a workspace." className="hidden dark:block w-full" />
+</div>
+
 ## Install
 
 Use this integration from Node. The Claude Agent SDK launches the native Claude Code runtime, so the complete `query()` workflow does not run in a browser.
