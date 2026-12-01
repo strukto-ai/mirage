@@ -98,3 +98,36 @@ describe('Stage', () => {
     expect(stage.namesIn('/d/sub/')).toEqual(['/d/sub/b'])
   })
 })
+
+describe('Stage room and turns', () => {
+  it('refuses a resize past the room left before its bytes are made', () => {
+    // What the file holds now is given back first, and nothing is held.
+    const room = new StagedRoom(10)
+    const stage = new Stage(room)
+    stage.hold(p('/d/a'), '/d/', ENC.encode('123456'), null)
+    stage.ensureRoom(p('/d/a'), 10)
+    expect(() => { stage.ensureRoom(p('/d/a'), 11); }).toThrow(
+      expect.objectContaining({ code: 'EDQUOT' }),
+    )
+    expect(() => { stage.ensureRoom(p('/d/b'), 5); }).toThrow(
+      expect.objectContaining({ code: 'EDQUOT' }),
+    )
+    expect(room.held).toBe(6)
+  })
+
+  it('has writes of one held file take turns', async () => {
+    const stage = new Stage(new StagedRoom(100))
+    const order: string[] = []
+    const write = (name: string, path: string): Promise<void> =>
+      stage.writing(path, async () => {
+        order.push(`${name}+`)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        order.push(`${name}-`)
+      })
+    await Promise.all([write('a', '/d/f'), write('b', '/d/f')])
+    expect(order).toEqual(['a+', 'a-', 'b+', 'b-'])
+    order.length = 0
+    await Promise.all([write('a', '/d/f'), write('b', '/d/g')])
+    expect(order).toEqual(['a+', 'b+', 'a-', 'b-'])
+  })
+})

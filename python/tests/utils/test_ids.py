@@ -120,6 +120,11 @@ KEPT_ON_PROCESS_RANDOMNESS = {
         "of the deleted one never matches it, which a seed shared with "
         "another process would repeat"
     ),
+    ("workspace/dispatcher/dispatcher.py", "uuid.uuid4"): (
+        "a staged landing's record and kept bytes are named in a sessions "
+        "store and a file cache other processes share, so a seeded name "
+        "would collide with theirs"
+    ),
     ("workspace/fuse.py", "uuid.uuid4"): (
         "the FSKit mountpoint is a host directory under /Volumes, shared "
         "with every other process, not a name inside the workspace"

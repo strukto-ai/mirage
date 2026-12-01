@@ -3452,41 +3452,45 @@ class Workspace:
 
     async def _finish_landings(self) -> None:
         """Finish, once per process, the staged landings a crash cut off
-        in lapsed instances of the workspace, as the default session, and
-        warn of the files no restart can finish. One that fails stays
-        recorded for the next start."""
+        in lapsed instances of the workspace. A pass cancelled part way
+        is not done: the next call takes it up again."""
         async with self._landings_lock:
             if self._landings_finished:
                 return
+            await self._finish_lapsed()
             self._landings_finished = True
-            if not self._meta.keeps_landings:
-                return
-            try:
-                landings = await self._meta.lapsed_landings()
-            except Exception as exc:
-                logger.warning(
-                    "could not read the staged writes a crash cut off: %s",
-                    exc,
-                )
-                return
-            if not landings:
-                return
-            token = set_current_session(
-                self._session_mgr.get(self._session_mgr.default_id),
-                owner=self._session_mgr,
+
+    async def _finish_lapsed(self) -> None:
+        """Finish the staged landings a crash cut off, as the default
+        session, and warn of the files no restart can finish. One that
+        fails stays recorded for the next start."""
+        if not self._meta.keeps_landings:
+            return
+        try:
+            landings = await self._meta.lapsed_landings()
+        except Exception as exc:
+            logger.warning(
+                "could not read the staged writes a crash cut off: %s", exc
             )
-            try:
-                for landing in landings:
-                    try:
-                        await self._finish_landing(landing)
-                    except Exception as exc:
-                        logger.warning(
-                            "could not finish the staged writes a crash cut "
-                            "off; the next start tries again: %s",
-                            exc,
-                        )
-            finally:
-                reset_caller(token)
+            return
+        if not landings:
+            return
+        token = set_current_session(
+            self._session_mgr.get(self._session_mgr.default_id),
+            owner=self._session_mgr,
+        )
+        try:
+            for landing in landings:
+                try:
+                    await self._finish_landing(landing)
+                except Exception as exc:
+                    logger.warning(
+                        "could not finish the staged writes a crash cut "
+                        "off; the next start tries again: %s",
+                        exc,
+                    )
+        finally:
+            reset_caller(token)
 
     async def _finish_landing(self, landing: StagedLanding) -> None:
         """Finish one landing a crash cut off, warn of the files it could
@@ -3525,12 +3529,17 @@ class Workspace:
 
     @property
     def sessions_loaded(self) -> bool:
-        """Whether sessions are hydrated and the default session settled.
+        """Whether sessions are hydrated, the default session settled and
+        the staged landings a crash cut off finished.
 
-        Both only ever turn on, so a caller on another thread can read it
+        All only ever turn on, so a caller on another thread can read it
         to skip ``ensure_sessions_loaded``, a call that would only return.
         """
-        return self._meta.written and self._session_mgr.loaded
+        return (
+            self._meta.written
+            and self._session_mgr.loaded
+            and self._landings_finished
+        )
 
     @property
     def state_store(self) -> WorkspaceStateStore:

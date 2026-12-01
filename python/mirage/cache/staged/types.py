@@ -62,6 +62,9 @@ class LandedFile:
             landing began: ABSENT for no file, None for a store that
             keeps none, so a restart cannot tell whether it landed.
         appended (bool): the file lands as an append of its bytes.
+        location (str): where its mount keeps its bytes
+            (``storage_location``, else the backend's name), which the
+            mount at its prefix must still name for a restart to write it.
         kept (str | None): the cache key its bytes are kept under, None
             when they are not kept: the cache does not outlive the
             process, or ``before`` is None.
@@ -71,6 +74,7 @@ class LandedFile:
     prefix: str
     before: Measured | None
     appended: bool
+    location: str
     kept: str | None
 
 

@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from mirage.cache.staged.stage import Stage
-from mirage.cache.types import CacheInvalidator, WriteContext
+from mirage.cache.types import CacheInvalidator, Measured, WriteContext
 from mirage.errors.fs import eacces, enoent, erofs
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.types import PLAIN_TRAITS, ProcessTraits
@@ -181,6 +181,10 @@ class Caller:
         stage (Stage | None): the writes the running unit (a command, a
             tool call) holds on its staged mounts until it ends; None
             outside one, where a write lands at once.
+        landing_versions (Mapping[str, Measured | None] | None): the
+            versions the files of the staged landing running were based
+            on, by virtual path, which their writes send as a conditional
+            write sends the session's; None outside a landing.
         command_started (int | None): when the running command started.
         command (str | None): the running command's name, which its walks
             resolve their ``walk_limit`` by.
@@ -258,6 +262,7 @@ class Caller:
     read_facts: tuple[str, list[tuple[bytes, str | None]]] | None = None
     write_context: WriteContext | None = None
     stage: Stage | None = None
+    landing_versions: Mapping[str, Measured | None] | None = None
     command_started: int | None = None
     command: str | None = None
     declared: Limit | None = None

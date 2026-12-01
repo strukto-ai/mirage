@@ -4918,3 +4918,72 @@ def test_a_staged_mount_answers_no_copy_of_its_store():
     assert mount is not None
     assert {"copy", "dir_copy"}.isdisjoint(mount.calls)
     assert "write" in mount.calls
+
+
+@pytest.mark.asyncio
+async def test_two_appends_at_once_in_one_unit_both_keep_their_bytes(
+    monkeypatch,
+):
+    # Each write of a held file builds on what the one before it left,
+    # however the two interleave: the store's stat yields, as a remote
+    # one's does, so the second starts before the first holds its bytes.
+    holdable = Dispatcher._holdable
+
+    async def slow(self, call, path):
+        await asyncio.sleep(0)
+        return await holdable(self, call, path)
+
+    monkeypatch.setattr(Dispatcher, "_holdable", slow)
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await asyncio.gather(
+            dispatch("append", _path("/data/log"), caller=unit, data=b"1\n"),
+            dispatch("append", _path("/data/log"), caller=unit, data=b"2\n"),
+        )
+        got, _ = await dispatch("read", _path("/data/log"), caller=unit)
+        assert sorted(got.splitlines()) == [b"1", b"2"]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_write_at_a_negative_offset_is_einval():
+    # The store refuses it, so the stage does too, rather than cut bytes
+    # from the end.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abcdef")
+    stage, unit = _unit(ws)
+    try:
+        for name, kwargs in (
+            ("pwrite", {"data": b"XY", "offset": -2}),
+            ("truncate", {"length": -1}),
+        ):
+            with pytest.raises(OSError) as raised:
+                await dispatch(name, _path("/data/f"), caller=unit, **kwargs)
+            assert raised.value.errno == errno.EINVAL
+        assert not stage
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_unit_lists_its_held_files_under_the_link_it_lists():
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.mkdir("/data/sub")
+    await ws.vfs.write("/data/sub/old", b"o")
+    await ws.vfs.symlink("/data/link", "/data/sub")
+    _, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/sub/new"), caller=unit, data=b"n")
+        listing, _ = await dispatch(
+            "readdir", _path("/data/link"), caller=unit
+        )
+        assert sorted(listing) == ["/data/link/new", "/data/link/old"]
+        listing, _ = await dispatch("readdir", _path("/data/sub"), caller=unit)
+        assert sorted(listing) == ["/data/sub/new", "/data/sub/old"]
+    finally:
+        await ws.close()

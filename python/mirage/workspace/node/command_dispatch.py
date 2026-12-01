@@ -716,7 +716,8 @@ async def _landed(
     for output already whole, else as its output drains or its reader
     stops. Writes that cannot land (a file changed since the session read
     it) land none, and the command exits 1 with the shell's line for it;
-    a command cancelled first lands nothing.
+    a command cancelled first lands nothing, and so does one whose reader
+    is cancelled while its output waits.
 
     Args:
         registry (MountRegistry): the workspace's mounts.
@@ -754,11 +755,21 @@ async def _landed(
             close = getattr(pulled, "aclose", None)
             if close is not None:
                 await close()
-            await land()
+            if _cancelling():
+                stage.drop()
+            else:
+                await land()
             raise
         await land()
 
     return drained(), io, node
+
+
+def _cancelling() -> bool:
+    """Whether the running task is being cancelled: a reader cancelled
+    while a command's output waits closes it, which is no early stop."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 async def _land_failed(

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { normalizeCacheConfig } from '../../cache/file/config.ts'
 import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import {
   type IndexConfig,
@@ -624,7 +625,7 @@ export class Workspace {
     this.registry.attachFileCache(this.cache)
     if (options.cache !== undefined)
       this.registry.stagedRoom.limit = parseLimit(
-        options.cache.stagedLimit ?? STAGED_LIMIT,
+        normalizeCacheConfig(options.cache).stagedLimit ?? STAGED_LIMIT,
         'staged_limit',
       )
     this.namespace = new Namespace(this.registry, (p) => this.resolveInternal(p), stores.namespace)

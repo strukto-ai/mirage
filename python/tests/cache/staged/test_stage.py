@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.cache.staged.stage import Stage, StagedRoom
@@ -100,3 +102,34 @@ def test_under_and_names_in_find_held_files_by_place():
     assert [f.path.virtual for f in stage.under("/d/sub")] == ["/d/sub/b"]
     assert sorted(stage.names_in("/d")) == ["/d/a", "/d/subway"]
     assert stage.names_in("/d/sub/") == ["/d/sub/b"]
+
+
+def test_a_resize_is_refused_before_its_bytes_by_the_room_left():
+    # What the file holds now is given back first, and nothing is held.
+    room = StagedRoom(10)
+    stage = Stage(room)
+    stage.hold(_p("/d/a"), "/d/", b"123456", None)
+    stage.ensure_room(_p("/d/a"), 10)
+    with pytest.raises(QuotaExceededError):
+        stage.ensure_room(_p("/d/a"), 11)
+    with pytest.raises(QuotaExceededError):
+        stage.ensure_room(_p("/d/b"), 5)
+    assert room.held == 6
+
+
+@pytest.mark.asyncio
+async def test_writes_of_one_held_file_take_turns():
+    stage = Stage(StagedRoom(100))
+    order: list[str] = []
+
+    async def write(name: str, path: str) -> None:
+        async with stage.writing(path):
+            order.append(f"{name}+")
+            await asyncio.sleep(0)
+            order.append(f"{name}-")
+
+    await asyncio.gather(write("a", "/d/f"), write("b", "/d/f"))
+    assert order == ["a+", "a-", "b+", "b-"]
+    order.clear()
+    await asyncio.gather(write("a", "/d/f"), write("b", "/d/g"))
+    assert order == ["a+", "b+", "a-", "b-"]

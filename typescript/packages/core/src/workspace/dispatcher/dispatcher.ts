@@ -24,7 +24,8 @@ import type {
   StagedFile,
   StagedLanding,
 } from '../../cache/staged/types.ts'
-import { heldStat, keptKey, rewritten } from '../../cache/staged/utils.ts'
+import { heldStat, keptKey, rewritten, rewrittenSize } from '../../cache/staged/utils.ts'
+import { expectOffset } from '../../core/generic/rewrite.ts'
 import { OwnRead, type Measured } from '../../cache/types.ts'
 import { WriteBatch, type WriteSeat } from '../../cache/write_batch.ts'
 import type { CacheManager } from '../../cache/manager.ts'
@@ -329,21 +330,40 @@ const UNHELD: unique symbol = Symbol('unheld')
 
 /**
  * `result` as the unit that holds files on its mount sees it: a listing names
- * the files it holds there, and the stat of one of them has the size it
- * holds. Mirrors Python's `_seen_held`.
+ * the files it holds there, spelled as the listing spells its own
+ * (`spelledUnder`). Mirrors Python's `_seen_held`.
  */
 function seenHeld(stage: Stage | null, call: Call, result: unknown): unknown {
   if (stage === null || stage.size === 0) return result
-  if (call.name === 'readdir' && Array.isArray(result)) {
-    const listing = result as string[]
-    const names = stage.namesIn(call.path.virtual).filter((virtual) => !lists(listing, virtual))
-    return names.length > 0 ? [...listing, ...names] : result
+  if (call.name !== 'readdir' || !Array.isArray(result)) return result
+  const listing = result as string[]
+  const names = spelledUnder(
+    call,
+    stage.namesIn(call.path.virtual).filter((virtual) => !lists(listing, virtual)),
+  )
+  return names.length > 0 ? [...listing, ...names] : result
+}
+
+/**
+ * Await every write of a landing, then throw what the first that failed
+ * threw: none outlives the names the landing holds, so a later write to one
+ * of them never lands under an earlier one still running. Mirrors Python's
+ * `_await_all`.
+ */
+async function awaitAll(work: readonly Promise<unknown>[]): Promise<void> {
+  const settled = await Promise.allSettled(work)
+  for (const outcome of settled) {
+    if (outcome.status === 'rejected') throw outcome.reason
   }
-  const held = stage.held(call.path.virtual)
-  if (call.name !== 'stat' || held === null) return result
-  const row = result instanceof FileStat ? result : null
-  const size = held.data.byteLength + (held.appended && row !== null ? (row.size ?? 0) : 0)
-  return heldStat(call.path, size, row, nowIso())
+}
+
+/**
+ * Where a mount keeps the bytes a landing writes: its storage location, else
+ * its backend's name, which is all a restart can match a backend that reports
+ * none by. Mirrors Python's `_landing_location`.
+ */
+function landingLocation(mount: MountEntry): string {
+  return mount.vfs.storageLocation() ?? mount.vfs.name
 }
 
 /**
@@ -1381,15 +1401,9 @@ export class Dispatcher {
       const answered = await this.staged(call, mount, stage, boundary, mark)
       if (answered !== UNHELD) return [answered, new IOResult()]
     }
-    let result: unknown
-    try {
-      const cached = await this.serveCached(call, mount, boundary, mark)
-      if (cached !== null) return [seenHeld(stage, call, cached), new IOResult()]
-      result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
-    } catch (err) {
-      if (stage?.held(call.path.virtual) == null || !isMissingPath(err)) throw err
-      result = null
-    }
+    const cached = await this.serveCached(call, mount, boundary, mark)
+    if (cached !== null) return [seenHeld(stage, call, cached), new IOResult()]
+    const result = await this.perform(name, call, mount, vfs, scope, mode, boundary, mark)
     if (prune && result === null) throw walkDeclined(vfs.name, name, call.path)
     return [seenHeld(stage, call, result), new IOResult()]
   }
@@ -1735,8 +1749,9 @@ export class Dispatcher {
    *
    * Nothing is fetched where a check could refuse a read before its backend is
    * asked: nothing in a dry run or while a coded preVfs policy speaks for the
-   * session (the rule a one-call walk meets in `declines`), and no path the
-   * session hides or a path rule reaches. A file already kept, one a renderer
+   * session (the rule a one-call walk meets in `declines`), no path the session
+   * hides or a path rule reaches, and no file the caller's unit holds a write
+   * of, whose read its stage serves. A file already kept, one a renderer
    * answers and one pinned to a revision is passed over, and so is one on a
    * mount that holds its data locally and keeps reads too, whose read the read
    * cache answers. A mount whose writes are conditional keeps reads (it is
@@ -1764,11 +1779,9 @@ export class Dispatcher {
     const links = this.namespace.symlinkTargets()
     const judged = await this.policies.wantsFor('postVfs', this.sessionId())
     let holdable = false
-    const redirected = new Set(
-      (caller ?? this.caller ?? currentCaller()).streamed.map(([file]) =>
-        this.followed(file.where.virtual),
-      ),
-    )
+    const reading = caller ?? this.caller ?? currentCaller()
+    const redirected = new Set(reading.streamed.map(([file]) => this.followed(file.where.virtual)))
+    const stage = reading.stage?.open === true ? reading.stage : null
     const batches = new Map<string, [MountEntry, CacheManager, PathSpec[]]>()
     const toHold = new Map<string, [MountEntry, [PathSpec, Call][]]>()
     for (const path of typed) {
@@ -1785,6 +1798,7 @@ export class Dispatcher {
         mount === null ||
         mount.retiring ||
         mount.revisions.has(call.path.virtual) ||
+        stage?.held(call.path.virtual) != null ||
         (gate !== null && (gate.scopes(path.virtual) || gate.scopes(call.path.virtual)))
       ) {
         continue
@@ -3636,6 +3650,24 @@ export class Dispatcher {
       const result = await boundary.complete(mark, call.path, call.write, served, call.issuer)
       return call.stream ? ensureStream(result as ByteSource) : result
     }
+    if (call.name === 'stat' && held !== null) {
+      let row: unknown = null
+      try {
+        row = await mount.call('stat', call.path.virtual, [], {})
+      } catch (err) {
+        if (!isMissingPath(err)) throw err
+      }
+      const stored = row instanceof FileStat ? row : null
+      const size =
+        held.data.byteLength + (held.appended && stored !== null ? (stored.size ?? 0) : 0)
+      return boundary.complete(
+        mark,
+        call.path,
+        call.write,
+        heldStat(call.path, size, stored, nowIso()),
+        call.issuer,
+      )
+    }
     if (HELD_DECLINED_OPS.has(call.name)) {
       memoryAnswered(call.report)
       return null
@@ -3651,7 +3683,9 @@ export class Dispatcher {
    * the whole content, made from what the unit holds or the store has, with
    * the version the session had seen of it. A copy holds its source's bytes
    * at its destination, and a create of a file that is there changes
-   * nothing. Mirrors Python's `_hold`.
+   * nothing. One write of a file is held at a time, so two at once each build
+   * on what the other left, and a resize past the room left is refused before
+   * its bytes are made. Mirrors Python's `_hold`.
    */
   private async hold(
     call: Call,
@@ -3674,12 +3708,30 @@ export class Dispatcher {
       if (!(dst instanceof PathSpec)) throw enoent(path)
       ;[name, path, data] = ['write', dst, copied]
     }
+    await stage.writing(path.virtual, () => this.holdOne(call, mount, stage, name, path, data))
+    memoryAnswered(call.report)
+    return boundary.complete(mark, call.path, call.write, null, call.issuer)
+  }
+
+  /**
+   * Hold one write of `path` in the unit's stage, its file held for the write
+   * (`Stage.writing`). Mirrors Python's `_hold_one`.
+   */
+  private async holdOne(
+    call: Call,
+    mount: MountEntry,
+    stage: Stage,
+    name: string,
+    path: PathSpec,
+    data: unknown,
+  ): Promise<void> {
     const held = stage.held(path.virtual)
     const row = held === null ? await this.holdable(call, path) : null
-    if (name === 'create' && (held !== null || row !== null)) {
-      memoryAnswered(call.report)
-      return boundary.complete(mark, call.path, call.write, null, call.issuer)
-    }
+    if (name === 'create' && (held !== null || row !== null)) return
+    const at =
+      name === 'pwrite' || name === 'truncate'
+        ? expectOffset(Number((name === 'pwrite' ? call.args?.[1] : call.args?.[0]) ?? 0), path)
+        : 0
     const bytes = await collected(data, stage.limit, path)
     if (name === 'append' && (held === null || held.appended)) {
       stage.hold(
@@ -3690,24 +3742,25 @@ export class Dispatcher {
         call.vis,
         true,
       )
-    } else {
-      let whole = bytes
-      if (name !== 'write') {
-        if (name === 'truncate' && held === null && row === null && call.kwargs?.no_create === true)
-          throw enoent(path)
-        const current =
-          held !== null
-            ? await this.heldBytes(held, mount)
-            : row === null
-              ? new Uint8Array()
-              : ((await this.storedBytes(mount, path)) ?? new Uint8Array())
-        const at = name === 'pwrite' ? call.args?.[1] : name === 'truncate' ? call.args?.[0] : 0
-        whole = rewritten(name, current, bytes, Number(at ?? 0))
-      }
-      stage.hold(path, mount.prefix, whole, await this.readBase(mount, path), call.vis)
+      return
     }
-    memoryAnswered(call.report)
-    return boundary.complete(mark, call.path, call.write, null, call.issuer)
+    // The caller's own array is copied: one it reuses must not change what is held.
+    let whole = name === 'write' && bytes === data ? bytes.slice() : bytes
+    if (name !== 'write') {
+      if (name === 'truncate' && held === null && row === null && call.kwargs?.no_create === true)
+        throw enoent(path)
+      const known =
+        held !== null && !held.appended ? held.data.byteLength : row !== null ? (row.size ?? 0) : 0
+      stage.ensureRoom(path, rewrittenSize(name, known, bytes.byteLength, at))
+      const current =
+        held !== null
+          ? await this.heldBytes(held, mount)
+          : row === null
+            ? new Uint8Array()
+            : ((await this.storedBytes(mount, path)) ?? new Uint8Array())
+      whole = rewritten(name, current, bytes, at)
+    }
+    stage.hold(path, mount.prefix, whole, await this.readBase(mount, path), call.vis)
   }
 
   /**
@@ -3811,7 +3864,7 @@ export class Dispatcher {
           await this.unchanged(landing, mounts)
           const recorded = await this.commit(landing, mounts)
           try {
-            await Promise.all(
+            await awaitAll(
               [...mounts].map(([prefix, mount]) =>
                 this.land(
                   mount,
@@ -3859,10 +3912,10 @@ export class Dispatcher {
    * workspace's record outlives the process. Each file is recorded with the
    * version the store holds of it now, and where the cache outlives the
    * process too, its bytes are kept there, so a restart writes the files the
-   * store still holds as they were. A record that cannot be written leaves
-   * the landing to go on without one, as it would on a store that keeps no
-   * record. Answers the landing recorded, null when none is. Mirrors
-   * Python's `_commit`.
+   * store still holds as they were. A record that cannot be written, or a
+   * version only the record needs that cannot be read, leaves the landing to
+   * go on without one, as it would on a store that keeps no record. Answers
+   * the landing recorded, null when none is. Mirrors Python's `_commit`.
    */
   private async commit(
     files: readonly StagedFile[],
@@ -3871,26 +3924,29 @@ export class Dispatcher {
     const memory = this.state.landings
     if (memory === null || !memory.keepsLandings || !cutShort(files, mounts)) return null
     const unit = crypto.randomUUID().replaceAll('-', '')
-    const befores = await Promise.all(
-      files.map(async (held) => {
-        if (held.base !== null) return held.base
-        const mount = mounts.get(held.prefix)
-        return mount === undefined ? null : await this.versionNow(mount, held.path)
-      }),
-    )
-    const keeps = this.cache.outlivesProcess
-    const landed = files.map((held, at): LandedFile => {
-      const before = befores[at] ?? null
-      return {
-        path: held.path.virtual,
-        prefix: held.prefix,
-        before,
-        appended: held.appended,
-        kept: keeps && before !== null ? keptKey(unit, at) : null,
-      }
-    })
-    const recorded: StagedLanding = { unit, files: landed }
+    let recorded: StagedLanding = { unit, files: [] }
     try {
+      const befores = await Promise.all(
+        files.map(async (held) => {
+          if (held.base !== null) return held.base
+          const mount = mounts.get(held.prefix)
+          return mount === undefined ? null : await this.versionNow(mount, held.path)
+        }),
+      )
+      const keeps = this.cache.outlivesProcess
+      const landed = files.map((held, at): LandedFile => {
+        const before = befores[at] ?? null
+        const mount = mounts.get(held.prefix)
+        return {
+          path: held.path.virtual,
+          prefix: held.prefix,
+          before,
+          appended: held.appended,
+          location: mount === undefined ? '' : landingLocation(mount),
+          kept: keeps && before !== null ? keptKey(unit, at) : null,
+        }
+      })
+      recorded = { unit, files: landed }
       await Promise.all(
         landed.map(async (file, at) => {
           const held = files[at]
@@ -3942,11 +3998,13 @@ export class Dispatcher {
 
   /**
    * Finish a landing a crash cut off. A file the store still holds as it was
-   * when the landing began is written from the bytes the cache kept; one
-   * that moved since was written by the landing, or by someone after it, and
-   * stays as it is. Answers the files it could neither write nor find
-   * written: their bytes were not kept, the store keeps no versions, or
-   * their mount is gone. Mirrors Python's `finish_landing`.
+   * when the landing began is written from the bytes the cache kept, on that
+   * version, so a write that comes between is refused by the store; one that
+   * moved since was written by the landing, or by someone after it, and stays
+   * as it is. Answers the files it could neither write nor find written:
+   * their bytes were not kept, their version cannot be read, or their prefix
+   * no longer mounts the store they were bound for. Mirrors Python's
+   * `finish_landing`.
    */
   async finishLanding(landing: StagedLanding, caller: Caller): Promise<string[]> {
     const unit: Caller = { ...caller, stage: null }
@@ -3955,7 +4013,8 @@ export class Dispatcher {
       const placed: [LandedFile, MountEntry][] = []
       for (const file of landing.files) {
         const mount = this.namespace.tryMountFor(file.path)
-        if (mount?.prefix !== file.prefix) unfinished.push(file.path)
+        if (mount?.prefix !== file.prefix || landingLocation(mount) !== file.location)
+          unfinished.push(file.path)
         else placed.push([file, mount])
       }
       const named = placed.map(([file, mount]): [string, MountEntry] => [file.path, mount])
@@ -3965,7 +4024,12 @@ export class Dispatcher {
         )
         const redo = new Map<string, [MountEntry, StagedFile[]]>()
         for (const [at, [file, mount]] of placed.entries()) {
-          if (file.before !== null && nows[at] !== file.before) continue
+          const now = nows[at] ?? null
+          if (file.before !== null && now === null) {
+            unfinished.push(file.path)
+            continue
+          }
+          if (file.before !== null && now !== file.before) continue
           const data =
             file.kept !== null && file.before !== null ? await this.cache.get(file.kept) : null
           if (data === null) {
@@ -3977,13 +4041,13 @@ export class Dispatcher {
             path: PathSpec.fromStrPath(file.path),
             prefix: file.prefix,
             data,
-            base: null,
+            base: file.before,
             vis: null,
             appended: file.appended,
           })
           redo.set(file.prefix, entry)
         }
-        await Promise.all([...redo.values()].map(([mount, held]) => this.land(mount, held, unit)))
+        await awaitAll([...redo.values()].map(([mount, held]) => this.land(mount, held, unit)))
       })
     })
     await this.dropKept(landing)
@@ -4064,41 +4128,47 @@ export class Dispatcher {
     files: readonly StagedFile[],
     caller: Caller,
   ): Promise<void> {
-    const whole = files.filter((held) => !held.appended).length
-    const batch = whole > 1 ? new WriteBatch(whole) : null
-    await Promise.all(
-      files.map(async (held) => {
-        const call: Call = {
-          name: held.appended ? 'append' : 'write',
-          path: held.path,
-          typed: held.path,
-          dst: null,
-          args: [held.data],
-          kwargs: {},
-          vis: held.vis,
-          ruleGate: null,
-          report: undefined,
-          issuer: undefined,
-          noFollow: false,
-          write: true,
-          stream: false,
-          direct: false,
-          warm: false,
-          fresh: false,
-          walked: null,
-          caller,
-          egress: null,
-          readRecords: [],
-          seat: batch === null || held.appended ? null : batch.seat(),
-          namesHeld: true,
-        }
-        try {
-          const [vfs, scope, mode] = await this.namespace.resolve(held.path.virtual, false)
-          await this.callBackend(call, mount, vfs, scope, mode)
-        } finally {
-          call.seat?.leave()
-        }
-      }),
+    const whole = files.filter((held) => !held.appended)
+    const batch = whole.length > 1 ? new WriteBatch(whole.length) : null
+    const landing: Caller = {
+      ...caller,
+      landingVersions: new Map(whole.map((held) => [held.path.virtual, held.base])),
+    }
+    await bindCaller(landing, () =>
+      awaitAll(
+        files.map(async (held) => {
+          const call: Call = {
+            name: held.appended ? 'append' : 'write',
+            path: held.path,
+            typed: held.path,
+            dst: null,
+            args: [held.data],
+            kwargs: {},
+            vis: held.vis,
+            ruleGate: null,
+            report: undefined,
+            issuer: undefined,
+            noFollow: false,
+            write: true,
+            stream: false,
+            direct: false,
+            warm: false,
+            fresh: false,
+            walked: null,
+            caller: landing,
+            egress: null,
+            readRecords: [],
+            seat: batch === null || held.appended ? null : batch.seat(),
+            namesHeld: true,
+          }
+          try {
+            const [vfs, scope, mode] = await this.namespace.resolve(held.path.virtual, false)
+            await this.callBackend(call, mount, vfs, scope, mode)
+          } finally {
+            call.seat?.leave()
+          }
+        }),
+      ),
     )
   }
 

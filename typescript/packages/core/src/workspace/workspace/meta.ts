@@ -68,6 +68,7 @@ function landedEntry(file: LandedFile): Record<string, unknown> {
     before: typeof file.before === 'string' ? file.before : null,
     absent: file.before === OwnRead.ABSENT,
     appended: file.appended,
+    location: file.location,
     kept: file.kept,
   }
 }
@@ -75,8 +76,9 @@ function landedEntry(file: LandedFile): Record<string, unknown> {
 /** The landing file a record entry keeps; null for one that is not. Mirrors Python's `_landed_from`. */
 function landedFrom(value: unknown): LandedFile | null {
   if (!isRecord(value)) return null
-  const { path, prefix, before, kept } = value
+  const { path, prefix, before, location, kept } = value
   if (typeof path !== 'string' || typeof prefix !== 'string') return null
+  if (typeof location !== 'string') return null
   if (before !== null && typeof before !== 'string') return null
   if (kept !== null && typeof kept !== 'string') return null
   return {
@@ -84,6 +86,7 @@ function landedFrom(value: unknown): LandedFile | null {
     prefix,
     before: value.absent === true ? OwnRead.ABSENT : before,
     appended: value.appended === true,
+    location,
     kept,
   }
 }

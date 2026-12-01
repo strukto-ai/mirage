@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable
 
@@ -21,8 +22,10 @@ import pytest_asyncio
 from mirage import Mount, MountMode, Workspace, WritePolicy
 from mirage.cache.file.config import CacheConfig
 from mirage.cache.file.ram import RAMFileCacheStore
+from mirage.context import current_caller
 from mirage.machine.types import MachineOwner
 from mirage.types import ReadPolicy, ReadSpec
+from mirage.vfs.ram.ram import RAMVFS
 from mirage.vfs.s3 import S3VFS, S3Config
 from mirage.workspace.dispatcher.dispatcher import Dispatcher
 from mirage.workspace.store.disk import DiskWorkspaceStateStore
@@ -192,6 +195,162 @@ async def test_a_batch_write_call_lands_whole_or_not_at_all(fake, workspaces):
 
 
 @pytest.mark.asyncio
+async def test_a_change_after_the_check_is_refused_by_the_store(
+    fake, workspaces, monkeypatch
+):
+    # The landing's check passes, then another client writes before the
+    # landing does: the write carries the version it was based on, so the
+    # store refuses it rather than overwrite theirs.
+    unchanged = Dispatcher._unchanged
+
+    async def raced(self, files, mounts):
+        await unchanged(self, files, mounts)
+        _theirs(fake)
+
+    ws = workspaces()
+    assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
+    monkeypatch.setattr(Dispatcher, "_unchanged", raced)
+    assert await _run(ws, "echo mine > /s3/f") == (
+        1,
+        "",
+        f"bash: line 1: /s3/f: {STALE}\n",
+    )
+    assert fake.buckets["b"]["f"] == b"theirs\n"
+
+
+@pytest.mark.asyncio
+async def test_a_file_made_after_the_check_is_refused_by_the_store(
+    fake, workspaces, monkeypatch
+):
+    unchanged = Dispatcher._unchanged
+
+    async def raced(self, files, mounts):
+        await unchanged(self, files, mounts)
+        _theirs(fake, "n")
+
+    ws = workspaces()
+    assert (await _run(ws, "cat /s3/n"))[0] == 1
+    monkeypatch.setattr(Dispatcher, "_unchanged", raced)
+    assert await _run(ws, "echo mine > /s3/n") == (
+        1,
+        "",
+        f"bash: line 1: /s3/n: {STALE}\n",
+    )
+    assert fake.buckets["b"]["n"] == b"theirs\n"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_waits_for_the_others_of_its_landing(
+    fake, workspaces, monkeypatch
+):
+    # The landing holds its names until every write it started is done, so
+    # no later write to them lands under one still running.
+    serial = Dispatcher._serial_write
+    finished: list[str] = []
+
+    async def one_fails(self, call, mount):
+        if call.path.virtual == "/s3/a":
+            raise PermissionError(13, "Permission denied", "/s3/a")
+        await asyncio.sleep(0.05)
+        await serial(self, call, mount)
+        finished.append(call.path.virtual)
+
+    monkeypatch.setattr(Dispatcher, "_serial_write", one_fails)
+    ws = workspaces()
+    outcomes = await ws.vfs.batch_write([("/s3/a", b"a"), ("/s3/b", b"b")])
+    assert [type(o).__name__ for o in outcomes] == ["PermissionError"] * 2
+    assert finished == ["/s3/b"]
+
+
+@pytest.mark.asyncio
+async def test_a_resize_past_the_staged_limit_is_refused_before_its_bytes(
+    fake, workspaces
+):
+    # A terabyte of zeros is never made: the size it would leave is checked
+    # against the room first.
+    ws = workspaces()
+    code, _, err = await _run(ws, "truncate -s 1099511627776 /s3/f")
+    assert code == 1
+    assert "Disk quota exceeded" in err
+    assert fake.buckets["b"]["f"] == b"one\n"
+
+
+@pytest.mark.asyncio
+async def test_a_unit_past_the_staged_limit_lands_what_it_held_before(
+    fake, workspaces
+):
+    # tee holds /s3/a, then the redirect's write to /s3/b passes the
+    # limit: what the unit held before it lands, and /s3/b is left as the
+    # redirect made it, empty, as a shell's write past a quota leaves it.
+    ws = workspaces(CacheConfig(limit=0, staged_limit=8))
+    code, _, err = await _run(ws, "printf 12345 | tee /s3/a > /s3/b")
+    assert code == 1
+    assert err == "bash: line 1: /s3/b: Disk quota exceeded\n"
+    assert fake.buckets["b"]["a"] == b"12345"
+    assert fake.buckets["b"]["b"] == b""
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_tee_writes_into_its_unit(fake, workspaces):
+    # tee writes as its output is pulled, after the command returned: the
+    # writes still join its unit, so the landing is checked.
+    ws = workspaces()
+    assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
+    _theirs(fake)
+    code, out, err = await _run(ws, "cat /s3/g | tee /s3/f")
+    assert (code, err) == (1, f"bash: line 1: /s3/f: {STALE}\n")
+    assert fake.buckets["b"]["f"] == b"theirs\n"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_write_lands_inside_its_admission(
+    fake, workspaces, monkeypatch
+):
+    # A capture waits for the whole landing, not just the held writes.
+    write_out = Dispatcher.write_out
+    held: list[bool] = []
+
+    async def watched(self, stage, caller, files=None):
+        held.append(current_caller().write_held)
+        await write_out(self, stage, caller, files)
+
+    monkeypatch.setattr(Dispatcher, "write_out", watched)
+    ws = workspaces()
+    assert await ws.vfs.batch_write([("/s3/a", b"a")]) == [None]
+    assert held == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_landing_fails_only_the_files_it_held(fake):
+    # The RAM file landed at once; only the staged file reports the
+    # refusal.
+    ws = Workspace(
+        {
+            "/s3": Mount(
+                S3VFS(S3Config(bucket="b", region="us-east-1")),
+                mode=MountMode.WRITE,
+                write=WritePolicy.STAGED,
+            ),
+            "/ram": Mount(RAMVFS(), mode=MountMode.WRITE),
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        assert await ws.vfs.read("/s3/f") == b"one\n"
+        _theirs(fake)
+        outcomes = await ws.vfs.batch_write(
+            [("/s3/f", b"mine\n"), ("/ram/x", b"x")]
+        )
+        assert [type(o).__name__ for o in outcomes] == [
+            "StaleWriteError",
+            "NoneType",
+        ]
+        assert await ws.vfs.read("/ram/x") == b"x"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_write_past_the_staged_limit_is_edquot(fake, workspaces):
     # Writes up to the limit are held and land; the one past it fails as
     # a write past a quota does.
@@ -209,11 +368,11 @@ class _Crash(Exception):
     pass
 
 
-def _restarted(root: str) -> Workspace:
+def _restarted(root: str, bucket: str = "b") -> Workspace:
     return Workspace(
         {
             "/s3": Mount(
-                S3VFS(S3Config(bucket="b", region="us-east-1")),
+                S3VFS(S3Config(bucket=bucket, region="us-east-1")),
                 mode=MountMode.WRITE,
                 write=WritePolicy.STAGED,
             )
@@ -324,6 +483,115 @@ async def test_a_landing_whose_record_fails_still_lands(
     assert (fake.buckets["b"]["f"], fake.buckets["b"]["n"]) == (
         b"mine\n",
         b"new\n",
+    )
+    assert "without a record" in caplog.text
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_leaves_a_file_whose_prefix_mounts_another_store(
+    fake, monkeypatch, tmp_path, caplog
+):
+    """/s3 mounts another bucket after the restart: the landing's files
+    were bound for the first one, so none is written to the second."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    fake.buckets["c"] = {}
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    ws = _restarted(str(tmp_path), "c")
+    with caplog.at_level(logging.WARNING):
+        await ws.ensure_sessions_loaded()
+    assert fake.buckets["c"] == {}
+    assert "n" not in fake.buckets["b"]
+    assert "/s3/n" in caplog.text
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_names_a_file_whose_version_it_cannot_read(
+    fake, monkeypatch, tmp_path, caplog
+):
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+
+    async def unknown(self, mount, path):
+        return None
+
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    monkeypatch.setattr(Dispatcher, "_version_now", unknown)
+    ws = _restarted(str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        await ws.ensure_sessions_loaded()
+    assert "n" not in fake.buckets["b"]
+    assert "/s3/f" in caplog.text and "/s3/n" in caplog.text
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_cancelled_part_way_runs_again(
+    fake, monkeypatch, tmp_path
+):
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    lapsed = WorkspaceMeta.lapsed_landings
+    asked = asyncio.Event()
+
+    async def stuck(self):
+        asked.set()
+        await asyncio.Event().wait()
+        return await lapsed(self)
+
+    ws = _restarted(str(tmp_path))
+    with monkeypatch.context() as m:
+        m.setattr(WorkspaceMeta, "lapsed_landings", stuck)
+        first = asyncio.ensure_future(ws.ensure_sessions_loaded())
+        await asked.wait()
+        assert not ws.sessions_loaded
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    await ws.ensure_sessions_loaded()
+    assert ws.sessions_loaded
+    assert fake.buckets["b"]["n"] == b"new\n"
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_landing_whose_record_probe_fails_still_lands(
+    fake, monkeypatch, tmp_path, caplog
+):
+    # Appends are checked against nothing, so only the record needs their
+    # versions; a probe that fails leaves the landing to go on without one.
+    async def down(self, mount, path):
+        raise OSError("stat failed")
+
+    monkeypatch.setattr(Dispatcher, "_version_now", down)
+    ws = _restarted(str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        assert await _run(ws, "echo x | tee -a /s3/f >> /s3/g") == (
+            0,
+            "",
+            "",
+        )
+    assert (fake.buckets["b"]["f"], fake.buckets["b"]["g"]) == (
+        b"one\nx\n",
+        b"gee\nx\n",
     )
     assert "without a record" in caplog.text
     await ws.close()

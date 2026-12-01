@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import Iterable
+from contextlib import AbstractAsyncContextManager
 
+from mirage.cache.lock import KeyHold, KeyLock
 from mirage.cache.staged.types import StagedFile
 from mirage.cache.types import Measured
 from mirage.errors.fs import edquot
@@ -44,9 +46,22 @@ class StagedRoom:
         Raises:
             QuotaExceededError: the units would hold more than the limit.
         """
+        self.check(size, path)
+        self.held += size
+
+    def check(self, size: int, path: PathSpec) -> None:
+        """Refuse with EDQUOT a write that would add ``size`` bytes past
+        the limit, holding nothing.
+
+        Args:
+            size (int): the bytes the write would add.
+            path (PathSpec): the file written, for the refusal.
+
+        Raises:
+            QuotaExceededError: the units would hold more than the limit.
+        """
         if size > 0 and self.held + size > self.limit:
             raise edquot(path)
-        self.held += size
 
     def give(self, size: int) -> None:
         """Give back ``size`` bytes a unit no longer holds.
@@ -74,6 +89,7 @@ class Stage:
         self._room = room
         self._files: dict[str, StagedFile] = {}
         self._closed = False
+        self._writing = KeyLock()
 
     def __bool__(self) -> bool:
         return bool(self._files)
@@ -98,6 +114,31 @@ class Stage:
     def limit(self) -> int:
         """The most bytes the workspace's units may hold together."""
         return self._room.limit
+
+    def writing(self, virtual: str) -> AbstractAsyncContextManager[KeyHold]:
+        """Hold the unit's file at ``virtual`` for one write, so two writes
+        of it at once each build on what the other left.
+
+        Args:
+            virtual (str): the file's virtual path.
+        """
+        return self._writing.with_lock(virtual)
+
+    def ensure_room(self, path: PathSpec, size: int) -> None:
+        """Refuse with EDQUOT, before its bytes are made, a write that
+        would leave the unit holding ``size`` bytes for ``path`` past the
+        workspace's ``staged_limit``; what it holds there now is given
+        back first.
+
+        Args:
+            path (PathSpec): the file.
+            size (int): the bytes it would hold for it.
+
+        Raises:
+            QuotaExceededError: holding them would pass the limit.
+        """
+        old = self._files.get(path.virtual)
+        self._room.check(size - (0 if old is None else len(old.data)), path)
 
     def held(self, virtual: str) -> StagedFile | None:
         """The file the unit holds at ``virtual``, None when it holds

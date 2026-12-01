@@ -4648,6 +4648,90 @@ describe('a staged mount', () => {
     }
   })
 
+  it('keeps the bytes of two appends at once in one unit', async () => {
+    // Each write of a held file builds on what the one before it left, however
+    // the two interleave: the store's stat yields, as a remote one's does, so
+    // the second starts before the first holds its bytes.
+    const checks = Dispatcher.prototype as unknown as {
+      holdable: (this: unknown, call: unknown, path: unknown) => Promise<unknown>
+    }
+    const holdable = checks.holdable
+    const slow = vi.spyOn(checks, 'holdable').mockImplementation(async function (
+      this: unknown,
+      call,
+      path,
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      return holdable.call(this, call, path)
+    })
+    const [ws] = staged()
+    const [, inUnit] = unit(ws)
+    try {
+      await inUnit(() =>
+        Promise.all([
+          ws.dispatch('append', '/data/log', [ENC.encode('1\n')]),
+          ws.dispatch('append', '/data/log', [ENC.encode('2\n')]),
+        ]),
+      )
+      const got = text(await inUnit(() => ws.dispatch('read', '/data/log')))
+      expect(got.split('\n').filter(Boolean).sort()).toEqual(['1', '2'])
+    } finally {
+      slow.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('refuses a held write at a negative offset with EINVAL', async () => {
+    // The store refuses it, so the stage does too, rather than cut bytes from
+    // the end.
+    const [ws] = staged()
+    await ws.vfs.write('/data/f', 'abcdef')
+    const [stage, inUnit] = unit(ws)
+    try {
+      await expect(
+        inUnit(() => ws.dispatch('pwrite', '/data/f', [ENC.encode('XY'), -2])),
+      ).rejects.toMatchObject({ code: 'EINVAL' })
+      await expect(inUnit(() => ws.dispatch('truncate', '/data/f', [-1]))).rejects.toMatchObject({
+        code: 'EINVAL',
+      })
+      expect(stage.size).toBe(0)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('holds a copy of the bytes a caller writes', async () => {
+    // A caller that reuses its array for the next write does not change what
+    // the unit holds.
+    const [ws] = staged()
+    const [, inUnit] = unit(ws)
+    try {
+      const buffer = ENC.encode('one')
+      await inUnit(() => ws.dispatch('write', '/data/a', [buffer]))
+      buffer.set(ENC.encode('two'))
+      expect(text(await inUnit(() => ws.dispatch('read', '/data/a')))).toBe('one')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lists the held files under the link it lists', async () => {
+    const [ws] = staged()
+    await ws.vfs.mkdir('/data/sub')
+    await ws.vfs.write('/data/sub/old', 'o')
+    await ws.vfs.symlink('/data/link', '/data/sub')
+    const [, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/sub/new', [ENC.encode('n')]))
+      const listing = (await inUnit(() => ws.dispatch('readdir', '/data/link'))) as string[]
+      expect([...listing].sort()).toEqual(['/data/link/new', '/data/link/old'])
+      const direct = (await inUnit(() => ws.dispatch('readdir', '/data/sub'))) as string[]
+      expect([...direct].sort()).toEqual(['/data/sub/new', '/data/sub/old'])
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('answers no copy of its store', async () => {
     // cp then reads and writes, and the write is held like any other.
     const [ws] = staged()

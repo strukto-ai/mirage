@@ -15,6 +15,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from mirage.context import current_caller
 from mirage.mount.changes import RecentChanges
 
 # The most bytes a read-ahead fetches for one file, as its listing sizes
@@ -85,8 +86,9 @@ class ReadBatch:
 
     def take(self, virtual: str) -> bytes | None:
         """The bytes held for ``virtual``, handed out once; None when none
-        are held, or a change has reached the file or a link has changed
-        since they were read.
+        are held, a change has reached the file or a link has changed
+        since they were read, or the caller's unit holds a write of it,
+        which its read is served from instead.
 
         Args:
             virtual (str): the path as the caller names it.
@@ -100,5 +102,12 @@ class ReadBatch:
         ):
             return None
         if self.changes.reached_since(self.count, (virtual, held.followed)):
+            return None
+        stage = current_caller().stage
+        if (
+            stage is not None
+            and stage.open
+            and (stage.held(virtual) or stage.held(held.followed))
+        ):
             return None
         return held.data

@@ -19,9 +19,10 @@ import { KEPT_KEY } from './constants.ts'
 /**
  * The whole content a write leaves a file holding `current`, as the
  * syscalls do: an append adds `data` at the end, a pwrite lays it over the
- * bytes at `at` with zeros filling any gap past the end, a truncate cuts the
- * file to `at` bytes or pads it with zeros, and a create leaves what is
- * there. Mirrors Python's `rewritten`.
+ * bytes at `at` with zeros filling any gap past the end (one of no bytes
+ * leaves the file as it is), a truncate cuts the file to `at` bytes or pads it
+ * with zeros, and a create leaves what is there. Mirrors Python's
+ * `rewritten`.
  */
 export function rewritten(
   name: string,
@@ -34,10 +35,23 @@ export function rewritten(
     bytes.byteLength >= at ? bytes : concat([bytes, new Uint8Array(at - bytes.byteLength)])
   if (name === 'append') return concat([current, data])
   if (name === 'pwrite') {
+    if (data.byteLength === 0) return current
     const base = zeros(current)
     return concat([base.subarray(0, at), data, base.subarray(at + data.byteLength)])
   }
   if (name === 'truncate') return new Uint8Array(zeros(current.subarray(0, at)))
+  return current
+}
+
+/**
+ * The length `rewritten` leaves a file of `current` bytes, known before its
+ * bytes are made; with `current` 0 for a length not known, the least it can
+ * leave. Mirrors Python's `rewritten_size`.
+ */
+export function rewrittenSize(name: string, current: number, data: number, at: number): number {
+  if (name === 'append') return current + data
+  if (name === 'pwrite') return data > 0 ? Math.max(current, at + data) : current
+  if (name === 'truncate') return at
   return current
 }
 

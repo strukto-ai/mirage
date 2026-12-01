@@ -14,7 +14,7 @@
 
 import pytest
 
-from mirage.cache.staged.utils import held_stat, rewritten
+from mirage.cache.staged.utils import held_stat, rewritten, rewritten_size
 from mirage.types import FileStat, FileType, PathSpec
 
 
@@ -25,6 +25,7 @@ from mirage.types import FileStat, FileType, PathSpec
         ("pwrite", b"abcdef", b"XY", 2, b"abXYef"),
         ("pwrite", b"ab", b"Z", 4, b"ab\0\0Z"),
         ("pwrite", b"abc", b"XYZW", 1, b"aXYZW"),
+        ("pwrite", b"x", b"", 4, b"x"),
         ("truncate", b"abcdef", b"", 2, b"ab"),
         ("truncate", b"ab", b"", 4, b"ab\0\0"),
         ("create", b"kept", b"", 0, b"kept"),
@@ -61,3 +62,21 @@ def test_a_held_file_keeps_the_store_row_but_no_version_of_it():
     row = held_stat(PathSpec.from_str_path("/d/a"), 4, stored, "now")
     assert (row.size, row.modified, row.mode) == (4, "now", 0o600)
     assert (row.fingerprint, row.revision) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("name", "current", "data", "at", "expected"),
+    [
+        ("append", 2, 2, 0, 4),
+        ("pwrite", 6, 2, 2, 6),
+        ("pwrite", 2, 1, 4, 5),
+        ("pwrite", 1, 0, 4, 1),
+        ("truncate", 6, 0, 2, 2),
+        ("truncate", 0, 0, 1 << 40, 1 << 40),
+        ("create", 4, 0, 0, 4),
+    ],
+)
+def test_rewritten_size_is_the_length_rewritten_leaves(
+    name: str, current: int, data: int, at: int, expected: int
+) -> None:
+    assert rewritten_size(name, current, data, at) == expected

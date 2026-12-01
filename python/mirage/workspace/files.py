@@ -689,7 +689,10 @@ class Files:
         Outside a command, the call is one unit of its own: what it writes
         on a staged mount is held and lands once every file is written,
         checked against the versions the session read, so a file that
-        changed since fails every file and none lands.
+        changed since fails every staged file and none of them lands; a
+        file on another mount, written already, keeps its answer. The
+        landing stays inside the batch's admission, so a capture sees all
+        of it or none.
 
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
@@ -710,6 +713,38 @@ class Files:
         write_out = self._write_out
         if stage is None or write_out is None:
             return await self._write_batch(files, session_id)
+        if self._admit is None:
+            return await self._write_staged(
+                files, session_id, stage, write_out
+            )
+        async with self._admit(current_caller()) as held:
+            token = bind_caller(held)
+            try:
+                return await self._write_staged(
+                    files, session_id, stage, write_out
+                )
+            finally:
+                reset_caller(token)
+
+    async def _write_staged(
+        self,
+        files: Sequence[tuple[str | PathSpec, bytes]],
+        session_id: str | None,
+        stage: Stage,
+        write_out: Callable[[Stage, Caller], Awaitable[None]],
+    ) -> list[Exception | None]:
+        """Write the files of a ``batch_write`` that is a unit of its own,
+        then land what ``stage`` held of them; a landing that fails fails
+        only the files it held.
+
+        Args:
+            files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
+                path with its whole content.
+            session_id (str | None): Session to run as outside a line.
+            stage (Stage): the call's own stage.
+            write_out (Callable[[Stage, Caller], Awaitable[None]]): lands
+                what a stage holds.
+        """
         token = bind_caller(current_caller().changed({"stage": stage}))
         try:
             outcomes = await self._write_batch(files, session_id)
@@ -718,6 +753,16 @@ class Files:
             raise
         finally:
             reset_caller(token)
+        reader = (
+            None if self._namespace is None else self._namespace(session_id)
+        )
+        pending: list[bool] = []
+        for (path, _), outcome in zip(files, outcomes, strict=True):
+            virtual = PathSpec.from_str_path(path, cwd="/").virtual
+            followed = virtual if reader is None else reader.follow(virtual)
+            pending.append(
+                outcome is None and stage.held(followed) is not None
+            )
 
         async def land() -> None:
             await write_out(stage, current_caller())
@@ -732,7 +777,8 @@ class Files:
                 )
         except FS_ERRORS as exc:
             return [
-                exc if outcome is None else outcome for outcome in outcomes
+                exc if held else outcome
+                for outcome, held in zip(outcomes, pending, strict=True)
             ]
         return outcomes
 

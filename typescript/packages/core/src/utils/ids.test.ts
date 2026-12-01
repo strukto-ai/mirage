@@ -81,6 +81,8 @@ const KEPT_ON_PROCESS_RANDOMNESS: Record<string, string> = {
     "a staged or atomic upload's temp name lives on the machine, so a seeded name would collide with an earlier run's leftover",
   'execution/job/table.ts crypto.randomUUID':
     "a job table's lease and its jobs' consoles are named in a store other processes share, so a seeded name would collide with theirs",
+  'workspace/dispatcher/dispatcher.ts crypto.randomUUID':
+    "a staged landing's record and kept bytes are named in a sessions store and a file cache other processes share, so a seeded name would collide with theirs",
   'execution/job/table.ts Math.random':
     'a job list written again starts at a random generation so a reader of the deleted one never matches it, which a seed shared with another process would repeat',
 }

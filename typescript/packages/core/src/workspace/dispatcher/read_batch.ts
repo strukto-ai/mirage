@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { currentCaller } from '../../context/session_context.ts'
 import type { RecentChanges } from '../../mount/changes.ts'
 
 // The most bytes a read-ahead fetches for one file, as its listing sizes it,
@@ -94,8 +95,10 @@ export class ReadBatch {
   }
 
   /**
-   * The bytes held for `virtual`, handed out once; null when none are held, or
-   * a change has reached the file or a link has changed since they were read.
+   * The bytes held for `virtual`, handed out once; null when none are held, a
+   * change has reached the file or a link has changed since they were read, or
+   * the caller's unit holds a write of it, which its read is served from
+   * instead.
    *
    * @param virtual the path as the caller names it.
    */
@@ -105,6 +108,9 @@ export class ReadBatch {
     if (held === undefined || this.changes === null) return null
     if (this.currentLinks !== null && this.currentLinks() !== this.links) return null
     if (this.changes.reachedSince(this.count, [virtual, held.followed])) return null
+    const stage = currentCaller().stage
+    if (stage?.open === true && (stage.held(virtual) ?? stage.held(held.followed)) !== null)
+      return null
     return held.data
   }
 }

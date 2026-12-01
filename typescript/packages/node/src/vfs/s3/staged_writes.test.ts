@@ -15,7 +15,9 @@
 import type { CacheConfig, CacheType } from '@struktoai/mirage-core/cache/file/config'
 import { RAMFileCacheStore } from '@struktoai/mirage-core/cache/file/ram'
 import type { StagedFile, StagedLanding } from '@struktoai/mirage-core/cache/staged/types'
+import { currentCaller } from '@struktoai/mirage-core/context/session_context'
 import { MountMode, ReadPolicy, type ReadSpec, WritePolicy } from '@struktoai/mirage-core/types'
+import { RAMVFS } from '@struktoai/mirage-core/vfs/ram/ram'
 import { Dispatcher } from '@struktoai/mirage-core/workspace/dispatcher/dispatcher'
 import { Mount } from '@struktoai/mirage-core/workspace/mount/spec'
 import { SessionManager } from '@struktoai/mirage-core/workspace/session/manager'
@@ -36,6 +38,17 @@ async function run(ws: Workspace, line: string): Promise<[number, string, string
   const r = await ws.shell(line)
   return [r.exitCode, DEC.decode(r.stdout), DEC.decode(r.stderr)]
 }
+
+interface Checks {
+  unchanged: (this: unknown, files: unknown, mounts: unknown) => Promise<void>
+  callBackend: (
+    this: unknown,
+    call: { path: { virtual: string }; namesHeld?: boolean },
+    ...rest: unknown[]
+  ) => Promise<unknown>
+  versionNow: (this: unknown, mount: unknown, path: unknown) => Promise<unknown>
+}
+const checks = Dispatcher.prototype as unknown as Checks
 
 describe('staged writes on an S3 mount', () => {
   let mock: S3Mock
@@ -180,6 +193,147 @@ describe('staged writes on an S3 mount', () => {
     expect([stored('a'), stored('b')]).toEqual(['1234', null])
   })
 
+  it.each([
+    ['a changed file', 'f', 'cat /s3/f'],
+    ['a file made', 'n', 'cat /s3/n'],
+  ] as const)('has the store refuse %s after the check', async (_, key, read) => {
+    // The landing's check passes, then another client writes before the
+    // landing does: the write carries the version it was based on, so the
+    // store refuses it rather than overwrite theirs.
+    const ws = workspace()
+    await run(ws, read)
+    const unchanged = checks.unchanged
+    const raced = vi.spyOn(checks, 'unchanged').mockImplementation(async function (
+      this: unknown,
+      files,
+      mounts,
+    ) {
+      await unchanged.call(this, files, mounts)
+      theirs(key)
+    })
+    try {
+      expect(await run(ws, `echo mine > /s3/${key}`)).toEqual([
+        1,
+        '',
+        `bash: line 1: /s3/${key}: ${STALE}\n`,
+      ])
+      expect(stored(key)).toBe('theirs\n')
+    } finally {
+      raced.mockRestore()
+    }
+  })
+
+  it('waits for every write of a landing before a failed one reports', async () => {
+    // The landing holds its names until every write it started is done, so
+    // no later write to them lands under one still running.
+    const finished: string[] = []
+    const callBackend = checks.callBackend
+    const slow = vi.spyOn(checks, 'callBackend').mockImplementation(async function (
+      this: unknown,
+      call,
+      ...rest
+    ) {
+      if (call.namesHeld !== true) return callBackend.call(this, call, ...rest)
+      if (call.path.virtual === '/s3/a')
+        throw Object.assign(new Error('Permission denied'), { code: 'EACCES' })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      const result = await callBackend.call(this, call, ...rest)
+      finished.push(call.path.virtual)
+      return result
+    })
+    try {
+      const ws = workspace()
+      const outcomes = await ws.vfs.batchWrite([
+        ['/s3/a', ENC.encode('a')],
+        ['/s3/b', ENC.encode('b')],
+      ])
+      expect(outcomes.map((outcome) => outcome !== null)).toEqual([true, true])
+      expect(finished).toEqual(['/s3/b'])
+    } finally {
+      slow.mockRestore()
+    }
+  })
+
+  it('refuses a resize past the staged limit before making its bytes', async () => {
+    // A terabyte of zeros is never made: the size it would leave is checked
+    // against the room first.
+    const ws = workspace()
+    const [code, , err] = await run(ws, 'truncate -s 1099511627776 /s3/f')
+    expect([code, err.includes('Disk quota exceeded')]).toEqual([1, true])
+    expect(stored('f')).toBe('one\n')
+  })
+
+  it('lands what a unit held before the write that passed the limit', async () => {
+    // tee holds /s3/a, then the redirect's write to /s3/b passes the limit:
+    // what the unit held before it lands, and /s3/b is left as the redirect
+    // made it, empty, as a shell's write past a quota leaves it.
+    const ws = workspace({ limit: 0, stagedLimit: 8 })
+    const [code, , err] = await run(ws, 'printf 12345 | tee /s3/a > /s3/b')
+    expect([code, err]).toEqual([1, 'bash: line 1: /s3/b: Disk quota exceeded\n'])
+    expect([stored('a'), stored('b')]).toEqual(['12345', ''])
+  })
+
+  it('takes staged_limit as the docs spell it', async () => {
+    const ws = workspace({ limit: 0, staged_limit: 8 } as CacheConfig)
+    const [code, , err] = await run(ws, 'printf 123456789 > /s3/b')
+    expect([code, err]).toEqual([1, 'bash: line 1: /s3/b: Disk quota exceeded\n'])
+  })
+
+  it('holds what a streamed tee writes as its output is pulled', async () => {
+    // tee writes as its output is pulled, after the command returned: the
+    // writes still join its unit, so the landing is checked.
+    const ws = workspace()
+    expect(await run(ws, 'cat /s3/f')).toEqual([0, 'one\n', ''])
+    theirs()
+    const [code, , err] = await run(ws, 'cat /s3/g | tee /s3/f')
+    expect([code, err]).toEqual([1, `bash: line 1: /s3/f: ${STALE}\n`])
+    expect(stored('f')).toBe('theirs\n')
+  })
+
+  it('lands a batchWrite call inside its admission', async () => {
+    // A capture waits for the whole landing, not just the held writes.
+    const held: boolean[] = []
+    const unchanged = checks.unchanged
+    const watched = vi.spyOn(checks, 'unchanged').mockImplementation(async function (
+      this: unknown,
+      files,
+      mounts,
+    ) {
+      held.push(currentCaller().writeHeld)
+      await unchanged.call(this, files, mounts)
+    })
+    try {
+      const ws = workspace()
+      expect(await ws.vfs.batchWrite([['/s3/a', ENC.encode('a')]])).toEqual([null])
+      expect(held).toEqual([true])
+    } finally {
+      watched.mockRestore()
+    }
+  })
+
+  it('fails only the files a refused landing held', async () => {
+    // The RAM file landed at once; only the staged file reports the refusal.
+    const ws = new Workspace(
+      {
+        '/s3': new Mount(s3Vfs(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }),
+        '/ram': new Mount(new RAMVFS(), { mode: MountMode.WRITE }),
+      },
+      { mode: MountMode.WRITE },
+    )
+    built.push(ws)
+    expect(DEC.decode(await ws.vfs.read('/s3/f'))).toBe('one\n')
+    theirs()
+    const outcomes = await ws.vfs.batchWrite([
+      ['/s3/f', ENC.encode('mine\n')],
+      ['/ram/x', ENC.encode('x')],
+    ])
+    expect(outcomes.map((outcome) => (outcome as { code?: string } | null)?.code ?? null)).toEqual([
+      'STALE_WRITE',
+      null,
+    ])
+    expect(DEC.decode(await ws.vfs.read('/ram/x'))).toBe('x')
+  })
+
   describe('after a crash', () => {
     class LastingStore extends RAMWorkspaceStateStore {
       override readonly outlivesProcess: boolean = true
@@ -203,9 +357,9 @@ describe('staged writes on an S3 mount', () => {
         ownerRuns: () => Promise.resolve(false),
       }).lapsedLandings()
 
-    const restarted = (store: RAMWorkspaceStateStore): Workspace =>
+    const restarted = (store: RAMWorkspaceStateStore, bucket = 'b'): Workspace =>
       new Workspace(
-        { '/s3': new Mount(s3Vfs(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }) },
+        { '/s3': new Mount(s3Vfs(bucket), { mode: MountMode.WRITE, write: WritePolicy.STAGED }) },
         {
           mode: MountMode.WRITE,
           store,
@@ -231,19 +385,25 @@ describe('staged writes on an S3 mount', () => {
       })
       const kept = vi.spyOn(landing, 'uncommit').mockResolvedValue(undefined)
       const ws = restarted(store)
-      await expect(
-        ws.vfs.batchWrite([
-          ['/s3/f', ENC.encode('mine\n')],
-          ['/s3/n', ENC.encode('new\n')],
-        ]),
-      ).rejects.toThrow('crash')
-      cut.mockRestore()
-      kept.mockRestore()
-      const clear = vi.spyOn(shared, 'clear').mockResolvedValue(undefined)
-      const close = vi.spyOn(shared, 'close').mockResolvedValue(undefined)
-      await ws.close()
-      clear.mockRestore()
-      close.mockRestore()
+      try {
+        await expect(
+          ws.vfs.batchWrite([
+            ['/s3/f', ENC.encode('mine\n')],
+            ['/s3/n', ENC.encode('new\n')],
+          ]),
+        ).rejects.toThrow('crash')
+      } finally {
+        cut.mockRestore()
+        kept.mockRestore()
+        const clear = vi.spyOn(shared, 'clear').mockResolvedValue(undefined)
+        const close = vi.spyOn(shared, 'close').mockResolvedValue(undefined)
+        try {
+          await ws.close()
+        } finally {
+          clear.mockRestore()
+          close.mockRestore()
+        }
+      }
     }
 
     it.each([
@@ -279,6 +439,71 @@ describe('staged writes on an S3 mount', () => {
         expect(await Promise.all(kept.map((key) => shared.get(key)))).toEqual(kept.map(() => null))
       } finally {
         stopped.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('leaves a file whose prefix mounts another store after the restart', async () => {
+      // /s3 mounts another bucket after the restart: the landing's files were
+      // bound for the first one, so none is written to the second.
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = true
+      const store = new LastingStore()
+      await crashAfterOneFile(store)
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        const ws = restarted(store, 'c')
+        built.push(ws)
+        await run(ws, 'true')
+        expect([...mock.store.objects('c').keys()]).toEqual([])
+        expect(stored('n')).toBeNull()
+        expect(warn.mock.calls.some(([message]) => String(message).includes('/s3/n'))).toBe(true)
+      } finally {
+        stopped.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('names a file whose version a restart cannot read', async () => {
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = true
+      const store = new LastingStore()
+      await crashAfterOneFile(store)
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const unknown = vi.spyOn(checks, 'versionNow').mockResolvedValue(null)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        const ws = restarted(store)
+        built.push(ws)
+        await run(ws, 'true')
+        expect(stored('n')).toBeNull()
+        const named = (path: string): boolean =>
+          warn.mock.calls.some(([message]) => String(message).includes(path))
+        expect([named('/s3/f'), named('/s3/n')]).toEqual([true, true])
+      } finally {
+        stopped.mockRestore()
+        unknown.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('lands without a record when a version only the record needs cannot be read', async () => {
+      // Appends are checked against nothing, so only the record needs their
+      // versions; a probe that fails leaves the landing to go on without one.
+      shared = new RAMFileCacheStore()
+      const down = vi.spyOn(checks, 'versionNow').mockRejectedValue(new Error('stat failed'))
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        const ws = restarted(new LastingStore())
+        built.push(ws)
+        expect(await run(ws, 'echo x | tee -a /s3/f >> /s3/g')).toEqual([0, '', ''])
+        expect([stored('f'), stored('g')]).toEqual(['one\nx\n', 'gee\nx\n'])
+        expect(
+          warn.mock.calls.some(([message]) => String(message).includes('without a record')),
+        ).toBe(true)
+      } finally {
+        down.mockRestore()
         warn.mockRestore()
       }
     })

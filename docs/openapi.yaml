@@ -7402,6 +7402,14 @@ components:
             - type: integer
             - type: 'null'
           title: Max Drain Bytes
+        staged_limit:
+          anyOf:
+            - type: string
+            - type: integer
+          title: Staged Limit
+          default: 64MB
+          description: "The most bytes the units of the workspace hold at once on its `write: staged`
+            mounts, outside the read cache's `limit`."
       additionalProperties: false
       type: object
       title: RamCacheBlock
@@ -7456,6 +7464,14 @@ components:
             - type: integer
             - type: 'null'
           title: Max Drain Bytes
+        staged_limit:
+          anyOf:
+            - type: string
+            - type: integer
+          title: Staged Limit
+          default: 64MB
+          description: "The most bytes the units of the workspace hold at once on its `write: staged`
+            mounts, outside the read cache's `limit`."
         url:
           type: string
           title: Url

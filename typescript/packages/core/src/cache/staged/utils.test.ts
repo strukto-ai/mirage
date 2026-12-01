@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
-import { heldStat, rewritten } from './utils.ts'
+import { heldStat, rewritten, rewrittenSize } from './utils.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -25,6 +25,7 @@ describe('rewritten', () => {
     ['pwrite', 'abcdef', 'XY', 2, 'abXYef'],
     ['pwrite', 'ab', 'Z', 4, 'ab\0\0Z'],
     ['pwrite', 'abc', 'XYZW', 1, 'aXYZW'],
+    ['pwrite', 'x', '', 4, 'x'],
     ['truncate', 'abcdef', '', 2, 'ab'],
     ['truncate', 'ab', '', 4, 'ab\0\0'],
     ['create', 'kept', '', 0, 'kept'],
@@ -54,5 +55,19 @@ describe('heldStat', () => {
     const row = heldStat(PathSpec.fromStrPath('/d/a'), 4, stored, 'now')
     expect([row.size, row.modified, row.mode]).toEqual([4, 'now', 0o600])
     expect([row.fingerprint, row.revision]).toEqual([null, null])
+  })
+})
+
+describe('rewrittenSize', () => {
+  it.each([
+    ['append', 2, 2, 0, 4],
+    ['pwrite', 6, 2, 2, 6],
+    ['pwrite', 2, 1, 4, 5],
+    ['pwrite', 1, 0, 4, 1],
+    ['truncate', 6, 0, 2, 2],
+    ['truncate', 0, 0, 2 ** 40, 2 ** 40],
+    ['create', 4, 0, 0, 4],
+  ])('%s of %d bytes leaves the length rewritten does', (name, current, data, at, expected) => {
+    expect(rewrittenSize(name, current, data, at)).toBe(expected)
   })
 })

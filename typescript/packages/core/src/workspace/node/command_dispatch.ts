@@ -29,6 +29,7 @@ import {
   redirectRunnerFor,
   redirectSyntaxFor,
   bindCaller,
+  callerSignal,
   setProgramInvocation,
   setRedirectPaths,
   sessionAccess,
@@ -1577,9 +1578,10 @@ function unlandedLine(err: unknown): Uint8Array {
  * already whole, else as its output drains or its reader stops. Writes that
  * cannot land (a file changed since the session read it) land none, and the
  * command exits 1 with the shell's line for it; a command cancelled first
- * lands nothing. Mirrors Python's `_landed`.
+ * lands nothing, and so does one whose reader is aborted while its output
+ * waits. Mirrors Python's `_landed`.
  */
-async function landed(
+export async function landed(
   registry: MountRegistry,
   stage: Stage,
   unit: Caller,
@@ -1619,10 +1621,22 @@ async function landed(
       throw err
     } finally {
       if (!done) await pulled.return?.()
-      if (stage.open) await land()
+      if (stage.open) {
+        if (!done && cancelling()) stage.drop()
+        else await land()
+      }
     }
   }
   return [drained(), io, node]
+}
+
+/**
+ * Whether the running call is being cancelled: a reader aborted while a
+ * command's output waits closes it, which is no early stop. Mirrors Python's
+ * `_cancelling`, which reads the running task.
+ */
+function cancelling(): boolean {
+  return callerSignal()?.aborted === true
 }
 
 /**

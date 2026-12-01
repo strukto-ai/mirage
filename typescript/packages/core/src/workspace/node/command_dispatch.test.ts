@@ -14,7 +14,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../commands/config.ts'
-import { materialize } from '../../io/types.ts'
+import { bindCaller, currentCaller } from '../../context/session_context.ts'
+import { IOResult, materialize } from '../../io/types.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import type { Policy } from '../../policy/base.ts'
 import { Outcome, Scope } from '../../policy/index.ts'
@@ -39,7 +40,8 @@ import { parse, syntaxRefusal } from '../../shell/parse/parse.ts'
 import type { WorkspaceOptions } from '../workspace/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { MontyRuntime } from '../../runtime/python/monty/index.ts'
-import { parserAliases } from './command_dispatch.ts'
+import { landed, parserAliases } from './command_dispatch.ts'
+import { ExecutionNode } from '../types.ts'
 import { buildRuntime } from '../../runtime/table.ts'
 import { SessionProfile } from '../../policy/profile.ts'
 import { trees } from '../../test-utils.ts'
@@ -1187,11 +1189,13 @@ describe('a command on a staged mount', () => {
 
   it('reads back what it holds while it runs', async () => {
     // One Monty script is one command: it reads and lists its own write before
-    // the write lands.
+    // the write lands, and the store first has the file when the command's one
+    // landing begins.
     const ws = new Workspace(
       { '/data': new RAMVFS() },
       { mode: MountMode.EXEC, write: 'staged', machines: [new MontyRuntime()] },
     )
+    const seen = landings(ws)
     const script =
       "import os\nopen('/data/n.txt', 'w').write('mine')\n" +
       "print(open('/data/n.txt').read(), os.listdir('/data'))\n"
@@ -1199,6 +1203,7 @@ describe('a command on a staged mount', () => {
       await ws.vfs.write('/data/gen.py', script)
       const done = await ws.shell('python3 /data/gen.py')
       expect([done.exitCode, text(done.stdout)]).toEqual([0, "mine ['gen.py', 'n.txt']\n"])
+      expect(seen.filter(([held]) => held.length > 0)).toEqual([[['/data/n.txt'], false]])
       expect(text(await ws.vfs.read('/data/n.txt'))).toBe('mine')
     } finally {
       await ws.close()
@@ -1215,6 +1220,44 @@ describe('a command on a staged mount', () => {
         ['/data/1'],
         ['/data/2'],
       ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
+    ['aborted', true],
+    ['stopped', false],
+  ] as const)('lands nothing for a reader %s while its output waits', async (_, aborted) => {
+    // A reader that stops early lands what the command held; one aborted while
+    // the output waits closes it too, and lands nothing.
+    const ws = stagedWs()
+    const stage = ws.registry.openStage()
+    if (stage === null) throw new Error('no stage')
+    const unit = { ...currentCaller(), stage }
+    try {
+      await bindCaller(unit, () => ws.dispatch('write', '/data/a', [new TextEncoder().encode('x')]))
+      const output = async function* (): AsyncIterable<Uint8Array> {
+        await Promise.resolve()
+        yield new TextEncoder().encode('a')
+        yield new TextEncoder().encode('b')
+      }
+      const [drained] = await landed(ws.registry, stage, unit, [
+        output(),
+        new IOResult(),
+        new ExecutionNode({ command: 'x' }),
+      ])
+      const reading = new AbortController()
+      await bindCaller({ ...currentCaller(), fileSignal: reading.signal }, async () => {
+        const pulled: AsyncIterator<Uint8Array, undefined> = (
+          drained as AsyncIterable<Uint8Array, undefined>
+        )[Symbol.asyncIterator]()
+        expect(text((await pulled.next()).value ?? null)).toBe('a')
+        if (aborted) reading.abort()
+        await pulled.return?.()
+      })
+      expect(await ws.vfs.exists('/data/a')).toBe(!aborted)
+      expect(stage.size).toBe(0)
     } finally {
       await ws.close()
     }

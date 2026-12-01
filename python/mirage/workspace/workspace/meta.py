@@ -98,6 +98,7 @@ def _landed_entry(file: LandedFile) -> dict[str, JsonValue]:
         "before": before if isinstance(before, str) else None,
         "absent": before is OwnRead.ABSENT,
         "appended": file.appended,
+        "location": file.location,
         "kept": file.kept,
     }
 
@@ -112,7 +113,10 @@ def _landed_from(value: JsonValue) -> LandedFile | None:
         return None
     path, prefix = value.get("path"), value.get("prefix")
     before, kept = value.get("before"), value.get("kept")
+    location = value.get("location")
     if not isinstance(path, str) or not isinstance(prefix, str):
+        return None
+    if not isinstance(location, str):
         return None
     if before is not None and not isinstance(before, str):
         return None
@@ -123,6 +127,7 @@ def _landed_from(value: JsonValue) -> LandedFile | None:
         prefix,
         OwnRead.ABSENT if value.get("absent") is True else before,
         value.get("appended") is True,
+        location,
         kept,
     )
 

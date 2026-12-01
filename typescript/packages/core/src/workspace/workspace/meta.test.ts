@@ -118,9 +118,30 @@ describe('WorkspaceMeta machine starts', () => {
 const LANDING: StagedLanding = {
   unit: 'u1',
   files: [
-    { path: '/s3/a', prefix: '/s3/', before: 'etag-a', appended: false, kept: 'staged:u1/0' },
-    { path: '/s3/b', prefix: '/s3/', before: OwnRead.ABSENT, appended: false, kept: 'staged:u1/1' },
-    { path: '/s3/log', prefix: '/s3/', before: null, appended: true, kept: null },
+    {
+      path: '/s3/a',
+      prefix: '/s3/',
+      before: 'etag-a',
+      appended: false,
+      location: 's3:aws:b',
+      kept: 'staged:u1/0',
+    },
+    {
+      path: '/s3/b',
+      prefix: '/s3/',
+      before: OwnRead.ABSENT,
+      appended: false,
+      location: 's3:aws:b',
+      kept: 'staged:u1/1',
+    },
+    {
+      path: '/s3/log',
+      prefix: '/s3/',
+      before: null,
+      appended: true,
+      location: 's3:aws:b',
+      kept: null,
+    },
   ],
 }
 

@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from mirage.cache.staged.stage import Stage, StagedRoom
+from mirage.context import bind_caller, current_caller, reset_caller
 from mirage.mount.changes import RecentChanges
+from mirage.types import PathSpec
 from mirage.utils.clock import ManualClock
 from mirage.workspace.dispatcher.read_batch import HeldFile, ReadBatch
 
@@ -73,3 +76,19 @@ def test_a_link_changed_since_the_reads_drops_every_held_file():
 def test_a_batch_that_holds_nothing_hands_out_nothing():
     batch = ReadBatch(kept=True)
     assert (batch.holds, batch.take("/r/a")) == (False, None)
+
+
+def test_a_file_the_callers_unit_holds_is_not_handed_out():
+    # The unit wrote the file after the batch read it, so its read is the
+    # stage's, not the bytes the batch holds; a file reached through a link
+    # counts by the name it reached.
+    stage = Stage(StagedRoom(1 << 20))
+    stage.hold(PathSpec.from_str_path("/r/a"), "/r/", b"mine\n", None)
+    stage.hold(PathSpec.from_str_path("/r/real"), "/r/", b"mine\n", None)
+    batch = _batch(RecentChanges(ManualClock(), 1))
+    token = bind_caller(current_caller().changed({"stage": stage}))
+    try:
+        assert batch.take("/r/a") is None
+        assert batch.take("/r/link") is None
+    finally:
+        reset_caller(token)

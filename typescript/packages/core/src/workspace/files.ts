@@ -569,11 +569,29 @@ export class Files {
     // Outside a command the call is one unit of its own: what it writes on a
     // staged mount is held and lands once every file is written, checked
     // against the versions the session read, so a file that changed since
-    // fails every file and none lands.
+    // fails every staged file and none of them lands; a file on another
+    // mount, written already, keeps its answer. The landing stays inside the
+    // batch's admission, so a capture sees all of it or none.
     const outer = currentCaller().stage
     const stage = this.openStage !== null && !outer?.open ? this.openStage() : null
     const writeOut = this.writeOut
     if (stage === null || writeOut === null) return this.writeBatch(files, sessionId)
+    const staged = (): Promise<(Error | null)[]> =>
+      this.writeStaged(files, sessionId, stage, writeOut)
+    return this.admitWrite === null ? staged() : this.admitWrite(staged)
+  }
+
+  /**
+   * Write the files of a `batchWrite` that is a unit of its own, then land
+   * what `stage` held of them; a landing that fails fails only the files it
+   * held. Mirrors Python's `_write_staged`.
+   */
+  private async writeStaged(
+    files: readonly (readonly [string | PathSpec, Uint8Array])[],
+    sessionId: string | undefined,
+    stage: Stage,
+    writeOut: (stage: Stage, caller: Caller) => Promise<void>,
+  ): Promise<(Error | null)[]> {
     let outcomes: (Error | null)[]
     try {
       outcomes = await bindCaller({ ...currentCaller(), stage }, () =>
@@ -583,6 +601,12 @@ export class Files {
       stage.drop()
       throw err
     }
+    const reader = this.namespace === null ? null : this.namespace(sessionId ?? this.sessionId)
+    const pending = files.map(([path], at) => {
+      const virtual = (path instanceof PathSpec ? path : PathSpec.fromStrPath(path)).virtual
+      const followed = reader === null ? virtual : reader.follow(virtual)
+      return outcomes[at] === null && stage.held(followed) !== null
+    })
     try {
       const bound = sessionId ?? this.sessionId
       const land = (): Promise<void> => writeOut(stage, currentCaller())
@@ -590,7 +614,7 @@ export class Files {
     } catch (err) {
       if (!isFsError(err)) throw err
       const failure = err instanceof Error ? err : new Error(String(err))
-      return outcomes.map((outcome) => outcome ?? failure)
+      return outcomes.map((outcome, at) => (pending[at] === true ? failure : outcome))
     }
     return outcomes
   }

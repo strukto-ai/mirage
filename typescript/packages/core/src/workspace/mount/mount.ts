@@ -25,7 +25,7 @@ import type { IndexCacheStore } from '../../cache/index/store.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import type { CacheManager } from '../../cache/manager.ts'
 import type { ReplaceRequest } from '../../cache/types.ts'
-import { type WriteContext } from '../../cache/types.ts'
+import { type Measured, type WriteContext } from '../../cache/types.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   dispatchStat,
@@ -435,6 +435,26 @@ function namedSpec(cmd: Command, cmdName: string): CommandSpec {
   if (cmd.spec.name === cmdName) return cmd.spec
   const spec: CommandSpecInit = cmd.spec
   return new CommandSpec({ ...spec, name: cmdName })
+}
+
+/**
+ * The version a staged landing's file was based on, which its write sends;
+ * null for a file it holds no version for. Mirrors Python's
+ * `_landed_version`.
+ */
+function landedVersion(
+  landing: ReadonlyMap<string, Measured | null>,
+  path: PathSpec,
+): Promise<Measured | null> {
+  return Promise.resolve(landing.get(path.virtual) ?? null)
+}
+
+/** `landedVersion` for several files at once. Mirrors Python's `_landed_versions`. */
+function landedVersions(
+  landing: ReadonlyMap<string, Measured | null>,
+  paths: readonly PathSpec[],
+): Promise<(Measured | null)[]> {
+  return Promise.resolve(paths.map((path) => landing.get(path.virtual) ?? null))
 }
 
 export class MountEntry {
@@ -1887,13 +1907,36 @@ export class MountEntry {
 
   /**
    * What a write through this mount must carry, null when its writes are
-   * unconditional. Bound by both entry points whatever the policy, so an
-   * unconditional mount clears a context an outer command's mount set.
-   * Mirrors Python's `MountEntry.write_context`.
+   * unconditional. A staged mount's writes carry one only while a unit's
+   * landing runs (`landing`, its files' versions by virtual path) on a
+   * backend that can condition a put: each file goes out on the version the
+   * unit's writes were based on, so a change made after the landing's check
+   * is refused by the store itself. Bound by both entry points whatever the
+   * policy, so an unconditional mount clears a context an outer command's
+   * mount set. Mirrors Python's `MountEntry.write_context`.
    */
-  writeContext(): WriteContext | null {
+  writeContext(landing: ReadonlyMap<string, Measured | null> | null = null): WriteContext | null {
     const manager = this.cacheManager
-    if (this.write !== WritePolicy.CONDITIONAL || manager === null) return null
+    if (manager === null) return null
+    if (this.write === WritePolicy.STAGED) {
+      if (landing === null || !this.landsConditioned()) return null
+      return {
+        vfs: this.vfs.name,
+        conditions: writeConditions(this.vfs),
+        creates: createConditions(this.vfs),
+        readVersion: (path) => landedVersion(landing, path),
+        readVersions: (paths) => landedVersions(landing, paths),
+        drop: (path) => manager.invalidate(path, FileChangeKind.UPDATE),
+        keep: (path, version) => manager.keepVersion(path, version),
+        observe: (record) => {
+          manager.observe(record)
+        },
+        lose: (path, version) => {
+          manager.lose(path, version)
+        },
+      }
+    }
+    if (this.write !== WritePolicy.CONDITIONAL) return null
     // One object per manager, so this mount's frames compare equal.
     if (this.writeContextFor?.manager !== manager) {
       const vfs = this.vfs
@@ -1925,6 +1968,15 @@ export class MountEntry {
   }
 
   /**
+   * Whether a unit's landing on this staged mount sends each file's version
+   * with its write: the backend can condition a put. Mirrors Python's
+   * `MountEntry.lands_conditioned`.
+   */
+  landsConditioned(): boolean {
+    return this.write === WritePolicy.STAGED && writeConditions(this.vfs).includes('put')
+  }
+
+  /**
    * `caller` running on this mount: its records name this mount, its writes
    * are checked against this mount's write context and its reads keep this
    * mount's revision pins.
@@ -1934,7 +1986,7 @@ export class MountEntry {
     return {
       ...caller,
       recording: caller.recording === null ? null : { ...caller.recording, mountId: this.mountId },
-      write: { prefix: this.prefix, context: this.writeContext() },
+      write: { prefix: this.prefix, context: this.writeContext(caller.landingVersions) },
       revisions: { map: this.revisions.size > 0 ? this.revisions : null },
     }
   }
@@ -2445,10 +2497,13 @@ export class MountEntry {
   /**
    * Whether a write here may join a batch: the VFS writes one (`batchWrite`)
    * and the mount's writes carry no condition, as a conditional write's
-   * version is checked file by file. Mirrors Python's `batches_write`.
+   * version, and a staged landing's, is checked file by file. Mirrors
+   * Python's `batches_write`.
    */
   batchesWrite(): boolean {
-    return this.vfs.supports('batchWrite') && this.writeContext() === null
+    return (
+      this.vfs.supports('batchWrite') && this.writeContext() === null && !this.landsConditioned()
+    )
   }
 
   /**

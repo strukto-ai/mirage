@@ -22,9 +22,10 @@ def rewritten(name: str, current: bytes, data: bytes, at: int) -> bytes:
     """The whole content a write leaves a file holding ``current``.
 
     As the syscalls do: an append adds ``data`` at the end, a pwrite lays
-    it over the bytes at ``at`` with zeros filling any gap past the end,
-    a truncate cuts the file to ``at`` bytes or pads it with zeros, and a
-    create leaves what is there.
+    it over the bytes at ``at`` with zeros filling any gap past the end
+    (one of no bytes leaves the file as it is), a truncate cuts the file
+    to ``at`` bytes or pads it with zeros, and a create leaves what is
+    there.
 
     Args:
         name (str): the write: ``append``, ``pwrite``, ``truncate`` or
@@ -36,10 +37,33 @@ def rewritten(name: str, current: bytes, data: bytes, at: int) -> bytes:
     if name == "append":
         return current + data
     if name == "pwrite":
+        if not data:
+            return current
         padded = current.ljust(at, b"\0")
         return padded[:at] + data + padded[at + len(data) :]
     if name == "truncate":
         return current[:at].ljust(at, b"\0")
+    return current
+
+
+def rewritten_size(name: str, current: int, data: int, at: int) -> int:
+    """The length ``rewritten`` leaves a file of ``current`` bytes, known
+    before its bytes are made; with ``current`` 0 for a length not known,
+    the least it can leave.
+
+    Args:
+        name (str): the write: ``append``, ``pwrite``, ``truncate`` or
+            ``create``.
+        current (int): the file's length before it, 0 when not known.
+        data (int): the length of the bytes it writes.
+        at (int): a pwrite's offset or a truncate's length.
+    """
+    if name == "append":
+        return current + data
+    if name == "pwrite":
+        return max(current, at + data) if data else current
+    if name == "truncate":
+        return at
     return current
 
 

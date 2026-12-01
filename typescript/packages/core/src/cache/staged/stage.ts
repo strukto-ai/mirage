@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { edquot } from '../../errors/fs.ts'
+import { KeyLock } from '../lock.ts'
 import type { PathSpec, Visibility } from '../../types.ts'
 import { underPath } from '../../utils/key_prefix.ts'
 import type { Measured } from '../types.ts'
@@ -28,6 +29,12 @@ declare module '../../context/session_context.ts' {
      * once.
      */
     readonly stage: Stage | null
+    /**
+     * The versions the files of the staged landing running were based on, by
+     * virtual path, which their writes send as a conditional write sends the
+     * session's; null outside a landing.
+     */
+    readonly landingVersions: ReadonlyMap<string, Measured | null> | null
   }
 }
 
@@ -45,8 +52,13 @@ export class StagedRoom {
    * shrinks a held file gives its bytes back instead.
    */
   take(size: number, path: PathSpec): void {
-    if (size > 0 && this.held + size > this.limit) throw edquot(path)
+    this.check(size, path)
     this.held += size
+  }
+
+  /** Refuse with EDQUOT a write that would add `size` bytes past the limit, holding nothing. */
+  check(size: number, path: PathSpec): void {
+    if (size > 0 && this.held + size > this.limit) throw edquot(path)
   }
 
   /** Give back `size` bytes a unit no longer holds. */
@@ -66,6 +78,7 @@ export class StagedRoom {
  */
 export class Stage {
   private readonly files_ = new Map<string, StagedFile>()
+  private readonly writes = new KeyLock()
   private closed = false
 
   constructor(private readonly room: StagedRoom) {}
@@ -97,6 +110,26 @@ export class Stage {
   drop(): void {
     this.closed = true
     this.release(this.files())
+  }
+
+  /**
+   * Run `fn` holding the unit's file at `virtual` for one write, so two writes
+   * of it at once each build on what the other left. Mirrors Python's
+   * `Stage.writing`.
+   */
+  writing<T>(virtual: string, fn: () => Promise<T>): Promise<T> {
+    return this.writes.withLock(virtual, fn)
+  }
+
+  /**
+   * Refuse with EDQUOT, before its bytes are made, a write that would leave
+   * the unit holding `size` bytes for `path` past the workspace's
+   * `staged_limit`; what it holds there now is given back first. Mirrors
+   * Python's `Stage.ensure_room`.
+   */
+  ensureRoom(path: PathSpec, size: number): void {
+    const old = this.files_.get(path.virtual)
+    this.room.check(size - (old === undefined ? 0 : old.data.byteLength), path)
   }
 
   /** The file the unit holds at `virtual`, null when it holds none there. */

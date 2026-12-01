@@ -22,6 +22,7 @@ from collections.abc import (
     Awaitable,
     Iterable,
     Iterator,
+    Mapping,
     Sequence,
 )
 from contextlib import (
@@ -55,7 +56,12 @@ from mirage.cache.index.lock import index_lock
 from mirage.cache.index.ram import ListingCheckStore
 from mirage.cache.index.store import IndexCacheStore
 from mirage.cache.manager import CacheManager
-from mirage.cache.types import AnyWrite, ReplaceRequest, WriteContext
+from mirage.cache.types import (
+    AnyWrite,
+    Measured,
+    ReplaceRequest,
+    WriteContext,
+)
 from mirage.commands.builtin.utils.links import dispatch_of, link_view
 from mirage.commands.builtin.utils.paths import (
     dispatch_stat,
@@ -350,6 +356,33 @@ def _handed_on(
     if names is None or "index" in names:
         handed["index"] = index
     return handed
+
+
+async def _landed_version(
+    landing: Mapping[str, Measured | None], path: PathSpec
+) -> Measured | None:
+    """The version a staged landing's file was based on, which its write
+    sends; None for a file it holds no version for.
+
+    Args:
+        landing (Mapping[str, Measured | None]): the landing's versions,
+            by virtual path.
+        path (PathSpec): the file written.
+    """
+    return landing.get(path.virtual)
+
+
+async def _landed_versions(
+    landing: Mapping[str, Measured | None], paths: list[PathSpec]
+) -> list[Measured | None]:
+    """``_landed_version`` for several files at once.
+
+    Args:
+        landing (Mapping[str, Measured | None]): the landing's versions,
+            by virtual path.
+        paths (list[PathSpec]): the files written.
+    """
+    return [landing.get(path.virtual) for path in paths]
 
 
 async def _tree_root(
@@ -1263,26 +1296,54 @@ class MountEntry:
                         return result
                 return None, IOResult()
 
-    def write_context(self) -> WriteContext | None:
+    def write_context(
+        self, landing: Mapping[str, Measured | None] | None = None
+    ) -> WriteContext | None:
         """What a write through this mount must carry, None when its writes
         are unconditional.
 
+        A staged mount's writes carry one only while a unit's landing runs
+        on a backend that can condition a put: each file goes out on the
+        version the unit's writes were based on, so a change made after
+        the landing's check is refused by the store itself.
+
         Pushed by both entry points whatever the policy, so an unconditional
         mount clears a context an outer command's mount set.
+
+        Args:
+            landing (Mapping[str, Measured | None] | None): the versions
+                the files of the staged landing running were based on, by
+                virtual path; None outside one.
         """
         manager = self.cache_manager
-        if self.write is not WritePolicy.CONDITIONAL or manager is None:
+        if manager is None:
+            return None
+        read_version = manager.read_version
+        read_versions = manager.read_versions
+        if self.write is WritePolicy.STAGED:
+            if landing is None or not self.lands_conditioned():
+                return None
+            read_version = functools.partial(_landed_version, landing)
+            read_versions = functools.partial(_landed_versions, landing)
+        elif self.write is not WritePolicy.CONDITIONAL:
             return None
         return WriteContext(
             vfs=self.vfs.name,
             conditions=write_conditions(self.vfs),
             creates=create_conditions(self.vfs),
-            read_version=manager.read_version,
-            read_versions=manager.read_versions,
+            read_version=read_version,
+            read_versions=read_versions,
             drop=lambda path: manager.invalidate(path, FileChangeKind.UPDATE),
             keep=manager.keep_version,
             observe=manager.observe,
             lose=manager.lose,
+        )
+
+    def lands_conditioned(self) -> bool:
+        """Whether a unit's landing on this staged mount sends each file's
+        version with its write: the backend can condition a put."""
+        return self.write is WritePolicy.STAGED and "put" in write_conditions(
+            self.vfs
         )
 
     async def _pick_handlers(
@@ -2847,7 +2908,7 @@ class MountEntry:
                 else dataclasses.replace(
                     caller.recorder, mount_id=self.mount_id
                 ),
-                "write_context": self.write_context(),
+                "write_context": self.write_context(caller.landing_versions),
             }
         )
 
@@ -2980,9 +3041,12 @@ class MountEntry:
     def batches_write(self) -> bool:
         """Whether a write here may join a batch: the VFS writes one
         (``batch_write``) and the mount's writes carry no condition, as
-        a conditional write's version is checked file by file."""
+        a conditional write's version, and a staged landing's, is checked
+        file by file."""
         return (
-            self.vfs.supports("batch_write") and self.write_context() is None
+            self.vfs.supports("batch_write")
+            and self.write_context() is None
+            and not self.lands_conditioned()
         )
 
     async def batch_write(self, files: list[tuple[str, bytes]]) -> None:

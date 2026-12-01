@@ -144,9 +144,13 @@ async def test_a_machine_named_proto_lists_its_start(tmp_path):
 LANDING = StagedLanding(
     "u1",
     (
-        LandedFile("/s3/a", "/s3/", "etag-a", False, "staged:u1/0"),
-        LandedFile("/s3/b", "/s3/", OwnRead.ABSENT, False, "staged:u1/1"),
-        LandedFile("/s3/log", "/s3/", None, True, None),
+        LandedFile(
+            "/s3/a", "/s3/", "etag-a", False, "s3:aws:b", "staged:u1/0"
+        ),
+        LandedFile(
+            "/s3/b", "/s3/", OwnRead.ABSENT, False, "s3:aws:b", "staged:u1/1"
+        ),
+        LandedFile("/s3/log", "/s3/", None, True, "s3:aws:b", None),
     ),
 )
 
