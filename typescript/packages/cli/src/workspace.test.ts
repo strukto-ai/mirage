@@ -219,6 +219,10 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         req.socket.destroy()
         return
       }
+      if (req.method === 'DELETE' && url.endsWith('/moved')) {
+        res.writeHead(302, { 'content-type': 'text/html' }).end('<html></html>')
+        return
+      }
       if (req.method === 'DELETE' && url.endsWith('/proxied')) {
         res.writeHead(200, { 'content-type': 'text/html' }).end('<html>ok</html>')
         return
@@ -415,6 +419,65 @@ describe('mirage workspace delete', () => {
       expect(seen.map((s) => s.url)).toContain('/v1/workspaces/b')
       expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'proxied' }, { id: 'b' }] })
       expect(stderr).toMatch(/^dropped: fetch failed: .+\n$/)
+    } finally {
+      server.close()
+    }
+  })
+
+  it('reports a redirect as a failure', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(['workspace', 'delete', 'a', 'moved'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(2)
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }] })
+      expect(stderr).toBe('moved: error 302: <html></html>\n')
+    } finally {
+      server.close()
+    }
+  })
+
+  it('sends ten at once and keeps the given order', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const ids = Array.from({ length: 12 }, (_, i) => `w${String(i)}`)
+    const held = new Map<string, () => void>()
+    let inFlight = 0
+    let peak = 0
+    const server = createServer((req, res) => {
+      if (req.method !== 'DELETE') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}')
+        return
+      }
+      const id = (req.url ?? '').split('/').at(-1) ?? ''
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      const answer = (): void => {
+        inFlight -= 1
+        res.writeHead(204).end()
+      }
+      if (Number(id.slice(1)) >= 10) {
+        answer()
+        if (id === 'w11') held.get('w0')?.()
+        return
+      }
+      held.set(id, answer)
+      if (held.size === 10) for (const [k, release] of held) if (k !== 'w0') release()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const url = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`
+    try {
+      const { code, stdout } = await runCli(['workspace', 'delete', ...ids], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(0)
+      expect(peak).toBe(10)
+      expect(JSON.parse(stdout)).toEqual({ items: ids.map((id) => ({ id })) })
     } finally {
       server.close()
     }

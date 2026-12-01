@@ -17,7 +17,8 @@ import { dirname, resolve } from 'node:path'
 import type { JsonValue } from '@struktoai/mirage-core/types'
 import { newWorkspaceId } from '@struktoai/mirage-core/utils/ids'
 import type { Command } from 'commander'
-import { makeClient } from './client.ts'
+import { boundedMap } from '@struktoai/mirage-core/concurrency/limiter'
+import { type DaemonClient, makeClient } from './client.ts'
 import { keepPolicyNames } from './policy.ts'
 import { header, isLocalUrl, resolveWorkspace } from './settings.ts'
 import {
@@ -602,38 +603,37 @@ async function getCmd(id: string, opts: { verbose?: boolean }): Promise<void> {
 }
 
 /**
- * Delete each workspace in turn, going on past a failure; each failure is
- * reported on stderr and the command then exits 2.
+ * Delete up to `DELETE_CONCURRENCY` workspaces at a time, going on past a
+ * failure. Results and failures are reported in the order the ids were
+ * given; any failure makes the command exit 2.
  */
 async function deleteCmd(ids: string[]): Promise<void> {
   const c = makeClient()
   await c.ensureRunning({ allowSpawn: false })
-  const deleted: Record<string, unknown>[] = []
-  let failed = 0
-  for (const id of ids) {
-    let r: Response
-    let text: string
-    try {
-      r = await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`)
-      text = await r.text()
-    } catch (e) {
-      failed += 1
-      const err = e as Error
-      const reason =
-        err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message
-      process.stderr.write(`${id}: ${reason}\n`)
-      continue
-    }
-    if (r.status >= 400) {
-      failed += 1
-      process.stderr.write(`${id}: error ${String(r.status)}: ${errorMessage(text)}\n`)
-      continue
-    }
-    deleted.push({ id, ...deletedBody(text) })
-  }
+  const outcomes = await boundedMap(ids, (id) => deleteOne(c, id), DELETE_CONCURRENCY)
+  const deleted = outcomes.filter((o): o is Record<string, unknown> => typeof o !== 'string')
+  for (const o of outcomes) if (typeof o === 'string') process.stderr.write(`${o}\n`)
   if (deleted.length > 0) header(`deleted ${deletedNames(deleted)}`)
   emit({ items: deleted }, formatDeleted)
-  if (failed > 0) process.exitCode = 2
+  if (deleted.length < outcomes.length) process.exitCode = 2
+}
+
+const DELETE_CONCURRENCY = 10
+
+/** Delete one workspace: its item when deleted, else the line to report on stderr. */
+async function deleteOne(c: DaemonClient, id: string): Promise<Record<string, unknown> | string> {
+  let r: Response
+  let text: string
+  try {
+    r = await c.request('DELETE', `/v1/workspaces/${encodeURIComponent(id)}`)
+    text = await r.text()
+  } catch (e) {
+    const err = e as Error
+    const reason = err.cause instanceof Error ? `${err.message}: ${err.cause.message}` : err.message
+    return `${id}: ${reason}`
+  }
+  if (!r.ok) return `${id}: error ${String(r.status)}: ${errorMessage(text)}`
+  return { id, ...deletedBody(text) }
 }
 
 /**

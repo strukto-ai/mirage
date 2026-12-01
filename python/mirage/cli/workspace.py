@@ -16,7 +16,9 @@ import codecs
 import json
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 from urllib.parse import quote
@@ -25,7 +27,8 @@ import httpx
 import typer
 import yaml
 
-from mirage.cli.client import make_client
+from mirage.cli.client import DaemonClient, make_client
+from mirage.cli.credentials import LoginError
 from mirage.cli.output import (
     emit,
     error_message,
@@ -463,36 +466,50 @@ def delete_cmd(
 ) -> None:
     """Stop and remove one or more workspaces.
 
-    Deletes them one at a time and goes on past a failure; each failure
-    is reported on stderr and the command then exits 2.
+    Deletes up to ``DELETE_CONCURRENCY`` at a time and goes on past a
+    failure. Results and failures are reported in the order the ids were
+    given; any failure makes the command exit 2.
     """
-    deleted: list[dict[str, Any]] = []
-    failed = 0
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
-        for workspace_id in workspace_ids:
-            try:
-                r = client.request(
-                    "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
-                )
-            except httpx.HTTPError as exc:
-                failed += 1
-                typer.echo(f"{workspace_id}: {exc}", err=True)
-                continue
-            if r.status_code >= 400:
-                failed += 1
-                typer.echo(
-                    f"{workspace_id}: error {r.status_code}: "
-                    f"{error_message(r.text)}",
-                    err=True,
-                )
-                continue
-            deleted.append({"id": workspace_id, **_deleted_body(r)})
+        with ThreadPoolExecutor(max_workers=DELETE_CONCURRENCY) as pool:
+            outcomes = list(
+                pool.map(partial(_delete_one, client), workspace_ids)
+            )
+    deleted = [o for o in outcomes if isinstance(o, dict)]
+    for error in (o for o in outcomes if isinstance(o, str)):
+        typer.echo(error, err=True)
     if deleted:
         header(f"deleted {_deleted_names(deleted)}")
     emit({"items": deleted}, human=_format_deleted)
-    if failed:
+    if len(deleted) < len(outcomes):
         raise typer.Exit(code=2)
+
+
+DELETE_CONCURRENCY = 10
+
+
+def _delete_one(
+    client: DaemonClient, workspace_id: str
+) -> dict[str, Any] | str:
+    """Delete one workspace: its item when deleted, else the line to
+    report on stderr.
+
+    Args:
+        client (DaemonClient): the client every delete shares.
+        workspace_id (str): the workspace to delete.
+    """
+    try:
+        r = client.request(
+            "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
+        )
+    except (httpx.HTTPError, LoginError) as exc:
+        return f"{workspace_id}: {exc}"
+    if not 200 <= r.status_code < 300:
+        return (
+            f"{workspace_id}: error {r.status_code}: {error_message(r.text)}"
+        )
+    return {"id": workspace_id, **_deleted_body(r)}
 
 
 def _deleted_body(r: httpx.Response) -> dict[str, Any]:

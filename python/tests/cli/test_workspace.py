@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import threading
 import uuid
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ from click import unstyle
 from typer.testing import CliRunner
 
 from mirage.cli import workspace as workspace_cli
+from mirage.cli.credentials import LoginError
 from mirage.cli.settings import DaemonSettings
 from mirage.cli.workspace import (
     _format_asks,
@@ -119,6 +122,7 @@ class _FakeClient:
     def __init__(self, answer: _FakeResponse) -> None:
         self.answer = answer
         self.answers: dict[str, _FakeResponse] = {}
+        self.before: Callable[[str], None] | None = None
         self.settings = DaemonSettings()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -141,6 +145,8 @@ class _FakeClient:
                 for name, part in files.items()
             }
         self.calls.append((method, path, kwargs))
+        if self.before is not None:
+            self.before(path)
         if path.endswith("/dropped"):
             raise httpx.RemoteProtocolError(
                 "Server disconnected without sending a response."
@@ -946,3 +952,53 @@ def test_asks_and_lines_read_as_tables():
     ]
     assert _format_lines([]) == "No lines."
     assert _format_workspace_list([]) == "No workspaces."
+
+
+def test_delete_reports_a_redirect_and_a_login_error_as_failures(fake):
+    fake.answer = _FakeResponse(204, b"")
+    fake.answers["/v1/workspaces/moved"] = _FakeResponse(302, b"<html></html>")
+
+    def refuse(path: str) -> None:
+        if path.endswith("/expired"):
+            raise LoginError("the login ended")
+
+    fake.before = refuse
+    result = CliRunner().invoke(
+        workspace_cli.app, ["delete", "a", "moved", "expired", "b"]
+    )
+    assert result.exit_code == 2
+    assert json.loads(result.stdout) == {"items": [{"id": "a"}, {"id": "b"}]}
+    assert result.stderr == (
+        "moved: error 302: <html></html>\nexpired: the login ended\n"
+    )
+
+
+def test_delete_sends_ten_at_once_and_keeps_the_given_order(fake):
+    fake.answer = _FakeResponse(204, b"")
+    ids = [f"w{i}" for i in range(12)]
+    ten_in_flight = threading.Barrier(workspace_cli.DELETE_CONCURRENCY)
+    last_sent = threading.Event()
+    lock = threading.Lock()
+    in_flight = 0
+    peak = 0
+
+    def hold(path: str) -> None:
+        nonlocal in_flight, peak
+        with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        if path.endswith("/w11"):
+            last_sent.set()
+        elif path.endswith("/w0"):
+            ten_in_flight.wait(timeout=10)
+            assert last_sent.wait(timeout=10)
+        elif int(path.rsplit("w", 1)[1]) < 10:
+            ten_in_flight.wait(timeout=10)
+        with lock:
+            in_flight -= 1
+
+    fake.before = hold
+    result = CliRunner().invoke(workspace_cli.app, ["delete", *ids])
+    assert result.exit_code == 0, result.output
+    assert peak == workspace_cli.DELETE_CONCURRENCY
+    assert json.loads(result.stdout) == {"items": [{"id": i} for i in ids]}
