@@ -14,6 +14,7 @@
 
 import asyncio
 import base64
+import errno
 import re
 import threading
 from collections.abc import Iterator
@@ -523,6 +524,14 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
     """Run ``fake`` on its own thread and loop, and yield it with ``url``
     and ``object_url`` set.
 
+    The objects' ``localhost`` resolves to ``::1`` first on most hosts, so
+    the fake listens there too, at the same port: a listener another
+    process holds on ``[::1]`` at that port would otherwise take the
+    object requests and reset them. A port taken on ``::1`` is given up
+    for another; a host with no IPv6 loopback, where asyncio binds no
+    address and names no errno, has only ``127.0.0.1``. A fake that
+    cannot start raises here rather than leave the test waiting.
+
     Args:
         fake (FakeDrive9 | None): the file system to serve; empty if None.
     """
@@ -530,24 +539,47 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
     loop = asyncio.new_event_loop()
     ready = threading.Event()
     runner = web.AppRunner(_app(fake))
+    failed: list[BaseException] = []
 
     async def start() -> None:
         await runner.setup()
-        site = web.TCPSite(runner, "127.0.0.1", 0)
-        await site.start()
-        port = site._server.sockets[0].getsockname()[1]
+        while True:
+            site = web.TCPSite(runner, "127.0.0.1", 0)
+            await site.start()
+            port = site._server.sockets[0].getsockname()[1]
+            loopback6 = web.TCPSite(runner, "::1", port)
+            try:
+                await loopback6.start()
+            except OSError as exc:
+                await loopback6.stop()
+                if exc.errno == errno.EADDRINUSE:
+                    await site.stop()
+                    continue
+                if exc.errno is not None:
+                    raise
+            break
         fake.url = f"http://127.0.0.1:{port}"
         fake.object_url = f"http://localhost:{port}"
 
     def run() -> None:
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(start())
-        ready.set()
+        try:
+            loop.run_until_complete(start())
+        except BaseException as exc:
+            failed.append(exc)
+            return
+        finally:
+            ready.set()
         loop.run_forever()
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     ready.wait()
+    if failed:
+        thread.join()
+        loop.run_until_complete(runner.cleanup())
+        loop.close()
+        raise failed[0]
     try:
         yield fake
     finally:

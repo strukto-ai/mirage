@@ -459,11 +459,15 @@ async def test_ampersand_inside_a_body_launches_a_job_with_status_zero(line):
 
 @pytest.mark.asyncio
 async def test_loop_body_jobs_are_still_running_when_the_loop_ends():
+    # The later job sleeps longer, so it ends last: bash leaves the job `$!`
+    # names listed for one `jobs` when it ended while another still ran,
+    # and two equal sleeps raced on which ended first (bash 5.2.37 on
+    # debian:stable-slim prints `[2]   Done` then).
     ws = _workspace()
-    res = await ws.shell("for i in 1 2; do sleep 0.3 & done; jobs")
+    res = await ws.shell("for i in 3 6; do sleep 0.$i & done; jobs")
     assert res.stdout == (
-        b"[1]-  Running                 sleep 0.3 &\n"
-        b"[2]+  Running                 sleep 0.3 &\n"
+        b"[1]-  Running                 sleep 0.$i &\n"
+        b"[2]+  Running                 sleep 0.$i &\n"
     )
     await ws.shell("wait")
     assert (await ws.shell("jobs")).stdout == b""

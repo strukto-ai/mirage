@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { createServer } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
 import { makeAccessor, serve, type FakeDrive9 } from '../../../tests/core/tidb_filesystem/drive9.ts'
@@ -227,5 +228,40 @@ describe('move', () => {
     drive9.files.set('/root/你好 x.txt', ENC.encode('hi'))
     await move(accessor, '/root/你好 x.txt', '/root/moved.txt')
     expect([...drive9.files.keys()]).toEqual(['/root/moved.txt'])
+  })
+})
+
+// Whether the host has an IPv6 loopback to listen on.
+async function hasLoopback6(): Promise<boolean> {
+  const probe = createServer()
+  const ok = await new Promise<boolean>((resolve) => {
+    probe.once('error', () => {
+      resolve(false)
+    })
+    probe.listen(0, '::1', () => {
+      resolve(true)
+    })
+  })
+  if (ok)
+    await new Promise<void>((resolve) =>
+      probe.close(() => {
+        resolve()
+      }),
+    )
+  return ok
+}
+
+// The objects' `localhost` resolves to ::1 first on most hosts. A fake that
+// held only 127.0.0.1 let another process's listener on [::1] at its port take
+// the object reads and reset them (a part read of an append failed with
+// `Connection reset by peer` on CI, 2026-12-01). Twin of
+// test_the_fake_serves_objects_on_each_address_localhost_names.
+describe('the drive9 fake', () => {
+  it('serves objects on each address localhost names', async (ctx) => {
+    if (!(await hasLoopback6())) ctx.skip()
+    drive9.files.set('/root/o.bin', ENC.encode('object'))
+    const port = drive9.objectUrl.slice(drive9.objectUrl.lastIndexOf(':') + 1)
+    const res = await fetch(`http://[::1]:${port}/s3/objects/root/o.bin`)
+    expect([res.status, new TextDecoder().decode(await res.arrayBuffer())]).toEqual([200, 'object'])
   })
 })
