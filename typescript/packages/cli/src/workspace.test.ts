@@ -210,6 +210,12 @@ async function fakeServer(): Promise<{ url: string; seen: Seen[]; server: Server
         return
       }
       // As the console answers a delete: no body.
+      if (req.method === 'DELETE' && url.endsWith('/missing')) {
+        res
+          .writeHead(404, { 'content-type': 'application/json' })
+          .end('{"error":{"code":"not_found","message":"no workspace missing"}}')
+        return
+      }
       if (req.method === 'DELETE') {
         res.writeHead(204).end()
         return
@@ -360,7 +366,29 @@ describe('mirage workspace delete', () => {
       })
       expect(code).toBe(0)
       expect(seen[0]).toMatchObject({ method: 'DELETE', url: '/v1/workspaces/my-ws' })
-      expect(JSON.parse(stdout)).toEqual({ id: 'my-ws' })
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'my-ws' }] })
+    } finally {
+      server.close()
+    }
+  })
+
+  it('deletes every id given, goes on past a failure and exits 2', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'mirage-delete-'))
+    tempDirs.push(home)
+    const { url, seen, server } = await fakeServer()
+    try {
+      const { code, stdout, stderr } = await runCli(['workspace', 'delete', 'a', 'missing', 'b'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(code).toBe(2)
+      expect(seen.map((s) => s.url)).toEqual([
+        '/v1/workspaces/a',
+        '/v1/workspaces/missing',
+        '/v1/workspaces/b',
+      ])
+      expect(JSON.parse(stdout)).toEqual({ items: [{ id: 'a' }, { id: 'b' }] })
+      expect(stderr).toBe('missing: error 404: no workspace missing\n')
     } finally {
       server.close()
     }
@@ -638,6 +666,7 @@ const ROUTES: Record<string, unknown> = {
     answers: [{ kind: 'deny', reason: 'no disk mounts', policy: 'NoDisk' }],
   },
   'DELETE /v1/workspaces/w': {},
+  'DELETE /v1/workspaces/v': {},
   'GET /v1/workspaces/w/snapshot': 'TAR',
   'POST /v1/workspaces/w/snapshot': { id: 'w', key: 'a.tar', size: 3 },
 }
@@ -798,6 +827,7 @@ describe('the workspace commands on a terminal', () => {
         '[deny: no disk mounts]\n  NoDisk: deny: no disk mounts\n',
       )
       expect(await out('delete', 'w')).toBe('Deleted workspace w.\n')
+      expect(await out('delete', 'w', 'v')).toBe('Deleted workspace w.\nDeleted workspace v.\n')
       const tar = join(dir, 'w.tar')
       expect(await out('snapshot', 'w', tar)).toBe(`Snapshot w -> ${tar} (3 bytes).\n`)
       expect(readFileSync(tar, 'utf-8')).toBe('TAR')

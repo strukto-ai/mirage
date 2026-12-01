@@ -209,7 +209,7 @@ a `workspace_id`.
 | `mirage workspace create CONFIG --explain` | Show what the [server policies](/home/access/http#server-policies) say of the config, and create nothing. |
 | `mirage workspace list` | List workspaces, running and stopped, with the status of each. |
 | `mirage workspace get ID [--verbose]` | Show its status, mounts and sessions. A stopped workspace shows the mounts its config names and no sessions. |
-| `mirage workspace delete ID` | Delete a workspace, running or stopped, with its state and config. |
+| `mirage workspace delete ID...` | Delete one or more workspaces, running or stopped, with their state and config. A failed delete is reported and the rest still go; the command then exits 2. |
 | `mirage workspace stop ID` | Stop a workspace and keep its state and config. A `ram` mount, and the sessions on a `ram` store, come back empty. Stopping a stopped workspace does nothing. |
 | `mirage workspace start ID` | Start a stopped workspace again from the config it was created with. Starting a running workspace does nothing. |
 | `mirage workspace logs [-w ID] [-s S] [--limit N] [--after CURSOR] [--jsonl]` | Show completed commands newest first, with cursor pagination. `--jsonl` exports all retained matching commands oldest first. |

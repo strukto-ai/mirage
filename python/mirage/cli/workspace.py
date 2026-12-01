@@ -26,6 +26,7 @@ import yaml
 from mirage.cli.client import make_client
 from mirage.cli.output import (
     emit,
+    error_message,
     fail,
     format_age,
     format_table,
@@ -453,20 +454,50 @@ def get_cmd(
 
 
 @app.command("delete")
-def delete_cmd(workspace_id: str = typer.Argument(...)) -> None:
-    """Stop and remove a workspace."""
+def delete_cmd(
+    workspace_ids: list[str] = typer.Argument(..., help="Workspace ids."),
+) -> None:
+    """Stop and remove one or more workspaces.
+
+    Deletes them one at a time and goes on past a failure; each failure
+    is reported on stderr and the command then exits 2.
+    """
+    deleted: list[dict[str, Any]] = []
+    failed = 0
     with make_client() as client:
         client.ensure_running(allow_spawn=False)
-        r = client.request(
-            "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
-        )
-    # A delete answers 204 with no body, so the id is the one given.
-    deleted = cast(dict[str, Any], handle_response(r))
-    header(f"deleted {workspace_id}")
-    emit(
-        {"id": workspace_id, **deleted},
-        human=lambda _: f"Deleted workspace {workspace_id}.",
-    )
+        for workspace_id in workspace_ids:
+            r = client.request(
+                "DELETE", f"/v1/workspaces/{quote(workspace_id, safe='')}"
+            )
+            if r.status_code >= 400:
+                failed += 1
+                typer.echo(
+                    f"{workspace_id}: error {r.status_code}: "
+                    f"{error_message(r.text)}",
+                    err=True,
+                )
+                continue
+            body = cast(dict[str, Any], r.json()) if r.content else {}
+            deleted.append({"id": workspace_id, **body})
+    if deleted:
+        header(f"deleted {_deleted_names(deleted)}")
+    emit({"items": deleted}, human=_format_deleted)
+    if failed:
+        raise typer.Exit(code=2)
+
+
+def _deleted_names(deleted: list[dict[str, Any]]) -> str:
+    if len(deleted) == 1:
+        return cast(str, deleted[0]["id"])
+    return f"{len(deleted)} workspaces"
+
+
+def _format_deleted(answer: dict[str, Any]) -> str:
+    items = cast(list[dict[str, Any]], answer["items"])
+    if not items:
+        return "No workspace deleted."
+    return "\n".join(f"Deleted workspace {d['id']}." for d in items)
 
 
 @app.command("stop")

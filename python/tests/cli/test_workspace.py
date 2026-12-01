@@ -107,6 +107,10 @@ class _FakeResponse:
         self.status_code = status_code
         self.content = content
 
+    @property
+    def text(self) -> str:
+        return self.content.decode()
+
     def json(self) -> Any:
         return json.loads(self.content)
 
@@ -114,6 +118,7 @@ class _FakeResponse:
 class _FakeClient:
     def __init__(self, answer: _FakeResponse) -> None:
         self.answer = answer
+        self.answers: dict[str, _FakeResponse] = {}
         self.settings = DaemonSettings()
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
 
@@ -136,7 +141,7 @@ class _FakeClient:
                 for name, part in files.items()
             }
         self.calls.append((method, path, kwargs))
-        return self.answer
+        return self.answers.get(path, self.answer)
 
 
 @pytest.fixture()
@@ -405,7 +410,26 @@ def test_delete_names_the_workspace_when_the_answer_has_no_body(fake):
     result = _invoke("delete", "my-ws")
     assert result.exit_code == 0, result.output
     assert fake.calls[0][:2] == ("DELETE", "/v1/workspaces/my-ws")
-    assert json.loads(result.output) == {"id": "my-ws"}
+    assert json.loads(result.output) == {"items": [{"id": "my-ws"}]}
+
+
+def test_delete_goes_on_past_a_failure_and_exits_2(fake):
+    fake.answer = _FakeResponse(204, b"")
+    fake.answers["/v1/workspaces/missing"] = _FakeResponse(
+        404,
+        b'{"error": {"code": "not_found", "message": "no workspace missing"}}',
+    )
+    result = CliRunner().invoke(
+        workspace_cli.app, ["delete", "a", "missing", "b"]
+    )
+    assert result.exit_code == 2
+    assert [c[1] for c in fake.calls] == [
+        "/v1/workspaces/a",
+        "/v1/workspaces/missing",
+        "/v1/workspaces/b",
+    ]
+    assert json.loads(result.stdout) == {"items": [{"id": "a"}, {"id": "b"}]}
+    assert result.stderr == "missing: error 404: no workspace missing\n"
 
 
 def test_the_list_shows_each_workspace_status():
