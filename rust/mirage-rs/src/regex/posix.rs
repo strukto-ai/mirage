@@ -576,11 +576,13 @@ impl Literal {
     }
 
     /// The first place at or after where the search started that the text
-    /// occurs in `hay`, a step for each byte read. With steps for the
-    /// whole text, a substring search reads a window as long as the steps
-    /// left; with fewer, the bytes go one at a time, keeping how much of
-    /// the text the last ones spell, so a text longer than a call's steps
-    /// still moves on. Out of steps, the search goes on where it stopped.
+    /// occurs in `hay`, a step for each byte read. With steps for twice the
+    /// text, a substring search reads a window as long as the steps left,
+    /// which moves the search on by more than half of it; with fewer, it
+    /// compares a byte at a time, a step for each comparison, keeping how
+    /// much of the text the last bytes spell, so a text longer than a
+    /// call's steps still moves on. Out of steps, the search goes on where
+    /// it stopped.
     fn find(&mut self, hay: &[u8], budget: &mut u64) -> Step<Option<(usize, usize)>> {
         let text = self.finder.needle();
         let width = text.len();
@@ -593,7 +595,7 @@ impl Literal {
                 return Step::Paused;
             }
             let room = usize::try_from(*budget).unwrap_or(usize::MAX);
-            if room >= width {
+            if room / 2 >= width {
                 let window = (hay.len() - from).min(room);
                 self.matched = 0;
                 if let Some(found) = self.finder.find(&hay[from..from + window]) {
@@ -604,17 +606,17 @@ impl Literal {
                 self.at = from + window - width + 1;
                 continue;
             }
-            let byte = hay[self.at];
-            while self.matched > 0 && text[self.matched] != byte {
-                self.matched = self.failure[self.matched - 1];
-            }
-            if text[self.matched] == byte {
-                self.matched += 1;
-            }
-            self.at += 1;
             *budget -= 1;
-            if self.matched == width {
-                return Step::Done(Some((self.at - width, self.at)));
+            if hay[self.at] == text[self.matched] {
+                self.at += 1;
+                self.matched += 1;
+                if self.matched == width {
+                    return Step::Done(Some((self.at - width, self.at)));
+                }
+            } else if self.matched > 0 {
+                self.matched = self.failure[self.matched - 1];
+            } else {
+                self.at += 1;
             }
         }
     }
@@ -899,7 +901,8 @@ mod tests {
     // asks only whether `find` would find something, so it answers the
     // same, a literal's overlapping starts and a match that could be empty
     // included. A fixed text longer than a call's steps spends a step for
-    // each byte it reads, even where it matches at once.
+    // each byte it reads, even where it matches at once, and one about as
+    // long as a call's steps still moves on by about a call's steps.
     #[test]
     fn fast_searches_resume_at_every_state_and_preserve_leftmost_longest() {
         let patterns = [
@@ -1019,6 +1022,20 @@ mod tests {
             };
             assert_eq!(found, expected);
         }
+        let near = format!("{}b", "a".repeat(1023));
+        let mut regex = compile(&near, true, "");
+        let subject = "a".repeat(1 << 18);
+        let mut turns = 0;
+        let found = loop {
+            let mut work = 1024;
+            turns += 1;
+            match regex.find(subject.as_bytes(), 0, &mut work) {
+                Step::Paused => assert_eq!(work, 0),
+                Step::Done(found) => break found,
+            }
+        };
+        assert_eq!(found, None);
+        assert!(turns < 2000, "{turns} turns");
     }
 
     #[test]
