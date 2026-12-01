@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import asyncio
+
 import pytest
 
 from mirage.cache.staged.types import LandedFile, StagedLanding
@@ -183,6 +185,47 @@ async def test_an_ended_landing_is_forgotten(tmp_path):
     await meta.end_landing("u1")
     assert await meta.lapsed_landings() == []
     assert await meta.start_of("box") == _start("mine")
+
+
+@pytest.mark.asyncio
+async def test_one_start_alone_claims_a_lapsed_landing():
+    # Two starts find the landing lapsed at once: the record takes one of
+    # them as its owner, so only that one finishes it. Once that one stops
+    # too, the next start takes it up.
+    store = RAMWorkspaceStateStore()
+
+    def record() -> WorkspaceMeta:
+        return WorkspaceMeta(
+            "ws1", store, SessionManager("default"), "default", False
+        )
+
+    await record().begin_landing(LANDING)
+    running: set[int] = set()
+
+    def restart(pid: int) -> WorkspaceMeta:
+        meta = record()
+        owner = MachineOwner("host:boot", pid, 100.0)
+
+        async def mine() -> MachineOwner:
+            return owner
+
+        async def runs(other: MachineOwner) -> bool:
+            return other.pid in running
+
+        meta.owner = mine  # type: ignore[method-assign]
+        meta.owner_runs = runs  # type: ignore[method-assign]
+        return meta
+
+    running.update({11, 12})
+    one, two = restart(11), restart(12)
+    claims = await asyncio.gather(
+        one.claim_landing("u1"), two.claim_landing("u1")
+    )
+    assert sorted(claims) == [False, True]
+    assert await restart(13).claim_landing("u1") is False
+    running.clear()
+    assert await restart(13).claim_landing("u1") is True
+    assert await restart(14).claim_landing("u2") is False
 
 
 def test_only_a_store_that_outlives_the_process_keeps_landings(tmp_path):

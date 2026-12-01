@@ -735,7 +735,7 @@ class Files:
     ) -> list[Exception | None]:
         """Write the files of a ``batch_write`` that is a unit of its own,
         then land what ``stage`` held of them; a landing that fails fails
-        only the files it held.
+        only the files it held and did not write.
 
         Args:
             files (Sequence[tuple[str | PathSpec, bytes]]): each virtual
@@ -748,21 +748,32 @@ class Files:
         token = bind_caller(current_caller().changed({"stage": stage}))
         try:
             outcomes = await self._write_batch(files, session_id)
-        except asyncio.CancelledError:
+        except BaseException:
             stage.drop()
             raise
         finally:
             reset_caller(token)
-        reader = (
-            None if self._namespace is None else self._namespace(session_id)
-        )
-        pending: list[bool] = []
-        for (path, _), outcome in zip(files, outcomes, strict=True):
-            virtual = PathSpec.from_str_path(path, cwd="/").virtual
-            followed = virtual if reader is None else reader.follow(virtual)
-            pending.append(
-                outcome is None and stage.held(followed) is not None
+        pending: list[str | None] = []
+        try:
+            reader = (
+                None
+                if self._namespace is None
+                else self._namespace(session_id)
             )
+            for (path, _), outcome in zip(files, outcomes, strict=True):
+                if outcome is not None:
+                    pending.append(None)
+                    continue
+                virtual = PathSpec.from_str_path(path, cwd="/").virtual
+                followed = (
+                    virtual if reader is None else reader.follow(virtual)
+                )
+                pending.append(
+                    followed if stage.held(followed) is not None else None
+                )
+        except BaseException:
+            stage.drop()
+            raise
 
         async def land() -> None:
             await write_out(stage, current_caller())
@@ -777,7 +788,7 @@ class Files:
                 )
         except FS_ERRORS as exc:
             return [
-                exc if held else outcome
+                exc if held is not None and not stage.landed(held) else outcome
                 for outcome, held in zip(outcomes, pending, strict=True)
             ]
         return outcomes

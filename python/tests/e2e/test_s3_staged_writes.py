@@ -244,7 +244,8 @@ async def test_a_failed_write_waits_for_the_others_of_its_landing(
     fake, workspaces, monkeypatch
 ):
     # The landing holds its names until every write it started is done, so
-    # no later write to them lands under one still running.
+    # no later write to them lands under one still running. /s3/b was
+    # written, so only /s3/a reports the failure.
     serial = Dispatcher._serial_write
     finished: list[str] = []
 
@@ -258,7 +259,10 @@ async def test_a_failed_write_waits_for_the_others_of_its_landing(
     monkeypatch.setattr(Dispatcher, "_serial_write", one_fails)
     ws = workspaces()
     outcomes = await ws.vfs.batch_write([("/s3/a", b"a"), ("/s3/b", b"b")])
-    assert [type(o).__name__ for o in outcomes] == ["PermissionError"] * 2
+    assert [type(o).__name__ for o in outcomes] == [
+        "PermissionError",
+        "NoneType",
+    ]
     assert finished == ["/s3/b"]
 
 
@@ -303,6 +307,35 @@ async def test_a_streamed_tee_writes_into_its_unit(fake, workspaces):
 
 
 @pytest.mark.asyncio
+async def test_a_streamed_tee_on_two_mounts_writes_into_its_unit(fake):
+    # tee over two mounts runs as one relay, which writes as its output is
+    # pulled too: both writes join the unit, so neither lands over the
+    # change.
+    ws = Workspace(
+        {
+            "/s3": Mount(
+                S3VFS(S3Config(bucket="b", region="us-east-1")),
+                mode=MountMode.WRITE,
+                write=WritePolicy.STAGED,
+            ),
+            "/ram": Mount(
+                RAMVFS(), mode=MountMode.WRITE, write=WritePolicy.STAGED
+            ),
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        assert await _run(ws, "cat /s3/f") == (0, "one\n", "")
+        _theirs(fake)
+        code, _, err = await _run(ws, "cat /s3/g | tee /ram/x /s3/f")
+        assert (code, err) == (1, f"bash: line 1: /s3/f: {STALE}\n")
+        assert fake.buckets["b"]["f"] == b"theirs\n"
+        assert (await _run(ws, "cat /ram/x"))[0] == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_batch_write_lands_inside_its_admission(
     fake, workspaces, monkeypatch
 ):
@@ -318,6 +351,63 @@ async def test_a_batch_write_lands_inside_its_admission(
     ws = workspaces()
     assert await ws.vfs.batch_write([("/s3/a", b"a")]) == [None]
     assert held == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_change_during_the_writes_fails_only_its_own_file(
+    fake, workspaces, monkeypatch
+):
+    # Both files pass the check; /s3/g changes while the writes run, so the
+    # store refuses it alone. /s3/f was written, and its answer says so.
+    serial = Dispatcher._serial_write
+
+    async def racing(self, call, mount):
+        if call.path.virtual == "/s3/g":
+            await asyncio.sleep(0.05)
+            _theirs(fake, "g")
+        await serial(self, call, mount)
+
+    ws = workspaces()
+    assert await ws.vfs.read("/s3/f") == b"one\n"
+    assert await ws.vfs.read("/s3/g") == b"gee\n"
+    monkeypatch.setattr(Dispatcher, "_serial_write", racing)
+    outcomes = await ws.vfs.batch_write(
+        [("/s3/f", b"mine\n"), ("/s3/g", b"mine\n")]
+    )
+    assert [type(o).__name__ for o in outcomes] == [
+        "NoneType",
+        "StaleWriteError",
+    ]
+    assert fake.buckets["b"]["f"] == b"mine\n"
+    assert fake.buckets["b"]["g"] == b"theirs\n"
+
+
+@pytest.mark.asyncio
+async def test_a_refused_landing_fails_a_file_named_from_the_root(
+    fake, workspaces
+):
+    # A path without its leading slash is written from the root, and the
+    # refusal reaches it the same way.
+    ws = workspaces()
+    assert await ws.vfs.read("/s3/f") == b"one\n"
+    _theirs(fake)
+    outcomes = await ws.vfs.batch_write([("s3/f", b"mine\n")])
+    assert [type(o).__name__ for o in outcomes] == ["StaleWriteError"]
+    assert fake.buckets["b"]["f"] == b"theirs\n"
+
+
+@pytest.mark.asyncio
+async def test_a_link_loop_in_a_batch_fails_only_its_own_file(
+    fake, workspaces
+):
+    # The loop's write says why it failed; the other file still lands.
+    ws = workspaces()
+    await ws.vfs.symlink("/s3/one", "/s3/two")
+    await ws.vfs.symlink("/s3/two", "/s3/one")
+    outcomes = await ws.vfs.batch_write([("/s3/a", b"a"), ("/s3/one/x", b"x")])
+    assert outcomes[0] is None
+    assert isinstance(outcomes[1], OSError)
+    assert fake.buckets["b"]["a"] == b"a"
 
 
 @pytest.mark.asyncio
@@ -391,12 +481,13 @@ async def _crash_after_one_file(
     leaves the cache as a crash leaves it."""
     land = Dispatcher._land
 
-    async def first_only(self, mount, files, caller):
+    async def first_only(self, mount, files, caller, stage=None):
         await land(
             self,
             mount,
             [held for held in files if held.path.virtual == "/s3/f"],
             caller,
+            stage,
         )
         raise _Crash()
 
@@ -507,6 +598,30 @@ async def test_a_restart_leaves_a_file_whose_prefix_mounts_another_store(
     with caplog.at_level(logging.WARNING):
         await ws.ensure_sessions_loaded()
     assert fake.buckets["c"] == {}
+    assert "n" not in fake.buckets["b"]
+    assert "/s3/n" in caplog.text
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_leaves_a_file_of_a_store_that_names_no_location(
+    fake, monkeypatch, tmp_path, caplog
+):
+    """A store that does not say where its files live (Box, Dropbox)
+    cannot be told from another account or folder of the same service, so
+    a restart writes none of its files and names them."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    monkeypatch.setattr(S3VFS, "storage_location", lambda self: None)
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    ws = _restarted(str(tmp_path))
+    with caplog.at_level(logging.WARNING):
+        await ws.ensure_sessions_loaded()
     assert "n" not in fake.buckets["b"]
     assert "/s3/n" in caplog.text
     await ws.close()

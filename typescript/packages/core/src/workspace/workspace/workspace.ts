@@ -2090,9 +2090,11 @@ export class Workspace {
 
   /**
    * Finish one landing a crash cut off, warn of the files it could not, and
-   * forget it. Mirrors Python's `_finish_landing`.
+   * forget it. It is claimed first, so of two starts at once only one writes
+   * it: a replay twice would append twice. Mirrors Python's `_finish_landing`.
    */
   private async finishLanding(landing: StagedLanding): Promise<void> {
+    if (!(await this.meta.claimLanding(landing.unit))) return
     const unfinished = await this.dispatcher.finishLanding(landing, currentCaller())
     if (unfinished.length > 0) {
       const hint = this.cache.outlivesProcess
@@ -3382,8 +3384,10 @@ export class Workspace {
         executionErrors.push(error)
       }
     // A discovery record write in flight lands before teardown drops the
-    // state or closes the store.
-    await Promise.allSettled([this.metaWrite])
+    // state or closes the store, and so does a pass finishing the landings a
+    // crash cut off: a waiter that gave up on it (an aborted line) leaves it
+    // running, and it writes through the mounts teardown closes.
+    await Promise.allSettled([this.metaWrite, this.landingsFinished])
     this.stateDropped = dropState
     this.machinesPaused = pause
     try {

@@ -349,6 +349,33 @@ export class WorkspaceMeta implements MachineMemory, LandingMemory {
   }
 
   /**
+   * Take the landing `unit` over from the lapsed process that recorded it, so
+   * one start alone finishes it: the record names this process as its owner,
+   * compare-and-set. False when its owner still runs, another start took it
+   * first, or it is gone. Mirrors Python's `claim_landing`.
+   */
+  async claimLanding(unit: string): Promise<boolean> {
+    const record = await this.store.loadMeta(this.wsId)
+    const kept = record?.staged_landings
+    const value = isRecord(kept) ? kept[unit] : undefined
+    if (!isRecord(value)) return false
+    const lapsed = JSON.stringify(value.owner)
+    const owner = ownerFrom(value.owner)
+    if (owner === null || (await this.ownerRuns(owner)) !== false) return false
+    const mine = ownerEntry(await this.owner())
+    let claimed = false
+    await this.update((fields) => {
+      const landings = fields.staged_landings
+      const entry = isRecord(landings) ? landings[unit] : undefined
+      claimed = isRecord(entry) && JSON.stringify(entry.owner) === lapsed
+      if (!claimed || !isRecord(landings) || !isRecord(entry)) return false
+      fields.staged_landings = { ...landings, [unit]: { ...entry, owner: mine } }
+      return true
+    })
+    return claimed
+  }
+
+  /**
    * The landings the record keeps whose owner no longer runs: those a crash
    * cut off. One whose owner this host cannot see (another host's process)
    * is left to that host.

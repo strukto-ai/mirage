@@ -601,12 +601,23 @@ export class Files {
       stage.drop()
       throw err
     }
-    const reader = this.namespace === null ? null : this.namespace(sessionId ?? this.sessionId)
-    const pending = files.map(([path], at) => {
-      const virtual = (path instanceof PathSpec ? path : PathSpec.fromStrPath(path)).virtual
-      const followed = reader === null ? virtual : reader.follow(virtual)
-      return outcomes[at] === null && stage.held(followed) !== null
-    })
+    // A failed file is not followed again: its write already said why. Paths
+    // resolve against the root, as the writes resolved them.
+    let pending: (string | null)[]
+    try {
+      const reader = this.namespace === null ? null : this.namespace(sessionId ?? this.sessionId)
+      pending = files.map(([path], at) => {
+        if (outcomes[at] !== null) return null
+        const virtual = (
+          path instanceof PathSpec ? path : PathSpec.fromStrPath(path, undefined, '/')
+        ).virtual
+        const followed = reader === null ? virtual : reader.follow(virtual)
+        return stage.held(followed) !== null ? followed : null
+      })
+    } catch (err) {
+      stage.drop()
+      throw err
+    }
     try {
       const bound = sessionId ?? this.sessionId
       const land = (): Promise<void> => writeOut(stage, currentCaller())
@@ -614,7 +625,11 @@ export class Files {
     } catch (err) {
       if (!isFsError(err)) throw err
       const failure = err instanceof Error ? err : new Error(String(err))
-      return outcomes.map((outcome, at) => (pending[at] === true ? failure : outcome))
+      // A file the landing wrote before it failed is not that file's failure.
+      return outcomes.map((outcome, at) => {
+        const held = pending[at] ?? null
+        return held !== null && !stage.landed(held) ? failure : outcome
+      })
     }
     return outcomes
   }

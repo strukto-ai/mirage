@@ -358,12 +358,13 @@ async function awaitAll(work: readonly Promise<unknown>[]): Promise<void> {
 }
 
 /**
- * Where a mount keeps the bytes a landing writes: its storage location, else
- * its backend's name, which is all a restart can match a backend that reports
- * none by. Mirrors Python's `_landing_location`.
+ * Where a mount keeps the bytes a landing writes, as its storage location
+ * names it; empty for a backend that names none (Box, Dropbox), which a
+ * restart cannot tell from another account or folder of the same service, so
+ * it writes nothing there. Mirrors Python's `_landing_location`.
  */
 function landingLocation(mount: MountEntry): string {
-  return mount.vfs.storageLocation() ?? mount.vfs.name
+  return mount.vfs.storageLocation() ?? ''
 }
 
 /**
@@ -1696,6 +1697,7 @@ export class Dispatcher {
       owner === null ||
       !owner.vfs.supports('searchMany') ||
       calls.some((call) => this.namespace.tryMountFor(call.path.virtual) !== owner) ||
+      calls.some((call) => (call.caller?.stage?.under(call.path.virtual).length ?? 0) > 0) ||
       (await this.policies.wantsFor('postVfs', this.sessionId()))
     ) {
       const hits: [string, string][] = []
@@ -3651,20 +3653,14 @@ export class Dispatcher {
       return call.stream ? ensureStream(result as ByteSource) : result
     }
     if (call.name === 'stat' && held !== null) {
-      let row: unknown = null
-      try {
-        row = await mount.call('stat', call.path.virtual, [], {})
-      } catch (err) {
-        if (!isMissingPath(err)) throw err
-      }
-      const stored = row instanceof FileStat ? row : null
+      const stored = await this.storedStat(mount, call.path)
       const size =
         held.data.byteLength + (held.appended && stored !== null ? (stored.size ?? 0) : 0)
       return boundary.complete(
         mark,
         call.path,
         call.write,
-        heldStat(call.path, size, stored, nowIso()),
+        this.filter(call, heldStat(call.path, size, stored, nowIso())),
         call.issuer,
       )
     }
@@ -3708,7 +3704,13 @@ export class Dispatcher {
       if (!(dst instanceof PathSpec)) throw enoent(path)
       ;[name, path, data] = ['write', dst, copied]
     }
-    await stage.writing(path.virtual, () => this.holdOne(call, mount, stage, name, path, data))
+    // A streamed write is read before it waits its turn, so a stream that
+    // writes the same file does not wait on itself. The caller's own array is
+    // copied, a Buffer too (whose slice shares its memory): one it reuses must
+    // not change what is held.
+    const bytes = await collected(data, stage.limit, path)
+    const own = name === 'write' && bytes === data ? new Uint8Array(bytes) : bytes
+    await stage.writing(path.virtual, () => this.holdOne(call, mount, stage, name, path, own))
     memoryAnswered(call.report)
     return boundary.complete(mark, call.path, call.write, null, call.issuer)
   }
@@ -3723,16 +3725,15 @@ export class Dispatcher {
     stage: Stage,
     name: string,
     path: PathSpec,
-    data: unknown,
+    bytes: Uint8Array,
   ): Promise<void> {
     const held = stage.held(path.virtual)
-    const row = held === null ? await this.holdable(call, path) : null
+    let row = held === null ? await this.holdable(call, path) : null
     if (name === 'create' && (held !== null || row !== null)) return
     const at =
       name === 'pwrite' || name === 'truncate'
         ? expectOffset(Number((name === 'pwrite' ? call.args?.[1] : call.args?.[0]) ?? 0), path)
         : 0
-    const bytes = await collected(data, stage.limit, path)
     if (name === 'append' && (held === null || held.appended)) {
       stage.hold(
         path,
@@ -3744,13 +3745,12 @@ export class Dispatcher {
       )
       return
     }
-    // The caller's own array is copied: one it reuses must not change what is held.
-    let whole = name === 'write' && bytes === data ? bytes.slice() : bytes
+    let whole = bytes
     if (name !== 'write') {
       if (name === 'truncate' && held === null && row === null && call.kwargs?.no_create === true)
         throw enoent(path)
-      const known =
-        held !== null && !held.appended ? held.data.byteLength : row !== null ? (row.size ?? 0) : 0
+      if (held?.appended === true) row = await this.storedStat(mount, path)
+      const known = (held !== null && !held.appended ? held.data.byteLength : 0) + (row?.size ?? 0)
       stage.ensureRoom(path, rewrittenSize(name, known, bytes.byteLength, at))
       const current =
         held !== null
@@ -3758,6 +3758,7 @@ export class Dispatcher {
           : row === null
             ? new Uint8Array()
             : ((await this.storedBytes(mount, path)) ?? new Uint8Array())
+      stage.ensureRoom(path, rewrittenSize(name, current.byteLength, bytes.byteLength, at))
       whole = rewritten(name, current, bytes, at)
     }
     stage.hold(path, mount.prefix, whole, await this.readBase(mount, path), call.vis)
@@ -3799,6 +3800,20 @@ export class Dispatcher {
    */
   private async readBase(mount: MountEntry, path: PathSpec): Promise<Measured | null> {
     return mount.cacheManager === null ? null : mount.cacheManager.readVersion(path)
+  }
+
+  /**
+   * The store's own row for a file a unit holds, past the stage, null for no
+   * file there. Mirrors Python's `_stored_stat`.
+   */
+  private async storedStat(mount: MountEntry, path: PathSpec): Promise<FileStat | null> {
+    try {
+      const row = await mount.call('stat', path.virtual, [], {})
+      return row instanceof FileStat ? row : null
+    } catch (err) {
+      if (isMissingPath(err)) return null
+      throw err
+    }
   }
 
   /**
@@ -3870,6 +3885,7 @@ export class Dispatcher {
                   mount,
                   landing.filter((held) => held.prefix === prefix),
                   unit,
+                  stage,
                 ),
               ),
             )
@@ -4013,7 +4029,11 @@ export class Dispatcher {
       const placed: [LandedFile, MountEntry][] = []
       for (const file of landing.files) {
         const mount = this.namespace.tryMountFor(file.path)
-        if (mount?.prefix !== file.prefix || landingLocation(mount) !== file.location)
+        if (
+          mount?.prefix !== file.prefix ||
+          file.location === '' ||
+          landingLocation(mount) !== file.location
+        )
           unfinished.push(file.path)
         else placed.push([file, mount])
       }
@@ -4120,13 +4140,15 @@ export class Dispatcher {
   /**
    * Write a unit's files to their mount, as one batch where the store writes
    * one, each as the dispatcher's own write would land it: its caches, node
-   * and records settled under the name the landing holds. Mirrors Python's
+   * and records settled under the name the landing holds. The unit's stage
+   * notes each file written; a restart's replay has none. Mirrors Python's
    * `_land`.
    */
   private async land(
     mount: MountEntry,
     files: readonly StagedFile[],
     caller: Caller,
+    stage: Stage | null = null,
   ): Promise<void> {
     const whole = files.filter((held) => !held.appended)
     const batch = whole.length > 1 ? new WriteBatch(whole.length) : null
@@ -4164,6 +4186,7 @@ export class Dispatcher {
           try {
             const [vfs, scope, mode] = await this.namespace.resolve(held.path.virtual, false)
             await this.callBackend(call, mount, vfs, scope, mode)
+            stage?.noteLanded(held)
           } finally {
             call.seat?.leave()
           }

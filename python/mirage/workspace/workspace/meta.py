@@ -448,6 +448,45 @@ class WorkspaceMeta:
 
         await self._update(change)
 
+    async def claim_landing(self, unit: str) -> bool:
+        """Take the landing ``unit`` over from the lapsed process that
+        recorded it, so one start alone finishes it: the record names this
+        process as its owner, compare-and-set. False when its owner still
+        runs, another start took it first, or it is gone.
+
+        Args:
+            unit (str): the landing's id.
+        """
+        record = await self._store.load_meta(self._workspace_id)
+        kept = record.get("staged_landings") if record is not None else None
+        value = kept.get(unit) if isinstance(kept, dict) else None
+        if not isinstance(value, dict):
+            return False
+        lapsed = value.get("owner")
+        owner = _owner_from(lapsed)
+        if owner is None or await self.owner_runs(owner) is not False:
+            return False
+        mine = _owner_entry(await self.owner())
+        claimed = False
+
+        def change(fields: dict[str, JsonValue]) -> bool:
+            nonlocal claimed
+            claimed = False
+            landings = fields.get("staged_landings")
+            if not isinstance(landings, dict):
+                return False
+            entry = landings.get(unit)
+            if not isinstance(entry, dict) or entry.get("owner") != lapsed:
+                return False
+            claimed = True
+            taken = dict(landings)
+            taken[unit] = {**entry, "owner": mine}
+            fields["staged_landings"] = taken
+            return True
+
+        await self._update(change)
+        return claimed
+
     async def lapsed_landings(self) -> list[StagedLanding]:
         """The landings the record keeps whose owner no longer runs: those
         a crash cut off. One whose owner this host cannot see (another

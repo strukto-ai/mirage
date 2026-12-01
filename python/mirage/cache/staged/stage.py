@@ -88,6 +88,7 @@ class Stage:
     def __init__(self, room: StagedRoom) -> None:
         self._room = room
         self._files: dict[str, StagedFile] = {}
+        self._landed: set[str] = set()
         self._closed = False
         self._writing = KeyLock()
 
@@ -221,6 +222,23 @@ class Stage:
             for virtual in self._files
             if (virtual.rsplit("/", 1)[0] or "/") == parent
         ]
+
+    def note_landed(self, held: StagedFile) -> None:
+        """Note that a landing of the unit wrote ``held``: a landing that
+        fails after it is not that file's failure.
+
+        Args:
+            held (StagedFile): a file the unit held.
+        """
+        self._landed.add(held.path.virtual)
+
+    def landed(self, virtual: str) -> bool:
+        """Whether a landing of the unit wrote the file at ``virtual``.
+
+        Args:
+            virtual (str): the file's virtual path.
+        """
+        return virtual in self._landed
 
     def release(self, files: Iterable[StagedFile]) -> None:
         """Stop holding ``files``: they landed, or the unit dropped them.

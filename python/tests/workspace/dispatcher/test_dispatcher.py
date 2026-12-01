@@ -43,6 +43,7 @@ from mirage.core.time_range import followed_day
 from mirage.errors import FsCondition, posix_errno
 from mirage.errors.fs import erofs
 from mirage.errors.types import (
+    QuotaExceededError,
     ReadOnlyError,
     WalkDeclinedError,
 )
@@ -2840,6 +2841,30 @@ async def test_a_hide_drops_its_files_from_a_search(secret_hidden):
         assert vfs.batches == [["/ram/d/a.txt", "/ram/d"]]
 
 
+@pytest.mark.asyncio
+async def test_scopes_over_a_held_file_are_searched_one_by_one():
+    # A unit's held file is in no store's index: the scope over it declines
+    # as its own search does, so the caller reads instead, and the store's
+    # batch never answers without it.
+    vfs = _searched()
+    ws = Workspace({"/ram/": vfs}, mode=MountMode.WRITE, write="staged")
+    try:
+        _, unit = _unit(ws)
+        await ws.dispatch(
+            "write", _path("/ram/d/new.txt"), caller=unit, data=b"a\n"
+        )
+        records, _ = await ws.dispatch(
+            "search",
+            _path("/ram/d/a.txt"),
+            caller=unit,
+            query=SearchQuery("a"),
+            scopes=[_path("/ram/d")],
+        )
+        assert (records, vfs.batches) == (None, [])
+    finally:
+        await ws.close()
+
+
 class SeenSearches(Policy):
     def __init__(self) -> None:
         self.done: list[str] = []
@@ -4965,6 +4990,95 @@ async def test_a_held_write_at_a_negative_offset_is_einval():
                 await dispatch(name, _path("/data/f"), caller=unit, **kwargs)
             assert raised.value.errno == errno.EINVAL
         assert not stage
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_file_stats_through_the_namespace():
+    # A held file's stat gains what a stored one's does: the attributes
+    # the namespace keeps for it and its mount's device.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"abc")
+    await ws.namespace.set_attrs("/data/f", uid=4242)
+    _, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/f"), caller=unit, data=b"held!")
+        row, _ = await dispatch("stat", _path("/data/f"), caller=unit)
+        assert (row.size, row.uid, row.dev) == (5, 4242, ident("/data/"))
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_streamed_write_that_writes_its_own_file_does_not_wait():
+    # The stream is read before the write waits its turn on the file, so
+    # an append the stream makes to the same file goes first, not into a
+    # wait on the write that pulls it.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    _, unit = _unit(ws)
+
+    async def body():
+        await dispatch(
+            "append", _path("/data/f"), caller=unit, data=b"inner\n"
+        )
+        yield b"outer\n"
+
+    try:
+        await asyncio.wait_for(
+            dispatch("append", _path("/data/f"), caller=unit, data=body()),
+            5,
+        )
+        got, _ = await dispatch("read", _path("/data/f"), caller=unit)
+        assert got == b"inner\nouter\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sized", [True, False], ids=["sized", "unsized"])
+async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
+    # A unit that only appended holds the bytes it added, not the file:
+    # the store's file counts too, so a pwrite past the room is refused
+    # before its rewrite is made, from the store's size or, when the store
+    # answers none, from the bytes read.
+    ws = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        write="staged",
+        cache=CacheConfig(limit=0, staged_limit=8),
+    )
+    dispatch = ws._dispatcher.dispatch
+    await ws.vfs.write("/data/f", b"01234567")
+    stored_stat = Dispatcher._stored_stat
+
+    async def unsized(self, mount, path):
+        row = await stored_stat(self, mount, path)
+        return None if row is None else replace(row, size=None)
+
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
+        with (
+            patch.object(
+                Dispatcher,
+                "_stored_stat",
+                stored_stat if sized else unsized,
+            ),
+            patch(
+                "mirage.workspace.dispatcher.dispatcher.rewritten",
+                side_effect=AssertionError("the rewrite was made"),
+            ),
+            pytest.raises(QuotaExceededError),
+        ):
+            await dispatch(
+                "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
+            )
+        held = stage.held("/data/f")
+        assert held is not None
+        assert (held.data, held.appended) == (b"a", True)
     finally:
         await ws.close()
 

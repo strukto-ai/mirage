@@ -2878,6 +2878,28 @@ describe('a hide filters a one-call read', () => {
     }
   })
 
+  // Twin of test_scopes_over_a_held_file_are_searched_one_by_one.
+  it('searches scopes over a held file one by one', async () => {
+    // A unit's held file is in no store's index: the scope over it declines
+    // as its own search does, so the caller reads instead, and the store's
+    // batch never answers without it.
+    const vfs = searched()
+    const ws = new Workspace({ '/ram': [vfs, MountMode.WRITE] }, { write: 'staged' })
+    try {
+      const stage = ws.registry.openStage()
+      if (stage === null) throw new Error('no stage')
+      await bindCaller({ ...currentCaller(), stage }, async () => {
+        await ws.dispatch('write', '/ram/d/new.txt', [ENC.encode('a\n')])
+        const records = await ws.dispatch('search', '/ram/d/a.txt', [{ query: 'a', options: {} }], {
+          scopes: [PathSpec.fromStrPath('/ram/d')],
+        })
+        expect([records, vfs.batches]).toEqual([null, []])
+      })
+    } finally {
+      await ws.close()
+    }
+  })
+
   // Twin of test_scopes_on_two_mounts_are_searched_one_by_one.
   it('searches scopes on two mounts one by one', async () => {
     const one = searched()
@@ -4700,6 +4722,90 @@ describe('a staged mount', () => {
     }
   })
 
+  it('stats a held file through the namespace', async () => {
+    // A held file's stat gains what a stored one's does: the attributes the
+    // namespace keeps for it and its mount's device.
+    const [ws] = staged()
+    await ws.vfs.write('/data/f', 'abc')
+    await ws.namespace.setAttrs('/data/f', { uid: 4242 })
+    const [, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/f', [ENC.encode('held!')]))
+      const row = (await inUnit(() => ws.dispatch('stat', '/data/f'))) as FileStat
+      expect([row.size, row.uid, row.dev]).toEqual([5, 4242, ident('/data/')])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('reads a streamed write before it waits on its file', async () => {
+    // An append the stream makes to the same file goes first, not into a wait
+    // on the write that pulls it.
+    const [ws] = staged()
+    const [, inUnit] = unit(ws)
+    const body = async function* (): AsyncIterable<Uint8Array> {
+      await ws.dispatch('append', '/data/f', [ENC.encode('inner\n')])
+      yield ENC.encode('outer\n')
+    }
+    try {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const hung = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('the write waited on itself'))
+        }, 5000)
+      })
+      try {
+        await Promise.race([inUnit(() => ws.dispatch('append', '/data/f', [body()])), hung])
+      } finally {
+        clearTimeout(timer)
+      }
+      expect(text(await inUnit(() => ws.dispatch('read', '/data/f')))).toBe('inner\nouter\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it.each([
+    ['sized', true],
+    ['unsized', false],
+  ])('counts the stored file for a pwrite after an append (%s)', async (_, sized) => {
+    // A unit that only appended holds the bytes it added, not the file: the
+    // store's file counts too, so a pwrite past the room is refused before its
+    // rewrite is made, from the store's size or, when the store answers none,
+    // from the bytes read.
+    const checks = Dispatcher.prototype as unknown as {
+      storedStat: (this: unknown, mount: unknown, path: unknown) => Promise<FileStat | null>
+    }
+    const storedStat = checks.storedStat
+    const unsized = vi.spyOn(checks, 'storedStat').mockImplementation(async function (
+      this: unknown,
+      mount,
+      path,
+    ) {
+      const row = await storedStat.call(this, mount, path)
+      return sized || row === null ? row : row.with({ size: null })
+    })
+    const ws = new Workspace(
+      { '/data': [new RAMVFS(), MountMode.WRITE] },
+      { write: 'staged', cache: { limit: 0, stagedLimit: 8 } },
+    )
+    await ws.vfs.write('/data/f', '01234567')
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('append', '/data/f', [ENC.encode('a')]))
+      const hold = vi.spyOn(stage, 'hold')
+      await expect(
+        inUnit(() => ws.dispatch('pwrite', '/data/f', [ENC.encode('X'), 0])),
+      ).rejects.toMatchObject({ code: 'EDQUOT' })
+      expect(hold).not.toHaveBeenCalled()
+      const held = stage.held('/data/f')
+      expect([text(held?.data), held?.appended]).toEqual(['a', true])
+    } finally {
+      unsized.mockRestore()
+      await ws.close()
+    }
+  })
+
   it('holds a copy of the bytes a caller writes', async () => {
     // A caller that reuses its array for the next write does not change what
     // the unit holds.
@@ -4710,6 +4816,10 @@ describe('a staged mount', () => {
       await inUnit(() => ws.dispatch('write', '/data/a', [buffer]))
       buffer.set(ENC.encode('two'))
       expect(text(await inUnit(() => ws.dispatch('read', '/data/a')))).toBe('one')
+      const node = Buffer.from('one')
+      await inUnit(() => ws.dispatch('write', '/data/b', [node]))
+      node.write('two')
+      expect(text(await inUnit(() => ws.dispatch('read', '/data/b')))).toBe('one')
     } finally {
       await ws.close()
     }

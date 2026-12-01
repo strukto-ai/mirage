@@ -176,6 +176,30 @@ describe('WorkspaceMeta staged landings', () => {
     expect(await record.startOf('box')).toEqual(start('mine'))
   })
 
+  it('lets one start alone claim a lapsed landing', async () => {
+    // Two starts find the landing lapsed at once: the record takes one of
+    // them as its owner, so only that one finishes it. Once that one stops
+    // too, the next start takes it up.
+    const store = new RAMWorkspaceStateStore()
+    await meta(store).beginLanding(LANDING)
+    const running = new Set<number>()
+    const restart = (pid: number): WorkspaceMeta =>
+      new WorkspaceMeta('ws1', store, new SessionManager('default'), false, {
+        owner: () => Promise.resolve({ host: 'host:boot', pid, started: 100 }),
+        ownerRuns: (other) => Promise.resolve(running.has(other.pid)),
+      })
+    running.add(11).add(12)
+    const claims = await Promise.all([
+      restart(11).claimLanding('u1'),
+      restart(12).claimLanding('u1'),
+    ])
+    expect([...claims].sort()).toEqual([false, true])
+    expect(await restart(13).claimLanding('u1')).toBe(false)
+    running.clear()
+    expect(await restart(13).claimLanding('u1')).toBe(true)
+    expect(await restart(14).claimLanding('u2')).toBe(false)
+  })
+
   it('keeps landings only where the sessions group outlives the process', () => {
     expect([
       meta(new RAMWorkspaceStateStore()).keepsLandings,

@@ -16,6 +16,8 @@ import type { IdSource } from '../../../../utils/ids.ts'
 
 import { isStdin, resolveSource } from '../../utils/stream.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
+import { closeQuietly, OutputStream } from '../../../../io/stream.ts'
+import { awaitsAs, currentCaller, withCaller } from '../../../../context/session_context.ts'
 import type { PathSpec } from '../../../../types.ts'
 import type { FollowOperands, SessionView } from '../../../../view/types.ts'
 import { formatFsError } from '../../../../errors/render.ts'
@@ -35,6 +37,28 @@ import { readFailExitCode } from '../../../spec/usage.ts'
 import { UsageError } from '../../../errors.ts'
 import { encodeText, utf8Locale } from '../../../../shell/bytes.ts'
 import type { Files } from '../../../../workspace/files.ts'
+
+/**
+ * `result` with its stream pulled and closed as the command that made it: a
+ * relay's ops run as its output is pulled (tee writes as it is read), and they
+ * are the command's, its unit's stage included, whoever pulls and however
+ * late, as one mount's stream keeps them. Mirrors Python's `_made_by_command`.
+ */
+function madeByCommand(result: CrossResult): CrossResult {
+  const [stream, io] = result
+  if (stream === null || stream instanceof Uint8Array) return result
+  const caller = currentCaller()
+  const iterator = (stream as AsyncIterable<Uint8Array>)[Symbol.asyncIterator]()
+  const kept = withCaller({ [Symbol.asyncIterator]: () => iterator }, caller)
+  return [
+    new OutputStream(
+      kept[Symbol.asyncIterator](),
+      awaitsAs(caller, () => closeQuietly(iterator)),
+      stream instanceof OutputStream && stream.eager,
+    ),
+    io,
+  ]
+}
 
 // Run a command whose path operands span mounts. Every command combines
 // per-mount work under one of three strategies (see Strategy): STREAM merges
@@ -126,24 +150,26 @@ export async function handleCrossMount(
     const cmd = cmdName as Cmd
     const strategy = strategyFor(cmd)
     if (strategy === Strategy.RELAY) {
-      return await runRelay(
-        cmd,
-        scopes,
-        textArgs,
-        flagKwargs,
-        dispatch,
-        runSingle,
-        storageKey,
-        vfs,
-        sessionView,
-        stdin,
-        cwd,
-        argv,
-        checkUnlink,
-        diff,
-        ids,
-        signal,
-        shell,
+      return madeByCommand(
+        await runRelay(
+          cmd,
+          scopes,
+          textArgs,
+          flagKwargs,
+          dispatch,
+          runSingle,
+          storageKey,
+          vfs,
+          sessionView,
+          stdin,
+          cwd,
+          argv,
+          checkUnlink,
+          diff,
+          ids,
+          signal,
+          shell,
+        ),
       )
     }
     if (strategy === Strategy.STREAM) {

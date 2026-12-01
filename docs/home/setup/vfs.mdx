@@ -263,8 +263,9 @@ way. Any writable mount takes it.
   workspace's next start finishes them: with the
   [file cache](/home/infrastructure/file-cache#on-redis) on Redis, it writes
   each file the crash left as it was from the bytes the cache kept, and
-  leaves any file changed since. Without a Redis cache, or when the prefix
-  now mounts another store, it logs the files it could not finish.
+  leaves any file changed since. Without a Redis cache, when the prefix
+  now mounts another store, or on a store that does not say where its files
+  live (Box, Dropbox, Google Drive), it logs the files it could not finish.
 - A file that changed since the session read it is checked as under
   `write: conditional`, on the stores that version files: the S3 family, Box,
   Dropbox, Google Drive, GitHub, GridFS and Hugging Face. None of the
@@ -272,7 +273,8 @@ way. Any writable mount takes it.
   read; read it again before writing`. On the S3 family, Box and Dropbox each
   file's write also carries the version it was based on, so a change that
   lands between the check and the write is refused by the store itself, with
-  the same message; the files written before it stay. A file the session
+  the same message; the files written before it stay, and `batch_write`
+  answers the refusal only for the files that did not land. A file the session
   never read is overwritten, and an append lands after whatever the file
   holds by then.
 - `mkdir`, `rm`, `rmdir`, `mv` and `chmod` run at once. Each first lands the

@@ -225,7 +225,8 @@ describe('staged writes on an S3 mount', () => {
 
   it('waits for every write of a landing before a failed one reports', async () => {
     // The landing holds its names until every write it started is done, so
-    // no later write to them lands under one still running.
+    // no later write to them lands under one still running. /s3/b was
+    // written, so only /s3/a reports the failure.
     const finished: string[] = []
     const callBackend = checks.callBackend
     const slow = vi.spyOn(checks, 'callBackend').mockImplementation(async function (
@@ -247,7 +248,7 @@ describe('staged writes on an S3 mount', () => {
         ['/s3/a', ENC.encode('a')],
         ['/s3/b', ENC.encode('b')],
       ])
-      expect(outcomes.map((outcome) => outcome !== null)).toEqual([true, true])
+      expect(outcomes.map((outcome) => outcome !== null)).toEqual([true, false])
       expect(finished).toEqual(['/s3/b'])
     } finally {
       slow.mockRestore()
@@ -288,6 +289,91 @@ describe('staged writes on an S3 mount', () => {
     const [code, , err] = await run(ws, 'cat /s3/g | tee /s3/f')
     expect([code, err]).toEqual([1, `bash: line 1: /s3/f: ${STALE}\n`])
     expect(stored('f')).toBe('theirs\n')
+  })
+
+  it('holds what a streamed tee writes on two mounts as its output is pulled', async () => {
+    // tee over two mounts runs as one relay, which writes as its output is
+    // pulled too: both writes join the unit, so neither lands over the change.
+    const ws = new Workspace(
+      {
+        '/s3': new Mount(s3Vfs(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }),
+        '/ram': new Mount(new RAMVFS(), { mode: MountMode.WRITE, write: WritePolicy.STAGED }),
+      },
+      { mode: MountMode.WRITE },
+    )
+    built.push(ws)
+    expect(await run(ws, 'cat /s3/f')).toEqual([0, 'one\n', ''])
+    theirs()
+    const [code, , err] = await run(ws, 'cat /s3/g | tee /ram/x /s3/f')
+    expect([code, err]).toEqual([1, `bash: line 1: /s3/f: ${STALE}\n`])
+    expect(stored('f')).toBe('theirs\n')
+    expect((await run(ws, 'cat /ram/x'))[0]).toBe(1)
+  })
+
+  it('fails only its own file for a change during the writes', async () => {
+    // Both files pass the check; /s3/g changes while the writes run, so the
+    // store refuses it alone. /s3/f was written, and its answer says so.
+    const backend = Dispatcher.prototype as unknown as {
+      callBackend: (
+        this: unknown,
+        call: { namesHeld?: boolean; path: { virtual: string } },
+        ...rest: unknown[]
+      ) => Promise<unknown>
+    }
+    const callBackend = backend.callBackend
+    const racing = vi.spyOn(backend, 'callBackend').mockImplementation(async function (
+      this: unknown,
+      call,
+      ...rest
+    ) {
+      if (call.namesHeld === true && call.path.virtual === '/s3/g') {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        theirs('g')
+      }
+      return callBackend.call(this, call, ...rest)
+    })
+    try {
+      const ws = workspace()
+      expect(DEC.decode(await ws.vfs.read('/s3/f'))).toBe('one\n')
+      expect(DEC.decode(await ws.vfs.read('/s3/g'))).toBe('gee\n')
+      const outcomes = await ws.vfs.batchWrite([
+        ['/s3/f', ENC.encode('mine\n')],
+        ['/s3/g', ENC.encode('mine\n')],
+      ])
+      expect(
+        outcomes.map((outcome) => (outcome as { code?: string } | null)?.code ?? null),
+      ).toEqual([null, 'STALE_WRITE'])
+      expect([stored('f'), stored('g')]).toEqual(['mine\n', 'theirs\n'])
+    } finally {
+      racing.mockRestore()
+    }
+  })
+
+  it('fails a refused file named from the root', async () => {
+    // A path without its leading slash is written from the root, and the
+    // refusal reaches it the same way.
+    const ws = workspace()
+    expect(DEC.decode(await ws.vfs.read('/s3/f'))).toBe('one\n')
+    theirs()
+    const outcomes = await ws.vfs.batchWrite([['s3/f', ENC.encode('mine\n')]])
+    expect(outcomes.map((outcome) => (outcome as { code?: string } | null)?.code ?? null)).toEqual([
+      'STALE_WRITE',
+    ])
+    expect(stored('f')).toBe('theirs\n')
+  })
+
+  it('fails only its own file for a link loop in a batch', async () => {
+    // The loop's write says why it failed; the other file still lands.
+    const ws = workspace()
+    await ws.vfs.symlink('/s3/one', '/s3/two')
+    await ws.vfs.symlink('/s3/two', '/s3/one')
+    const outcomes = await ws.vfs.batchWrite([
+      ['/s3/a', ENC.encode('a')],
+      ['/s3/one/x', ENC.encode('x')],
+    ])
+    expect(outcomes[0]).toBeNull()
+    expect(outcomes[1]).toBeInstanceOf(Error)
+    expect(stored('a')).toBe('a')
   })
 
   it('lands a batchWrite call inside its admission', async () => {
@@ -443,6 +529,55 @@ describe('staged writes on an S3 mount', () => {
       }
     })
 
+    it('closes only once a pass finishing a cut-off landing ends', async () => {
+      // A waiter that gives up on the pass leaves it running; teardown waits
+      // for it rather than close the mounts it writes through.
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = true
+      const store = new LastingStore()
+      await crashAfterOneFile(store)
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const finishing = Dispatcher.prototype as unknown as {
+        finishLanding: (this: unknown, landing: unknown, caller: unknown) => Promise<string[]>
+      }
+      const finish = finishing.finishLanding
+      let entered!: () => void
+      const started = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const held = vi.spyOn(finishing, 'finishLanding').mockImplementation(async function (
+        this: unknown,
+        landing,
+        caller,
+      ) {
+        entered()
+        await gate
+        return finish.call(this, landing, caller)
+      })
+      try {
+        const ws = restarted(store)
+        const loaded = ws.ensureSessionsLoaded()
+        await started
+        let closed = false
+        const closing = ws.close().then(() => {
+          closed = true
+        })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(closed).toBe(false)
+        release()
+        await Promise.all([loaded, closing])
+        expect(stored('n')).toBe('new\n')
+      } finally {
+        release()
+        held.mockRestore()
+        stopped.mockRestore()
+      }
+    })
+
     it('leaves a file whose prefix mounts another store after the restart', async () => {
       // /s3 mounts another bucket after the restart: the landing's files were
       // bound for the first one, so none is written to the second.
@@ -460,6 +595,35 @@ describe('staged writes on an S3 mount', () => {
         expect(stored('n')).toBeNull()
         expect(warn.mock.calls.some(([message]) => String(message).includes('/s3/n'))).toBe(true)
       } finally {
+        stopped.mockRestore()
+        warn.mockRestore()
+      }
+    })
+
+    it('leaves a file of a store that names no location after the restart', async () => {
+      // A store that does not say where its files live (Box, Dropbox) cannot
+      // be told from another account or folder of the same service, so a
+      // restart writes none of its files and names them.
+      shared = new RAMFileCacheStore()
+      shared.outlivesProcess = true
+      const store = new LastingStore()
+      const nowhere = vi
+        .spyOn(
+          Object.getPrototypeOf(s3Vfs()) as { storageLocation: () => string | null },
+          'storageLocation',
+        )
+        .mockReturnValue(null)
+      const stopped = vi.spyOn(WorkspaceMeta.prototype, 'ownerRuns').mockResolvedValue(false)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      try {
+        await crashAfterOneFile(store)
+        const ws = restarted(store)
+        built.push(ws)
+        await run(ws, 'true')
+        expect(stored('n')).toBeNull()
+        expect(warn.mock.calls.some(([message]) => String(message).includes('/s3/n'))).toBe(true)
+      } finally {
+        nowhere.mockRestore()
         stopped.mockRestore()
         warn.mockRestore()
       }

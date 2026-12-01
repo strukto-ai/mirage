@@ -3494,11 +3494,14 @@ class Workspace:
 
     async def _finish_landing(self, landing: StagedLanding) -> None:
         """Finish one landing a crash cut off, warn of the files it could
-        not, and forget it.
+        not, and forget it. It is claimed first, so of two starts at once
+        only one writes it: a replay twice would append twice.
 
         Args:
             landing (StagedLanding): the landing the record kept.
         """
+        if not await self._meta.claim_landing(landing.unit):
+            return
         unfinished = await self._dispatcher.finish_landing(
             landing, current_caller()
         )

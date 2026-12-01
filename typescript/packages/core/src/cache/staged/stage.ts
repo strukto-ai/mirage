@@ -78,6 +78,7 @@ export class StagedRoom {
  */
 export class Stage {
   private readonly files_ = new Map<string, StagedFile>()
+  private readonly landed_ = new Set<string>()
   private readonly writes = new KeyLock()
   private closed = false
 
@@ -184,6 +185,19 @@ export class Stage {
   }
 
   /** Stop holding `files`: they landed, or the unit dropped them. */
+  /**
+   * Note that a landing of the unit wrote `held`: a landing that fails after
+   * it is not that file's failure. Mirrors Python's `Stage.note_landed`.
+   */
+  noteLanded(held: StagedFile): void {
+    this.landed_.add(held.path.virtual)
+  }
+
+  /** Whether a landing of the unit wrote the file at `virtual`. Mirrors Python's `Stage.landed`. */
+  landed(virtual: string): boolean {
+    return this.landed_.has(virtual)
+  }
+
   release(files: Iterable<StagedFile>): void {
     for (const held of files) {
       if (this.files_.get(held.path.virtual) === held) {
