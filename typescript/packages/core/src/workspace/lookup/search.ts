@@ -19,7 +19,7 @@ import type { DispatchFn, RouteDecision } from '../../runtime/types.ts'
 import { BIN_PREFIX, STANDARD_PATH } from '../../shell/constants.ts'
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
-import { stripSlash } from '../../utils/slash.ts'
+import { rstripSlash, stripSlash } from '../../utils/slash.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -95,7 +95,7 @@ export async function searchPath(
   const found: FoundFile[] = []
   let denied: FoundFile | null = null
   for (const entry of path === null ? [''] : path.split(':')) {
-    const spelled = entry === '' ? name : `${entry.replace(/\/+$/, '')}/${name}`
+    const spelled = entry === '' ? name : `${rstripSlash(entry)}/${name}`
     const file = await fileAt(spelled, session, registry, stat, links)
     if (file === null) continue
     if (!file.executable) {
