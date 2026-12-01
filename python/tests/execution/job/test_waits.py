@@ -104,3 +104,23 @@ async def test_join_fails_when_waiting_for_a_child_fails():
     waits.add(broken, frozenset({"&1"}))
     with pytest.raises(ConnectionError):
         await asyncio.wait_for(waits.join(JobConsole()), 5)
+
+
+# A stage's job that waits on what runs after the pipeline (`( (until [ -e
+# go ]; do sleep .1; done) & ) | true; touch go`) would hold it forever:
+# bash's pipeline does not wait for it once the reader has gone. The job
+# keeps writing into the pipe, where its next write fails.
+@pytest.mark.asyncio
+async def test_join_stops_once_the_reader_has_gone_and_hands_nothing_on():
+    capture = JobOutput(JobConsole())
+    target = capture.target
+    leave = asyncio.Event()
+    waits = JobWaits(capture, frozenset({Channel.STDOUT}), leave.wait)
+    never = asyncio.Event()
+    waits.add(never.wait, frozenset({"&1"}))
+    joined = asyncio.create_task(waits.join(JobConsole()))
+    await asyncio.sleep(0.01)
+    assert not joined.done()
+    leave.set()
+    await asyncio.wait_for(joined, 5)
+    assert capture.target is target
