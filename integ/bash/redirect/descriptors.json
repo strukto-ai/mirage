@@ -1898,7 +1898,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "{ echo a; sleep 0.2; echo b; } 2>&1 | head -1; echo ${PIPESTATUS[*]}",
+      "command": "{ echo a; while echo b; do sleep 0.05; done; } 2>&1 | head -1; echo ${PIPESTATUS[*]}",
       "expect": {
         "exit": 0,
         "stdout": "a\n141 0\n",
