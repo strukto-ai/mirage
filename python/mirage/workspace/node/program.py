@@ -647,6 +647,7 @@ async def _exit_shell(
         merged_io (IOResult): its result so far.
     """
     session = context.session
+    session.shell_exited = True
     cleanup = await run_exit_trap(
         execute_fn, session, code, stdin, call_stack, sink
     )

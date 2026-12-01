@@ -526,6 +526,9 @@ class SessionState:
     # reader's own statements runs the EXIT action where it stands, its
     # redirections still in place, as bash's reader does.
     reads_input: bool = False
+    # The shell has ended, by `exit` or `set -e`, its EXIT action run: a
+    # reader takes no further command from its input.
+    shell_exited: bool = False
     # The host's standing answers to asked lines (design 3.9): session
     # state like functions and cwd, persisted, read and written through
     # the manager by id so a fork shares them, never another session's.

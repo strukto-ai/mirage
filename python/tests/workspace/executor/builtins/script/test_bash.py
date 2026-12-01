@@ -190,3 +190,89 @@ async def test_a_script_shells_exit_keeps_its_redirect_for_the_exit_action():
         0,
     )
     await ws.close()
+
+
+async def _read_script(script: str, line: str) -> tuple[str, str, int]:
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    await ws.shell(f"cat > /data/s <<'EOF'\n{script}EOF")
+    io = await ws.shell(line)
+    result = (await io.stdout_str(), await io.stderr_str(), io.exit_code)
+    await ws.close()
+    return result
+
+
+@pytest.mark.asyncio
+async def test_a_script_on_stdin_shares_its_input_with_what_it_runs():
+    # bash's reader takes a command at a time off its input, so `read`
+    # and `cat` in the script take the lines after them, from a file or a
+    # pipe alike (bash 5.2.37 on debian:stable-slim).
+    script = 'read x\nhello\necho "got $x"\ncat\nrest one\nrest two\n'
+    line = 'bash < /data/s; echo "rc=$?"; cat /data/s | bash; echo "rc=$?"'
+    assert await _read_script(script, line) == (
+        "got hello\nrest one\nrest two\nrc=0\n" * 2,
+        "",
+        0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_script_on_stdin_runs_up_to_the_line_it_cannot_parse():
+    # The commands before a syntax error run, then the refusal ends the
+    # shell with 2 and its EXIT action runs; on stdin the diagnostic is
+    # the shell's own (`bash: line 3:`), from a file the file's (bash
+    # 5.2.37 on debian:stable-slim).
+    script = "trap 'echo bye $?' EXIT\necho a\nfi\necho b\n"
+    line = (
+        'cat /data/s | bash; echo "rc=$?"; bash /data/s; echo "rc=$?";'
+        " printf 'echo a\\nif true; then\\n' | bash; echo \"rc=$?\""
+    )
+    assert await _read_script(script, line) == (
+        "a\nbye 2\nrc=2\na\nbye 2\nrc=2\na\nrc=2\n",
+        "bash: line 3: syntax error near unexpected token `fi'\n"
+        "bash: line 3: `fi'\n"
+        "/data/s: line 3: syntax error near unexpected token `fi'\n"
+        "/data/s: line 3: `fi'\n"
+        "bash: line 3: syntax error: unexpected end of file\n",
+        0,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_script_on_stdin_stops_reading_once_it_exits():
+    # `set -e` and an `exit` in a function end the reader there: the
+    # lines after are never read (bash 5.2.37 on debian:stable-slim).
+    script = "trap 'echo bye $?' EXIT\nset -e\nfalse\necho b\n"
+    line = (
+        'cat /data/s | bash; echo "rc=$?";'
+        " printf 'f() { exit 5; }\\nf\\necho b\\n' | bash; echo \"rc=$?\""
+    )
+    assert await _read_script(script, line) == ("bye 1\nrc=1\nrc=5\n", "", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_blank_or_comment_line_on_stdin_keeps_the_status():
+    # bash 5.2.37 on debian:stable-slim: a line with no command leaves $?.
+    line = (
+        "printf 'false\\n\\n' | bash; echo \"rc=$?\";"
+        " printf 'false\\n# c\\necho $?\\n' | bash; echo \"rc=$?\""
+    )
+    assert await _read_script("", line) == ("rc=1\n1\nrc=0\n", "", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_script_on_stdin_numbers_its_lines_and_reads_heredocs_on():
+    # Each command keeps its row in the script; an alias defined on one
+    # line expands on the next, and a heredoc a substitution closes on
+    # still reads its body from the lines after it (bash 5.2.37 on
+    # debian:stable-slim).
+    script = (
+        'shopt -s expand_aliases\nalias say=echo\nsay "line $LINENO"\n'
+        'x=$(cat <<END)\nbody\nEND\nsay "x=$x"\n'
+        'f() {\n  echo "in $LINENO"\n}\nf\n'
+    )
+    assert await _read_script(script, 'bash < /data/s; echo "rc=$?"') == (
+        "line 3\nx=body\nin 9\nrc=0\n",
+        "bash: line 4: warning: command substitution: 1 unterminated"
+        " here-document\n",
+        0,
+    )

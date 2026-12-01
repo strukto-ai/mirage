@@ -420,6 +420,9 @@ pub struct Refusal {
     pub lines: Vec<Said>,
     /// The status the line is refused with.
     pub status: u8,
+    /// The input ended inside a construct or a quote: a reader with more
+    /// input reads another line instead.
+    pub eof: bool,
 }
 
 const UNEXPECTED: &[u8] = b"syntax error near unexpected token `";
@@ -793,6 +796,20 @@ pub struct Tree {
     /// Each substitution that closes with heredocs opened inside still to
     /// read: its `)` and their `<<`s, in the line as typed.
     pub closes: Vec<(usize, Vec<usize>)>,
+    /// The input's last newline is a line continuation's.
+    pub continued: bool,
+}
+
+impl Tree {
+    /// Whether bash's reader takes another line before it runs this input:
+    /// it ended inside a construct, a quote or a heredoc's body, or on a
+    /// line continuation. A heredoc a substitution closes on (`$(cat
+    /// <<E)`) still reads its body from the lines after.
+    pub fn reads_on(&self) -> bool {
+        self.continued
+            || self.error.as_ref().is_some_and(|refusal| refusal.eof)
+            || self.heredocs.iter().any(|heredoc| !heredoc.terminated)
+    }
 }
 
 /// `KINDS`' names sorted, with their ids.
@@ -886,6 +903,7 @@ pub(crate) fn lay_out(source: Vec<u8>, mut root: Syn, error: Option<Refusal>) ->
         offsets: SourceMap::Identity(0),
         heredocs: Vec::new(),
         closes: Vec::new(),
+        continued: false,
     }
 }
 

@@ -545,6 +545,7 @@ async function exitShell(
   mergedIo: IOResult,
 ): Promise<IOResult> {
   const session = context.session
+  session.shellExited = true
   const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) {
     mergedIo.exitCode = code

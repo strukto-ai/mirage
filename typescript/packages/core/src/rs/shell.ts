@@ -24,6 +24,7 @@ interface Exports {
   mirage_rs_shell_table(): number
   mirage_rs_shell_error_at(): number
   mirage_rs_shell_status(): number
+  mirage_rs_shell_reads_on(): number
   mirage_rs_shell_words(
     handle: number,
     what: number,
@@ -119,6 +120,12 @@ export class ShellTree {
       readonly status: number
     } | null,
     private extras: ReturnType<typeof readExtras>,
+    /**
+     * Whether bash's reader takes another line before it runs the line: it
+     * ended inside a construct, a quote or a heredoc's body, or on a line
+     * continuation.
+     */
+    readonly readsOn = false,
   ) {
     kept.register(this, handle, this)
   }
@@ -459,8 +466,9 @@ export function parseShell(
   const at = wasm.mirage_rs_shell_error_at()
   let error: ShellTree['error'] = null
   if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
+  const readsOn = wasm.mirage_rs_shell_reads_on() === 1
   const extras = readExtras(wasm, source)
-  return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras)
+  return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras, readsOn)
 }
 
 /** The parse's extras, laid out as `mirage_rs_shell_extras` describes them. */

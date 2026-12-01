@@ -31,6 +31,7 @@ struct Parsed {
     tree: u32,
     error_at: i32,
     status: u8,
+    reads_on: bool,
     message: Vec<u8>,
     message_tree: u32,
     names: Vec<u8>,
@@ -159,6 +160,7 @@ pub extern "C" fn mirage_rs_shell_parse(len: usize, aliases_len: usize, extglob:
             }
             None => parsed.error_at = -1,
         }
+        parsed.reads_on = tree.reads_on();
         extras(&tree, &utf16, typed, parsed);
     });
     let count = tree.nodes.len();
@@ -329,6 +331,13 @@ pub extern "C" fn mirage_rs_shell_error_at() -> i32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn mirage_rs_shell_status() -> u32 {
     PARSED.with_borrow(|parsed| u32::from(parsed.status))
+}
+
+/// 1 when bash's reader takes another line before it runs the last
+/// parse's line, `Tree::reads_on`; 0 otherwise.
+#[unsafe(no_mangle)]
+pub extern "C" fn mirage_rs_shell_reads_on() -> u32 {
+    PARSED.with_borrow(|parsed| u32::from(parsed.reads_on))
 }
 
 /// Word what bash prints of the tree kept under `handle` into the message
