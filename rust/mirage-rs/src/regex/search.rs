@@ -1,15 +1,41 @@
 use regex_automata::hybrid::{LazyStateID, dfa};
 use regex_automata::nfa::thompson::{self, WhichCaptures};
 use regex_automata::util::look::LookMatcher;
-use regex_automata::{Anchored, Input, MatchKind};
-use regex_syntax::hir::Hir;
+use regex_automata::util::prefilter::Prefilter;
+use regex_automata::{Anchored, Input, MatchKind, Span};
+use regex_syntax::hir::{Hir, literal};
 
 use regex_automata::hybrid;
 
 use super::{Step, parse::TOO_BIG, splits_char};
 
+/// What lets a forward walk skip to where a match could start: the
+/// literals every match begins with, and whether the start state holds
+/// wherever the walk skips to, since no look-behind begins the pattern.
+/// It is kept only for up to three single bytes, which memchr finds, or
+/// for literals of more than one byte: a class of many single bytes, such
+/// as the digits, is common enough in text that stopping to skip at each
+/// gap costs more than the automaton spends walking it.
+struct Skip {
+    prefilter: Prefilter,
+    universal: bool,
+}
+
+/// The start state of a forward walk that skipped to `at`.
+fn restart(
+    dfa: &dfa::DFA,
+    cache: &mut dfa::Cache,
+    input: &Input<'_>,
+    at: usize,
+) -> Result<LazyStateID, ()> {
+    let mut input = input.clone();
+    input.set_start(at);
+    dfa.start_state_forward(cache, &input).map_err(|_| ())
+}
+
 pub(super) struct Automata {
     first: (dfa::DFA, dfa::Cache),
+    skip: Option<Skip>,
     reverse: (dfa::DFA, dfa::Cache),
     pub(super) longest: Option<(dfa::DFA, dfa::Cache)>,
     nonempty: bool,
@@ -44,14 +70,27 @@ impl Scan {
         }
     }
 
+    /// Walk the automaton from where the scan stands to the edge of
+    /// `input` or a dead state, a step for each byte and one for the edge,
+    /// keeping where the last match ended; `earliest` stops at the first.
+    /// Bytes go through a tight loop that notes where each match ends, and
+    /// only a dead, quit or start state, the first match when `earliest`,
+    /// or the edge leave it.
+    ///
+    /// A forward walk with a `prefilter` skips, while it is in a start
+    /// state and has no match pending, to the next place a match could
+    /// start, a step for each place passed over.
     fn run(
         &mut self,
         automaton: &mut (dfa::DFA, dfa::Cache),
         input: &Input<'_>,
         reverse: bool,
+        earliest: bool,
+        prefilter: Option<&Skip>,
         budget: &mut u64,
     ) -> Result<Step<Option<usize>>, ()> {
         let (dfa, cache) = automaton;
+        let hay = input.haystack();
         let mut state = match self.state {
             Some(state) => state,
             None => if reverse {
@@ -62,34 +101,100 @@ impl Scan {
             .map_err(|_| ())?,
         };
         loop {
+            let room = usize::try_from(*budget).unwrap_or(usize::MAX);
+            if let Some(skip) = prefilter
+                && !reverse
+                && self.found.is_none()
+                && state.is_start()
+            {
+                let limit = input.end().min(self.at.saturating_add(room));
+                let reach = input
+                    .end()
+                    .min(limit.saturating_add(skip.prefilter.max_needle_len()));
+                let candidate = skip
+                    .prefilter
+                    .find(hay, Span::from(self.at..reach))
+                    .map(|span| span.start);
+                match candidate {
+                    Some(start) if start == self.at => {}
+                    Some(start) if start <= limit => {
+                        *budget -= (start - self.at) as u64;
+                        self.at = start;
+                        if !skip.universal {
+                            state = restart(dfa, cache, input, self.at)?;
+                        }
+                        continue;
+                    }
+                    None if reach == input.end() => {
+                        *budget -= (reach - self.at).min(room) as u64;
+                        return Ok(Step::Done(None));
+                    }
+                    _ => {
+                        *budget -= (limit - self.at) as u64;
+                        self.at = limit;
+                        if !skip.universal {
+                            state = restart(dfa, cache, input, self.at)?;
+                        }
+                        if *budget == 0 {
+                            self.state = Some(state);
+                            return Ok(Step::Paused);
+                        }
+                        continue;
+                    }
+                }
+            }
+            let from = self.at;
+            let mut tagged = None;
+            if reverse {
+                let floor = input.start().max(self.at.saturating_sub(room));
+                while self.at > floor {
+                    let next = dfa
+                        .next_state(cache, state, hay[self.at - 1])
+                        .map_err(|_| ())?;
+                    if next.is_tagged() {
+                        if earliest || !next.is_match() || next.is_start() {
+                            tagged = Some(next);
+                            break;
+                        }
+                        self.found = Some(self.at);
+                    }
+                    state = next;
+                    self.at -= 1;
+                }
+            } else {
+                let ceiling = input.end().min(self.at.saturating_add(room));
+                while self.at < ceiling {
+                    let next = dfa.next_state(cache, state, hay[self.at]).map_err(|_| ())?;
+                    if next.is_tagged() {
+                        if earliest || !next.is_match() || next.is_start() {
+                            tagged = Some(next);
+                            break;
+                        }
+                        self.found = Some(self.at);
+                    }
+                    state = next;
+                    self.at += 1;
+                }
+            }
+            *budget -= from.abs_diff(self.at) as u64;
             if *budget == 0 {
                 self.state = Some(state);
                 return Ok(Step::Paused);
             }
             *budget -= 1;
-            let edge = if reverse {
-                self.at == input.start()
-            } else {
-                self.at == input.end()
+            let edge = tagged.is_none();
+            state = match tagged {
+                Some(next) => next,
+                None => dfa.next_eoi_state(cache, state).map_err(|_| ())?,
             };
-            let byte = if reverse {
-                self.at
-                    .checked_sub(1)
-                    .and_then(|at| input.haystack().get(at))
-                    .copied()
-            } else {
-                input.haystack().get(self.at).copied()
-            };
-            state = match byte {
-                Some(byte) => dfa.next_state(cache, state, byte),
-                None => dfa.next_eoi_state(cache, state),
-            }
-            .map_err(|_| ())?;
             if state.is_quit() {
                 return Err(());
             }
             if state.is_match() {
                 self.found = Some(self.at);
+                if earliest {
+                    return Ok(Step::Done(self.found));
+                }
             }
             if edge || state.is_dead() {
                 return Ok(Step::Done(self.found));
@@ -115,10 +220,29 @@ impl Automata {
             .configure(config.clone())
             .build_from_hir(hir)
             .map_err(|_| TOO_BIG)?;
+        let mut prefixes = literal::Extractor::new()
+            .kind(literal::ExtractKind::Prefix)
+            .extract(hir);
+        prefixes.optimize_for_prefix_by_preference();
+        let prefilter = prefixes
+            .literals()
+            .filter(|literals| {
+                literals.len() <= 3 || literals.iter().any(|literal| literal.len() > 1)
+            })
+            .and_then(|literals| Prefilter::new(MatchKind::LeftmostFirst, literals))
+            .filter(Prefilter::is_fast);
         let first = dfa::DFA::builder()
-            .configure(dfa::Config::new().match_kind(MatchKind::LeftmostFirst))
+            .configure(
+                dfa::Config::new()
+                    .match_kind(MatchKind::LeftmostFirst)
+                    .prefilter(prefilter.clone()),
+            )
             .build_from_nfa(nfa.clone())
             .map_err(|_| TOO_BIG)?;
+        let skip = prefilter.map(|prefilter| Skip {
+            prefilter,
+            universal: nfa.look_set_prefix_any().is_empty(),
+        });
         let longest = dfa::DFA::builder()
             .configure(dfa::Config::new().match_kind(MatchKind::All))
             .build_from_nfa(nfa)
@@ -136,6 +260,7 @@ impl Automata {
                 let cache = first.create_cache();
                 (first, cache)
             },
+            skip,
             reverse: {
                 let cache = reverse.create_cache();
                 (reverse, cache)
@@ -151,6 +276,36 @@ impl Automata {
 
     pub(super) fn reset(&mut self) {
         self.cursor = None;
+    }
+
+    /// Whether every match consumes at least one byte.
+    pub(super) fn nonempty(&self) -> bool {
+        self.nonempty
+    }
+
+    /// Whether the pattern matches anywhere in `hay`: one forward walk
+    /// that stops where the first match ends, with no search for where
+    /// it starts or how far it reaches.
+    pub(super) fn test(&mut self, hay: &[u8], budget: &mut u64) -> Result<Step<bool>, ()> {
+        let mut search = self.cursor.take().unwrap_or(Search {
+            phase: Phase::First,
+            scan: Scan::new(0),
+            from: 0,
+        });
+        match search.scan.run(
+            &mut self.first,
+            &Input::new(hay),
+            false,
+            true,
+            self.skip.as_ref(),
+            budget,
+        )? {
+            Step::Paused => {
+                self.cursor = Some(search);
+                Ok(Step::Paused)
+            }
+            Step::Done(found) => Ok(Step::Done(found.is_some())),
+        }
     }
 
     pub(super) fn record_scanner(&self) -> Option<RecordScan> {
@@ -205,7 +360,14 @@ impl Automata {
                     false,
                 ),
             };
-            let found = match search.scan.run(automaton, &input, reverse, budget)? {
+            let skip = match search.phase {
+                Phase::First => self.skip.as_ref(),
+                Phase::Reverse { .. } | Phase::Longest { .. } => None,
+            };
+            let found = match search
+                .scan
+                .run(automaton, &input, reverse, false, skip, budget)?
+            {
                 Step::Paused => {
                     self.cursor = Some(search);
                     return Ok(Step::Paused);

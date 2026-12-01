@@ -103,7 +103,19 @@ impl Record {
     }
 
     fn prepare_split(&mut self, regexes: &mut Regexes, work: &mut u64) -> Result<bool, Vec<u8>> {
-        if self.split {
+        self.prepare_split_to(usize::MAX, regexes, work)
+    }
+
+    /// Split the record at least as far as field `count`, or to its end:
+    /// a field reads the same however far the split went past it, so a
+    /// program that reads `$2` never splits the rest.
+    fn prepare_split_to(
+        &mut self,
+        count: usize,
+        regexes: &mut Regexes,
+        work: &mut u64,
+    ) -> Result<bool, Vec<u8>> {
+        if self.split || (self.split_started && self.ranges.len() >= count) {
             return Ok(true);
         }
         if !self.split_started {
@@ -129,6 +141,9 @@ impl Record {
                 SearchStep::Done(Some(range)) => {
                     self.ranges.values.push(range.0..range.1);
                     *work = work.saturating_sub(8);
+                    if self.ranges.len() >= count {
+                        return Ok(true);
+                    }
                 }
                 SearchStep::Done(None) => {
                     self.split = true;
@@ -140,6 +155,12 @@ impl Record {
 
     fn nf(&self) -> usize {
         debug_assert!(self.split);
+        self.known()
+    }
+
+    /// The fields split so far: every field once the split is done, and a
+    /// field read past them is past NF.
+    fn known(&self) -> usize {
         if self.owned {
             self.fields.len()
         } else {
@@ -188,7 +209,7 @@ impl Record {
             return &mut self.text;
         }
         let index = usize::try_from(index).unwrap_or(usize::MAX);
-        if index > self.nf() {
+        if index > self.known() {
             &mut self.empty
         } else if self.owned {
             &mut self.fields.values[index - 1]
@@ -213,7 +234,7 @@ impl Record {
             return self.text();
         }
         let index = usize::try_from(index).unwrap_or(usize::MAX);
-        if index > self.nf() {
+        if index > self.known() {
             &self.empty
         } else {
             self.field(index)
@@ -504,8 +525,163 @@ struct Retirement {
     io: super::io::Retirement,
 }
 
+/// Which fields an op reads before it runs.
+#[derive(Clone, Copy, PartialEq)]
+enum Fields {
+    None,
+    /// Every field: the op reads NF.
+    All,
+    /// The field the top of the stack names, `$0` being the record.
+    Indexed,
+}
+
+/// The value an op changes where it lives, whose number is read first.
+#[derive(Clone, Copy)]
+enum Held {
+    None,
+    Var(Var),
+    /// The field the top of the stack names.
+    Field,
+    /// The element the top of the stack keys.
+    Elem(Arr),
+}
+
+/// What `prepare` does before an op runs, read once from the op, so an
+/// op that needs nothing costs one look and the rest only what they use.
+#[derive(Clone, Copy)]
+struct Plan {
+    /// Nothing at all.
+    plain: bool,
+    /// How many values at the top of the stack a numeric read may scan.
+    operands: u8,
+    /// Those values sit one under the top: a field store's index, under
+    /// the value it stores.
+    below: bool,
+    /// A string among them is read as text (a truth, a comparison), so it
+    /// is never scanned.
+    text_operands: bool,
+    fields: Fields,
+    /// The record's text, rebuilt if a field changed.
+    record: bool,
+    /// The values, counted down from the top, whose number becomes text.
+    coerce: [Option<u32>; 3],
+    /// A comparison, whose operands become text unless both are numbers.
+    compare: bool,
+    /// Either of the two above.
+    coerces: bool,
+    held: Held,
+}
+
+impl Plan {
+    fn of(op: Op) -> Plan {
+        let operands = match op {
+            Op::Arith(_) | Op::ArithAssign(_) | Op::Atan2 | Op::Compare(_) | Op::Substr(true) => 2,
+            Op::LoadField
+            | Op::StoreField
+            | Op::IncDecField(..)
+            | Op::SubField(_)
+            | Op::Neg
+            | Op::ToNum
+            | Op::Not
+            | Op::Truth
+            | Op::JumpIfFalse(_)
+            | Op::RangeEnd(..)
+            | Op::RangeStart(..)
+            | Op::Math(_)
+            | Op::Exit(true)
+            | Op::Srand(true)
+            | Op::Substr(false)
+            | Op::Store(Var::Nf | Var::Nr | Var::Fnr) => 1,
+            _ => 0,
+        };
+        let text_operands = matches!(
+            op,
+            Op::Not
+                | Op::Truth
+                | Op::JumpIfFalse(_)
+                | Op::RangeEnd(..)
+                | Op::RangeStart(..)
+                | Op::Compare(_)
+        );
+        let fields = match op {
+            Op::Load(Var::Nf)
+            | Op::IncDec(Var::Nf, ..)
+            | Op::LengthVar(Var::Nf)
+            | Op::Arg(Var::Nf)
+            | Op::SubVar(Var::Nf, _) => Fields::All,
+            Op::LoadField | Op::IncDecField(..) | Op::SubField(_) => Fields::Indexed,
+            _ => Fields::None,
+        };
+        let record = matches!(op, Op::MatchRecord(_) | Op::LengthRecord);
+        let below_top = |count: u32| count.checked_sub(1);
+        let coerce = match op {
+            Op::LoadElem(_)
+            | Op::IncDecElem(..)
+            | Op::In(_)
+            | Op::Delete(_)
+            | Op::Case(_)
+            | Op::Length
+            | Op::Close
+            | Op::Fflush(true)
+            | Op::System
+            | Op::Getline(GetlineKind::File | GetlineKind::Command, _) => [Some(0), None, None],
+            Op::StoreElem(_) => [Some(1), None, None],
+            Op::Concat
+            | Op::Match(_)
+            | Op::MatchFn
+            | Op::Index
+            | Op::Split(_, true)
+            | Op::SubVar(..) => [Some(0), Some(1), None],
+            Op::SubField(_) | Op::SubValue(_) => [Some(1), Some(2), None],
+            Op::SubElem(..) => [Some(0), Some(1), Some(2)],
+            Op::Split(_, false) => [Some(0), None, None],
+            Op::Substr(length) => [Some(1 + u32::from(length)), None, None],
+            Op::Sprintf(count) => [below_top(count), None, None],
+            Op::Print(formatted, count, redirect) => [
+                redirect.map(|_| 0),
+                if formatted {
+                    below_top(count.saturating_add(u32::from(redirect.is_some())))
+                } else {
+                    None
+                },
+                None,
+            ],
+            _ => [None; 3],
+        };
+        let compare = matches!(op, Op::Compare(_));
+        let held = match op {
+            Op::IncDec(var, ..) => Held::Var(var),
+            Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => {
+                Held::Var(Var::Global(ARGC))
+            }
+            Op::IncDecField(..) => Held::Field,
+            Op::IncDecElem(arr, ..) => Held::Elem(arr),
+            _ => Held::None,
+        };
+        Plan {
+            plain: operands == 0
+                && fields == Fields::None
+                && !record
+                && coerce == [None; 3]
+                && !compare
+                && matches!(held, Held::None),
+            operands,
+            below: matches!(op, Op::StoreField),
+            text_operands,
+            fields,
+            record,
+            coerce,
+            compare,
+            coerces: compare || coerce != [None; 3],
+            held,
+        }
+    }
+}
+
 pub(super) struct Machine {
     code: Code,
+    /// What `prepare` does before each op, by the op's place.
+    plans: Vec<Plan>,
     pending: Option<Pending>,
     retirement: Option<Retirement>,
     number: Option<NumberScan>,
@@ -556,6 +732,7 @@ impl Machine {
         let mut machine = Machine {
             globals: (0..code.global_count).map(|_| Slot::default()).collect(),
             ranges: vec![false; code.ranges],
+            plans: code.ops.iter().map(|&op| Plan::of(op)).collect(),
             code,
             pending: None,
             retirement: None,
@@ -717,7 +894,11 @@ impl Machine {
                             break;
                         }
                         work -= 1;
-                        self.step(&mut work)
+                        if self.quick() {
+                            Ok(())
+                        } else {
+                            self.step(&mut work)
+                        }
                     }
                 }
             };
@@ -729,142 +910,76 @@ impl Machine {
     }
 
     fn prepare(&mut self, work: &mut u64) -> Result<bool, Vec<u8>> {
-        let op = self.code.ops[self.pc];
-        let count = match op {
-            Op::Arith(_) | Op::ArithAssign(_) | Op::Atan2 | Op::Compare(_) | Op::Substr(true) => 2,
-            Op::LoadField
-            | Op::StoreField
-            | Op::IncDecField(..)
-            | Op::SubField(_)
-            | Op::Neg
-            | Op::ToNum
-            | Op::Not
-            | Op::Truth
-            | Op::JumpIfFalse(_)
-            | Op::RangeEnd(..)
-            | Op::RangeStart(..)
-            | Op::Math(_)
-            | Op::Exit(true)
-            | Op::Srand(true)
-            | Op::Substr(false)
-            | Op::Store(Var::Nf | Var::Nr | Var::Fnr) => 1,
-            _ => 0,
-        };
-        let top = self
-            .stack
-            .len()
-            .saturating_sub(usize::from(matches!(op, Op::StoreField)));
-        for at in (top.saturating_sub(count)..top).rev() {
-            let value = &self.stack[at];
-            if matches!(value, Value::Str(_))
-                && matches!(
-                    op,
-                    Op::Not
-                        | Op::Truth
-                        | Op::JumpIfFalse(_)
-                        | Op::RangeEnd(..)
-                        | Op::RangeStart(..)
-                        | Op::Compare(_)
-                )
-            {
-                continue;
-            }
-            if value.needs_scan() && !self.prepare_operand(at, work) {
-                return Ok(false);
+        let plan = self.plans[self.pc];
+        if plan.plain {
+            return Ok(true);
+        }
+        if plan.operands > 0 {
+            let top = self.stack.len().saturating_sub(usize::from(plan.below));
+            for at in (top.saturating_sub(usize::from(plan.operands))..top).rev() {
+                let value = &self.stack[at];
+                if plan.text_operands && matches!(value, Value::Str(_)) {
+                    continue;
+                }
+                if value.needs_scan() && !self.prepare_operand(at, work) {
+                    return Ok(false);
+                }
             }
         }
-        let split = match self.code.ops[self.pc] {
-            Op::Load(Var::Nf)
-            | Op::IncDec(Var::Nf, ..)
-            | Op::LengthVar(Var::Nf)
-            | Op::Arg(Var::Nf)
-            | Op::SubVar(Var::Nf, _) => true,
-            Op::LoadField | Op::IncDecField(..) | Op::SubField(_) => self
-                .stack
-                .last()
-                .is_some_and(|value| to_int(value.num()) > 0),
-            _ => false,
+        let index = match plan.fields {
+            Fields::Indexed => self.stack.last().map(|value| to_int(value.num())),
+            Fields::None | Fields::All => None,
         };
-        if split && !self.record.prepare_split(&mut self.regexes, work)? {
+        let split = match (plan.fields, index) {
+            (Fields::All, _) => Some(usize::MAX),
+            (_, Some(index)) if index > 0 => Some(usize::try_from(index).unwrap_or(usize::MAX)),
+            _ => None,
+        };
+        if let Some(count) = split
+            && !self
+                .record
+                .prepare_split_to(count, &mut self.regexes, work)?
+        {
             return Ok(false);
         }
-        let text = match self.code.ops[self.pc] {
-            Op::MatchRecord(_) | Op::LengthRecord => true,
-            Op::LoadField | Op::IncDecField(..) | Op::SubField(_) => self
-                .stack
-                .last()
-                .is_some_and(|value| to_int(value.num()) == 0),
-            _ => false,
-        };
-        if text
+        if (plan.record || index == Some(0))
             && !self
                 .record
                 .prepare_text(&special(&self.globals, OFS), work)?
         {
             return Ok(false);
         }
-        if matches!(op, Op::LoadField | Op::IncDecField(..) | Op::SubField(_)) {
-            let index = self.stack.last().map_or(0, |value| to_int(value.num()));
-            if index > 0
-                && index <= self.record.nf() as i128
-                && !self.record.prepare_field(index as usize, work)
-            {
-                return Ok(false);
-            }
+        if let Some(index) = index
+            && index > 0
+            && index <= self.record.known() as i128
+            && !self.record.prepare_field(index as usize, work)
+        {
+            return Ok(false);
         }
-        let at = |offset| self.stack.len().checked_sub(offset + 1);
-        let positions = match op {
-            Op::LoadElem(_)
-            | Op::IncDecElem(..)
-            | Op::In(_)
-            | Op::Delete(_)
-            | Op::Case(_)
-            | Op::Length
-            | Op::Close
-            | Op::Fflush(true)
-            | Op::System
-            | Op::Getline(GetlineKind::File | GetlineKind::Command, _) => [at(0), None, None],
-            Op::StoreElem(_) => [at(1), None, None],
-            Op::Concat
-            | Op::Match(_)
-            | Op::MatchFn
-            | Op::Index
-            | Op::Split(_, true)
-            | Op::SubVar(..) => [at(0), at(1), None],
-            Op::SubField(_) | Op::SubValue(_) => [at(1), at(2), None],
-            Op::SubElem(..) => [at(0), at(1), at(2)],
-            Op::Split(_, false) => [at(0), None, None],
-            Op::Substr(length) => [at(1 + usize::from(length)), None, None],
-            Op::Sprintf(count) => [self.stack.len().checked_sub(count as usize), None, None],
-            Op::Print(formatted, count, redirect) => [
-                redirect.and_then(|_| at(0)),
-                if formatted {
-                    self.stack
-                        .len()
-                        .checked_sub(count as usize + usize::from(redirect.is_some()))
-                } else {
-                    None
-                },
-                None,
-            ],
-            Op::Compare(_) if !self.stack.iter().rev().take(2).all(Value::numeric) => {
+        if plan.coerces {
+            let len = self.stack.len();
+            let at = |offset: usize| len.checked_sub(offset + 1);
+            let positions = if plan.compare && !self.stack.iter().rev().take(2).all(Value::numeric)
+            {
                 [at(0), at(1), None]
-            }
-            _ => [None; 3],
-        };
-        for index in positions.into_iter().flatten() {
-            if matches!(self.stack.get(index), Some(Value::Num(_))) {
-                let value = std::mem::replace(&mut self.stack[index], Value::Uninit);
-                self.coerce(value, CoerceTarget::Stack(index), work)?;
-                if self.pending.is_some() || *work == 0 {
-                    return Ok(false);
+            } else {
+                plan.coerce
+                    .map(|offset| offset.and_then(|offset| at(offset as usize)))
+            };
+            for index in positions.into_iter().flatten() {
+                if matches!(self.stack.get(index), Some(Value::Num(_))) {
+                    let value = std::mem::replace(&mut self.stack[index], Value::Uninit);
+                    self.coerce(value, CoerceTarget::Stack(index), work)?;
+                    if self.pending.is_some() || *work == 0 {
+                        return Ok(false);
+                    }
                 }
             }
         }
-        let var = match op {
-            Op::IncDec(var, ..) => var,
-            Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => Var::Global(ARGC),
-            Op::IncDecField(..) => {
+        let var = match plan.held {
+            Held::None => return Ok(true),
+            Held::Var(var) => var,
+            Held::Field => {
                 let index = self.stack.last().map_or(0, |value| to_int(value.num()));
                 if index < 0 {
                     return Err(format!("awk: trying to access field {index}").into_bytes());
@@ -874,14 +989,13 @@ impl Machine {
                     .field_text_mut(index)
                     .prepare_number(&mut self.number, work));
             }
-            Op::IncDecElem(arr, ..) => {
+            Held::Elem(arr) => {
                 let id = self.array(arr);
                 let key = self.top_text();
                 return Ok(self.arrays.items[id]
                     .get_mut(&key)
                     .is_none_or(|value| value.prepare_number(&mut self.number, work)));
             }
-            _ => return Ok(true),
         };
         Ok(
             scalar(&mut self.globals, &mut self.locals, &self.frames, var)
@@ -1138,15 +1252,32 @@ impl Machine {
             }
             Pending::MatchRecord(at) => {
                 let regex = self.regexes.get(&self.code.strings[at])?;
-                match regex.find(&self.record.text, 0, work) {
+                match regex.test(&self.record.text, work) {
                     SearchStep::Paused => self.pending = Some(Pending::MatchRecord(at)),
-                    SearchStep::Done(found) => self.stack.push(num(found.is_some())),
+                    SearchStep::Done(found) => self.stack.push(num(found)),
                 }
             }
             Pending::Match {
                 pattern,
                 subject,
-                target,
+                target: MatchTarget::Test(negated),
+            } => {
+                let regex = self.regexes.get(&pattern)?;
+                match regex.test(&subject, work) {
+                    SearchStep::Paused => {
+                        self.pending = Some(Pending::Match {
+                            pattern,
+                            subject,
+                            target: MatchTarget::Test(negated),
+                        })
+                    }
+                    SearchStep::Done(found) => self.stack.push(num(found != negated)),
+                }
+            }
+            Pending::Match {
+                pattern,
+                subject,
+                target: MatchTarget::Function,
             } => {
                 let regex = self.regexes.get(&pattern)?;
                 match regex.find(&subject, 0, work) {
@@ -1154,22 +1285,17 @@ impl Machine {
                         self.pending = Some(Pending::Match {
                             pattern,
                             subject,
-                            target,
+                            target: MatchTarget::Function,
                         })
                     }
-                    SearchStep::Done(found) => match target {
-                        MatchTarget::Test(negated) => {
-                            self.stack.push(num(found.is_some() != negated))
-                        }
-                        MatchTarget::Function => {
-                            let (start, length) = found.map_or((0.0, -1.0), |(from, to)| {
-                                (from as f64 + 1.0, (to - from) as f64)
-                            });
-                            self.globals[RSTART as usize].scalar = Some(Value::Num(start));
-                            self.globals[RLENGTH as usize].scalar = Some(Value::Num(length));
-                            self.stack.push(Value::Num(start));
-                        }
-                    },
+                    SearchStep::Done(found) => {
+                        let (start, length) = found.map_or((0.0, -1.0), |(from, to)| {
+                            (from as f64 + 1.0, (to - from) as f64)
+                        });
+                        self.globals[RSTART as usize].scalar = Some(Value::Num(start));
+                        self.globals[RLENGTH as usize].scalar = Some(Value::Num(length));
+                        self.stack.push(Value::Num(start));
+                    }
                 }
             }
         }
@@ -1459,6 +1585,90 @@ impl Machine {
             returned: None,
         }));
         self.stage = 0;
+    }
+
+    /// Run the op at `pc` when it is one that cannot fail, wait or spend
+    /// more than its one step, and say whether it ran. Most of a short
+    /// program's ops are these, and they skip the frame `step` sets up for
+    /// every other; an arithmetic error is left to `step` to report.
+    #[inline]
+    fn quick(&mut self) -> bool {
+        let len = self.stack.len();
+        match self.code.ops[self.pc] {
+            Op::Num(value) => self.stack.push(Value::Num(value)),
+            Op::Str(at) => {
+                let text = self.code.strings[at as usize].clone();
+                self.stack.push(string(text));
+            }
+            Op::Uninit => self.stack.push(Value::Uninit),
+            Op::Load(var @ (Var::Global(_) | Var::Local(_))) => {
+                let value = self
+                    .slot(var)
+                    .and_then(|slot| slot.scalar.clone())
+                    .unwrap_or(Value::Uninit);
+                self.stack.push(value);
+            }
+            Op::Load(Var::Nr) => self.stack.push(Value::Num(self.nr)),
+            Op::Load(Var::Fnr) => self.stack.push(Value::Num(self.fnr)),
+            Op::Pop => {
+                self.stack.pop();
+            }
+            Op::Dup => {
+                let top = self.stack.last().cloned().unwrap_or(Value::Uninit);
+                self.stack.push(top);
+            }
+            Op::Jump(to) => {
+                self.pc = to as usize;
+                return true;
+            }
+            Op::JumpIfFalse(to) => {
+                if !self.pop().truth() {
+                    self.pc = to as usize;
+                    return true;
+                }
+            }
+            Op::Truth => {
+                let value = self.pop().truth();
+                self.stack.push(num(value));
+            }
+            Op::Not => {
+                let value = self.pop().truth();
+                self.stack.push(num(!value));
+            }
+            Op::Compare(cmp)
+                if len >= 2 && self.stack[len - 2].numeric() && self.stack[len - 1].numeric() =>
+            {
+                let right = self.pop().num();
+                let left = self.pop().num();
+                self.stack
+                    .push(num(comparison(cmp, compare_numbers(left, right))));
+            }
+            op @ (Op::Arith(sym) | Op::ArithAssign(sym)) if len >= 2 => {
+                let assign = matches!(op, Op::ArithAssign(_));
+                let Ok(value) = arith(
+                    sym,
+                    self.stack[len - 2].num(),
+                    self.stack[len - 1].num(),
+                    assign,
+                ) else {
+                    return false;
+                };
+                self.stack.truncate(len - 2);
+                self.stack.push(Value::Num(value));
+            }
+            Op::LengthRecord => {
+                let len = self.record.text().len();
+                self.stack.push(Value::Num(len as f64));
+            }
+            Op::RecordDone => {
+                self.io.settle();
+                self.pc = self.code.main_pc;
+                return true;
+            }
+            _ => return false,
+        }
+        self.pc += 1;
+        true
     }
 
     fn step(&mut self, work: &mut u64) -> Step {
