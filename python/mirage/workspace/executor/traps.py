@@ -29,7 +29,6 @@ from mirage.shell.constants import (
     SHELL_IGNORED_SIGNALS,
     SIGINT,
     SIGKILL,
-    SIGPIPE,
     SIGPIPE_STATUS,
     SIGSTOP,
 )
@@ -582,8 +581,8 @@ async def run_exit_trap(
     status the signal found and ends with 128 plus it whatever the
     action does, its process ended by it. A write of the action that
     meets a closed pipe ends the shell there with SIGPIPE (141), over
-    any signal it was ending by; a shell that ignores PIPE goes on past
-    it, so its action runs to its end with what it writes held. Hard
+    any signal it was ending by; in a shell that ignores PIPE that write
+    fails instead, and the action goes on. Hard
     stops (cancellation, a killed job, a closed workspace) are not an
     end the shell reaches, and never get here.
 
@@ -602,8 +601,6 @@ async def run_exit_trap(
         IOResult | None: what the action wrote and the shell's final
         status; None when no action of this shell's own is set.
     """
-    if SIGPIPE in ignored_signals(session):
-        sink = None
     try:
         fatal = session.fatal_signal
         if fatal is None:

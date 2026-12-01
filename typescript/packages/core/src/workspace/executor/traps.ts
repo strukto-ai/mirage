@@ -40,7 +40,6 @@ import {
   SHELL_IGNORED_SIGNALS,
   SIGINT,
   SIGKILL,
-  SIGPIPE,
   SIGPIPE_STATUS,
   SIGSTOP,
 } from '../../shell/constants.ts'
@@ -487,8 +486,8 @@ async function runAction(
  * starts `$?` at the status the signal found and ends with 128 plus it
  * whatever the action does, its process ended by it. A write of the action
  * that meets a closed pipe ends the shell there with SIGPIPE (141), over any
- * signal it was ending by; a shell that ignores PIPE goes on past it, so its
- * action runs to its end with what it writes held. Hard stops (cancellation,
+ * signal it was ending by; in a shell that ignores PIPE that write fails
+ * instead, and the action goes on. Hard stops (cancellation,
  * a killed job, a closed workspace) are not an end the shell reaches, and
  * never get here. `callStack` holds the frames the action runs
  * in: the function that called `exit` is still on them, and `sink` is where
@@ -503,7 +502,6 @@ export async function runExitTrap(
   callStack: CallStack | null = null,
   sink: JobConsole | null = null,
 ): Promise<IOResult | null> {
-  if (ignoredSignals(session).has(SIGPIPE)) sink = null
   try {
     const fatal = session.fatalSignal
     if (fatal === null)
