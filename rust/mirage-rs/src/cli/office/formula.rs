@@ -1,14 +1,34 @@
 use std::collections::{HashMap, HashSet};
 
-use super::read::{Doc, Grid};
+use super::node::number_text;
+use super::read::{CellData, Doc, Grid};
 use super::sheet::cell_ref;
 
 type Position = (u32, u32);
 type Number = Result<f64, &'static str>;
 
+impl Grid {
+    pub(super) fn calculate(&mut self, doc: &Doc) {
+        if !self.cells().any(CellData::uncached) {
+            return;
+        }
+        let values = evaluate(doc, self);
+        for row in &mut self.rows {
+            for cell in &mut row.cells {
+                if let Some(value) = values.get(&(cell.row, cell.col)) {
+                    cell.computed = Some(match value {
+                        Ok(n) => number_text(*n),
+                        Err(error) => error.to_string(),
+                    });
+                }
+            }
+        }
+    }
+}
+
 // An unsupported expression or a dependency cycle leaves the preview unknown.
 // Excel errors, including errors from a referenced cell, are values.
-pub(super) fn evaluate(doc: &Doc, grid: &Grid) -> HashMap<Position, Number> {
+fn evaluate(doc: &Doc, grid: &Grid) -> HashMap<Position, Number> {
     let mut cells = HashMap::new();
     let mut formulas = HashMap::new();
     let mut positions = Vec::new();

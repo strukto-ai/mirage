@@ -263,7 +263,7 @@ pub(super) struct CellData {
     v: Option<String>,
     inline: Option<String>,
     f: Option<Formula>,
-    computed: Option<String>,
+    pub(super) computed: Option<String>,
 }
 
 impl CellData {
@@ -341,23 +341,6 @@ fn attrs_of(tag: &Tag<'_>) -> Vec<(String, String)> {
 }
 
 impl Grid {
-    pub(super) fn calculate(&mut self, doc: &Doc) {
-        if !self.cells().any(CellData::uncached) {
-            return;
-        }
-        let values = super::formula::evaluate(doc, self);
-        for row in &mut self.rows {
-            for cell in &mut row.cells {
-                if let Some(value) = values.get(&(cell.row, cell.col)) {
-                    cell.computed = Some(match value {
-                        Ok(n) => number_text(*n),
-                        Err(error) => error.to_string(),
-                    });
-                }
-            }
-        }
-    }
-
     pub(super) async fn load(book: &mut Book<'_>, part: &str) -> Grid {
         let xml = book.part(part).await.unwrap_or_default();
         let mut grid = Grid::read(xml);
@@ -526,7 +509,7 @@ impl Grid {
         let &(row, col) = self.shared_masters.get(si)?;
         let master = &self.rows[row].cells[col];
         let text = &master.f.as_ref()?.text;
-        Some(shift(
+        Some(super::sheet::shift(
             text,
             i64::from(cell.row) - i64::from(master.row),
             i64::from(cell.col) - i64::from(master.col),
@@ -546,93 +529,6 @@ fn charts(xml: &[u8]) -> usize {
         }
     }
     count
-}
-
-/// A formula with each relative reference moved by `rows` and `cols`.
-pub(super) fn shift(formula: &str, rows: i64, cols: i64) -> String {
-    let chars: Vec<char> = formula.chars().collect();
-    let mut out = String::with_capacity(formula.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '"' || c == '\'' {
-            let quote = c;
-            out.push(c);
-            i += 1;
-            while i < chars.len() {
-                out.push(chars[i]);
-                i += 1;
-                if chars[i - 1] == quote {
-                    if chars.get(i) == Some(&quote) {
-                        out.push(quote);
-                        i += 1;
-                        continue;
-                    }
-                    break;
-                }
-            }
-            continue;
-        }
-        let boundary =
-            i == 0 || !(chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | '.'));
-        if boundary && (c == '$' || c.is_ascii_alphabetic()) {
-            let start = i;
-            let mut j = i;
-            let col_abs = chars[j] == '$';
-            if col_abs {
-                j += 1;
-            }
-            let letters_start = j;
-            while j < chars.len() && chars[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-            let letters: String = chars[letters_start..j].iter().collect();
-            let row_abs = chars.get(j) == Some(&'$');
-            let mut k = if row_abs { j + 1 } else { j };
-            let digits_start = k;
-            while k < chars.len() && chars[k].is_ascii_digit() {
-                k += 1;
-            }
-            let digits: String = chars[digits_start..k].iter().collect();
-            let next = chars.get(k);
-            let ends =
-                !next.is_some_and(|n| n.is_alphanumeric() || matches!(n, '_' | '(' | '.' | '!'));
-            if (1..=3).contains(&letters.len()) && !digits.is_empty() && ends {
-                if let Some((row, col)) = cell_ref(&format!("{letters}{digits}")) {
-                    let col = if col_abs {
-                        i64::from(col)
-                    } else {
-                        i64::from(col) + cols
-                    };
-                    let row = if row_abs {
-                        i64::from(row)
-                    } else {
-                        i64::from(row) + rows
-                    };
-                    if col >= 1 && row >= 1 {
-                        out.push_str(&format!(
-                            "{}{}{}{}",
-                            if col_abs { "$" } else { "" },
-                            col_name(col as u32),
-                            if row_abs { "$" } else { "" },
-                            row
-                        ));
-                        i = k;
-                        continue;
-                    }
-                }
-            }
-            let word_end = (start + 1..chars.len())
-                .find(|&p| !(chars[p].is_alphanumeric() || matches!(chars[p], '_' | '.')))
-                .unwrap_or(chars.len());
-            out.extend(&chars[start..word_end]);
-            i = word_end;
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
 }
 
 /// A cell's type as OfficeCLI names it, before any formula inference.

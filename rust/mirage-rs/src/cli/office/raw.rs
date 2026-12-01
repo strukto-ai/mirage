@@ -114,7 +114,7 @@ async fn part(host: &Host, cfg: &Config) -> Result<String, Fail> {
         && let Some((kind, n)) = indexed(leaf)
         && matches!(kind, "slide" | "slideMaster" | "slideLayout")
     {
-        return super::slides::raw_numbered(host, cfg, kind, n).await;
+        return super::slides::api::raw_numbered(host, cfg, kind, n).await;
     }
     let mut book = Book::open(host, &cfg.file).await.map_err(|f| match f {
         Refusal::Missing => Fail::missing(&cfg.absolute),
