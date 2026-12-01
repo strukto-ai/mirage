@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import shlex
+
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
@@ -200,13 +202,15 @@ def lost_on(path: str, files: FakeFiles):
     """
 
     def answer(line, data):
-        if "command -v" in line and f"PATH={path} " in line:
+        if "command -v" in line and f"PATH={path}" in shlex.split(line):
             return failed(b"")
         return files.answer(line, data)
 
     return answer
 
 
+# The run's PATH reaches Mirage's own programs (/usr/bin) but finds none
+# on either machine, so Mirage answers the fact itself.
 @pytest.mark.asyncio
 async def test_a_fact_is_left_to_mirage_where_the_run_s_path_finds_nothing():
     a = FakeFiles(programs=("uname",))
@@ -215,11 +219,11 @@ async def test_a_fact_is_left_to_mirage_where_the_run_s_path_finds_nothing():
         {},
         mode=MountMode.WRITE,
         machines={
-            "a": ScriptedMachine("a", lost_on("/empty", a)),
-            "b": ScriptedMachine("b", b.answer),
+            "a": ScriptedMachine("a", lost_on("/empty:/usr/bin", a)),
+            "b": ScriptedMachine("b", lost_on("/empty:/usr/bin", b)),
         },
     )
-    assert await out(ws, "PATH=/empty uname -s") == "Linux\n"
+    assert await out(ws, "PATH=/empty:/usr/bin uname -s") == "Linux\n"
     await ws.shell("uname -s")
     assert (a.ran, b.ran) == (["uname -s"], [])
     await ws.close()

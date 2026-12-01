@@ -1036,6 +1036,11 @@ export class Shell {
     return this.call('take_dotglob') as boolean | null
   }
 
+  /** Whether a write landed on PATH since the last ask, once. */
+  takePathWritten(): boolean {
+    return this.call('take_path_written') as boolean
+  }
+
   /** The stamp the records and the names hidden from them carry, fresh on every change. */
   stamp(): number {
     return Number(this.call('stamp'))

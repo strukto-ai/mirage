@@ -38,6 +38,34 @@ export const Consumer = Object.freeze({
 export type Consumer = (typeof Consumer)[keyof typeof Consumer]
 
 /**
+ * A file bash's command search found for a name on PATH. Mirrors Python's
+ * `FoundFile`.
+ */
+export interface FoundFile {
+  /**
+   * The file as the search spells it: the entry and the name
+   * (`/opt/bin/tool`, `bin/tool`), or the bare name for an empty entry,
+   * which is the working directory.
+   */
+  readonly path: string
+  /**
+   * It carries an execute bit. A file without one is the answer only where
+   * no executable file is found, and it does not run.
+   */
+  readonly executable: boolean
+  /** The file is Mirage's own program, under the `/usr/bin` view, which Mirage's layers run. */
+  readonly program: boolean
+}
+
+/**
+ * A name bash's command search finds nowhere on PATH, though one of Mirage's
+ * own programs answers to it: bash's `command not found`. Mirrors Python's
+ * `OffPath`.
+ */
+export const OffPath = Object.freeze({ MISSING: 'missing' } as const)
+export type OffPath = (typeof OffPath)[keyof typeof OffPath]
+
+/**
  * A program a runtime runs, from the folder it runs in there. `runtime` is
  * null for one the line's placement refuses; `cwd` is the folder it runs
  * from, null or absent for the session's own. A command whose every path is
@@ -102,8 +130,11 @@ export interface WrapperOptions {
   readonly stops: readonly string[]
   /** Its exit status for a bad option. */
   readonly status: number
-  /** Its stderr for a program it cannot run, `{}` the program's name. */
-  readonly missing: string
+  /**
+   * Its stderr for a program it cannot run, `{name}` the program's word and
+   * `{reason}` why, in execvp's words.
+   */
+  readonly cannotRun: string
 }
 
 /** What a wrapper with no program for Mirage to run comes to. Mirrors

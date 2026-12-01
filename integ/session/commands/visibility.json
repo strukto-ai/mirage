@@ -48,7 +48,7 @@
       "command": "type sort; echo $?; command -v sort; echo $?; which sort; echo $?",
       "expect": {
         "exit": 0,
-        "stdout": "sort is /usr/bin/sort\n0\n/usr/bin/sort\n0\n/usr/bin/sort\n0\n",
+        "stdout": "sort is hashed (/usr/bin/sort)\n0\n/usr/bin/sort\n0\n/usr/bin/sort\n0\n",
         "stderr": ""
       }
     },

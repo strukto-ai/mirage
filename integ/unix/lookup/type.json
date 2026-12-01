@@ -63,7 +63,7 @@
         "ram",
         "opfs"
       ],
-      "command": "type -p cd; f() { :; }; type -f f; echo rc=$?; type -tf f; echo rc=$?; type -f ls",
+      "command": "hash -r; type -p cd; f() { :; }; type -f f; echo rc=$?; type -tf f; echo rc=$?; type -f ls",
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\nls is /usr/bin/ls\n",
@@ -134,7 +134,7 @@
         "opfs"
       ],
       "note": "bash 5.2: echo is one of bash's builtins, so type calls it one though /usr/bin/echo exists; env is not, so type names its file.",
-      "command": "type ls cd echo env",
+      "command": "hash -r; type ls cd echo env",
       "expect": {
         "exit": 0,
         "stdout": "ls is /usr/bin/ls\ncd is a shell builtin\necho is a shell builtin\nenv is /usr/bin/env\n",
@@ -194,6 +194,21 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "lookup_path_finds_a_script_by_name",
+      "seq": 991530,
+      "targets": [
+        "ram",
+        "opfs"
+      ],
+      "note": "bash's command search, pinned against bash 5.2 on debian:stable-slim from an empty environment: the first file on PATH that may run runs by its path and is remembered (hash), one without an execute bit is refused 126, a PATH without /usr/bin finds none of Mirage's programs, and a program that execs (xargs) searches the PATH the environment exports.",
+      "command": "( d=/data/pl; mkdir -p $d/bin $d/off; printf 'echo \"tool:$0 $*\"\\n' > $d/bin/tool; chmod +x $d/bin/tool; printf 'echo off\\n' > $d/off/tool; PATH=$d/off:$d/bin:$PATH; tool a; type tool; command -v tool; hash; PATH=$d/off tool; echo \"rc=$?\"; PATH=/nowhere grep x /dev/null; echo \"rc=$?\"; echo q | xargs tool; echo \"rc=$?\"; export PATH; echo q | xargs tool; rm -r $d ) 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "tool:/data/pl/bin/tool a\ntool is hashed (/data/pl/bin/tool)\n/data/pl/bin/tool\nhits\tcommand\n   3\t/data/pl/bin/tool\nbash: line 1: /data/pl/off/tool: Permission denied\nrc=126\nbash: line 1: grep: command not found\nrc=127\nxargs: tool: No such file or directory\nrc=127\ntool:/data/pl/bin/tool q\n",
         "stderr": ""
       }
     },

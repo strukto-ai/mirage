@@ -45,13 +45,19 @@ from mirage.context import (
     set_current_evaluation,
     set_program_invocation,
 )
+from mirage.context.session_context import ENOENT_REASON
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import enoent, fs_strerror
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
-from mirage.io.stream import SharedStdin, yield_bytes
-from mirage.io.types import ByteSource, DeviceInput, materialize
+from mirage.io.stream import OutputStream, SharedStdin, yield_bytes
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    OutputState,
+    materialize,
+)
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.console.pipe import PipeConsole
@@ -71,6 +77,7 @@ from mirage.workspace.executor.builtins.script.script import read_script_bytes
 from mirage.workspace.executor.builtins.shared import abs_path
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.lookup.lookup import execs
+from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.state import env_snapshot
@@ -944,19 +951,28 @@ async def _unrunnable(
     dispatch: DispatchFn | None,
 ) -> tuple[str, int] | None:
     """What xargs says, and the status it stops with, when it cannot
-    exec its command: 127 for nothing to run, 126 for a directory or a
-    path exec refuses (``./file/child`` is not a directory), as GNU's
-    exec answers; None when the command runs.
+    exec its command: 127 for nothing to run, 126 for a directory, a
+    file PATH finds without an execute bit, or a path exec refuses
+    (``./file/child`` is not a directory), as GNU's exec answers; None
+    when the command runs.
 
     Args:
         name (str): the command word.
         session (SessionState): the session it would run in.
         registry (MountRegistry): mount registry (command registration).
-        dispatch (DispatchFn | None): stats a path the word names.
+        dispatch (DispatchFn | None): stats a path the word names, and
+            each file PATH holds for a name.
     """
     if "/" not in name or dispatch is None:
-        if execs(name, session, registry):
+        failure = (
+            await exec_failure(name, session, registry, stat_by(dispatch))
+            if dispatch is not None
+            else (None if execs(name, session, registry) else ENOENT_REASON)
+        )
+        if failure is None:
             return None
+        if failure != ENOENT_REASON:
+            return f"xargs: {name}: {failure}\n", CANNOT_EXECUTE_STATUS
         return xargs_missing(name), NOT_FOUND_STATUS
     spec = PathSpec.from_str_path(abs_path(name, session.cwd))
     try:
@@ -1306,6 +1322,7 @@ async def handle_xargs(
 
     notes = encode_text(plan.notes)
     merged = IOResult(stderr=notes or None)
+    merged.output = state = OutputState()
     node = ExecutionNode(command="xargs")
 
     async def output() -> AsyncIterator[bytes]:
@@ -1371,7 +1388,13 @@ async def handle_xargs(
             publish()
             node.exit_code = merged.exit_code
 
-    return output(), merged, node
+    async def close() -> None:
+        # The commands run as the output is read, under xargs's prefix
+        # assignments (`PATH=/opt/bin xargs tool`), which end as this
+        # settles: once the reader is done, stops early or never starts.
+        state.finish()
+
+    return OutputStream(output(), close), merged, node
 
 
 async def xargs_builtin(call: BuiltinCall) -> Result:

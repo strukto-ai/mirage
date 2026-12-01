@@ -154,21 +154,28 @@ describe('factMachine', () => {
     await ws.close()
   })
 
+  // The run's PATH reaches Mirage's own programs (/usr/bin) but finds none on
+  // either machine, so Mirage answers the fact itself.
   it("leaves a fact to Mirage where the run's PATH finds nothing", async () => {
     const a = new FakeFiles({}, ['uname'])
     const b = new FakeFiles({}, ['uname'])
-    const lost = (line: string, data: Uint8Array | null): RunAnswer =>
-      line.includes('command -v') && line.includes('PATH=/empty ')
-        ? failed('')
-        : a.answer(line, data)
+    const lostOn =
+      (files: FakeFiles) =>
+      (line: string, data: Uint8Array | null): RunAnswer =>
+        line.includes('command -v') && line.includes("PATH='/empty:/usr/bin' ")
+          ? failed('')
+          : files.answer(line, data)
     const ws = new Workspace(
       {},
       {
         mode: MountMode.WRITE,
-        machines: { a: new ScriptedMachine('a', lost), b: new ScriptedMachine('b', b.answer) },
+        machines: {
+          a: new ScriptedMachine('a', lostOn(a)),
+          b: new ScriptedMachine('b', lostOn(b)),
+        },
       },
     )
-    expect(await out(ws, 'PATH=/empty uname -s')).toBe('Linux\n')
+    expect(await out(ws, 'PATH=/empty:/usr/bin uname -s')).toBe('Linux\n')
     await ws.shell('uname -s')
     expect([a.ran, b.ran]).toEqual([['uname -s'], []])
     await ws.close()

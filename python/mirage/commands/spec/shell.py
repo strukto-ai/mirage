@@ -965,6 +965,44 @@ SHELL_SPECS: dict[str, CommandSpec] = {
             "an error."
         ),
     ),
+    "hash": CommandSpec(
+        description=(
+            "Remember or show where commands were found.\n\n"
+            "The shell keeps the file each command ran from on PATH and "
+            "runs it from there again without searching, until PATH is "
+            "assigned. Each NAME is searched on PATH and remembered; with "
+            "no NAME the remembered commands print, with how often each "
+            "was looked up."
+        ),
+        epilog="0 unless a NAME is not found or an option is invalid.",
+        arguments=(
+            Argument(
+                "-d",
+                action="store_true",
+                help="forget each NAME",
+            ),
+            Argument(
+                "-l",
+                action="store_true",
+                help="print the table as commands that rebuild it",
+            ),
+            Argument(
+                "-p",
+                metavar="pathname",
+                help="remember NAME at PATHNAME rather than searching",
+            ),
+            Argument(
+                "-r",
+                action="store_true",
+                help="forget every command",
+            ),
+            Argument(
+                "-t",
+                action="store_true",
+                help="print the file each NAME is remembered at",
+            ),
+        ),
+    ),
     "help": CommandSpec(
         description=(
             "Show how to use the shell's own commands.\n\n"

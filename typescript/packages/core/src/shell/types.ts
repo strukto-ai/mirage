@@ -249,6 +249,7 @@ export const ShellBuiltin = Object.freeze({
   TYPE: 'type',
   WHICH: 'which',
   HELP: 'help',
+  HASH: 'hash',
   // -- status and control flow
   TRUE: 'true',
   FALSE: 'false',

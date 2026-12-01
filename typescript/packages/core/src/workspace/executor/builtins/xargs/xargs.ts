@@ -26,7 +26,7 @@ import {
   usageHint,
 } from '../../../../commands/spec/usage.ts'
 import { boundedMapStream } from '../../../../concurrency/limiter.ts'
-import type { RedirectResult } from '../../../../context/session_context.ts'
+import { ENOENT_REASON, type RedirectResult } from '../../../../context/session_context.ts'
 import {
   currentCaller,
   setProgramInvocation,
@@ -35,9 +35,9 @@ import {
 import { enoent, fsStrerror, isMissingPath } from '../../../../errors/fs.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
-import { SharedStdin, yieldBytes } from '../../../../io/stream.ts'
+import { OutputStream, SharedStdin, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { DeviceInput, IOResult, materialize } from '../../../../io/types.ts'
+import { DeviceInput, IOResult, materialize, OutputState } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
@@ -55,6 +55,7 @@ import { shellQuote } from '../../../../utils/quote.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
 import { execs } from '../../../lookup/lookup.ts'
+import { execFailure, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import { envSnapshot } from '../../../session/state.ts'
@@ -940,9 +941,10 @@ function notRun(name: string, status: number, said: Uint8Array): boolean {
 
 /**
  * What xargs says, and the status it stops with, when it cannot exec its
- * command: 127 for nothing to run, 126 for a directory or a path exec
- * refuses (`./file/child` is not a directory), as GNU's exec answers; null
- * when the command runs. Mirrors Python's _unrunnable.
+ * command: 127 for nothing to run, 126 for a directory, a file PATH finds
+ * without an execute bit, or a path exec refuses (`./file/child` is not a
+ * directory), as GNU's exec answers; null when the command runs. Mirrors
+ * Python's _unrunnable.
  */
 async function unrunnable(
   name: string,
@@ -951,7 +953,15 @@ async function unrunnable(
   dispatch: DispatchFn | null,
 ): Promise<[string, number] | null> {
   if (!name.includes('/') || dispatch === null) {
-    return execs(name, session, registry) ? null : [xargsMissing(name), NOT_FOUND_STATUS]
+    const failure =
+      dispatch !== null
+        ? await execFailure(name, session, registry, statBy(dispatch))
+        : execs(name, session, registry)
+          ? null
+          : ENOENT_REASON
+    if (failure === null) return null
+    if (failure !== ENOENT_REASON) return [`xargs: ${name}: ${failure}\n`, CANNOT_EXECUTE_STATUS]
+    return [xargsMissing(name), NOT_FOUND_STATUS]
   }
   let row: unknown
   try {
@@ -1305,6 +1315,8 @@ export async function handleXargs(
     }
   }
   const merged = new IOResult(plan.notes === '' ? {} : { stderr: encodeText(plan.notes) })
+  const state = new OutputState()
+  merged.output = state
   const node = new ExecutionNode({ command: 'xargs' })
   async function* output(): AsyncGenerator<Uint8Array> {
     let stopped: number | null = null
@@ -1359,7 +1371,14 @@ export async function handleXargs(
       node.exitCode = merged.exitCode
     }
   }
-  return [output(), merged, node]
+  // The commands run as the output is read, under xargs's prefix
+  // assignments (`PATH=/opt/bin xargs tool`), which end as this settles:
+  // once the reader is done, stops early or never starts.
+  const close = (): Promise<void> => {
+    state.finish()
+    return Promise.resolve()
+  }
+  return [new OutputStream(output(), close), merged, node]
 }
 
 /** The `xargs` arm. */

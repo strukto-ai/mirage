@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 
@@ -32,3 +33,19 @@ class NameKind(StrEnum):
     FUNCTION = "function"
     BUILTIN = "builtin"
     FILE = "file"
+
+
+@dataclass(frozen=True, slots=True)
+class OnPath:
+    """The files bash's command search finds for a name, as the lookup
+    builtins report them.
+
+    Args:
+        files (tuple[str, ...]): each file that may run, in PATH order:
+            the first alone unless every one was asked for (``-a``).
+        hashed (bool): the first is where the shell remembered the
+            name (``hash``), which ``type`` says.
+    """
+
+    files: tuple[str, ...] = ()
+    hashed: bool = False

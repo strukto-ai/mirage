@@ -18,6 +18,7 @@ from typing import Any
 from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
+from mirage.shell.constants import STANDARD_PATH
 from mirage.shell.join import shell_join
 from mirage.shell.voice import shell_voice
 from mirage.utils.quote import single_quote
@@ -28,8 +29,9 @@ from mirage.workspace.executor.builtins.lookup import (
     describe,
     program_file,
 )
+from mirage.workspace.executor.builtins.lookup.classify import path_files
 from mirage.workspace.executor.builtins.lookup.lookup import asked_machines
-from mirage.workspace.executor.builtins.lookup.types import NameKind
+from mirage.workspace.executor.builtins.lookup.types import NameKind, OnPath
 from mirage.workspace.executor.builtins.shared import (
     builtin_usage,
     ok,
@@ -55,6 +57,7 @@ def _probe(
     session: SessionState,
     registry: MountRegistry,
     answers: Mapping[str, MachineAnswer],
+    files: Mapping[str, OnPath] | None = None,
 ) -> Result:
     """Run the ``-v``/``-V`` introspection modes.
 
@@ -74,11 +77,20 @@ def _probe(
         registry (MountRegistry): mount registry.
         answers (Mapping[str, MachineAnswer]): what the machine that
             runs each name answered, by name.
+        files (Mapping[str, OnPath] | None): what PATH holds for each
+            name (``path_files``); None reads Mirage's own programs.
     """
     pieces: list[tuple[bool, str]] = []
     any_found = False
+    on = files or {}
     for name in rest:
-        kind = classify(name, session, registry)
+        on_path = on.get(name)
+        kind = classify(
+            name,
+            session,
+            registry,
+            None if on_path is None else bool(on_path.files),
+        )
         answer = answers.get(name)
         if answer is not None and kind in (None, NameKind.FILE):
             if answer.found:
@@ -97,13 +109,17 @@ def _probe(
             continue
         any_found = True
         if mode == "V":
-            line = describe(name, kind, session)
+            line = describe(name, kind, session, on_path)
         elif kind is NameKind.ALIAS:
             # `command -v` prints an alias as its definition, the one
             # form that is not just the name.
             line = f"alias {name}={single_quote(session.aliases[name])}"
         elif kind is NameKind.FILE:
-            line = program_file(name)
+            line = (
+                on_path.files[0]
+                if on_path is not None and on_path.files
+                else program_file(name)
+            )
         else:
             line = name
         pieces.append((False, f"{line}\n"))
@@ -122,6 +138,7 @@ async def handle_command_builtin(
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
     answers: Mapping[str, MachineAnswer] | None = None,
+    files: Mapping[str, OnPath] | None = None,
 ) -> Result:
     """Run the ``command`` builtin (``command [-pVv] name [arg ...]``).
 
@@ -132,9 +149,9 @@ async def handle_command_builtin(
     expanded operands are re-joined with ``shlex`` so they survive
     re-parsing as one token each. The target runs in the caller's
     frames, as a builtin does in bash: an ``exit`` in it ends the shell
-    and a ``return`` the function. ``-p`` is accepted but inert (the
-    default PATH is the one PATH there is) and the last of ``-v``/``-V``
-    wins.
+    and a ``return`` the function. ``-p`` searches the standard PATH
+    instead of the session's, the environment's PATH left as it is, and
+    the last of ``-v``/``-V`` wins.
 
     Args:
         execute_fn (Callable): shell evaluator for the inner line.
@@ -147,6 +164,10 @@ async def handle_command_builtin(
         answers (Mapping[str, MachineAnswer] | None): under ``-v`` or
             ``-V``, what the machine that runs each name answered, by
             name; None for none.
+        files (Mapping[str, OnPath] | None): what PATH holds for each
+            name (``path_files``), the standard PATH under ``-p``, which
+            the run under ``-p`` takes its program from too; None reads
+            Mirage's own programs.
     """
     scan = scan_options(args, "pvV")
     if scan.bad is not None:
@@ -159,9 +180,15 @@ async def handle_command_builtin(
     mode = last_of(scan.letters, "vV")
     rest = scan.operands
     if mode is not None:
-        return _probe(mode, rest, session, registry, answers or {})
+        return _probe(mode, rest, session, registry, answers or {}, files)
     if not rest:
         return ok("command")
+    head = rest[0]
+    found = (files or {}).get(head)
+    if "p" in scan.letters and head not in BASH_BUILTINS and found:
+        # `-p` searches the standard PATH for the program and leaves the
+        # environment's PATH as it is: the file found runs by its path.
+        rest = (found.files[0], *rest[1:]) if found.files else rest
 
     return await _past_functions(
         "command", execute_fn, rest, session, stdin, call_stack
@@ -323,6 +350,19 @@ async def command_builtin(call: BuiltinCall) -> Result:
         if mode is not None
         else None
     )
+    files = (
+        await path_files(
+            scan.operands,
+            call.context.session,
+            call.registry,
+            call.dispatch,
+            call.namespace.session_links(call.context.session),
+            path=STANDARD_PATH,
+            own="p" not in scan.letters,
+        )
+        if mode is not None or ("p" in scan.letters and scan.operands)
+        else None
+    )
     return await handle_command_builtin(
         call.execute_fn,
         args,
@@ -331,4 +371,5 @@ async def command_builtin(call: BuiltinCall) -> Result:
         call.stdin,
         call.call_stack,
         answers,
+        files,
     )

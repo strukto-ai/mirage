@@ -675,6 +675,10 @@ describe('Workspace.unmount', () => {
       await cache.set('/data', bytes.encode('root'))
       await cache.set('/data/file', bytes.encode('old'))
       await cache.set('/database/file', bytes.encode('peer'))
+      // The shell finds cat on PATH before the unmount starts: a search during
+      // it reads the index the unmount's cleanup holds, and would wait out the
+      // cleanup this test keeps blocked.
+      await ws.shell('hash cat')
       const removing = ws.unmount('data/').then(
         () => null,
         (error: unknown) => error,

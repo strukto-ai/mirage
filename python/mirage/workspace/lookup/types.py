@@ -43,6 +43,34 @@ class Consumer(Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class FoundFile:
+    """A file bash's command search found for a name on PATH.
+
+    Args:
+        path (str): the file as the search spells it: the entry and the
+            name (``/opt/bin/tool``, ``bin/tool``), or the bare name for
+            an empty entry, which is the working directory.
+        executable (bool): it carries an execute bit. A file without
+            one is the answer only where no executable file is found,
+            and it does not run.
+        program (bool): the file is Mirage's own program, under the
+            ``/usr/bin`` view, which Mirage's layers run.
+    """
+
+    path: str
+    executable: bool = True
+    program: bool = False
+
+
+class OffPath(Enum):
+    """A name bash's command search finds nowhere on PATH, though one of
+    Mirage's own programs answers to it: bash's ``command not found``.
+    """
+
+    MISSING = auto()
+
+
+@dataclass(frozen=True, slots=True)
 class ExternalTarget:
     """A program a runtime runs, from the folder it runs in there.
 
@@ -118,15 +146,16 @@ class WrapperOptions:
         flags (tuple[str, ...]): options that take none.
         stops (tuple[str, ...]): options after which it runs no program.
         status (int): its exit status for a bad option.
-        missing (str): its stderr for a program it cannot run, ``{}``
-            the program's name.
+        cannot_run (str): its stderr for a program it cannot run,
+            ``{name}`` the program's word and ``{reason}`` why, in
+            execvp's words.
     """
 
     values: tuple[str, ...]
     flags: tuple[str, ...]
     stops: tuple[str, ...]
     status: int
-    missing: str
+    cannot_run: str
 
 
 @dataclass(frozen=True, slots=True)

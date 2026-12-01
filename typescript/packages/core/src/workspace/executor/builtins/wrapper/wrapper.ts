@@ -19,6 +19,7 @@ import { SYNOPSES } from '../../../../commands/spec/synopsis.ts'
 import { lineOutput } from '../../../../commands/builtin/general/interpreter.ts'
 import {
   currentCaller,
+  ENOENT_REASON,
   setProgramInvocation,
   setTraits,
   type RedirectResult,
@@ -30,7 +31,7 @@ import type { Runtime } from '../../../../runtime/base.ts'
 import type { RouteDecision } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
-import { SIGHUP } from '../../../../shell/constants.ts'
+import { CANNOT_EXECUTE_STATUS, NOT_FOUND_STATUS, SIGHUP } from '../../../../shell/constants.ts'
 import { shellJoin } from '../../../../shell/join.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import {
@@ -41,7 +42,9 @@ import {
   readWrapper,
 } from '../../../lookup/constants.ts'
 import { execs as found, lookup, pathProgram, runsWrapper } from '../../../lookup/lookup.ts'
+import { execFailure } from '../../../lookup/search.ts'
 import { Consumer, WrapperAnswer } from '../../../lookup/types.ts'
+import type { StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
@@ -104,7 +107,7 @@ function runProgram(
  * processes of its own is handed the wrapper's words before it. Mirrors
  * Python's `handle_wrapper`.
  */
-export function handleWrapper(
+export async function handleWrapper(
   executeFn: ExecuteFn,
   name: string,
   args: readonly string[],
@@ -113,9 +116,24 @@ export function handleWrapper(
   stdin: ByteSource | null,
   routing: RouteDecision<Runtime> | undefined,
   sink?: JobConsole,
-): RedirectResult {
+  // Dispatcher stat, which searches PATH for the program as execvp does;
+  // null asks the name.
+  statPath: StatPath | null = null,
+): Promise<RedirectResult> {
   const caller = currentCaller()
-  const answer = wrapperAnswer(name, args, session, registry, caller.traits.niceness)
+  const [at] = readWrapper(name, args)
+  const inner = at === null ? undefined : args[at]
+  const searched = inner !== undefined && statPath !== null && !PROGRAM_WRAPPERS.has(inner)
+  const failure = searched ? await execFailure(inner, session, registry, statPath) : null
+  const answer = wrapperAnswer(
+    name,
+    args,
+    session,
+    registry,
+    caller.traits.niceness,
+    failure,
+    searched,
+  )
   if (answer.runsFrom === null) {
     const err = encodeText(answer.stderr)
     return [
@@ -188,6 +206,12 @@ export function wrapperRefusal(
   args: readonly string[],
   session: SessionState,
   registry: MountRegistry,
+  // Why execvp cannot run the program, as PATH was searched for it
+  // (`execFailure`); null when it runs.
+  failure: string | null = null,
+  // PATH was searched, and `failure` answers; false asks what Mirage runs
+  // by name.
+  searched = false,
 ): [number, string] | null {
   const grammar = PROGRAM_WRAPPERS.get(name)
   if (grammar === undefined) return null
@@ -195,10 +219,11 @@ export function wrapperRefusal(
   if (error !== null) return [grammar.status, error]
   if (at === null) return null
   const inner = args[at] ?? ''
-  if (!PROGRAM_WRAPPERS.has(inner) && !found(inner, session, registry)) {
-    return [127, grammar.missing.replace('{}', inner)]
-  }
-  return null
+  if (PROGRAM_WRAPPERS.has(inner)) return null
+  const reason = searched ? failure : found(inner, session, registry) ? null : ENOENT_REASON
+  if (reason === null) return null
+  const status = reason === ENOENT_REASON ? NOT_FOUND_STATUS : CANNOT_EXECUTE_STATUS
+  return [status, grammar.cannotRun.replace('{name}', inner).replace('{reason}', reason)]
 }
 
 function usage(name: string, line: string, status: number): WrapperAnswer {
@@ -239,8 +264,10 @@ export function wrapperAnswer(
   session: SessionState,
   registry: MountRegistry,
   level = 0,
+  failure: string | null = null,
+  searched = false,
 ): WrapperAnswer {
-  const refused = wrapperRefusal(name, args, session, registry)
+  const refused = wrapperRefusal(name, args, session, registry, failure, searched)
   if (refused !== null) {
     const [code, said] = refused
     return new WrapperAnswer({ exitCode: code, stderr: said })

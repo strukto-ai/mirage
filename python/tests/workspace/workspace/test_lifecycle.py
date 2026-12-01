@@ -395,6 +395,10 @@ async def test_unmount_keeps_prefix_reserved_until_cache_cleanup(
     await cache.set("/data", b"root")
     await cache.set("/data/file", b"old")
     await cache.set("/database/file", b"peer")
+    # The shell finds cat on PATH before the unmount starts: a search
+    # during it reads the index the unmount's cleanup holds, and would
+    # wait out the cleanup this test keeps blocked.
+    await ws.shell("hash cat")
     removing = asyncio.create_task(ws.unmount("data/"))
     try:
         await asyncio.wait_for(entered.wait(), timeout=5)

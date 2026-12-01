@@ -8,6 +8,7 @@ from mirage.workspace.executor.builtins.lookup.lookup import (
     handle_type,
     handle_which,
 )
+from mirage.workspace.executor.builtins.lookup.types import OnPath
 from mirage.workspace.session.session import SessionState
 
 TREE = CLI(
@@ -278,3 +279,47 @@ def test_which_invalid_option():
     out, io, _ = handle_which(["-z", "cd"], make_session(), make_registry())
     assert io.exit_code == 2
     assert io.stderr.startswith(b"which: -z: invalid option\n")
+
+
+# A file PATH holds is where type says a name lives, and one the shell
+# remembered says so; each file under -a, without the remembering.
+def test_type_names_the_file_path_holds():
+    files = {"tool": OnPath(("/opt/bin/tool",), hashed=True)}
+    assert (
+        _out(
+            handle_type(["tool"], make_session(), make_registry(), None, files)
+        )
+        == "tool is hashed (/opt/bin/tool)\n"
+    )
+    every = {"tool": OnPath(("/opt/bin/tool", "/usr/local/bin/tool"))}
+    assert _out(
+        handle_type(
+            ["-a", "tool"], make_session(), make_registry(), None, every
+        )
+    ) == ("tool is /opt/bin/tool\ntool is /usr/local/bin/tool\n")
+    assert (
+        _out(
+            handle_type(
+                ["-P", "tool"], make_session(), make_registry(), None, files
+            )
+        )
+        == "/opt/bin/tool\n"
+    )
+
+
+# A name PATH holds no file for is not found, even one Mirage runs (a PATH
+# that does not reach /usr/bin finds no cat).
+def test_type_misses_a_program_path_does_not_reach():
+    out, io, _ = handle_type(
+        ["cat"], make_session(), make_registry(), None, {"cat": OnPath()}
+    )
+    assert (out, io.exit_code) == (None, 1)
+
+
+# which prints each file PATH holds and misses a name it holds none for.
+def test_which_prints_the_files_path_holds():
+    files = {"tool": OnPath(("/opt/bin/tool",)), "cat": OnPath()}
+    out, io, _ = handle_which(
+        ["tool", "cat"], make_session(), make_registry(), None, files
+    )
+    assert (out, io.exit_code) == (b"/opt/bin/tool\n", 1)

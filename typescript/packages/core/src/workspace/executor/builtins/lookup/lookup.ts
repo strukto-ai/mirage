@@ -28,9 +28,11 @@ import { aliasesOn } from '../alias/alias.ts'
 import { type OptionScan, lastOf, scanOptions } from '../getopt.ts'
 import { builtinUsage, result, written } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
-import { describe, locations, programFile } from './classify.ts'
+import { describe, locations, pathFiles, programFile } from './classify.ts'
+import { DEFAULT_PATH } from '../../../../shell/constants.ts'
+import { envSnapshot } from '../../../session/state.ts'
 import { TYPE_OPTIONS, WHICH_OPTIONS, WHICH_USAGE } from './constants.ts'
-import { NameKind } from './types.ts'
+import { NameKind, type OnPath } from './types.ts'
 
 /**
  * What the machines that run a lookup's names answered it, by name: the
@@ -104,6 +106,9 @@ export function handleType(
   registry: MountRegistry,
   parser?: ParseScope,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
+  // What PATH holds for each name (`pathFiles`); empty reads Mirage's own
+  // programs.
+  files: ReadonlyMap<string, OnPath> = new Map(),
 ): RedirectResult {
   const scan = scanOptions(args, TYPE_OPTIONS)
   if (scan.bad !== null) {
@@ -119,15 +124,26 @@ export function handleType(
   let allFound = true
   for (const name of scan.operands) {
     const answer = answers.get(name)
+    const onPath = files.get(name)
     if (mode === 'P') {
       if (answer !== undefined) {
         allFound = allFound && answer.found
         for (const line of answer.lines) pieces.push([false, `${line}\n`])
+      } else if (onPath !== undefined) {
+        allFound = allFound && onPath.files.length > 0
+        for (const file of onPath.files) pieces.push([false, `${file}\n`])
       } else if (program(name, session, registry) === null) allFound = false
       else pieces.push([false, `${programFile(name)}\n`])
       continue
     }
-    let kinds = locations(name, session, registry, allMode, hidden)
+    let kinds = locations(
+      name,
+      session,
+      registry,
+      allMode,
+      hidden,
+      onPath === undefined ? null : onPath.files.length > 0,
+    )
     let machine: readonly string[] = []
     let answered = false
     if (answer !== undefined) {
@@ -142,10 +158,16 @@ export function handleType(
     }
     if (mode === 't') for (const kind of kinds) pieces.push([false, `${kind}\n`])
     else if (mode === 'p') {
+      const paths = onPath !== undefined ? onPath.files : [programFile(name)]
       for (const kind of kinds)
-        if (kind === NameKind.FILE) pieces.push([false, `${programFile(name)}\n`])
+        if (kind === NameKind.FILE) for (const path of paths) pieces.push([false, `${path}\n`])
     } else
-      for (const kind of kinds) pieces.push([false, `${describe(name, kind, session, parser)}\n`])
+      for (const kind of kinds) {
+        if (kind === NameKind.FILE && onPath !== undefined) {
+          for (const one of eachFile(onPath))
+            pieces.push([false, `${describe(name, kind, session, parser, one)}\n`])
+        } else pieces.push([false, `${describe(name, kind, session, parser)}\n`])
+      }
     for (const line of machine) pieces.push([false, `${line}\n`])
   }
   // One call, so the diagnostics never ride on the status: a partial miss
@@ -158,14 +180,12 @@ export function handleType(
  * Run the `which` builtin (`which [-as] name [name ...]`).
  *
  * Pinned against debianutils `which` (debian:stable-slim): it prints the
- * file PATH finds for each name, which is the program's under `/usr/bin`
- * (the one PATH directory), a miss prints nothing at all, the exit status
- * is 0 only when every name resolves (1 with no operands), and `-s`
- * reports through the status alone. A builtin with no program (`cd`), a
- * function, an alias and a reserved word are no file, so each is a miss;
- * `-a` has one directory to search and so one line per name. `$PATH`
- * itself is not read: mirage runs a program by its name whatever PATH
- * holds, so `which` answers as dispatch does. The refusal for an unknown
+ * file PATH finds for each name (`files`: the program's under `/usr/bin`,
+ * or a file in the workspace a PATH directory holds), each one under `-a`,
+ * a miss prints nothing at all, the exit status is 0 only when every name
+ * resolves (1 with no operands), and `-s` reports through the status
+ * alone. A builtin with no program (`cd`), a function, an alias and a
+ * reserved word are no file, so each is a miss. The refusal for an unknown
  * option is bash's shape, not the C tool's `Illegal option`, because this
  * is a builtin.
  *
@@ -176,12 +196,15 @@ export function handleType(
  * @param session shell session (function table).
  * @param registry mount registry for name resolution.
  * @param answers what the machine that runs each name answered, by name.
+ * @param files what PATH holds for each name (`pathFiles`); empty reads
+ *   Mirage's own programs.
  */
 export function handleWhich(
   args: readonly string[],
   session: SessionState,
   registry: MountRegistry,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
+  files: ReadonlyMap<string, OnPath> = new Map(),
 ): RedirectResult {
   const scan = scanOptions(args, WHICH_OPTIONS)
   if (scan.bad !== null) {
@@ -198,6 +221,12 @@ export function handleWhich(
     if (answer !== undefined) {
       allFound = allFound && answer.found
       if (!silent) for (const line of answer.lines) outLines.push(`${line}\n`)
+      continue
+    }
+    const onPath = files.get(name)
+    if (onPath !== undefined) {
+      allFound = allFound && onPath.files.length > 0
+      if (!silent) for (const file of onPath.files) outLines.push(`${file}\n`)
       continue
     }
     if (program(name, session, registry) === null) {
@@ -221,6 +250,7 @@ export async function typeBuiltin(call: BuiltinCall): Promise<RedirectResult> {
   const args = [...call.argv.args]
   const scan = scanOptions(args, TYPE_OPTIONS)
   let answers = new Map<string, MachineAnswer>()
+  let files = new Map<string, OnPath>()
   if (scan.bad === null) {
     const mode = lastOf(scan.letters, 'tpP')
     const every = scan.letters.includes('a')
@@ -231,8 +261,16 @@ export async function typeBuiltin(call: BuiltinCall): Promise<RedirectResult> {
       option,
       mode === 'P' || every || scan.letters.includes('f'),
     )
+    files = await pathFiles(
+      scan.operands,
+      call.context.session,
+      call.registry,
+      call.dispatch,
+      call.namespace.sessionLinks(call.context.session),
+      { every },
+    )
   }
-  return handleType(args, call.context.session, call.registry, call.parser, answers)
+  return handleType(args, call.context.session, call.registry, call.parser, answers, files)
 }
 
 /** The `which` arm: the machines that run its names are asked first, then
@@ -241,6 +279,27 @@ export async function whichBuiltin(call: BuiltinCall): Promise<RedirectResult> {
   const args = [...call.argv.args]
   const scan = scanOptions(args, WHICH_OPTIONS)
   let answers = new Map<string, MachineAnswer>()
-  if (scan.bad === null) answers = await askedMachines(call, scan, '', true)
-  return handleWhich(args, call.context.session, call.registry, answers)
+  let files = new Map<string, OnPath>()
+  if (scan.bad === null) {
+    answers = await askedMachines(call, scan, '', true)
+    const session = call.context.session
+    files = await pathFiles(
+      scan.operands,
+      session,
+      call.registry,
+      call.dispatch,
+      call.namespace.sessionLinks(session),
+      {
+        every: scan.letters.includes('a'),
+        runnable: true,
+        path: envSnapshot(session).PATH ?? DEFAULT_PATH,
+      },
+    )
+  }
+  return handleWhich(args, call.context.session, call.registry, answers, files)
+}
+
+/** One answer per file the search found, for a line each (`-a`). Mirrors Python's `_each_file`. */
+function eachFile(onPath: OnPath): OnPath[] {
+  return onPath.files.map((file, at) => ({ files: [file], hashed: onPath.hashed && at === 0 }))
 }

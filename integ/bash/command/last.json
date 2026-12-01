@@ -63,7 +63,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "command -vV cat",
+      "command": "hash -r; command -vV cat",
       "expect": {
         "exit": 0,
         "stdout": "cat is /usr/bin/cat\n",

@@ -44,15 +44,19 @@ NESTING_MAX = 32
 # `SessionState.argv0` is the one place the two are folded together.
 SHELL_ARGV0 = "mirage"
 
-# The one directory PATH names, bash's default PATH for a shell that
-# starts without one: every program a session can run has a file here
-# (the /usr/bin view mount), which is the path which, type and
-# command -v report.
+# Where Mirage's own programs are: every program a session can run has a
+# file here (the /usr/bin view mount), which PATH reaches as it reaches
+# any directory, and which which, type and command -v report.
 BIN_PREFIX = "/usr/bin"
 
 # The PATH a session starts with: the one Debian's login, Docker images
 # and E2B hand root, so `echo "$PATH"` reads as it does on a machine.
 DEFAULT_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+# The PATH that finds the standard utilities whatever PATH holds, which
+# `command -p` searches: glibc's on debian:stable-slim, as `getconf PATH`
+# prints it.
+STANDARD_PATH = "/bin:/usr/bin"
 
 # The IFS a shell starts with, what an unset IFS splits on, and the
 # characters of any IFS that count as its whitespace.
@@ -347,6 +351,7 @@ BUILTIN_GROUP: Mapping[ShellBuiltin, BuiltinGroup] = {
     ShellBuiltin.TYPE: BuiltinGroup.NAME_LOOKUP,
     ShellBuiltin.WHICH: BuiltinGroup.NAME_LOOKUP,
     ShellBuiltin.HELP: BuiltinGroup.NAME_LOOKUP,
+    ShellBuiltin.HASH: BuiltinGroup.NAME_LOOKUP,
     ShellBuiltin.TRUE: BuiltinGroup.CONTROL_FLOW,
     ShellBuiltin.FALSE: BuiltinGroup.CONTROL_FLOW,
     ShellBuiltin.COLON: BuiltinGroup.CONTROL_FLOW,

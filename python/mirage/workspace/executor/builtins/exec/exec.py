@@ -36,6 +36,7 @@ from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
 from mirage.shell.constants import (
+    CANNOT_EXECUTE_STATUS,
     FD_BOTH,
     FD_CLOSE,
     FD_STDERR,
@@ -62,6 +63,7 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec
+from mirage.view.types import StatPath
 from mirage.workspace.executor.builtins.exec.constants import (
     CLOSED,
     EXEC_STREAM_FIELDS,
@@ -84,7 +86,10 @@ from mirage.workspace.executor.create import (
     open_read,
     write_description,
 )
-from mirage.workspace.executor.find_action_dispatch import program_head
+from mirage.workspace.executor.find_action_dispatch import (
+    program_head,
+    ran_file,
+)
 from mirage.workspace.executor.statement import (
     Written,
     answer_closed,
@@ -93,6 +98,7 @@ from mirage.workspace.executor.statement import (
     writer_forks,
 )
 from mirage.workspace.executor.traps import clear_traps
+from mirage.workspace.lookup.search import stat_by
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
@@ -107,6 +113,7 @@ async def handle_exec_command(
     registry: MountRegistry | None = None,
     stdin: ByteSource | None = None,
     sink: JobConsole | None = None,
+    stat_path: StatPath | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """The `exec` builtin without redirects.
 
@@ -117,11 +124,12 @@ async def handle_exec_command(
     replaced shell's actions go with it, EXIT included. A head no
     program answers to (a builtin of the shell's own, a function,
     nothing) is `exec: NAME: not found`, which ends the shell with 127
-    and runs its EXIT action, as bash's does. `-c` runs CMD with an empty
-    environment; `-a` and `-l` name an argv[0] that mirage's programs do
-    not read, and are refused. The redirect-only form (`exec > file`)
-    never reaches here: it is a redirected statement, handled where
-    redirects are applied.
+    and runs its EXIT action, as bash's does; a file PATH finds without
+    an execute bit ends it with 126, as the loader refuses it. `-c` runs
+    CMD with an empty environment; `-a` and `-l` name an argv[0] that
+    mirage's programs do not read, and are refused. The redirect-only
+    form (`exec > file`) never reaches here: it is a redirected
+    statement, handled where redirects are applied.
 
     CMD writes where the statement writes, as it runs, the way `eval`'s
     line does: `exec yes | head -n1` ends once head has read its line,
@@ -138,6 +146,8 @@ async def handle_exec_command(
         stdin (ByteSource | None): the shell's standard input, CMD's.
         sink (JobConsole | None): where the statement writes, and so
             CMD; None returns its output on the signal.
+        stat_path (StatPath | None): dispatcher stat, which searches
+            PATH for CMD as the loader does; None leaves it to the name.
     """
     scan = scan_options(args, "acl")
     refused = next((f for f in scan.letters if f in "al"), None)
@@ -157,15 +167,29 @@ async def handle_exec_command(
     if not words or execute_fn is None or registry is None:
         return None, IOResult(), ExecutionNode(command="exec", exit_code=0)
     head = words[0]
-    missing, shadowed = await program_head(
-        head, session, registry, session.cwd, None
+    answer = await program_head(
+        head, session, registry, session.cwd, stat_path, environ=False
     )
-    if missing:
+    if answer.failure == "Permission denied" and answer.file is not None:
+        refused = answer.file
+        raise ExitSignal(
+            CANNOT_EXECUTE_STATUS,
+            stderr=encode_text(
+                f"{shell_voice()}{refused}: Permission denied\n"
+            )
+            + builtin_error(
+                "exec", f"{refused}: cannot execute: Permission denied"
+            ),
+        )
+    if answer.failure is not None:
         raise ExitSignal(
             NOT_FOUND_STATUS,
             stderr=builtin_error("exec", f"{head}: not found"),
         )
-    line = ("command " if shadowed else "") + shell_join(words)
+    if answer.file is not None:
+        # The file bash's search found runs by its path, as bash execs it.
+        words = (ran_file(answer.file), *words[1:])
+    line = ("command " if answer.shadowed else "") + shell_join(words)
     clear_traps(session)
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
@@ -1008,4 +1032,5 @@ async def exec_builtin(call: BuiltinCall) -> Result:
         call.registry,
         call.stdin,
         call.sink,
+        stat_by(call.dispatch),
     )

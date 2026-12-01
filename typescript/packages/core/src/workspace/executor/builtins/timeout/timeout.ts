@@ -27,7 +27,11 @@ import {
   usageHint,
 } from '../../../../commands/spec/usage.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
-import { currentCaller, setProgramInvocation } from '../../../../context/session_context.ts'
+import {
+  currentCaller,
+  ENOENT_REASON,
+  setProgramInvocation,
+} from '../../../../context/session_context.ts'
 import { ensureStream, OutputStream, yieldBytes } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize, OutputState } from '../../../../io/types.ts'
@@ -38,6 +42,7 @@ import { encodeText } from '../../../../shell/bytes.ts'
 import { Channel, type JobConsole } from '../../../../shell/console/index.ts'
 import { PipeConsole } from '../../../../shell/console/pipe.ts'
 import {
+  CANNOT_EXECUTE_STATUS,
   CONTINUE_SIGNALS,
   NESTED_SHELLS,
   NOT_FOUND_STATUS,
@@ -62,7 +67,8 @@ import { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { childContext, type EvaluationContext } from '../../../evaluation.ts'
 import { execs, pathProgram } from '../../../lookup/lookup.ts'
-import type { NamespaceLinks } from '../../../../view/types.ts'
+import { execFailure, statBy } from '../../../lookup/search.ts'
+import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
@@ -320,9 +326,9 @@ interface Supervision {
  * stops a `tail -f` from polling on after 124 was already returned. The
  * command's stdout goes out as it writes it, as GNU's command writes to
  * timeout's own stdout; the status, stderr and node settle once that stream
- * ends.
+ * ends. `statPath` searches PATH for the command as execvp does; null asks
+ * the name.
  */
-// eslint-disable-next-line @typescript-eslint/require-await
 export async function handleTimeout(
   executeFn: ExecuteFn,
   args: readonly string[],
@@ -332,6 +338,7 @@ export async function handleTimeout(
   lineSignal?: AbortSignal,
   processes: ProcessTable = new ProcessTable(),
   links: NamespaceLinks | null = null,
+  statPath: StatPath | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
   const parse = parseShellOptions(SHELL_SPECS.timeout, args)
@@ -382,8 +389,17 @@ export async function handleTimeout(
   const seconds = durationSeconds(raw)
   if (seconds === null) return usageError(`invalid time interval '${quoteText(raw)}'`)
   const name = command[0] ?? ''
-  if (registry !== null && !execs(name, session, registry)) {
-    return refuse(encodeText(timeoutMissing(name)), NOT_FOUND_STATUS)
+  const failure =
+    registry === null
+      ? null
+      : statPath !== null
+        ? await execFailure(name, session, registry, statPath)
+        : execs(name, session, registry)
+          ? null
+          : ENOENT_REASON
+  if (failure === ENOENT_REASON) return refuse(encodeText(timeoutMissing(name)), NOT_FOUND_STATUS)
+  if (failure !== null) {
+    return refuse(encodeText(`${timeoutFailure(name)}: ${failure}\n`), CANNOT_EXECUTE_STATUS)
   }
 
   const nested = nestedShell(name, session, registry, links)
@@ -782,6 +798,7 @@ export async function timeoutBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.signal,
     call.jobTable?.processes,
     call.namespace.sessionLinks(call.context.session),
+    statBy(call.dispatch),
   )
 }
 

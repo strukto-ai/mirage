@@ -1231,13 +1231,19 @@ describe('command permissions end to end', () => {
     const ws = commandsWs()
     await ws.shell('mkdir -p /repo/d && touch /repo/d/x')
     // An unlisted tool is the profile's Deny, in bash's words, with the
-    // reason on the record; every enumerator still finds it.
+    // reason on the record; every enumerator still finds it, and the shell
+    // remembers where its search found it (`hash`), as bash does whatever
+    // the run then comes to.
     expect(await line(ws, 'sort /repo/d/x')).toEqual([
       126,
       '',
       'sort: Permission denied\npolicy denied: sort is not allowed\n',
     ])
-    expect(await line(ws, 'type sort; echo $?')).toEqual([0, 'sort is /usr/bin/sort\n0\n', ''])
+    expect(await line(ws, 'type sort; echo $?')).toEqual([
+      0,
+      'sort is hashed (/usr/bin/sort)\n0\n',
+      '',
+    ])
     expect(await line(ws, 'command -v sort; echo $?')).toEqual([0, '/usr/bin/sort\n0\n', ''])
     const [code, out] = await line(ws, 'man -f cat sort')
     expect(code).toBe(0)

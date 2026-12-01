@@ -43,6 +43,7 @@ from mirage.workspace.executor.builtins.env.env import env_builtin
 from mirage.workspace.executor.builtins.eval.eval import eval_builtin
 from mirage.workspace.executor.builtins.exec.exec import exec_builtin
 from mirage.workspace.executor.builtins.getopts.getopts import getopts_builtin
+from mirage.workspace.executor.builtins.hash.hash import hash_builtin
 from mirage.workspace.executor.builtins.help.help import help_builtin
 from mirage.workspace.executor.builtins.history.history import history_builtin
 from mirage.workspace.executor.builtins.let.let import let_builtin
@@ -117,6 +118,7 @@ BUILTINS: dict[str, BuiltinFn] = {
     SB.TYPE: type_builtin,
     SB.WHICH: which_builtin,
     SB.HELP: help_builtin,
+    SB.HASH: hash_builtin,
     SB.TRUE: true_builtin,
     SB.FALSE: false_builtin,
     SB.COLON: colon_builtin,

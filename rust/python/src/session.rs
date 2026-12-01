@@ -336,6 +336,11 @@ impl Shell {
         Ok(self.store_mut()?.take_dotglob())
     }
 
+    /// Whether a write landed on PATH since the last ask, once.
+    fn take_path_written(&mut self) -> PyResult<bool> {
+        Ok(self.store_mut()?.take_path_written())
+    }
+
     /// The stamp the records and the names hidden from them carry, a
     /// fresh one on every change, which a host keys what it derives from
     /// them by.

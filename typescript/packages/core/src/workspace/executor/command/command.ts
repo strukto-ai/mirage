@@ -37,7 +37,11 @@ import { spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
 import type { CommandSpec } from '../../../commands/spec/types.ts'
-import type { RedirectResult } from '../../../context/session_context.ts'
+import {
+  ENOENT_REASON,
+  missingProgram,
+  type RedirectResult,
+} from '../../../context/session_context.ts'
 import {
   currentCaller,
   getAdmission,
@@ -75,7 +79,7 @@ import { pathStat } from '../../mount/namespace/probe.ts'
 import { MountCommandUnsupported, type MountRegistry } from '../../mount/registry.ts'
 import { makeCheckUnlink, makeStorageKey } from '../../mount/storage.ts'
 import type { SessionState } from '../../session/session.ts'
-import { envSnapshot, sessionView } from '../../session/state.ts'
+import { envSnapshot, sessionView, visibleEnv } from '../../session/state.ts'
 import { ExecutionNode } from '../../types.ts'
 import { operandFollow } from '../builtins/links/links.ts'
 import { fanOutTraversal, runWithFanout, shouldFanOut } from '../fanout.ts'
@@ -844,11 +848,14 @@ export async function handleCommand(
   const cmdStr = parts.map((p) => (typeof p === 'string' ? p : p.virtual)).join(' ')
   if (target.kind === 'unknown') {
     const shown = session.vars.shell.shown(cmdName)
-    return failed(
-      cmdStr,
-      NOT_FOUND_STATUS,
-      encodeText(`${shellVoice()}${shown}: command not found\n`),
-    )
+    const [lead, reason] = missingProgram(shown)
+    // With PATH empty or unset bash looks the name up where it is, as the
+    // file it would be there, and finds no such file.
+    const why =
+      currentCaller().execFailure === null && (visibleEnv(session).PATH ?? '') === ''
+        ? ENOENT_REASON
+        : reason
+    return failed(cmdStr, NOT_FOUND_STATUS, encodeText(`${lead}: ${why}\n`))
   }
   if (target.kind === 'worker') {
     const words = parts.map((p) =>

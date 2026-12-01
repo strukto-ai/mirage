@@ -57,7 +57,8 @@ import type { ExecuteFn } from '../expand/types.ts'
 import type { Files } from '../files.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
-import { Consumer } from '../lookup/types.ts'
+import { onPath } from '../lookup/search.ts'
+import { Consumer, OffPath } from '../lookup/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 
@@ -87,14 +88,40 @@ export function execWords(action: ExecAction, paths: readonly string[]): string[
   return words
 }
 
+/** What `execvp` comes to for a head word (`programHead`). Mirrors Python's `HeadAnswer`. */
+export interface HeadAnswer {
+  /**
+   * The error it fails with (`No such file or directory`, `Permission
+   * denied`); null when it runs.
+   */
+  readonly failure: string | null
+  /** The file in the workspace PATH found for the name, which runs by its path; null where it found none. */
+  readonly file: string | null
+  /** A shell function of the name stands in front of the program, which the run passes over. */
+  readonly shadowed: boolean
+}
+
 /**
- * Whether `execvp` would fail to find a head word (`find -exec`, `exec`),
- * and whether a shell function shadows the program it would find. A head
+ * How a file PATH found is named to run it by its path: as found, or under
+ * `./` for one an empty entry found in the working directory, whose name
+ * alone would be searched again. Mirrors Python's `ran_file`.
+ */
+export function ranFile(path: string): string {
+  return path.includes('/') ? path : `./${path}`
+}
+
+/**
+ * What `execvp` comes to for a head word (`find -exec`, `exec`): whether it
+ * finds the program, and whether a shell function shadows it. A head
  * carrying a slash is a file the loader runs, which no builtin, function or
- * CLI can claim, so it is statted where the line would read it; any other
- * head is looked up by name across the layers dispatch consults, in
- * `session`'s shell. Outside a workspace there is no stat and the loader
- * answers for itself.
+ * CLI can claim, so it is statted where the line would read it. Any other
+ * head is searched on PATH, as `execvp` searches it (`environ`: the PATH the
+ * environment exports; the shell's own for its `exec`): a file in the
+ * workspace runs, one without an execute bit is `Permission denied`, and a
+ * name PATH reaches none of Mirage's programs for is missing. Where PATH
+ * leaves it to them, it is looked up by name across the layers dispatch
+ * consults, in `session`'s shell. Outside a workspace there is no stat and
+ * the loader answers for itself.
  */
 export async function programHead(
   head: string,
@@ -102,9 +129,12 @@ export async function programHead(
   registry: MountRegistry,
   cwd: string,
   statPath: StatPath | null,
-): Promise<[boolean, boolean]> {
+  environ = true,
+): Promise<HeadAnswer> {
+  const missing = 'No such file or directory'
   if (head.includes('/')) {
-    return [statPath !== null && (await statPath(resolvePath(head, cwd))) === null, false]
+    const gone = statPath !== null && (await statPath(resolvePath(head, cwd))) === null
+    return { failure: gone ? missing : null, file: null, shadowed: false }
   }
   const sess = session
   // A shell function is not found either, nor a builtin that is the
@@ -116,16 +146,28 @@ export async function programHead(
   // never sees the function `cat(){ ...; }` defines, so `-exec cat` still
   // finds the program, and the run bypasses the function the way
   // `command` does.
-  if (sess === null) return [false, false]
+  if (sess === null) return { failure: null, file: null, shadowed: false }
   const layers = lookupAll(head, sess, registry)
+  // A function is invisible to execvp, and `command` masks it for the run;
+  // no alias rewrites a program line.
+  const shadowed = layers.includes(Consumer.FUNCTION)
+  const found =
+    statPath !== null
+      ? await onPath(head, sess, registry, statPath, null, { shell: false, environ })
+      : null
+  if (found !== null && found !== OffPath.MISSING) {
+    return {
+      failure: found.executable ? null : 'Permission denied',
+      file: found.path,
+      shadowed,
+    }
+  }
+  if (found === OffPath.MISSING) return { failure: missing, file: null, shadowed }
   const program = layers.some(
     (layer) =>
       layer !== Consumer.FUNCTION && (layer !== Consumer.SESSION || !SHELL_ONLY_BUILTINS.has(head)),
   )
-  // A function is invisible to execvp, and `command` masks it for the run;
-  // no alias rewrites a program line.
-  const shadowed = layers.includes(Consumer.FUNCTION)
-  return [!program, shadowed]
+  return { failure: program ? null : missing, file: null, shadowed }
 }
 
 /**
@@ -174,18 +216,20 @@ async function runExec(
   const words = execWords(action, paths)
   const head = words[0] ?? action.argv[0] ?? ''
   const here = where === null ? cwd : resolvePath(where, cwd)
-  const [missing, shadowed] = await programHead(head, session, registry, here, statPath)
-  if (missing) {
+  const answer = await programHead(head, session, registry, here, statPath)
+  if (answer.failure !== null) {
     return new IOResult({
       exitCode: 1,
-      stderr: encodeText(`find: ${quoteArg(head, utf8)}: No such file or directory\n`),
+      stderr: encodeText(`find: ${quoteArg(head, utf8)}: ${answer.failure}\n`),
     })
   }
+  // The file PATH found runs by its path, as execvp runs it.
+  const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]
   // A function or alias of the head's name is invisible to execvp, so the
   // line runs the program past it, as `command` does. The run is marked a
   // program run for the session, so a builtin that doubles as a program
   // answers as the program (`printf -v` is a format).
-  const joined = (shadowed ? 'command ' : '') + shellJoin(words)
+  const joined = (answer.shadowed ? 'command ' : '') + shellJoin(ran)
   const line = where === null ? joined : `cd -- ${shellJoin([where])} && ${joined}`
   // find stays its process and forks each program as a child of it.
   const process = currentCaller().process

@@ -18,7 +18,7 @@ import type { JobConsole } from '../../../shell/console/index.ts'
 import type { SessionView } from '../../../view/types.ts'
 import type { Argv } from '../../expand/argv.ts'
 import type { CliTarget } from '../../lookup/lookup.ts'
-import type { ExternalTarget, FunctionTarget } from '../../lookup/types.ts'
+import type { ExternalTarget, FoundFile, FunctionTarget } from '../../lookup/types.ts'
 import type { SessionState } from '../../session/session.ts'
 import type { BuiltinFn } from '../builtins/types.ts'
 
@@ -36,9 +36,15 @@ export interface WorkerTarget {
   readonly handler: CommandWorker
 }
 
+/**
+ * A file the loader runs by its path: `fallback` is the runtime an absent
+ * absolute path is delegated to, `found` the file bash's command search
+ * found where the word was a name, null for a path typed.
+ */
 export interface PathTarget {
   readonly kind: 'path'
   readonly fallback: ExternalTarget | null
+  readonly found?: FoundFile | null
 }
 
 export interface MountTarget {

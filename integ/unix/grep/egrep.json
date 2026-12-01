@@ -108,7 +108,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "type egrep; type fgrep; command -v zegrep; command -v zfgrep; egrep() { echo function; }; egrep x; unset -f egrep; egrep x /dev/null; echo rc=$?",
+      "command": "hash -r; type egrep; type fgrep; command -v zegrep; command -v zfgrep; egrep() { echo function; }; egrep x; unset -f egrep; egrep x /dev/null; echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "egrep is /usr/bin/egrep\nfgrep is /usr/bin/fgrep\n/usr/bin/zegrep\n/usr/bin/zfgrep\nfunction\nrc=1\n",

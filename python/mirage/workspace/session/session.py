@@ -385,6 +385,19 @@ class _ReadonlyNames(AbstractSet[str]):
         return sum(1 for _ in self)
 
 
+@dataclass(frozen=True, slots=True)
+class HashedCommand:
+    """Where the shell found a command on PATH, as ``hash`` remembers it.
+
+    Args:
+        path (str): the file, as the search spelled it.
+        hits (int): how often the shell has looked the name up here.
+    """
+
+    path: str
+    hits: int = 0
+
+
 @dataclass
 class SessionState:
     session_id: str
@@ -458,6 +471,12 @@ class SessionState:
     # forked shell would, and a nested `bash`/`sh` gets a copy that is
     # put back afterwards, the same rule functions already follow.
     aliases: dict[str, str] = field(default_factory=dict)
+    # bash's hash table: the file each command name ran from on PATH,
+    # which the shell runs again without searching until PATH is
+    # assigned or `hash -r` forgets it. A subshell inherits it; a nested
+    # shell starts empty. Not persisted: a restored session searches
+    # afresh, as a new shell does.
+    command_hash: dict[str, HashedCommand] = field(default_factory=dict)
     # The file-creation mask. bash's default for a fresh shell, and
     # exactly what mirage's 644/755 defaults for a new entry are.
     umask: int = _FRESH_UMASK
@@ -1011,6 +1030,13 @@ class SessionState:
                 refs[name] = entry
             data["managed"] = refs
         return data
+
+    def sync_hash(self) -> None:
+        """Forget where each command was found once a write landed on
+        PATH: bash empties its hash table on any assignment to PATH, the
+        same value included, a prefix's, and ``unset PATH``."""
+        if self.vars.shell.take_path_written():
+            self.command_hash.clear()
 
     def sync_shopts(self) -> None:
         """Apply the ``dotglob`` setting a write to GLOBIGNORE made."""
@@ -1594,6 +1620,7 @@ class SessionState:
                 if name in functions
             },
             aliases={},
+            command_hash={},
             _alias_marks={},
             _expand_aliases_marks={},
             shell_options={},

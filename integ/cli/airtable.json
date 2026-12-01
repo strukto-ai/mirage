@@ -32,7 +32,7 @@
       "targets": [
         "cli-airtable"
       ],
-      "command": "type airtable",
+      "command": "hash -r; type airtable",
       "expect": {
         "exit": 0,
         "stdout": "airtable is /usr/bin/airtable\n",

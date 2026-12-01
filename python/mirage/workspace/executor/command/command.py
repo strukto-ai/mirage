@@ -43,7 +43,11 @@ from mirage.commands.spec.flag_view import spread_operands
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
-from mirage.context.session_context import session_access
+from mirage.context.session_context import (
+    ENOENT_REASON,
+    missing_program,
+    session_access,
+)
 from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
@@ -155,7 +159,11 @@ from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.mount.namespace.probe import path_stat
 from mirage.workspace.mount.storage import make_check_unlink, make_storage_key
 from mirage.workspace.session import SessionState
-from mirage.workspace.session.state import env_snapshot, session_view
+from mirage.workspace.session.state import (
+    env_snapshot,
+    session_view,
+    visible_env,
+)
 from mirage.workspace.types import ExecutionNode
 
 JOB_HANDLERS: dict[str, CommandWorker] = {
@@ -1104,7 +1112,14 @@ async def handle_command(
 
     if target is Consumer.UNKNOWN:
         shown = session.vars.shell.shown(cmd_name)
-        err = encode_text(f"{shell_voice()}{shown}: command not found\n")
+        lead, why, _ = missing_program(shown)
+        # With PATH empty or unset bash looks the name up where it is,
+        # as the file it would be there, and finds no such file.
+        if current_caller().exec_failure is None and not visible_env(
+            session
+        ).get("PATH"):
+            why = ENOENT_REASON
+        err = encode_text(f"{lead}: {why}\n")
         return _failed(cmd_str, NOT_FOUND_STATUS, err)
 
     dispatch = made_by_command(dispatch)

@@ -27,6 +27,7 @@ from mirage.workspace.lookup.lookup import CliTarget
 from mirage.workspace.lookup.types import (
     Consumer,
     ExternalTarget,
+    FoundFile,
     FunctionTarget,
 )
 from mirage.workspace.session import SessionState
@@ -54,9 +55,17 @@ CommandWorker: TypeAlias = Callable[
 
 @dataclass(frozen=True, slots=True)
 class PathTarget:
-    """The loader may delegate an absent absolute path to this runtime."""
+    """A file the loader runs by its path.
+
+    Args:
+        fallback (ExternalTarget | None): the runtime an absent absolute
+            path is delegated to.
+        found (FoundFile | None): the file bash's command search found,
+            where the word was a name; None for a path typed.
+    """
 
     fallback: ExternalTarget | None
+    found: FoundFile | None = None
 
 
 @dataclass(frozen=True, slots=True)

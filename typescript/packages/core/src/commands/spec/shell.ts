@@ -607,6 +607,28 @@ export const SHELL_SPECS = Object.freeze(
         "Reads the next option from the ARGs, or from the positional parameters, and puts its letter in NAME. OPTSTRING lists the letters; one followed by `:' takes a value, which goes in OPTARG. OPTIND holds the index of the next argument to read. A `:' at the start of OPTSTRING turns error messages off.",
       epilog: '0 when an option was found, 1 at the end of the options or on an error.',
     }),
+    hash: new CommandSpec({
+      description:
+        'Remember or show where commands were found.\n\n' +
+        'The shell keeps the file each command ran from on PATH and runs it from there again without searching, until PATH is assigned. Each NAME is searched on PATH and remembered; with no NAME the remembered commands print, with how often each was looked up.',
+      epilog: '0 unless a NAME is not found or an option is invalid.',
+      arguments: [
+        new Argument('-d', { action: 'store_true', help: 'forget each NAME' }),
+        new Argument('-l', {
+          action: 'store_true',
+          help: 'print the table as commands that rebuild it',
+        }),
+        new Argument('-p', {
+          metavar: 'pathname',
+          help: 'remember NAME at PATHNAME rather than searching',
+        }),
+        new Argument('-r', { action: 'store_true', help: 'forget every command' }),
+        new Argument('-t', {
+          action: 'store_true',
+          help: 'print the file each NAME is remembered at',
+        }),
+      ],
+    }),
     help: new CommandSpec({
       description:
         "Show how to use the shell's own commands.\n\n" +
