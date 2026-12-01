@@ -91,6 +91,31 @@ describe('DaemonClient spawn config validation', () => {
     }
   })
 
+  it.each([
+    new TypeError('fetch failed', {
+      cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }),
+    }),
+    new DOMException('timed out', 'AbortError'),
+  ])('prints one line on remote machine list transport failure (%s)', async (err) => {
+    const url = 'https://mirage.invalid'
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(err)
+    try {
+      const result = await runCli(['machine', 'list'], {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+      })
+      expect(result.code).toBe(1)
+      expect(result.stdout).toBe('')
+      expect(result.stderr).toBe(`Request to ${url} failed\n`)
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(
+        `${url}/v1/machines`,
+        expect.objectContaining({ method: 'GET' }),
+      )
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   it('passes the default probe timeout for a local daemon', async () => {
     const local = new DaemonClient({
       context: 'local',

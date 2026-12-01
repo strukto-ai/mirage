@@ -40,7 +40,7 @@ const SHUTTING_DOWN = 'shutting_down'
 
 const logger = { debug: debuglog('mirage') }
 
-/** The daemon is down and may not be spawned, or a spawned one never answered. */
+/** The request could not reach the daemon, or the local daemon did not come up. */
 export class DaemonUnreachable extends Error {
   override readonly name = 'DaemonUnreachable'
 }
@@ -166,6 +166,23 @@ export class DaemonClient {
     return cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined
   }
 
+  private async fetch(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await fetch(this.settings.url + path, init)
+    } catch (err) {
+      const code = DaemonClient.failed(err)
+      const aborted = err instanceof DOMException && err.name === 'AbortError'
+      if (
+        !isLocalUrl(this.settings.url) &&
+        ((code !== undefined && code !== 'ERR_INVALID_URL') || aborted)
+      ) {
+        const { origin } = new URL(this.settings.url)
+        throw new DaemonUnreachable(`Request to ${origin} failed`, { cause: err })
+      }
+      throw err
+    }
+  }
+
   /** Whether the daemon answered that it is shutting down. */
   private static async shuttingDown(answer: Response): Promise<boolean> {
     if (answer.status !== 503) return false
@@ -237,13 +254,13 @@ export class DaemonClient {
     if (rest.body !== undefined && headers['Content-Type'] === undefined) {
       headers['Content-Type'] = 'application/json'
     }
-    if (timeoutMs === null) return fetch(this.settings.url + path, { ...rest, method, headers })
+    if (timeoutMs === null) return this.fetch(path, { ...rest, method, headers })
     const ctrl = new AbortController()
     const t = setTimeout(() => {
       ctrl.abort()
     }, timeoutMs)
     try {
-      return await fetch(this.settings.url + path, {
+      return await this.fetch(path, {
         ...rest,
         method,
         headers,
@@ -280,7 +297,7 @@ export class DaemonClient {
       for await (const chunk of part.data) yield chunk
       yield tail
     }
-    return fetch(this.settings.url + path, {
+    return this.fetch(path, {
       method,
       headers: await this.headers({
         'Content-Type': `multipart/form-data; boundary=${boundary}`,

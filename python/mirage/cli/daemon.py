@@ -21,8 +21,9 @@ from typing import Any
 import httpx
 import typer
 
-from mirage.cli.client import make_client
+from mirage.cli.client import DaemonClient, make_client
 from mirage.cli.output import emit, fail, format_age
+from mirage.cli.settings import is_local_url
 from mirage.server.paths import pid_file_path
 
 logger = logging.getLogger(__name__)
@@ -86,12 +87,11 @@ def _process_alive(pid: int) -> bool:
     return True
 
 
-def _wait_for_unreachable(timeout: float) -> bool:
+def _wait_for_unreachable(client: DaemonClient, timeout: float) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        with make_client() as client:
-            if not client.is_reachable(timeout=0.3):
-                return True
+        if not client.is_reachable(timeout=0.3):
+            return True
         time.sleep(0.2)
     return False
 
@@ -140,9 +140,9 @@ def stop_cmd(
         if r.status_code >= 400:
             fail(f"shutdown failed: {r.text}", exit_code=2)
 
-    if _wait_for_unreachable(timeout):
-        emit({"stopped": True, "via": "graceful"}, human=_format_stop)
-        return
+        if _wait_for_unreachable(client, timeout):
+            emit({"stopped": True, "via": "graceful"}, human=_format_stop)
+            return
 
     pid = _read_pid()
     if pid and _process_alive(pid):
@@ -178,24 +178,28 @@ def restart_cmd(
     one back.
     """
     with make_client() as client:
+        if not is_local_url(client.settings.url):
+            fail("Switch to a local context before restarting the daemon.")
         try:
             client.request("POST", "/v1/daemon/shutdown")
         except httpx.RequestError:
             # daemon not listening: fall through to the signal-based stop
             pass
-    if not _wait_for_unreachable(timeout):
-        pid = _read_pid()
-        if pid and _process_alive(pid):
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except ProcessLookupError:
-                # the process exited on its own before the signal
-                pass
-    if eager:
-        with make_client() as client:
+        if not _wait_for_unreachable(client, timeout):
+            pid = _read_pid()
+            if pid and _process_alive(pid):
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    # the process exited on its own before the signal
+                    pass
+        if eager:
             client.ensure_running()
-        emit({"restarted": True, "spawned_fresh": True}, human=_format_restart)
-        return
+            emit(
+                {"restarted": True, "spawned_fresh": True},
+                human=_format_restart,
+            )
+            return
     emit(
         {
             "restarted": True,

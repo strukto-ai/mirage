@@ -17,8 +17,9 @@ import { debuglog } from 'node:util'
 import { pidFilePath } from '@struktoai/mirage-server/paths'
 import type { Command } from 'commander'
 import { app as registerConfigCommands } from './config.ts'
-import { makeClient } from './client.ts'
+import { type DaemonClient, makeClient } from './client.ts'
 import { emit, fail, formatAge } from './output.ts'
+import { isLocalUrl } from './settings.ts'
 
 const logger = { debug: debuglog('mirage') }
 
@@ -76,10 +77,9 @@ function processAlive(pid: number): boolean {
   }
 }
 
-async function waitForUnreachable(timeoutMs: number): Promise<boolean> {
+async function waitForUnreachable(c: DaemonClient, timeoutMs: number): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    const c = makeClient()
     if (!(await c.isReachable(300))) return true
     await new Promise((r) => setTimeout(r, 200))
   }
@@ -141,7 +141,7 @@ async function stopCmd(opts: { timeout: string }): Promise<void> {
     fail(`daemon not reachable: ${String(err)}`)
   }
   if (r.status >= 400) fail(`shutdown failed: ${await r.text()}`, 2)
-  if (await waitForUnreachable(timeoutMs)) {
+  if (await waitForUnreachable(c, timeoutMs)) {
     emit({ stopped: true, via: 'graceful' }, formatStop)
     return
   }
@@ -159,13 +159,15 @@ async function stopCmd(opts: { timeout: string }): Promise<void> {
 }
 
 async function restartCmd(opts: { timeout: string; eager?: boolean }): Promise<void> {
+  const c = makeClient()
+  if (!isLocalUrl(c.settings.url)) fail('Switch to a local context before restarting the daemon.')
   const timeoutMs = Number(opts.timeout) * 1000
   try {
-    await makeClient().request('POST', '/v1/daemon/shutdown')
+    await c.request('POST', '/v1/daemon/shutdown')
   } catch {
     // already unreachable; fall through to pid cleanup
   }
-  if (!(await waitForUnreachable(timeoutMs))) {
+  if (!(await waitForUnreachable(c, timeoutMs))) {
     const pid = readPid()
     if (pid !== null && processAlive(pid)) {
       try {
@@ -176,7 +178,7 @@ async function restartCmd(opts: { timeout: string; eager?: boolean }): Promise<v
     }
   }
   if (opts.eager === true) {
-    await makeClient().ensureRunning({ allowSpawn: true })
+    await c.ensureRunning({ allowSpawn: true })
     emit({ restarted: true, spawned_fresh: true }, formatRestart)
     return
   }

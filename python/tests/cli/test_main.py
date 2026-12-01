@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import httpx
 import pytest
 
 from mirage.cli import main as main_module
@@ -28,6 +29,33 @@ def test_an_unreachable_daemon_is_one_line_and_exit_one(monkeypatch, capsys):
         main_module.main()
     assert exc.value.code == 1
     assert capsys.readouterr().err == "daemon not reachable at http://x\n"
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError, httpx.ReadTimeout])
+def test_remote_machine_list_network_failure_is_one_line(
+    home, monkeypatch, capsys, error
+):
+    url = "https://mirage.invalid"
+    monkeypatch.setenv("MIRAGE_DAEMON_URL", url)
+    requests: list[tuple[str, str]] = []
+
+    def reject(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        raise error("transport failed", request=request)
+
+    client = httpx.Client(base_url=url, transport=httpx.MockTransport(reject))
+    monkeypatch.setattr(
+        "mirage.cli.client.httpx.Client", lambda **kwargs: client
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main_module.main(["machine", "list"])
+
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == f"Request to {url} failed\n"
+    assert requests == [("GET", "/v1/machines")]
 
 
 def test_an_unknown_context_is_one_line_and_exit_two(home, capsys):

@@ -163,6 +163,24 @@ describe('mirage daemon stop', () => {
 })
 
 describe('mirage daemon restart', () => {
+  it.each([false, true])('refuses a remote context (eager: %s)', async (eager) => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 202 }))
+    try {
+      const result = await mirage(
+        'https://mirage.invalid',
+        eager ? ['restart', '--eager'] : ['restart'],
+      )
+      expect(result.code).toBe(1)
+      expect(result.stdout).toBe('')
+      expect(result.stderr).toBe('Switch to a local context before restarting the daemon.\n')
+      expect(fetch).not.toHaveBeenCalled()
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   it('leaves the spawn to the next command', async () => {
     const d = await daemon()
     const r = await mirage(d.url, ['restart', '--timeout', '1'])
