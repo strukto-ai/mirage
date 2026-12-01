@@ -528,9 +528,11 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
     the fake listens there too, at the same port: a listener another
     process holds on ``[::1]`` at that port would otherwise take the
     object requests and reset them. A port taken on ``::1`` is given up
-    for another; a host with no IPv6 loopback, where asyncio binds no
-    address and names no errno, has only ``127.0.0.1``. A fake that
-    cannot start raises here rather than leave the test waiting.
+    for another; a host with no IPv6 loopback has only ``127.0.0.1``,
+    whether asyncio says so with ``EADDRNOTAVAIL``, ``EAFNOSUPPORT`` or,
+    having skipped the address, no errno at all (which Python 3.12 patch
+    releases differ on). A fake that cannot start raises here rather than
+    leave the test waiting.
 
     Args:
         fake (FakeDrive9 | None): the file system to serve; empty if None.
@@ -555,7 +557,11 @@ def serve(fake: FakeDrive9 | None = None) -> Iterator[FakeDrive9]:
                 if exc.errno == errno.EADDRINUSE:
                     await site.stop()
                     continue
-                if exc.errno is not None:
+                if exc.errno not in (
+                    None,
+                    errno.EADDRNOTAVAIL,
+                    errno.EAFNOSUPPORT,
+                ):
                     raise
             break
         fake.url = f"http://127.0.0.1:{port}"
