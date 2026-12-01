@@ -12,6 +12,8 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from unittest.mock import patch
+
 import pytest
 import pytest_asyncio
 
@@ -119,6 +121,30 @@ async def test_readdir_label(mailbox, accessor):
     listed = await gmail_readdir(accessor, spec("/gmail/INBOX"), LABEL)
     result = [f"/gmail/INBOX/{row.name}" for row in listed.entries]
     assert "/gmail/INBOX/2026-04-12" in result
+
+
+@pytest.mark.asyncio
+async def test_encoded_subject_filename(mailbox, accessor):
+    encoded = "=?UTF-8?B?5pel?= =?UTF-8?Q?=E6=9C=AC?="
+    message = await mailbox.message(encoded, "hello", date=NOON_27)
+    names = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    assert names == [f"/gmail/INBOX/2026-04-27/日本__{message}.gmail.json"]
+
+
+@pytest.mark.asyncio
+async def test_listing_keeps_both_messages_when_codec_returns_non_scalar(
+    mailbox, accessor
+):
+    subject = "=?ascii?Q?Status?="
+    encoded = await mailbox.message(subject, "one", date=NOON_27)
+    plain = await mailbox.message("Hello", "two", date=ONE_27)
+    with patch("mirage.core.gmail.messages.quopri.decodestring") as decode:
+        decode.return_value.decode.return_value = "\ud800"
+        names = await readdir(accessor, spec("/gmail/INBOX/2026-04-27"))
+    assert set(names) == {
+        f"/gmail/INBOX/2026-04-27/{_msg_filename(subject, encoded)}",
+        f"/gmail/INBOX/2026-04-27/{_msg_filename('Hello', plain)}",
+    }
 
 
 @pytest.mark.asyncio

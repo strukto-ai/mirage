@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { getAttachment } from './messages.ts'
+import { extractHeader, getAttachment } from './messages.ts'
 import { TokenManager } from '../google/client.ts'
 
 it('sizes an attachment JSON cap from its decoded size', async () => {
@@ -17,4 +17,26 @@ it('sizes an attachment JSON cap from its decoded size', async () => {
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('decodes adjacent encoded subject words for listing and display', () => {
+  expect(
+    extractHeader(
+      [{ name: 'Subject', value: 'Re: =?utf-8?B?5pel?=\r\n =?utf-8?Q?=E6=9C=AC?=' }],
+      'subject',
+    ),
+  ).toBe('Re: 日本')
+  expect(extractHeader([{ name: 'Subject', value: '=?unknown?Q?word?=' }], 'Subject')).toBe(
+    '=?unknown?Q?word?=',
+  )
+})
+
+it.each([
+  ['=?US-ASCII?Q?Meeting_notes?=', 'Meeting notes'],
+  ['=?us-ascii?Q?=FF?=', '=?us-ascii?Q?=FF?='],
+  ['=?ASCII?B?/w==?=', '=?ASCII?B?/w==?='],
+  ['=?ANSI_X3.4-1968?Q?=FF?=', '=?ANSI_X3.4-1968?Q?=FF?='],
+  ['=?utf-8?B?8J+YgA==?=', '😀'],
+])('honors the charset of %s', (value, expected) => {
+  expect(extractHeader([{ name: 'Subject', value }], 'Subject')).toBe(expected)
 })
