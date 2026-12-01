@@ -54,7 +54,11 @@ export function refusalMessage(body: string): string {
  * upgrade with an error, and `TunnelConnectFailed` on a transport failure.
  */
 export async function relaySsh(url: string, headers: Record<string, string>): Promise<void> {
-  const ws = new WebSocket(url, { headers, perMessageDeflate: false })
+  const ws = new WebSocket(url, {
+    headers,
+    perMessageDeflate: false,
+    handshakeTimeout: 10_000,
+  })
   // Listen before the upgrade settles: the server's first frame, its SSH
   // banner, can arrive in the same read as the 101, and ws emits it on a
   // tick that runs before an `await` on 'open' resumes, so a listener

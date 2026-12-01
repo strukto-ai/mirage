@@ -140,6 +140,110 @@ describe('DaemonClient spawn config validation', () => {
     },
   )
 
+  it.each([
+    { args: ['machine', 'list'], request: 'GET /v1/machines' },
+    {
+      args: ['shell', '-w', 'demo', '-c', 'pwd'],
+      request: 'POST /v1/workspaces/demo/shell?stream=true',
+    },
+    { args: ['ssh-proxy', 'demo'], request: 'GET /v1/workspaces/demo/ssh' },
+  ])('prints one line for an interrupted response ($args)', async ({ args, request }) => {
+    const seen: string[] = []
+    const server = createServer((req, res) => {
+      seen.push(`${req.method ?? ''} ${req.url ?? ''}`)
+      res.writeHead(200, { 'Content-Length': '20', Connection: 'close' }).end('{')
+    })
+    server.on('upgrade', (req, socket) => {
+      seen.push(`${req.method ?? ''} ${req.url ?? ''}`)
+      socket.end()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const url = `http://[::ffff:7f00:1]:${String(port)}`
+    try {
+      const result = await runCli(args, {
+        MIRAGE_HOME: home,
+        MIRAGE_DAEMON_URL: url,
+        NO_PROXY: '*',
+      })
+      expect(result.stderr).toBe(`Request to ${url} failed\n`)
+      expect(result.stdout).toBe('')
+      expect(result.code).toBe(1)
+      expect(seen).toEqual([request])
+    } finally {
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve()
+        }),
+      )
+    }
+  })
+
+  it('keeps remote response metadata, cloning, and byte reads', async () => {
+    const server = createServer((req, res) => {
+      if (req.url === '/start') {
+        res.writeHead(302, { Location: '/result' }).end()
+        return
+      }
+      res.writeHead(201, { 'Content-Type': 'text/plain' }).end('ok')
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    const url = `http://[::ffff:7f00:1]:${String(port)}`
+    try {
+      const client = new DaemonClient({
+        context: 'local',
+        url,
+        authToken: '',
+        idleGraceSeconds: 30,
+      })
+      const response = await client.request('GET', '/start')
+      const cloned = response.clone()
+      expect(response.url).toBe(`${url}/result`)
+      expect(response.redirected).toBe(true)
+      expect(response.type).toBe('basic')
+      expect(cloned.url).toBe(response.url)
+      expect(cloned.status).toBe(201)
+      expect(cloned.headers.get('Content-Type')).toBe('text/plain')
+      expect(await cloned.text()).toBe('ok')
+      const reader = response.body?.getReader({ mode: 'byob' })
+      expect(await reader?.read(new Uint8Array(2))).toEqual({
+        done: false,
+        value: new Uint8Array([111, 107]),
+      })
+      expect((await reader?.read(new Uint8Array(2)))?.done).toBe(true)
+    } finally {
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve()
+        }),
+      )
+    }
+  })
+
+  it('leaves an unread remote body unlocked and forwards cancellation', async () => {
+    const upstream = Response.json({ items: [] })
+    const original = upstream.body
+    if (original === null) throw new Error('expected a response body')
+    const cancelBody = vi.spyOn(original, 'cancel')
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(upstream)
+    const client = new DaemonClient({
+      context: 'local',
+      url: 'https://mirage.invalid',
+      authToken: '',
+      idleGraceSeconds: 30,
+    })
+    try {
+      const response = await client.request('GET', '/v1/machines')
+      expect(response.status).toBe(200)
+      expect(original.locked).toBe(false)
+      await response.body?.cancel('done with response')
+      expect(cancelBody).toHaveBeenCalledExactlyOnceWith('done with response')
+    } finally {
+      fetch.mockRestore()
+    }
+  })
+
   it('passes the default probe timeout for a local daemon', async () => {
     const local = new DaemonClient({
       context: 'local',

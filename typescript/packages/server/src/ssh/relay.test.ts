@@ -25,6 +25,32 @@ afterEach(() => {
 })
 
 describe('relaySsh', () => {
+  it('times out when a peer leaves the upgrade unanswered', async () => {
+    const server = createServer((socket) => {
+      socket.resume()
+      const fallback = setTimeout(() => {
+        socket.destroy()
+      }, 12_000)
+      socket.on('close', () => {
+        clearTimeout(fallback)
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as AddressInfo
+    try {
+      await expect(relaySsh(`ws://127.0.0.1:${String(port)}/`, {})).rejects.toMatchObject({
+        name: 'TunnelConnectFailed',
+        cause: { message: 'Opening handshake has timed out' },
+      })
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve()
+        })
+      })
+    }
+  }, 15_000)
+
   // The 101 and the server's first frame go out in one write, so they
   // reach the relay in one read, as they do when its process is too busy
   // to read between them.

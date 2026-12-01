@@ -18,6 +18,11 @@ import { existsSync, mkdirSync, openSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { connect } from 'node:net'
 import { join } from 'node:path'
+import {
+  ReadableStream,
+  type ReadableStreamDefaultReader,
+  type ReadableStreamReadResult,
+} from 'node:stream/web'
 import { debuglog } from 'node:util'
 import { AuthMode } from '@struktoai/mirage-server/auth/config'
 import {
@@ -47,6 +52,18 @@ export class DaemonUnreachable extends Error {
 
 export function requestFailed(url: string, cause: unknown): DaemonUnreachable {
   return new DaemonUnreachable(`Request to ${new URL(url).origin} failed`, { cause })
+}
+
+function withResponseBody(source: Response, body: Response['body']): Response {
+  const response = new Response(body, source)
+  const clone = response.clone.bind(response)
+  return Object.defineProperties(response, {
+    url: { value: source.url },
+    redirected: { value: source.redirected },
+    type: { value: source.type },
+    headers: { value: source.headers },
+    clone: { value: () => withResponseBody(source, clone().body) },
+  })
 }
 
 export class DaemonClient {
@@ -171,19 +188,60 @@ export class DaemonClient {
   }
 
   private async fetch(path: string, init: RequestInit): Promise<Response> {
+    const url = this.settings.url + path
+    if (isLocalUrl(this.settings.url)) return fetch(url, init)
+    let response: Response
     try {
-      return await fetch(this.settings.url + path, init)
+      response = await fetch(url, init)
     } catch (err) {
-      const code = DaemonClient.failed(err)
-      const aborted = err instanceof DOMException && err.name === 'AbortError'
-      if (
-        !isLocalUrl(this.settings.url) &&
-        ((code !== undefined && code !== 'ERR_INVALID_URL') || aborted)
-      ) {
-        throw requestFailed(this.settings.url, err)
-      }
-      throw err
+      throw this.remoteError(err)
     }
+    const upstream = response.body
+    if (upstream === null) return response
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    const body = new ReadableStream(
+      {
+        type: 'bytes',
+        pull: async (controller) => {
+          const active = (reader ??= upstream.getReader())
+          let chunk: ReadableStreamReadResult<Uint8Array>
+          try {
+            chunk = await active.read()
+          } catch (err) {
+            active.releaseLock()
+            throw this.remoteError(err)
+          }
+          if (chunk.done) {
+            active.releaseLock()
+            controller.close()
+            controller.byobRequest?.respond(0)
+          } else {
+            controller.enqueue(chunk.value)
+          }
+        },
+        cancel: async (reason: unknown) => {
+          if (reader === undefined) {
+            await upstream.cancel(reason)
+            return
+          }
+          try {
+            await reader.cancel(reason)
+          } finally {
+            reader.releaseLock()
+          }
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    return withResponseBody(response, body)
+  }
+
+  private remoteError(err: unknown): unknown {
+    const code = DaemonClient.failed(err)
+    const aborted = err instanceof DOMException && err.name === 'AbortError'
+    return (code !== undefined && code !== 'ERR_INVALID_URL') || aborted
+      ? requestFailed(this.settings.url, err)
+      : err
   }
 
   /** Whether the daemon answered that it is shutting down. */
