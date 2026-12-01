@@ -392,10 +392,13 @@ class HashedCommand:
     Args:
         path (str): the file, as the search spelled it.
         hits (int): how often the shell has looked the name up here.
+        past_dot (bool): the search passed an entry for the working
+            directory before it, which is looked at again first.
     """
 
     path: str
     hits: int = 0
+    past_dot: bool = False
 
 
 @dataclass

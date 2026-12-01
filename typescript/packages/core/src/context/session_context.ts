@@ -95,6 +95,17 @@ export interface LineAbortFrame {
 }
 
 /**
+ * A program a run already chose for its head, which the command search
+ * answers once (`pinHead`). Mirrors Python's `PinnedHead`.
+ */
+export interface PinnedHead {
+  /** The head's name. */
+  readonly name: string
+  /** The search has answered it. */
+  spent: boolean
+}
+
+/**
  * Who makes a call, and what every check on it needs to know: the
  * session, and the line, job, command and file call it runs in.
  *
@@ -137,6 +148,8 @@ export interface Caller {
   // Why, in those words: execvp's reason, or `not found` for the shell's
   // `exec`.
   readonly execReason: string
+  // The head a run already chose, which the command search passes over once.
+  readonly pinned: PinnedHead | null
   readonly stop: AbortController | null
   readonly writeHeld: boolean
   readonly versionReads: boolean
@@ -218,6 +231,7 @@ const UNBOUND: Caller = {
   program: null,
   execFailure: null,
   execReason: ENOENT_REASON,
+  pinned: null,
   call: null,
   stop: null,
   writeHeld: false,
@@ -994,7 +1008,32 @@ export function setProgramInvocation<T>(
  * is a program, and the builtins it runs are its builtins, `printf -v`
  * included. */
 export function clearProgramInvocation<T>(fn: () => Promise<T>): Promise<T> {
-  return bindChanges({ program: null, execFailure: null, execReason: ENOENT_REASON }, fn)
+  return bindChanges(
+    { program: null, execFailure: null, execReason: ENOENT_REASON, pinned: null },
+    fn,
+  )
+}
+
+/**
+ * Run `fn` with its head already chosen: the command search leaves the first
+ * word named `name` to Mirage's layers, as a program run by its path
+ * (`/usr/bin/grep`) or one `command -p` looked for on the standard PATH runs
+ * without being searched for again. Mirrors Python's `pin_head`.
+ */
+export function pinHead<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  return bindChanges({ pinned: { name, spent: false } }, fn)
+}
+
+/**
+ * Whether `name` is the head the running line already chose, which is
+ * answered once: a later word of the same name is searched. Mirrors Python's
+ * `takes_pinned_head`.
+ */
+export function takesPinnedHead(name: string): boolean {
+  const pinned = currentCaller().pinned
+  if (pinned === null || pinned.spent || pinned.name !== name) return false
+  pinned.spent = true
+  return true
 }
 
 /**

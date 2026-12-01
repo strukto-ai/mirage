@@ -44,7 +44,7 @@ import {
 import { execs as found, lookup, pathProgram, runsWrapper } from '../../../lookup/lookup.ts'
 import { execFailure } from '../../../lookup/search.ts'
 import { Consumer, WrapperAnswer } from '../../../lookup/types.ts'
-import type { StatPath } from '../../../../view/types.ts'
+import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
@@ -119,12 +119,14 @@ export async function handleWrapper(
   // Dispatcher stat, which searches PATH for the program as execvp does;
   // null asks the name.
   statPath: StatPath | null = null,
+  // The session's links, which PATH's entries are followed through.
+  links: NamespaceLinks | null = null,
 ): Promise<RedirectResult> {
   const caller = currentCaller()
   const [at] = readWrapper(name, args)
   const inner = at === null ? undefined : args[at]
   const searched = inner !== undefined && statPath !== null && !PROGRAM_WRAPPERS.has(inner)
-  const failure = searched ? await execFailure(inner, session, registry, statPath) : null
+  const failure = searched ? await execFailure(inner, session, registry, statPath, links) : null
   const answer = wrapperAnswer(
     name,
     args,

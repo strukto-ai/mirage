@@ -370,7 +370,9 @@ async def handle_timeout(
     failure = (
         None
         if registry is None
-        else await exec_failure(command[0], session, registry, stat_path)
+        else await exec_failure(
+            command[0], session, registry, stat_path, links
+        )
         if stat_path is not None
         else None
         if execs(command[0], session, registry)

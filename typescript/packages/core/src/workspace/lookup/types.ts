@@ -44,8 +44,8 @@ export type Consumer = (typeof Consumer)[keyof typeof Consumer]
 export interface FoundFile {
   /**
    * The file as the search spells it: the entry and the name
-   * (`/opt/bin/tool`, `bin/tool`), or the bare name for an empty entry,
-   * which is the working directory.
+   * (`/opt/bin/tool`, `bin/tool`, `./tool` for an empty entry), or the bare
+   * name where PATH is empty or unset.
    */
   readonly path: string
   /**
@@ -53,8 +53,16 @@ export interface FoundFile {
    * no executable file is found, and it does not run.
    */
   readonly executable: boolean
-  /** The file is Mirage's own program, under the `/usr/bin` view, which Mirage's layers run. */
-  readonly program: boolean
+  /**
+   * The name of Mirage's own program the file is, under the `/usr/bin` view,
+   * which Mirage's layers run; null for a file of the workspace.
+   */
+  readonly program: string | null
+  /**
+   * An entry for the working directory came before the one that held it, so
+   * the shell looks there first again before running it from memory.
+   */
+  readonly pastDot: boolean
 }
 
 /**

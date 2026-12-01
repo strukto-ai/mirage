@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from mirage.runtime.types import DispatchFn
 from mirage.shell.constants import BIN_PREFIX
 from mirage.shell.printer import stored_function_text
+from mirage.utils.path import resolve_path
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.alias.alias import (
     aliases_on,
@@ -28,13 +29,13 @@ from mirage.workspace.lookup import Consumer, lookup_all, program
 from mirage.workspace.lookup.constants import BASH_BUILTINS, KEYWORDS
 from mirage.workspace.lookup.lookup import lookup
 from mirage.workspace.lookup.search import (
+    remembered,
     search_path,
     searches_path,
     stat_by,
 )
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
-from mirage.workspace.session.session import HashedCommand
 from mirage.workspace.session.state import visible_env
 
 
@@ -266,27 +267,27 @@ async def path_files(
     session.sync_hash()
     if own:
         path = visible_env(session).get("PATH")
+    stat = stat_by(dispatch)
     answered: dict[str, OnPath] = {}
     for name in names:
         if not name or "/" in name or name in answered:
             continue
         hashed = (
-            session.command_hash.get(name)
+            await remembered(name, session, registry, stat, links)
             if own and not every and searches_path(name, session, registry)
             else None
         )
         if hashed is not None:
-            session.command_hash[name] = HashedCommand(
-                hashed.path, hashed.hits + 1
-            )
             answered[name] = OnPath((hashed.path,), hashed=True)
             continue
         found = await search_path(
-            name, session, registry, stat_by(dispatch), links, path, every
+            name, session, registry, stat, links, path, every
         )
         answered[name] = OnPath(
             tuple(
-                file.path for file in found if file.executable or not runnable
+                file.path if path else resolve_path(file.path, session.cwd)
+                for file in found
+                if file.executable or not runnable
             )
         )
     return answered

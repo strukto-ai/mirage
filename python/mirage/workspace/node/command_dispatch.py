@@ -1040,9 +1040,10 @@ async def _run_argv(
     if isinstance(argv.found, FoundFile):
         # bash execs the file its search found, so the command goes on as
         # that file's path typed would: its gate judges a file run, not a
-        # tool, and the loader reads it, as $0 names it (`tool` itself
-        # for an empty entry, the working directory).
-        argv = dataclasses.replace(argv, name=argv.found.path)
+        # tool, and the loader or the machine holding it reads it, as $0
+        # names it.
+        found = argv.found.path
+        argv = dataclasses.replace(argv, name=found, prefix=(found,))
     name = argv.name
 
     # ── boundary globs ──────────────────────────
@@ -2399,6 +2400,7 @@ async def run_resolved(
             routing,
             sink,
             stat_by(dispatch),
+            namespace.session_links(session),
         )
 
     if callable(target):

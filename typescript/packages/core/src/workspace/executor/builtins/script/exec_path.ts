@@ -14,7 +14,11 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
-import { missingProgram, setProgramInvocation } from '../../../../context/session_context.ts'
+import {
+  missingProgram,
+  pinHead,
+  setProgramInvocation,
+} from '../../../../context/session_context.ts'
 import { fsStrerror } from '../../../../errors/fs.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { decodeText } from '../../../../shell/bytes.ts'
@@ -135,17 +139,20 @@ export async function handleExecPath(
     // The read enforces visibility and path policy; the target still passes
     // its command gate, without needing permission for the stub's helper. It
     // runs as the program, as an `exec`'d or `env`'d head does:
-    // `/usr/bin/printf -v x` prints `-v`.
+    // `/usr/bin/printf -v x` prints `-v`, and PATH is not searched for it
+    // again.
     context = childContext(context)
     session = context.session
 
     return await setProgramInvocation(session, () =>
-      handleCommandBuiltin(
-        (command, opts) => executeFn(command, { ...opts, context }),
-        ['--', name, ...args],
-        session,
-        registry,
-        stdin,
+      pinHead(name, () =>
+        handleCommandBuiltin(
+          (command, opts) => executeFn(command, { ...opts, context }),
+          ['--', name, ...args],
+          session,
+          registry,
+          stdin,
+        ),
       ),
     )
   }

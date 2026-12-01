@@ -52,9 +52,9 @@ import { resolvePath } from '../../utils/path.ts'
 import { quoteArg, shellQuoteAlways } from '../../utils/quote.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { blockCount, contentSize, linkCount } from '../../utils/stat_view.ts'
-import type { StatPath } from '../../view/types.ts'
+import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { ExecuteFn } from '../expand/types.ts'
-import type { Files } from '../files.ts'
+import { type Files, readerOf } from '../files.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
 import { onPath } from '../lookup/search.ts'
@@ -129,6 +129,7 @@ export async function programHead(
   registry: MountRegistry,
   cwd: string,
   statPath: StatPath | null,
+  links: NamespaceLinks | null,
   environ = true,
 ): Promise<HeadAnswer> {
   const missing = 'No such file or directory'
@@ -153,7 +154,7 @@ export async function programHead(
   const shadowed = layers.includes(Consumer.FUNCTION)
   const found =
     statPath !== null
-      ? await onPath(head, sess, registry, statPath, null, { shell: false, environ })
+      ? await onPath(head, sess, registry, statPath, links, { shell: false, environ })
       : null
   if (found !== null && found !== OffPath.MISSING) {
     return {
@@ -200,6 +201,7 @@ async function runExec(
   registry: MountRegistry,
   cwd: string,
   statPath: StatPath | null,
+  links: NamespaceLinks | null,
   action: ExecAction,
   paths: readonly string[],
   stdin: SharedStdin | null,
@@ -216,7 +218,7 @@ async function runExec(
   const words = execWords(action, paths)
   const head = words[0] ?? action.argv[0] ?? ''
   const here = where === null ? cwd : resolvePath(where, cwd)
-  const answer = await programHead(head, session, registry, here, statPath)
+  const answer = await programHead(head, session, registry, here, statPath, links)
   if (answer.failure !== null) {
     return new IOResult({
       exitCode: 1,
@@ -706,6 +708,7 @@ export async function applyFindActions(
   const session = options.session ?? getCurrentSession()
   const vfs = options.vfs ?? null
   const statPath = options.statPath ?? null
+  const links = vfs !== null ? readerOf(vfs) : null
   const dispatch = options.dispatch ?? null
   const identity = options.identity ?? null
   const starts = options.starts ?? []
@@ -826,6 +829,7 @@ export async function applyFindActions(
             registry,
             cwd,
             statPath,
+            links,
             action,
             [arg],
             once,
@@ -884,6 +888,7 @@ export async function applyFindActions(
           registry,
           cwd,
           statPath,
+          links,
           action,
           paths,
           once,

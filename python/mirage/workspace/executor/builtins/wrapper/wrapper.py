@@ -38,6 +38,7 @@ from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP
 from mirage.shell.join import shell_join
 from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.lookup.constants import (
     DEFAULT_NICENESS,
@@ -121,6 +122,7 @@ async def handle_wrapper(
     routing: RouteDecision[RuntimeIdentity] | None,
     sink: JobConsole | None = None,
     stat_path: StatPath | None = None,
+    links: NamespaceReader | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """A wrapper Mirage runs (``nice``, ``nohup``, ``setsid``,
     ``stdbuf``, ``ionice``): it answers for itself (``nice`` alone, a bad
@@ -141,6 +143,8 @@ async def handle_wrapper(
         sink (JobConsole | None): where the wrapper's statement writes.
         stat_path (StatPath | None): dispatcher stat, which searches
             PATH for the program as execvp does; None asks the name.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
     """
     caller = current_caller()
     at = read_wrapper(name, args)[0]
@@ -150,7 +154,7 @@ async def handle_wrapper(
         and args[at] not in PROGRAM_WRAPPERS
     )
     failure = (
-        await exec_failure(args[at], session, registry, stat_path)
+        await exec_failure(args[at], session, registry, stat_path, links)
         if searched and at is not None and stat_path is not None
         else None
     )

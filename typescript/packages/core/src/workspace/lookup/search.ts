@@ -12,11 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { ENOENT_REASON, isProgramInvocation } from '../../context/session_context.ts'
+import {
+  ENOENT_REASON,
+  isProgramInvocation,
+  takesPinnedHead,
+} from '../../context/session_context.ts'
 import { isFsError, isNoMount } from '../../errors/fs.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import type { DispatchFn, RouteDecision } from '../../runtime/types.ts'
-import { BIN_PREFIX, STANDARD_PATH } from '../../shell/constants.ts'
+import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/constants.ts'
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
@@ -25,7 +29,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot, visibleEnv } from '../session/state.ts'
 import { BASH_BUILTINS, KEYWORDS } from './constants.ts'
-import { execs, lookup, program } from './lookup.ts'
+import { execs, logger, lookup, program } from './lookup.ts'
 import { Consumer, OffPath, type FoundFile } from './types.ts'
 
 const EXECUTE_BITS = 0o111
@@ -47,18 +51,26 @@ export function statBy(dispatch: DispatchFn): StatPath {
       return (found as FileStat | null) ?? null
     } catch (err) {
       if (!isFsError(err) && !isNoMount(err) && !(err instanceof CycleError)) throw err
+      logger.debug?.(`${target} does not open: ${(err as Error).message}`)
       return null
     }
   }
 }
 
 /**
+ * Whether the shell remembers where it found commands: bash's `hashall`, on
+ * until `set +h` turns it off. Mirrors Python's `hashing`.
+ */
+export function hashing(session: SessionState): boolean {
+  return session.shellOptions.hashall ?? SET_OPTION_DEFAULTS.get('hashall') ?? true
+}
+
+/**
  * Whether bash's command search on PATH decides what runs `name`. bash runs
  * a function or one of its own builtins by name and looks every other word
  * without a slash up on PATH. A line a program runs (`env`, `xargs`) finds
- * no function or builtin of the shell's, so there every name is searched. A
- * name of several words (an installed CLI's `gws docs get`) is Mirage's own
- * and is not. Mirrors Python's `searches_path`.
+ * no function or builtin of the shell's, so there every name is searched.
+ * Mirrors Python's `searches_path`.
  */
 export function searchesPath(
   name: string,
@@ -66,7 +78,7 @@ export function searchesPath(
   registry: MountRegistry,
   routing?: RouteDecision<Runtime>,
 ): boolean {
-  if (name === '' || name.includes('/') || name.includes(' ') || KEYWORDS.has(name)) return false
+  if (name === '' || name.includes('/') || KEYWORDS.has(name)) return false
   if (isProgramInvocation(session)) return true
   const consumer = lookup(name, session, registry, routing)
   if (consumer === Consumer.FUNCTION) return false
@@ -76,12 +88,14 @@ export function searchesPath(
 /**
  * The files bash's command search finds for `name` on `path`, in PATH
  * order: the first that may run, or each of them with `every` (`type -a`).
- * Each entry is a directory: an empty one, or PATH unset (`path` null), is
- * the working directory, and a relative one is read from it. A directory
- * that does not open, or that holds a directory or nothing under the name,
- * is passed over. Where no file may run, the first one without an execute
- * bit is the answer, which then does not run. Mirrors Python's
- * `search_path`.
+ * Each entry is a directory, a relative one read from the working directory
+ * and an empty one the working directory itself, spelled `./name`. A PATH
+ * empty or unset (`path` null) searches the working directory under the
+ * bare name. A directory that does not open, or that holds a directory or
+ * nothing under the name, is passed over. Where no file may run, the first
+ * one without an execute bit is the answer, which then does not run. A file
+ * found in an entry after one for the working directory is marked
+ * `pastDot`. Mirrors Python's `search_path`.
  */
 export async function searchPath(
   name: string,
@@ -94,9 +108,12 @@ export async function searchPath(
 ): Promise<FoundFile[]> {
   const found: FoundFile[] = []
   let denied: FoundFile | null = null
-  for (const entry of path === null ? [''] : path.split(':')) {
-    const spelled = entry === '' ? name : `${rstripSlash(entry)}/${name}`
-    const file = await fileAt(spelled, session, registry, stat, links)
+  let pastDot = false
+  for (const entry of path !== null && path !== '' ? path.split(':') : [null]) {
+    const spelledAs = entry === null ? name : spelled(entry, name)
+    let file = await fileAt(spelledAs, session, registry, stat, links)
+    if (file !== null && pastDot) file = { ...file, pastDot: true }
+    pastDot ||= entry !== null && (entry === '' || rstripSlash(entry) === '.')
     if (file === null) continue
     if (!file.executable) {
       denied ??= file
@@ -109,28 +126,42 @@ export async function searchPath(
   return found
 }
 
-/** The file one PATH entry holds under the name, null for none. */
+/**
+ * A name under one PATH entry, as bash spells it: `./name` for an empty
+ * entry, the working directory. Mirrors Python's `_spelled`.
+ */
+function spelled(entry: string, name: string): string {
+  return entry === '' ? `./${name}` : `${rstripSlash(entry)}/${name}`
+}
+
+/**
+ * The file one PATH entry holds under the name, null for none. A file runs
+ * when it carries an execute bit. One whose mount keeps no mode reads as
+ * `ls -l` and `test -x` read it, 644, so it runs from PATH once `chmod +x`
+ * gives it a mode.
+ */
 async function fileAt(
-  spelled: string,
+  spelledAs: string,
   session: SessionState,
   registry: MountRegistry,
   stat: StatPath,
   links: NamespaceLinks | null,
 ): Promise<FoundFile | null> {
-  const target = resolvePath(spelled, session.cwd)
+  const target = resolvePath(spelledAs, session.cwd)
   const held = followed(target, links)
   if (held === null) return null
   // /usr/bin holds Mirage's own programs, and no other file: a machine's
   // program shown beneath it is that machine's to search.
   if (parent(held) === BIN_PREFIX) {
-    if (program(held.slice(held.lastIndexOf('/') + 1), session, registry) === null) return null
-    return { path: spelled, executable: true, program: true }
+    const name = held.slice(held.lastIndexOf('/') + 1)
+    if (program(name, session, registry) === null) return null
+    return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
   if (registry.tryMountFor(held) === null) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0
-  return { path: spelled, executable, program: false }
+  return { path: spelledAs, executable, program: null, pastDot: false }
 }
 
 /** A path with the session's links followed, null for a link loop. */
@@ -140,26 +171,70 @@ function followed(target: string, links: NamespaceLinks | null): string | null {
     return links.follow(target)
   } catch (err) {
     if (!(err instanceof CycleError)) throw err
+    logger.debug?.(`a link loop on PATH holds no program: ${err.message}`)
     return null
   }
 }
 
 /**
- * Whether a remembered file is one of Mirage's own programs, under
- * `/usr/bin`, which Mirage's layers run. Mirrors Python's `_is_program_file`.
+ * Where the shell's table sends `name`, each look-up counted as a hit; null
+ * when it holds nothing for the name, or nothing that runs where the shell
+ * now is, which the caller searches PATH for again.
+ *
+ * bash runs a remembered file again without searching, the file gone or
+ * not, and looks afresh in three places. A file it found through an entry
+ * for the working directory (`./tool`) is read from there each time, and
+ * answers nothing once none runs there. Any other relative file (`hash -p
+ * bin/tool`) runs from the working directory (`./bin/tool`) while one runs
+ * there, else as remembered. One found in an entry after one for the working
+ * directory gives way to `./name` while the working directory holds one that
+ * runs. Nothing is remembered while hashing is off (`set +h`). Mirrors
+ * Python's `remembered`.
  */
-function isProgramFile(
+export async function remembered(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  stat: StatPath,
+  links: NamespaceLinks | null,
+): Promise<FoundFile | null> {
+  const hashed = hashing(session) ? session.commandHash.get(name) : undefined
+  if (hashed === undefined) return null
+  session.commandHash.set(name, { ...hashed, hits: hashed.hits + 1 })
+  const path = hashed.path
+  if (path.startsWith('./') && !path.slice(2).includes('/')) {
+    const file = await fileAt(path, session, registry, stat, links)
+    return file?.executable === true ? file : null
+  }
+  let here: string | null = null
+  if (!path.startsWith('/')) here = path.startsWith('./') ? null : `./${path}`
+  else if (hashed.pastDot) here = `./${name}`
+  if (here !== null) {
+    const file = await fileAt(here, session, registry, stat, links)
+    if (file?.executable === true) return file
+  }
+  return {
+    path,
+    executable: true,
+    program: programAt(path, session, registry, links),
+    pastDot: false,
+  }
+}
+
+/**
+ * The name of Mirage's own program a remembered file is, under `/usr/bin`;
+ * null for a file of the workspace. Mirrors Python's `_program_at`.
+ */
+function programAt(
   path: string,
   session: SessionState,
   registry: MountRegistry,
   links: NamespaceLinks | null,
-): boolean {
+): string | null {
   const held = followed(resolvePath(path, session.cwd), links)
-  return (
-    held !== null &&
-    parent(held) === BIN_PREFIX &&
-    program(held.slice(held.lastIndexOf('/') + 1), session, registry) !== null
-  )
+  if (held === null || parent(held) !== BIN_PREFIX) return null
+  const name = held.slice(held.lastIndexOf('/') + 1)
+  return program(name, session, registry) !== null ? name : null
 }
 
 /** Options to `onPath`. */
@@ -169,15 +244,15 @@ export interface OnPathOptions {
   /** The PATH the command's prefix sets; null for the session's own. */
   readonly prefixPath?: string | null
   /**
-   * The shell's own search, which passes over its functions and builtins and
-   * keeps its table; false for `execvp`'s (`exec`, `find -exec`), which
-   * searches every name and keeps nothing.
+   * The shell running a command, which passes over its functions and
+   * builtins; false for its `exec` and for `execvp` (`find -exec`), which
+   * search every name.
    */
   readonly shell?: boolean
   /**
    * Search the PATH the environment exports, as a program that execs the
-   * name does (`env`, `find -exec`); false reads the shell's own PATH, as a
-   * line a program runs does not.
+   * name does (`env`, `find -exec`); false reads the shell's own PATH and its
+   * table, as a line a program runs does not.
    */
   readonly environ?: boolean
 }
@@ -187,13 +262,15 @@ export interface OnPathOptions {
  * workspace, which runs as its path would, or `OffPath.MISSING` for a name
  * only Mirage's own programs answer to while PATH reaches none of them
  * (`PATH=/opt grep`). Null leaves the name to Mirage's layers: a function or
- * builtin, Mirage's own program found where PATH reaches `/usr/bin`, or a
- * name nothing on PATH holds that a machine may still run.
+ * builtin, Mirage's own program of that name found where PATH reaches
+ * `/usr/bin`, a head a run already chose (`pinHead`), or a name nothing on
+ * PATH holds that a machine may still run. A file that is Mirage's program
+ * under another name (`hash -p /usr/bin/printf p`) runs by its path.
  *
- * The shell remembers where it found a name (`hash`) and runs it from there
- * again without searching, the file gone or not, counting each time. A
- * command whose prefix sets PATH (`PATH=/opt tool`) is searched on that PATH
- * and remembered nowhere, and a line a program runs is searched by that
+ * The shell remembers where it found a name (`hash`, while hashing is on)
+ * and runs it from there again (`remembered`). A command whose prefix sets
+ * PATH (`PATH=/opt tool`) is searched on that PATH and remembered nowhere,
+ * as is a PATH empty or unset, and a line a program runs is searched by that
  * program, past the shell's table, on the PATH it was handed: the one the
  * environment exports, or the standard one (`/bin:/usr/bin`, glibc's) where
  * it exports none, as a session's own PATH is held unexported. Mirrors
@@ -207,18 +284,17 @@ export async function onPath(
   links: NamespaceLinks | null,
   options: OnPathOptions = {},
 ): Promise<FoundFile | OffPath | null> {
+  if (takesPinnedHead(name)) return null
   const shell = options.shell ?? true
   const prefixPath = options.prefixPath ?? null
   if (shell && !searchesPath(name, session, registry, options.routing)) return null
   if (name === '' || name.includes('/')) return null
   session.syncHash()
   const environ = (options.environ ?? false) || isProgramInvocation(session)
-  const remember = shell && prefixPath === null && !environ
-  const hashed = remember ? session.commandHash.get(name) : undefined
-  if (hashed !== undefined) {
-    session.commandHash.set(name, { path: hashed.path, hits: hashed.hits + 1 })
-    if (isProgramFile(hashed.path, session, registry, links)) return null
-    return { path: hashed.path, executable: true, program: false }
+  const remember = prefixPath === null && !environ
+  if (remember) {
+    const hashed = await remembered(name, session, registry, stat, links)
+    if (hashed !== null) return hashed.program === name ? null : hashed
   }
   let path: string | null
   if (prefixPath !== null) path = prefixPath
@@ -229,8 +305,10 @@ export async function onPath(
   if (file === undefined) {
     return program(name, session, registry) !== null ? OffPath.MISSING : null
   }
-  if (remember && file.executable) session.commandHash.set(name, { path: file.path, hits: 1 })
-  return file.program ? null : file
+  if (remember && path !== null && path !== '' && file.executable && hashing(session)) {
+    session.commandHash.set(name, { path: file.path, hits: 1, pastDot: file.pastDot })
+  }
+  return file.program === name ? null : file
 }
 
 /**
@@ -247,9 +325,10 @@ export async function execFailure(
   session: SessionState,
   registry: MountRegistry,
   stat: StatPath,
+  links: NamespaceLinks | null,
 ): Promise<string | null> {
   if (name.includes('/')) return null
-  const found = await onPath(name, session, registry, stat, null, { shell: false, environ: true })
+  const found = await onPath(name, session, registry, stat, links, { shell: false, environ: true })
   if (found !== null && found !== OffPath.MISSING) {
     return found.executable ? null : 'Permission denied'
   }

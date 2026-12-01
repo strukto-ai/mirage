@@ -199,7 +199,11 @@ async def expand_argv(
     # expanded: one named by its path, or one PATH found.
     runs_file = "/" in name or isinstance(found, FoundFile)
     refused = runtime_refused(name, session, registry, routing)
-    if name not in session.functions and consumer is not Consumer.EXTERNAL:
+    if (
+        name not in session.functions
+        and consumer is not Consumer.EXTERNAL
+        and not runs_file
+    ):
         expanded = expanded[:consumed] + end_options_after_program(
             name, expanded[consumed:]
         )

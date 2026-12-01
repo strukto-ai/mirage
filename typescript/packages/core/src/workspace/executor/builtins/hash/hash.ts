@@ -14,11 +14,12 @@
 
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
+import { shellJoin } from '../../../../shell/join.ts'
 import { shellVoice } from '../../../../shell/voice.ts'
 import { FileType } from '../../../../types.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
-import { searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
+import { hashing, remembered, searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { visibleEnv } from '../../../session/state.ts'
@@ -93,7 +94,10 @@ async function isDirectory(
 function listing(session: SessionState, reusable: boolean): [boolean, string][] {
   const table = session.commandHash
   if (reusable) {
-    return [...table].map(([name, entry]) => [false, `builtin hash -p ${entry.path} ${name}\n`])
+    return [...table].map(([name, entry]) => [
+      false,
+      `${shellJoin(['builtin', 'hash', '-p', entry.path, name])}\n`,
+    ])
   }
   if (table.size === 0) return [[false, 'hash: hash table empty\n']]
   return [
@@ -110,13 +114,14 @@ function listing(session: SessionState, reusable: boolean): [boolean, string][] 
  * bash's table of where each command name was found on PATH, which the shell
  * runs again from there without searching.
  *
- * `-r` forgets every name first. Each NAME is searched on PATH and
- * remembered with no hits yet, a function or builtin passed over and a name
- * nothing on PATH runs refused; `-p` remembers NAME at the pathname instead,
+ * `-r` forgets every name first. Each NAME is forgotten, searched on PATH
+ * and remembered with no hits yet, a function or builtin passed over and a
+ * name nothing on PATH runs refused; `-p` remembers NAME at the pathname instead,
  * unchecked but for a directory. `-d` forgets each NAME and `-t` prints its
  * file (with the name, for several), each look-up a hit. With no NAME the
  * table prints, as `hash -p` lines under `-l`. A miss warns and exits 1, a
- * bad option exits 2. Pinned against bash 5.2 on debian:stable-slim. Mirrors
+ * bad option exits 2. While hashing is off (`set +h`) every use is refused
+ * and exits 1. Pinned against bash 5.2 on debian:stable-slim. Mirrors
  * Python's `handle_hash`.
  */
 export async function handleHash(
@@ -126,17 +131,18 @@ export async function handleHash(
   dispatch: DispatchFn,
   links: NamespaceLinks | null,
 ): Promise<RedirectResult> {
+  const voice = `${shellVoice()}hash:`
+  if (!hashing(session)) return fail('hash', `${voice} hashing disabled\n`)
   const [letters, path, names, refused] = options(args)
   if (refused !== null) return refused
   session.syncHash()
   const table = session.commandHash
   if (letters.includes('r')) table.clear()
-  const voice = `${shellVoice()}hash:`
   if (path !== null && names.length > 0) {
     if (await isDirectory(path, session, dispatch)) {
       return fail('hash', `${voice} ${path}: Is a directory\n`)
     }
-    for (const name of names) table.set(name, { path, hits: 0 })
+    for (const name of names) table.set(name, { path, hits: 0, pastDot: false })
     return written('hash', [])
   }
   const asked = letters.replace(/[^dt]/g, '')
@@ -149,31 +155,38 @@ export async function handleHash(
   }
   const pieces: [boolean, string][] = []
   let code = 0
+  const stat = statBy(dispatch)
   for (const name of names) {
-    const hashed = table.get(name)
-    if (asked !== '' && hashed === undefined) {
-      pieces.push([true, `${voice} ${name}: not found\n`])
-      code = 1
-    } else if (asked.includes('d')) {
+    if (asked.includes('d') && table.has(name)) {
       table.delete(name)
-    } else if (asked !== '' && hashed !== undefined) {
-      table.set(name, { path: hashed.path, hits: hashed.hits + 1 })
-      const shown = hashed.path.startsWith('/') ? hashed.path : `./${hashed.path}`
-      pieces.push([false, `${names.length > 1 ? `${name}\t${shown}` : shown}\n`])
+      continue
+    }
+    if (asked !== '') {
+      const file = asked.includes('d')
+        ? null
+        : await remembered(name, session, registry, stat, links)
+      if (file === null) {
+        pieces.push([true, `${voice} ${name}: not found\n`])
+        code = 1
+        continue
+      }
+      pieces.push([false, `${names.length > 1 ? `${name}\t${file.path}` : file.path}\n`])
     } else if (name.includes('/') || !searchesPath(name, session, registry)) {
       continue
     } else {
+      table.delete(name)
       const found = await searchPath(
         name,
         session,
         registry,
-        statBy(dispatch),
+        stat,
         links,
         visibleEnv(session).PATH ?? null,
       )
       const first = found[0]
-      if (first?.executable === true) table.set(name, { path: first.path, hits: 0 })
-      else {
+      if (first?.executable === true) {
+        table.set(name, { path: first.path, hits: 0, pastDot: first.pastDot })
+      } else {
         pieces.push([true, `${voice} ${name}: not found\n`])
         code = 1
       }

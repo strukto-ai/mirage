@@ -469,6 +469,8 @@ export interface HashedCommand {
   readonly path: string
   /** How often the shell has looked the name up here. */
   readonly hits: number
+  /** The search passed an entry for the working directory before it, which is looked at again first. */
+  readonly pastDot: boolean
 }
 
 export class SessionState {

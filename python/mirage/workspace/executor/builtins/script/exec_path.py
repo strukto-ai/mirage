@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 
 from mirage.context import (
     missing_program,
+    pin_head,
     reset_caller,
     set_current_evaluation,
     set_program_invocation,
@@ -177,11 +178,12 @@ async def handle_exec_path(
         # target through its own command gate, without requiring permission
         # for the stub's implementation helper, `command`. It runs as the
         # program, as an `exec`'d or `env`'d head does: `/usr/bin/printf
-        # -v x` prints `-v`.
+        # -v x` prints `-v`, and PATH is not searched for it again.
         context = child_context(context)
         session = context.session
         child_token = set_current_evaluation(context)
         token = set_program_invocation(session)
+        pinned = pin_head(name)
         try:
             return await handle_command_builtin(
                 execute_fn,
@@ -191,6 +193,7 @@ async def handle_exec_path(
                 stdin,
             )
         finally:
+            reset_caller(pinned)
             reset_caller(token)
             reset_caller(child_token)
     words = shebang_words(script)

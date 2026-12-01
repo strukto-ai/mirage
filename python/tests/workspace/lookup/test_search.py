@@ -70,8 +70,10 @@ async def test_the_first_file_that_may_run_is_the_one_that_runs():
     await ws.close()
 
 
-# An empty entry, or PATH unset, is the working directory: the file runs as
-# the bare name, and a name it does not hold is no such file.
+# A PATH empty or unset searches the working directory: the file runs as
+# the bare name, remembered nowhere and named in full by type, and a name it
+# does not hold is no such file. An empty entry in a longer PATH is the
+# working directory too, spelled `./tool` and remembered so.
 @pytest.mark.asyncio
 async def test_an_empty_or_unset_path_searches_the_working_directory():
     ws = await _ws()
@@ -84,6 +86,18 @@ async def test_an_empty_or_unset_path_searches_the_working_directory():
         "tool:tool \n",
         "bash: line 1: nosuch: No such file or directory\n",
         127,
+    )
+    assert await _run(ws, "(cd /data/bin; PATH=; tool; hash; type tool)") == (
+        "tool:tool \nhash: hash table empty\ntool is /data/bin/tool\n",
+        "",
+        0,
+    )
+    assert await _run(
+        ws, "(cd /data/bin; PATH=:/usr/bin; tool; hash -t tool)"
+    ) == (
+        "tool:./tool \n./tool\n",
+        "",
+        0,
     )
     await ws.close()
 
@@ -191,5 +205,177 @@ async def test_exec_runs_the_file_found_and_refuses_one_without_x():
         "bash: line 1: exec: /data/off/tool: cannot execute: "
         "Permission denied\n",
         126,
+    )
+    await ws.close()
+
+
+# A program named by its path runs as itself: PATH is not searched for it
+# again, so neither a PATH without /usr/bin nor a script of its name on PATH
+# stands in, and `exec -c` empties the environment the same way.
+@pytest.mark.asyncio
+async def test_a_program_named_by_its_path_is_not_searched_for_again():
+    ws = await _ws()
+    await _run(
+        ws,
+        "mkdir -p /data/fake && printf 'echo fake\\n' > /data/fake/grep"
+        " && chmod +x /data/fake/grep",
+    )
+    assert await _run(
+        ws, "(export PATH=/nowhere; /usr/bin/grep -c x /dev/null)"
+    ) == ("0\n", "", 1)
+    assert await _run(
+        ws, "(export PATH=/data/fake:/usr/bin; /usr/bin/grep -c x /dev/null)"
+    ) == ("0\n", "", 1)
+    assert await _run(
+        ws, "(export PATH=/data/off; exec -c /data/bin/tool c)"
+    ) == ("tool:/data/bin/tool c\n", "", 0)
+    await ws.close()
+
+
+# `command -p` searches the standard PATH alone: a tool only the session's
+# PATH holds is not found.
+@pytest.mark.asyncio
+async def test_command_p_does_not_fall_back_to_the_sessions_path():
+    ws = await _ws()
+    assert await _run(ws, "(PATH=/data/bin:/usr/bin; command -p tool)") == (
+        "",
+        "bash: line 1: tool: command not found\n",
+        127,
+    )
+    await ws.close()
+
+
+# A name remembered at another name's program runs that program, and the
+# shell's `exec` reads the table as a command does.
+@pytest.mark.asyncio
+async def test_a_remembered_program_or_file_runs_under_its_name():
+    ws = await _ws()
+    assert await _run(ws, "(hash -p /usr/bin/printf p; p '%s\\n' ok)") == (
+        "ok\n",
+        "",
+        0,
+    )
+    assert await _run(ws, "(hash -p /data/bin/tool saved; exec saved a)") == (
+        "tool:/data/bin/tool a\n",
+        "",
+        0,
+    )
+    await ws.close()
+
+
+# A file found past an entry for the working directory gives way to one the
+# working directory holds, each look-up counted; one found through such an
+# entry (`./tool`) is read from there each time, and once gone the name is
+# searched for and remembered afresh.
+@pytest.mark.asyncio
+async def test_entries_for_the_working_directory_are_looked_at_again():
+    ws = await _ws()
+    await _run(
+        ws,
+        "mkdir -p /data/here && printf 'echo here:$0\\n' > /data/here/tool"
+        " && chmod +x /data/here/tool",
+    )
+    assert await _run(
+        ws,
+        "(PATH=.:/data/bin:/usr/bin; cd /data; tool; cd /data/here; tool;"
+        " type tool; hash)",
+    ) == (
+        "tool:/data/bin/tool \nhere:./tool\ntool is hashed (./tool)\n"
+        "hits\tcommand\n   3\t/data/bin/tool\n",
+        "",
+        0,
+    )
+    assert await _run(
+        ws,
+        "(PATH=.:/data/bin:/usr/bin; cd /data/here; tool; cd /data; tool;"
+        " hash)",
+    ) == (
+        "here:./tool\ntool:/data/bin/tool \nhits\tcommand\n"
+        "   1\t/data/bin/tool\n",
+        "",
+        0,
+    )
+    await ws.close()
+
+
+# A name remembered at a relative path runs from the working directory while
+# one runs there, else as remembered.
+@pytest.mark.asyncio
+async def test_a_name_remembered_at_a_relative_path():
+    ws = await _ws()
+    assert await _run(ws, "(cd /data; hash -p bin/tool t; t; cd /; t)") == (
+        "tool:./bin/tool \n",
+        "bash: line 1: bin/tool: No such file or directory\n",
+        127,
+    )
+    await ws.close()
+
+
+# A script PATH finds gets its words as typed, never the handoff (`--`) an
+# interpreter of its name would get.
+@pytest.mark.asyncio
+async def test_a_script_under_an_interpreters_name_gets_its_words():
+    ws = await _ws()
+    await _run(
+        ws,
+        "printf 'echo \"py:$*\"\\n' > /data/bin/python3"
+        " && chmod +x /data/bin/python3",
+    )
+    assert await _run(ws, "PATH=/data/bin:$PATH python3 -c code arg") == (
+        "py:-c code arg\n",
+        "",
+        0,
+    )
+    await ws.close()
+
+
+# Under `set +h` the shell remembers nothing and `hash` refuses every use,
+# a bad option included; `set -h` turns it back on.
+@pytest.mark.asyncio
+async def test_set_plus_h_turns_hashing_off():
+    ws = await _ws()
+    assert await _run(
+        ws,
+        "(PATH=/data/bin:/usr/bin; set +h; tool >/dev/null; type tool; hash;"
+        " echo rc=$?; hash -q; echo rc=$?; set -h; hash)",
+    ) == (
+        "tool is /data/bin/tool\nrc=1\nrc=1\nhash: hash table empty\n",
+        "bash: line 1: hash: hashing disabled\n" * 2,
+        0,
+    )
+    await ws.close()
+
+
+# `type -at` says `file` once for each file PATH holds.
+@pytest.mark.asyncio
+async def test_type_at_says_file_for_each_one():
+    ws = await _ws()
+    await _run(
+        ws,
+        "mkdir -p /data/b2 && printf 'echo two\\n' > /data/b2/tool"
+        " && chmod +x /data/b2/tool",
+    )
+    assert await _run(
+        ws, "(PATH=/data/bin:/data/b2:/usr/bin; type -at tool; type -t tool)"
+    ) == ("file\nfile\nfile\n", "", 0)
+    await ws.close()
+
+
+# Every program that execs a name follows the session's links on PATH, as a
+# command does: a link at /apps reaches the mounted /data/bin.
+@pytest.mark.asyncio
+async def test_programs_that_exec_follow_links_on_path():
+    ws = await _ws()
+    await _run(ws, "ln -s /data/bin /apps")
+    assert await _run(
+        ws,
+        "(export PATH=/apps:/usr/bin; echo x | xargs tool; timeout 5 tool t;"
+        " nice tool n; find /data/bin -name tool -exec tool f \\;;"
+        " exec tool z)",
+    ) == (
+        "tool:/apps/tool x\ntool:/apps/tool t\ntool:/apps/tool n\n"
+        "tool:/apps/tool f\ntool:/apps/tool z\n",
+        "",
+        0,
     )
     await ws.close()

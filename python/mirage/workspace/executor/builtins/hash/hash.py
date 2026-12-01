@@ -15,6 +15,7 @@
 from collections.abc import Sequence
 
 from mirage.runtime.types import DispatchFn
+from mirage.shell.join import shell_join
 from mirage.shell.voice import shell_voice
 from mirage.types import FileType
 from mirage.utils.path import resolve_path
@@ -26,6 +27,8 @@ from mirage.workspace.executor.builtins.shared import (
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.lookup.search import (
+    hashing,
+    remembered,
     search_path,
     searches_path,
     stat_by,
@@ -121,7 +124,10 @@ def _listing(session: SessionState, reusable: bool) -> list[tuple[bool, str]]:
     table = session.command_hash
     if reusable:
         return [
-            (False, f"builtin hash -p {entry.path} {name}\n")
+            (
+                False,
+                f"{shell_join(('builtin', 'hash', '-p', entry.path, name))}\n",
+            )
             for name, entry in table.items()
         ]
     if not table:
@@ -142,13 +148,14 @@ async def handle_hash(
     [name ...]``): bash's table of where each command name was found on
     PATH, which the shell runs again from there without searching.
 
-    ``-r`` forgets every name first. Each NAME is searched on PATH and
-    remembered with no hits yet, a function or builtin passed over and
-    a name nothing on PATH runs refused; ``-p`` remembers NAME at the
+    ``-r`` forgets every name first. Each NAME is forgotten, searched
+    on PATH and remembered with no hits yet, a function or builtin
+    passed over and a name nothing on PATH runs refused; ``-p`` remembers NAME at the
     pathname instead, unchecked but for a directory. ``-d`` forgets each
     NAME and ``-t`` prints its file (with the name, for several), each
     look-up a hit. With no NAME the table prints, as ``hash -p`` lines
-    under ``-l``. A miss warns and exits 1, a bad option exits 2.
+    under ``-l``. A miss warns and exits 1, a bad option exits 2. While
+    hashing is off (``set +h``) every use is refused and exits 1.
     Pinned against bash 5.2 on debian:stable-slim.
 
     Args:
@@ -158,13 +165,15 @@ async def handle_hash(
         dispatch (DispatchFn): op dispatcher, which stats PATH's files.
         links (NamespaceReader | None): the session's links.
     """
+    voice = f"{shell_voice()}hash:"
+    if not hashing(session):
+        return fail("hash", f"{voice} hashing disabled\n")
     letters, path, names, refused = _options(args)
     if refused is not None:
         return refused
     session.sync_hash()
     if "r" in letters:
         session.command_hash.clear()
-    voice = f"{shell_voice()}hash:"
     if path is not None and names:
         if await _is_directory(path, session, dispatch):
             return fail("hash", f"{voice} {path}: Is a directory\n")
@@ -183,36 +192,39 @@ async def handle_hash(
     pieces: list[tuple[bool, str]] = []
     code = 0
     table = session.command_hash
+    stat = stat_by(dispatch)
     for name in names:
-        hashed = table.get(name)
-        if asked and hashed is None:
-            pieces.append((True, f"{voice} {name}: not found\n"))
-            code = 1
-        elif "d" in asked:
+        if "d" in asked and name in table:
             del table[name]
-        elif asked:
-            assert hashed is not None
-            table[name] = HashedCommand(hashed.path, hashed.hits + 1)
-            shown = (
-                hashed.path
-                if hashed.path.startswith("/")
-                else f"./{hashed.path}"
+            continue
+        if asked:
+            file = (
+                None
+                if "d" in asked
+                else await remembered(name, session, registry, stat, links)
             )
-            line = f"{name}\t{shown}" if len(names) > 1 else shown
+            if file is None:
+                pieces.append((True, f"{voice} {name}: not found\n"))
+                code = 1
+                continue
+            line = f"{name}\t{file.path}" if len(names) > 1 else file.path
             pieces.append((False, f"{line}\n"))
         elif "/" in name or not searches_path(name, session, registry):
             continue
         else:
+            table.pop(name, None)
             found = await search_path(
                 name,
                 session,
                 registry,
-                stat_by(dispatch),
+                stat,
                 links,
                 visible_env(session).get("PATH"),
             )
             if found and found[0].executable:
-                table[name] = HashedCommand(found[0].path)
+                table[name] = HashedCommand(
+                    found[0].path, past_dot=found[0].past_dot
+                )
             else:
                 pieces.append((True, f"{voice} {name}: not found\n"))
                 code = 1

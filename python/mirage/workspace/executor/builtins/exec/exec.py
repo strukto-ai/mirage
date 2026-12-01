@@ -19,7 +19,7 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any
 
-from mirage.context import reset_caller, set_program_invocation
+from mirage.context import pin_head, reset_caller, set_program_invocation
 from mirage.context.session_context import RedirectGuard, RedirectResult
 from mirage.errors.fs import is_aborting, strerror_of
 from mirage.io import IOResult
@@ -64,6 +64,7 @@ from mirage.shell.types import Redirect, RedirectKind, TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec
 from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.executor.builtins.exec.constants import (
     CLOSED,
     EXEC_STREAM_FIELDS,
@@ -114,6 +115,7 @@ async def handle_exec_command(
     stdin: ByteSource | None = None,
     sink: JobConsole | None = None,
     stat_path: StatPath | None = None,
+    links: NamespaceReader | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """The `exec` builtin without redirects.
 
@@ -148,6 +150,8 @@ async def handle_exec_command(
             CMD; None returns its output on the signal.
         stat_path (StatPath | None): dispatcher stat, which searches
             PATH for CMD as the loader does; None leaves it to the name.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
     """
     scan = scan_options(args, "acl")
     refused = next((f for f in scan.letters if f in "al"), None)
@@ -168,7 +172,7 @@ async def handle_exec_command(
         return None, IOResult(), ExecutionNode(command="exec", exit_code=0)
     head = words[0]
     answer = await program_head(
-        head, session, registry, session.cwd, stat_path, environ=False
+        head, session, registry, session.cwd, stat_path, links, environ=False
     )
     if answer.failure == "Permission denied" and answer.file is not None:
         refused = answer.file
@@ -194,6 +198,9 @@ async def handle_exec_command(
     token = set_program_invocation(
         session, f"{shell_voice()}exec: {head}", "not found"
     )
+    # `-c` empties the environment with Mirage's own `env`, which PATH is
+    # not searched for.
+    pinned = pin_head("env") if "c" in scan.letters else None
     try:
         io = await execute_fn(
             ("env -i " if "c" in scan.letters else "") + line,
@@ -202,6 +209,8 @@ async def handle_exec_command(
             sink=sink,
         )
     finally:
+        if pinned is not None:
+            reset_caller(pinned)
         reset_caller(token)
     replaced = ExitSignal(
         io.exit_code, stderr=await io.materialize_stderr(), stdout=io.stdout
@@ -1033,4 +1042,5 @@ async def exec_builtin(call: BuiltinCall) -> Result:
         call.stdin,
         call.sink,
         stat_by(call.dispatch),
+        call.namespace.session_links(call.context.session),
     )

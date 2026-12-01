@@ -65,6 +65,7 @@ import { readScriptBytes } from '../script/script.ts'
 import { absPath } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+import type { NamespaceLinks } from '../../../../view/types.ts'
 
 // The sizes GNU findutils 4.10 reports with --show-limits on Linux with an
 // 8 MiB stack: exec takes 2 MiB of arguments and environment, 2 KiB of
@@ -951,11 +952,12 @@ async function unrunnable(
   session: EvaluationContext['session'],
   registry: MountRegistry,
   dispatch: DispatchFn | null,
+  links: NamespaceLinks | null,
 ): Promise<[string, number] | null> {
   if (!name.includes('/') || dispatch === null) {
     const failure =
       dispatch !== null
-        ? await execFailure(name, session, registry, statBy(dispatch))
+        ? await execFailure(name, session, registry, statBy(dispatch), links)
         : execs(name, session, registry)
           ? null
           : ENOENT_REASON
@@ -1023,6 +1025,8 @@ async function* runLines(
     registry?: MountRegistry | null
     /** Stats a command named by a path. */
     dispatch?: DispatchFn | null
+    /** The session's links, which PATH's entries are followed through. */
+    links?: NamespaceLinks | null
     stdin?: ByteSource | null
     /** Filled at teardown with the runs still going, for the caller to record. */
     torn: IOResult[]
@@ -1109,7 +1113,9 @@ async function* runLines(
     const name = words[0] ?? ''
     if (opts.trace === true) slot.push(new IOResult({ stderr: encodeText(trace(event)) }))
     const refused =
-      registry !== null ? await unrunnable(name, session, registry, opts.dispatch ?? null) : null
+      registry !== null
+        ? await unrunnable(name, session, registry, opts.dispatch ?? null, opts.links ?? null)
+        : null
     if (refused !== null) {
       const [line, code] = refused
       slot.push(new IOResult({ stderr: encodeText(line), exitCode: code }))
@@ -1219,6 +1225,8 @@ export async function handleXargs(
     dispatch?: DispatchFn | null
     /** Where command names are looked up; absent runs every name. */
     registry?: MountRegistry | null
+    /** The session's links, which PATH's entries are followed through. */
+    links?: NamespaceLinks | null
   } = {},
 ): Promise<RedirectResult> {
   const session = context.session
@@ -1344,6 +1352,7 @@ export async function handleXargs(
         slotVar: plan.slotVar,
         registry: options.registry ?? null,
         dispatch: options.dispatch ?? null,
+        links: options.links ?? null,
         stdin: childStdin,
         torn,
       })) {
@@ -1386,5 +1395,6 @@ export async function xargsBuiltin(call: BuiltinCall): Promise<RedirectResult> {
   return handleXargs(call.executeFn, [...call.argv.args], call.context, call.stdin, {
     dispatch: call.dispatch,
     registry: call.registry,
+    links: call.namespace.sessionLinks(call.context.session),
   })
 }

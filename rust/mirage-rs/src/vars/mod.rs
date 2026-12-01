@@ -1251,6 +1251,7 @@ mod tests {
         assert!(!store.take_path_written());
         assert!(store.append_text("PATH", b"", false));
         assert!(store.fork().take_path_written());
+        assert!(store.take_path_written());
         store.drop_var("PATH");
         assert!(store.take_path_written());
     }

@@ -48,18 +48,23 @@ class FoundFile:
 
     Args:
         path (str): the file as the search spells it: the entry and the
-            name (``/opt/bin/tool``, ``bin/tool``), or the bare name for
-            an empty entry, which is the working directory.
+            name (``/opt/bin/tool``, ``bin/tool``, ``./tool`` for an
+            empty entry), or the bare name where PATH is empty or unset.
         executable (bool): it carries an execute bit. A file without
             one is the answer only where no executable file is found,
             and it does not run.
-        program (bool): the file is Mirage's own program, under the
-            ``/usr/bin`` view, which Mirage's layers run.
+        program (str | None): the name of Mirage's own program the file
+            is, under the ``/usr/bin`` view, which Mirage's layers run;
+            None for a file of the workspace.
+        past_dot (bool): an entry for the working directory came before
+            the one that held it, so the shell looks there first again
+            before running it from memory.
     """
 
     path: str
     executable: bool = True
-    program: bool = False
+    program: str | None = None
+    past_dot: bool = False
 
 
 class OffPath(Enum):

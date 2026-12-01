@@ -14,7 +14,7 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
-import { callerSignal, setProgramInvocation } from '../../../../context/session_context.ts'
+import { callerSignal, pinHead, setProgramInvocation } from '../../../../context/session_context.ts'
 import { enoent, isAborting, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
@@ -67,7 +67,7 @@ import { ExecutionNode } from '../../../types.ts'
 import { createFile, openRead, writeDescription } from '../../create.ts'
 import { programHead, ranFile } from '../../find_action_dispatch.ts'
 import { statBy } from '../../../lookup/search.ts'
-import type { StatPath } from '../../../../view/types.ts'
+import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import {
   answerClosed,
   recordStatus,
@@ -121,6 +121,7 @@ export async function handleExecCommand(
   stdin: ByteSource | null = null,
   sink: JobConsole | null = null,
   statPath: StatPath | null = null,
+  links: NamespaceLinks | null = null,
 ): Promise<RedirectResult> {
   const scan = scanOptions(args, 'acl')
   const refused = scan.letters.find((f) => f === 'a' || f === 'l')
@@ -142,7 +143,7 @@ export async function handleExecCommand(
   const head = words[0]
   if (head === undefined || executeFn === null || registry === null)
     return [null, new IOResult(), new ExecutionNode({ command: 'exec', exitCode: 0 })]
-  const answer = await programHead(head, session, registry, session.cwd, statPath, false)
+  const answer = await programHead(head, session, registry, session.cwd, statPath, links, false)
   if (answer.failure === 'Permission denied' && answer.file !== null) {
     const refusedFile = answer.file
     throw new ExitSignal(
@@ -163,14 +164,17 @@ export async function handleExecCommand(
     (answer.shadowed ? 'command ' : '') +
     shellJoin(ran)
   clearTraps(session)
+  const run = (): Promise<IOResult> =>
+    executeFn(line, {
+      sessionId: session.sessionId,
+      stdin,
+      ...(sink !== null ? { sink } : {}),
+    })
+  // `-c` empties the environment with Mirage's own `env`, which PATH is not
+  // searched for.
   const io = await setProgramInvocation(
     session,
-    () =>
-      executeFn(line, {
-        sessionId: session.sessionId,
-        stdin,
-        ...(sink !== null ? { sink } : {}),
-      }),
+    () => (scan.letters.includes('c') ? pinHead('env', run) : run()),
     `${shellVoice()}exec: ${head}`,
     'not found',
   )
@@ -788,5 +792,6 @@ export function execBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.stdin,
     call.sink ?? null,
     statBy(call.dispatch),
+    call.namespace.sessionLinks(call.context.session),
   )
 }

@@ -156,8 +156,15 @@ export function handleType(
       if (mode === null) pieces.push([true, `${shellVoice()}type: ${name}: not found\n`])
       continue
     }
-    if (mode === 't') for (const kind of kinds) pieces.push([false, `${kind}\n`])
-    else if (mode === 'p') {
+    if (mode === 't') {
+      for (const kind of kinds) {
+        const times =
+          kind === NameKind.FILE && allMode && onPath !== undefined
+            ? Math.max(onPath.files.length, 1)
+            : 1
+        for (let at = 0; at < times; at++) pieces.push([false, `${kind}\n`])
+      }
+    } else if (mode === 'p') {
       const paths = onPath !== undefined ? onPath.files : [programFile(name)]
       for (const kind of kinds)
         if (kind === NameKind.FILE) for (const path of paths) pieces.push([false, `${path}\n`])

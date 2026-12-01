@@ -14,6 +14,7 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
+import { pinHead } from '../../../../context/session_context.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { Runtime } from '../../../../runtime/base.ts'
 import type { RouteDecision } from '../../../../runtime/types.ts'
@@ -159,15 +160,16 @@ export async function handleCommandBuiltin(
     return [null, new IOResult(), new ExecutionNode({ command: 'command', exitCode: 0 })]
   }
   const head = rest[0] ?? ''
-  const found = files.get(head)?.files[0]
+  const onPath = files.get(head)
   // `-p` searches the standard PATH for the program and leaves the
-  // environment's PATH as it is: the file found runs by its path.
-  const words =
-    scan.letters.includes('p') && !BASH_BUILTINS.has(head) && found !== undefined
-      ? [found, ...rest.slice(1)]
-      : rest
-
-  return pastFunctions('command', executeFn, words, session, stdin, callStack)
+  // environment's PATH as it is: the file found runs by its path, and a name
+  // it finds none for is not searched for again.
+  const standard = scan.letters.includes('p') && !BASH_BUILTINS.has(head) && onPath !== undefined
+  const found = onPath?.files[0]
+  const words = standard && found !== undefined ? [found, ...rest.slice(1)] : rest
+  const run = (): Promise<RedirectResult> =>
+    pastFunctions('command', executeFn, words, session, stdin, callStack)
+  return standard && found === undefined ? pinHead(head, run) : run()
 }
 
 /**

@@ -900,8 +900,7 @@ async function runArgv(
   if (argv.found !== null && argv.found !== OffPath.MISSING) {
     // bash execs the file its search found, so the command goes on as that
     // file's path typed would: its gate judges a file run, not a tool, and
-    // the loader reads it, as $0 names it (`tool` itself for an empty
-    // entry, the working directory).
+    // the loader or the machine holding it reads it, as $0 names it.
     argv = new Argv(argv.found.path, argv.args, argv.operands, [argv.found.path], argv.found)
   }
   const name = argv.name
@@ -1968,6 +1967,7 @@ async function runResolved(
       context.frame.routing,
       sink,
       statBy(dispatch),
+      namespace.sessionLinks(session),
     )
   }
 

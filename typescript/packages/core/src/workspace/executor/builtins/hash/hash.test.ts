@@ -12,9 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-// Pinned against bash 5.2.37. Mirrors
-// python/tests/workspace/executor/builtins/hash/test_hash.py.
-
 import { describe, expect, it } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { MountMode } from '../../../../types.ts'
@@ -32,7 +29,22 @@ async function run(line: string): Promise<[string, string, number]> {
   return answer
 }
 
+// Pinned against bash 5.2.37. Mirrors
+// python/tests/workspace/executor/builtins/hash/test_hash.py.
 describe('hash', () => {
+  // `-l` quotes a pathname or name the shell would split or expand, so each
+  // line reads back as the entry it lists, and a fresh `hash NAME` that finds
+  // nothing forgets the entry it held.
+  it('quotes its words under -l and forgets on a failed rehash', async () => {
+    expect(
+      await run("hash -p '/x y/$z' 'c$d'; hash -l; hash -p /data/bin/t zz; hash zz; hash -t zz"),
+    ).toEqual([
+      "builtin hash -p '/x y/$z' 'c$d'\n",
+      'bash: line 1: hash: zz: not found\n'.repeat(2),
+      1,
+    ])
+  })
+
   // `hash NAME` searches and remembers with no hits yet, and a fresh `hash`
   // of a remembered name starts its count again; a name nothing on PATH runs
   // is refused, while a builtin or function is passed over quietly.

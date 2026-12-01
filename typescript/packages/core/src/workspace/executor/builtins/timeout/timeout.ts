@@ -393,7 +393,7 @@ export async function handleTimeout(
     registry === null
       ? null
       : statPath !== null
-        ? await execFailure(name, session, registry, statPath)
+        ? await execFailure(name, session, registry, statPath, links)
         : execs(name, session, registry)
           ? null
           : ENOENT_REASON

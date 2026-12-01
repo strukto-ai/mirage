@@ -24,7 +24,8 @@ import { DESCRIPTIONS } from './constants.ts'
 import { NameKind, type OnPath } from './types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
-import { searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
+import { remembered, searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
+import { resolvePath } from '../../../../utils/path.ts'
 import { visibleEnv } from '../../../session/state.ts'
 import { sessionEntry } from '../../../session/session.ts'
 import { aliasesOn, bodyAliasValues } from '../alias/alias.ts'
@@ -195,23 +196,25 @@ export async function pathFiles(
   const own = options.path === undefined
   const path = own ? (visibleEnv(session).PATH ?? null) : (options.path ?? null)
   const every = options.every ?? false
+  const stat = statBy(dispatch)
   const answered = new Map<string, OnPath>()
   for (const name of names) {
     if (name === '' || name.includes('/') || answered.has(name)) continue
     const hashed =
       own && !every && searchesPath(name, session, registry)
-        ? session.commandHash.get(name)
-        : undefined
-    if (hashed !== undefined) {
-      session.commandHash.set(name, { path: hashed.path, hits: hashed.hits + 1 })
+        ? await remembered(name, session, registry, stat, links)
+        : null
+    if (hashed !== null) {
       answered.set(name, { files: [hashed.path], hashed: true })
       continue
     }
-    const found = await searchPath(name, session, registry, statBy(dispatch), links, path, every)
+    const found = await searchPath(name, session, registry, stat, links, path, every)
     answered.set(name, {
       files: found
         .filter((file) => file.executable || options.runnable !== true)
-        .map((file) => file.path),
+        .map((file) =>
+          path !== null && path !== '' ? file.path : resolvePath(file.path, session.cwd),
+        ),
       hashed: false,
     })
   }

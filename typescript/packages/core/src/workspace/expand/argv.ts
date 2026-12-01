@@ -168,7 +168,7 @@ export async function expandArgv(
   const refused = runtimeRefused(name, session, registry, routing)
   const shadowed = Object.hasOwn(session.functions, name) || consumer === Consumer.EXTERNAL
   const line = expanded.slice(consumed)
-  const tail = shadowed ? line : endOptionsAfterProgram(name, line)
+  const tail = shadowed || runsFile ? line : endOptionsAfterProgram(name, line)
   const lineWords = [...expanded.slice(0, consumed), ...tail]
 
   const policy = runsFile ? WordPolicy.SHELL : wordPolicy(consumer)

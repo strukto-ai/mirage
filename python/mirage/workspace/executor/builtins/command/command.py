@@ -15,6 +15,7 @@
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from mirage.context import pin_head, reset_caller
 from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
@@ -185,14 +186,22 @@ async def handle_command_builtin(
         return ok("command")
     head = rest[0]
     found = (files or {}).get(head)
+    pinned = None
     if "p" in scan.letters and head not in BASH_BUILTINS and found:
         # `-p` searches the standard PATH for the program and leaves the
-        # environment's PATH as it is: the file found runs by its path.
-        rest = (found.files[0], *rest[1:]) if found.files else rest
-
-    return await _past_functions(
-        "command", execute_fn, rest, session, stdin, call_stack
-    )
+        # environment's PATH as it is: the file found runs by its path,
+        # and a name it finds none for is not searched for again.
+        if found.files:
+            rest = (found.files[0], *rest[1:])
+        else:
+            pinned = pin_head(head)
+    try:
+        return await _past_functions(
+            "command", execute_fn, rest, session, stdin, call_stack
+        )
+    finally:
+        if pinned is not None:
+            reset_caller(pinned)
 
 
 async def _past_functions(

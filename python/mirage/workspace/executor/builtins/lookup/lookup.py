@@ -183,7 +183,11 @@ def handle_type(
                 )
             continue
         if mode == "t":
-            pieces.extend((False, f"{kind.value}\n") for kind in kinds)
+            for kind in kinds:
+                times = 1
+                if kind is NameKind.FILE and all_mode and on_path is not None:
+                    times = max(len(on_path.files), 1)
+                pieces.extend([(False, f"{kind.value}\n")] * times)
         elif mode == "p":
             paths = (
                 on_path.files if on_path is not None else (program_file(name),)

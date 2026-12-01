@@ -81,6 +81,21 @@ async def test_p_remembers_a_pathname_and_l_rebuilds_the_table():
     )
 
 
+# `-l` quotes a pathname or name the shell would split or expand, so each
+# line reads back as the entry it lists, and a fresh `hash NAME` that finds
+# nothing forgets the entry it held.
+@pytest.mark.asyncio
+async def test_l_quotes_its_words_and_a_failed_rehash_forgets():
+    assert await _run(
+        "hash -p '/x y/$z' 'c$d'; hash -l; hash -p /data/bin/t zz; hash zz;"
+        " hash -t zz"
+    ) == (
+        "builtin hash -p '/x y/$z' 'c$d'\n",
+        "bash: line 1: hash: zz: not found\n" * 2,
+        1,
+    )
+
+
 # A bad option and a missing argument are refused with bash's usage line
 # (exit 2); -t and -d with no name are refused without it (exit 1).
 @pytest.mark.asyncio

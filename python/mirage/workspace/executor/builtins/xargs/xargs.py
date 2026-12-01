@@ -71,6 +71,7 @@ from mirage.shell.join import shell_join
 from mirage.shell.variable import ShellVar, VarAttr
 from mirage.types import FileType, PathSpec
 from mirage.utils.quote import shell_quote
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import pump
 from mirage.workspace.executor.builtins.script.script import read_script_bytes
@@ -949,6 +950,7 @@ async def _unrunnable(
     session: SessionState,
     registry: MountRegistry,
     dispatch: DispatchFn | None,
+    links: NamespaceReader | None,
 ) -> tuple[str, int] | None:
     """What xargs says, and the status it stops with, when it cannot
     exec its command: 127 for nothing to run, 126 for a directory, a
@@ -962,10 +964,14 @@ async def _unrunnable(
         registry (MountRegistry): mount registry (command registration).
         dispatch (DispatchFn | None): stats a path the word names, and
             each file PATH holds for a name.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
     """
     if "/" not in name or dispatch is None:
         failure = (
-            await exec_failure(name, session, registry, stat_by(dispatch))
+            await exec_failure(
+                name, session, registry, stat_by(dispatch), links
+            )
             if dispatch is not None
             else (None if execs(name, session, registry) else ENOENT_REASON)
         )
@@ -1020,6 +1026,7 @@ async def _run_lines(
     slot_var: str | None = None,
     registry: MountRegistry | None = None,
     dispatch: DispatchFn | None = None,
+    links: NamespaceReader | None = None,
     stdin: ByteSource | None = None,
     torn: list[IOResult],
 ) -> AsyncGenerator[tuple[list[IOResult], int | None], None]:
@@ -1048,6 +1055,7 @@ async def _run_lines(
         registry (MountRegistry | None): where a command name is looked
             up; None runs every name.
         dispatch (DispatchFn | None): stats a command named by a path.
+        links (NamespaceReader | None): the session's links.
         stdin (ByteSource | None): input shared by all commands (-a);
             without it each reads /dev/null, as GNU's does.
         torn (list[IOResult]): filled at teardown with the runs still
@@ -1110,7 +1118,7 @@ async def _run_lines(
         if trace:
             results.append(IOResult(stderr=encode_text(_trace(event))))
         refused = (
-            await _unrunnable(words[0], session, registry, dispatch)
+            await _unrunnable(words[0], session, registry, dispatch, links)
             if registry is not None
             else None
         )
@@ -1207,6 +1215,7 @@ async def handle_xargs(
     *,
     dispatch: DispatchFn | None = None,
     registry: MountRegistry | None = None,
+    links: NamespaceReader | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a command with words read from stdin (GNU xargs).
 
@@ -1236,6 +1245,8 @@ async def handle_xargs(
         dispatch (DispatchFn | None): op dispatcher, which reads -a.
         registry (MountRegistry | None): where command names are looked
             up; None runs every name.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["xargs"], args or [])
@@ -1359,6 +1370,7 @@ async def handle_xargs(
             slot_var=plan.slot_var,
             registry=registry,
             dispatch=dispatch,
+            links=links,
             stdin=child_stdin,
             torn=torn,
         )
@@ -1410,4 +1422,5 @@ async def xargs_builtin(call: BuiltinCall) -> Result:
         call.stdin,
         dispatch=call.dispatch,
         registry=call.registry,
+        links=call.namespace.session_links(call.context.session),
     )

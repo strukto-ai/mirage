@@ -68,8 +68,9 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
 from mirage.utils.quote import quote_arg, shell_quote_always
 from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.types import ExecuteFn
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
 from mirage.workspace.lookup.lookup import lookup_all
 from mirage.workspace.lookup.search import on_path
@@ -128,6 +129,7 @@ async def program_head(
     registry: MountRegistry,
     cwd: str,
     stat_path: StatPath | None,
+    links: NamespaceReader | None,
     environ: bool = True,
 ) -> HeadAnswer:
     """What ``execvp`` comes to for a head word (``find -exec``,
@@ -160,6 +162,8 @@ async def program_head(
         cwd (str): the session's working directory.
         stat_path (StatPath | None): dispatcher stat, None outside a
             workspace, where the loader answers for itself.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
         environ (bool): search the PATH the environment exports, as
             ``execvp`` does; False searches the shell's own, as its
             ``exec`` does.
@@ -184,7 +188,7 @@ async def program_head(
             sess,
             registry,
             stat_path,
-            None,
+            links,
             shell=False,
             environ=environ,
         )
@@ -238,6 +242,7 @@ async def _run_exec(
     registry: MountRegistry,
     cwd: str,
     stat_path: StatPath | None,
+    links: NamespaceReader | None,
     action: ExecAction,
     paths: list[str],
     stdin: SharedStdin | None,
@@ -264,6 +269,7 @@ async def _run_exec(
         registry (MountRegistry): where the head word is looked up.
         cwd (str): the session's working directory.
         stat_path (StatPath | None): dispatcher stat for a slash head.
+        links (NamespaceReader | None): the session's links.
         action (ExecAction): the action.
         paths (list[str]): the match, or every match for a batched run.
         stdin (SharedStdin | None): find's own input, one cursor shared
@@ -280,7 +286,9 @@ async def _run_exec(
     words = exec_words(action, paths)
     head = words[0] if words else action.argv[0]
     here = cwd if where is None else resolve_path(where, cwd)
-    answer = await program_head(head, session, registry, here, stat_path)
+    answer = await program_head(
+        head, session, registry, here, stat_path, links
+    )
     if answer.failure is not None:
         return IOResult(
             exit_code=1,
@@ -933,6 +941,7 @@ async def _apply_find_actions(
     caller = current_caller()
     session = get_current_session()
     once = SharedStdin(stdin) if stdin is not None else None
+    links = reader_of(vfs) if vfs is not None else None
     batches: dict[int, list[tuple[str | None, list[str]]]] = {}
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
@@ -1043,6 +1052,7 @@ async def _apply_find_actions(
                         registry,
                         cwd,
                         stat_path,
+                        links,
                         action,
                         [arg],
                         once,
@@ -1121,6 +1131,7 @@ async def _apply_find_actions(
                     registry,
                     cwd,
                     stat_path,
+                    links,
                     action,
                     paths,
                     once,
