@@ -730,7 +730,7 @@ each listed under the license it came with:
 
 Apache License 2.0, used by:
 - cmov 0.5.4 (https://github.com/RustCrypto/utils)
-- ctutils 0.4.2 (https://github.com/RustCrypto/utils)
+- ctutils 0.4.8 (https://github.com/RustCrypto/utils)
 - encoding_rs 0.8.35 (https://github.com/hsivonen/encoding_rs)
 - kurbo 0.13.1 (https://github.com/linebender/kurbo)
 - polycool 0.4.0 (https://github.com/linebender/kurbo)
