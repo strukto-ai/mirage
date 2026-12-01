@@ -361,7 +361,7 @@ export const PROGRAM_WRAPPERS: ReadonlyMap<string, WrapperOptions> = new Map([
       flags: [],
       stops: [],
       status: 125,
-      missing: "nice: '{}': No such file or directory\n",
+      cannotRun: "nice: '{name}': {reason}\n",
     },
   ],
   [
@@ -371,7 +371,7 @@ export const PROGRAM_WRAPPERS: ReadonlyMap<string, WrapperOptions> = new Map([
       flags: [],
       stops: [],
       status: 125,
-      missing: "nohup: failed to run command '{}': No such file or directory\n",
+      cannotRun: "nohup: failed to run command '{name}': {reason}\n",
     },
   ],
   [
@@ -381,7 +381,7 @@ export const PROGRAM_WRAPPERS: ReadonlyMap<string, WrapperOptions> = new Map([
       flags: [],
       stops: [],
       status: 125,
-      missing: "stdbuf: failed to run command '{}': No such file or directory\n",
+      cannotRun: "stdbuf: failed to run command '{name}': {reason}\n",
     },
   ],
   [
@@ -391,7 +391,7 @@ export const PROGRAM_WRAPPERS: ReadonlyMap<string, WrapperOptions> = new Map([
       flags: ['-t', '--ignore'],
       stops: ['-p', '-P', '-u', '--pid', '--pgid', '--uid'],
       status: 1,
-      missing: 'ionice: failed to execute {}: No such file or directory\n',
+      cannotRun: 'ionice: failed to execute {name}: {reason}\n',
     },
   ],
   [
@@ -401,7 +401,7 @@ export const PROGRAM_WRAPPERS: ReadonlyMap<string, WrapperOptions> = new Map([
       flags: ['-c', '-f', '-w', '--ctty', '--fork', '--wait'],
       stops: [],
       status: 1,
-      missing: 'setsid: failed to execute {}: No such file or directory\n',
+      cannotRun: 'setsid: failed to execute {name}: {reason}\n',
     },
   ],
 ])
@@ -752,6 +752,7 @@ export const SHELL_ONLY_BUILTINS: ReadonlySet<string> = new Set([
   'export',
   'fg',
   'getopts',
+  'hash',
   'help',
   'history',
   'jobs',

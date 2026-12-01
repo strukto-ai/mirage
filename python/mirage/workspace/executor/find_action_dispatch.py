@@ -19,7 +19,7 @@ from collections.abc import (
     AsyncIterator,
 )
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mirage.commands.builtin.constants import EXEC_PLACEHOLDER
 from mirage.commands.builtin.find_printf import compile_printf, render_printf
@@ -68,11 +68,13 @@ from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import resolve_path
 from mirage.utils.quote import quote_arg, shell_quote_always
 from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.types import ExecuteFn
-from mirage.workspace.files import Files
+from mirage.workspace.files import Files, reader_of
 from mirage.workspace.lookup.constants import SHELL_ONLY_BUILTINS
 from mirage.workspace.lookup.lookup import lookup_all
-from mirage.workspace.lookup.types import Consumer
+from mirage.workspace.lookup.search import on_path
+from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
 
@@ -103,28 +105,51 @@ def exec_words(action: ExecAction, paths: list[str]) -> list[str]:
     return words
 
 
+@dataclass(frozen=True, slots=True)
+class HeadAnswer:
+    """What ``execvp`` comes to for a head word (``program_head``).
+
+    Args:
+        failure (str | None): the error it fails with (``No such file
+            or directory``, ``Permission denied``); None when it runs.
+        file (str | None): the file in the workspace PATH found for the
+            name, which runs by its path; None where it found none.
+        shadowed (bool): a shell function of the name stands in front
+            of the program, which the run passes over.
+    """
+
+    failure: str | None
+    file: str | None = None
+    shadowed: bool = False
+
+
 async def program_head(
     head: str,
     session: SessionState | None,
     registry: MountRegistry,
     cwd: str,
     stat_path: StatPath | None,
-) -> tuple[bool, bool]:
-    """Whether ``execvp`` would fail to find a head word (``find
-    -exec``, ``exec``), and whether a shell function shadows the program
-    it would find.
+    links: NamespaceReader | None,
+    environ: bool = True,
+) -> HeadAnswer:
+    """What ``execvp`` comes to for a head word (``find -exec``,
+    ``exec``): whether it finds the program, and whether a shell
+    function shadows it.
 
     A head carrying a slash is a file the loader runs, which no
     builtin, function or CLI can claim, so it is statted where the
-    line would read it; any other head is looked up by name across
-    the layers dispatch consults. A shell function is not found
-    either, nor a builtin that is the shell's own: GNU execs the head
-    through ``execvp``, which sees programs and nothing the shell
-    defined, so ``f(){ :; }; find d -exec f {} \\;`` and
-    ``find d -exec cd {} \\;`` report ``No such file or directory``
-    per match while ``-exec echo`` or ``-exec sh -c`` runs
-    (``SHELL_ONLY_BUILTINS`` names the shell's own). Every layer is
-    asked, not the winner: ``execvp`` never sees the function
+    line would read it. Any other head is searched on PATH, as
+    ``execvp`` searches it: a file in the workspace runs, one without an
+    execute bit is ``Permission denied``, and a name PATH reaches none
+    of Mirage's programs for is missing. Where PATH leaves it to them,
+    it is looked up by name across the layers dispatch consults. A
+    shell function is not found either, nor a builtin that is the
+    shell's own: GNU execs the head through ``execvp``, which sees
+    programs and nothing the shell defined, so ``f(){ :; }; find d
+    -exec f {} \\;`` and ``find d -exec cd {} \\;`` report ``No such
+    file or directory`` per match while ``-exec echo`` or ``-exec sh
+    -c`` runs (``SHELL_ONLY_BUILTINS`` names the shell's own). Every
+    layer is asked, not the winner: ``execvp`` never sees the function
     ``cat(){ ...; }`` defines, so ``-exec cat`` still finds the
     program, and the run bypasses the function the way ``command``
     does.
@@ -137,25 +162,61 @@ async def program_head(
         cwd (str): the session's working directory.
         stat_path (StatPath | None): dispatcher stat, None outside a
             workspace, where the loader answers for itself.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
+        environ (bool): search the PATH the environment exports, as
+            ``execvp`` does; False searches the shell's own, as its
+            ``exec`` does.
     """
+    missing = "No such file or directory"
     if "/" in head:
-        return (
+        gone = (
             stat_path is not None
             and await stat_path(resolve_path(head, cwd)) is None
-        ), False
+        )
+        return HeadAnswer(missing if gone else None)
     sess = session
     if sess is None:
-        return False, False
+        return HeadAnswer(None)
     layers = lookup_all(head, sess, registry)
+    # A function is invisible to execvp, and `command` masks it for the
+    # run; no alias rewrites a program line.
+    shadowed = Consumer.FUNCTION in layers
+    found = (
+        await on_path(
+            head,
+            sess,
+            registry,
+            stat_path,
+            links,
+            shell=False,
+            environ=environ,
+        )
+        if stat_path is not None
+        else None
+    )
+    if isinstance(found, FoundFile):
+        denied = None if found.executable else "Permission denied"
+        return HeadAnswer(denied, found.path, shadowed)
+    if found is OffPath.MISSING:
+        return HeadAnswer(missing, None, shadowed)
     program = any(
         layer is not Consumer.FUNCTION
         and (layer is not Consumer.SESSION or head not in SHELL_ONLY_BUILTINS)
         for layer in layers
     )
-    # A function is invisible to execvp, and `command` masks it for the
-    # run; no alias rewrites a program line.
-    shadowed = Consumer.FUNCTION in layers
-    return not program, shadowed
+    return HeadAnswer(None if program else missing, None, shadowed)
+
+
+def ran_file(path: str) -> str:
+    """How a file PATH found is named to run it by its path: as found,
+    or under ``./`` for one an empty entry found in the working
+    directory, whose name alone would be searched again.
+
+    Args:
+        path (str): the file as the search spelled it.
+    """
+    return path if "/" in path else f"./{path}"
 
 
 def exec_dir(path: str) -> tuple[str, str]:
@@ -181,6 +242,7 @@ async def _run_exec(
     registry: MountRegistry,
     cwd: str,
     stat_path: StatPath | None,
+    links: NamespaceReader | None,
     action: ExecAction,
     paths: list[str],
     stdin: SharedStdin | None,
@@ -207,6 +269,7 @@ async def _run_exec(
         registry (MountRegistry): where the head word is looked up.
         cwd (str): the session's working directory.
         stat_path (StatPath | None): dispatcher stat for a slash head.
+        links (NamespaceReader | None): the session's links.
         action (ExecAction): the action.
         paths (list[str]): the match, or every match for a batched run.
         stdin (SharedStdin | None): find's own input, one cursor shared
@@ -223,16 +286,20 @@ async def _run_exec(
     words = exec_words(action, paths)
     head = words[0] if words else action.argv[0]
     here = cwd if where is None else resolve_path(where, cwd)
-    missing, shadowed = await program_head(
-        head, session, registry, here, stat_path
+    answer = await program_head(
+        head, session, registry, here, stat_path, links
     )
-    if missing:
+    if answer.failure is not None:
         return IOResult(
             exit_code=1,
             stderr=encode_text(
-                f"find: {quote_arg(head, utf8)}: No such file or directory\n"
+                f"find: {quote_arg(head, utf8)}: {answer.failure}\n"
             ),
         )
+    shadowed = answer.shadowed
+    if answer.file is not None:
+        # The file PATH found runs by its path, as execvp runs it.
+        words = [ran_file(answer.file), *words[1:]]
     # A function or alias of the head's name is invisible to execvp, so
     # the line runs the program past it, as `command` does. The run is
     # marked a program run for the session, so a builtin that doubles
@@ -874,6 +941,7 @@ async def _apply_find_actions(
     caller = current_caller()
     session = get_current_session()
     once = SharedStdin(stdin) if stdin is not None else None
+    links = reader_of(vfs) if vfs is not None else None
     batches: dict[int, list[tuple[str | None, list[str]]]] = {}
     sinks: dict[str, list[bytes]] = {file: [] for file in expr.files}
     held: list[tuple[Channel, list[bytes]]] = []
@@ -984,6 +1052,7 @@ async def _apply_find_actions(
                         registry,
                         cwd,
                         stat_path,
+                        links,
                         action,
                         [arg],
                         once,
@@ -1062,6 +1131,7 @@ async def _apply_find_actions(
                     registry,
                     cwd,
                     stat_path,
+                    links,
                     action,
                     paths,
                     once,

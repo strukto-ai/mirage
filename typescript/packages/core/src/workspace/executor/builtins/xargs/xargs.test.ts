@@ -94,6 +94,24 @@ async function run(
   }
 }
 
+describe('xargs settlement', () => {
+  // The commands run as xargs's output is read, so its result settles only
+  // once that output is done, stopped or never read: until then the command's
+  // prefix assignments (`PATH=/opt/bin xargs tool`) hold for each run.
+  it('settles once the output is done', async () => {
+    const fake = shell()
+    const context = new EvaluationContext(new SessionState({ sessionId: 'settle' }))
+    const [out, io] = await handleXargs(fake.fn, ['echo'], context, text('a'))
+    expect(io.output?.settled).toBe(false)
+    await materialize(out)
+    expect(io.output?.settled).toBe(true)
+    const [unread, held] = await handleXargs(fake.fn, ['echo'], context, text('b'))
+    await (unread as AsyncIterableIterator<Uint8Array>).return?.()
+    expect(held.output?.settled).toBe(true)
+    expect(fake.lines).toEqual(['echo a'])
+  })
+})
+
 describe('xargs size bounds', () => {
   it.each<[string, string[], string]>([
     ['word', ['echo'], ''],

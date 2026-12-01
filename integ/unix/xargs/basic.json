@@ -1525,10 +1525,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "printf 'a\\nb\\n' | xargs --process-slot-var=SLOT -n1 sh -c 'echo $0 $SLOT'; printf 'a\\n' | SLOT=9 xargs --process-slot-var SLOT sh -c 'echo $SLOT'",
+      "command": "printf 'a\\nb\\n' | xargs --process-slot-var=SLOT -n1 sh -c 'echo $0 $SLOT'; printf 'a\\n' | SLOT=9 xargs --process-slot-var SLOT sh -c 'echo $SLOT'; printf 'a\\n' | SLOT=9 xargs sh -c 'echo \"[$SLOT]\"'",
       "expect": {
         "exit": 0,
-        "stdout": "a 0\nb 0\n0\n",
+        "stdout": "a 0\nb 0\n0\n[9]\n",
         "stderr": ""
       },
       "flags": [

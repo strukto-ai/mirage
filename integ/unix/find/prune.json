@@ -562,11 +562,11 @@
         "hf",
         "hf-prefix"
       ],
-      "command": "find /data/prune -path /data/prune/skip -prune -o -type f -exec echo X {} \\;; find /data/prune/keep -type f -execdir echo X {} \\;; find /data/prune -name '*.txt' -execdir pwd \\; | sort; find /data/prune/skip -type f -execdir echo {} + | sort; (cd /data/prune && find . -maxdepth 0 -execdir echo {} \\;)",
+      "command": "find /data/prune -path /data/prune/skip -prune -o -type f -exec echo X {} \\;; find /data/prune/keep -type f -execdir echo X {} \\;; find /data/prune -name '*.txt' -execdir pwd \\; | sort; find /data/prune/skip -type f -execdir echo {} + | sort; (cd /data/prune && find . -maxdepth 0 -execdir echo {} \\;); (export PATH=bin:/usr/bin; find /data/prune -execdir echo {} \\;); echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "X /data/prune/keep/file.txt\nX ./file.txt\n/data/prune/keep\n/data/prune/skip\n/data/prune/skip/inner\n./cache.txt\n./deep.txt\n./.\n",
-        "stderr": ""
+        "stdout": "X /data/prune/keep/file.txt\nX ./file.txt\n/data/prune/keep\n/data/prune/skip\n/data/prune/skip/inner\n./cache.txt\n./deep.txt\n./.\nrc=1\n",
+        "stderr": "find: The relative path 'bin' is included in the PATH environment variable, which is insecure in combination with the -execdir action of find.  Please remove that entry from $PATH\n"
       },
       "flags": [
         "path",

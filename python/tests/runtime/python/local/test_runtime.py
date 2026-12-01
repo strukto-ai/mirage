@@ -404,12 +404,14 @@ async def test_version_process_gets_none_of_the_session_environment(
     tmp_path, monkeypatch, mode
 ):
     monkeypatch.setenv("MIRAGE_TEST_VERSION_ENV", "host")
+    # The session's PATH reaches /usr/bin, where the shell finds python;
+    # the version process gets none of it.
     session = {
         "LD_PRELOAD": str(tmp_path / "session.so"),
         "LD_LIBRARY_PATH": str(tmp_path),
         "DYLD_INSERT_LIBRARIES": str(tmp_path / "session.dylib"),
         "DYLD_LIBRARY_PATH": str(tmp_path),
-        "PATH": str(tmp_path),
+        "PATH": f"{tmp_path}:/usr/bin",
         "MIRAGE_TEST_VERSION_ENV": "session",
     }
     probe = tmp_path / "python-probe"

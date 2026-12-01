@@ -717,6 +717,7 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
         ),
         "len" => Item::int(shell.store()?.records().count()),
         "take_dotglob" => Item::opt(shell.store_mut()?.take_dotglob(), Item::Bool),
+        "take_path_written" => Item::Bool(shell.store_mut()?.take_path_written()),
         "stamp" => Item::int(shell.store()?.stamp()),
         "contains" => Item::Bool(shell.store()?.record(&args.string()?).is_some()),
         "held" => Item::int(shell.0.held()),

@@ -46,6 +46,7 @@ from mirage.context import (
 )
 from mirage.context.session_context import (
     RedirectResult,
+    missing_program,
     redirect_syntax_for,
     syntax_head,
 )
@@ -138,6 +139,7 @@ from mirage.workspace.executor.builtins.alias import (
 from mirage.workspace.executor.builtins.exec import diverted_file
 from mirage.workspace.executor.builtins.help import flag_help
 from mirage.workspace.executor.builtins.links.ln import LinkPlan, LnFlags
+from mirage.workspace.executor.builtins.script import script_error
 from mirage.workspace.executor.builtins.table import BUILTINS
 from mirage.workspace.executor.builtins.types import BuiltinCall
 from mirage.workspace.executor.command import handle_command
@@ -208,7 +210,13 @@ from mirage.workspace.lookup.machine.search import (
     is_searched,
     searched_machine,
 )
-from mirage.workspace.lookup.types import ExternalTarget, FunctionTarget
+from mirage.workspace.lookup.search import on_path, stat_by
+from mirage.workspace.lookup.types import (
+    ExternalTarget,
+    FoundFile,
+    FunctionTarget,
+    OffPath,
+)
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.admission import (
@@ -900,6 +908,19 @@ async def _run_command_body(
     )
     execute_fn = deps.execute_fn
 
+    async def search(
+        name: str, routing: RouteDecision[RuntimeIdentity] | None
+    ) -> FoundFile | OffPath | None:
+        return await on_path(
+            name,
+            session,
+            registry,
+            stat_by(deps.dispatch),
+            namespace.session_links(session),
+            routing,
+            prefix_path,
+        )
+
     argv = await _own_words(
         node,
         expand_argv(
@@ -909,6 +930,7 @@ async def _run_command_body(
             call_stack,
             registry,
             namespace,
+            search,
         ),
     )
     if expanded is not None:
@@ -1015,6 +1037,13 @@ async def _run_argv(
     cancel = deps.cancel
     sink = deps.sink
     session = context.session
+    if isinstance(argv.found, FoundFile):
+        # bash execs the file its search found, so the command goes on as
+        # that file's path typed would: its gate judges a file run, not a
+        # tool, and the loader or the machine holding it reads it, as $0
+        # names it.
+        found = argv.found.path
+        argv = dataclasses.replace(argv, name=found, prefix=(found,))
     name = argv.name
 
     # ── boundary globs ──────────────────────────
@@ -2192,9 +2221,17 @@ async def bind_command(
     placed = context.frame.routing
     name = argv.name
 
-    if "/" in name:
+    if "/" in name or isinstance(argv.found, FoundFile):
         held, _ = await _held_machine(argv, deps, context, stdin)
         if held is not None:
+            if isinstance(argv.found, FoundFile):
+                # bash execs the found file under the word typed, which a
+                # program names itself by (`xargs: nosuch: ...`); the
+                # machine's own search over the PATH the run carries finds
+                # the same file. The search takes only a word without a
+                # slash, so the found path ends in it.
+                typed = argv.found.path.rpartition("/")[2]
+                argv = dataclasses.replace(argv, name=typed, prefix=(typed,))
             return ResolvedCommand(argv, held)
         absent = None
         if placed is not None and name.startswith("/"):
@@ -2204,7 +2241,10 @@ async def bind_command(
                 and target.runtime is not None
             ):
                 absent = target
-        return ResolvedCommand(argv, PathTarget(absent))
+        found = argv.found if isinstance(argv.found, FoundFile) else None
+        return ResolvedCommand(argv, PathTarget(absent, found))
+    if argv.found is OffPath.MISSING:
+        return ResolvedCommand(argv, Consumer.UNKNOWN)
 
     # ── unsupported bash builtins ──────────────
     # Constructs the parser accepts but the executor cannot honor.
@@ -2305,6 +2345,17 @@ async def run_resolved(
             argv, stdin, session, registry, target.runtime, sink, target.cwd
         )
     if isinstance(target, PathTarget):
+        if target.found is not None and not target.found.executable:
+            # In the shell's voice, named by its path; in the words of a
+            # program that execs it (`env: 't'`) where one does.
+            refused = target.found.path
+            lead, _, file_lead = missing_program(refused)
+            return script_error(
+                f"{file_lead}{refused}" if file_lead else lead,
+                "Permission denied",
+                CANNOT_EXECUTE_STATUS,
+                name,
+            )
         absent = target.fallback
 
         async def on_the_runtime() -> RedirectResult:
@@ -2347,7 +2398,7 @@ async def run_resolved(
         )
 
     if target == "wrapper":
-        return handle_wrapper(
+        return await handle_wrapper(
             execute_fn,
             name,
             argv.args,
@@ -2356,6 +2407,8 @@ async def run_resolved(
             stdin,
             routing,
             sink,
+            stat_by(dispatch),
+            namespace.session_links(session),
         )
 
     if callable(target):

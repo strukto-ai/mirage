@@ -14,6 +14,7 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
+import { pinHead } from '../../../../context/session_context.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import type { Runtime } from '../../../../runtime/base.ts'
 import type { RouteDecision } from '../../../../runtime/types.ts'
@@ -30,8 +31,10 @@ import { ExecutionNode } from '../../../types.ts'
 import { aliasesOn } from '../alias/alias.ts'
 import { lastOf, scanOptions } from '../getopt.ts'
 import { classify, describe, programFile } from '../lookup/index.ts'
+import { pathFiles } from '../lookup/classify.ts'
 import { askedMachines } from '../lookup/lookup.ts'
-import { NameKind } from '../lookup/types.ts'
+import { NameKind, type OnPath } from '../lookup/types.ts'
+import { STANDARD_PATH } from '../../../../shell/constants.ts'
 import { builtinUsage, result, written } from '../shared.ts'
 import { BASH_BUILTINS, KEYWORDS, SHELL_ONLY_BUILTINS } from '../../../lookup/constants.ts'
 import { withoutCapture } from '../../../lookup/lookup.ts'
@@ -56,6 +59,8 @@ import type { ExecuteFn } from '../../../expand/types.ts'
  * @param registry mount registry.
  * @param answers what the machine that runs each name answered, by name.
  * @param parser the scope a function's body is printed under.
+ * @param files what PATH holds for each name (`pathFiles`); empty reads
+ *   Mirage's own programs.
  */
 function probe(
   mode: string,
@@ -64,11 +69,18 @@ function probe(
   registry: MountRegistry,
   answers: ReadonlyMap<string, MachineAnswer>,
   parser?: ParseScope,
+  files: ReadonlyMap<string, OnPath> = new Map(),
 ): RedirectResult {
   const pieces: [boolean, string][] = []
   let anyFound = false
   for (const name of rest) {
-    const kind = classify(name, session, registry)
+    const onPath = files.get(name)
+    const kind = classify(
+      name,
+      session,
+      registry,
+      onPath === undefined ? null : onPath.files.length > 0,
+    )
     const answer = answers.get(name)
     if (answer !== undefined && (kind === null || kind === NameKind.FILE)) {
       if (answer.found) {
@@ -86,11 +98,11 @@ function probe(
     // is not just the name.
     const line =
       mode === 'V'
-        ? describe(name, kind, session, parser)
+        ? describe(name, kind, session, parser, onPath)
         : kind === NameKind.ALIAS
           ? `alias ${name}=${singleQuote(sessionEntry(session.aliases, name) ?? '')}`
           : kind === NameKind.FILE
-            ? programFile(name)
+            ? (onPath?.files[0] ?? programFile(name))
             : name
     pieces.push([false, `${line}\n`])
   }
@@ -109,10 +121,12 @@ function probe(
  * function table for the inner run so a shadowing function is skipped
  * while builtins and mount commands still resolve. Already expanded
  * operands are re-joined with shellJoin so they survive re-parsing as one
- * token each; the pipe stdin flows to the inner command. `-p` is accepted
- * but inert (the default PATH is the one PATH there is) and the last of
- * `-v`/`-V` wins. `answers` holds, under `-v` or `-V`, what the machine that
- * runs each name answered, by name.
+ * token each; the pipe stdin flows to the inner command. `-p` searches the
+ * standard PATH instead of the session's, the environment's PATH left as it
+ * is, and the last of `-v`/`-V` wins. `answers` holds, under `-v` or `-V`,
+ * what the machine that runs each name answered, by name, and `files` what
+ * PATH holds for each name (`pathFiles`), the standard PATH under `-p`,
+ * which the run under `-p` takes its program from too.
  */
 export async function handleCommandBuiltin(
   executeFn: ExecuteFn,
@@ -126,6 +140,7 @@ export async function handleCommandBuiltin(
   callStack: CallStack | null = null,
   parser?: ParseScope,
   answers: ReadonlyMap<string, MachineAnswer> = new Map(),
+  files: ReadonlyMap<string, OnPath> = new Map(),
 ): Promise<RedirectResult> {
   const scan = scanOptions(args, 'pvV')
   if (scan.bad !== null) {
@@ -140,12 +155,21 @@ export async function handleCommandBuiltin(
   }
   const mode = lastOf(scan.letters, 'vV')
   const rest = scan.operands
-  if (mode !== null) return probe(mode, rest, session, registry, answers, parser)
+  if (mode !== null) return probe(mode, rest, session, registry, answers, parser, files)
   if (rest.length === 0) {
     return [null, new IOResult(), new ExecutionNode({ command: 'command', exitCode: 0 })]
   }
-
-  return pastFunctions('command', executeFn, rest, session, stdin, callStack)
+  const head = rest[0] ?? ''
+  const onPath = files.get(head)
+  // `-p` searches the standard PATH for the program and leaves the
+  // environment's PATH as it is: the file found runs by its path, and a name
+  // it finds none for is not searched for again.
+  const standard = scan.letters.includes('p') && !BASH_BUILTINS.has(head) && onPath !== undefined
+  const found = onPath?.files[0]
+  const words = standard && found !== undefined ? [found, ...rest.slice(1)] : rest
+  const run = (): Promise<RedirectResult> =>
+    pastFunctions('command', executeFn, words, session, stdin, callStack)
+  return standard && found === undefined ? pinHead(head, run) : run()
 }
 
 /**
@@ -261,6 +285,18 @@ export async function commandBuiltin(call: BuiltinCall): Promise<RedirectResult>
     mode !== null
       ? await askedMachines(call, scan, `-${mode}`, false)
       : new Map<string, MachineAnswer>()
+  const standard = scan.letters.includes('p')
+  const files =
+    mode !== null || (standard && scan.operands.length > 0)
+      ? await pathFiles(
+          scan.operands,
+          call.context.session,
+          call.registry,
+          call.dispatch,
+          call.namespace.sessionLinks(call.context.session),
+          standard ? { path: STANDARD_PATH } : {},
+        )
+      : new Map<string, OnPath>()
   return handleCommandBuiltin(
     call.executeFn,
     args,
@@ -270,5 +306,6 @@ export async function commandBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.callStack,
     call.parser,
     answers,
+    files,
   )
 }

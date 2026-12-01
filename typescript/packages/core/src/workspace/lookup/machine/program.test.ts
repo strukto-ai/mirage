@@ -26,6 +26,19 @@ describe('programMachine', () => {
     await ws.close()
   })
 
+  // bash execs the file its PATH search found under the word typed, which a
+  // program names itself by (`xargs: nosuch: ...`), so the machine is handed
+  // that word and its own search over the run's PATH finds the same file.
+  // Twin of test_a_program_the_search_finds_on_the_machine_runs_as_typed.
+  it('hands the machine a program its search found as typed', async () => {
+    const files = new FakeFiles({ '/tmp/bin/tool': '\x7fELF\x00' })
+    const ws = one(files, { '/tmp': '@box' })
+    expect(await out(ws, 'PATH=/tmp/bin tool -V')).toBe('ran\n')
+    expect(await out(ws, 'export PATH=/tmp/bin:$PATH; tool -V')).toBe('ran\n')
+    expect(files.ran).toEqual(['tool -V', 'tool -V'])
+    await ws.close()
+  })
+
   // The machine runs its own /tmp/ls or /tmp/perl, so a closed tree refuses the
   // path as it refuses one no machine holds, and a deny of the program's name
   // refuses it by that name.

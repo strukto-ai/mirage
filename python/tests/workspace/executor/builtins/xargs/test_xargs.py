@@ -95,6 +95,26 @@ async def test_batches_one_arg_per_run_with_n1():
     assert io.exit_code == 0
 
 
+# The commands run as xargs's output is read, so its result settles only
+# once that output is done, stopped or never read: until then the command's
+# prefix assignments (`PATH=/opt/bin xargs tool`) hold for each run.
+@pytest.mark.asyncio
+async def test_the_result_settles_once_the_output_is_done():
+    shell = FakeShell()
+    out, io, _ = await stream_xargs(
+        shell, ["echo"], EvaluationContext(make_session()), b"a"
+    )
+    assert io.output is not None and not io.output.settled
+    assert await materialize(out) == b"ran:echo a\n"
+    assert io.output.settled
+    unread, held, _ = await stream_xargs(
+        shell, ["echo"], EvaluationContext(make_session()), b"b"
+    )
+    await unread.aclose()
+    assert held.output is not None and held.output.settled
+    assert shell.lines == ["echo a"]
+
+
 @pytest.mark.asyncio
 async def test_single_run_without_n():
     shell = FakeShell()

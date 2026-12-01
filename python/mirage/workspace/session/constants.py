@@ -68,6 +68,7 @@ INHERITED_FIELDS: tuple[str, ...] = (
     "shell_options",
     "shopts",
     "aliases",
+    "command_hash",
     "umask",
     "mount_modes",
     "visibility",

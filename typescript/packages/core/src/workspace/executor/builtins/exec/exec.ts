@@ -14,7 +14,7 @@
 
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
-import { callerSignal, setProgramInvocation } from '../../../../context/session_context.ts'
+import { callerSignal, pinHead, setProgramInvocation } from '../../../../context/session_context.ts'
 import { enoent, isAborting, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
@@ -30,6 +30,7 @@ import {
   type OwnedStream,
 } from '../../../../shell/console/index.ts'
 import {
+  CANNOT_EXECUTE_STATUS,
   FD_BOTH,
   FD_CLOSE,
   FD_STDERR,
@@ -64,7 +65,9 @@ import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { createFile, openRead, writeDescription } from '../../create.ts'
-import { programHead } from '../../find_action_dispatch.ts'
+import { programHead, ranFile } from '../../find_action_dispatch.ts'
+import { statBy } from '../../../lookup/search.ts'
+import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import {
   answerClosed,
   recordStatus,
@@ -96,7 +99,10 @@ import {
  * run, and the replaced shell's actions go with it, EXIT included. A head no
  * program answers to (a builtin of the shell's own, a function, nothing) is
  * `exec: NAME: not found`, which ends the shell with 127 and runs its EXIT
- * action, as bash's does. `-c` runs CMD with an empty environment; `-a` and
+ * action, as bash's does; a file PATH finds without an execute bit ends it
+ * with 126, as the loader refuses it (`statPath` searches PATH for CMD as
+ * the loader does; null leaves it to the name). `-c` runs CMD with an
+ * empty environment; `-a` and
  * `-l` name an argv[0] that mirage's programs do not read, and are refused.
  * The redirect-only form (`exec > file`) never reaches here: it is a
  * redirected statement, handled where redirects are applied.
@@ -114,6 +120,8 @@ export async function handleExecCommand(
   registry: MountRegistry | null = null,
   stdin: ByteSource | null = null,
   sink: JobConsole | null = null,
+  statPath: StatPath | null = null,
+  links: NamespaceLinks | null = null,
 ): Promise<RedirectResult> {
   const scan = scanOptions(args, 'acl')
   const refused = scan.letters.find((f) => f === 'a' || f === 'l')
@@ -135,19 +143,38 @@ export async function handleExecCommand(
   const head = words[0]
   if (head === undefined || executeFn === null || registry === null)
     return [null, new IOResult(), new ExecutionNode({ command: 'exec', exitCode: 0 })]
-  const [missing, shadowed] = await programHead(head, session, registry, session.cwd, null)
-  if (missing) throw new ExitSignal(NOT_FOUND_STATUS, builtinError('exec', `${head}: not found`))
+  const answer = await programHead(head, session, registry, session.cwd, statPath, links, false)
+  if (answer.failure === 'Permission denied' && answer.file !== null) {
+    const refusedFile = answer.file
+    throw new ExitSignal(
+      CANNOT_EXECUTE_STATUS,
+      concat([
+        encodeText(`${shellVoice()}${refusedFile}: Permission denied\n`),
+        builtinError('exec', `${refusedFile}: cannot execute: Permission denied`),
+      ]),
+    )
+  }
+  if (answer.failure !== null) {
+    throw new ExitSignal(NOT_FOUND_STATUS, builtinError('exec', `${head}: not found`))
+  }
+  // The file bash's search found runs by its path, as bash execs it.
+  const ran = answer.file === null ? words : [ranFile(answer.file), ...words.slice(1)]
   const line =
-    (scan.letters.includes('c') ? 'env -i ' : '') + (shadowed ? 'command ' : '') + shellJoin(words)
+    (scan.letters.includes('c') ? 'env -i ' : '') +
+    (answer.shadowed ? 'command ' : '') +
+    shellJoin(ran)
   clearTraps(session)
+  const run = (): Promise<IOResult> =>
+    executeFn(line, {
+      sessionId: session.sessionId,
+      stdin,
+      ...(sink !== null ? { sink } : {}),
+    })
+  // `-c` empties the environment with Mirage's own `env`, which PATH is not
+  // searched for.
   const io = await setProgramInvocation(
     session,
-    () =>
-      executeFn(line, {
-        sessionId: session.sessionId,
-        stdin,
-        ...(sink !== null ? { sink } : {}),
-      }),
+    () => (scan.letters.includes('c') ? pinHead('env', run) : run()),
     `${shellVoice()}exec: ${head}`,
     'not found',
   )
@@ -764,5 +791,7 @@ export function execBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     call.registry,
     call.stdin,
     call.sink ?? null,
+    statBy(call.dispatch),
+    call.namespace.sessionLinks(call.context.session),
   )
 }

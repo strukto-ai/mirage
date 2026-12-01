@@ -262,7 +262,7 @@ export const TOOLS = ['ls', 'cat', 'grep', 'wc']
  */
 export function one(
   files: FakeFiles,
-  mounts: Record<string, MountSpec> = {},
+  mounts: Record<string, MountSpec | string> = {},
   options: WorkspaceOptions = {},
 ): Workspace {
   return new Workspace(mounts, {

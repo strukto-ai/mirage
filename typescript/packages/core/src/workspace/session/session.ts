@@ -463,6 +463,16 @@ function drawFrom(ids: IdSource): () => number {
   return secureDraw(ids)
 }
 
+/** Where the shell found a command on PATH, as `hash` remembers it. Mirrors Python's `HashedCommand`. */
+export interface HashedCommand {
+  /** The file, as the search spelled it. */
+  readonly path: string
+  /** How often the shell has looked the name up here. */
+  readonly hits: number
+  /** The search passed an entry for the working directory before it, which is looked at again first. */
+  readonly pastDot: boolean
+}
+
 export class SessionState {
   versions = new VersionHistory()
   sessionId: string
@@ -614,6 +624,12 @@ export class SessionState {
   // (both released when the typed line ends); and ownership of alias text,
   // so a self-referential value stops.
   aliases: Record<string, string> = {}
+  // bash's hash table: the file each command name ran from on PATH,
+  // which the shell runs again without searching until PATH is
+  // assigned or `hash -r` forgets it. A subshell inherits it; a nested
+  // shell starts empty. Not persisted: a restored session searches
+  // afresh, as a new shell does.
+  commandHash = new Map<string, HashedCommand>()
   aliasMarks = new Map<string, Map<string, string | null>>()
   expandAliasesMarks = new Map<string, boolean>()
   aliasExpansion: AliasExpansion | null = null
@@ -924,6 +940,7 @@ export class SessionState {
     forked.getoptsOptind = this.getoptsOptind
     forked.shopts = { ...this.shopts }
     forked.aliases = { ...this.aliases }
+    forked.commandHash = new Map(this.commandHash)
     forked.parseSeq = this.parseSeq
     forked.aliasMarks = new Map([...this.aliasMarks].map(([read, began]) => [read, new Map(began)]))
     forked.expandAliasesMarks = new Map(this.expandAliasesMarks)
@@ -1024,6 +1041,7 @@ export class SessionState {
       [...this.functionSites].filter(([name]) => name in child.functions),
     )
     child.aliases = {}
+    child.commandHash = new Map()
     child.aliasMarks = new Map()
     child.expandAliasesMarks = new Map()
     child.shopts = {}
@@ -1417,6 +1435,15 @@ export class SessionState {
       data.managed = refs
     }
     return data
+  }
+
+  /**
+   * Forget where each command was found once a write landed on PATH: bash
+   * empties its hash table on any assignment to PATH, the same value
+   * included, a prefix's, and `unset PATH`.
+   */
+  syncHash(): void {
+    if (this.vars.shell.takePathWritten()) this.commandHash.clear()
   }
 
   /** Apply the `dotglob` setting the last write to GLOBIGNORE made. */

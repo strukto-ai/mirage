@@ -27,6 +27,7 @@ from mirage.context import (
     set_program_invocation,
     set_traits,
 )
+from mirage.context.session_context import ENOENT_REASON
 from mirage.execution.process.types import ProcessTraits
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks
@@ -34,8 +35,10 @@ from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
-from mirage.shell.constants import SIGHUP
+from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP
 from mirage.shell.join import shell_join
+from mirage.view.types import StatPath
+from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.lookup.constants import (
     DEFAULT_NICENESS,
@@ -50,6 +53,7 @@ from mirage.workspace.lookup.lookup import (
     path_program,
     runs_wrapper,
 )
+from mirage.workspace.lookup.search import exec_failure
 from mirage.workspace.lookup.types import Consumer, WrapperAnswer
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
@@ -108,7 +112,7 @@ def _run_program(
     return stdout, io, node
 
 
-def handle_wrapper(
+async def handle_wrapper(
     execute_fn: ExecuteFn,
     name: str,
     args: Sequence[str],
@@ -117,6 +121,8 @@ def handle_wrapper(
     stdin: ByteSource | None,
     routing: RouteDecision[RuntimeIdentity] | None,
     sink: JobConsole | None = None,
+    stat_path: StatPath | None = None,
+    links: NamespaceReader | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """A wrapper Mirage runs (``nice``, ``nohup``, ``setsid``,
     ``stdbuf``, ``ionice``): it answers for itself (``nice`` alone, a bad
@@ -135,10 +141,31 @@ def handle_wrapper(
         stdin (ByteSource | None): its input.
         routing (RouteDecision | None): the line's placement.
         sink (JobConsole | None): where the wrapper's statement writes.
+        stat_path (StatPath | None): dispatcher stat, which searches
+            PATH for the program as execvp does; None asks the name.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries are followed through.
     """
     caller = current_caller()
+    at = read_wrapper(name, args)[0]
+    searched = (
+        at is not None
+        and stat_path is not None
+        and args[at] not in PROGRAM_WRAPPERS
+    )
+    failure = (
+        await exec_failure(args[at], session, registry, stat_path, links)
+        if searched and at is not None and stat_path is not None
+        else None
+    )
     answer = wrapper_answer(
-        name, args, session, registry, caller.traits.niceness
+        name,
+        args,
+        session,
+        registry,
+        caller.traits.niceness,
+        failure,
+        searched,
     )
     if answer.runs_from is None:
         err = encode_text(answer.stderr)
@@ -228,15 +255,22 @@ def wrapper_refusal(
     args: Sequence[str],
     session: SessionState,
     registry: "MountRegistry",
+    failure: str | None = None,
+    searched: bool = False,
 ) -> tuple[int, str] | None:
     """The status and stderr GNU's wrapper answers instead of running
-    its program: a bad option, or a word it cannot exec (``nice cd``).
+    its program: a bad option, or a word it cannot exec (``nice cd``),
+    127 for one nothing runs and 126 for one PATH finds that cannot run.
 
     Args:
         name (str): a ``PROGRAM_WRAPPERS`` name.
         args (Sequence[str]): its words, argv[0] excluded.
         session (SessionState): shell session (function table).
         registry (MountRegistry): mount registry (command registration).
+        failure (str | None): why execvp cannot run the program, as PATH
+            was searched for it (``exec_failure``); None when it runs.
+        searched (bool): PATH was searched, and ``failure`` answers;
+            False asks what Mirage runs by name.
     """
     grammar = PROGRAM_WRAPPERS[name]
     at, error = read_wrapper(name, args)
@@ -245,9 +279,14 @@ def wrapper_refusal(
     if at is None:
         return None
     inner = args[at]
-    if inner not in PROGRAM_WRAPPERS and not execs(inner, session, registry):
-        return 127, grammar.missing.format(inner)
-    return None
+    if inner in PROGRAM_WRAPPERS:
+        return None
+    if not searched and not execs(inner, session, registry):
+        failure = ENOENT_REASON
+    if failure is None:
+        return None
+    status = NOT_FOUND_STATUS if failure == ENOENT_REASON else 126
+    return status, grammar.cannot_run.format(name=inner, reason=failure)
 
 
 def _usage(name: str, line: str, status: int) -> WrapperAnswer:
@@ -294,6 +333,8 @@ def wrapper_answer(
     session: SessionState,
     registry: "MountRegistry",
     niceness: int = 0,
+    failure: str | None = None,
+    searched: bool = False,
 ) -> WrapperAnswer:
     """What a wrapper Mirage runs does: refuse the line, say what it is,
     print the niceness, or run its program (``runs_from``).
@@ -304,8 +345,12 @@ def wrapper_answer(
         session (SessionState): shell session (function table).
         registry (MountRegistry): mount registry (command registration).
         niceness (int): the niceness of the process it runs as.
+        failure (str | None): why execvp cannot run the program, as PATH
+            was searched for it; None when it runs.
+        searched (bool): PATH was searched, and ``failure`` answers;
+            False asks what Mirage runs by name.
     """
-    refused = wrapper_refusal(name, args, session, registry)
+    refused = wrapper_refusal(name, args, session, registry, failure, searched)
     if refused is not None:
         code, said = refused
         return WrapperAnswer(exit_code=code, stderr=said)

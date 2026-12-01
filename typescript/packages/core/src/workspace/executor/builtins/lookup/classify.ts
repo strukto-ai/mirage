@@ -21,7 +21,12 @@ import { Consumer } from '../../../lookup/types.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { BIN_PREFIX } from '../../../../shell/constants.ts'
 import { DESCRIPTIONS } from './constants.ts'
-import { NameKind } from './types.ts'
+import { NameKind, type OnPath } from './types.ts'
+import type { DispatchFn } from '../../../../runtime/types.ts'
+import type { NamespaceLinks } from '../../../../view/types.ts'
+import { remembered, searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
+import { resolvePath } from '../../../../utils/path.ts'
+import { visibleEnv } from '../../../session/state.ts'
 import { sessionEntry } from '../../../session/session.ts'
 import { aliasesOn, bodyAliasValues } from '../alias/alias.ts'
 
@@ -46,15 +51,17 @@ export function classify(
   name: string,
   session: SessionState,
   registry: MountRegistry,
+  // Whether PATH holds a file for the name, as the search answered; null
+  // reads Mirage's own programs.
+  hasFile: boolean | null = null,
 ): NameKind | null {
   if (sessionEntry(session.aliases, name) !== undefined && aliasesOn(session)) return NameKind.ALIAS
   if (KEYWORDS.has(name)) return NameKind.KEYWORD
+  const file = hasFile ?? program(name, session, registry) !== null
   const consumer = lookup(name, session, registry)
-  if (consumer === Consumer.UNKNOWN) {
-    return program(name, session, registry) === null ? null : NameKind.FILE
-  }
+  if (consumer === Consumer.UNKNOWN) return file ? NameKind.FILE : null
   const nameKind = kind(consumer, name)
-  if (nameKind === NameKind.FILE && program(name, session, registry) === null) return null
+  if (nameKind === NameKind.FILE && !file) return null
   return nameKind
 }
 
@@ -81,6 +88,9 @@ export function classifyAll(
   name: string,
   session: SessionState,
   registry: MountRegistry,
+  // Whether PATH holds a file for the name, as the search answered; null
+  // reads Mirage's own programs.
+  hasFile: boolean | null = null,
 ): NameKind[] {
   // An alias is reported first, and only while `expand_aliases` is on, as
   // bash does: with it off (bash -c's default) `type` and `command -v` look
@@ -88,13 +98,13 @@ export function classifyAll(
   const kinds: NameKind[] =
     sessionEntry(session.aliases, name) !== undefined && aliasesOn(session) ? [NameKind.ALIAS] : []
   if (KEYWORDS.has(name)) kinds.push(NameKind.KEYWORD)
-  const hasFile = program(name, session, registry) !== null
+  const file = hasFile ?? program(name, session, registry) !== null
   for (const consumer of lookupAll(name, session, registry)) {
     const nameKind = kind(consumer, name)
-    if (nameKind === NameKind.FILE && !hasFile) continue
+    if (nameKind === NameKind.FILE && !file) continue
     if (!kinds.includes(nameKind)) kinds.push(nameKind)
   }
-  if (!kinds.includes(NameKind.FILE) && hasFile) kinds.push(NameKind.FILE)
+  if (!kinds.includes(NameKind.FILE) && file) kinds.push(NameKind.FILE)
   return kinds
 }
 
@@ -112,8 +122,9 @@ export function locations(
   registry: MountRegistry,
   allMode: boolean,
   drop: NameKind | null = null,
+  hasFile: boolean | null = null,
 ): NameKind[] {
-  let kinds = classifyAll(name, session, registry)
+  let kinds = classifyAll(name, session, registry, hasFile)
   if (drop !== null) kinds = kinds.filter((kind) => kind !== drop)
   return allMode ? kinds : kinds.slice(0, 1)
 }
@@ -124,14 +135,16 @@ export function programFile(name: string): string {
 }
 
 /** Render the verbose line `command -V` and `type` print. A function's line
- * is followed by its body as `declare -f` prints it. `session` is needed to
- * read an alias's value and a function's body; every other kind renders from
- * the name alone. */
+ * is followed by its body as `declare -f` prints it, and a file's names where
+ * PATH found it (`onPath`), or that the shell remembered it there (`hash`).
+ * `session` is needed to read an alias's value and a function's body; every
+ * other kind renders from the name alone. */
 export function describe(
   name: string,
   kind: NameKind,
   session?: SessionState,
   parser?: ParseScope,
+  onPath?: OnPath | null,
 ): string {
   if (kind === NameKind.ALIAS && session !== undefined) {
     return `${name} is aliased to \`${sessionEntry(session.aliases, name) ?? ''}'`
@@ -139,6 +152,71 @@ export function describe(
   const body = session === undefined ? undefined : sessionEntry(session.functions, name)
   if (kind === NameKind.FUNCTION && session !== undefined && body !== undefined)
     return `${name} is a function\n${storedFunctionText(name, body, parser, bodyAliasValues(session, session.functionSite(name, body)))}`
+  const file = onPath?.files[0]
+  if (kind === NameKind.FILE && file !== undefined) {
+    return onPath?.hashed === true ? `${name} is hashed (${file})` : `${name} is ${file}`
+  }
   if (kind === NameKind.FILE) return `${name} is ${programFile(name)}`
   return `${name} is ${DESCRIPTIONS[kind] ?? ''}`
+}
+
+/** Options to `pathFiles`. */
+export interface PathFilesOptions {
+  /** Each file that may run rather than the first (`type -a`). */
+  readonly every?: boolean
+  /** Name only files that may run (`which`). */
+  readonly runnable?: boolean
+  /**
+   * The PATH searched when it is not the shell's own (`command -p`, a
+   * program's); undefined searches the shell's own, which reads its hash
+   * table, null one unset.
+   */
+  readonly path?: string | null
+}
+
+/**
+ * What bash's command search finds on PATH for each name, as `type`,
+ * `command -v` and `which` report it. The shell answers a name it
+ * remembered (`hash`) from there, and counts the look-up as a hit; a
+ * function or builtin of its own never reads the table. `every` (`type -a`)
+ * searches the whole of PATH instead, as does a search on another PATH
+ * (`command -p`, a program's), which has no table of the shell's. Where no
+ * file on PATH may run, the shell still names the first it found without an
+ * execute bit, and `which` names none. Mirrors Python's `path_files`.
+ */
+export async function pathFiles(
+  names: readonly string[],
+  session: SessionState,
+  registry: MountRegistry,
+  dispatch: DispatchFn,
+  links: NamespaceLinks | null,
+  options: PathFilesOptions = {},
+): Promise<Map<string, OnPath>> {
+  session.syncHash()
+  const own = options.path === undefined
+  const path = own ? (visibleEnv(session).PATH ?? null) : (options.path ?? null)
+  const every = options.every ?? false
+  const stat = statBy(dispatch)
+  const answered = new Map<string, OnPath>()
+  for (const name of names) {
+    if (name === '' || name.includes('/') || answered.has(name)) continue
+    const hashed =
+      own && !every && searchesPath(name, session, registry)
+        ? await remembered(name, session, registry, stat, links)
+        : null
+    if (hashed !== null) {
+      answered.set(name, { files: [hashed.path], hashed: true })
+      continue
+    }
+    const found = await searchPath(name, session, registry, stat, links, path, every)
+    answered.set(name, {
+      files: found
+        .filter((file) => file.executable || options.runnable !== true)
+        .map((file) =>
+          path !== null && path !== '' ? file.path : resolvePath(file.path, session.cwd),
+        ),
+      hashed: false,
+    })
+  }
+  return answered
 }

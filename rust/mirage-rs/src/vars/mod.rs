@@ -140,6 +140,9 @@ pub struct Store {
     stamp: u64,
     /// The dotglob change from the last assignment to GLOBIGNORE, until the host applies it.
     pending_dotglob: Option<bool>,
+    /// A write landed on PATH since the host last asked, which empties
+    /// the shell's table of where it found each command (`hash`).
+    path_written: bool,
     /// `${PIPESTATUS[@]}`: each stage's status in the last pipeline.
     pipe_status: Vec<i32>,
     /// `${FUNCNAME[@]}`: the running functions, innermost first; None
@@ -202,6 +205,7 @@ impl Store {
             held: 0,
             stamp: fresh_stamp(),
             pending_dotglob: None,
+            path_written: false,
             pipe_status: Vec::new(),
             function_names: Some(Vec::new()),
             source_files: Vec::new(),
@@ -510,6 +514,22 @@ impl Store {
             .filter(|_| !self.hidden("GLOBIGNORE"))
     }
 
+    /// Whether a value landed on PATH since the last ask, once: any
+    /// assignment, the same value included, a temporary or local one and
+    /// the record put back after it, and `unset`, as each empties bash's
+    /// command table. Marking it (`export PATH`) lands no value.
+    pub fn take_path_written(&mut self) -> bool {
+        std::mem::take(&mut self.path_written)
+    }
+
+    /// Note a write landing on `name`, which on PATH empties the shell's
+    /// command table.
+    fn note_written(&mut self, name: &str) {
+        if name == "PATH" {
+            self.path_written = true;
+        }
+    }
+
     /// The stamp the records and the names hidden from them carry now: a
     /// fork keeps its source's until it changes, so a stamp names one view
     /// of the records, which a host keys what it derives from them by.
@@ -791,6 +811,7 @@ impl Store {
             self.note_kind(name, value);
             self.restart_seconds(name, value);
         }
+        self.note_written(name);
         self.place(name, Some(Arc::new(var)));
     }
 
@@ -801,6 +822,7 @@ impl Store {
         if let Some(value) = var.as_deref().and_then(|var| var.value.as_ref()) {
             self.restart_seconds(name, value);
         }
+        self.note_written(name);
         self.place(name, var)
     }
 
@@ -857,6 +879,7 @@ impl Store {
             self.note_kind(name, value);
             self.restart_seconds(name, value);
         }
+        self.note_written(name);
         self.place(name, Some(Arc::new(var)));
     }
 
@@ -901,6 +924,7 @@ impl Store {
         }
         self.held = self.held + grown - old.map_or(0, |old| slot.bytes(&old));
         self.stamp = fresh_stamp();
+        self.note_written(name);
         true
     }
 
@@ -932,6 +956,7 @@ impl Store {
         }
         self.held += text.len();
         self.stamp = fresh_stamp();
+        self.note_written(name);
         true
     }
 
@@ -944,6 +969,7 @@ impl Store {
         forked.held = self.held;
         forked.stamp = self.stamp;
         forked.pending_dotglob = self.pending_dotglob;
+        forked.path_written = self.path_written;
         forked.hidden = self.hidden.clone();
         forked.pipe_status = self.pipe_status.clone();
         forked.function_names = self.function_names.clone();
@@ -1209,6 +1235,25 @@ mod tests {
             managed: None,
         };
         assert_eq!(var.cluster(), "ax");
+    }
+
+    // bash empties its command table on any write to PATH, the same value
+    // included, so the host asks after every write lands, not what changed.
+    #[test]
+    fn a_write_to_path_is_taken_once() {
+        let mut store = store();
+        assert!(!store.take_path_written());
+        store.land("PATH", Value::Scalar(b"/bin".to_vec()), false);
+        store.land("HOME", Value::Scalar(b"/root".to_vec()), false);
+        assert!(store.take_path_written());
+        assert!(!store.take_path_written());
+        store.set_attr("PATH", Some(EXPORT), true);
+        assert!(!store.take_path_written());
+        assert!(store.append_text("PATH", b"", false));
+        assert!(store.fork().take_path_written());
+        assert!(store.take_path_written());
+        store.drop_var("PATH");
+        assert!(store.take_path_written());
     }
 
     #[test]

@@ -253,3 +253,59 @@ describe('handleWhich', () => {
     )
   })
 })
+
+describe('lookups that PATH answers', () => {
+  // A file PATH holds is where type says a name lives, and one the shell
+  // remembered says so; each file under -a, without the remembering.
+  it('names the file PATH holds', async () => {
+    const files = new Map([['tool', { files: ['/opt/bin/tool'], hashed: true }]])
+    const [out] = handleType(['tool'], makeSession(), makeRegistry(), undefined, new Map(), files)
+    expect(await body(out)).toBe('tool is hashed (/opt/bin/tool)\n')
+    const every = new Map([
+      ['tool', { files: ['/opt/bin/tool', '/usr/local/bin/tool'], hashed: false }],
+    ])
+    const [all] = handleType(
+      ['-a', 'tool'],
+      makeSession(),
+      makeRegistry(),
+      undefined,
+      new Map(),
+      every,
+    )
+    expect(await body(all)).toBe('tool is /opt/bin/tool\ntool is /usr/local/bin/tool\n')
+    const [path] = handleType(
+      ['-P', 'tool'],
+      makeSession(),
+      makeRegistry(),
+      undefined,
+      new Map(),
+      files,
+    )
+    expect(await body(path)).toBe('/opt/bin/tool\n')
+  })
+
+  // A name PATH holds no file for is not found, even one Mirage runs (a PATH
+  // that does not reach /usr/bin finds no cat).
+  it('misses a program PATH does not reach', () => {
+    const files = new Map([['cat', { files: [], hashed: false }]])
+    const [out, io] = handleType(
+      ['cat'],
+      makeSession(),
+      makeRegistry(),
+      undefined,
+      new Map(),
+      files,
+    )
+    expect([out, io.exitCode]).toEqual([null, 1])
+  })
+
+  // which prints each file PATH holds and misses a name it holds none for.
+  it('prints the files PATH holds from which', async () => {
+    const files = new Map([
+      ['tool', { files: ['/opt/bin/tool'], hashed: false }],
+      ['cat', { files: [], hashed: false }],
+    ])
+    const [out, io] = handleWhich(['tool', 'cat'], makeSession(), makeRegistry(), new Map(), files)
+    expect([await body(out), io.exitCode]).toEqual(['/opt/bin/tool\n', 1])
+  })
+})

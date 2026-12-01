@@ -89,7 +89,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "type ls",
+      "command": "hash -r; type ls",
       "expect": {
         "exit": 0,
         "stdout": "ls is /usr/bin/ls\n",

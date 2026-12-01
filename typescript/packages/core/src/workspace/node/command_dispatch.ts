@@ -16,7 +16,7 @@ import { crossingReason } from '../../core/machine/place.ts'
 import type { PipeWriter } from '../frame.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { guardIO } from '../../commands/builtin/utils/limit.ts'
-import type { RedirectResult } from '../../context/session_context.ts'
+import { missingProgram, type RedirectResult } from '../../context/session_context.ts'
 import type { Stage } from '../../cache/staged/stage.ts'
 import { isAborting, isFsError, strerrorOf } from '../../errors/fs.ts'
 import {
@@ -118,12 +118,14 @@ import { runExternal } from '../executor/command/external.ts'
 import { argumentListTooLong } from '../executor/command/handler.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import type { ExecuteNodeDeps } from '../executor/deps.ts'
-import { Argv, expandArgv } from '../expand/argv.ts'
+import { Argv, expandArgv, type PathSearch } from '../expand/argv.ts'
+import { scriptError } from '../executor/builtins/script/index.ts'
+import { onPath, statBy } from '../lookup/search.ts'
 import { expandBoundaryGlobs, globOptions, resolveGlobs } from '../expand/globs.ts'
 import { expandAssignment } from '../expand/node.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { Consumer, runtimeRefused, UNSUPPORTED_BUILTINS } from '../lookup/index.ts'
-import type { ExternalTarget } from '../lookup/types.ts'
+import { OffPath, type ExternalTarget } from '../lookup/types.ts'
 import {
   EXEC_WRAPPERS,
   MACHINE_ANSWERED,
@@ -789,9 +791,22 @@ async function runCommandBody(
   const argvDeps: ExecuteNodeDeps = { ...deps, executeFn }
   if (signal !== undefined) argvDeps.signal = signal
 
+  const search: PathSearch = (name, routing) =>
+    onPath(name, session, registry, statBy(deps.dispatch), namespace.sessionLinks(session), {
+      routing,
+      prefixPath,
+    })
   const argv = await ownWords(
     node,
-    expandArgv(parts, context, executeFn, callStack, registry, namespace.sessionLinks(session)),
+    expandArgv(
+      parts,
+      context,
+      executeFn,
+      callStack,
+      registry,
+      namespace.sessionLinks(session),
+      search,
+    ),
   )
   if (expanded !== undefined) expanded.words = [argv.name, ...argv.args]
 
@@ -882,6 +897,12 @@ async function runArgv(
   prefixPath: string | null = null,
 ): Promise<RedirectResult> {
   const session = context.session
+  if (argv.found !== null && argv.found !== OffPath.MISSING) {
+    // bash execs the file its search found, so the command goes on as that
+    // file's path typed would: its gate judges a file run, not a tool, and
+    // the loader or the machine holding it reads it, as $0 names it.
+    argv = new Argv(argv.found.path, argv.args, argv.operands, [argv.found.path], argv.found)
+  }
   const name = argv.name
   const { dispatch, registry, namespace, executeFn, signal, sink } = deps
 
@@ -914,7 +935,7 @@ async function runArgv(
     expandedWords.length !== typedWords.length ||
     expandedWords.some((w, i) => w !== typedWords[i])
   ) {
-    argv = new Argv(argv.name, expandedWords, boundary, argv.prefix)
+    argv = new Argv(argv.name, expandedWords, boundary, argv.prefix, argv.found)
   }
   // Ahead of every admission of the command: the gate walks a mount's tree
   // under the managed values its run reads. A first fetch changes how the
@@ -927,7 +948,7 @@ async function runArgv(
       (word) => !(word instanceof PathSpec && word.pattern !== null && word.pattern !== ''),
     )
     const words = await classifiedWords(name, argv.args, session, registry, literal)
-    argv = new Argv(argv.name, argv.args, words.slice(1), argv.prefix)
+    argv = new Argv(argv.name, argv.args, words.slice(1), argv.prefix, argv.found)
   }
 
   let admitted: Admitted | null = null
@@ -1496,6 +1517,7 @@ async function matched(
     words.map((w) => unmarkGlobs(wordText(w))),
     words,
     argv.prefix,
+    argv.found,
   )
 }
 
@@ -1787,16 +1809,26 @@ async function bindCommand(
   const { session } = context
   const { registry } = deps
   const routing = context.frame.routing
-  if (name.includes('/')) {
+  const found = argv.found !== null && argv.found !== OffPath.MISSING ? argv.found : null
+  if (name.includes('/') || found !== null) {
     const [held] = await heldMachine(argv, deps, context, stdin)
-    if (held !== null) return { argv, target: held }
+    if (held !== null) {
+      if (found === null) return { argv, target: held }
+      // bash execs the found file under the word typed, which a program names
+      // itself by (`xargs: nosuch: ...`); the machine's own search over the
+      // PATH the run carries finds the same file. The search takes only a
+      // word without a slash, so the found path ends in it.
+      const typed = found.path.slice(found.path.lastIndexOf('/') + 1)
+      return { argv: new Argv(typed, args, argv.operands, [typed], found), target: held }
+    }
     const target =
       routing !== undefined && name.startsWith('/')
         ? resolveTarget(name, args, session, registry, routing)
         : null
     const fallback = target?.kind === Consumer.EXTERNAL && target.runtime !== null ? target : null
-    return { argv, target: { kind: 'path', fallback } }
+    return { argv, target: { kind: 'path', fallback, found } }
   }
+  if (argv.found === OffPath.MISSING) return { argv, target: { kind: 'unknown' } }
   if (UNSUPPORTED_BUILTINS.has(name)) {
     const answer = args[0] === '--help' ? flagHelp(name) : null
     if (answer !== null) return { argv, target: { kind: 'result', result: answer } }
@@ -1873,6 +1905,18 @@ async function runResolved(
     return runExternal(argv, stdin, session, registry, target.runtime, signal, sink, target.cwd)
   }
   if (target.kind === 'path') {
+    const refusedFile = target.found
+    if (refusedFile != null && !refusedFile.executable) {
+      // In the shell's voice, named by its path; in the words of a program
+      // that execs it (`env: 't'`) where one does.
+      const [lead, , fileLead] = missingProgram(refusedFile.path)
+      return scriptError(
+        fileLead !== '' ? `${fileLead}${refusedFile.path}` : lead,
+        'Permission denied',
+        CANNOT_EXECUTE_STATUS,
+        name,
+      )
+    }
     const absent = target.fallback
     const onTheRuntime =
       absent !== null && routing !== undefined
@@ -1921,7 +1965,7 @@ async function runResolved(
     ]
   }
   if (target.kind === 'wrapper') {
-    return handleWrapper(
+    return await handleWrapper(
       executeFn,
       name,
       argv.args,
@@ -1930,6 +1974,8 @@ async function runResolved(
       stdin,
       context.frame.routing,
       sink,
+      statBy(dispatch),
+      namespace.sessionLinks(session),
     )
   }
 

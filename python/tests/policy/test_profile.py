@@ -873,7 +873,9 @@ async def test_allow_list_refuses_unlisted_tools_and_hides_nothing():
     try:
         await ws.shell("mkdir -p /repo/d && touch /repo/d/x")
         # An unlisted tool is the profile's Deny, in bash's words, with
-        # the reason on the record; every enumerator still finds it.
+        # the reason on the record; every enumerator still finds it, and
+        # the shell remembers where its search found it (`hash`), as bash
+        # does whatever the run then comes to.
         assert await _line(ws, "sort /repo/d/x") == (
             126,
             "",
@@ -881,7 +883,7 @@ async def test_allow_list_refuses_unlisted_tools_and_hides_nothing():
         )
         assert await _line(ws, "type sort; echo $?") == (
             0,
-            "sort is /usr/bin/sort\n0\n",
+            "sort is hashed (/usr/bin/sort)\n0\n",
             "",
         )
         assert await _line(ws, "command -v sort; echo $?") == (

@@ -850,7 +850,7 @@
             "value": {
               "exit_code": 127,
               "stdout": "",
-              "stderr": "bash: line 1: probe: command not found\n"
+              "stderr": "bash: line 1: /usr/bin/probe: No such file or directory\n"
             }
           }
         },

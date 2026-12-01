@@ -21,6 +21,9 @@ import { PathSpec, wordText } from '../../types.ts'
 import { hasGlob, literalWord, markGlobs, unmarkGlobs } from '../../utils/glob_walk.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import { INTERPRETER_NAMES } from '../lookup/constants.ts'
+import { OffPath, type FoundFile } from '../lookup/types.ts'
+import type { Runtime } from '../../runtime/base.ts'
+import type { RouteDecision } from '../../runtime/types.ts'
 import { assignmentWords } from '../executor/builtins/alias/operands.ts'
 import { TEST_NAMES, fileOperands } from '../executor/builtins/condition/operands.ts'
 import { commandTree } from '../executor/command/routing.ts'
@@ -65,17 +68,25 @@ export class Argv {
   readonly operands: readonly (string | PathSpec)[]
   /** Original words forming the matched name. */
   readonly prefix: readonly string[]
+  /**
+   * What bash's command search found for the name: a file in the workspace,
+   * which runs as its path would, `OffPath.MISSING` for one of Mirage's own
+   * programs PATH does not reach, null where Mirage's layers decide.
+   */
+  readonly found: FoundFile | OffPath | null
 
   constructor(
     name: string,
     args: readonly string[],
     operands: readonly (string | PathSpec)[],
     prefix: readonly string[] = [name],
+    found: FoundFile | OffPath | null = null,
   ) {
     this.name = name
     this.args = args
     this.operands = operands
     this.prefix = prefix
+    this.found = found
     Object.freeze(this)
   }
 
@@ -93,9 +104,18 @@ export class Argv {
 
   /** Copy with the classified view replaced (e.g. after symlink rewriting). */
   withOperands(operands: readonly (string | PathSpec)[]): Argv {
-    return new Argv(this.name, this.args, [...operands], this.prefix)
+    return new Argv(this.name, this.args, [...operands], this.prefix, this.found)
   }
 }
+
+/**
+ * Bash's command search on PATH for a command word under the line's
+ * placement (`onPath`).
+ */
+export type PathSearch = (
+  name: string,
+  routing: RouteDecision<Runtime> | undefined,
+) => Promise<FoundFile | OffPath | null>
 
 /**
  * Expand, classify, and glob-resolve a command's word nodes.
@@ -114,6 +134,7 @@ export async function expandArgv(
   callStack: CallStack | null,
   registry: MountRegistry,
   links: NamespaceLinks | null = null,
+  search: PathSearch | null = null,
 ): Promise<Argv> {
   const session = context.session
   let expanded = await expandWords(parts, context, executeFn, callStack, assignmentWords(parts))
@@ -136,16 +157,21 @@ export async function expandArgv(
   // refuses a shell builtin's name.
   const typed = expanded.slice(consumed).map(unmarkGlobs)
   const [routed, routing] = routedConsumer(name, typed, session, registry, context.frame.routing)
-  const consumer = runsWrapper(name, typed, session, registry, routing, routed)
+  const wrapped = runsWrapper(name, typed, session, registry, routing, routed)
     ? Consumer.EXTERNAL
     : routed
+  const found = search !== null && consumed === 1 ? await search(name, routing) : null
+  const consumer = found === OffPath.MISSING ? Consumer.UNKNOWN : wrapped
+  // A file runs as a program bash execs, which gets every unquoted glob
+  // expanded: one named by its path, or one PATH found.
+  const runsFile = name.includes('/') || (found !== null && found !== OffPath.MISSING)
   const refused = runtimeRefused(name, session, registry, routing)
   const shadowed = Object.hasOwn(session.functions, name) || consumer === Consumer.EXTERNAL
   const line = expanded.slice(consumed)
-  const tail = shadowed ? line : endOptionsAfterProgram(name, line)
+  const tail = shadowed || runsFile ? line : endOptionsAfterProgram(name, line)
   const lineWords = [...expanded.slice(0, consumed), ...tail]
 
-  const policy = wordPolicy(consumer)
+  const policy = runsFile ? WordPolicy.SHELL : wordPolicy(consumer)
   // A native program gets its words the way bash hands them over, with
   // every unquoted glob already expanded, whatever slot the word fills.
   const native = consumer === Consumer.EXTERNAL && !refused
@@ -163,7 +189,7 @@ export async function expandArgv(
     consumer === Consumer.MOUNT &&
     commandTree(registry, name, session.cwd, lineWords.slice(consumed), sessionAccess(session)) !==
       null
-  const program = native || inProcess || tree
+  const program = native || inProcess || tree || runsFile
   let spec: CommandSpec | null = null
   let wordKinds: (ValueType | null)[] | null = null
   let wordBases: (string | null)[] | null = null
@@ -288,6 +314,7 @@ export async function expandArgv(
     textView.slice(consumed),
     words.slice(consumed),
     expanded.slice(0, consumed).map(unmarkGlobs),
+    found,
   )
 }
 

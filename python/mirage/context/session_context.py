@@ -111,6 +111,20 @@ RedirectRunner = Callable[
 ]
 
 
+@dataclass(slots=True)
+class PinnedHead:
+    """A program a run already chose for its head, which the command
+    search answers once (``pin_head``).
+
+    Args:
+        name (str): the head's name.
+        spent (bool): the search has answered it.
+    """
+
+    name: str
+    spent: bool = False
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Caller:
     """Who makes a call, and what every check on it needs to know: the
@@ -151,6 +165,8 @@ class Caller:
             the shell's own.
         exec_reason (str): why, in those words: execvp's reason, or
             ``not found`` for the shell's ``exec``.
+        pinned (PinnedHead | None): the head a run already chose, which
+            the command search passes over once.
         call (tuple[DecisionOwner, HandOff, str] | None): the call an
             op-level answer covers: its decisions, hand-off and session.
         policy_read (bool): whether the call is a policy program's own
@@ -251,6 +267,7 @@ class Caller:
     program: SessionState | None = None
     exec_failure: str | None = None
     exec_reason: str = ENOENT_REASON
+    pinned: PinnedHead | None = None
     call: tuple[DecisionOwner, HandOff, str] | None = None
     policy_read: bool = False
     version_reads: bool = True
@@ -1017,8 +1034,38 @@ def clear_program_invocation() -> CallerToken:
     (``-exec sh -c ...``) is a program, and the builtins it runs are its
     builtins, ``printf -v`` included."""
     return _bind_changes(
-        program=None, exec_failure=None, exec_reason=ENOENT_REASON
+        program=None,
+        exec_failure=None,
+        exec_reason=ENOENT_REASON,
+        pinned=None,
     )
+
+
+def pin_head(name: str) -> CallerToken:
+    """Run what follows with its head already chosen: the command search
+    leaves the first word named ``name`` to Mirage's layers, as a program
+    run by its path (``/usr/bin/grep``) or one ``command -p`` looked for
+    on the standard PATH runs without being searched for again. Undone
+    with ``reset_caller``.
+
+    Args:
+        name (str): the head's name.
+    """
+    return _bind_changes(pinned=PinnedHead(name))
+
+
+def takes_pinned_head(name: str) -> bool:
+    """Whether ``name`` is the head the running line already chose, which
+    is answered once: a later word of the same name is searched.
+
+    Args:
+        name (str): the command word about to be searched for.
+    """
+    pinned = _caller_storage.get().pinned
+    if pinned is None or pinned.spent or pinned.name != name:
+        return False
+    pinned.spent = True
+    return True
 
 
 def missing_program(name: str) -> tuple[str, str, str]:

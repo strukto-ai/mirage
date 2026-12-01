@@ -422,7 +422,7 @@
       "targets": [
         "cli-linear"
       ],
-      "command": "type linear",
+      "command": "hash -r; type linear",
       "expect": {
         "exit": 0,
         "stdout": "linear is /usr/bin/linear\n",

@@ -170,6 +170,7 @@ SHELL_SYNOPSES: dict[str, str] = {
     "for ((": "for (( exp1; exp2; exp3 )); do COMMANDS; done",
     "function": "function name { COMMANDS ; } or name () { COMMANDS ; }",
     "getopts": "getopts optstring name [arg ...]",
+    "hash": "hash [-lr] [-p pathname] [-dt] [name ...]",
     "help": "help [-dms] [pattern ...]",
     "history": (
         "history [-c] [-d offset] [n] or history -anrw [filename] or history "

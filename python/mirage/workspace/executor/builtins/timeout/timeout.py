@@ -40,6 +40,7 @@ from mirage.context import (
     set_current_evaluation,
     set_program_invocation,
 )
+from mirage.context.session_context import ENOENT_REASON
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,
 )
@@ -58,6 +59,7 @@ from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.constants import (
+    CANNOT_EXECUTE_STATUS,
     CONTINUE_SIGNALS,
     NESTED_SHELLS,
     NOT_FOUND_STATUS,
@@ -79,6 +81,7 @@ from mirage.shell.types import NodeType as NT
 from mirage.shell.types import TSNodeLike
 from mirage.shell.voice import shell_voice
 from mirage.types import PathSpec
+from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.evaluation import EvaluationContext, child_context
 from mirage.workspace.executor.background import program_text
@@ -95,6 +98,7 @@ from mirage.workspace.executor.statement import (
 )
 from mirage.workspace.executor.traps import ignored_signals, own_action
 from mirage.workspace.lookup.lookup import execs, path_program
+from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
@@ -271,6 +275,7 @@ async def handle_timeout(
     registry: MountRegistry | None = None,
     processes: ProcessTable | None = None,
     links: NamespaceReader | None = None,
+    stat_path: StatPath | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run `timeout [OPTION] DURATION COMMAND [ARG...]` (GNU timeout).
 
@@ -302,6 +307,8 @@ async def handle_timeout(
             the command joins; None starts a table of its own.
         links (NamespaceReader | None): the session's links, which a
             path-spelled command word follows to its program.
+        stat_path (StatPath | None): dispatcher stat, which searches
+            PATH for the command as execvp does; None asks the name.
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["timeout"], args or [])
@@ -360,9 +367,25 @@ async def handle_timeout(
         return _usage_error(f"invalid time interval '{quote_text(raw)}'")
 
     command = parse.operands[1:]
-    if registry is not None and not execs(command[0], session, registry):
+    failure = (
+        None
+        if registry is None
+        else await exec_failure(
+            command[0], session, registry, stat_path, links
+        )
+        if stat_path is not None
+        else None
+        if execs(command[0], session, registry)
+        else ENOENT_REASON
+    )
+    if failure == ENOENT_REASON:
         return _refuse(
             encode_text(timeout_missing(command[0])), NOT_FOUND_STATUS
+        )
+    if failure is not None:
+        return _refuse(
+            encode_text(f"{timeout_failure(command[0])}: {failure}\n"),
+            CANNOT_EXECUTE_STATUS,
         )
     return await _supervise(
         execute_fn,
@@ -889,4 +912,5 @@ async def timeout_builtin(call: BuiltinCall) -> Result:
         call.registry,
         call.job_table.processes if call.job_table is not None else None,
         call.namespace.session_links(call.context.session),
+        stat_by(call.dispatch),
     )

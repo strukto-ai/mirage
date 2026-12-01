@@ -31,3 +31,17 @@ export const NameKind = Object.freeze({
 } as const)
 
 export type NameKind = (typeof NameKind)[keyof typeof NameKind]
+
+/**
+ * The files bash's command search finds for a name, as the lookup builtins
+ * report them. Mirrors Python's `OnPath`.
+ */
+export interface OnPath {
+  /**
+   * Each file that may run, in PATH order: the first alone unless every one
+   * was asked for (`-a`).
+   */
+  readonly files: readonly string[]
+  /** The first is where the shell remembered the name (`hash`), which `type` says. */
+  readonly hashed: boolean
+}

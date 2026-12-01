@@ -15,6 +15,7 @@
 from collections.abc import Mapping
 
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import DEFAULT_PATH
 from mirage.shell.voice import shell_voice
 from mirage.workspace.executor.builtins.alias.alias import aliases_on
 from mirage.workspace.executor.builtins.getopt import (
@@ -25,6 +26,7 @@ from mirage.workspace.executor.builtins.getopt import (
 from mirage.workspace.executor.builtins.lookup.classify import (
     describe,
     locations,
+    path_files,
     program_file,
 )
 from mirage.workspace.executor.builtins.lookup.constants import (
@@ -32,7 +34,7 @@ from mirage.workspace.executor.builtins.lookup.constants import (
     WHICH_OPTIONS,
     WHICH_USAGE,
 )
-from mirage.workspace.executor.builtins.lookup.types import NameKind
+from mirage.workspace.executor.builtins.lookup.types import NameKind, OnPath
 from mirage.workspace.executor.builtins.shared import (
     builtin_usage,
     result,
@@ -44,7 +46,7 @@ from mirage.workspace.lookup.constants import PROGRAM_LOOKUPS
 from mirage.workspace.lookup.machine.answers import machine_answers
 from mirage.workspace.lookup.types import MachineAnswer
 from mirage.workspace.mount import MountRegistry
-from mirage.workspace.session import SessionState
+from mirage.workspace.session import SessionState, env_snapshot
 
 
 async def asked_machines(
@@ -96,6 +98,7 @@ def handle_type(
     session: SessionState,
     registry: MountRegistry,
     answers: Mapping[str, MachineAnswer] | None = None,
+    files: Mapping[str, OnPath] | None = None,
 ) -> Result:
     """Run the ``type`` builtin (``type [-afptP] name [name ...]``).
 
@@ -115,12 +118,17 @@ def handle_type(
     first: Mirage's function, alias or builtin lines come ahead of the
     machine's file lines under ``-a``.
 
+    A file is the one PATH holds for the name (``files``), each one
+    under ``-a``, and one the shell remembered says so (``is hashed``).
+
     Args:
         args (list[str]): words after the ``type`` name.
         session (SessionState): shell session (function table).
         registry (MountRegistry): mount registry for name resolution.
         answers (Mapping[str, MachineAnswer] | None): what the machine
             that runs each name answered, by name; None for none.
+        files (Mapping[str, OnPath] | None): what PATH holds for each
+            name (``path_files``); None reads Mirage's own programs.
     """
     scan = scan_options(args, TYPE_OPTIONS)
     if scan.bad is not None:
@@ -136,18 +144,30 @@ def handle_type(
     pieces: list[tuple[bool, str]] = []
     all_found = True
     asked = answers or {}
+    on = files or {}
     for name in scan.operands:
         answer = asked.get(name)
+        on_path = on.get(name)
         if mode == "P":
             if answer is not None:
                 all_found = all_found and answer.found
                 pieces.extend((False, f"{line}\n") for line in answer.lines)
+            elif on_path is not None:
+                all_found = all_found and bool(on_path.files)
+                pieces.extend((False, f"{file}\n") for file in on_path.files)
             elif program(name, session, registry) is None:
                 all_found = False
             else:
                 pieces.append((False, f"{program_file(name)}\n"))
             continue
-        kinds = locations(name, session, registry, all_mode, hidden)
+        kinds = locations(
+            name,
+            session,
+            registry,
+            all_mode,
+            hidden,
+            None if on_path is None else bool(on_path.files),
+        )
         machine: tuple[str, ...] = ()
         answered = False
         if answer is not None:
@@ -163,17 +183,32 @@ def handle_type(
                 )
             continue
         if mode == "t":
-            pieces.extend((False, f"{kind.value}\n") for kind in kinds)
+            for kind in kinds:
+                times = 1
+                if kind is NameKind.FILE and all_mode and on_path is not None:
+                    times = max(len(on_path.files), 1)
+                pieces.extend([(False, f"{kind.value}\n")] * times)
         elif mode == "p":
+            paths = (
+                on_path.files if on_path is not None else (program_file(name),)
+            )
             pieces.extend(
-                (False, f"{program_file(name)}\n")
+                (False, f"{path}\n")
                 for kind in kinds
                 if kind is NameKind.FILE
+                for path in paths
             )
         else:
-            pieces.extend(
-                (False, f"{describe(name, kind, session)}\n") for kind in kinds
-            )
+            for kind in kinds:
+                if kind is NameKind.FILE and on_path is not None:
+                    pieces.extend(
+                        (False, f"{describe(name, kind, session, one)}\n")
+                        for one in _each_file(on_path)
+                    )
+                else:
+                    pieces.append(
+                        (False, f"{describe(name, kind, session)}\n")
+                    )
         pieces.extend((False, f"{line}\n") for line in machine)
     # One call, so the diagnostics never ride on the status: a partial
     # miss both warns and reports through the exit code.
@@ -186,19 +221,18 @@ def handle_which(
     session: SessionState,
     registry: MountRegistry,
     answers: Mapping[str, MachineAnswer] | None = None,
+    files: Mapping[str, OnPath] | None = None,
 ) -> Result:
     """Run the ``which`` builtin (``which [-as] name [name ...]``).
 
     Pinned against debianutils ``which`` (debian:stable-slim): it prints
-    the file PATH finds for each name, which is the program's under
-    ``/usr/bin`` (the one PATH directory), a miss prints nothing at all,
-    the exit status is 0 only when every name resolves (1 with no
-    operands), and ``-s`` reports through the status alone. A builtin
-    with no program (``cd``), a function, an alias and a reserved word
-    are no file, so each is a miss; ``-a`` has one directory to search
-    and so one line per name. ``$PATH`` itself is not read: mirage runs
-    a program by its name whatever PATH holds, so ``which`` answers as
-    dispatch does. The refusal for an unknown option is bash's shape,
+    the file PATH finds for each name (``files``: the program's under
+    ``/usr/bin``, or a file in the workspace a PATH directory holds),
+    each one under ``-a``, a miss prints nothing at all, the exit status
+    is 0 only when every name resolves (1 with no operands), and ``-s``
+    reports through the status alone. A builtin with no program
+    (``cd``), a function, an alias and a reserved word are no file, so
+    each is a miss. The refusal for an unknown option is bash's shape,
     not the C tool's ``Illegal option``, because this is a builtin.
 
     A name a machine runs (``asked_machines``) is the machine's own
@@ -210,6 +244,8 @@ def handle_which(
         registry (MountRegistry): mount registry for name resolution.
         answers (Mapping[str, MachineAnswer] | None): what the machine
             that runs each name answered, by name; None for none.
+        files (Mapping[str, OnPath] | None): what PATH holds for each
+            name (``path_files``); None reads Mirage's own programs.
     """
     scan = scan_options(args, WHICH_OPTIONS)
     if scan.bad is not None:
@@ -222,12 +258,19 @@ def handle_which(
     out_lines: list[str] = []
     all_found = True
     asked = answers or {}
+    on = files or {}
     for name in scan.operands:
         answer = asked.get(name)
         if answer is not None:
             all_found = all_found and answer.found
             if not silent:
                 out_lines.extend(f"{line}\n" for line in answer.lines)
+            continue
+        on_path = on.get(name)
+        if on_path is not None:
+            all_found = all_found and bool(on_path.files)
+            if not silent:
+                out_lines.extend(f"{file}\n" for file in on_path.files)
             continue
         if program(name, session, registry) is None:
             all_found = False
@@ -249,6 +292,7 @@ async def type_builtin(call: BuiltinCall) -> Result:
     args = list(call.argv.args)
     scan = scan_options(args, TYPE_OPTIONS)
     answers: dict[str, MachineAnswer] = {}
+    files: dict[str, OnPath] = {}
     if scan.bad is None:
         mode = last_of(scan.letters, "tpP")
         every = "a" in scan.letters
@@ -256,7 +300,17 @@ async def type_builtin(call: BuiltinCall) -> Result:
         answers = await asked_machines(
             call, scan, option, mode == "P" or every or "f" in scan.letters
         )
-    return handle_type(args, call.context.session, call.registry, answers)
+        files = await path_files(
+            scan.operands,
+            call.context.session,
+            call.registry,
+            call.dispatch,
+            call.namespace.session_links(call.context.session),
+            every,
+        )
+    return handle_type(
+        args, call.context.session, call.registry, answers, files
+    )
 
 
 async def which_builtin(call: BuiltinCall) -> Result:
@@ -269,6 +323,32 @@ async def which_builtin(call: BuiltinCall) -> Result:
     args = list(call.argv.args)
     scan = scan_options(args, WHICH_OPTIONS)
     answers: dict[str, MachineAnswer] = {}
+    files: dict[str, OnPath] = {}
     if scan.bad is None:
         answers = await asked_machines(call, scan, "", True)
-    return handle_which(args, call.context.session, call.registry, answers)
+        files = await path_files(
+            scan.operands,
+            call.context.session,
+            call.registry,
+            call.dispatch,
+            call.namespace.session_links(call.context.session),
+            "a" in scan.letters,
+            runnable=True,
+            path=env_snapshot(call.context.session).get("PATH", DEFAULT_PATH),
+            own=False,
+        )
+    return handle_which(
+        args, call.context.session, call.registry, answers, files
+    )
+
+
+def _each_file(on_path: OnPath) -> list[OnPath]:
+    """One answer per file the search found, for a line each (``-a``).
+
+    Args:
+        on_path (OnPath): what PATH holds for the name.
+    """
+    return [
+        OnPath((file,), hashed=on_path.hashed and at == 0)
+        for at, file in enumerate(on_path.files)
+    ]

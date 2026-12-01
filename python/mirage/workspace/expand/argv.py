@@ -13,12 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import dataclasses
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeAlias
 
 from mirage.commands.spec.types import CommandSpec, ValueType
 from mirage.policy.match import scopes_paths
+from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.call_stack import CallStack
 from mirage.shell.types import TSNodeLike
 from mirage.types import PathSpec, word_text
@@ -58,9 +59,17 @@ from mirage.workspace.lookup.lookup import (
     routed_consumer,
     runs_wrapper,
 )
+from mirage.workspace.lookup.types import FoundFile, OffPath
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.session import env_snapshot
+
+# Bash's command search on PATH for a command word under the line's
+# placement (``on_path``).
+PathSearch: TypeAlias = Callable[
+    [str, RouteDecision[RuntimeIdentity] | None],
+    Awaitable[FoundFile | OffPath | None],
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,12 +92,18 @@ class Argv:
         operands (tuple[str | PathSpec, ...]): classified view (what
             mount dispatch, test, and ln consume).
         prefix (tuple[str, ...]): original words forming the matched name.
+        found (FoundFile | OffPath | None): what bash's command search
+            found for the name: a file in the workspace, which runs as
+            its path would, ``OffPath.MISSING`` for one of Mirage's own
+            programs PATH does not reach, None where Mirage's layers
+            decide.
     """
 
     name: str
     args: tuple[str, ...]
     operands: tuple[str | PathSpec, ...]
     prefix: tuple[str, ...] = ()
+    found: FoundFile | OffPath | None = None
 
     @property
     def tokens(self) -> tuple[str, ...]:
@@ -119,6 +134,7 @@ async def expand_argv(
     call_stack: CallStack | None,
     registry: MountRegistry,
     namespace: Namespace | None = None,
+    search: PathSearch | None = None,
 ) -> Argv:
     """Expand, classify, and glob-resolve a command's word nodes.
 
@@ -138,6 +154,9 @@ async def expand_argv(
         namespace (Namespace | None): addressing authority holding the
             links, so a glob word sees links and nested mount roots the
             way a listing does.
+        search (Callable | None): bash's command search on PATH for the
+            name under the line's placement (``on_path``); None searches
+            nothing.
     """
     session = context.session
     expanded = await expand_words(
@@ -169,13 +188,27 @@ async def expand_argv(
     )
     if runs_wrapper(name, typed, session, registry, routing, consumer):
         consumer = Consumer.EXTERNAL
+    found = (
+        await search(name, routing)
+        if search is not None and consumed == 1
+        else None
+    )
+    if found is OffPath.MISSING:
+        consumer = Consumer.UNKNOWN
+    # A file runs as a program bash execs, which gets every unquoted glob
+    # expanded: one named by its path, or one PATH found.
+    runs_file = "/" in name or isinstance(found, FoundFile)
     refused = runtime_refused(name, session, registry, routing)
-    if name not in session.functions and consumer is not Consumer.EXTERNAL:
+    if (
+        name not in session.functions
+        and consumer is not Consumer.EXTERNAL
+        and not runs_file
+    ):
         expanded = expanded[:consumed] + end_options_after_program(
             name, expanded[consumed:]
         )
 
-    policy = word_policy(consumer)
+    policy = WordPolicy.SHELL if runs_file else word_policy(consumer)
     # A native program gets its words the way bash hands them over, with
     # every unquoted glob already expanded, whatever slot the word fills.
     native = consumer is Consumer.EXTERNAL and not refused
@@ -194,7 +227,7 @@ async def expand_argv(
         and command_tree(registry, name, session.cwd, expanded[consumed:])
         is not None
     )
-    program = native or in_process or tree
+    program = native or in_process or tree or runs_file
     spec: CommandSpec | None = None
     word_kinds: list[ValueType | None] | None = None
     word_bases: list[str | None] | None = None
@@ -331,6 +364,7 @@ async def expand_argv(
         args=tuple(text_view[consumed:]),
         operands=tuple(words[consumed:]),
         prefix=tuple(unmark_globs(word) for word in expanded[:consumed]),
+        found=found,
     )
 
 

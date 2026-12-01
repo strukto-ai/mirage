@@ -14,6 +14,7 @@ impl Store {
     /// saved, which the name holds from then on (`x=old; x=pre f` where f
     /// runs `unset x` reads `old` inside f and after it).
     pub fn drop_var(&mut self, name: &str) {
+        self.note_written(name);
         match self.shadowing(name) {
             Some(index) if Some(index) != self.local && name != RANDOM => {
                 let saved = self.frames[index].saved.remove(name).flatten();
@@ -40,6 +41,7 @@ impl Store {
     }
 
     /// Close the running function's scope: its shadowed records come back,
+    /// each a write, as a value landing on PATH empties the command table,
     /// a local `RANDOM` hands the caller's generator back, and a local
     /// `LINENO` or `BASHPID` the meaning the caller's had. Deliberate
     /// divergence: bash reseeds the generator there; mirage resumes the
@@ -54,6 +56,7 @@ impl Store {
                 .filter(|name| ends_at_unset(name))
                 .count();
             for (name, old) in frame.saved {
+                self.note_written(&name);
                 self.place(&name, old);
             }
             if random {
@@ -152,6 +155,7 @@ impl Store {
         if index < self.frames.len() {
             let frame = self.frames.remove(index);
             for (name, old) in frame.saved {
+                self.note_written(&name);
                 self.place(&name, old);
             }
             if let Some(seconds) = frame.seconds {

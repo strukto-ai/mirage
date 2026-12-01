@@ -9,6 +9,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 
+from mirage.commands.builtin.types import ExecAction
 from mirage.commands.builtin.utils.links import (
     landing_root,
     links_of,
@@ -248,6 +249,46 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> FindFlags:
         follow=fl.typed_order("H", "L", "P")[-1:] == ["L"]
         or fl.as_bool("follow"),
     )
+
+
+def execdir_refusal(
+    expr: FindExpr | None, env: Mapping[str, str] | None, utf8: bool
+) -> str | None:
+    """GNU find's refusal of ``-execdir`` while the PATH it hands its
+    commands holds the working directory (``.`` or an empty entry) or a
+    relative entry, the first such entry named; None when it runs. GNU
+    refuses before it walks, so the line refuses it once, whichever
+    mounts the walk would cross.
+
+    Args:
+        expr (FindExpr | None): the line's parsed expression.
+        env (Mapping[str, str] | None): the environment find runs in.
+        utf8 (bool): the line runs under a UTF-8 locale.
+    """
+    if expr is None or env is None or "PATH" not in env:
+        return None
+    if not any(
+        isinstance(action, ExecAction) and action.in_dir
+        for action in expr.actions
+    ):
+        return None
+    for entry in env["PATH"].split(":"):
+        if entry in ("", "."):
+            return (
+                "find: The current directory is included in the PATH"
+                " environment variable, which is insecure in combination"
+                " with the -execdir action of find.  Please remove the"
+                ' current directory from your $PATH (that is, remove ".",'
+                " doubled colons, or leading or trailing colons)\n"
+            )
+        if not entry.startswith("/"):
+            return (
+                f"find: The relative path {quote_arg(entry, utf8)} is"
+                " included in the PATH environment variable, which is"
+                " insecure in combination with the -execdir action of"
+                " find.  Please remove that entry from $PATH\n"
+            )
+    return None
 
 
 async def find_generic(

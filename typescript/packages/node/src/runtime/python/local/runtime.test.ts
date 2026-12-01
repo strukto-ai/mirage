@@ -123,12 +123,14 @@ describe('LocalRuntime', () => {
     async (mode) => {
       const dir = await mkdtemp(join(tmpdir(), 'mirage-local-version-env-'))
       vi.stubEnv('MIRAGE_TEST_VERSION_ENV', 'host')
+      // The session's PATH reaches /usr/bin, where the shell finds python;
+      // the version process gets none of it.
       const session = {
         LD_PRELOAD: join(dir, 'session.so'),
         LD_LIBRARY_PATH: dir,
         DYLD_INSERT_LIBRARIES: join(dir, 'session.dylib'),
         DYLD_LIBRARY_PATH: dir,
-        PATH: dir,
+        PATH: `${dir}:/usr/bin`,
         MIRAGE_TEST_VERSION_ENV: 'session',
       }
       const python = execFileSync('python3', ['-c', 'import sys; print(sys.executable)'], {
