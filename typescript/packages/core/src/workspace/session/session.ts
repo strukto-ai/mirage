@@ -544,6 +544,10 @@ export class SessionState {
   // statements runs the EXIT action where it stands, its redirections still
   // in place, as bash's reader does. Mirrors Python's `reads_input`.
   readsInput = false
+  // The shell has ended, by `exit` or `set -e`, its EXIT action run: a
+  // reader takes no further command from its input. Mirrors Python's
+  // `shell_exited`.
+  shellExited = false
   // The `trap ... ERR` and `trap ... RETURN` actions, '' for an ignored
   // one, and whether the running scope hides each: a child shell lists but
   // runs neither unless `set -E` / `set -T`, and a scope that sets one sees

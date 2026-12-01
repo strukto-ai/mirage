@@ -56,6 +56,14 @@ impl ShellTree {
             .map(|refusal| (refusal.at, refusal.status))
     }
 
+    /// Whether bash's reader takes another line before it runs the line:
+    /// it ended inside a construct, a quote or a heredoc's body, or on a
+    /// line continuation.
+    #[getter]
+    fn reads_on(&self) -> bool {
+        self.tree.reads_on()
+    }
+
     /// What the nodes read: the line with its heredoc bodies folded in and
     /// its line continuations dropped.
     #[getter]

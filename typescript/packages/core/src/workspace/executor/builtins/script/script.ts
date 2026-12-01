@@ -15,8 +15,11 @@
 import { resolvePathStat } from '../../../../commands/builtin/utils/paths.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
+import type { SharedInput } from '../../../../io/async_line_iterator.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
+import { parseShell } from '../../../../rs/shell.ts'
+import type { ShellTree } from '../../../../rs/shell.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
 import {
@@ -24,10 +27,14 @@ import {
   NOT_FOUND_STATUS,
   STDIN_PATHS,
 } from '../../../../shell/constants.ts'
+import { NodeType as NT } from '../../../../shell/types.ts'
 import { FileType } from '../../../../types.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
+import { restoreStatus, snapshotStatus } from '../../statement.ts'
+import { expandingAliases } from '../alias/alias.ts'
 import { toScope } from '../scope.ts'
 
 /**
@@ -157,4 +164,71 @@ export async function readScriptFile(
       ),
     ]
   }
+}
+
+/**
+ * The status of an array bash cannot read: it drops that line alone, and the
+ * reader goes on past it. Mirrors Python's ARRAY_REFUSAL_STATUS.
+ */
+export const ARRAY_REFUSAL_STATUS = 1
+
+/**
+ * Run a script read from the shell's own input a command at a time, as bash's
+ * reader does (`bash < file`, `cmd | bash`, `bash /dev/stdin`).
+ *
+ * Lines come off `source` until they make a whole command, which then runs
+ * with the rest of `source` as its standard input: a `read` or `cat` in it
+ * takes the lines after it, and the reader goes on from wherever they
+ * stopped. Each command keeps its rows in the script, so its diagnostics and
+ * `$LINENO` count from the script's first line. A command bash cannot parse
+ * ends the shell after its refusal, as `exit` and `set -e` do; a blank or
+ * comment line leaves `$?`. `execute` runs one command in the shell, on
+ * `source`. Mirrors Python's run_input.
+ */
+export async function runInput(
+  execute: (text: string) => Promise<IOResult>,
+  session: SessionState,
+  source: SharedInput,
+): Promise<IOResult> {
+  let row = 0
+  let status = 0
+  const stdout: Uint8Array[] = []
+  const stderr: Uint8Array[] = []
+  session.shellExited = false
+  // What it runs sets the flag as the shell ends, so each read is live.
+  const exited = (): boolean => session.shellExited
+  while (!exited()) {
+    let text = ''
+    let rows = 0
+    let tree: ShellTree | null = null
+    for (;;) {
+      const line = await source.lines.readline()
+      if (line === null) break
+      text += `${decodeText(line)}\n`
+      rows += 1
+      tree = parseShell(text, expandingAliases(session), session.shopts.extglob ?? false)
+      if (!tree.readsOn) break
+    }
+    if (tree === null) break
+    const commands = tree.rootNode.children.some(
+      (child) => child.isNamed && child.type !== NT.COMMENT,
+    )
+    const held = snapshotStatus(session)
+    session.parseFrom = row
+    const io = await execute(text)
+    stdout.push(await io.materializeStdout())
+    stderr.push(await io.materializeStderr())
+    row += rows
+    if (commands || exited()) status = io.exitCode
+    else restoreStatus(session, held, session.statusWriter)
+    const refusal = tree.error
+    if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
+  }
+  const out = concat(stdout)
+  const err = concat(stderr)
+  return new IOResult({
+    stdout: out.length > 0 ? out : null,
+    stderr: err.length > 0 ? err : null,
+    exitCode: status,
+  })
 }

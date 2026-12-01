@@ -12,11 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Awaitable, Callable
+
 from mirage.commands.builtin.utils.paths import resolve_path_stat
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import eisdir, fs_strerror
 from mirage.io import IOResult
+from mirage.io.async_line_iterator import SharedInput
 from mirage.io.stream import materialize
+from mirage.rs.shell import parse_shell
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import decode_text, encode_text
 from mirage.shell.constants import (
@@ -24,11 +28,21 @@ from mirage.shell.constants import (
     NOT_FOUND_STATUS,
     STDIN_PATHS,
 )
+from mirage.shell.types import NodeType as NT
 from mirage.types import FileType
 from mirage.utils.path import resolve_path
+from mirage.workspace.executor.builtins.alias import expanding_aliases
 from mirage.workspace.executor.builtins.scope import _to_scope
+from mirage.workspace.executor.statement import (
+    restore_status,
+    snapshot_status,
+)
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
+
+# The status of an array bash cannot read: it drops that line alone, and
+# the reader goes on past it.
+ARRAY_REFUSAL_STATUS = 1
 
 
 def script_error(
@@ -169,3 +183,78 @@ async def read_script_file(
             else CANNOT_EXECUTE_STATUS
         )
         return None, script_error(name, f"{path}: {strerror}", code)
+
+
+async def run_input(
+    execute: Callable[[str], Awaitable[IOResult]],
+    session: SessionState,
+    source: SharedInput,
+) -> IOResult:
+    """Run a script read from the shell's own input a command at a time,
+    as bash's reader does (``bash < file``, ``cmd | bash``, ``bash
+    /dev/stdin``).
+
+    Lines come off ``source`` until they make a whole command, which then
+    runs with the rest of ``source`` as its standard input: a ``read`` or
+    ``cat`` in it takes the lines after it, and the reader goes on from
+    wherever they stopped. Each command keeps its rows in the script, so
+    its diagnostics and ``$LINENO`` count from the script's first line.
+    A command bash cannot parse ends the shell after its refusal, as
+    ``exit`` and ``set -e`` do; a blank or comment line leaves ``$?``.
+
+    Args:
+        execute (Callable[[str], Awaitable[IOResult]]): runs one command
+            in the shell, on ``source``.
+        session (SessionState): the shell reading its input.
+        source (SharedInput): the input, shared with what it runs.
+
+    Returns:
+        IOResult: what the commands returned of their output (none when
+        they wrote as they ran), and the status of the last that ran.
+    """
+    row = 0
+    status = 0
+    stdout: list[bytes] = []
+    stderr: list[bytes] = []
+    session.shell_exited = False
+    while not session.shell_exited:
+        text = ""
+        rows = 0
+        tree = None
+        while True:
+            line = await source.lines.readline()
+            if line is None:
+                break
+            text += decode_text(line) + "\n"
+            rows += 1
+            tree = parse_shell(
+                text,
+                expanding_aliases(session),
+                bool(session.shopts.get("extglob", False)),
+            )
+            if not tree.reads_on:
+                break
+        if tree is None:
+            break
+        commands = any(
+            child.is_named and child.type != NT.COMMENT
+            for child in tree.root_node.children
+        )
+        held = snapshot_status(session)
+        session._parse_from = row
+        io = await execute(text)
+        stdout.append(await io.materialize_stdout())
+        stderr.append(await io.materialize_stderr())
+        row += rows
+        if commands or session.shell_exited:
+            status = io.exit_code
+        else:
+            restore_status(session, held, session.status_writer)
+        refusal = tree.error
+        if refusal is not None and refusal[1] != ARRAY_REFUSAL_STATUS:
+            break
+    return IOResult(
+        stdout=b"".join(stdout) or None,
+        stderr=b"".join(stderr) or None,
+        exit_code=status,
+    )

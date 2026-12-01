@@ -225,3 +225,79 @@ describe("a script shell's exit", () => {
     await ws.close()
   })
 })
+
+async function readScript(script: string, line: string): Promise<[string, string, number]> {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  await ws.shell(`cat > /data/s <<'EOF'\n${script}EOF`)
+  const io = await ws.shell(line)
+  const result: [string, string, number] = [io.stdoutText, io.stderrText, io.exitCode]
+  await ws.close()
+  return result
+}
+
+// bash's reader takes a command at a time off its input (bash 5.2.37 on
+// debian:stable-slim). Mirrors Python's test_a_script_on_stdin_* tests.
+describe('a script on stdin', () => {
+  it('shares its input with what it runs', async () => {
+    // `read` and `cat` in the script take the lines after them, from a file
+    // or a pipe alike.
+    const script = 'read x\nhello\necho "got $x"\ncat\nrest one\nrest two\n'
+    const line = 'bash < /data/s; echo "rc=$?"; cat /data/s | bash; echo "rc=$?"'
+    expect(await readScript(script, line)).toEqual([
+      'got hello\nrest one\nrest two\nrc=0\n'.repeat(2),
+      '',
+      0,
+    ])
+  })
+
+  it('runs up to the line it cannot parse', async () => {
+    // The commands before a syntax error run, then the refusal ends the shell
+    // with 2 and its EXIT action runs; on stdin the diagnostic is the shell's
+    // own (`bash: line 3:`), from a file the file's.
+    const script = "trap 'echo bye $?' EXIT\necho a\nfi\necho b\n"
+    const line =
+      'cat /data/s | bash; echo "rc=$?"; bash /data/s; echo "rc=$?";' +
+      ' printf \'echo a\\nif true; then\\n\' | bash; echo "rc=$?"'
+    expect(await readScript(script, line)).toEqual([
+      'a\nbye 2\nrc=2\na\nbye 2\nrc=2\na\nrc=2\n',
+      "bash: line 3: syntax error near unexpected token `fi'\n" +
+        "bash: line 3: `fi'\n" +
+        "/data/s: line 3: syntax error near unexpected token `fi'\n" +
+        "/data/s: line 3: `fi'\n" +
+        'bash: line 3: syntax error: unexpected end of file\n',
+      0,
+    ])
+  })
+
+  it('stops reading once it exits', async () => {
+    // `set -e` and an `exit` in a function end the reader there: the lines
+    // after are never read.
+    const script = "trap 'echo bye $?' EXIT\nset -e\nfalse\necho b\n"
+    const line =
+      'cat /data/s | bash; echo "rc=$?";' +
+      ' printf \'f() { exit 5; }\\nf\\necho b\\n\' | bash; echo "rc=$?"'
+    expect(await readScript(script, line)).toEqual(['bye 1\nrc=1\nrc=5\n', '', 0])
+  })
+
+  it('keeps the status across a blank or comment line', async () => {
+    const line =
+      'printf \'false\\n\\n\' | bash; echo "rc=$?";' +
+      ' printf \'false\\n# c\\necho $?\\n\' | bash; echo "rc=$?"'
+    expect(await readScript('', line)).toEqual(['rc=1\n1\nrc=0\n', '', 0])
+  })
+
+  it('numbers its lines and reads heredocs on', async () => {
+    // Each command keeps its row in the script; an alias defined on one line
+    // expands on the next, and a heredoc a substitution closes on still reads
+    // its body from the lines after it.
+    const script =
+      'shopt -s expand_aliases\nalias say=echo\nsay "line $LINENO"\n' +
+      'x=$(cat <<END)\nbody\nEND\nsay "x=$x"\n' +
+      'f() {\n  echo "in $LINENO"\n}\nf\n'
+    expect(await readScript(script, 'bash < /data/s; echo "rc=$?"')).toEqual([
+      'line 3\nx=body\nin 9\nrc=0\n',
+      'bash: line 4: warning: command substitution: 1 unterminated here-document\n',
+      0,
+    ])
+  })
+})
