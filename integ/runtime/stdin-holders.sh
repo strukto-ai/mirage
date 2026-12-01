@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Who holds each end of the stdin pipes a stuck machine write runs through,
-# printed by a step's stuck report on every driver.
+# Who holds each end of the stdin pipes and sockets a stuck machine write runs
+# through, printed by a step's stuck report on every driver.
 #
 # A machine write streams its bytes to `cat` on the machine through an exec
 # client on this host (`docker exec -i`, `kubectl exec -i`). When a step hangs
 # with that `cat` still alive, its stdin never reached its end, and one of
 # three places kept it open:
-#   - the driver still holds the write end of the client's stdin;
-#   - the client's stdin has no writer left but the client still runs;
+#   - the driver still holds its end of the client's stdin;
+#   - the client's stdin has no other end left but the client still runs;
 #   - the container's shim still holds the write end of `cat`'s stdin.
-# A pipe's inode number is the same in every pid namespace, so this host's
-# /proc names the holders of a pipe seen inside the box. Another user's fds
+# A pipe's or socket's inode number is the same in every pid namespace, so
+# this host's /proc names the holders of a pipe seen inside the box. Another
+# user's fds
 # (the shim runs as root) take root to read, hence sudo where it needs no
 # password.
 set -u
@@ -22,13 +23,18 @@ fi
 SUDO=""
 if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then SUDO="sudo -n"; fi
 
-pipes=()
+# The pipes and sockets whose holders are listed at the end.
+ends=()
+# Node gives a child its stdio as socket pairs on Linux (python gives
+# pipes). Each end of a pair has an inode of its own, so the driver's end is
+# found through ss, which names a socket's peer.
+sockets=()
 
 echo "--- exec clients on this host: pid, stdin, command"
 while read -r pid args; do
   stdin=$($SUDO readlink "/proc/$pid/fd/0" 2>/dev/null)
   echo "$pid ${stdin:-?} $args"
-  case "$stdin" in pipe:*) pipes+=("$stdin") ;; esac
+  case "$stdin" in pipe:*) ends+=("$stdin") ;; socket:*) sockets+=("$stdin") ;; esac
 done < <(ps -eo pid=,args= | awk '$2 ~ /(^|\/)(docker|kubectl)$/ && $3 == "exec"')
 
 # Each process in the box with its stdin; the pid is the box's own.
@@ -44,13 +50,27 @@ fi
 if [ -n "$box" ]; then
   echo "$box"
   while read -r _ stdin _; do
-    case "$stdin" in pipe:*) pipes+=("$stdin") ;; esac
+    case "$stdin" in pipe:*) ends+=("$stdin") ;; socket:*) sockets+=("$stdin") ;; esac
   done <<<"$box"
 fi
 
-[ "${#pipes[@]}" -eq 0 ] && exit 0
-echo "--- who holds those pipes on this host: pipe, pid, name, fd, r/w"
-# One find over every process's fds, matching the pipes by name; the access
+if [ "${#sockets[@]}" -gt 0 ]; then
+  echo "--- those sockets as ss lists them: netid, state, recv-q, send-q, address, inode, peer address, peer inode, process"
+  table=$($SUDO ss -xpn 2>&1)
+  for socket in "${sockets[@]}"; do
+    inode=${socket#socket:[}
+    inode=${inode%]}
+    row=$(awk -v n="$inode" '$6 == n' <<<"$table")
+    echo "${row:-$socket not listed}"
+    peer=$(awk -v n="$inode" '$6 == n { print $8 }' <<<"$table")
+    ends+=("$socket")
+    case "$peer" in '' | 0 | '*') ;; *) ends+=("socket:[$peer]") ;; esac
+  done
+fi
+
+[ "${#ends[@]}" -eq 0 ] && exit 0
+echo "--- who holds those pipes and sockets on this host: inode, pid, name, fd, r/w"
+# One find over every process's fds, matching the ends by name; the access
 # mode is the low two bits of the fd's flags. It runs as root under sudo, where
 # the driver that started this script may not signal it, so it bounds itself.
 $SUDO timeout 30 bash -c '
@@ -63,4 +83,4 @@ $SUDO timeout 30 bash -c '
     case $(( 8#${flags:-0} & 3 )) in 0) mode=r ;; 1) mode=w ;; *) mode=rw ;; esac
     echo "$target $pid $(cat "/proc/$pid/comm" 2>/dev/null) $fd $mode"
   done | sort
-' holders "$(printf '%s\n' "${pipes[@]}" | sort -u | tr '\n' ' ')"
+' holders "$(printf '%s\n' "${ends[@]}" | sort -u | tr '\n' ' ')"

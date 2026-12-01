@@ -1267,21 +1267,27 @@ function bashAnswer(command: string, stdin: string | undefined): Promise<Expect>
 /**
  * Print who holds each end of the stdin pipes a stuck machine write runs
  * through (stdin-holders.sh), giving it STUCK_HOLDERS_MS. It leads a process
- * group of its own, and the whole group goes when it runs out of time.
+ * group of its own, and the whole group goes when it runs out of time or the
+ * step ends first.
  */
-async function printStdinHolders(): Promise<void> {
+async function printStdinHolders(ended: AbortSignal): Promise<void> {
+  if (ended.aborted) return
   const child = spawn('bash', [join(SUITE_DIR, 'stdin-holders.sh')], {
     stdio: ['ignore', 'inherit', 'inherit'],
     detached: true,
   })
-  const late = setTimeout(() => {
-    process.stderr.write(`--- stdin holders: no answer in ${String(STUCK_HOLDERS_MS / 1000)}s\n`)
+  const stop = (): void => {
     try {
       if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
     } catch {
       // The group is gone already.
     }
+  }
+  const late = setTimeout(() => {
+    process.stderr.write(`--- stdin holders: no answer in ${String(STUCK_HOLDERS_MS / 1000)}s\n`)
+    stop()
   }, STUCK_HOLDERS_MS)
+  ended.addEventListener('abort', stop, { once: true })
   await new Promise<void>((resolve) => {
     child.on('close', () => {
       resolve()
@@ -1292,6 +1298,7 @@ async function printStdinHolders(): Promise<void> {
     })
   })
   clearTimeout(late)
+  ended.removeEventListener('abort', stop)
 }
 
 /**
@@ -1300,8 +1307,9 @@ async function printStdinHolders(): Promise<void> {
  * machines and who holds their stdin. A step that then hits its line
  * deadline says where it hung. Node keeps no stack of a pending promise, so
  * the resources stand in for the await chains the python runner prints.
+ * `ended` fires when the step ends, which stops a report still running.
  */
-async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
+async function sayWhereStuck(ws: Workspace, where: string, ended: AbortSignal): Promise<void> {
   process.stderr.write(
     `--- ${where}: still running after ${String(STUCK_STEP_MS / 1000)}s\n` +
       `--- ${where}: active resources ${process.getActiveResourcesInfo().join(' ')}\n`,
@@ -1324,7 +1332,7 @@ async function sayWhereStuck(ws: Workspace, where: string): Promise<void> {
       `--- ${where}: running ${String(record.id.pid)} on ${record.machine}: ${record.command}\n`,
     )
   }
-  await printStdinHolders()
+  await printStdinHolders(ended)
 }
 
 async function runStep(
@@ -1335,8 +1343,9 @@ async function runStep(
   sessionId?: string,
   handles?: RetainedHandles,
 ): Promise<string[]> {
+  const ended = new AbortController()
   const stuck = setTimeout(() => {
-    sayWhereStuck(ws, `${caseId} ${label}`).catch((error: unknown) => {
+    sayWhereStuck(ws, `${caseId} ${label}`, ended.signal).catch((error: unknown) => {
       process.stderr.write(`--- ${caseId} ${label}: the stuck report failed: ${String(error)}\n`)
     })
   }, STUCK_STEP_MS)
@@ -1355,6 +1364,7 @@ async function runStep(
     problems = await performStep(ws, caseId, label, step, sessionId, handles)
   } finally {
     clearTimeout(stuck)
+    ended.abort()
   }
   if (step.expect?.native_calls !== undefined) {
     const actual = nativeCalls(ws).slice(nativeBefore)
