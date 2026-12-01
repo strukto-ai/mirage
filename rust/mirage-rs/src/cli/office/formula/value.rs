@@ -8,7 +8,7 @@ pub(super) enum Cell {
     Number(f64),
     Text(Arc<str>),
     Bool(bool),
-    Error(&'static str),
+    Error(Arc<str>),
 }
 impl Cell {
     pub(super) fn text(&self) -> String {
@@ -44,7 +44,7 @@ impl Cell {
             _ => self.text(),
         }
     }
-    pub(super) fn number(&self) -> Result<f64, &'static str> {
+    pub(super) fn number(&self) -> Result<f64, &str> {
         match self {
             Self::Number(n) => Ok(*n),
             Self::Bool(b) => Ok(u8::from(*b) as f64),
@@ -55,14 +55,14 @@ impl Cell {
                 .ok()
                 .filter(|n| n.is_finite())
                 .ok_or("#VALUE!"),
-            Self::Error(e) => Err(*e),
+            Self::Error(e) => Err(e.as_ref()),
         }
     }
     pub(super) fn numeric(n: f64) -> Self {
         if n.is_finite() {
             Self::Number(n)
         } else {
-            Self::Error("#NUM!")
+            Self::Error("#NUM!".into())
         }
     }
     fn rank(&self) -> u8 {
@@ -121,14 +121,14 @@ impl Values {
         &self,
         other: &Self,
         budget: &mut usize,
-        f: impl Fn(&Cell, &Cell) -> Cell,
+        f: impl Fn(&Cell, &Cell, usize) -> Option<Cell>,
     ) -> Option<Self> {
         let rows = self.rows.max(other.rows);
         let cols = self.cols.max(other.cols);
         if [self.rows, other.rows].iter().any(|&n| n != 1 && n != rows)
             || [self.cols, other.cols].iter().any(|&n| n != 1 && n != cols)
         {
-            return Some(Self::one(Cell::Error("#VALUE!")));
+            return Some(Self::one(Cell::Error("#VALUE!".into())));
         }
         let size = rows.checked_mul(cols)?;
         *budget = budget.checked_sub(size)?;
@@ -138,7 +138,8 @@ impl Values {
                 let value = f(
                     self.get(r % self.rows, c % self.cols),
                     other.get(r % other.rows, c % other.cols),
-                );
+                    *budget,
+                )?;
                 if let Cell::Text(s) = &value {
                     *budget = budget.checked_sub(s.len())?;
                 }
@@ -165,6 +166,32 @@ pub(super) fn comparison(operator: &str, cmp: Ordering) -> bool {
     }
 }
 
+pub(super) fn concatenate(a: &Cell, b: &Cell, remaining: usize) -> Option<Cell> {
+    use std::borrow::Cow;
+    fn text(c: &Cell) -> Cow<'_, str> {
+        if let Cell::Text(s) = c {
+            Cow::Borrowed(s)
+        } else {
+            Cow::Owned(c.text())
+        }
+    }
+    for c in [a, b] {
+        if matches!(c, Cell::Error(_)) {
+            return Some(c.clone());
+        }
+    }
+    let a = text(a);
+    let b = text(b);
+    let len = a.len().checked_add(b.len())?;
+    if len > remaining {
+        return None;
+    }
+    let mut out = String::with_capacity(len);
+    out.push_str(&a);
+    out.push_str(&b);
+    Some(Cell::Text(out.into()))
+}
+
 pub(super) fn binary(op: &str, a: &Cell, b: &Cell) -> Cell {
     if let Cell::Error(_) = a {
         return a.clone();
@@ -172,26 +199,17 @@ pub(super) fn binary(op: &str, a: &Cell, b: &Cell) -> Cell {
     if let Cell::Error(_) = b {
         return b.clone();
     }
-    if op == "&" {
-        let mut s = a.text();
-        let other = b.text();
-        if s.len().saturating_add(other.len()) > 32767 {
-            return Cell::Error("#VALUE!");
-        }
-        s.push_str(&other);
-        return Cell::Text(s.into());
-    }
     if matches!(op, "=" | "<>" | "<" | ">" | "<=" | ">=") {
         return Cell::Bool(comparison(op, a.compare(b)));
     }
     let (Ok(x), Ok(y)) = (a.number(), b.number()) else {
-        return Cell::Error("#VALUE!");
+        return Cell::Error("#VALUE!".into());
     };
     Cell::numeric(match op {
         "+" => x + y,
         "-" => x - y,
         "*" => x * y,
-        "/" if y == 0. => return Cell::Error("#DIV/0!"),
+        "/" if y == 0. => return Cell::Error("#DIV/0!".into()),
         "/" => x / y,
         _ => x.powf(y),
     })

@@ -816,12 +816,28 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
     } else {
         typed.clone()
     };
+    if let Target::Comment(_, n) = goal {
+        let list = sheet_comments(book, &entry.part).await;
+        if list.is_empty() {
+            return Err(Fail::of(format!(
+                "comment[{n}] not found (sheet has no comments)"
+            )));
+        }
+        let comment = n
+            .checked_sub(1)
+            .and_then(|i| list.get(i))
+            .ok_or_else(|| Fail::of(format!("comment[{n}] not found")))?;
+        return Ok(comment_node(&shown, comment, n));
+    }
     let mut grid = Grid::load(book, &entry.part).await;
     let preview_cell = match &goal {
         Target::Cell(_, at) | Target::Run(_, at, _) => Some(*at),
         _ => None,
     };
-    grid.calculate(doc, book, index, preview_cell).await;
+    let mut inputs = formula::InputCache::default();
+    grid.calculate(doc, book, index, preview_cell, &mut inputs)
+        .await;
+    inputs.release(book);
     Ok(match goal {
         Target::Workbook => unreachable!("the workbook is answered above"),
         Target::Sheet(_) => doc.sheet_node(&grid, index, &format!("/{shown}"), depth),
@@ -845,19 +861,7 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
                 depth,
             )
         }
-        Target::Comment(_, n) => {
-            let list = sheet_comments(book, &entry.part).await;
-            if list.is_empty() {
-                return Err(Fail::of(format!(
-                    "comment[{n}] not found (sheet has no comments)"
-                )));
-            }
-            let comment = n
-                .checked_sub(1)
-                .and_then(|i| list.get(i))
-                .ok_or_else(|| Fail::of(format!("comment[{n}] not found")))?;
-            comment_node(&shown, comment, n)
-        }
+        Target::Comment(..) => unreachable!("comment lookup is answered before reading cells"),
         Target::Run(_, (r, c), n) => {
             let at = format!("{}{r}", col_name(c));
             let cell = grid
@@ -887,13 +891,15 @@ async fn scope<'d>(book: &mut Book<'_>, doc: &'d Doc) -> Scope<'d> {
     let mut grids = Vec::new();
     let mut notes = Vec::new();
     let mut tables = Vec::new();
+    let mut inputs = formula::InputCache::default();
     for (index, entry) in doc.sheets.iter().enumerate() {
         let mut grid = Grid::load(book, &entry.part).await;
-        grid.calculate(doc, book, index, None).await;
+        grid.calculate(doc, book, index, None, &mut inputs).await;
         grids.push(grid);
         notes.push(sheet_comments(book, &entry.part).await);
         tables.push(read::tables(book, &entry.part).await);
     }
+    inputs.release(book);
     Scope {
         doc,
         grids,
