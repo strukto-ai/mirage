@@ -808,7 +808,10 @@ export const PIPE_SIGNAL = 13
  *
  * Each process whose environment holds the tag, found through `/proc`,
  * gets `signum`, and what still runs a second later gets KILL, so a
- * program that ignores it stops too. The tag is matched as a whole entry,
+ * program that ignores it stops too. That second watches only the
+ * processes signalled, and one more scan before the KILL finds what the
+ * run started meanwhile, so the wait does not grow with the number of
+ * processes the machine runs. The tag is matched as a whole entry,
  * so `w1:9` never stops the run of `w1:90`. The line exits 0 once it
  * stopped them and `NOT_RUNNING_STATUS` when there were none. It looks tr and
  * grep up on its own PATH (`TOOLS_PATH`) and exits 127 without them, so it
@@ -853,8 +856,9 @@ export function stopLine(process: string, signum = 15, root: MachinePid | null =
   const own = hangup && root !== null ? `z=${String(root.pid)}; sid $z && s=$q || g=1; ` : ''
   const end = hangup
     ? 'kill -CONT $l 2>/dev/null; exit 0'
-    : 'for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; left || exit 0; ' +
-      'done; [ -z "$f" ] || exit 1; kill -KILL $l 2>/dev/null; true'
+    : 'for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.1; alive || break; ' +
+      'done; last || exit 0; [ -z "$f" ] || exit 1; ' +
+      'kill -KILL $l 2>/dev/null; true'
   const groups = hangup
     ? ''
     : `c=${singleQuote(tagCgroup(process))}; ` +
@@ -876,6 +880,8 @@ export function stopLine(process: string, signum = 15, root: MachinePid | null =
     't=${t##*")"}; set -- $t; q=$4; }; ' +
     'up() { read -r t 2>/dev/null < "/proc/$1/stat" || return 1; ' +
     't=${t##*")"}; set -- $t; [ "$1" != Z ] && [ "$1" != X ]; }; ' +
+    'alive() { for p in $l; do up $p && return 0; done; return 1; }; ' +
+    'last() { left; }; ' +
     own +
     'left() { a=; l=; for p in /proc/[0-9]*; do ' +
     'tr \'\\000\' \'\\n\' < "$p/environ" 2>/dev/null | grep -qxF "$m" ' +
@@ -890,7 +896,8 @@ export function stopLine(process: string, signum = 15, root: MachinePid | null =
     `left() { o=$(${DARWIN_PS}) || { [ -n "$l" ] || exit 1; f=1; return 0; }; f=; ` +
     `k=$(printf '%s\\n' "$o" | M="$m" R="$r" K="$k" awk ` +
     `'${darwinRuns(true, 'ids')}'); r=; l=; ` +
-    'for w in $k; do l="$l ${w%%@*}"; done; [ -n "$l" ]; }; fi; ' +
+    'for w in $k; do l="$l ${w%%@*}"; done; [ -n "$l" ]; }; ' +
+    'alive() { left; }; last() { [ -n "$l" ]; }; fi; ' +
     `left || { [ -z "$h" ] || exit 0; exit ${String(NOT_RUNNING_STATUS)}; }; ` +
     `kill -${String(signum)} $l 2>/dev/null; ${end}`
   )

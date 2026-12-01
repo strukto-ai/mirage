@@ -399,22 +399,56 @@ def test_the_stop_line_ends_a_run_that_ignores_term(path):
     assert program.stdout is not None
     try:
         assert program.stdout.readline() == b"ready\n"
-        # Waiting out a program that ignores TERM, the stop line scans every
-        # process's environment up to ten more times before it kills, each
-        # scan a `tr` and a `grep` per process, so on a busy runner (one
-        # tracing coverage on every core) it took past 10 s. The bound only
-        # catches a stop line that never returns.
         done = subprocess.run(
             ["/bin/sh", "-c", stop_line(tag)],
             env=dict(os.environ) if path is None else {"PATH": path},
             check=False,
-            timeout=60,
+            timeout=10,
         )
         assert done.returncode == 0
         assert program.wait(timeout=5) == -9
     finally:
         if program.poll() is None:
             program.kill()
+        program.stdout.close()
+
+
+# A program may answer TERM by starting another process of the run and
+# exiting: the stop line's wait ends with the processes it signalled, and
+# its scan before the KILL still finds what was started meanwhile.
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc")
+def test_the_stop_line_kills_what_the_run_started_after_term():
+    tag = f"{uuid.uuid4().hex}:9"
+    program = subprocess.Popen(
+        [
+            "/bin/sh",
+            "-c",
+            "trap 'sh -c \"$1\" & exit 0' TERM; "
+            "echo ready; while :; do sleep 1; done",
+            "sh",
+            'echo $$; trap "" TERM; while :; do sleep 1; done',
+        ],
+        env={**os.environ, PROCESS: tag},
+        stdout=subprocess.PIPE,
+    )
+    assert program.stdout is not None
+    started = 0
+    try:
+        assert program.stdout.readline() == b"ready\n"
+        done = subprocess.run(
+            ["/bin/sh", "-c", stop_line(tag)], check=False, timeout=10
+        )
+        started = int(program.stdout.readline())
+        deadline = time.monotonic() + 5
+        while not _ended(started) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert [done.returncode, _ended(started)] == [0, True]
+    finally:
+        if started and not _ended(started):
+            os.kill(started, 9)
+        if program.poll() is None:
+            program.kill()
+        program.wait(timeout=5)
         program.stdout.close()
 
 

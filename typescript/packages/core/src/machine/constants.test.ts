@@ -396,6 +396,54 @@ describe.skipIf(!existsSync('/proc/self'))('stopLine', () => {
     15_000,
   )
 
+  // A program may answer TERM by starting another process of the run and
+  // exiting: the stop line's wait ends with the processes it signalled, and
+  // its scan before the KILL still finds what was started meanwhile.
+  it('kills what the run started after TERM', async () => {
+    const tag = `${crypto.randomUUID().replaceAll('-', '')}:9`
+    const program = spawn(
+      '/bin/sh',
+      [
+        '-c',
+        'trap \'sh -c "$1" & exit 0\' TERM; echo ready; while :; do sleep 1; done',
+        'sh',
+        'echo $$; trap "" TERM; while :; do sleep 1; done',
+      ],
+      { env: { ...process.env, [PROCESS]: tag } },
+    )
+    let said = ''
+    const lines = (count: number): Promise<string[]> =>
+      new Promise((resolve) => {
+        const check = (): void => {
+          const got = said.split('\n')
+          if (got.length > count) {
+            program.stdout.off('data', grow)
+            resolve(got)
+          }
+        }
+        const grow = (chunk: Buffer): void => {
+          said += chunk.toString()
+          check()
+        }
+        program.stdout.on('data', grow)
+        check()
+      })
+    let started = 0
+    try {
+      await lines(1)
+      const done = spawnSync('/bin/sh', ['-c', stopLine(tag)], { timeout: 10_000 })
+      started = Number((await lines(2))[1])
+      const deadline = Date.now() + 5_000
+      while (!ended(started) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect([done.status, ended(started)]).toEqual([0, true])
+    } finally {
+      if (started > 0 && !ended(started)) process.kill(started, 'SIGKILL')
+      program.kill('SIGKILL')
+    }
+  }, 15_000)
+
   // A hangup reaches only what is still in the run's session, and nothing is
   // killed after it: a setsid daemon and a child that ignores HUP keep
   // running, as a dropped terminal leaves them.
