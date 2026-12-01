@@ -955,6 +955,45 @@
         "stdout": "0.010000000000000009\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_numeric_row_filters_use_formula_values",
+      "seq": 13600073,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/rates.xlsx >/dev/null && officecli add /scratch/rates.xlsx /Sheet1 --type row --prop cols=2 --prop c1=Rate --prop c2=Description >/dev/null && officecli set /scratch/rates.xlsx /Sheet1/B2 --prop value=Example >/dev/null && officecli set /scratch/rates.xlsx /Sheet1/A2 --prop formula=1/2 --prop numberformat=0% >/dev/null && officecli query /scratch/rates.xlsx 'row[Rate>1]' && officecli query /scratch/rates.xlsx 'row[Rate>0.1]' | grep -o 'Rate=[^ ]*'",
+      "expect": {
+        "exit": 0,
+        "stdout": "Rate=0.5\n",
+        "stderr": "No matches. Run 'officecli help xlsx query' for selector syntax.\n"
+      }
+    },
+    {
+      "id": "office_raw_xml_suffix_selects_package_part",
+      "seq": 13600074,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/part-name.xlsx >/dev/null && officecli add /scratch/part-name.xlsx / --type sheet --prop name=Data.xml >/dev/null && officecli raw /scratch/part-name.xlsx /Data.xml",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Unknown part: /Data.xml. The path was treated as a zip-internal URI but no matching part exists in the package. Use semantic paths (/workbook, /Sheet1, /chart[N]) for stable identification.\n"
+      }
+    },
+    {
+      "id": "office_uncached_and_stored_formula_error_types",
+      "seq": 13600075,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/errtypes.xlsx >/dev/null && mkdir -p /scratch/errparts/xl/worksheets && cd /scratch/errparts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>1/0</f></c><c r=\"B1\" t=\"e\"><f>1/0</f><v>#DIV/0!</v></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/errtypes.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/errtypes.xlsx /Sheet1/A1 | grep -o 'type=[^ ]*' && officecli query /scratch/errtypes.xlsx 'cell[type=Error]' | cut -d' ' -f1",
+      "expect": {
+        "exit": 0,
+        "stdout": "type=String\n/Sheet1/B1\n",
+        "stderr": ""
+      }
     }
   ]
 }
