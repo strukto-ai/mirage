@@ -437,6 +437,7 @@
     "_drop": "end_tree drains a stopping child's output with a reader task per asyncio StreamReader; Node drops a stream's data by resuming it with no listener.",
     "_extra_channel": "run_program's extra_input makes a real pipe with os.pipe and hands its read end through pass_fds; Node cannot make a pipe, so spawnWithInput relays one through sh.",
     "_spawn": "run_program and open_program_pipe share one loop.subprocess_exec spawn that keeps the transport stop_tree closes; Node's spawn hands back a ChildProcess whose streams close themselves.",
+    "_spawn_through_cancel": "asyncio connects a child's pipes after the child already runs, and a cancel in that wait kills it outright, so run_program lets the start finish first; Node's spawn is synchronous, so runProgram has no such wait.",
     "_write_all": "A thread fills _extra_channel's pipe so data larger than it holds never blocks the loop; Node writes its channel as a stream."
    },
    "typescript_only": {
