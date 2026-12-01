@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import type { AddressInfo, Server } from 'node:net'
 import { debuglog } from 'node:util'
 import { TiDBFilesystemAccessor } from '../../../src/accessor/tidb_filesystem.ts'
 import { PathSpec } from '../../../src/types.ts'
@@ -57,20 +57,23 @@ function listenOn(
   host: string,
 ): Promise<string | null> {
   return new Promise((resolve) => {
+    const listening = (): void => {
+      server.off('error', refused)
+      resolve(null)
+    }
     const refused = (err: NodeJS.ErrnoException): void => {
+      server.off('listening', listening)
       resolve(err.code ?? String(err))
     }
     server.once('error', refused)
-    server.listen(port, host, () => {
-      server.off('error', refused)
-      resolve(null)
-    })
+    server.once('listening', listening)
+    server.listen(port, host)
   })
 }
 
-const PORT_ATTEMPTS = 20
+export const PORT_ATTEMPTS = 20
 
-function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
+export function closeServer(server: Server): Promise<void> {
   return new Promise((resolve) =>
     server.close(() => {
       resolve()

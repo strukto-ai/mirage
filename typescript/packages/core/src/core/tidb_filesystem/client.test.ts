@@ -12,10 +12,16 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { createServer } from 'node:net'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createServer, type AddressInfo, type Server } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TiDBFilesystemAccessor } from '../../accessor/tidb_filesystem.ts'
-import { makeAccessor, serve, type FakeDrive9 } from '../../../tests/core/tidb_filesystem/drive9.ts'
+import {
+  closeServer,
+  FakeDrive9,
+  makeAccessor,
+  PORT_ATTEMPTS,
+  serve,
+} from '../../../tests/core/tidb_filesystem/drive9.ts'
 import { setCurrentEvaluation } from '../../context/session_context.ts'
 import { ByteSpool } from '../../io/spool.ts'
 import { EvaluationContext } from '../../workspace/evaluation.ts'
@@ -251,6 +257,34 @@ async function hasLoopback6(): Promise<boolean> {
   return ok
 }
 
+function portOf(server: Server): number {
+  return (server.address() as AddressInfo).port
+}
+
+// Listen on [::1] at each of the fake's first `times` ports just before the
+// fake does, as another process holding them would.
+function holdLoopback6(fake: FakeDrive9, times: number): Server[] {
+  const held: Server[] = []
+  const loopback6 = (fake as unknown as { loopback6: Server }).loopback6
+  const listen = loopback6.listen.bind(loopback6) as (
+    port: number,
+    host: string,
+    done: () => void,
+  ) => Server
+  vi.spyOn(loopback6, 'listen').mockImplementation(((
+    port: number,
+    host: string,
+    done: () => void,
+  ) => {
+    if (held.length === times) return listen(port, host, done)
+    const holder = createServer()
+    held.push(holder)
+    holder.listen(port, '::1', () => listen(port, host, done))
+    return loopback6
+  }) as never)
+  return held
+}
+
 // The objects' `localhost` resolves to ::1 first on most hosts. A fake that
 // held only 127.0.0.1 let another process's listener on [::1] at its port take
 // the object reads and reset them (a part read of an append failed with
@@ -263,5 +297,34 @@ describe('the drive9 fake', () => {
     const port = drive9.objectUrl.slice(drive9.objectUrl.lastIndexOf(':') + 1)
     const res = await fetch(`http://[::1]:${port}/s3/objects/root/o.bin`)
     expect([res.status, new TextDecoder().decode(await res.arrayBuffer())]).toEqual([200, 'object'])
+  })
+
+  it('takes another port when [::1] holds its own', async (ctx) => {
+    if (!(await hasLoopback6())) ctx.skip()
+    const fake = new FakeDrive9()
+    const held = holdLoopback6(fake, 1)
+    await fake.start()
+    try {
+      expect(held).toHaveLength(1)
+      expect(held.map((holder) => `http://127.0.0.1:${String(portOf(holder))}`)).not.toContain(
+        fake.url,
+      )
+    } finally {
+      await fake.close()
+      await Promise.all(held.map(closeServer))
+    }
+  })
+
+  it('gives up once [::1] holds every port it tries', async (ctx) => {
+    if (!(await hasLoopback6())) ctx.skip()
+    const fake = new FakeDrive9()
+    const held = holdLoopback6(fake, PORT_ATTEMPTS)
+    try {
+      await expect(fake.start()).rejects.toThrow('EADDRINUSE')
+      expect(held).toHaveLength(PORT_ATTEMPTS)
+      expect((fake as unknown as { server: Server }).server.listening).toBe(false)
+    } finally {
+      await Promise.all(held.map(closeServer))
+    }
   })
 })
