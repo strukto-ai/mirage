@@ -495,6 +495,7 @@ async def _run_program(
                     io.exit_code,
                     stdin,
                     call_stack,
+                    sink,
                     all_stdout,
                     merged_io,
                 )
@@ -609,6 +610,7 @@ async def _unwound(
         code,
         stdin,
         call_stack,
+        sink,
         all_stdout,
         merged_io,
     )
@@ -626,6 +628,7 @@ async def _exit_shell(
     code: int,
     stdin: ByteSource | None,
     call_stack: CallStack | None,
+    sink: JobConsole | None,
     all_stdout: list[Any],
     merged_io: IOResult,
 ) -> IOResult:
@@ -638,11 +641,15 @@ async def _exit_shell(
         code (int): the status it ends with.
         stdin (ByteSource | None): its standard input.
         call_stack (CallStack | None): its frames.
+        sink (JobConsole | None): where its output goes as it is
+            written, the action's too.
         all_stdout (list[Any]): its output so far, extended in place.
         merged_io (IOResult): its result so far.
     """
     session = context.session
-    cleanup = await run_exit_trap(execute_fn, session, code, stdin, call_stack)
+    cleanup = await run_exit_trap(
+        execute_fn, session, code, stdin, call_stack, sink
+    )
     if cleanup is None:
         merged_io.exit_code = code
         return merged_io

@@ -18,6 +18,7 @@ from typing import Any
 from mirage.io import IOResult
 from mirage.io.types import ByteSource
 from mirage.shell.call_stack import CallStack
+from mirage.shell.console import JobConsole
 from mirage.shell.errors import ExitSignal, ReturnSignal
 from mirage.workspace.executor.builtins.shared import (
     builtin_error,
@@ -102,10 +103,15 @@ async def handle_exit(
     execute_fn: Callable[..., Any] | None = None,
     stdin: ByteSource | None = None,
     call_stack: CallStack | None = None,
+    sink: JobConsole | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
-    """Exit the shell, with bash's argument checks, running its EXIT
-    action first, where ``exit`` was called: a function's locals and
-    ``$1`` are still in scope, as they are for bash's.
+    """Exit the shell, with bash's argument checks. In a function, or a
+    ``( )`` or compound command forked as a stage or job, its EXIT action
+    runs first, where ``exit`` was called, under the redirections in
+    effect there: a function's locals and ``$1`` are still in scope, as
+    they are for bash's. Anywhere else, a ``$( )`` included, the shell
+    unwinds those redirections first, and the line loop it unwinds to
+    runs the action.
 
     Args:
         args (list[str]): words after the command name; at most one,
@@ -116,6 +122,8 @@ async def handle_exit(
         stdin (ByteSource | None): the shell's standard input, which
             the action reads.
         call_stack (CallStack | None): the frames ``exit`` was called in.
+        sink (JobConsole | None): where the shell writes as it runs,
+            which the action writes to as well.
     """
     args = numeric_operands(args)
     err = b""
@@ -132,7 +140,13 @@ async def handle_exit(
     else:
         bare = session._trap_status
         code = (bare if bare is not None else session.last_exit_code) % 256
-    cleanup = await run_exit_trap(execute_fn, session, code, stdin, call_stack)
+    if call_stack is None or (
+        call_stack.function_depth == 0 and not call_stack.paren
+    ):
+        raise ExitSignal(code, stderr=err)
+    cleanup = await run_exit_trap(
+        execute_fn, session, code, stdin, call_stack, sink
+    )
     if cleanup is None:
         raise ExitSignal(code, stderr=err)
     written = await cleanup.materialize_stdout()
@@ -245,6 +259,7 @@ async def exit_builtin(call: BuiltinCall) -> Result:
         call.execute_fn,
         call.stdin,
         call.call_stack,
+        call.sink,
     )
 
 

@@ -426,6 +426,7 @@ async function runProgram(
           io.exitCode,
           stdin,
           callStack,
+          sink,
           allStdout,
           mergedIo,
         )
@@ -522,15 +523,16 @@ async function unwound(
   mergedIo = await mergedIo.merge(
     new IOResult({ exitCode: code, stderr: looped ? err.io.stderr : err.stderr }),
   )
-  mergedIo = await exitShell(executeFn, context, code, stdin, callStack, allStdout, mergedIo)
+  mergedIo = await exitShell(executeFn, context, code, stdin, callStack, sink, allStdout, mergedIo)
   recordStatus(session, mergedIo.exitCode)
   return [false, mergedIo, new ExecutionNode({ command: 'exit', exitCode: mergedIo.exitCode })]
 }
 
 /**
  * End this shell with `code`, running its EXIT action after what it wrote
- * (`allStdout`, extended in place), and return its result with the status
- * the shell ends with.
+ * (`allStdout`, extended in place), writing where `sink` takes the shell's
+ * output as it runs, and return its result with the status the shell ends
+ * with.
  */
 async function exitShell(
   executeFn: ExecuteFn | null,
@@ -538,11 +540,12 @@ async function exitShell(
   code: number,
   stdin: ByteSource | null,
   callStack: CallStack | null,
+  sink: JobConsole | null,
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
 ): Promise<IOResult> {
   const session = context.session
-  const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack)
+  const cleanup = await runExitTrap(executeFn, session, code, stdin, callStack, sink)
   if (cleanup === null) {
     mergedIo.exitCode = code
     return mergedIo

@@ -16,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import { IOResult, materialize } from '../../../../io/types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
 import { CallStack } from '../../../../shell/call_stack.ts'
+import { Terminal, type JobConsole } from '../../../../shell/console/index.ts'
 import { ExitSignal } from '../../../../shell/errors.ts'
 import { SessionState } from '../../../session/session.ts'
 import { ReturnSignal } from '../../../../shell/errors.ts'
@@ -74,6 +75,50 @@ describe('control builtins', () => {
     expect(DEC.decode((err as ExitSignal).stderr)).toBe(
       'bash: exit: abc: numeric argument required\nwarn\n',
     )
+  })
+
+  // bash -c unwinds the redirections around `exit` before the EXIT action
+  // runs (`exit 7 >&2` prints it on stdout), a `$( )` too, so there the
+  // action is left to the line loop the exit unwinds to.
+  it('exit outside a function or subshell leaves the action', async () => {
+    const session = new SessionState({ sessionId: 's1' })
+    session.exitTrap = 'echo cleanup'
+    const seen: string[] = []
+    const executeFn: ExecuteFn = (line) => {
+      seen.push(line)
+      return Promise.resolve(new IOResult())
+    }
+    for (const frames of [new CallStack(), new CallStack().fork(true, false)]) {
+      const err: unknown = await handleExit(['7'], session, executeFn, null, frames).catch(
+        (thrown: unknown) => thrown,
+      )
+      expect((err as ExitSignal).exitCode).toBe(7)
+    }
+    expect([seen, session.exitTrap]).toEqual([[], 'echo cleanup'])
+  })
+
+  // In a `( )` the action runs where `exit` was called, under the
+  // redirections in effect there (`(trap 'echo T' EXIT; exit 7 >&2)` prints T
+  // on stderr), writing through the builtin's sink.
+  it('exit in a subshell runs the action under its redirections', async () => {
+    const session = new SessionState({ sessionId: 's1' })
+    session.exitTrap = 'echo cleanup'
+    const sink = new Terminal()
+    const seen: [string, JobConsole | undefined][] = []
+    const executeFn: ExecuteFn = (line, opts) => {
+      seen.push([line, opts.sink])
+      return Promise.resolve(new IOResult())
+    }
+    const err: unknown = await handleExit(
+      ['7'],
+      session,
+      executeFn,
+      null,
+      new CallStack().fork(true, true),
+      sink,
+    ).catch((thrown: unknown) => thrown)
+    expect((err as ExitSignal).exitCode).toBe(7)
+    expect(seen).toEqual([['echo cleanup', sink]])
   })
 
   it('bare exit in the action keeps the ending status', async () => {
