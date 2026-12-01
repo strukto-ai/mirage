@@ -1216,6 +1216,63 @@ describe('workspaces router', () => {
     await app.close()
   })
 
+  it('clone and load start at an override system_time', async () => {
+    const app = buildApp()
+    await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces',
+      payload: { id: 'src-t', config: { ...RAM, system_time: '2026-03-02T09:00:00Z' } },
+    })
+    const later = { override: { system_time: '2026-07-01T21:58:17Z' } }
+    const kept = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces/src-t/clone',
+      payload: {},
+    })
+    expect(kept.json<{ system_time: string }>().system_time).toBe('2026-03-02T09:00:00Z')
+    const moved = await app.inject({
+      method: 'POST',
+      url: '/v1/workspaces/src-t/clone',
+      payload: later,
+    })
+    expect(moved.statusCode).toBe(201)
+    expect(moved.json<{ system_time: string }>().system_time).toBe('2026-07-01T21:58:17Z')
+    const loaded = await upload(app, await download(app, 'src-t'), later)
+    expect(loaded.statusCode).toBe(201)
+    expect(loaded.json<{ system_time: string }>().system_time).toBe('2026-07-01T21:58:17Z')
+    for (const made of [moved, loaded]) {
+      const ran = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${made.json<{ id: string }>().id}/shell`,
+        payload: { command: 'date -u +%F' },
+      })
+      expect(ran.json<{ stdout: string }>().stdout).toBe('2026-07-01\n')
+    }
+    await app.close()
+  })
+
+  it.each(['yesterday', 1782943097])(
+    'clone and load 400 for an override system_time of %s',
+    async (value) => {
+      const app = buildApp()
+      await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { id: 'src-b', config: RAM },
+      })
+      const bad = { override: { system_time: value } }
+      const cloned = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces/src-b/clone',
+        payload: bad,
+      })
+      expect(cloned.statusCode).toBe(400)
+      const loaded = await upload(app, await download(app, 'src-b'), bad)
+      expect(loaded.statusCode).toBe(400)
+      await app.close()
+    },
+  )
+
   it('POST /v1/workspaces/:id/clone 400s for a bad secrets override', async () => {
     // The clone route was the last one answering 500 where create,
     // load and the historical clone all answer 400.
@@ -2113,6 +2170,44 @@ describe('MCP CLIs in a create', () => {
         : null
     }
   }
+
+  it('a clone keeps a redacted MCP CLI and a load takes its fresh config', async () => {
+    const { TOKEN, servedMcp } = await fixture()
+    const fake = await servedMcp()
+    const app = buildApp()
+    try {
+      const entry = mcpEntry(fake.url, TOKEN)
+      const made = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces',
+        payload: { id: 'mcp-src', config: { ...RAM, clis: { fx: entry } } },
+      })
+      expect(made.statusCode, made.body).toBe(201)
+      const cloned = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces/mcp-src/clone',
+        payload: {},
+      })
+      expect(cloned.statusCode, cloned.body).toBe(201)
+      const swapped = await app.inject({
+        method: 'POST',
+        url: '/v1/workspaces/mcp-src/clone',
+        payload: { override: { clis: { fx: entry } } },
+      })
+      expect(swapped.statusCode, swapped.body).toBe(201)
+      const tar = await download(app, 'mcp-src')
+      expect((await upload(app, tar)).statusCode).toBe(400)
+      const loaded = await upload(app, tar, { override: { clis: { fx: entry } } })
+      expect(loaded.statusCode, loaded.body).toBe(201)
+      for (const res of [cloned, swapped, loaded]) {
+        const ran = await run(app, res.json<{ id: string }>().id, 'fx list-items')
+        expect(ran.stdout).toBe('apple\nbanana\n')
+      }
+    } finally {
+      await app.close()
+      await fake.close()
+    }
+  })
 
   it('never reaches a server a policy refuses', async () => {
     const { TOKEN, servedMcp } = await fixture()

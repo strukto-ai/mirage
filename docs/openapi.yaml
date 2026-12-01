@@ -6735,6 +6735,8 @@ components:
               type: object
             - type: 'null'
           title: Override
+          description: Configuration overrides for the clone, including the mounts to swap, the
+            `clis` entries whose `config` to use and the `system_time` its clock starts at.
       additionalProperties: false
       type: object
       title: CloneWorkspaceRequest
@@ -8475,7 +8477,8 @@ components:
         override:
           type: object
           description: Configuration overrides for the restored workspace, including credentials
-            redacted from the snapshot.
+            redacted from the snapshot (`secrets`, and `clis` entries whose `config` to use) and the
+            `system_time` its clock starts at.
     Explanation:
       type: object
       description: Policy evaluation for a request without executing it. Returned when `explain=true`.

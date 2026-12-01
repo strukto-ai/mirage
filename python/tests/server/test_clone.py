@@ -15,9 +15,13 @@
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from mirage import Mount, MountMode, Workspace
+from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.config import Context
+from mirage.commands.spec.types import CommandSpec
+from mirage.io import IOResult
 from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.secrets.errors import SecretsError
 from mirage.secrets.registry import register_secrets
@@ -25,6 +29,8 @@ from mirage.secrets.types import ResolvedSecret
 from mirage.server.clone import (
     build_override_mounts,
     clone_workspace_with_override,
+    override_clis,
+    override_system_time,
 )
 from mirage.types import Limit
 from mirage.utils.clock import ManualClock
@@ -318,6 +324,84 @@ async def test_a_clone_runs_on_the_source_clock():
             await cloned.close()
     finally:
         await src.close()
+
+
+@pytest.mark.asyncio
+async def test_an_override_system_time_starts_the_clone_there():
+    src = Workspace(
+        {"/": RAMVFS()},
+        mode=MountMode.WRITE,
+        clock=ManualClock(),
+        system_time="2026-03-02T09:00:00Z",
+    )
+    try:
+        kept = await clone_workspace_with_override(src, None)
+        moved = await clone_workspace_with_override(
+            src, {"system_time": "2026-07-01T21:58:17Z"}
+        )
+        try:
+            assert kept.system_time == "2026-03-02T09:00:00Z"
+            assert moved.system_time == "2026-07-01T21:58:17Z"
+            result = await moved.shell("date -u +%FT%T")
+            assert await result.stdout_str() == "2026-07-01T21:58:17\n"
+        finally:
+            await kept.close()
+            await moved.close()
+    finally:
+        await src.close()
+
+
+@pytest.mark.parametrize("value", ["yesterday", 1782943097])
+def test_an_override_system_time_must_be_an_instant(value):
+    with pytest.raises(ValueError):
+        override_system_time({"system_time": value})
+
+
+def test_an_override_without_system_time_keeps_the_recorded_one():
+    assert override_system_time(None) is None
+    assert override_system_time({"mounts": {}}) is None
+
+
+class TokenConfig(BaseModel):
+    token: SecretStr
+
+
+async def _say_token(accessor, paths, texts, ctx: Context):
+    return f"{accessor.config.token.get_secret_value()}\n".encode(), IOResult()
+
+
+TOKEN_CLI = CLI(
+    spec=CommandSpec(name="tok", subcommands=(CommandSpec(name="say"),)),
+    handlers={"say": CLIHandler(fn=_say_token)},
+    config_model=TokenConfig,
+)
+
+
+@pytest.mark.asyncio
+async def test_a_clone_keeps_a_cli_whose_secret_was_redacted():
+    src = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    src.register_cli("tok", TOKEN_CLI, config={"token": "sek"})
+    try:
+        kept = await clone_workspace_with_override(src, None)
+        swapped = await clone_workspace_with_override(
+            src, {"clis": {"tok": {"config": {"token": "new"}}}}
+        )
+        try:
+            assert (await kept.shell("tok say")).stdout == b"sek\n"
+            assert (await swapped.shell("tok say")).stdout == b"new\n"
+        finally:
+            await kept.close()
+            await swapped.close()
+    finally:
+        await src.close()
+
+
+@pytest.mark.parametrize(
+    "value", [["tok"], {"tok": "new"}, {"tok": {"token": "new"}}]
+)
+def test_override_clis_entries_need_a_config(value):
+    with pytest.raises(ValueError):
+        override_clis({"clis": value})
 
 
 class LiveRAM(RAMVFS):
