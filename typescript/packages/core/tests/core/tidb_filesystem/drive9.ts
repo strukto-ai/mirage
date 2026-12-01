@@ -49,6 +49,33 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data))
 }
 
+// Listen on `host` at `port`, answering the error code that refused it, or
+// null once listening.
+function listenOn(
+  server: ReturnType<typeof createServer>,
+  port: number,
+  host: string,
+): Promise<string | null> {
+  return new Promise((resolve) => {
+    const refused = (err: NodeJS.ErrnoException): void => {
+      resolve(err.code ?? String(err))
+    }
+    server.once('error', refused)
+    server.listen(port, host, () => {
+      server.off('error', refused)
+      resolve(null)
+    })
+  })
+}
+
+function closeServer(server: ReturnType<typeof createServer>): Promise<void> {
+  return new Promise((resolve) =>
+    server.close(() => {
+      resolve()
+    }),
+  )
+}
+
 /**
  * A drive9 file system on a local port, for tests that need the wire. Answers
  * the calls the tidb_filesystem mount makes the way drive9-server does
@@ -88,27 +115,42 @@ export class FakeDrive9 {
   // A client that hangs up mid-request, as a stopped upload does while a part
   // is held (`partDelay`), leaves a body that can no longer be read and no
   // one to answer; any other failure is the fake's own and still surfaces.
-  private readonly server = createServer((req, res) => {
+  private readonly handle = (req: IncomingMessage, res: ServerResponse): void => {
     this.route(req, res).catch((err: unknown) => {
       if ((err as NodeJS.ErrnoException).code !== 'ECONNRESET') throw err
       log('%s %s: the client hung up', req.method, req.url)
     })
-  })
+  }
+
+  private readonly server = createServer(this.handle)
+  // The objects' `localhost` resolves to ::1 first on most hosts, so the fake
+  // listens there too, at the same port: a listener another process holds on
+  // [::1] at that port would otherwise take the object requests and reset
+  // them. A port taken on ::1 is given up for another; a host with no IPv6
+  // loopback has only 127.0.0.1. Mirrors Python's serve.
+  private readonly loopback6 = createServer(this.handle)
 
   async start(): Promise<this> {
-    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve))
-    const { port } = this.server.address() as AddressInfo
-    this.url = `http://127.0.0.1:${String(port)}`
-    this.objectUrl = `http://localhost:${String(port)}`
-    return this
+    for (;;) {
+      await listenOn(this.server, 0, '127.0.0.1')
+      const { port } = this.server.address() as AddressInfo
+      const refused = await listenOn(this.loopback6, port, '::1')
+      if (refused === 'EADDRINUSE') {
+        await closeServer(this.server)
+        continue
+      }
+      if (refused !== null && refused !== 'EADDRNOTAVAIL' && refused !== 'EAFNOSUPPORT') {
+        throw new Error(`the drive9 fake cannot listen on [::1]:${String(port)}: ${refused}`)
+      }
+      this.url = `http://127.0.0.1:${String(port)}`
+      this.objectUrl = `http://localhost:${String(port)}`
+      return this
+    }
   }
 
   async close(): Promise<void> {
-    await new Promise<void>((resolve) =>
-      this.server.close(() => {
-        resolve()
-      }),
-    )
+    if (this.loopback6.listening) await closeServer(this.loopback6)
+    await closeServer(this.server)
   }
 
   count(method: string, route = ''): number {

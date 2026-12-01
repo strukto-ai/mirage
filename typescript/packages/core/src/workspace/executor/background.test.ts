@@ -77,11 +77,15 @@ describe('& inside a compound body', () => {
     expect(job?.exitCode).toBe(1)
   })
 
+  // The later job sleeps longer, so it ends last: bash leaves the job `$!`
+  // names listed for one `jobs` when it ended while another still ran, and
+  // two equal sleeps raced on which ended first (bash 5.2.37 on
+  // debian:stable-slim prints `[2]   Done` then).
   it('leaves loop-body jobs running when the loop ends', async () => {
     const ws = buildWs()
-    const io = await ws.shell('for i in 1 2; do sleep 0.3 & done; jobs')
+    const io = await ws.shell('for i in 3 6; do sleep 0.$i & done; jobs')
     expect(stdoutStr(io)).toBe(
-      '[1]-  Running                 sleep 0.3 &\n[2]+  Running                 sleep 0.3 &\n',
+      '[1]-  Running                 sleep 0.$i &\n[2]+  Running                 sleep 0.$i &\n',
     )
     await ws.shell('wait')
     expect(stdoutStr(await ws.shell('jobs'))).toBe('')

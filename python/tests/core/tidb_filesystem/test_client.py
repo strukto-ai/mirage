@@ -13,7 +13,9 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import socket
 
+import aiohttp
 import pytest
 
 from mirage.core.tidb_filesystem import client
@@ -296,3 +298,29 @@ async def test_move_carries_a_non_latin_source(accessor, drive9):
     await move(accessor, "/root/你好 x.txt", "/root/moved.txt")
 
     assert drive9.files == {"/root/moved.txt": b"hi"}
+
+
+def _has_loopback6() -> bool:
+    try:
+        with socket.socket(socket.AF_INET6) as probe:
+            probe.bind(("::1", 0))
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.asyncio
+async def test_the_fake_serves_objects_on_each_address_localhost_names(drive9):
+    # The objects' `localhost` resolves to ::1 first on most hosts. A fake
+    # that held only 127.0.0.1 let another process's listener on [::1] at
+    # its port take the object reads and reset them (a part read of an
+    # append failed with `Connection reset by peer` on CI, 2026-12-01).
+    if not _has_loopback6():
+        pytest.skip("no IPv6 loopback, so localhost is 127.0.0.1 alone")
+    drive9.files["/root/o.bin"] = b"object"
+    port = drive9.object_url.rsplit(":", 1)[1]
+    async with aiohttp.ClientSession() as session:
+        async with session.get(
+            f"http://[::1]:{port}/s3/objects/root/o.bin"
+        ) as r:
+            assert (r.status, await r.read()) == (200, b"object")
