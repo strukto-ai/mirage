@@ -1,0 +1,22 @@
+[package]
+name = "imara-diff"
+version = "0.2.0"
+edition = "2021"
+authors = ["pascalkuthe <pascalkuthe@pm.me>"]
+rust-version = "1.71"
+license = "Apache-2.0"
+
+description = "A high performance library for computing diffs."
+repository  = "https://github.com/pascalkuthe/imara-diff"
+keywords = ["diff", "difference", "myers", "compare", "changes"]
+
+[dependencies]
+hashbrown = { version = "0.15", default-features = false, features = ["default-hasher", "inline-more"] }
+memchr = "2.7.4"
+
+[features]
+default = ["unified_diff"]
+unified_diff = []
+
+[lints.rust]
+mismatched_lifetime_syntaxes = "allow"
