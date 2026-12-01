@@ -597,7 +597,7 @@ impl Doc {
         if cell.t.as_deref() == Some("b") {
             return (if value == "1" { "TRUE" } else { "FALSE" }).to_string();
         }
-        if value.is_empty() && cell.f.is_some() {
+        if value.is_empty() && cell.f.is_some() && cell.computed.is_none() {
             return "#OCLI_NOTEVAL!".to_string();
         }
         if cell.t.is_none() {
@@ -642,7 +642,9 @@ impl Doc {
         {
             kind = "String";
         }
-        let shown = self.display(cell);
+        // OfficeCLI reports a freshly computed cell as the raw result. The
+        // number format still describes how a spreadsheet would render it.
+        let shown = cell.computed.clone().unwrap_or_else(|| self.display(cell));
         let mut node = Node::new(format!("/{sheet}/{at}"), "cell");
         node.text = Some(shown.clone());
         node.preview = Some(at.clone());
@@ -1149,10 +1151,10 @@ impl Doc {
                 }
             }
         }
-        for entry in &self.sheets {
+        for (index, entry) in self.sheets.iter().enumerate() {
             let mut grid = Grid::load(book, &entry.part).await;
             if depth > 1 {
-                grid.calculate(self);
+                grid.calculate(self, book, index, None).await;
             }
             let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
             sheet.preview = Some(entry.name.clone());

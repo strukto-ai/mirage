@@ -817,7 +817,11 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
         typed.clone()
     };
     let mut grid = Grid::load(book, &entry.part).await;
-    grid.calculate(doc);
+    let preview_cell = match &goal {
+        Target::Cell(_, at) | Target::Run(_, at, _) => Some(*at),
+        _ => None,
+    };
+    grid.calculate(doc, book, index, preview_cell).await;
     Ok(match goal {
         Target::Workbook => unreachable!("the workbook is answered above"),
         Target::Sheet(_) => doc.sheet_node(&grid, index, &format!("/{shown}"), depth),
@@ -883,9 +887,9 @@ async fn scope<'d>(book: &mut Book<'_>, doc: &'d Doc) -> Scope<'d> {
     let mut grids = Vec::new();
     let mut notes = Vec::new();
     let mut tables = Vec::new();
-    for entry in &doc.sheets {
+    for (index, entry) in doc.sheets.iter().enumerate() {
         let mut grid = Grid::load(book, &entry.part).await;
-        grid.calculate(doc);
+        grid.calculate(doc, book, index, None).await;
         grids.push(grid);
         notes.push(sheet_comments(book, &entry.part).await);
         tables.push(read::tables(book, &entry.part).await);

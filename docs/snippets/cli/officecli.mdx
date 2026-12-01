@@ -215,7 +215,7 @@ position, and a warning when another shape starts at the same spot.
 - A document part that is not well-formed XML reads as absent, where
   OfficeCLI refuses the file.
 - New formulas are saved for recalculation on open. The preview evaluates
-  same-sheet arithmetic and common numeric aggregates. An unsupported formula
+  arithmetic, cross-sheet references, conditional totals, lookups, and matrix products. An unsupported formula
   with no stored value shows `#OCLI_NOTEVAL!` and `evaluated=false`.
 - Editing a shared formula's master expands its followers into individual formulas.
   Clearing the master preserves each follower's address and cached value.
