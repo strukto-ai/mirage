@@ -63,5 +63,6 @@ From an [ACP client](/home/agents/acp) such as Zed or t3code, run Grok Build
 through `mirage acp`, with no machine:
 
 ```bash
+mirage workspace create .mirage/workspace.yaml --id demo
 mirage acp -w demo -- grok agent stdio
 ```
