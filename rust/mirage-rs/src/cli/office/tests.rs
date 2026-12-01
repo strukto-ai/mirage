@@ -116,14 +116,26 @@ fn overwriting_a_formula_or_a_shared_master() {
 
 #[test]
 fn overwriting_a_shared_master_preserves_the_followers() {
-    let xml = br#"<x:worksheet xmlns:x="m"><x:sheetData><x:row r="1"><x:c r="B1"><x:f t="shared" ref="B1:B2" si="3">A1+$C$3</x:f><x:v>2</x:v></x:c></x:row><x:row r="2"><x:c r="B2" s="4"><x:f t="shared" si="3"/><x:v>9</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
+    let xml = br#"<x:worksheet xmlns:x="m"><x:sheetData><x:row r="1"><x:c r="B1"><x:f t="shared" ref="B1:B2" si="3">Q1!A1+$C$3</x:f><x:v>2</x:v></x:c></x:row><x:row><x:c r="A2"/><x:c s="4"><x:f t="shared" si="3"/><x:v>9</x:v></x:c></x:row></x:sheetData></x:worksheet>"#;
     let mut edits = Edits::new();
     edits.entry(1).or_default().insert(2, Val::Num("8".into()));
     let out = rewrite(xml, edits, &mut None).unwrap();
     assert!(out.formula_replaced);
     let text = String::from_utf8(out.xml).unwrap();
     assert!(text.contains(r#"<x:c r="B1"><x:v>8</x:v></x:c>"#));
-    assert!(text.contains(r#"<x:c r="B2" s="4"><x:f>A2+$C$3</x:f><x:v>9</x:v></x:c>"#));
+    assert!(text.contains(r#"<x:c s="4"><x:f>Q1!A2+$C$3</x:f><x:v>9</x:v></x:c>"#));
+}
+
+#[test]
+fn a_paired_custom_format_keeps_its_id() {
+    let xml = br#"<styleSheet><numFmts count="1"><numFmt numFmtId="164" formatCode="0.000"></numFmt></numFmts><cellXfs count="1"><xf numFmtId="164"/></cellXfs></styleSheet>"#;
+    let mut styles = Styles::new(xml.to_vec());
+    let added = styles.date_style(0);
+    assert_eq!(styles.number_format(0), Some((164, "0.000".into())));
+    assert_eq!(
+        styles.number_format(added),
+        Some((165, "yyyy-mm-dd".into()))
+    );
 }
 
 #[test]
@@ -479,6 +491,68 @@ fn a_cell_refuses_text_xml_cannot_hold() {
             1
         )
     );
+}
+
+#[test]
+fn invalid_format_refuses_the_entire_edit() {
+    let mut host = crate::host::Host::default();
+    let before = super::book::package(&super::blank::workbook_parts("2026-01-01T00:00:00Z"));
+    host.files.insert("w.xlsx".into(), before.clone());
+    let (_, err, rc) = run(
+        &mut host,
+        "w.xlsx",
+        serde_json::json!({"command":"set","path":"/Sheet1/A1","props":["value=4","numfmt=0\u{b}0"]}),
+    );
+    assert_eq!(rc, 1);
+    assert!(err.contains("U+000B"));
+    assert_eq!(host.files.get("w.xlsx"), Some(&before));
+}
+
+#[test]
+fn raw_filters_implicit_cells_without_rebinding_extension_namespaces() {
+    let mut parts = super::blank::workbook_parts("2026-01-01T00:00:00Z");
+    let (_, sheet) = parts
+        .iter_mut()
+        .find(|(p, _)| *p == "xl/worksheets/sheet1.xml")
+        .unwrap();
+    *sheet = format!(r#"<worksheet xmlns="{}" xmlns:x="urn:custom"><sheetData><row/><row><c><v>left</v></c><c><v>right</v></c></row><row/></sheetData><x:ext/></worksheet>"#,super::xml::MAIN).into_bytes();
+    let (out, err, rc) = office(
+        "w.xlsx",
+        &super::book::package(&parts),
+        serde_json::json!({"command":"raw","path":"/Sheet1","start":2,"end":2,"cols":"B"}),
+    );
+    assert_eq!((rc, err.as_str()), (0, ""));
+    assert_eq!(out.matches("xmlns:x=").count(), 1);
+    let doc = super::tree::parse(out.as_bytes()).unwrap();
+    let rows = doc
+        .root()
+        .child(super::xml::MAIN, "sheetData")
+        .unwrap()
+        .children(super::xml::MAIN, "row");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].text(), "right");
+    assert!(doc.root().child("urn:custom", "ext").is_some());
+}
+
+#[test]
+fn raw_charts_follow_the_drawings_frame_order() {
+    let mut parts = super::blank::workbook_parts("2026-01-01T00:00:00Z");
+    let rel = super::xml::REL;
+    parts.extend([
+        ("xl/worksheets/_rels/sheet1.xml.rels",format!(r#"<Relationships><Relationship Id="d" Type="{rel}/drawing" Target="../drawings/d.xml"/></Relationships>"#).into_bytes()),
+        ("xl/drawings/d.xml",format!(r#"<drawing xmlns:r="{rel}"><graphicFrame><chart r:id="b"/></graphicFrame><graphicFrame><chart r:id="a"/></graphicFrame></drawing>"#).into_bytes()),
+        ("xl/drawings/_rels/d.xml.rels",format!(r#"<Relationships><Relationship Id="a" Type="{rel}/chart" Target="../charts/a.xml"/><Relationship Id="b" Type="{rel}/chartEx" Target="../charts/b.xml"/></Relationships>"#).into_bytes()),
+        ("xl/charts/a.xml",b"<first/>".to_vec()),("xl/charts/b.xml",b"<second/>".to_vec()),
+    ]);
+    let bytes = super::book::package(&parts);
+    for (path, expected) in [("/chart[1]", "<second/>"), ("/Sheet1/chart[2]", "<first/>")] {
+        let (out, err, rc) = office(
+            "w.xlsx",
+            &bytes,
+            serde_json::json!({"command":"raw","path":path}),
+        );
+        assert_eq!((out.trim(), err.as_str(), rc), (expected, "", 0));
+    }
 }
 
 #[test]

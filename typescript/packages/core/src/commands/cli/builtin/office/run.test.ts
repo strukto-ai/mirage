@@ -25,9 +25,6 @@ import { runCommand } from './run.ts'
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
 
-// Each line and what OfficeCLI 1.0.161 answers it with: exit code, stdout,
-// stderr. A formula carries no computed value, mirage's divergence: it
-// shows as not evaluated.
 const CASES: [string, number, string, string][] = [
   ['create /w/t.xlsx', 0, 'Created: /w/t.xlsx\n', ''],
   ['create /w/t.xlsx', 1, '', 'Error: File already exists: /w/t.xlsx. Use --force to overwrite.\n'],
@@ -57,7 +54,7 @@ const CASES: [string, number, string, string][] = [
   [
     'get /w/t.xlsx /Sheet1',
     0,
-    '/Sheet1 (sheet)\n/Sheet1/row[1] (row)\n/Sheet1/A1 (cell) "42" type=String\n/Sheet1/B1 (cell) "3.5" type=Number\n/Sheet1/C1 (cell) "true" type=String\n/Sheet1/D1 (cell) "#OCLI_NOTEVAL!" type=Number formula=B1*2 evaluated=false\n/Sheet1/row[3] (row)\n/Sheet1/A3 (cell) "2024-03-15" type=Number numFmtId=164 numberformat=yyyy-mm-dd\n',
+    '/Sheet1 (sheet)\n/Sheet1/row[1] (row)\n/Sheet1/A1 (cell) "42" type=String\n/Sheet1/B1 (cell) "3.5" type=Number\n/Sheet1/C1 (cell) "true" type=String\n/Sheet1/D1 (cell) "7" type=Number formula=B1*2 computedValue=7 evaluated=true\n/Sheet1/row[3] (row)\n/Sheet1/A3 (cell) "2024-03-15" type=Number numFmtId=164 numberformat=yyyy-mm-dd\n',
     '',
   ],
   ['get /w/t.xlsx /Sheet1 --depth 0', 0, '/Sheet1 (sheet) children=2\n', ''],
@@ -95,7 +92,7 @@ const CASES: [string, number, string, string][] = [
     "query /w/t.xlsx 'cell[valu=1]'",
     0,
     '',
-    "Warning: unknown key 'valu'. Available: evaluated, formula, numberformat, numFmtId, text, type, value (did you mean 'value'?)\nNo matches. Run 'officecli help xlsx query' for selector syntax.\n",
+    "Warning: unknown key 'valu'. Available: computedValue, evaluated, formula, numberformat, numFmtId, text, type, value (did you mean 'value'?)\nNo matches. Run 'officecli help xlsx query' for selector syntax.\n",
   ],
   [
     "query /w/t.xlsx 'cell[type=Number'",
@@ -138,7 +135,7 @@ const CASES: [string, number, string, string][] = [
     'set /w/t.xlsx /Sheet1/A1 --prop bogus=1',
     2,
     'Error: No properties applied to /Sheet1/A1\n',
-    "UNSUPPORTED props: bogus (valid cell props: value, formula, type). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n",
+    "UNSUPPORTED props: bogus (valid cell props: value, formula, type, clear, numberformat, numfmt, format). Run 'officecli help <format> <element>' to see valid props, or raw-set for raw XML.\n",
   ],
   [
     'set /w/t.xlsx /Sheet1/A1',

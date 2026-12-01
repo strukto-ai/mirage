@@ -57,13 +57,15 @@ the workbook's and each sheet's own properties.
 | --- | --- |
 | `set` on a cell | `value`, `type` (`string` or `number`), `formula`, `clear`, `numberformat` (aliases `numfmt`, `format`) |
 | `set` on a sheet | `name`, `hidden` |
-| `add --type row` | appends a row with optional `cols` and `c1`, `c2`, … text values |
-| `add --type cell` | cell props and an optional `ref` or `address` |
+| `add --type row` | appends an empty row by default. Supply `cols=N` to populate columns `c1` through `cN` |
+| `add --type cell` | cell props and an optional `ref` or `address`. Use either property to place the cell. OfficeCLI ignores `--index`, `--before` and `--after` for this element |
 | `add --type sheet` | `name`, `position`, `hidden`, `tabColor` |
 | `remove` | a sheet or a comment |
 
 Renaming a sheet renames it in every formula, defined name, link and chart
 that points at it.
+
+`raw FILE` defaults to the Word part `/document`. Use `raw FILE /workbook` for Excel and `raw FILE /presentation` for PowerPoint.
 
 ### Batch
 

@@ -61,7 +61,7 @@ export function runCommand(
   if (name === 'move') config.to = flags.asStr('to') ?? null
   if (name === 'swap') config.path2 = texts[1] ?? ''
   if (name === 'raw') {
-    config.path = texts[0] ?? '/document'
+    config.path = texts[0] ?? null
     config.start = flags.asInt('start') ?? null
     config.end = flags.asInt('end') ?? null
     config.cols = flags.asStr('cols') ?? null

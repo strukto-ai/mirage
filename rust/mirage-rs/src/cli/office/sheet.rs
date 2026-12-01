@@ -157,6 +157,58 @@ fn cell_xml(
     }
 }
 
+/// OOXML permits row and cell references to be omitted, in which case
+/// they follow the preceding row or column.
+#[derive(Default)]
+pub(super) struct Coordinates {
+    row: u32,
+    col: u32,
+}
+
+impl Coordinates {
+    pub(super) fn row(&mut self, reference: Option<&str>) -> u32 {
+        self.row = reference
+            .and_then(|r| r.parse().ok())
+            .unwrap_or_else(|| self.row.saturating_add(1));
+        self.col = 0;
+        self.row
+    }
+
+    pub(super) fn cell(&mut self, reference: Option<&str>) -> (u32, u32) {
+        let pos = reference
+            .and_then(cell_ref)
+            .unwrap_or_else(|| (self.row, self.col.saturating_add(1)));
+        self.col = pos.1;
+        pos
+    }
+}
+
+fn shared_formulas(xml: &[u8]) -> impl Iterator<Item = ((u32, u32), Tag<'_>)> {
+    let mut coords = Coordinates::default();
+    let mut in_data = false;
+    let mut at = None;
+    tags(xml).filter_map(move |tag| {
+        match (tag.kind, tag.local()) {
+            (Kind::Start, b"sheetData") => in_data = true,
+            (Kind::End, b"sheetData") => in_data = false,
+            (Kind::Start | Kind::Empty, b"row") if in_data => {
+                coords.row(tag.attr("r").as_deref());
+            }
+            (Kind::Start | Kind::Empty, b"c") if in_data => {
+                at = Some(coords.cell(tag.attr("r").as_deref()));
+            }
+            (Kind::End, b"c") => at = None,
+            (Kind::Start | Kind::Empty, b"f")
+                if in_data && tag.attr("t").as_deref() == Some("shared") =>
+            {
+                return Some((at?, tag));
+            }
+            _ => {}
+        }
+        None
+    })
+}
+
 /// Expand the followers of a shared master before overwriting it. Preserve the
 /// original cache, style and metadata of every untouched cell.
 fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
@@ -164,15 +216,8 @@ fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
         return Ok(Cow::Borrowed(xml));
     }
     let mut masters = BTreeMap::new();
-    let mut at = None;
-    for tag in tags(xml) {
-        if tag.is("c") {
-            at = (tag.kind != Kind::End)
-                .then(|| tag.attr("r").and_then(|r| cell_ref(&r)))
-                .flatten();
-        }
-        if tag.kind == Kind::Start && tag.is("f") && tag.attr("t").as_deref() == Some("shared") {
-            let Some((r, c)) = at else { continue };
+    for ((r, c), tag) in shared_formulas(xml) {
+        if tag.kind == Kind::Start {
             if let Some(edit) = edits.get(&r).and_then(|cells| cells.get(&c)) {
                 if !matches!(edit, Val::Format(_)) && tag.attr("ref").is_some() {
                     let id = tag
@@ -195,19 +240,10 @@ fn unshare<'a>(xml: &'a [u8], edits: &Edits) -> Result<Cow<'a, [u8]>, Refused> {
     }
     let mut output = Vec::with_capacity(xml.len());
     let mut last = 0;
-    for tag in tags(xml) {
-        if tag.is("c") {
-            at = (tag.kind != Kind::End)
-                .then(|| tag.attr("r").and_then(|r| cell_ref(&r)))
-                .flatten();
-        }
-        if tag.kind == Kind::End || !tag.is("f") || tag.attr("t").as_deref() != Some("shared") {
-            continue;
-        }
+    for ((r, c), tag) in shared_formulas(xml) {
         let Some(((row, col), formula)) = tag.attr("si").and_then(|id| masters.get(&id)) else {
             continue;
         };
-        let (r, c) = at.ok_or(Refused::NoSheetData)?;
         let formula = super::read::shift(
             formula,
             i64::from(r) - i64::from(*row),
@@ -251,7 +287,7 @@ pub(super) fn rewrite(
     let mut root = false;
     let mut in_data = false;
     let mut cur: Option<(u32, BTreeMap<u32, Val>)> = None;
-    let (mut implicit_row, mut implicit_col) = (0u32, 0u32);
+    let mut coords = Coordinates::default();
     let mut skip_until = 0usize;
     let mut formula_replaced = false;
     let row_cells = |p: &str, r: u32, cells: &BTreeMap<u32, Val>, styles: &mut Option<Styles>| {
@@ -319,11 +355,7 @@ pub(super) fn rewrite(
                 last = tag.start;
             }
             (Kind::Start | Kind::Empty, b"row") if in_data => {
-                let r = tag
-                    .attr("r")
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(implicit_row + 1);
-                (implicit_row, implicit_col) = (r, 0);
+                let r = coords.row(tag.attr("r").as_deref());
                 let before: Vec<u32> = edits.range(..r).map(|(k, _)| *k).collect();
                 if !before.is_empty() {
                     out.extend_from_slice(&xml[last..tag.start]);
@@ -362,11 +394,7 @@ pub(super) fn rewrite(
                 }
             }
             (Kind::Start | Kind::Empty, b"c") if in_data => {
-                let (r, c) = tag
-                    .attr("r")
-                    .and_then(|v| cell_ref(&v))
-                    .unwrap_or((implicit_row, implicit_col + 1));
-                implicit_col = c;
+                let (r, c) = coords.cell(tag.attr("r").as_deref());
                 let Some((row, cells)) = cur.as_mut() else {
                     continue;
                 };
@@ -500,7 +528,7 @@ impl Styles {
                 }
                 Kind::Start if in_xfs => depth += 1,
                 Kind::End if in_xfs => depth = depth.saturating_sub(1),
-                Kind::Empty if tag.is("numFmt") => {
+                Kind::Start | Kind::Empty if tag.is("numFmt") => {
                     if let (Some(id), Some(code)) = (
                         tag.attr("numFmtId").and_then(|v| v.parse().ok()),
                         tag.attr("formatCode"),

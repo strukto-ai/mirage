@@ -871,7 +871,7 @@
       "targets": [
         "cli-office"
       ],
-      "command": "officecli create /scratch/raw.xlsx >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/A1 --prop value=1 >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/B2 --prop value=2 >/dev/null && officecli raw /scratch/raw.xlsx /Sheet1 --start 2 --end 2 --cols B | grep -o 'r=\"[^\"]*\"'",
+      "command": "officecli create /scratch/raw.xlsx >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/A1 --prop value=1 >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/B1 --prop value=1 >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/A2 --prop value=1 >/dev/null && officecli set /scratch/raw.xlsx /Sheet1/B2 --prop value=2 >/dev/null && officecli raw /scratch/raw.xlsx /Sheet1 --start 2 --end 2 --cols B | grep -o 'r=\"[^\"]*\"'",
       "expect": {
         "exit": 0,
         "stdout": "r=\"2\"\nr=\"B2\"\n",
@@ -888,6 +888,71 @@
       "expect": {
         "exit": 0,
         "stdout": "Added row at /Sheet1/row[1]\nAdded row at /Sheet1/row[2]\n/Sheet1/B2 (cell) \"County\" type=String\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_raw_document_default",
+      "seq": 13600068,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli raw /docs/memo.docx > /scratch/default.xml && officecli raw /docs/memo.docx /document > /scratch/explicit.xml && cmp /scratch/default.xml /scratch/explicit.xml && officecli raw /docs/lines.xlsx",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "Error: Unknown part: /document. Available: /workbook, /styles, /sharedstrings, /theme, /<SheetName>, /<SheetName>/drawing, /<SheetName>/chart[N], /chart[N], /<SheetName>/<relId>\n"
+      }
+    },
+    {
+      "id": "office_raw_slide_and_layout",
+      "seq": 13600069,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli raw /docs/deck.pptx /slide[1] | grep -o \"Quarterly review\" && officecli raw /docs/deck.pptx /slideLayout[1] | grep -o \"Title Only\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "Quarterly review\nTitle Only\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_row_values_require_cols",
+      "seq": 13600070,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/require-cols.xlsx >/dev/null && officecli add /scratch/require-cols.xlsx /Sheet1 --type row --prop c2=County > /scratch/row.out 2>/scratch/row.err; echo $?; cat /scratch/row.out; grep -o \"UNSUPPORTED props: c2\" /scratch/row.err; officecli get /scratch/require-cols.xlsx /Sheet1/B1",
+      "expect": {
+        "exit": 0,
+        "stdout": "2\nAdded row at /Sheet1/row[1]\nUNSUPPORTED props: c2\n/Sheet1/B1 (cell) \"(empty)\"\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_cell_add_placement",
+      "seq": 13600071,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/placement.xlsx >/dev/null && officecli set /scratch/placement.xlsx /Sheet1/C1 --prop value=3 >/dev/null && officecli add /scratch/placement.xlsx /Sheet1 --type cell --after /Sheet1/C1 --prop value=2 && officecli get /scratch/placement.xlsx /Sheet1/A1",
+      "expect": {
+        "exit": 0,
+        "stdout": "Added cell at /Sheet1/A1\n/Sheet1/A1 (cell) \"2\" type=Number\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_blank_arithmetic_and_decimal_round",
+      "seq": 13600072,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/maths.xlsx >/dev/null && officecli add /scratch/maths.xlsx /Sheet1 --type cell --prop ref=A1 >/dev/null && officecli set /scratch/maths.xlsx /Sheet1/B1 --prop 'formula=A1*2+COUNT(A1)+ROUND(1.005,2)-ROUND(1.004,2)' >/dev/null && officecli get /scratch/maths.xlsx /Sheet1/B1 | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "0.010000000000000009\n",
         "stderr": ""
       }
     }
