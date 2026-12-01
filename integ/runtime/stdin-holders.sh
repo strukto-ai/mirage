@@ -76,8 +76,8 @@ echo "--- who holds those pipes and sockets on this host: inode, pid, name, fd, 
 # One find over every process's fds, matching the ends by name; the access
 # mode is the low two bits of the fd's flags. It runs as root under sudo, which
 # the driver that started this script may not signal, so it bounds itself,
-# and its output comes back here first: once this script is gone, it has no
-# one to print to.
+# and all its output, errors too, comes back here first: once this script is
+# gone, it has no one to print to.
 holders=$($SUDO timeout 30 bash -c '
   want=" $1 "
   find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -type l -printf "%p %l\n" 2>/dev/null |
@@ -88,5 +88,5 @@ holders=$($SUDO timeout 30 bash -c '
     case $(( 8#${flags:-0} & 3 )) in 0) mode=r ;; 1) mode=w ;; *) mode=rw ;; esac
     echo "$target $pid $(cat "/proc/$pid/comm" 2>/dev/null) $fd $mode"
   done | sort
-' holders "$(printf '%s\n' "${ends[@]}" | sort -u | tr '\n' ' ')")
+' holders "$(printf '%s\n' "${ends[@]}" | sort -u | tr '\n' ' ')" 2>&1)
 echo "$holders"
