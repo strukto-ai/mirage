@@ -379,3 +379,31 @@ async def test_programs_that_exec_follow_links_on_path():
         0,
     )
     await ws.close()
+
+
+# GNU find refuses -execdir while the PATH it hands its commands holds the
+# working directory or a relative entry, before it walks, and exits 1.
+@pytest.mark.asyncio
+async def test_find_execdir_refuses_a_path_with_a_relative_entry():
+    ws = await _ws()
+    insecure = (
+        " is included in the PATH environment variable, which is insecure"
+        " in combination with the -execdir action of find.  Please remove"
+    )
+    assert await _run(
+        ws, "(export PATH=bin:/usr/bin; find /data/bin -execdir echo {} \\;)"
+    ) == (
+        "",
+        f"find: The relative path 'bin'{insecure} that entry from $PATH\n",
+        1,
+    )
+    assert await _run(
+        ws, "(export PATH=/usr/bin:; find /data/bin -execdir echo {} \\;)"
+    ) == (
+        "",
+        f"find: The current directory{insecure} the current directory"
+        ' from your $PATH (that is, remove ".", doubled colons, or leading'
+        " or trailing colons)\n",
+        1,
+    )
+    await ws.close()

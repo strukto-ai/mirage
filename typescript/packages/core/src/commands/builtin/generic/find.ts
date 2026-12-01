@@ -161,6 +161,40 @@ function parseFlags(bag: Record<string, FlagValue>): FindFlags {
   }
 }
 
+/**
+ * GNU find's refusal of `-execdir` while the PATH it hands its commands holds
+ * the working directory (`.` or an empty entry) or a relative entry, the
+ * first such entry named; null when it runs. Mirrors Python's
+ * `_execdir_refusal`.
+ */
+function execdirRefusal(
+  expr: FindExpr | null,
+  env: Readonly<Record<string, string>> | null,
+  utf8: boolean,
+): string | null {
+  const path = env?.PATH
+  if (expr === null || path === undefined) return null
+  if (!expr.actions.some((action) => action.kind === 'exec' && action.inDir === true)) return null
+  for (const entry of path.split(':')) {
+    if (entry === '' || entry === '.') {
+      return (
+        'find: The current directory is included in the PATH environment variable, which is' +
+        ' insecure in combination with the -execdir action of find.  Please remove the current' +
+        ' directory from your $PATH (that is, remove ".", doubled colons, or leading or trailing' +
+        ' colons)\n'
+      )
+    }
+    if (!entry.startsWith('/')) {
+      return (
+        `find: The relative path ${quoteArg(entry, utf8)} is included in the PATH environment` +
+        ' variable, which is insecure in combination with the -execdir action of find.  Please' +
+        ' remove that entry from $PATH\n'
+      )
+    }
+  }
+  return null
+}
+
 export function findGeneric(
   paths: PathSpec[],
   texts: string[],
@@ -181,6 +215,10 @@ export function findGeneric(
   // Whether the walk reached a -quit, which ends the line.
   quitted?: () => boolean,
 ): Promise<CommandFnResult> {
+  const refused = execdirRefusal(ctx.find ?? null, ctx.env ?? null, utf8Locale(ctx.env))
+  if (refused !== null) {
+    return Promise.resolve([null, new IOResult({ exitCode: 1, stderr: ENC.encode(refused) })])
+  }
   const parsed = parseFlags(ctx.flags)
   const nameFlag = parsed.name
   const inameFlag = parsed.iname

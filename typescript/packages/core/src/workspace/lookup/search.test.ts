@@ -286,4 +286,18 @@ describe('command search on PATH', () => {
       0,
     ])
   })
+  // GNU find refuses -execdir while the PATH it hands its commands holds the
+  // working directory or a relative entry, before it walks, and exits 1.
+  it('refuses find -execdir on a PATH with a relative entry', async () => {
+    expect(await run('(export PATH=bin:/usr/bin; find /data/bin -execdir echo {} \\;)')).toEqual([
+      '',
+      "find: The relative path 'bin' is included in the PATH environment variable, which is insecure in combination with the -execdir action of find.  Please remove that entry from $PATH\n",
+      1,
+    ])
+    expect(await run('(export PATH=/usr/bin:; find /data/bin -execdir echo {} \\;)')).toEqual([
+      '',
+      'find: The current directory is included in the PATH environment variable, which is insecure in combination with the -execdir action of find.  Please remove the current directory from your $PATH (that is, remove ".", doubled colons, or leading or trailing colons)\n',
+      1,
+    ])
+  })
 })

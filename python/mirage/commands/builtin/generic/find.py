@@ -9,6 +9,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 
+from mirage.commands.builtin.types import ExecAction
 from mirage.commands.builtin.utils.links import (
     landing_root,
     links_of,
@@ -36,7 +37,7 @@ from mirage.errors.posix import posix_phrase
 from mirage.errors.types import FsCondition
 from mirage.io.types import ByteSource, IOResult, PathRecord
 from mirage.rs.find import FindExpr, parse_find_expression
-from mirage.shell.bytes import utf8_locale
+from mirage.shell.bytes import encode_text, utf8_locale
 from mirage.types import (
     FileStat,
     FileType,
@@ -250,6 +251,44 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> FindFlags:
     )
 
 
+def _execdir_refusal(
+    expr: FindExpr | None, env: Mapping[str, str] | None, utf8: bool
+) -> str | None:
+    """GNU find's refusal of ``-execdir`` while the PATH it hands its
+    commands holds the working directory (``.`` or an empty entry) or a
+    relative entry, the first such entry named; None when it runs.
+
+    Args:
+        expr (FindExpr | None): the line's parsed expression.
+        env (Mapping[str, str] | None): the environment find runs in.
+        utf8 (bool): the line runs under a UTF-8 locale.
+    """
+    if expr is None or env is None or "PATH" not in env:
+        return None
+    if not any(
+        isinstance(action, ExecAction) and action.in_dir
+        for action in expr.actions
+    ):
+        return None
+    for entry in env["PATH"].split(":"):
+        if entry in ("", "."):
+            return (
+                "find: The current directory is included in the PATH"
+                " environment variable, which is insecure in combination"
+                " with the -execdir action of find.  Please remove the"
+                ' current directory from your $PATH (that is, remove ".",'
+                " doubled colons, or leading or trailing colons)\n"
+            )
+        if not entry.startswith("/"):
+            return (
+                f"find: The relative path {quote_arg(entry, utf8)} is"
+                " included in the PATH environment variable, which is"
+                " insecure in combination with the -execdir action of"
+                " find.  Please remove that entry from $PATH\n"
+            )
+    return None
+
+
 async def find_generic(
     paths: list[PathSpec],
     texts: list[str],
@@ -280,6 +319,9 @@ async def find_generic(
             when no ``-maxdepth`` bounds it (one the mount answers whole),
             else ``readdir`` and ``stat``.
     """
+    refused = _execdir_refusal(ctx.find, ctx.env, utf8_locale(ctx.env))
+    if refused is not None:
+        return None, IOResult(exit_code=1, stderr=encode_text(refused))
     parsed = parse_flags(ctx.flags)
     flags = FlagView(ctx.flags, spec=SPECS["find"])
     bounded = flags.as_bool("xdev") or flags.as_bool("mount")
