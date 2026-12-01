@@ -40,6 +40,8 @@ class StagedFile:
         vis (Visibility | None): the session's view when it was written.
         appended (bool): ``data`` is what the unit appended, not the
             whole file.
+        mount_id (str): the mount that held it, which must still serve
+            its prefix for it to land; empty where none is bound.
     """
 
     path: PathSpec
@@ -48,6 +50,7 @@ class StagedFile:
     base: Measured | None
     vis: Visibility | None = None
     appended: bool = False
+    mount_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,8 +66,9 @@ class LandedFile:
             keeps none, so a restart cannot tell whether it landed.
         appended (bool): the file lands as an append of its bytes.
         location (str): where its mount keeps its bytes
-            (``storage_location``, else the backend's name), which the
-            mount at its prefix must still name for a restart to write it.
+            (``storage_location``), which the mount at its prefix must
+            still name for a restart to write it; empty for a backend
+            that names none, which a restart never writes.
         kept (str | None): the cache key its bytes are kept under, None
             when they are not kept: the cache does not outlive the
             process, or ``before`` is None.

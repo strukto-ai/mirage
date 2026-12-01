@@ -2058,10 +2058,11 @@ export class Workspace {
    * Finish, once per process, the staged landings a crash cut off in lapsed
    * instances of the workspace, as the default session, and warn of the
    * files no restart can finish. One that fails stays recorded for the next
-   * start. Mirrors Python's `_finish_landings`.
+   * start. None starts once the workspace is closing; closing waits out one
+   * under way. Mirrors Python's `_finish_landings`.
    */
   private async finishLandings(): Promise<void> {
-    if (!this.meta.keepsLandings) return
+    if (!this.meta.keepsLandings || this.isShuttingDown()) return
     let landings: StagedLanding[]
     try {
       landings = await this.meta.lapsedLandings()

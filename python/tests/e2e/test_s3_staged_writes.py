@@ -580,6 +580,51 @@ async def test_a_landing_whose_record_fails_still_lands(
 
 
 @pytest.mark.asyncio
+async def test_a_close_waits_for_a_pass_finishing_a_cut_off_landing(
+    fake, monkeypatch, tmp_path
+):
+    """A pass finishing a crashed landing in another task writes through
+    what teardown closes: closing waits for it, so the replay ends before
+    the cache closes, however long the rest of teardown takes."""
+    cache = RAMFileCacheStore()
+    cache.outlives_process = True
+    monkeypatch.setattr(
+        "mirage.workspace.workspace.workspace.build_file_cache",
+        lambda *args, **kwargs: cache,
+    )
+    await _crash_after_one_file(monkeypatch, str(tmp_path), cache)
+    monkeypatch.setattr(WorkspaceMeta, "owner_runs", _stopped)
+    order: list[str] = []
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    finish = Dispatcher.finish_landing
+    close_cache = cache.close
+
+    async def held(self, landing, caller):
+        entered.set()
+        await release.wait()
+        unfinished = await finish(self, landing, caller)
+        order.append("replayed")
+        return unfinished
+
+    async def closed() -> None:
+        order.append("cache closed")
+        await close_cache()
+
+    monkeypatch.setattr(Dispatcher, "finish_landing", held)
+    monkeypatch.setattr(cache, "close", closed)
+    ws = _restarted(str(tmp_path))
+    loading = asyncio.create_task(ws.ensure_sessions_loaded())
+    await entered.wait()
+    closing = asyncio.create_task(ws.close())
+    await asyncio.wait({closing}, timeout=0.2)
+    release.set()
+    await asyncio.gather(loading, closing)
+    assert order == ["replayed", "cache closed"]
+    assert fake.buckets["b"]["n"] == b"new\n"
+
+
+@pytest.mark.asyncio
 async def test_a_restart_leaves_a_file_whose_prefix_mounts_another_store(
     fake, monkeypatch, tmp_path, caplog
 ):

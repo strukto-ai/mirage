@@ -34,6 +34,8 @@ export interface StagedFile {
   readonly base: Measured | null
   readonly vis: Visibility | null
   readonly appended: boolean
+  /** The mount that held it, which must still serve its prefix for it to land; empty where none is bound. */
+  readonly mountId: string
 }
 
 /**
@@ -41,9 +43,9 @@ export interface StagedFile {
  * written, so a restart after a crash can finish it. `before` is the
  * version the store held when the landing began: ABSENT for no file, null
  * for a store that keeps none, so a restart cannot tell whether it landed.
- * `location` is where its mount keeps its bytes (`storageLocation`, else the
- * backend's name), which the mount at its prefix must still name for a
- * restart to write it. `kept` is the cache key its bytes are kept under, null
+ * `location` is where its mount keeps its bytes (`storageLocation`), which
+ * the mount at its prefix must still name for a restart to write it; empty for
+ * a backend that names none, which a restart never writes. `kept` is the cache key its bytes are kept under, null
  * when they are not kept: the cache does not outlive the process, or `before`
  * is null. Mirrors Python's `LandedFile`.
  */

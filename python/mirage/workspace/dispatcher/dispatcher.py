@@ -3513,15 +3513,11 @@ class Dispatcher:
         if call.name in HELD_WRITE_OPS:
             return await self._hold(call, mount, stage, boundary, mark)
         if call.write:
-            touched = [call.path, call.dst, call.kwargs.get("dst")]
-            files = {
-                held.path.virtual: held
-                for path in touched
-                if isinstance(path, PathSpec)
-                for held in stage.under(path.virtual)
-            }
-            if files:
-                await self.write_out(stage, call.caller, list(files.values()))
+            await self._land_touched(
+                stage,
+                call.caller,
+                [call.path, call.dst, call.kwargs.get("dst")],
+            )
             return _UNHELD
         if not stage.under(call.path.virtual):
             return _UNHELD
@@ -3553,6 +3549,41 @@ class Dispatcher:
             _memory_answered(call.report)
             return None
         return _UNHELD
+
+    async def _land_touched(
+        self, stage: Stage, caller: Caller, touched: list[Any]
+    ) -> None:
+        """Land the held files a change at once touches, each held for it
+        (``Stage.writing``) from the moment it is chosen until it is given
+        up: a write of one waits and builds on what the landing left, and
+        two changes that touch one file land it once.
+
+        Args:
+            stage (Stage): the unit's stage.
+            caller (Caller): the unit's caller.
+            touched (list[Any]): the change's paths; anything not a
+                PathSpec is skipped.
+        """
+        virtuals = sorted(
+            {
+                held.path.virtual
+                for path in touched
+                if isinstance(path, PathSpec)
+                for held in stage.under(path.virtual)
+            }
+        )
+        if not virtuals:
+            return
+        async with AsyncExitStack() as holds:
+            for virtual in virtuals:
+                await holds.enter_async_context(stage.writing(virtual))
+            files = [
+                held
+                for virtual in virtuals
+                if (held := stage.held(virtual)) is not None
+            ]
+            if files:
+                await self.write_out(stage, caller, files)
 
     async def _hold(
         self,
@@ -3648,6 +3679,7 @@ class Dispatcher:
                 None,
                 call.vis,
                 appended=True,
+                mount_id=mount.mount_id,
             )
             return
         if name != "write":
@@ -3660,9 +3692,9 @@ class Dispatcher:
                 raise enoent(path)
             if held is not None and held.appended:
                 row = await self._stored_stat(mount, path)
-            known = (
-                len(held.data) if held is not None and not held.appended else 0
-            ) + (0 if row is None else row.size or 0)
+            known = (0 if held is None else len(held.data)) + (
+                0 if row is None else row.size or 0
+            )
             stage.ensure_room(path, rewritten_size(name, known, len(data), at))
             current = (
                 await self._held_bytes(held, mount)
@@ -3681,6 +3713,7 @@ class Dispatcher:
             data,
             await self._read_base(mount, path),
             call.vis,
+            mount_id=mount.mount_id,
         )
 
     async def _holdable(self, call: _Call, path: PathSpec) -> FileStat | None:
@@ -3807,7 +3840,11 @@ class Dispatcher:
             mounts: dict[str, MountEntry] = {}
             for held in landing:
                 mount = self._namespace.try_mount_for(held.path.virtual)
-                if mount is None or mount.prefix != held.prefix:
+                if (
+                    mount is None
+                    or mount.prefix != held.prefix
+                    or (held.mount_id and held.mount_id != mount.mount_id)
+                ):
                     raise enoent(held.path)
                 mounts[held.prefix] = mount
             async with AsyncExitStack() as names:
@@ -4015,7 +4052,7 @@ class Dispatcher:
                     )
                 )
                 redo: dict[str, list[StagedFile]] = {}
-                for (file, _), now in zip(placed, nows, strict=True):
+                for (file, mount), now in zip(placed, nows, strict=True):
                     if file.before is not None and now is None:
                         unfinished.append(file.path)
                         continue
@@ -4036,6 +4073,7 @@ class Dispatcher:
                             data,
                             file.before,
                             appended=file.appended,
+                            mount_id=mount.mount_id,
                         )
                     )
                 mounts = {mount.prefix: mount for _, mount in placed}
@@ -4170,6 +4208,7 @@ class Dispatcher:
             )
             try:
                 await self._serial_write(call, mount)
+                self._namespace.registry.changes.note(held.path.virtual)
                 if stage is not None:
                     stage.note_landed(held)
             finally:

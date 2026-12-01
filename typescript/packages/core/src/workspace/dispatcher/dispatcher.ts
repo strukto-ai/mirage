@@ -3634,13 +3634,11 @@ export class Dispatcher {
   ): Promise<unknown> {
     if (HELD_WRITE_OPS.has(call.name)) return this.hold(call, mount, stage, boundary, mark)
     if (call.write) {
-      const files = new Map<string, StagedFile>()
-      for (const path of [call.path, call.dst, call.args?.[0]]) {
-        if (!(path instanceof PathSpec)) continue
-        for (const held of stage.under(path.virtual)) files.set(held.path.virtual, held)
-      }
-      if (files.size > 0)
-        await this.writeOut(stage, call.caller ?? currentCaller(), [...files.values()])
+      await this.landTouched(stage, call.caller ?? currentCaller(), [
+        call.path,
+        call.dst,
+        call.args?.[0],
+      ])
       return UNHELD
     }
     if (stage.under(call.path.virtual).length === 0) return UNHELD
@@ -3716,6 +3714,39 @@ export class Dispatcher {
   }
 
   /**
+   * Land the held files a change at once touches, each held for it
+   * (`Stage.writing`) from the moment it is chosen until it is given up: a
+   * write of one waits and builds on what the landing left, and two changes
+   * that touch one file land it once. Mirrors Python's `_land_touched`.
+   */
+  private async landTouched(
+    stage: Stage,
+    caller: Caller,
+    touched: readonly unknown[],
+  ): Promise<void> {
+    const virtuals = [
+      ...new Set(
+        touched
+          .filter((path): path is PathSpec => path instanceof PathSpec)
+          .flatMap((path) => stage.under(path.virtual).map((held) => held.path.virtual)),
+      ),
+    ].sort(compareCodePoints)
+    const land = async (at: number): Promise<void> => {
+      const virtual = virtuals[at]
+      if (virtual !== undefined) {
+        await stage.writing(virtual, () => land(at + 1))
+        return
+      }
+      const files = virtuals.flatMap((each) => {
+        const held = stage.held(each)
+        return held === null ? [] : [held]
+      })
+      if (files.length > 0) await this.writeOut(stage, caller, files)
+    }
+    await land(0)
+  }
+
+  /**
    * Hold one write of `path` in the unit's stage, its file held for the write
    * (`Stage.writing`). Mirrors Python's `_hold_one`.
    */
@@ -3742,6 +3773,7 @@ export class Dispatcher {
         null,
         call.vis,
         true,
+        mount.mountId,
       )
       return
     }
@@ -3750,7 +3782,7 @@ export class Dispatcher {
       if (name === 'truncate' && held === null && row === null && call.kwargs?.no_create === true)
         throw enoent(path)
       if (held?.appended === true) row = await this.storedStat(mount, path)
-      const known = (held !== null && !held.appended ? held.data.byteLength : 0) + (row?.size ?? 0)
+      const known = (held?.data.byteLength ?? 0) + (row?.size ?? 0)
       stage.ensureRoom(path, rewrittenSize(name, known, bytes.byteLength, at))
       const current =
         held !== null
@@ -3761,7 +3793,15 @@ export class Dispatcher {
       stage.ensureRoom(path, rewrittenSize(name, current.byteLength, bytes.byteLength, at))
       whole = rewritten(name, current, bytes, at)
     }
-    stage.hold(path, mount.prefix, whole, await this.readBase(mount, path), call.vis)
+    stage.hold(
+      path,
+      mount.prefix,
+      whole,
+      await this.readBase(mount, path),
+      call.vis,
+      false,
+      mount.mountId,
+    )
   }
 
   /**
@@ -3871,7 +3911,11 @@ export class Dispatcher {
         const named: [string, MountEntry][] = []
         for (const held of landing) {
           const mount = this.namespace.tryMountFor(held.path.virtual)
-          if (mount?.prefix !== held.prefix) throw enoent(held.path)
+          if (
+            mount?.prefix !== held.prefix ||
+            (held.mountId !== '' && held.mountId !== mount.mountId)
+          )
+            throw enoent(held.path)
           mounts.set(held.prefix, mount)
           named.push([held.path.virtual, mount])
         }
@@ -4064,6 +4108,7 @@ export class Dispatcher {
             base: file.before,
             vis: null,
             appended: file.appended,
+            mountId: mount.mountId,
           })
           redo.set(file.prefix, entry)
         }
@@ -4186,6 +4231,7 @@ export class Dispatcher {
           try {
             const [vfs, scope, mode] = await this.namespace.resolve(held.path.virtual, false)
             await this.callBackend(call, mount, vfs, scope, mode)
+            this.namespace.registry.changes.note(held.path.virtual)
             stage?.noteLanded(held)
           } finally {
             call.seat?.leave()

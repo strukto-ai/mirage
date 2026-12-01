@@ -491,6 +491,7 @@ class Workspace:
         self._meta_lock = asyncio.Lock()
         self._meta_loop: asyncio.AbstractEventLoop | None = None
         self._landings_lock = asyncio.Lock()
+        self._landings_loop: asyncio.AbstractEventLoop | None = None
         self._landings_finished = False
         self._sync_bridge = SyncBridge()
         # mounts reused from another live workspace (copy() / load
@@ -2228,6 +2229,15 @@ class Workspace:
             await on_loop(
                 self._meta_settled(), writer or asyncio.get_running_loop()
             )
+        # So does a pass finishing the landings a crash cut off, which
+        # writes through the mounts teardown closes and the record a
+        # delete drops; none starts once closing has begun.
+        replaying = self._landings_loop
+        if blocked_loop is None or replaying is not blocked_loop:
+            await on_loop(
+                self._landings_settled(),
+                replaying or asyncio.get_running_loop(),
+            )
         async with self._close_lock:
             if self._async_closed:
                 if self._close_error is not None:
@@ -3453,12 +3463,22 @@ class Workspace:
     async def _finish_landings(self) -> None:
         """Finish, once per process, the staged landings a crash cut off
         in lapsed instances of the workspace. A pass cancelled part way
-        is not done: the next call takes it up again."""
+        is not done: the next call takes it up again. None starts once
+        the workspace is closing; closing waits out one under way."""
         async with self._landings_lock:
-            if self._landings_finished:
+            if self._landings_finished or self._closing:
                 return
-            await self._finish_lapsed()
+            self._landings_loop = asyncio.get_running_loop()
+            try:
+                await self._finish_lapsed()
+            finally:
+                self._landings_loop = None
             self._landings_finished = True
+
+    async def _landings_settled(self) -> None:
+        """Wait out a pass finishing crashed landings under way."""
+        async with self._landings_lock:
+            pass
 
     async def _finish_lapsed(self) -> None:
         """Finish the staged landings a crash cut off, as the default

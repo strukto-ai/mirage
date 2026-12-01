@@ -531,7 +531,8 @@ describe('staged writes on an S3 mount', () => {
 
     it('closes only once a pass finishing a cut-off landing ends', async () => {
       // A waiter that gives up on the pass leaves it running; teardown waits
-      // for it rather than close the mounts it writes through.
+      // for it rather than close what it writes through, so the replay ends
+      // before the cache closes, however long the rest of teardown takes.
       shared = new RAMFileCacheStore()
       shared.outlivesProcess = true
       const store = new LastingStore()
@@ -556,24 +557,30 @@ describe('staged writes on an S3 mount', () => {
       ) {
         entered()
         await gate
-        return finish.call(this, landing, caller)
+        const unfinished = await finish.call(this, landing, caller)
+        order.push('replayed')
+        return unfinished
+      })
+      const order: string[] = []
+      const cacheClose = shared.close.bind(shared)
+      const closedCache = vi.spyOn(shared, 'close').mockImplementation(async () => {
+        order.push('cache closed')
+        await cacheClose()
       })
       try {
         const ws = restarted(store)
         const loaded = ws.ensureSessionsLoaded()
         await started
-        let closed = false
-        const closing = ws.close().then(() => {
-          closed = true
-        })
-        await new Promise((resolve) => setTimeout(resolve, 20))
-        expect(closed).toBe(false)
+        const closing = ws.close()
+        await Promise.race([closing, new Promise((resolve) => setTimeout(resolve, 200))])
         release()
         await Promise.all([loaded, closing])
+        expect(order).toEqual(['replayed', 'cache closed'])
         expect(stored('n')).toBe('new\n')
       } finally {
         release()
         held.mockRestore()
+        closedCache.mockRestore()
         stopped.mockRestore()
       }
     })

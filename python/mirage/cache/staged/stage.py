@@ -158,6 +158,7 @@ class Stage:
         base: Measured | None,
         vis: Visibility | None = None,
         appended: bool = False,
+        mount_id: str = "",
     ) -> None:
         """Hold ``data`` for ``path``: its whole content, or with
         ``appended`` all the unit has appended to it.
@@ -175,6 +176,8 @@ class Stage:
                 it, ABSENT for no file, None where it never looked.
             vis (Visibility | None): the session's view.
             appended (bool): ``data`` is what the unit appended.
+            mount_id (str): the mount holding it, which must still serve
+                ``prefix`` for it to land.
 
         Raises:
             QuotaExceededError: holding it would pass the workspace's
@@ -191,6 +194,7 @@ class Stage:
             base if old is None or old.appended else old.base,
             vis,
             appended,
+            mount_id,
         )
 
     def files(self) -> list[StagedFile]:

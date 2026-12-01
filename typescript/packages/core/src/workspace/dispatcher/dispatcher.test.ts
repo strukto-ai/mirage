@@ -4785,6 +4785,19 @@ describe('a staged mount', () => {
       const row = await storedStat.call(this, mount, path)
       return sized || row === null ? row : row.with({ size: null })
     })
+    const reads = Dispatcher.prototype as unknown as {
+      storedBytes: (this: unknown, mount: unknown, path: PathSpec) => Promise<Uint8Array | null>
+    }
+    const storedBytes = reads.storedBytes
+    const read: string[] = []
+    const reading = vi.spyOn(reads, 'storedBytes').mockImplementation(async function (
+      this: unknown,
+      mount,
+      path,
+    ) {
+      read.push(path.virtual)
+      return storedBytes.call(this, mount, path)
+    })
     const ws = new Workspace(
       { '/data': [new RAMVFS(), MountMode.WRITE] },
       { write: 'staged', cache: { limit: 0, stagedLimit: 8 } },
@@ -4793,15 +4806,98 @@ describe('a staged mount', () => {
     const [stage, inUnit] = unit(ws)
     try {
       await inUnit(() => ws.dispatch('append', '/data/f', [ENC.encode('a')]))
+      read.length = 0
       const hold = vi.spyOn(stage, 'hold')
       await expect(
         inUnit(() => ws.dispatch('pwrite', '/data/f', [ENC.encode('X'), 0])),
       ).rejects.toMatchObject({ code: 'EDQUOT' })
       expect(hold).not.toHaveBeenCalled()
+      expect(read).toEqual(sized ? [] : ['/data/f'])
       const held = stage.held('/data/f')
       expect([text(held?.data), held?.appended]).toEqual(['a', true])
     } finally {
+      reading.mockRestore()
       unsized.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('lands a held append once for changes at once', async () => {
+    // Two changes that touch a held append land it once, and an append made
+    // while it lands builds on what the landing left: the file is held for
+    // the landing from the moment it is chosen.
+    const backend = Dispatcher.prototype as unknown as {
+      callBackend: (
+        this: unknown,
+        call: { namesHeld?: boolean },
+        ...rest: unknown[]
+      ) => Promise<unknown>
+    }
+    const callBackend = backend.callBackend
+    let landed!: () => void
+    const landing = new Promise<void>((resolve) => {
+      landed = resolve
+    })
+    const slow = vi.spyOn(backend, 'callBackend').mockImplementation(async function (
+      this: unknown,
+      call,
+      ...rest
+    ) {
+      if (call.namesHeld === true) {
+        landed()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      return callBackend.call(this, call, ...rest)
+    })
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('append', '/data/log', [ENC.encode('x\n')]))
+      const touches = [0, 1].map(() => inUnit(() => ws.dispatch('setattr', '/data/log')))
+      await landing
+      await inUnit(() => ws.dispatch('append', '/data/log', [ENC.encode('y\n')]))
+      await Promise.all(touches)
+      slow.mockRestore()
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(text(await ws.dispatch('read', '/data/log'))).toBe('x\ny\n')
+    } finally {
+      slow.mockRestore()
+      await ws.close()
+    }
+  })
+
+  it('notes each file a landing writes', async () => {
+    // A read-ahead batch built after the write was held still holds the
+    // store's old bytes; the landing's note keeps it from handing them out.
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/a', [ENC.encode('new')]))
+      const changes = ws.registry.changes
+      const count = changes.count
+      expect(changes.reachedSince(count, ['/data/a'])).toBe(false)
+      await ws.registry.writeOut(stage, currentCaller())
+      expect(changes.reachedSince(count, ['/data/a'])).toBe(true)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('lands a held file only on the mount that held it', async () => {
+    // The prefix was mounted again on another backend after the write was
+    // held: the write was admitted for the first one, so it lands nowhere.
+    const [ws] = staged()
+    const [stage, inUnit] = unit(ws)
+    const replacement = new RAMVFS()
+    try {
+      await inUnit(() => ws.dispatch('write', '/data/a', [ENC.encode('held')]))
+      await ws.unmount('/data')
+      ws.addMount('/data', replacement, MountMode.WRITE, undefined, null, undefined, 'staged')
+      await expect(ws.registry.writeOut(stage, currentCaller())).rejects.toMatchObject({
+        code: 'ENOENT',
+      })
+      expect(replacement.store.files.size).toBe(0)
+    } finally {
       await ws.close()
     }
   })

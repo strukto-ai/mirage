@@ -153,6 +153,7 @@ export class Stage {
     base: Measured | null,
     vis: Visibility | null = null,
     appended = false,
+    mountId = '',
   ): void {
     const old = this.files_.get(path.virtual)
     this.room.take(data.byteLength - (old === undefined ? 0 : old.data.byteLength), path)
@@ -163,6 +164,7 @@ export class Stage {
       base: old === undefined || old.appended ? base : old.base,
       vis,
       appended,
+      mountId,
     })
   }
 

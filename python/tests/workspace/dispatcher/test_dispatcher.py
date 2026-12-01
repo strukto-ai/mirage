@@ -4995,6 +4995,81 @@ async def test_a_held_write_at_a_negative_offset_is_einval():
 
 
 @pytest.mark.asyncio
+async def test_a_held_append_lands_once_for_changes_at_once():
+    # Two changes that touch a held append land it once, and an append
+    # made while it lands builds on what the landing left: the file is
+    # held for the landing from the moment it is chosen.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    serial = Dispatcher._serial_write
+    landing = asyncio.Event()
+
+    async def slow(self, call, mount):
+        if call.names_held:
+            landing.set()
+            await asyncio.sleep(0.02)
+        await serial(self, call, mount)
+
+    try:
+        await dispatch("append", _path("/data/log"), caller=unit, data=b"x\n")
+        with patch.object(Dispatcher, "_serial_write", slow):
+            touches = [
+                asyncio.create_task(
+                    dispatch("setattr", _path("/data/log"), caller=unit)
+                )
+                for _ in range(2)
+            ]
+            await landing.wait()
+            await dispatch(
+                "append", _path("/data/log"), caller=unit, data=b"y\n"
+            )
+            await asyncio.gather(*touches)
+        await ws._registry.write_out(stage, unit)
+        got, _ = await dispatch("read", _path("/data/log"))
+        assert got == b"x\ny\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_landing_notes_each_file_it_writes():
+    # A read-ahead batch built after the write was held still holds the
+    # store's old bytes; the landing's note keeps it from handing them out.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"new")
+        changes = ws._registry.changes
+        count = changes.count
+        assert not changes.reached_since(count, ["/data/a"])
+        await ws._registry.write_out(stage, unit)
+        assert changes.reached_since(count, ["/data/a"])
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_held_file_lands_only_on_the_mount_that_held_it():
+    # The prefix was mounted again on another backend after the write was
+    # held: the write was admitted for the first one, so it lands nowhere.
+    ws, _ = _staged()
+    dispatch = ws._dispatcher.dispatch
+    stage, unit = _unit(ws)
+    replacement = RAMVFS()
+    try:
+        await dispatch("write", _path("/data/a"), caller=unit, data=b"held")
+        await ws.unmount("/data")
+        ws.add_mount("/data", replacement, MountMode.WRITE, write="staged")
+        with pytest.raises(FileNotFoundError):
+            await ws._registry.write_out(stage, unit)
+        assert replacement._store.files == {}
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_held_file_stats_through_the_namespace():
     # A held file's stat gains what a stored one's does: the attributes
     # the namespace keeps for it and its mount's device.
@@ -5058,6 +5133,13 @@ async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
         row = await stored_stat(self, mount, path)
         return None if row is None else replace(row, size=None)
 
+    stored_bytes = Dispatcher._stored_bytes
+    read: list[str] = []
+
+    async def reading(self, mount, path):
+        read.append(path.virtual)
+        return await stored_bytes(self, mount, path)
+
     stage, unit = _unit(ws)
     try:
         await dispatch("append", _path("/data/f"), caller=unit, data=b"a")
@@ -5071,11 +5153,13 @@ async def test_a_pwrite_after_an_append_counts_the_stored_file(sized):
                 "mirage.workspace.dispatcher.dispatcher.rewritten",
                 side_effect=AssertionError("the rewrite was made"),
             ),
+            patch.object(Dispatcher, "_stored_bytes", reading),
             pytest.raises(QuotaExceededError),
         ):
             await dispatch(
                 "pwrite", _path("/data/f"), caller=unit, data=b"X", offset=0
             )
+        assert read == ([] if sized else ["/data/f"])
         held = stage.held("/data/f")
         assert held is not None
         assert (held.data, held.appended) == (b"a", True)
