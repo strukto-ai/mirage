@@ -54,11 +54,7 @@ export function refusalMessage(body: string): string {
  * upgrade with an error, and `TunnelConnectFailed` on a transport failure.
  */
 export async function relaySsh(url: string, headers: Record<string, string>): Promise<void> {
-  const ws = new WebSocket(url, {
-    headers,
-    perMessageDeflate: false,
-    handshakeTimeout: 10_000,
-  })
+  const ws = new WebSocket(url, { headers, perMessageDeflate: false })
   // Listen before the upgrade settles: the server's first frame, its SSH
   // banner, can arrive in the same read as the 101, and ws emits it on a
   // tick that runs before an `await` on 'open' resumes, so a listener
@@ -80,24 +76,35 @@ export async function relaySsh(url: string, headers: Record<string, string>): Pr
     }
   })
   await new Promise<void>((resolve, reject) => {
+    const fail = (error: TunnelConnectFailed | TunnelRefused): void => {
+      clearTimeout(deadline)
+      reject(error)
+    }
+    const transportFailed = (cause: Error): void => {
+      fail(new TunnelConnectFailed(cause.message, { cause }))
+    }
+    const deadline = setTimeout(() => {
+      fail(new TunnelConnectFailed('Opening handshake has timed out'))
+      ws.terminate()
+    }, 10_000)
     ws.once('open', () => {
+      clearTimeout(deadline)
       resolve()
     })
     ws.once('unexpected-response', (req, res) => {
       let body = ''
       res.on('data', (chunk: Buffer) => (body += chunk.toString()))
+      res.once('error', transportFailed)
       res.on('end', () => {
         req.destroy()
-        reject(
+        fail(
           new TunnelRefused(
             `the server refused: ${String(res.statusCode)} ${refusalMessage(body)}`,
           ),
         )
       })
     })
-    ws.once('error', (cause) => {
-      reject(new TunnelConnectFailed(cause.message, { cause }))
-    })
+    ws.once('error', transportFailed)
   })
   const forward = (chunk: Buffer): void => {
     process.stdin.pause()

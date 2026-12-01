@@ -25,13 +25,19 @@ afterEach(() => {
 })
 
 describe('relaySsh', () => {
-  it('times out when a peer leaves the upgrade unanswered', async () => {
+  it('times out even while a peer trickles an incomplete upgrade response', async () => {
     const server = createServer((socket) => {
-      socket.resume()
+      socket.once('data', () => {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nTransfer-Encoding: chunked\r\n\r\n')
+      })
+      const chunks = setInterval(() => {
+        socket.write('1\r\nx\r\n')
+      }, 1_000)
       const fallback = setTimeout(() => {
         socket.destroy()
       }, 12_000)
       socket.on('close', () => {
+        clearInterval(chunks)
         clearTimeout(fallback)
       })
     })
@@ -40,7 +46,7 @@ describe('relaySsh', () => {
     try {
       await expect(relaySsh(`ws://127.0.0.1:${String(port)}/`, {})).rejects.toMatchObject({
         name: 'TunnelConnectFailed',
-        cause: { message: 'Opening handshake has timed out' },
+        message: 'Opening handshake has timed out',
       })
     } finally {
       await new Promise<void>((resolve) => {
