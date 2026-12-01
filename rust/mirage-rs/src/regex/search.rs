@@ -81,7 +81,8 @@ impl Scan {
     ///
     /// A forward walk with a `prefilter` skips, while it is in a start
     /// state and has no match pending, to the next place a match could
-    /// start, a step for each place passed over.
+    /// start, a step for each place passed over, reading no further than
+    /// its steps reach.
     fn run(
         &mut self,
         automaton: &mut (dfa::DFA, dfa::Cache),
@@ -108,11 +109,11 @@ impl Scan {
                 && !reverse
                 && self.found.is_none()
                 && state.is_start()
+                && room > skip.prefilter.max_needle_len()
             {
-                let limit = input.end().min(self.at.saturating_add(room));
-                let reach = input
-                    .end()
-                    .min(limit.saturating_add(skip.prefilter.max_needle_len()));
+                let longest = skip.prefilter.max_needle_len();
+                let limit = input.end().min(self.at.saturating_add(room - longest));
+                let reach = input.end().min(limit.saturating_add(longest));
                 let candidate = skip
                     .prefilter
                     .find(hay, Span::from(self.at..reach))
@@ -183,7 +184,7 @@ impl Scan {
                     self.at += 1;
                 }
             }
-            *budget -= from.abs_diff(self.at) as u64;
+            *budget -= from.abs_diff(self.at) as u64 + u64::from(failed);
             if failed {
                 return Err(());
             }
