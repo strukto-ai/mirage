@@ -7,6 +7,7 @@ mod random;
 mod version;
 
 use std::cmp::Ordering;
+use std::slice;
 
 use serde::Deserialize;
 
@@ -15,8 +16,8 @@ use crate::{
     constants::{MAX_HELD, OUTPUT},
     parse_config,
 };
-use cost::{COST_BYTES, cost, weight};
-use key::{Compare, Comparison, Found};
+use cost::{COST_BYTES, cost, lengths_cost, weight};
+use key::{Compare, Comparison, Found, Held};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case", tag = "mode")]
@@ -55,6 +56,19 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             compare,
             zero_terminated,
             run_bytes,
+        } if compare.by_one_number() => {
+            let found_bytes = 2 * (size_of::<Numbered>() - size_of::<Bare>()) + size_of::<Found>();
+            Box::new(Sorter::<Numbered>::new(
+                compare,
+                separator(zero_terminated),
+                run_bytes,
+                found_bytes,
+            ))
+        }
+        Config::Sort {
+            compare,
+            zero_terminated,
+            run_bytes,
         } if compare.finds_keys() => {
             let found_bytes = 2 * (size_of::<Keyed>() - size_of::<Bare>())
                 + compare.keys.len() * size_of::<Found>();
@@ -79,18 +93,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             compare,
             zero_terminated,
             inputs,
-        } => Box::new(Merger {
-            finds_keys: compare.finds_keys(),
-            compare,
-            separator: separator(zero_terminated),
-            inputs: (0..inputs).map(|_| Input::default()).collect(),
-            previous: None,
-            previous_keys: HeadKeys::default(),
-            paused: false,
-            selection: Selection::default(),
-            writing: None,
-            comparison: Comparison::default(),
-        }),
+        } => Box::new(Merger::new(compare, separator(zero_terminated), inputs)),
         Config::Check {
             compare,
             zero_terminated,
@@ -117,23 +120,30 @@ const RECORD_OVERHEAD: usize = 64;
 
 /// A record of a run, its bytes at `lo..hi` of the buffered data.
 trait Span: Copy + Default + Send + Sync + 'static {
-    /// Whether a run finds its records' keys.
-    const FINDS: bool;
-
     fn new(lo: usize, hi: usize) -> Self;
 
     fn lo(&self) -> usize;
 
     fn hi(&self) -> usize;
 
-    /// Where its keys start in the run's found keys, `NOT_FOUND` when they
-    /// were not found.
-    fn found(&self) -> usize;
-
-    fn set_found(&mut self, at: usize);
-
     fn bytes<'a>(&self, data: &'a [u8]) -> &'a [u8] {
         &data[self.lo()..self.hi()]
+    }
+
+    /// Find what the run orders the record by, once, for a record of at
+    /// most `COST_BYTES`, adding any keys it finds to `found`.
+    fn prepare(&mut self, _compare: &Compare, _record: &[u8], _found: &mut Vec<Found>) {}
+
+    /// The order of two records from what `prepare` found, or None when
+    /// either has nothing.
+    fn by_found(
+        _compare: &Compare,
+        _data: &[u8],
+        _found: &[Found],
+        _a: Self,
+        _b: Self,
+    ) -> Option<Ordering> {
+        None
     }
 }
 
@@ -147,8 +157,6 @@ struct Bare {
 }
 
 impl Span for Bare {
-    const FINDS: bool = false;
-
     fn new(lo: usize, hi: usize) -> Self {
         Bare { lo, hi }
     }
@@ -160,15 +168,10 @@ impl Span for Bare {
     fn hi(&self) -> usize {
         self.hi
     }
-
-    fn found(&self) -> usize {
-        NOT_FOUND
-    }
-
-    fn set_found(&mut self, _at: usize) {}
 }
 
-/// A record of a keyed sort and where its found keys start.
+/// A record of a keyed sort and where its found keys start, `NOT_FOUND`
+/// when they were not found.
 #[derive(Clone, Copy, Default)]
 struct Keyed {
     lo: usize,
@@ -177,8 +180,6 @@ struct Keyed {
 }
 
 impl Span for Keyed {
-    const FINDS: bool = true;
-
     fn new(lo: usize, hi: usize) -> Self {
         Keyed {
             lo,
@@ -195,35 +196,122 @@ impl Span for Keyed {
         self.hi
     }
 
-    fn found(&self) -> usize {
-        self.found
+    fn prepare(&mut self, compare: &Compare, record: &[u8], found: &mut Vec<Found>) {
+        self.found = found.len();
+        compare.find(record, found);
     }
 
-    fn set_found(&mut self, at: usize) {
-        self.found = at;
+    #[inline(always)]
+    fn by_found(
+        compare: &Compare,
+        data: &[u8],
+        found: &[Found],
+        a: Self,
+        b: Self,
+    ) -> Option<Ordering> {
+        if a.found == NOT_FOUND || b.found == NOT_FOUND {
+            return None;
+        }
+        let keys = compare.keys.len();
+        Some(compare.found(
+            a.bytes(data),
+            &found[a.found..a.found + keys],
+            b.bytes(data),
+            &found[b.found..b.found + keys],
+        ))
     }
 }
 
-/// The order of two records from their found keys alone, or None when
-/// either has none.
-fn by_found<S: Span>(
-    compare: &Compare,
-    data: &[u8],
-    found: &[Found],
-    a: S,
-    b: S,
-) -> Option<Ordering> {
-    let (at_a, at_b) = (a.found(), b.found());
-    if at_a == NOT_FOUND || at_b == NOT_FOUND {
-        return None;
+/// A record of a sort by one number and that number as a word that orders
+/// as the number does (`number_word`), so two records compare without
+/// reading either until their numbers tie. A number whose digits do not
+/// fit a word is found instead, and `word` holds `UNFIT` and where its key
+/// is in the run's found keys. 0 is a record never prepared.
+#[derive(Clone, Copy, Default)]
+struct Numbered {
+    lo: usize,
+    hi: usize,
+    word: u64,
+}
+
+/// The top bits of a `Numbered` word holding a found key's place.
+const UNFIT: u64 = 3 << 62;
+
+impl Numbered {
+    fn fits(self) -> bool {
+        self.word & UNFIT != UNFIT
     }
-    let keys = compare.keys.len();
-    Some(compare.found(
-        a.bytes(data),
-        &found[at_a..at_a + keys],
-        b.bytes(data),
-        &found[at_b..at_b + keys],
-    ))
+
+    /// Where its found key is, for a number that does not fit a word.
+    fn key(self) -> usize {
+        (self.word & !UNFIT) as usize
+    }
+
+    fn held(self, found: &[Found]) -> Held<'_> {
+        if self.fits() {
+            Held::Word(self.word)
+        } else {
+            Held::Found(&found[self.key()])
+        }
+    }
+
+    /// `by_found` for a number that fits a word against one that does not,
+    /// rare enough to keep out of the comparison every other pair takes.
+    #[cold]
+    #[inline(never)]
+    fn by_mixed(compare: &Compare, data: &[u8], found: &[Found], a: Self, b: Self) -> Ordering {
+        compare.by_held(a.bytes(data), a.held(found), b.bytes(data), b.held(found))
+    }
+}
+
+impl Span for Numbered {
+    fn new(lo: usize, hi: usize) -> Self {
+        Numbered { lo, hi, word: 0 }
+    }
+
+    fn lo(&self) -> usize {
+        self.lo
+    }
+
+    fn hi(&self) -> usize {
+        self.hi
+    }
+
+    fn prepare(&mut self, compare: &Compare, record: &[u8], found: &mut Vec<Found>) {
+        self.word = compare.number_word(record).unwrap_or_else(|key| {
+            found.push(key);
+            UNFIT | (found.len() - 1) as u64
+        });
+    }
+
+    #[inline(always)]
+    fn by_found(
+        compare: &Compare,
+        data: &[u8],
+        found: &[Found],
+        a: Self,
+        b: Self,
+    ) -> Option<Ordering> {
+        if a.word == 0 || b.word == 0 {
+            return None;
+        }
+        Some(match (a.fits(), b.fits()) {
+            (true, true) => {
+                let order = compare.number_order(a.word.cmp(&b.word));
+                if order != Ordering::Equal {
+                    return Some(order);
+                }
+                compare.last_resort(a.bytes(data), b.bytes(data))
+            }
+            (false, false) => compare.found(
+                a.bytes(data),
+                slice::from_ref(&found[a.key()]),
+                b.bytes(data),
+                slice::from_ref(&found[b.key()]),
+            ),
+            _ => Self::by_mixed(compare, data, found, a, b),
+        })
+    }
 }
 
 fn append(buffer: &mut Vec<u8>, input: &[u8]) -> Result<(), StreamError> {
@@ -307,7 +395,13 @@ struct Sorter<S> {
     found_bytes: usize,
     data: Vec<u8>,
     spans: Vec<S>,
+    /// Where a merge pass writes, freed once a run's passes are done.
     scratch: Vec<S>,
+    /// The most records a run's merge passes have held: each run's
+    /// `scratch` is allocated that large, so it takes the block the last
+    /// run's freed rather than one a little larger, which fragmented the
+    /// wasm heap until the heap grew.
+    scratch_len: usize,
     found: Vec<Found>,
     /// Where each sorted run of `spans` starts, then where the last ends.
     bounds: Vec<usize>,
@@ -330,6 +424,7 @@ impl<S: Span> Sorter<S> {
             data: Vec::new(),
             spans: Vec::new(),
             scratch: Vec::new(),
+            scratch_len: 0,
             found: Vec::new(),
             bounds: Vec::new(),
             scanned: 0,
@@ -400,8 +495,8 @@ impl<S: Span> Sorter<S> {
     /// Two records' order, from their found keys when both have them,
     /// else a bounded step of the comparison; None while it goes on.
     fn order(&mut self, a: S, b: S, work: &mut usize, budget: usize) -> Option<Ordering> {
-        if let Some(order) = by_found(&self.compare, &self.data, &self.found, a, b) {
-            *work += cost(a.bytes(&self.data), b.bytes(&self.data));
+        if let Some(order) = S::by_found(&self.compare, &self.data, &self.found, a, b) {
+            *work += lengths_cost(a.hi() - a.lo(), b.hi() - b.lo());
             return Some(order);
         }
         self.comparison.step(
@@ -435,7 +530,9 @@ impl<S: Span> Sorter<S> {
         let count = self.spans.len();
         if next >= count {
             self.phase = if self.bounds.len() > 2 {
+                self.scratch_len = self.scratch_len.max(count);
                 self.scratch.clear();
+                self.scratch.reserve_exact(self.scratch_len);
                 self.scratch.resize(count, S::default());
                 self.first_pair()
             } else {
@@ -457,17 +554,15 @@ impl<S: Span> Sorter<S> {
             load += weight;
             end += 1;
         }
-        if S::FINDS {
-            for span in &mut self.spans[next..end] {
-                if span.hi() - span.lo() <= COST_BYTES {
-                    span.set_found(self.found.len());
-                    self.compare.find(span.bytes(&self.data), &mut self.found);
-                }
+        for span in &mut self.spans[next..end] {
+            if span.hi() - span.lo() <= COST_BYTES {
+                let record = &self.data[span.lo()..span.hi()];
+                span.prepare(&self.compare, record, &mut self.found);
             }
         }
         let (data, compare, found) = (&self.data, &self.compare, &self.found);
         self.spans[next..end].sort_by(|&a, &b| {
-            by_found(compare, data, found, a, b)
+            S::by_found(compare, data, found, a, b)
                 .unwrap_or_else(|| compare.records(a.bytes(data), b.bytes(data)))
         });
         self.bounds.push(end);
@@ -663,10 +758,12 @@ struct Input {
 }
 
 /// Where the keys of a record of at most `COST_BYTES` are, found once,
-/// for a merge whose comparison `finds_keys`.
+/// for a merge whose comparison `finds_keys`; for a merge by one number,
+/// its number word when the digits fit one (`word`, else 0).
 #[derive(Default)]
 struct HeadKeys {
     keys: Vec<Found>,
+    word: u64,
     found: bool,
 }
 
@@ -675,9 +772,17 @@ impl HeadKeys {
         if self.found || record.len() > COST_BYTES {
             return;
         }
-        self.keys.clear();
-        compare.find(record, &mut self.keys);
         self.found = true;
+        self.word = 0;
+        self.keys.clear();
+        if !compare.by_one_number() {
+            compare.find(record, &mut self.keys);
+            return;
+        }
+        match compare.number_word(record) {
+            Ok(word) => self.word = word,
+            Err(key) => self.keys.push(key),
+        }
     }
 
     fn forget(&mut self) {
@@ -686,7 +791,16 @@ impl HeadKeys {
 
     fn copy_from(&mut self, other: &HeadKeys) {
         self.keys.clone_from(&other.keys);
+        self.word = other.word;
         self.found = other.found;
+    }
+
+    fn held(&self) -> Held<'_> {
+        if self.word != 0 {
+            Held::Word(self.word)
+        } else {
+            Held::Found(&self.keys[0])
+        }
     }
 }
 
@@ -700,7 +814,13 @@ fn by_head_keys(
     b: &[u8],
     keys_b: &HeadKeys,
 ) -> Option<Ordering> {
-    (keys_a.found && keys_b.found).then(|| compare.found(a, &keys_a.keys, b, &keys_b.keys))
+    if !(keys_a.found && keys_b.found) {
+        return None;
+    }
+    if keys_a.word == 0 && keys_b.word == 0 {
+        return Some(compare.found(a, &keys_a.keys, b, &keys_b.keys));
+    }
+    Some(compare.by_held(a, keys_a.held(), b, keys_b.held()))
 }
 
 impl Input {
@@ -713,6 +833,11 @@ impl Input {
             Some(at) => self.end = Some(from + at),
             None => self.searched = self.buf.len(),
         }
+    }
+
+    /// Whether it has no next record yet and more may come.
+    fn waits(&self) -> bool {
+        !self.ended && self.head().is_none()
     }
 
     fn head(&self) -> Option<(usize, usize)> {
@@ -753,18 +878,137 @@ struct Merger {
     /// The keys of `previous`, the last record written, for `-u`.
     previous_keys: HeadKeys,
     paused: bool,
-    selection: Selection,
+    tree: Tree,
     writing: Option<(usize, usize, usize)>,
     comparison: Comparison,
 }
 
-#[derive(Default)]
-struct Selection {
-    next: usize,
-    chosen: Option<(usize, usize, usize)>,
+/// A node no input has reached yet.
+const EMPTY: usize = usize::MAX;
+
+/// A loser tree over the merge's inputs, so the next record costs about
+/// log2(inputs) comparisons rather than one per input. Input `i` is leaf
+/// `inputs + i`, and node `n`'s parent is `n / 2`: `nodes[0]` holds the
+/// input whose head goes first and every other node the input that lost
+/// the match there. Once the first input moves on to its next head, that
+/// head replays only the matches from its leaf to the root.
+struct Tree {
+    nodes: Vec<usize>,
+    /// How many inputs have entered the tree; until all have, the first
+    /// to reach a node waits there for the winner of its other side.
+    entered: usize,
+    /// An input on its way up and the node it meets next.
+    climbing: Option<(usize, usize)>,
+}
+
+impl Tree {
+    fn new(inputs: usize) -> Self {
+        Tree {
+            nodes: vec![EMPTY; inputs],
+            entered: 0,
+            climbing: None,
+        }
+    }
+
+    /// Send input `index` up from its leaf, once it has its next head.
+    fn replay(&mut self, index: usize) {
+        self.climbing = Some((index, (self.nodes.len() + index) / 2));
+    }
 }
 
 impl Merger {
+    fn new(compare: Compare, separator: u8, inputs: usize) -> Self {
+        Merger {
+            finds_keys: compare.finds_keys(),
+            compare,
+            separator,
+            inputs: (0..inputs).map(|_| Input::default()).collect(),
+            previous: None,
+            previous_keys: HeadKeys::default(),
+            paused: false,
+            tree: Tree::new(inputs),
+            writing: None,
+            comparison: Comparison::default(),
+        }
+    }
+
+    /// Whether input `a`'s head goes before input `b`'s, a tie going to the
+    /// earlier input and an input with no head left after every other;
+    /// None while a long comparison goes on.
+    fn first(&mut self, a: usize, b: usize, work: &mut usize) -> Option<bool> {
+        let ((a0, a1), (b0, b1)) = match (self.inputs[a].head(), self.inputs[b].head()) {
+            (Some(x), Some(y)) => (x, y),
+            (Some(_), None) => return Some(true),
+            (None, Some(_)) => return Some(false),
+            (None, None) => return Some(a < b),
+        };
+        if self.finds_keys {
+            let left = &mut self.inputs[a];
+            left.head_keys.find(&self.compare, &left.buf[a0..a1]);
+            let right = &mut self.inputs[b];
+            right.head_keys.find(&self.compare, &right.buf[b0..b1]);
+        }
+        let (left, right) = (&self.inputs[a], &self.inputs[b]);
+        let (x, y) = (&left.buf[a0..a1], &right.buf[b0..b1]);
+        let keyed = if self.finds_keys {
+            by_head_keys(&self.compare, x, &left.head_keys, y, &right.head_keys)
+        } else {
+            None
+        };
+        let order = match keyed {
+            Some(order) => {
+                *work += cost(x, y);
+                order
+            }
+            None => self.comparison.step(&self.compare, x, y, work, STEP)?,
+        };
+        Some(order.then(a.cmp(&b)) == Ordering::Less)
+    }
+
+    /// Carry the climbing input, then each input not yet entered, up the
+    /// tree until it waits at a node or reaches the root; false when the
+    /// work or a long comparison pauses it.
+    fn climb(&mut self, work: &mut usize) -> bool {
+        let count = self.inputs.len();
+        loop {
+            let (mut candidate, mut node) = match self.tree.climbing {
+                Some(climbing) => climbing,
+                None if self.tree.entered < count => {
+                    let index = self.tree.entered;
+                    self.tree.entered += 1;
+                    (index, (count + index) / 2)
+                }
+                None => return true,
+            };
+            loop {
+                if node == 0 {
+                    self.tree.nodes[0] = candidate;
+                    self.tree.climbing = None;
+                    break;
+                }
+                let held = self.tree.nodes[node];
+                if held == EMPTY {
+                    self.tree.nodes[node] = candidate;
+                    self.tree.climbing = None;
+                    break;
+                }
+                if *work >= STEP {
+                    self.tree.climbing = Some((candidate, node));
+                    return false;
+                }
+                let Some(first) = self.first(candidate, held, work) else {
+                    self.tree.climbing = Some((candidate, node));
+                    return false;
+                };
+                if !first {
+                    self.tree.nodes[node] = candidate;
+                    candidate = held;
+                }
+                node /= 2;
+            }
+        }
+    }
+
     fn pump(&mut self, out: &mut Vec<u8>) {
         self.paused = false;
         let mut work = 0;
@@ -784,6 +1028,7 @@ impl Merger {
                         crate::release_capacity(previous);
                     }
                     self.inputs[index].consume(hi, self.separator);
+                    self.tree.replay(index);
                     self.writing = None;
                     work += 1;
                 }
@@ -795,60 +1040,24 @@ impl Merger {
             if self.writing.is_some() {
                 continue;
             }
-            if self.wanted().is_some() {
+            if self.waiting() {
                 return;
             }
-            while self.selection.next < self.inputs.len() {
-                let index = self.selection.next;
-                let Some((lo, hi)) = self.inputs[index].head() else {
-                    self.selection.next += 1;
-                    continue;
-                };
+            if !self.climb(&mut work) {
+                self.paused = true;
+                return;
+            }
+            let Some(&index) = self.tree.nodes.first() else {
+                return;
+            };
+            let Some((lo, hi)) = self.inputs[index].head() else {
+                return;
+            };
+            if self.compare.unique {
                 if self.finds_keys {
                     let input = &mut self.inputs[index];
                     input.head_keys.find(&self.compare, &input.buf[lo..hi]);
                 }
-                let better = match self.selection.chosen {
-                    None => true,
-                    Some((best, b0, b1)) => {
-                        let (head, chosen) = (&self.inputs[index], &self.inputs[best]);
-                        let (a, b) = (&head.buf[lo..hi], &chosen.buf[b0..b1]);
-                        let keyed = if self.finds_keys {
-                            by_head_keys(&self.compare, a, &head.head_keys, b, &chosen.head_keys)
-                        } else {
-                            None
-                        };
-                        let order = match keyed {
-                            Some(order) => {
-                                work += cost(a, b);
-                                order
-                            }
-                            None => {
-                                let Some(order) =
-                                    self.comparison.step(&self.compare, a, b, &mut work, STEP)
-                                else {
-                                    self.paused = true;
-                                    return;
-                                };
-                                order
-                            }
-                        };
-                        order == Ordering::Less
-                    }
-                };
-                if better {
-                    self.selection.chosen = Some((index, lo, hi));
-                }
-                self.selection.next += 1;
-                if work >= STEP {
-                    self.paused = true;
-                    return;
-                }
-            }
-            let Some((index, lo, hi)) = self.selection.chosen else {
-                return;
-            };
-            if self.compare.unique {
                 if let Some(previous) = &self.previous {
                     let head = &self.inputs[index];
                     let record = &head.buf[lo..hi];
@@ -884,7 +1093,7 @@ impl Merger {
                     };
                     if order == Ordering::Equal {
                         self.inputs[index].consume(hi, self.separator);
-                        self.selection = Selection::default();
+                        self.tree.replay(index);
                         continue;
                     }
                 }
@@ -898,14 +1107,23 @@ impl Merger {
                     self.previous_keys.copy_from(&self.inputs[index].head_keys);
                 }
             }
-            self.selection = Selection::default();
             self.writing = Some((index, lo, hi));
         }
     }
 
     fn wanted(&self) -> Option<usize> {
-        (0..self.inputs.len())
-            .find(|&index| !self.inputs[index].ended && self.inputs[index].head().is_none())
+        (0..self.inputs.len()).find(|&index| self.inputs[index].waits())
+    }
+
+    /// Whether an input must be fed before the merge goes on: once every
+    /// input has entered the tree, only the one climbing can be.
+    fn waiting(&self) -> bool {
+        if self.tree.entered < self.inputs.len() {
+            return self.wanted().is_some();
+        }
+        self.tree
+            .climbing
+            .is_some_and(|(index, _)| self.inputs[index].waits())
     }
 
     fn idle(&self) -> Result<(), StreamError> {

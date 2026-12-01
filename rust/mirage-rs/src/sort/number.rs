@@ -181,6 +181,36 @@ impl PartialOrd for Number<'_> {
     }
 }
 
+/// The most digits, integer and fraction together, a number word holds.
+const WORD_DIGITS: usize = 14;
+
+/// A number as a word that orders as `Number` does, or None when it has
+/// more than `WORD_DIGITS` digits. The top two bits are 01 for a negative
+/// number and 10 for any other; below them come the integer's length in
+/// four bits, then each digit plus one in four bits, integer then
+/// fraction, so a shorter fraction ends in zeros below every digit. A
+/// negative number's bits below its sign are inverted, so the larger it
+/// is, the smaller its word.
+pub(super) fn number_word(negative: bool, integer: &[u8], fraction: &[u8]) -> Option<u64> {
+    let digits = integer.len() + fraction.len();
+    if digits > WORD_DIGITS {
+        return None;
+    }
+    let packed = integer
+        .iter()
+        .chain(fraction)
+        .fold(integer.len() as u64, |word, &digit| {
+            word << 4 | u64::from(digit - b'0' + 1)
+        });
+    let magnitude = packed << (58 - 4 * digits);
+    let below = (1u64 << 62) - 1;
+    Some(if negative {
+        1 << 62 | (!magnitude & below)
+    } else {
+        2 << 62 | magnitude
+    })
+}
+
 fn skip_blanks(field: &[u8]) -> usize {
     field
         .iter()
@@ -527,6 +557,84 @@ mod tests {
             human_order(b"1K").0.cmp(&human_order(b"1500").0),
             Ordering::Greater
         );
+    }
+
+    #[test]
+    fn number_words_order_as_numbers_do() {
+        let word = |field: &[u8]| {
+            let (negative, integer, fraction) = number_spans(field);
+            number_word(
+                negative,
+                &field[integer.0..integer.1],
+                &field[fraction.0..fraction.1],
+            )
+        };
+        let mut fields: Vec<String> = [
+            "",
+            "-",
+            "x",
+            "0",
+            "-0",
+            "0.0",
+            "-.000",
+            "1",
+            "-1",
+            "9",
+            "10",
+            "-10",
+            "1.5",
+            "1.50",
+            "1.05",
+            "1.5001",
+            "0.5",
+            "-0.5",
+            ".5",
+            "-.5",
+            "99.606",
+            "99.61",
+            "100",
+            "007",
+            "  42",
+            "\t-3x",
+            "12345678901234",
+            "-12345678901234",
+            "1234567.1234567",
+            "0.00000000000001",
+            "-0.00000000000001",
+            "99999999999999",
+            "10000000000000",
+        ]
+        .iter()
+        .map(|field| (*field).to_owned())
+        .collect();
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        for _ in 0..400 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let digits = format!("{state}");
+            let (cut, point) = ((state % 9) as usize, (state % 7) as usize);
+            let integer = &digits[..cut.min(digits.len())];
+            let fraction = &digits[digits.len() - point.min(digits.len())..];
+            let sign = if state % 3 == 0 { "-" } else { "" };
+            fields.push(format!("{sign}{integer}.{fraction}"));
+        }
+        for a in &fields {
+            for b in &fields {
+                let (x, y) = (a.as_bytes(), b.as_bytes());
+                let (Some(wx), Some(wy)) = (word(x), word(y)) else {
+                    continue;
+                };
+                assert_eq!(
+                    wx.cmp(&wy),
+                    leading_number(x).cmp(&leading_number(y)),
+                    "{a:?} against {b:?}"
+                );
+            }
+        }
+        assert!(word(b"123456789012345").is_none());
+        assert!(word(b"1234567.12345678").is_none());
+        assert!(word(b"-00012345678901234.000").is_some());
     }
 
     #[test]
