@@ -21,6 +21,8 @@ export const TITLE = 'Fixture Items'
 export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
 /** What a path ending in /binary answers: bytes that are not UTF-8. */
 export const BINARY = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00])
+/** What a path ending in /utf16 answers, as application/xml in UTF-16. */
+export const UTF16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00, 0x78, 0x00, 0x2f, 0x00, 0x3e, 0x00])
 const ECHOED = ['authorization', 'x-api-key', 'x-trace', 'x-tenant', 'content-type']
 
 // Mirrors python's SPEC in tests/fixtures/openapi_server.py.
@@ -140,6 +142,12 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       fake.requests.push(seen)
       if (path.endsWith('/octets')) {
         res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from([0, 1]))
+        return
+      }
+      if (path.endsWith('/utf16')) {
+        res
+          .writeHead(200, { 'content-type': 'application/xml; charset=utf-16' })
+          .end(Buffer.from(UTF16))
         return
       }
       if (path.endsWith('/binary')) {

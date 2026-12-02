@@ -21,7 +21,12 @@ import pytest
 from mirage import Workspace
 from mirage.commands.cli.openapi import openapi_cli
 from mirage.vfs.ram import RAMVFS
-from tests.fixtures.openapi_server import BINARY, FakeAPI, served_openapi
+from tests.fixtures.openapi_server import (
+    BINARY,
+    UTF16,
+    FakeAPI,
+    served_openapi,
+)
 
 
 @asynccontextmanager
@@ -121,6 +126,15 @@ async def test_a_binary_answer_that_reads_as_utf8_gains_no_newline():
             """items replace-item '{"id__path": "octets"}'"""
         )
     assert (result.exit_code, result.stdout) == (0, b"\x00\x01")
+
+
+@pytest.mark.asyncio
+async def test_a_text_answer_that_is_not_utf8_gains_no_newline():
+    async with installed() as (ws, _):
+        result = await ws.shell(
+            """items replace-item '{"id__path": "utf16"}'"""
+        )
+    assert (result.exit_code, result.stdout) == (0, UTF16)
 
 
 @pytest.mark.asyncio

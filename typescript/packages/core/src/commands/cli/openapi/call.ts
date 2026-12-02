@@ -23,23 +23,25 @@ import { jsonObject } from '../operand.ts'
 
 const ENCODER = new TextEncoder()
 
+/** Where an answer printed as it came, not being UTF-8, is reported; silent until a host sets `debug`. */
+export const logger: { debug?: (message: string) => void } = {}
+
 /**
- * Whether an answer is text, which ends with a newline: its content type says
- * so (`text/*`, JSON, XML), or, without one, it reads as UTF-8; other bytes, a
- * file the API returns, print as they came.
+ * Whether an answer is UTF-8 text, which ends with a newline: its content
+ * type, if any, says text (`text/*`, JSON, XML) and its bytes read as UTF-8.
+ * Other bytes, a file the API returns or text in another encoding, print as
+ * they came.
  */
 function isText(contentType: string, body: Uint8Array): boolean {
-  const base = (contentType.split(';')[0] ?? '').trim().toLowerCase()
-  if (base !== '') {
-    return (
-      base.startsWith('text/') ||
-      ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
-    )
-  }
+  const base = contentType.replace(/;.*$/s, '').trim().toLowerCase()
+  const textual =
+    base.startsWith('text/') || ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
+  if (base !== '' && !textual) return false
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)
     return true
-  } catch {
+  } catch (error) {
+    logger.debug?.(`the answer is not UTF-8; printed as it came: ${String(error)}`)
     return false
   }
 }
@@ -77,8 +79,7 @@ export async function callOperation(
   } catch (error) {
     if (ctx.signal?.aborted === true) throw error
     if (error instanceof OpenAPIHTTPError) return refuse(`${operation.name}: ${error.message}`, 1)
-    const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-    return refuse(`${operation.name}: request failed: ${reason}`, 1)
+    return refuse(`${operation.name}: request failed: ${String(error)}`, 1)
   }
   if (body.length > 0 && body[body.length - 1] !== 0x0a && isText(contentType, body)) {
     const ended = new Uint8Array(body.length + 1)

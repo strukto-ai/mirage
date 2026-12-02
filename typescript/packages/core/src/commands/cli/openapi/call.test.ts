@@ -15,6 +15,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   BINARY,
+  UTF16,
   servedOpenapi,
   type FakeAPI,
   type Seen,
@@ -107,6 +108,12 @@ describe('an OpenAPI operation call', () => {
     const { ws } = await installed()
     const result = await ws.shell(`items replace-item '{"id__path": "octets"}'`)
     expect([result.exitCode, [...result.stdout]]).toEqual([0, [0, 1]])
+  })
+
+  it('adds no newline to a text answer that is not UTF-8', async () => {
+    const { ws } = await installed()
+    const result = await ws.shell(`items replace-item '{"id__path": "utf16"}'`)
+    expect([result.exitCode, [...result.stdout]]).toEqual([0, [...UTF16]])
   })
 
   it('prints a binary answer byte for byte', async () => {

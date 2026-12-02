@@ -28,6 +28,8 @@ TITLE = "Fixture Items"
 MOVED_TO = "http://127.0.0.1:9/elsewhere"
 # What a path ending in /binary answers: bytes that are not UTF-8.
 BINARY = b"%PDF\xff\xfe\x00"
+# What a path ending in /utf16 answers, as application/xml in UTF-16.
+UTF16 = b"\xff\xfe" + "<x/>".encode("utf-16-le")
 ECHOED = ("authorization", "x-api-key", "x-trace", "x-tenant", "content-type")
 
 SPEC: dict[str, Any] = {
@@ -168,6 +170,11 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             )
         if seen["path"].endswith("/binary"):
             return web.Response(body=BINARY)
+        if seen["path"].endswith("/utf16"):
+            return web.Response(
+                body=UTF16,
+                headers={"Content-Type": "application/xml; charset=utf-16"},
+            )
         if seen["path"].endswith("/huge"):
             return web.Response(body=b"x" * (MAX_REPLY + 1))
         if seen["path"].endswith("/moved"):
