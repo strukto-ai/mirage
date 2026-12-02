@@ -233,7 +233,7 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
   const fingerprints: FingerprintEntrySnapshot[] = captureFingerprints(ws.records, ws.registry)
   const liveOnly = liveOnlyMountPrefixes(ws.registry)
   const nodes: Record<string, NodeMetaSnapshot> = {}
-  for (const [path, meta] of ws.namespace.nodes) nodes[path] = metaToFields(meta)
+  for (const [path, meta] of ws.namespace.storedNodes()) nodes[path] = metaToFields(meta)
   return {
     version: FORMAT_VERSION,
     io: { buffer_bytes: ws.registry.io.bufferBytes },

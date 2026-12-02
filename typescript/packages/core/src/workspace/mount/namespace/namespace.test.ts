@@ -543,4 +543,47 @@ describe("Debian's /bin link", () => {
       await user.close()
     }
   })
+
+  // Mirrors python's test_a_snapshot_leaves_the_seeded_bin_link_to_be_seeded_again.
+  it('is left out of a snapshot and seeded again on load', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    let tar: Uint8Array
+    try {
+      await ws.shell('ln -s /data /data/lnk')
+      expect([...ws.namespace.storedNodes().keys()]).toEqual(['/data/lnk'])
+      tar = await ws.snapshot()
+    } finally {
+      await ws.close()
+    }
+    const restored = await Workspace.load(tar, {})
+    try {
+      expect(restored.namespace.readlink('/bin')).toBe('usr/bin')
+      expect([...restored.namespace.storedNodes().keys()]).toEqual(['/data/lnk'])
+      restored.addMount('/bin', new RAMVFS(), MountMode.WRITE)
+      expect(restored.namespace.readlink('/bin')).toBeNull()
+    } finally {
+      await restored.close()
+    }
+  })
+
+  // Mirrors python's test_a_changed_bin_link_is_the_users_and_stays.
+  it('is the user’s once changed, and stays under a new mount', async () => {
+    const attrs = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const moved = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await attrs.namespace.ensureLoaded()
+      await attrs.namespace.setAttrs('/bin', { uid: 123 })
+      expect([...attrs.namespace.storedNodes().keys()]).toEqual(['/bin'])
+      attrs.addMount('/bin/tools', new RAMVFS())
+      expect(attrs.namespace.readlink('/bin')).toBe('usr/bin')
+      await moved.namespace.ensureLoaded()
+      expect(await moved.namespace.rename('/bin', '/old')).toBe(true)
+      expect(await moved.namespace.rename('/old', '/bin')).toBe(true)
+      moved.addMount('/bin/tools', new RAMVFS())
+      expect(moved.namespace.readlink('/bin')).toBe('usr/bin')
+    } finally {
+      await attrs.close()
+      await moved.close()
+    }
+  })
 })
