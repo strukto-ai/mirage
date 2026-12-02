@@ -64,14 +64,14 @@ export type BodyRun = (
 ) => Promise<RedirectResult>
 
 /**
- * Whether a test a construct evaluates itself may run there: its name, its
- * expanded words and its statement.
+ * Whether a test a construct evaluates itself may run there, and whether a
+ * policy watches its command: its name, its expanded words and its statement.
  */
 export type TestAdmit = (
   name: string,
   words: readonly string[],
   node: TSNodeLike,
-) => Promise<boolean>
+) => Promise<[boolean, boolean]>
 
 export class LoopSignal extends Error {
   constructor(
@@ -400,10 +400,15 @@ class ConstructHost extends ExpandHost {
   }
 
   /**
-   * Whether a test the shell evaluates itself may run there, its statement
-   * read as the construct's own statements are.
+   * Whether a test the shell evaluates itself may run there, and whether a
+   * policy watches its command, its statement read as the construct's own
+   * statements are.
    */
-  override admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<boolean> {
+  override admit(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode,
+  ): Promise<[boolean, boolean]> {
     let statement = this.tests.get(node.id)
     if (statement === undefined) {
       statement = this.held === null ? node : this.held.wrap(node)

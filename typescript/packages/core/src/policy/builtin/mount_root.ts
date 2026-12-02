@@ -13,7 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { Policy } from '../base.ts'
+import { MOUNT_ROOT_COMMANDS } from '../constants.ts'
 import { operandPaths } from '../match/rule.ts'
+import { COMMAND_SCOPED, type CommandScopedMixin } from '../mixin.ts'
 import type { Action, CommandContext, Deny, MountRootQuery } from '../types.ts'
 import { isCreateMode } from '../../commands/builtin/generic/tar/mode.ts'
 import { expandTableLong } from '../../commands/spec/compile.ts'
@@ -255,8 +257,14 @@ function mvDestination(
  * messages win over user policies by order, not by privilege. `registry` is
  * the mount table it asks.
  */
-export class MountRootPolicy implements Policy {
+export class MountRootPolicy implements Policy, CommandScopedMixin {
+  readonly [COMMAND_SCOPED] = true as const
+
   constructor(private readonly registry: MountRootQuery) {}
+
+  watchesCommand(command: string, _sessionId: string): boolean {
+    return MOUNT_ROOT_COMMANDS.has(command)
+  }
 
   preCommand(ctx: CommandContext): Action | null {
     if (ctx.paths.length === 0) return null

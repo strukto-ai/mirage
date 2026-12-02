@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { voicedStderr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { command, type CommandFn, type Context } from '../../commands/config.ts'
@@ -33,7 +33,7 @@ import { MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { admit, Admitted, loopTestGate } from './admission.ts'
+import { admit, Admitted, loopTestGate, loopTestHeld } from './admission.ts'
 import { admitLine } from './explain.ts'
 
 const DEC = new TextDecoder()
@@ -1229,23 +1229,15 @@ describe("a loop's test", () => {
     const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    const answer = await loopTestGate(
+    const [ctx, asked, answers] = await loopTestGate(
       '[',
       ['1', '-lt', '3', ']'],
       session,
       w.registry,
       w.namespace,
       null,
-      undefined,
     )
-    expect(answer).not.toBeNull()
-    const [ctx, asked, answers] = answer ?? []
-    expect([ctx?.command, ctx?.argv, asked, answers]).toEqual([
-      '[',
-      ['1', '-lt', '3', ']'],
-      null,
-      [],
-    ])
+    expect([ctx.command, ctx.argv, asked, answers]).toEqual(['[', ['1', '-lt', '3', ']'], null, []])
   })
 
   it('carries the answer of a policy that answers it', async () => {
@@ -1256,21 +1248,13 @@ describe("a loop's test", () => {
     )
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    const answer = await loopTestGate(
-      'test',
-      ['2', '=', '2'],
-      session,
-      w.registry,
-      null,
-      null,
-      undefined,
-    )
-    expect(answer?.[1]?.kind).toBe('deny')
-    expect(answer?.[2]).toEqual([answer?.[1]])
+    const answer = await loopTestGate('test', ['2', '=', '2'], session, w.registry, null, null)
+    expect(answer[1]?.kind).toBe('deny')
+    expect(answer[2]).toEqual([answer[1]])
     expect(seen).toEqual([['2', '=', '2']])
   })
 
-  it('has no dry answer where the command path must run it', async () => {
+  it('is held for the command path where it must run it', async () => {
     // A function shadowing the name, a post method watching a command's run
     // and a machine named for the line each take the command path, whatever
     // the gate would say.
@@ -1280,20 +1264,19 @@ describe("a loop's test", () => {
       { mode: MountMode.WRITE, policies: [{ postCommand: () => null }] },
     )
     open.push(w, watched)
-    await w.shell('test() { :; }')
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    expect(await loopTestGate('test', ['a'], session, w.registry, null, null, undefined)).toBeNull()
+    expect(await loopTestHeld('[', session, w.registry, undefined)).toBe(false)
+    await w.shell('test() { :; }')
+    expect(await loopTestHeld('test', session, w.registry, undefined)).toBe(true)
     expect(
-      await loopTestGate('[', ['a', ']'], session, w.registry, null, null, {
+      await loopTestHeld('[', session, w.registry, {
         bindings: {},
         fallback: null,
         machine: 'm',
       }),
-    ).toBeNull()
+    ).toBe(true)
     const other = watched.sessionManager.get(watched.sessionManager.defaultId)
-    expect(
-      await loopTestGate('[', ['a', ']'], other, watched.registry, null, null, undefined),
-    ).toBeNull()
+    expect(await loopTestHeld('[', other, watched.registry, undefined)).toBe(true)
   })
 
   it('is admitted on the answer a dry gate handed over', async () => {
@@ -1305,7 +1288,7 @@ describe("a loop's test", () => {
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
     const words = ['2', '-lt', '3', ']']
-    const answer = await loopTestGate('[', words, session, w.registry, null, null, undefined)
+    const answer = await loopTestGate('[', words, session, w.registry, null, null)
     const verdict = await admit(
       '[',
       words,
@@ -1361,6 +1344,46 @@ describe("a loop's test", () => {
       ['0', '-lt', '4', ']'],
       ['1', '-lt', '4', ']'],
       ['2', '-lt', '4', ']'],
+    ])
+  })
+
+  it('runs unread where no policy watches its command', async () => {
+    // With no policy judging `[`, the loop asks once, and again only after
+    // it has let the host run something; the gate never reads a test.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const policies = w.registry.policies
+    const watched = vi.spyOn(policies, 'watchesCommand')
+    const answered = vi.spyOn(policies, 'answers')
+    const ran = await w.shell('i=0; while [ $i -lt 200 ]; do i=$((i+1)); done; echo i=$i')
+    expect([DEC.decode(await materialize(ran.stdout)), ran.exitCode]).toEqual(['i=200\n', 0])
+    expect(watched.mock.calls.length).toBeGreaterThanOrEqual(1)
+    expect(watched.mock.calls.length).toBeLessThanOrEqual(30)
+    const tests = answered.mock.calls.filter(
+      ([method, ctx]) => method === 'preCommand' && 'command' in ctx && ctx.command === '[',
+    )
+    expect(tests.length).toBeLessThanOrEqual(1)
+  })
+
+  it('runs unread under a profile whose rules name other commands', async () => {
+    // A profile tree that refuses only rm watches no test, so the loop's gate
+    // never reads one, while rm itself is still refused.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    w.createSession('p', { profile: SessionProfile({ commands: { rm: 'deny' } }) })
+    const answered = vi.spyOn(w.registry.policies, 'answers')
+    const ran = await w.shell('i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo i=$i', {
+      sessionId: 'p',
+    })
+    expect([DEC.decode(await materialize(ran.stdout)), ran.exitCode]).toEqual(['i=3\n', 0])
+    const tests = answered.mock.calls.filter(
+      ([method, ctx]) => method === 'preCommand' && 'command' in ctx && ctx.command === '[',
+    )
+    expect(tests.length).toBeLessThanOrEqual(1)
+    const refused = await w.shell('rm -f /data/x', { sessionId: 'p' })
+    expect([DEC.decode(await materialize(refused.stderr)), refused.exitCode]).toEqual([
+      'rm: Permission denied\n',
+      126,
     ])
   })
 })

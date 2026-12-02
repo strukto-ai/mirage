@@ -137,7 +137,7 @@ class ExpandHost:
 
     async def admit(
         self, name: str, words: list[str], node: ShellNode
-    ) -> bool:
+    ) -> tuple[bool, bool]:
         """No construct runs here, so no test is evaluated inside one.
 
         Args:
@@ -145,7 +145,7 @@ class ExpandHost:
             words (list[str]): its words, expanded.
             node (ShellNode): the test's statement.
         """
-        return False
+        return False, True
 
     def _node(self, node: ShellNode) -> TSNodeLike:
         if self.program is None:

@@ -1050,6 +1050,7 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                     .maybe()?
                     .map(|item| one(item, Args::flag))
                     .transpose()?,
+                watched: args.flag()?,
             }
         }
         "answer_resumed" => Answer::Resumed {

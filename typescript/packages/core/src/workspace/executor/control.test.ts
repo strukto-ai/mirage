@@ -33,7 +33,7 @@ function node(text: string, nextSibling: TSNodeLike | null = null): TSNodeLike {
 }
 
 const noLine = (): Promise<IOResult> => Promise.reject(new Error('nothing to run'))
-const noTest = (): Promise<boolean> => Promise.resolve(false)
+const noTest = (): Promise<[boolean, boolean]> => Promise.resolve([false, true])
 
 function bareDeps(): ExecuteNodeDeps {
   const registry = new MountRegistry({ '/ram': new RAMVFS() }, MountMode.WRITE)

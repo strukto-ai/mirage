@@ -416,6 +416,15 @@ impl AdmissionMatcher {
         })
     }
 
+    /// Whether some tree could refuse or question a line of the command;
+    /// with none, every line of it is allowed whatever its words, so a
+    /// host need not read them to judge it.
+    pub fn watches(&self, name: &[u32]) -> bool {
+        self.trees
+            .iter()
+            .any(|scoped| scoped.tree.watches(name, &self.table))
+    }
+
     /// Whether a ruling on the command depends on the paths it names.
     pub fn scopes_paths(&self, name: &[u32]) -> bool {
         self.trees.iter().any(|scoped| {

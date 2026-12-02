@@ -76,9 +76,11 @@ export interface TaskHost {
   /**
    * Whether a test the construct evaluates itself may run there, on the shell
    * the task lent: `name` is `[` or `test`, `words` its words expanded and
-   * `node` its statement; false runs the statement on the host.
+   * `node` its statement; false runs the statement on the host. And whether a
+   * policy watches its command: an admitted test none watches lets every test
+   * of its name run unasked until the host next answers anything.
    */
-  admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<boolean>
+  admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<[boolean, boolean]>
 }
 
 /** The error an operation's stop throws. Mirrors Python's fault_error. */
@@ -199,9 +201,9 @@ export async function drive(
           break
         }
         case 'admit': {
-          const admitted = await host.admit(ask[2], ask[3], ask[4])
+          const [admitted, watched] = await host.admit(ask[2], ask[3], ask[4])
           answer = () => {
-            task.answerAdmitted(ask[1], admitted)
+            task.answerAdmitted(ask[1], admitted, watched)
           }
           break
         }

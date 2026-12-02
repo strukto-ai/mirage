@@ -68,9 +68,12 @@ from mirage.workspace.types import ExecutionNode
 BodyRun = Callable[
     ..., Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
 ]
-# Whether a test a construct evaluates itself may run there: its name, its
-# expanded words and its statement.
-TestAdmit = Callable[[str, list[str], TSNodeLike], Awaitable[bool]]
+# Whether a test a construct evaluates itself may run there, and whether a
+# policy watches its command: its name, its expanded words and its
+# statement.
+TestAdmit = Callable[
+    [str, list[str], TSNodeLike], Awaitable[tuple[bool, bool]]
+]
 
 
 async def execute_body(
@@ -479,9 +482,10 @@ class _ConstructHost(ExpandHost):
 
     async def admit(
         self, name: str, words: list[str], node: ShellNode
-    ) -> bool:
-        """Whether a test the shell evaluates itself may run there, its
-        statement read as the construct's own statements are.
+    ) -> tuple[bool, bool]:
+        """Whether a test the shell evaluates itself may run there, and
+        whether a policy watches its command, its statement read as the
+        construct's own statements are.
 
         Args:
             name (str): the test's name.

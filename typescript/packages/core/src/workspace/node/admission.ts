@@ -798,15 +798,37 @@ export async function admitTest(
 }
 
 /**
+ * Whether a `[` or `test` the shell evaluates inside a loop takes the command
+ * path whatever the gate says: the session holds an alias, which may rewrite
+ * it, the builtin does not answer to the name where the line is placed, a
+ * machine is named for it, or a post method watches a command's run. Mirrors
+ * Python's loop_test_held.
+ */
+export async function loopTestHeld(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  routing: RouteDecision<Runtime> | undefined,
+): Promise<boolean> {
+  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
+    return true
+  if ((routing?.machine ?? null) !== null) return true
+  if (lookup(name, session, registry, routing) !== Consumer.SESSION) return true
+  const policies = registry.policies
+  const sessionId = session.sessionId
+  return (
+    (await policies.wantsFor('postCommand', sessionId)) ||
+    (await policies.wantsFor('postExecute', sessionId))
+  )
+}
+
+/**
  * The gate's answer, asked dry as the command path asks it, about a `[` or
- * `test` the shell evaluates inside a loop; null where the test takes the
- * command path whatever the gate says: the session holds an alias, which may
- * rewrite it, the builtin does not answer to the name where the line is
- * placed, a machine is named for it, or a post method watches a command's
- * run. A test the gate answers nothing runs in the loop;
- * one it answers runs as a command, whose gate reads this answer rather than
- * asking again (`admit`'s `gated`). `words` are the words after its name,
- * expanded, as the command takes them (`]` included). Mirrors Python's
+ * `test` the shell evaluates inside a loop, one no check of `loopTestHeld`
+ * sends down the command path. A test the gate answers nothing runs in the
+ * loop; one it answers runs as a command, whose gate reads this answer rather
+ * than asking again (`admit`'s `gated`). `words` are the words after its
+ * name, expanded, as the command takes them (`]` included). Mirrors Python's
  * loop_test_gate.
  */
 export async function loopTestGate(
@@ -816,20 +838,7 @@ export async function loopTestGate(
   registry: MountRegistry,
   namespace: Namespace | null,
   claimant: Claimant | null,
-  routing: RouteDecision<Runtime> | undefined,
-): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null> {
-  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
-    return null
-  if ((routing?.machine ?? null) !== null) return null
-  if (lookup(name, session, registry, routing) !== Consumer.SESSION) return null
-  const policies = registry.policies
-  const sessionId = session.sessionId
-  if (
-    (await policies.wantsFor('postCommand', sessionId)) ||
-    (await policies.wantsFor('postExecute', sessionId))
-  ) {
-    return null
-  }
+): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]> {
   const classified = await classifiedWords(
     name,
     words,

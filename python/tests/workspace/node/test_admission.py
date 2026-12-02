@@ -41,11 +41,13 @@ from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.expand.classify import classify_parts
+from mirage.workspace.node import execute_node as execute_node_module
 from mirage.workspace.node.admission import (
     Admitted,
     Refused,
     admit,
     loop_test_gate,
+    loop_test_held,
 )
 from mirage.workspace.node.explain import admit_line
 from mirage.workspace.tools.io_text import with_decision
@@ -1477,17 +1479,14 @@ async def test_a_test_the_gate_answers_nothing_needs_no_command():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        answer = await loop_test_gate(
+        ctx, asked, answers = await loop_test_gate(
             "[",
             ["1", "-lt", "3", "]"],
             session,
             ws._registry,
             ws._namespace,
             None,
-            None,
         )
-        assert answer is not None
-        ctx, asked, answers = answer
         assert (ctx.command, ctx.argv, asked, answers) == (
             "[",
             ("1", "-lt", "3", "]"),
@@ -1506,11 +1505,9 @@ async def test_a_test_a_policy_answers_carries_its_answer():
     )
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        answer = await loop_test_gate(
-            "test", ["2", "=", "2"], session, ws._registry, None, None, None
+        _, asked, answers = await loop_test_gate(
+            "test", ["2", "=", "2"], session, ws._registry, None, None
         )
-        assert answer is not None
-        _, asked, answers = answer
         assert isinstance(asked, Deny)
         assert answers == (asked,)
         assert policy.seen == [("2", "=", "2")]
@@ -1519,7 +1516,7 @@ async def test_a_test_a_policy_answers_carries_its_answer():
 
 
 @pytest.mark.asyncio
-async def test_a_test_the_command_path_must_run_has_no_dry_answer():
+async def test_a_test_the_command_path_must_run_is_held_for_it():
     # A function shadowing the name, a post method watching a command's
     # run and a machine named for the line each take the command path,
     # whatever the gate would say.
@@ -1528,23 +1525,15 @@ async def test_a_test_the_command_path_must_run_has_no_dry_answer():
         {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[Watching()]
     )
     try:
-        await ws.shell("test() { :; }")
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        args = (session, ws._registry, None, None)
-        assert await loop_test_gate("test", ["a"], *args, None) is None
-        assert (
-            await loop_test_gate(
-                "[", ["a", "]"], *args, RouteDecision(machine="m")
-            )
-            is None
+        assert not await loop_test_held("[", session, ws._registry, None)
+        await ws.shell("test() { :; }")
+        assert await loop_test_held("test", session, ws._registry, None)
+        assert await loop_test_held(
+            "[", session, ws._registry, RouteDecision(machine="m")
         )
         other = watched._session_mgr.get(watched._session_mgr.default_id)
-        assert (
-            await loop_test_gate(
-                "[", ["a", "]"], other, watched._registry, None, None, None
-            )
-            is None
-        )
+        assert await loop_test_held("[", other, watched._registry, None)
     finally:
         await ws.close()
         await watched.close()
@@ -1560,7 +1549,7 @@ async def test_admit_reads_the_answer_a_dry_gate_handed_over():
         session = ws._session_mgr.get(ws._session_mgr.default_id)
         words = ["2", "-lt", "3", "]"]
         answer = await loop_test_gate(
-            "[", words, session, ws._registry, None, None, None
+            "[", words, session, ws._registry, None, None
         )
         verdict = await admit(
             "[", words, words, session, ws._registry, None, gated=answer
@@ -1614,5 +1603,59 @@ async def test_a_loop_runs_an_aliased_test_as_its_alias():
             'i=0; while test $i -lt 2; do i=$((i+1)); done; echo "loop:$i"'
         )
         assert ran.stdout == b"test:1\nbracket:1\nloop:0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_runs_a_test_no_policy_watches_unread(monkeypatch):
+    # With no policy judging `[`, the loop asks once, and again only after
+    # it has let the host run something; the gate never reads a test.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    held: list[str] = []
+
+    async def counted(name, *args):
+        held.append(name)
+        return await loop_test_held(name, *args)
+
+    async def unread(*args, **kwargs):
+        raise AssertionError("the gate read a test no policy watches")
+
+    try:
+        monkeypatch.setattr(execute_node_module, "loop_test_held", counted)
+        monkeypatch.setattr(execute_node_module, "loop_test_gate", unread)
+        ran = await ws.shell(
+            "i=0; while [ $i -lt 200 ]; do i=$((i+1)); done; echo i=$i"
+        )
+        assert (ran.stdout, ran.stderr, ran.exit_code) == (b"i=200\n", None, 0)
+        assert 1 <= len(held) <= 30
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_profile_rule_on_another_command_leaves_a_test_unread(
+    monkeypatch,
+):
+    # A profile tree that refuses only rm watches no test, so the loop's
+    # gate never reads one, while rm itself is still refused.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+
+    async def unread(*args, **kwargs):
+        raise AssertionError("the gate read a test no policy watches")
+
+    try:
+        monkeypatch.setattr(execute_node_module, "loop_test_gate", unread)
+        ws.create_session("p", profile={"commands": {"rm": "deny"}})
+        ran = await ws.shell(
+            "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo i=$i",
+            session_id="p",
+        )
+        assert (ran.stdout, ran.exit_code) == (b"i=3\n", 0)
+        refused = await ws.shell("rm -f /data/x", session_id="p")
+        assert (refused.stderr, refused.exit_code) == (
+            b"rm: Permission denied\n",
+            126,
+        )
     finally:
         await ws.close()

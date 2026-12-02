@@ -80,3 +80,18 @@ export function scopesPaths(rules: AdmissionRules | null, name: string): boolean
     rules !== null && admissionMatcher(rules).ask('scopes_paths', { name: units(name) }) === true
   )
 }
+
+/**
+ * Whether a tree in force could refuse or question a line of the command: a
+ * leaf other than an allow in a tree's root, which every line meets, or at
+ * the command's node or below it, or a node naming options or subcommands of
+ * it that no grammar reads yet. A command no tree watches is allowed whatever
+ * its words, so its words need not be read to judge it.
+ */
+export function watches(rules: AdmissionRules | null, name: string): boolean {
+  return (
+    rules !== null &&
+    (rules.unread?.has(name) === true ||
+      admissionMatcher(rules).ask('watches', { name: units(name) }) === true)
+  )
+}

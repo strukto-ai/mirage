@@ -1626,13 +1626,15 @@ export class ShellTask {
   /**
    * Whether a test the construct evaluates itself may run there, null when
    * the host failed to say, which stops the construct, and the shell the
-   * task lent, which goes back to it.
+   * task lent, which goes back to it; `watched` false when no policy watches
+   * the test's command, which then runs without asking until the host next
+   * answers anything.
    */
-  answerAdmitted(shell: Shell, admitted: boolean | null): void {
+  answerAdmitted(shell: Shell, admitted: boolean | null, watched = true): void {
     const handle = shell.handle
     shell.flush()
     shell.forget()
-    this.land(this.call('answer_admitted', handle, admitted))
+    this.land(this.call('answer_admitted', handle, admitted, watched))
   }
 
   /**

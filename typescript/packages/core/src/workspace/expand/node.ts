@@ -138,8 +138,12 @@ export class ExpandHost implements TaskHost {
   }
 
   /** No construct runs here, so no test is evaluated inside one. */
-  admit(_name: string, _words: readonly string[], _node: ShellTreeNode): Promise<boolean> {
-    return Promise.resolve(false)
+  admit(
+    _name: string,
+    _words: readonly string[],
+    _node: ShellTreeNode,
+  ): Promise<[boolean, boolean]> {
+    return Promise.resolve([false, true])
   }
 
   async process(shell: Shell, node: ShellTreeNode): Promise<string> {

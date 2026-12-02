@@ -112,9 +112,12 @@ class TaskHost(Protocol):
 
     async def admit(
         self, name: str, words: list[str], node: ShellNode
-    ) -> bool:
+    ) -> tuple[bool, bool]:
         """Whether a test the construct evaluates itself may run there, on
-        the shell the task lent: false runs the statement on the host.
+        the shell the task lent: false runs the statement on the host; and
+        whether a policy watches its command: an admitted test none watches
+        lets every test of its name run unasked until the host next
+        answers anything.
 
         Args:
             name (str): the test's name, ``[`` or ``test``.
@@ -257,7 +260,7 @@ async def drive(
                         answer = partial(
                             task.answer_admitted,
                             shell,
-                            await host.admit(name, words, node),
+                            *await host.admit(name, words, node),
                         )
                     case ("pause", _):
                         await task_turn()

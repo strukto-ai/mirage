@@ -52,8 +52,8 @@ async def no_line(*_args, **_kw):
     raise AssertionError("nothing to run")
 
 
-async def no_test(*_args, **_kw) -> bool:
-    return False
+async def no_test(*_args, **_kw) -> tuple[bool, bool]:
+    return False, True
 
 
 def runner(execute, sess: SessionState):

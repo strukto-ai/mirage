@@ -46,7 +46,7 @@ from mirage.policy import (
     render_deny,
 )
 from mirage.policy.composition import Composition
-from mirage.policy.mixin import SessionScopedMixin
+from mirage.policy.mixin import CommandScopedMixin, SessionScopedMixin
 from mirage.policy.policies import agreed, settled
 from mirage.policy.types import RouteContext
 from mirage.runtime.types import ScriptSource
@@ -667,6 +667,42 @@ async def test_wants_for_refines_wants_per_session():
     # A policy speaking for every session settles it, wherever it stands.
     both = Policies([ForSomeSessions(), ForEveryone()])
     assert await both.wants_for("pre_network", "b") is True
+
+
+class CommandsForSomeSessions(Policy, SessionScopedMixin):
+    """Judges commands, but speaks only for session ``a``."""
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        return None
+
+    async def wants_for(self, method: str, session_id: str) -> bool:
+        return session_id == "a"
+
+
+class OnlyRm(Policy, CommandScopedMixin):
+    """Judges rm alone."""
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        return Deny("no rm") if ctx.command == "rm" else None
+
+    def watches_command(self, command: str, session_id: str) -> bool:
+        return command == "rm"
+
+
+@pytest.mark.asyncio
+async def test_watches_command_asks_each_policy_that_judges_commands():
+    # The built-ins and a policy saying which commands it judges watch
+    # only theirs; one judging per session watches only its sessions'; any
+    # other policy judging commands watches every command.
+    plain = Policies(root=MountRootPolicy(_registry()))
+    assert await plain.watches_command("rm", "") is True
+    assert await plain.watches_command("[", "") is False
+    scoped = Policies([OnlyRm(), CommandsForSomeSessions()])
+    assert await scoped.watches_command("rm", "b") is True
+    assert await scoped.watches_command("[", "b") is False
+    assert await scoped.watches_command("[", "a") is True
+    assert await Policies([UserRule()]).watches_command("[", "") is True
+    assert await Policies([ForEveryone()]).watches_command("[", "") is False
 
 
 @pytest.mark.asyncio

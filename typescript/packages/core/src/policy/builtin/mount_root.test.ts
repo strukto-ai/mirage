@@ -245,4 +245,13 @@ describe('MountRootPolicy: whole-mount archivers', () => {
     )
     expect(deny).toBeNull()
   })
+
+  it('watches only the commands whose operands it reads', () => {
+    const policy = new MountRootPolicy(registry())
+    for (const command of ['rm', 'rmdir', 'mv', 'mkdir', 'touch', 'ln', 'tar', 'zip', 'cp']) {
+      expect(policy.watchesCommand(command, '')).toBe(true)
+    }
+    expect(policy.watchesCommand('[', '')).toBe(false)
+    expect(policy.watchesCommand('cat', '')).toBe(false)
+  })
 })

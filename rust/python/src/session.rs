@@ -1355,12 +1355,16 @@ impl ShellTask {
     }
 
     /// Whether a test may run inside its loop, None when the host failed
-    /// to say, which stops the construct, and the shell the task lent.
+    /// to say, which stops the construct, and the shell the task lent;
+    /// `watched` false when no policy watches the test's command, which
+    /// then runs without asking until the host next answers anything.
+    #[pyo3(signature = (shell, admitted, watched=true))]
     fn answer_admitted(
         &mut self,
         py: Python<'_>,
         shell: &Bound<'_, Shell>,
         admitted: Option<bool>,
+        watched: bool,
     ) -> PyResult<()> {
         let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
         self.answer(
@@ -1368,6 +1372,7 @@ impl ShellTask {
             Answer::Admitted {
                 shell: Box::new(inner),
                 admitted,
+                watched,
             },
         )
     }
