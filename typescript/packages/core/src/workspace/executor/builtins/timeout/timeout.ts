@@ -511,7 +511,9 @@ export async function handleTimeout(
   // under the command's prefix assignments, which end once it has unwound,
   // or its grace to unwind has passed. Mirrors Python's close.
   // A watch that settled keeps its answer, and a command that had already
-  // ended on its own (`ran`) keeps its own.
+  // ended keeps its own: the one it returned (`ran`), or the watch's once a
+  // signal ended it (`bash -c 'kill $$'`), given as soon as the watch has
+  // read what the command printed.
   let settled = false
   void watch.then(
     () => {
@@ -522,6 +524,7 @@ export async function handleTimeout(
   const close = async (): Promise<void> => {
     const answered = settled
     const own = ran
+    const killed = own === undefined ? process.endedBy : null
     sink.closeReader()
     abort.abort()
     const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
@@ -530,12 +533,12 @@ export async function handleTimeout(
         return null
       },
     )
-    if (answered) {
+    if (answered || killed !== null) {
       if (ended !== null) {
         const [, result] = ended
         io.exitCode = node.exitCode = result.exitCode
         io.stderr = result.stderr
-      }
+      } else if (killed !== null) io.exitCode = node.exitCode = 128 + killed
     } else if (own !== undefined) {
       io.exitCode = node.exitCode = own.exitCode
       io.stderr = own.stderr

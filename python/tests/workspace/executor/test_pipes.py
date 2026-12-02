@@ -23,6 +23,8 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
+from mirage.shell.console import Channel, JobConsole
+from mirage.shell.console.pipe import PipeConsole
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -382,6 +384,45 @@ async def test_a_writer_whose_reader_left_ends_as_bash_s_does(
         )
         assert (await io.stdout_str(), await io.stderr_str()) == (
             f"st={status}\n",
+            "",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_timeout_keeps_a_signal_s_status_once_its_reader_left(
+    monkeypatch,
+):
+    # A signal ended timeout's command before its reader left, so timeout
+    # ends as the command did, 128 plus the signal, though the reader left
+    # before timeout had read what the command printed: that read is held
+    # until the reader leaves (bash 5.2.37 on debian:stable-slim).
+    left: dict[int, asyncio.Event] = {}
+    close_reader = PipeConsole.close_reader
+
+    def gone(console: PipeConsole) -> asyncio.Event:
+        return left.setdefault(id(console), asyncio.Event())
+
+    def closing(self: PipeConsole) -> None:
+        close_reader(self)
+        gone(self).set()
+
+    async def held(self: PipeConsole, channel: Channel | None = None) -> bytes:
+        if channel == Channel.STDOUT:
+            await asyncio.wait_for(gone(self).wait(), 10)
+        return await JobConsole.snapshot(self, channel)
+
+    monkeypatch.setattr(PipeConsole, "close_reader", closing)
+    monkeypatch.setattr(PipeConsole, "snapshot", held)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "timeout 5 bash -c 'seq 100; kill $$' | head -n1 >/dev/null; "
+            'echo "st=${PIPESTATUS[0]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "st=143\n",
             "",
         )
     finally:
