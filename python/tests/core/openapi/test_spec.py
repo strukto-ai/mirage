@@ -447,6 +447,28 @@ def test_a_whole_form_body_without_encodings_is_kept(items):
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
 
 
+def test_boolean_schemas_read_as_any_value():
+    document = {
+        "openapi": "3.1.0",
+        "paths": {
+            "/x": {
+                "post": {
+                    "summary": "s",
+                    "parameters": [
+                        {"name": "q", "in": "query", "schema": True}
+                    ],
+                    "requestBody": {
+                        "content": {"application/json": {"schema": True}}
+                    },
+                }
+            }
+        },
+    }
+    op = _operation(document, "post-x")
+    assert op.input_schema["properties"] == {"q": {}, "body": {}}
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
 def test_a_body_with_additional_properties_goes_under_body(items):
     schema = items["components"]["schemas"]["Item"]
     schema["additionalProperties"] = {"type": "string"}

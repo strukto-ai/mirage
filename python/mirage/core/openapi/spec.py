@@ -340,7 +340,7 @@ def _unsendable(
     if content and media is None:
         return f"{next(iter(content))} body"
     if media is not None and is_form(media[0]):
-        schema = (media[1] or {}).get("schema") or {}
+        schema = _schema((media[1] or {}).get("schema"))
         if schema.get("type", "object") != "object":
             return "form body that is not an object"
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
@@ -350,6 +350,11 @@ def _unsendable(
             if (style, explode) != ("form", True) and not _flattens(schema):
                 return f"form field {prop!r} sets an encoding on a body taken whole"
     return None
+
+
+def _schema(value: Any) -> dict[str, Any]:
+    """A copy of a schema: a boolean one (3.1) reads as any value."""
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _flattens(schema: Mapping[str, Any]) -> bool:
@@ -384,7 +389,7 @@ def _operation(
     }
     entries: list[_Entry] = []
     for param in params:
-        schema = dict(param.get("schema") or {})
+        schema = _schema(param.get("schema"))
         if param.get("description"):
             schema["description"] = param["description"]
         entries.append(
@@ -402,7 +407,7 @@ def _operation(
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
             styles[("body", prop)] = _style_of({"in": "query", **encoding})
     if media is not None:
-        schema = (media[1] or {}).get("schema") or {}
+        schema = _schema((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()

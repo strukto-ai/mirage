@@ -513,6 +513,24 @@ describe('bodies the CLI cannot flatten', () => {
     })
   })
 
+  it('reads boolean schemas as any value', () => {
+    const doc = {
+      openapi: '3.1.0',
+      paths: {
+        '/x': {
+          post: {
+            summary: 's',
+            parameters: [{ name: 'q', in: 'query', schema: true }],
+            requestBody: { content: { 'application/json': { schema: true } } },
+          },
+        },
+      },
+    }
+    const op = operation(doc, 'post-x')
+    expect(op.inputSchema.properties).toEqual({ q: {}, body: {} })
+    expect(op.bindings.at(-1)?.location).toBe('body_whole')
+  })
+
   it('puts a body with additional properties under body', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }
