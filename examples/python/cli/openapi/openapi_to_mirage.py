@@ -17,6 +17,8 @@ import pprint
 from collections.abc import Mapping
 from pathlib import Path
 
+import aiofiles
+
 from mirage import openapi_cli
 from mirage.core.openapi.spec import load_document
 from mirage.types import JsonValue
@@ -72,7 +74,8 @@ async def generate(
             None reads ``spec``.
     """
     if document is None and not spec.startswith(("http://", "https://")):
-        document = load_document(Path(spec).read_text(encoding="utf-8"))
+        async with aiofiles.open(spec, encoding="utf-8") as file:
+            document = load_document(await file.read())
     # Only the operations are kept; base_url comes from the install config.
     config = {
         "spec": spec,
