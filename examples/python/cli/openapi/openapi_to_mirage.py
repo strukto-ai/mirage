@@ -72,7 +72,7 @@ async def generate(
             None reads ``spec``.
     """
     if document is None and not spec.startswith(("http://", "https://")):
-        document = load_document(Path(spec).read_text())
+        document = load_document(Path(spec).read_text(encoding="utf-8"))
     # Only the operations are kept; base_url comes from the install config.
     config = {
         "spec": spec,

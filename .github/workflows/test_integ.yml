@@ -3122,11 +3122,11 @@ jobs:
       - name: Start fake OpenAPI server
         working-directory: integ
         run: |
-          nohup ./node_modules/.bin/tsx server/openapi/main.ts --port 5111 > /tmp/openapi.log 2>&1 &
+          nohup ./node_modules/.bin/tsx server/openapi/main.ts --port 5112 > /tmp/openapi.log 2>&1 &
           for i in $(seq 1 30); do grep -q "OPENAPI_URL=" /tmp/openapi.log && break; sleep 1; done
           cat /tmp/openapi.log
           grep -q "OPENAPI_URL=" /tmp/openapi.log
-          echo "OPENAPI_URL=http://127.0.0.1:5111" >> "$GITHUB_ENV"
+          echo "OPENAPI_URL=http://127.0.0.1:5112" >> "$GITHUB_ENV"
 
       # The ntn CLI rides the notion mock (self-started by each runner under
       # NOTION_ENABLED); the linear and trello CLIs ride the Linear and Trello
