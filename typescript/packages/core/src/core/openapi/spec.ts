@@ -278,13 +278,15 @@ function mediaOf(content: Doc): [string, Doc] | null {
   return null
 }
 
-/** Why an operation cannot be sent as written, or null; fetch sends neither TRACE nor a body on GET or HEAD, so neither host does. */
+/**
+ * Why an operation cannot be sent as written, or null; fetch sends neither
+ * TRACE nor a body on GET or HEAD, so neither host does, unless that body is a
+ * form that can carry no field (Stripe declares one on every GET), which sends
+ * nothing.
+ */
 function unsendable(method: string, path: string, params: Doc[], content: Doc): string | null {
   const verb = method.toUpperCase()
   if (verb === 'TRACE') return 'TRACE method'
-  if (Object.keys(content).length > 0 && (verb === 'GET' || verb === 'HEAD')) {
-    return `body on ${verb}`
-  }
   if (!path.startsWith('/')) return `path '${path}' does not start with /`
   for (const param of params) {
     const name = param.name
@@ -309,6 +311,11 @@ function unsendable(method: string, path: string, params: Doc[], content: Doc): 
   const medias = Object.keys(content)
   const media = mediaOf(content)
   if (medias.length > 0 && media === null) return `${medias[0] ?? ''} body`
+  if (media !== null && (verb === 'GET' || verb === 'HEAD')) {
+    const schema = docOf(media[1].schema)
+    const empty = Object.keys(docOf(schema.properties)).length === 0
+    if (!(isForm(media[0]) && flattens(schema) && empty)) return `body on ${verb}`
+  }
   if (
     media !== null &&
     isForm(media[0]) &&

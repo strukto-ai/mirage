@@ -15,6 +15,7 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
+import { requestOf } from './request.ts'
 import { buildSource, commandName, loadDocument } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
 
@@ -576,6 +577,23 @@ describe('bodies the CLI cannot flatten', () => {
     const doc = items()
     Object.assign(at(doc, 'components', 'schemas', 'Item'), opening)
     expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
+  })
+
+  it('keeps a GET with a form that never carries a field', () => {
+    const form = { type: 'object', properties: {}, additionalProperties: false }
+    const doc = {
+      openapi: '3.0.0',
+      paths: {
+        '/x': {
+          get: {
+            description: 's',
+            requestBody: { content: { 'application/x-www-form-urlencoded': { schema: form } } },
+          },
+        },
+      },
+    }
+    const request = requestOf(operation(doc, 'get-x'), {})
+    expect([request.form, request.hasBody]).toEqual([null, false])
   })
 
   it('puts a body with additional properties under body', () => {

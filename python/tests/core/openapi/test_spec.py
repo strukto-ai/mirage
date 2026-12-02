@@ -22,6 +22,7 @@ from mirage.core.openapi.constants import (
     MAX_SCHEMA_NODES,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
 
@@ -530,6 +531,34 @@ def test_a_body_open_to_more_keys_or_null_goes_under_body(items, opening):
     items["components"]["schemas"]["Item"].update(opening)
     op = _operation(items, "create-item")
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def test_a_get_with_a_form_that_never_carries_a_field_is_kept():
+    form = {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": False,
+    }
+    document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/x": {
+                "get": {
+                    "description": "s",
+                    "requestBody": {
+                        "content": {
+                            "application/x-www-form-urlencoded": {
+                                "schema": form
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    op = _operation(document, "get-x")
+    request = request_of(op, {})
+    assert (request.form, request.has_body) == (None, False)
 
 
 def test_a_body_with_additional_properties_goes_under_body(items):

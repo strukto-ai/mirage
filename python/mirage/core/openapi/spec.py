@@ -327,11 +327,10 @@ def _unsendable(
 ) -> str | None:
     """Why an operation cannot be sent as written, or None; TypeScript's
     fetch sends neither TRACE nor a body on GET or HEAD, so neither host
-    does."""
+    does, unless that body is a form that can carry no field (Stripe
+    declares one on every GET), which sends nothing."""
     if method.upper() == "TRACE":
         return "TRACE method"
-    if content and method.upper() in ("GET", "HEAD"):
-        return f"body on {method.upper()}"
     if not path.startswith("/"):
         return f"path {path!r} does not start with /"
     for param in params:
@@ -356,6 +355,14 @@ def _unsendable(
     media = _media_of(content)
     if content and media is None:
         return f"{next(iter(content))} body"
+    if media is not None and method.upper() in ("GET", "HEAD"):
+        schema = _doc_of((media[1] or {}).get("schema"))
+        if not (
+            is_form(media[0])
+            and _flattens(schema)
+            and not schema["properties"]
+        ):
+            return f"body on {method.upper()}"
     if media is not None and is_form(media[0]):
         schema = _doc_of((media[1] or {}).get("schema"))
         if schema.get("type", "object") != "object":
