@@ -23,20 +23,25 @@ import { jsonObject } from '../operand.ts'
 
 const ENCODER = new TextEncoder()
 
+/** Charsets whose text a single 0x0a byte ends. */
+const UTF8_CHARSETS: ReadonlySet<string> = new Set(['utf-8', 'utf8', 'us-ascii', 'ascii'])
+
 /** Where an answer printed as it came, not being UTF-8, is reported; silent until a host sets `debug`. */
 export const logger: { debug?: (message: string) => void } = {}
 
 /**
  * Whether an answer is UTF-8 text, which ends with a newline: its content
- * type, if any, says text (`text/*`, JSON, XML) and its bytes read as UTF-8.
- * Other bytes, a file the API returns or text in another encoding, print as
- * they came.
+ * type, if any, says text (`text/*`, JSON, XML) in no charset but UTF-8 or
+ * ASCII, and its bytes read as UTF-8. Other bytes, a file the API returns or
+ * text in another encoding, print as they came.
  */
 function isText(contentType: string, body: Uint8Array): boolean {
   const base = contentType.replace(/;.*$/s, '').trim().toLowerCase()
   const textual =
     base.startsWith('text/') || ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
   if (base !== '' && !textual) return false
+  const charset = /charset\s*=\s*"?([^";\s]+)/i.exec(contentType)?.[1]
+  if (charset !== undefined && !UTF8_CHARSETS.has(charset.toLowerCase())) return false
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)
     return true

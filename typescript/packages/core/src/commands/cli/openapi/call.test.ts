@@ -117,10 +117,13 @@ describe('an OpenAPI operation call', () => {
     expect(fake.requests.map((seen) => seen.path)).toEqual(['/items/drop'])
   })
 
-  it('adds no newline to a text answer that is not UTF-8', async () => {
+  it.each([
+    ['utf16', UTF16],
+    ['utf16le', UTF16.subarray(2)],
+  ])('adds no newline to a text answer that is not UTF-8 (%s)', async (path, body) => {
     const { ws } = await installed()
-    const result = await ws.shell(`items replace-item '{"id__path": "utf16"}'`)
-    expect([result.exitCode, [...result.stdout]]).toEqual([0, [...UTF16]])
+    const result = await ws.shell(`items replace-item '{"id__path": "${path}"}'`)
+    expect([result.exitCode, [...result.stdout]]).toEqual([0, [...body]])
   })
 
   it('prints a binary answer byte for byte', async () => {

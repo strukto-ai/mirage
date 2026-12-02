@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import logging
+import re
 
 from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.commands.cli.operand import json_object
@@ -23,6 +24,8 @@ from mirage.io.types import IOResult
 from mirage.types import PathSpec
 
 logger = logging.getLogger(__name__)
+# Charsets whose text a single 0x0a byte ends.
+UTF8_CHARSETS = frozenset({"utf-8", "utf8", "us-ascii", "ascii"})
 
 
 def _refuse(message: str, code: int) -> tuple[None, IOResult]:
@@ -66,9 +69,9 @@ async def call_operation(
 
 def _is_text(content_type: str, body: bytes) -> bool:
     """Whether an answer is UTF-8 text, which ends with a newline: its
-    content type, if any, says text (``text/*``, JSON, XML) and its bytes
-    read as UTF-8. Other bytes, a file the API returns or text in another
-    encoding, print as they came.
+    content type, if any, says text (``text/*``, JSON, XML) in no charset
+    but UTF-8 or ASCII, and its bytes read as UTF-8. Other bytes, a file the
+    API returns or text in another encoding, print as they came.
 
     Args:
         content_type (str): the answer's Content-Type, empty without one.
@@ -79,6 +82,9 @@ def _is_text(content_type: str, body: bytes) -> bool:
         base.startswith("text/")
         or base.endswith(("/json", "+json", "/xml", "+xml"))
     ):
+        return False
+    charset = re.search(r"charset\s*=\s*\"?([^\";\s]+)", content_type, re.I)
+    if charset and charset[1].lower() not in UTF8_CHARSETS:
         return False
     try:
         body.decode("utf-8")

@@ -138,13 +138,16 @@ async def test_a_write_whose_connection_drops_is_not_sent_again():
     assert [seen["path"] for seen in fake.requests] == ["/items/drop"]
 
 
+@pytest.mark.parametrize(
+    ("path", "body"), [("utf16", UTF16), ("utf16le", UTF16[2:])]
+)
 @pytest.mark.asyncio
-async def test_a_text_answer_that_is_not_utf8_gains_no_newline():
+async def test_a_text_answer_that_is_not_utf8_gains_no_newline(path, body):
     async with installed() as (ws, _):
         result = await ws.shell(
-            """items replace-item '{"id__path": "utf16"}'"""
+            f"""items replace-item '{{"id__path": "{path}"}}'"""
         )
-    assert (result.exit_code, result.stdout) == (0, UTF16)
+    assert (result.exit_code, result.stdout) == (0, body)
 
 
 @pytest.mark.asyncio

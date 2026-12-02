@@ -174,6 +174,11 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             assert request.transport is not None
             request.transport.close()
             return web.Response(status=204)
+        if seen["path"].endswith("/utf16le"):
+            return web.Response(
+                body=UTF16[2:],
+                headers={"Content-Type": "application/xml; charset=utf-16le"},
+            )
         if seen["path"].endswith("/utf16"):
             return web.Response(
                 body=UTF16,
