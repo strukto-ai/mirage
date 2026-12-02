@@ -330,7 +330,9 @@ describe('BoxdMachine', () => {
     ])
     const [only] = FakeClient.streams
     expect(only?.machineId).toBe('m-live')
-    expect(only?.stream.command).toBe(wrapLine(['/bin/sh', '-c', 'echo hi'], { E: '1' }, '/tmp'))
+    expect(only?.stream.command).toBe(
+      wrapLine(['/bin/sh', '-c', 'echo hi'], { E: '1', PWD: '/tmp' }, '/tmp'),
+    )
     expect(only?.stream.closeStdin).toBe(true)
   })
 

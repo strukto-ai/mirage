@@ -1056,11 +1056,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
 
   /**
    * Execute one of Mirage's own shell lines on the machine, as `/bin/sh
-   * -c`, and keep its answer whole for the caller.
+   * -c`, and keep its answer whole for the caller. The line's `PWD` is
+   * `cwd`: a session's `PWD` names a mount the machine may no longer be
+   * served, and the shell stats `PWD` as it starts.
    *
    * @param line the raw shell line.
    * @param stdin bytes piped into the line.
-   * @param env the merged environment.
+   * @param env the merged environment; its `PWD` is replaced.
    * @param cwd the working directory, passed through verbatim.
    * @param signal stops the line.
    * @param bounded hold what it keeps to the workspace's memory room, for a
@@ -1077,7 +1079,15 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return this.busyWith(() =>
       answerOf(
         (output, errors) =>
-          this.execArgv(['/bin/sh', '-c', line], stdin, env, cwd, output, errors, signal),
+          this.execArgv(
+            ['/bin/sh', '-c', line],
+            stdin,
+            { ...env, PWD: cwd },
+            cwd,
+            output,
+            errors,
+            signal,
+          ),
         bounded,
       ),
     )

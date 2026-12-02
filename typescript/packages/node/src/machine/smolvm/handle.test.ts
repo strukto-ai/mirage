@@ -123,6 +123,8 @@ describe('SmolvmMachine', () => {
       '/',
       '-e',
       'E=1',
+      '-e',
+      'PWD=/root/ws',
       '--',
       '/bin/sh',
       '-c',

@@ -146,7 +146,7 @@ describe('SSHMachine', () => {
     const result = await runtime.execLine('wc -l', ENC.encode('a\nb\n'), { E: '1' }, '/w')
     expect(result.exitCode).toBe(0)
     expect(DEC.decode(result.stdout)).toBe(
-      `out:${wrapLine(['/bin/sh', '-c', 'wc -l'], { E: '1' }, '/w')}`,
+      `out:${wrapLine(['/bin/sh', '-c', 'wc -l'], { E: '1', PWD: '/w' }, '/w')}`,
     )
     expect(DEC.decode(result.stderr)).toBe('warn')
     const [, stdin] = runtime.calls[0] ?? ['', null]

@@ -195,7 +195,9 @@ async def test_exec_line_dresses_the_line_and_threads_stdin():
     runtime = FakeSSHMachine(config={"host": "box"})
     result = await runtime.exec_line("wc -l", b"a\nb\n", {"E": "1"}, "/w")
     assert result.exit_code == 0
-    wrapped = wrap_line(("/bin/sh", "-c", "wc -l"), {"E": "1"}, "/w")
+    wrapped = wrap_line(
+        ("/bin/sh", "-c", "wc -l"), {"E": "1", "PWD": "/w"}, "/w"
+    )
     assert result.stdout == f"out:{wrapped}".encode()
     assert result.stderr == b"warn"
     assert runtime.calls[0][1] == b"a\nb\n"
