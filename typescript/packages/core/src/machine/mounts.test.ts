@@ -2295,6 +2295,27 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('closes, stopping every pipe, while the mount table never answers', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.hang = true
+      await ws.close()
+      expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+      expect(sandbox.table.size).toBe(0)
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
   it('lets go of a pipe stop and an unmount that never answer', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)

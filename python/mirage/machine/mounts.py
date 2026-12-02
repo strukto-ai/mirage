@@ -1689,7 +1689,8 @@ class MachineMounts:
         then end its server. The sshfs or mirage-fuse of a server a lost
         connection ended is killed first: it is blocked on a pipe nobody
         answers, and a lazy unmount alone leaves it so. Each command
-        is let go after ``UNMOUNT_WAIT_SECONDS``, warning.
+        is let go after ``UNMOUNT_WAIT_SECONDS``, warning. A cut server's
+        end began as the connection went, and the line never waits on it.
 
         Args:
             prefix (str): the served mountpoint.
@@ -1706,8 +1707,6 @@ class MachineMounts:
                 f"unmounting {prefix} in the machine",
             )
         if source in self._cut:
-            # Its end began as the connection went; the line never waits on
-            # it.
             self._cut.discard(source)
             return
         await self._end(prefix, pipe, task, source)

@@ -1474,7 +1474,8 @@ export class MachineMounts {
    * its server. The sshfs or mirage-fuse of a server a lost connection
    * ended is killed first: it is blocked on a pipe nobody answers, and a
    * lazy unmount alone leaves it so. Each command is let go
-   * after `UNMOUNT_WAIT_SECONDS`, warning.
+   * after `UNMOUNT_WAIT_SECONDS`, warning. A cut server's end began as the
+   * connection went, and the line never waits on it.
    */
   private async drop(
     prefix: string,
@@ -1494,7 +1495,6 @@ export class MachineMounts {
       }
       await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
     }
-    // A cut server's end began as the connection went; the line never waits on it.
     if (!entry.cut) await this.end(prefix, entry)
   }
 

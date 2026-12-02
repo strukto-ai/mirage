@@ -166,6 +166,7 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
         # A pipe's stop and an unmount that never answer.
         self.hang_stop = False
         self.hang_unmount = False
+        self.hang_table = False
         # Kills that never answered and were let go.
         self.kills_stopped = 0
         self.commands: list[str] = []
@@ -206,6 +207,8 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
         self.commands.append(line)
         if line.startswith(FIND + " "):
             return RunAnswer(0, b"d 1777 4096 0 0 0 0 2 8 \0")
+        if line == "cat /proc/mounts" and self.hang_table:
+            await asyncio.Event().wait()
         if line == "cat /proc/mounts" and self.fail_table:
             return RunAnswer(1, b"", b"gone\n")
         if line == "cat /proc/mounts":
@@ -2389,6 +2392,21 @@ async def test_a_pipe_that_will_not_stop_never_holds_the_next_line():
     assert loop.time() - began < mounts.UNMOUNT_WAIT_SECONDS / 2
     sandbox.hang_stop = False
     await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_close_stops_every_pipe_while_the_mount_table_never_answers(
+    monkeypatch,
+):
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    sandbox.hang_table = True
+    await ws.close()
+    assert sandbox.stopped == ["/data", "/my notes"]
+    assert sandbox.table == {}
 
 
 @pytest.mark.asyncio
