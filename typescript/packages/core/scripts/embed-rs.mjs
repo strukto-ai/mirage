@@ -5,7 +5,6 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { optimizeWasm } from './optimize-wasm.mjs'
-import { stripCustomSections } from './strip-custom-sections.mjs'
 
 const workspace = fileURLToPath(new URL('../../../../rust/', import.meta.url))
 const target = 'wasm32-unknown-unknown'
@@ -94,11 +93,12 @@ async function compile(crate, name, build, small) {
     .flatMap((message) => message.filenames)
     .find((file) => file.endsWith(artifact))
   if (path === undefined) throw new Error(`cargo reported no ${artifact}`)
-  // The shared streams module also carries the Office schema reference.
-  // Shrink it and the PDF module after linking so the full Worker stays within 64 MiB.
-  return crate === 'mirage-rs-wasm' || crate === 'mirage-pdf-wasm'
-    ? optimizeWasm(path, ['-Os', '--enable-simd'])
-    : stripCustomSections(readFileSync(path))
+  return shrink(path)
+}
+
+// After linking, so a Worker carrying every module stays within 64 MiB.
+function shrink(source) {
+  return optimizeWasm(source, ['-Oz', '--enable-simd'])
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.
@@ -213,9 +213,54 @@ if (failures.size > 0) {
   process.exit(1)
 }
 
+/** A module of no code holding `bytes` at address 0 of its exported `memory`, their length its exported `len`. */
+function dataModule(bytes) {
+  const uleb = (n) => {
+    const out = []
+    do {
+      out.push((n & 0x7f) | (n >= 0x80 ? 0x80 : 0))
+      n = Math.floor(n / 0x80)
+    } while (n > 0)
+    return out
+  }
+  const sleb = (n) => {
+    const out = []
+    for (;;) {
+      const low = n & 0x7f
+      n = Math.floor(n / 0x80)
+      if ((n === 0 && (low & 0x40) === 0) || (n === -1 && (low & 0x40) !== 0)) return [...out, low]
+      out.push(low | 0x80)
+    }
+  }
+  const name = (text) => [...uleb(text.length), ...Buffer.from(text)]
+  const section = (id, body) => [id, ...uleb(body.length), ...body]
+  const pages = Math.max(1, Math.ceil(bytes.length / 65536))
+  const segment = [1, 0, 0x41, 0, 0x0b, ...uleb(bytes.length)]
+  const head = Buffer.from([
+    ...[0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00],
+    ...section(5, [1, 0, ...uleb(pages)]),
+    ...section(6, [1, 0x7f, 0, 0x41, ...sleb(bytes.length), 0x0b]),
+    ...section(7, [2, ...name('memory'), 2, 0, ...name('len'), 3, 0]),
+    ...[11, ...uleb(segment.length + bytes.length), ...segment],
+  ])
+  const wasm = Buffer.concat([head, bytes])
+  if (!WebAssembly.validate(wasm)) throw new Error('embed-rs: the data module does not validate')
+  return wasm
+}
+
+// officecli's help catalog, which only that CLI loads and hands to its help stream.
+writeModule(
+  'mirage_office_catalog',
+  dataModule(readFileSync(join(workspace, 'mirage-rs/src/cli/office/help/catalog.bin'))),
+)
+
 writeModule(
   'mirage_ast_grep',
-  gunzipSync(
-    readFileSync(join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz')),
+  shrink(
+    gunzipSync(
+      readFileSync(
+        join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz'),
+      ),
+    ),
   ),
 )

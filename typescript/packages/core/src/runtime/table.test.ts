@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import './engines.ts'
 import { describe, expect, it } from 'vitest'
 import type { MachineHandle } from '../machine/handle.ts'
 import { Runtime } from './base.ts'

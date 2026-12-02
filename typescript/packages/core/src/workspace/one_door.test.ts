@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import '../runtime/engines.ts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../tests/workspace/fixtures/workspace_fixture.ts'
 import type { RAMAccessor } from '../accessor/ram.ts'

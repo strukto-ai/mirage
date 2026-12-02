@@ -23,9 +23,9 @@ const cache = join(
   'cloudflare',
 )
 
-/** Cache the post-link pass by its input, Binaryen version and exact flags. */
-export function optimizeWasm(path, flags = ['-Oz']) {
-  const input = stripCustomSections(readFileSync(path))
+/** Cache the post-link pass, on a file's path or its bytes, by its input, Binaryen version and exact flags. */
+export function optimizeWasm(source, flags = ['-Oz']) {
+  const input = stripCustomSections(typeof source === 'string' ? readFileSync(source) : source)
   const options = [...flags, ...features]
   const key = createHash('sha256')
     .update(JSON.stringify([version, options]))

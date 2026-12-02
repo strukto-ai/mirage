@@ -59,6 +59,7 @@
     "./mirage_ast_grep.wasm": "./dist/generated/mirage_ast_grep.wasm",
     "./mirage_gh.wasm": "./dist/generated/mirage_gh.wasm",
     "./mirage_pdf.wasm": "./dist/generated/mirage_pdf.wasm",
+    "./mirage_office_catalog.wasm": "./dist/generated/mirage_office_catalog.wasm",
     "./*": {
       "types": "./dist/*.d.ts",
       "import": "./dist/*.js"
@@ -95,6 +96,12 @@
       "workerd": "./dist/generated/mirage_pdf.workerd.js",
       "node": "./dist/generated/mirage_pdf.node.js",
       "default": "./dist/generated/mirage_pdf.js"
+    },
+    "#mirage-office-catalog-wasm": {
+      "types": "./src/generated/mirage_office_catalog.d.ts",
+      "workerd": "./dist/generated/mirage_office_catalog.workerd.js",
+      "node": "./dist/generated/mirage_office_catalog.node.js",
+      "default": "./dist/generated/mirage_office_catalog.js"
     },
     "#computation-worker": {
       "types": "./src/generated/computation_worker.d.ts",

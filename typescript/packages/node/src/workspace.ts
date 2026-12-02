@@ -52,6 +52,7 @@ import './io/spool.ts'
 import './secrets/constants.ts'
 import { registerPipeServer } from '@struktoai/mirage-core/machine/mounts'
 import '@struktoai/mirage-core/mount/fsproto'
+import '@struktoai/mirage-core/runtime/engines'
 import { PipeServer } from '@struktoai/mirage-core/mount/sftp'
 import { OWNER } from './mount/constants.ts'
 

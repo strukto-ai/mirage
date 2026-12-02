@@ -3,13 +3,15 @@
 // Licensed under Apache-2.0. See licenses/third_party/officecli.txt.
 
 use super::{errors::Fail, types::Out};
+use crate::request::{Opening, Request, failed, failure_text};
 use crate::{Stream, StreamError, parse_config, task};
 use flate2::read::ZlibDecoder;
 use serde::Deserialize;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     io::{BufRead, BufReader, Read},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 const FORMATS: &[(&str, &str)] = &[
@@ -23,6 +25,14 @@ const FORMATS: &[(&str, &str)] = &[
 ];
 const VERBS: &[&str] = &["add", "set", "get", "query", "remove"];
 
+#[cfg(feature = "office-catalog")]
+const BUILT_IN: Option<&[u8]> = Some(include_bytes!("help/catalog.bin"));
+#[cfg(not(feature = "office-catalog"))]
+const BUILT_IN: Option<&[u8]> = None;
+
+const INPUT: u32 = 1;
+const MISSING: &str = "the Office help catalog is missing or damaged";
+
 #[derive(Deserialize)]
 struct Config {
     name: Option<String>,
@@ -30,6 +40,8 @@ struct Config {
     json: bool,
     jsonl: bool,
     commands: BTreeMap<String, String>,
+    #[serde(default)]
+    catalog_input: bool,
 }
 
 #[derive(Deserialize)]
@@ -40,25 +52,71 @@ struct Index {
 
 struct Catalog {
     index: Index,
-    data: &'static [u8],
+    bytes: Cow<'static, [u8]>,
+    start: usize,
 }
 
-fn catalog() -> &'static Catalog {
-    static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let bytes = include_bytes!("help/catalog.bin");
-        let (length, rest) = bytes.split_first_chunk::<4>().expect("office help header");
-        let (header, data) = rest.split_at(u32::from_le_bytes(*length) as usize);
-        Catalog {
-            index: serde_json::from_slice(header).expect("office help index"),
-            data,
+impl Catalog {
+    /// A u32 LE index length, the JSON index, then the zlib members its pages name.
+    fn parse(bytes: Cow<'static, [u8]>) -> Option<Catalog> {
+        let (length, rest) = bytes.split_first_chunk::<4>()?;
+        let length = u32::from_le_bytes(*length) as usize;
+        let index: Index = serde_json::from_slice(rest.get(..length)?).ok()?;
+        let start = 4 + length;
+        let size = bytes.len() - start;
+        let fits = index
+            .pages
+            .values()
+            .flatten()
+            .all(|&(offset, len)| offset.checked_add(len).is_some_and(|end| end <= size));
+        fits.then_some(Catalog {
+            index,
+            bytes,
+            start,
+        })
+    }
+}
+
+/// The built-in catalog, or the one the run's input holds when its host hands it in.
+async fn catalog(host: &task::Host, from_input: bool) -> Result<Arc<Catalog>, String> {
+    if !from_input {
+        static BUILT: OnceLock<Option<Arc<Catalog>>> = OnceLock::new();
+        return BUILT
+            .get_or_init(|| BUILT_IN.and_then(|b| Catalog::parse(Cow::Borrowed(b)).map(Arc::new)))
+            .clone()
+            .ok_or_else(|| MISSING.to_owned());
+    }
+    let mut bytes = Vec::new();
+    let mut open = Some((b"-".to_vec(), Opening::Name));
+    loop {
+        let (reply, data) = host
+            .ask(Request::Read {
+                fd: INPUT,
+                open: open.take(),
+                least: 1 << 20,
+            })
+            .await;
+        if failed(&reply) {
+            let why = String::from_utf8_lossy(&failure_text(&reply)).into_owned();
+            return Err(format!("the Office help catalog could not be read: {why}"));
         }
-    })
+        bytes.extend_from_slice(&data);
+        if reply.end {
+            return Catalog::parse(Cow::Owned(bytes))
+                .map(Arc::new)
+                .ok_or_else(|| MISSING.to_owned());
+        }
+    }
 }
 
-fn page(key: &str) -> Box<dyn Read + Send> {
-    let Catalog { index, data } = catalog();
-    let mut page: Box<dyn Read + Send> = Box::new(std::io::empty());
+fn page<'a>(catalog: &'a Catalog, key: &str) -> Box<dyn Read + Send + 'a> {
+    let Catalog {
+        index,
+        bytes,
+        start,
+    } = catalog;
+    let data = &bytes[*start..];
+    let mut page: Box<dyn Read + Send + 'a> = Box::new(std::io::empty());
     for &(offset, length) in &index.pages[key] {
         let member = ZlibDecoder::new(&data[offset..offset + length]);
         page = Box::new(page.chain(member));
@@ -88,9 +146,15 @@ fn print_reference(host: &task::Host, text: &str, program: &str, json: bool) {
     host.print(text.replace("officecli ", &format!("{name} ")).as_bytes());
 }
 
-async fn print_page(host: &task::Host, key: &str, program: &str, json: bool) -> i32 {
+async fn print_page(
+    host: &task::Host,
+    catalog: &Catalog,
+    key: &str,
+    program: &str,
+    json: bool,
+) -> i32 {
     // Flush on a line boundary so an example command never spans two chunks.
-    let mut reader = BufReader::new(page(key));
+    let mut reader = BufReader::new(page(catalog, key));
     let mut text = String::new();
     loop {
         if reader.read_line(&mut text).expect("office help line") == 0 {
@@ -165,6 +229,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         json,
         jsonl,
         commands,
+        catalog_input,
     } = config;
     let program = name.as_deref().unwrap_or("officecli");
     let mut words = topics.iter().map(String::as_str);
@@ -188,6 +253,10 @@ async fn run(host: &task::Host, config: Config) -> i32 {
     if json && jsonl {
         return refuse(host, "--json and --jsonl are mutually exclusive.");
     }
+    let catalog = match catalog(host, catalog_input).await {
+        Ok(catalog) => catalog,
+        Err(why) => return refuse(host, &why),
+    };
     let mode = if json {
         "--json"
     } else if jsonl {
@@ -202,7 +271,14 @@ async fn run(host: &task::Host, config: Config) -> i32 {
                 "'help all' takes no further arguments. Pipe to grep to filter.",
             );
         }
-        return print_page(host, &format!("all/{mode}"), program, json || jsonl).await;
+        return print_page(
+            host,
+            &catalog,
+            &format!("all/{mode}"),
+            program,
+            json || jsonl,
+        )
+        .await;
     }
     let command = if format.is_some() && third.is_none() {
         second.unwrap_or_default()
@@ -247,10 +323,17 @@ async fn run(host: &task::Host, config: Config) -> i32 {
             Some(v) => format!("{fmt}/{v}"),
             None => fmt.to_owned(),
         };
-        return print_page(host, &key, program, false).await;
+        return print_page(host, &catalog, &key, program, false).await;
     };
     if verb.is_none() && element.eq_ignore_ascii_case("all") {
-        return print_page(host, &format!("{fmt}/all/{mode}"), program, json || jsonl).await;
+        return print_page(
+            host,
+            &catalog,
+            &format!("{fmt}/all/{mode}"),
+            program,
+            json || jsonl,
+        )
+        .await;
     }
     let lookup = match (fmt, element) {
         ("docx", "/") => "document".into(),
@@ -258,7 +341,7 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         ("pptx", "/") => "presentation".into(),
         _ => element.to_lowercase(),
     };
-    let names = &catalog().index.elements[fmt];
+    let names = &catalog.index.elements[fmt];
     let Some(name) = names.get(&lookup) else {
         let canonical: BTreeSet<_> = names.values().map(String::as_str).collect();
         let hint = suggestion(element, canonical.into_iter())
@@ -282,7 +365,8 @@ async fn run(host: &task::Host, config: Config) -> i32 {
         )));
     };
     let views: BTreeMap<String, String> =
-        serde_json::from_reader(page(&format!("{fmt}/element/{name}"))).expect("office help views");
+        serde_json::from_reader(page(&catalog, &format!("{fmt}/element/{name}")))
+            .expect("office help views");
     if let Some(v) = verb.filter(|v| !VERBS.contains(v))
         && !json
     {
