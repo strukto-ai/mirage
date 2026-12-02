@@ -20,7 +20,12 @@ from mirage.commands.cli.mcp.call import call_tool, causes, command_name
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
-from mirage.commands.cli.source import command_clash, flag_leaf, json_leaf
+from mirage.commands.cli.source import (
+    command_clash,
+    flag_leaf,
+    inputs_note,
+    json_leaf,
+)
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
@@ -94,6 +99,7 @@ def build_cli(source: MCPSource) -> CLI:
         spec=CommandSpec(
             name=NAME,
             description=source.title,
+            epilog=inputs_note(source.flags),
             subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={

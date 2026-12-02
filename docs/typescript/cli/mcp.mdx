@@ -105,10 +105,10 @@ A `preNetwork` policy or a `network` setting that excludes the server's
 host refuses the call before anything is sent; a config's `network` also
 refuses listing its servers when it loads.
 
-## Options instead of JSON
+## Flags instead of a JSON string
 
-With `flags: true` in its config, each subcommand takes one option per
-argument instead of one JSON object, and calls the tool with the same
+With `flags: true` in its config, each subcommand takes one flag per
+argument instead of a single JSON string, and calls the tool with the same
 arguments:
 
 ```

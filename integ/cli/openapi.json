@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item} ...\n\nInteg Items API\n\ncommands:\n  list-items   List the items.\n  create-item  Create an item.\n  rename-item  Rename an item.\n  delete-item  Delete an item.\n  tag-item     Tag an item.\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item} ...\n\nInteg Items API\n\ncommands:\n  list-items   List the items.\n  create-item  Create an item.\n  rename-item  Rename an item.\n  delete-item  Delete an item.\n  tag-item     Tag an item.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
         "stderr": ""
       }
     },
@@ -185,6 +185,19 @@
       "expect": {
         "exit": 0,
         "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":[],\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_flags_help",
+      "seq": 573107,
+      "targets": [
+        "cli-openapi-flags"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,create-item,rename-item,delete-item,tag-item} ...\n\nInteg Items API\n\ncommands:\n  list-items   List the items.\n  create-item  Create an item.\n  rename-item  Rename an item.\n  delete-item  Delete an item.\n  tag-item     Tag an item.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
         "stderr": ""
       }
     },

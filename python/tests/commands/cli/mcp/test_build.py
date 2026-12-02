@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from mcp import types
 
+from mirage import Workspace
 from mirage.accessor.mcp import MCPAccessor
 from mirage.commands.cli.mcp import (
     MCPSource,
@@ -272,3 +273,22 @@ def test_flags_refuse_an_argument_with_no_option_name():
     )
     with pytest.raises(MCPToolsError, match="tool 'odd': property '' has no"):
         build_cli(MCPSource(title="Items", tools=(tool,), flags=True))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flags", "note"),
+    [
+        (False, "takes its arguments as a single JSON string"),
+        (True, "takes its arguments as flags"),
+    ],
+)
+async def test_skill_md_says_how_the_subcommands_take_arguments(flags, note):
+    config = {"url": "http://127.0.0.1:9/mcp", "flags": flags}
+    ws = Workspace({})
+    ws.register_cli(
+        "items",
+        build_cli(MCPSource("Items", (_tool("add_item"),), flags=flags)),
+        config,
+    )
+    assert note in await ws.skill_md()

@@ -10,7 +10,7 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as a single JSON string; its --help shows the schema.\n",
         "stderr": ""
       }
     },
@@ -236,6 +236,19 @@
         "exit": 1,
         "stdout": "",
         "stderr": "repeat-x: MCP server reply exceeds 16777216 bytes\n"
+      }
+    },
+    {
+      "id": "mcp_flags_help",
+      "seq": 571108,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items --help",
+      "expect": {
+        "exit": 0,
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stderr": ""
       }
     },
     {

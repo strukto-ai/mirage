@@ -18,7 +18,7 @@ import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
 import type { JsonValue } from '../../../types.ts'
 import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, jsonLeaf } from '../source.ts'
+import { commandClash, flagLeaf, inputsNote, jsonLeaf } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callTool, causes, commandName } from './call.ts'
 import { NAME } from './constants.ts'
@@ -71,6 +71,7 @@ export function buildCli(source: MCPSource): CLI {
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
+      epilog: inputsNote(source.flags === true),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
