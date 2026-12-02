@@ -70,6 +70,10 @@ github licenses-get --help
 github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
 ```
 
+With `flags: true` in the config, each subcommand takes one option per
+argument instead (`github licenses-get --license mit`); the SDK guides list
+how each schema type becomes an option.
+
 ## SDK guides
 
 <CardGroup cols={2}>

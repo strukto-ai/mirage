@@ -281,6 +281,7 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
                 }
                 for tool in source.tools
             ],
+            MCPKey.FLAGS: source.flags,
         }
     described = install.cli.openapi
     if described is not None:
@@ -302,6 +303,7 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
                 }
                 for op in described.operations
             ],
+            OpenAPIKey.FLAGS: described.flags,
         }
     return entry
 
@@ -332,6 +334,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     )
                     for tool in source[MCPKey.TOOLS]
                 ),
+                flags=source.get(MCPKey.FLAGS) is True,
             )
         )
     described = entry.get(CLIKey.OPENAPI)
@@ -355,6 +358,7 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     )
                     for op in described[OpenAPIKey.OPERATIONS]
                 ),
+                flags=described.get(OpenAPIKey.FLAGS) is True,
             )
         )
     script = entry.get(CLIKey.SCRIPT)

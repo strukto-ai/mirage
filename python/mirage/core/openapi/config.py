@@ -92,6 +92,8 @@ class OpenAPIConfig(BaseModel):
             the same name.
         auth (OpenAPIAuth | None): how requests authenticate; none for a
             public API.
+        flags (bool): each subcommand takes one option per argument
+            instead of one JSON object.
     """
 
     model_config = ConfigDict(
@@ -104,6 +106,7 @@ class OpenAPIConfig(BaseModel):
     operations: list[str] | None = None
     headers: dict[str, SecretStr] | None = None
     auth: OpenAPIAuth | None = None
+    flags: bool = False
 
     @field_validator("headers")
     @classmethod

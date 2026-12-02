@@ -154,6 +154,9 @@ export interface Target {
   // 'yaml' builds the target's MCP CLIs through the workspace config
   // loader, header auth; else in code, bearer. Only the mcp opener consults it.
   cli_door?: 'yaml'
+  // Installs the target's MCP or OpenAPI CLIs taking one option per argument
+  // instead of one JSON object. Only the mcp and openapi openers consult it.
+  cli_flags?: boolean
   // Scope an installed account CLI to this mount's folder, so the CLI and
   // the mount are pointed at the same place.
   cli_scope?: string

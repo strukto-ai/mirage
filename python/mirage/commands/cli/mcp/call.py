@@ -17,8 +17,10 @@ from collections.abc import Iterator
 from mcp import types
 
 from mirage.accessor.mcp import MCPAccessor, refusal, timed_out
-from mirage.commands.cli.operand import json_object
+from mirage.commands.cli.operand import flag_object, json_object
+from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
 from mirage.core.render.json import compact_json_text
 from mirage.io.types import IOResult
 from mirage.types import PathSpec
@@ -72,23 +74,31 @@ def _refuse(message: str, code: int) -> tuple[None, IOResult]:
 
 async def call_tool(
     tool: str,
+    inputs: tuple[FlagInput, ...] | None,
     accessor: MCPAccessor,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes | None, IOResult]:
-    """Run one MCP tool with the JSON object given as its operand.
+    """Run one MCP tool with the JSON object given as its operand, or the
+    object its options describe.
 
     Args:
         tool (str): the tool's MCP name.
+        inputs (tuple[FlagInput, ...] | None): the leaf's options; None
+            when it takes one JSON object.
         accessor (MCPAccessor): the install's server.
         paths (list[PathSpec]): unused; a tool takes no path.
-        texts (list[str]): at most one JSON object.
+        texts (list[str]): at most one JSON object; none with options.
         ctx (Context): the command context.
     """
     command = command_name(tool)
     try:
-        arguments = json_object(texts)
+        arguments = (
+            json_object(texts)
+            if inputs is None
+            else flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
+        )
     except ValueError as error:
         return _refuse(f"{command}: {error}", 2)
     try:

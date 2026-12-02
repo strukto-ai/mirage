@@ -18,7 +18,9 @@ import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
-import { jsonObject } from '../operand.ts'
+import { FlagView } from '../../spec/flag_view.ts'
+import { flagObject, jsonObject } from '../operand.ts'
+import type { FlagInput } from '../types.ts'
 
 const ENCODER = new TextEncoder()
 
@@ -51,16 +53,19 @@ function refuse(message: string, code: number): CommandOutput {
 }
 
 /**
- * Run one MCP tool with the JSON object given as its operand.
+ * Run one MCP tool with the JSON object given as its operand, or the object
+ * its options describe.
  *
  * @param tool the tool's MCP name.
+ * @param inputs the leaf's options; null when it takes one JSON object.
  * @param accessor the install's server.
  * @param _paths unused; a tool takes no path.
- * @param texts at most one JSON object.
+ * @param texts at most one JSON object; none with options.
  * @param ctx the command context; its signal abandons the call.
  */
 export async function callTool(
   tool: string,
+  inputs: readonly FlagInput[] | null,
   accessor: MCPAccessor,
   _paths: PathSpec[],
   texts: string[],
@@ -69,7 +74,10 @@ export async function callTool(
   const command = commandName(tool)
   let args: Record<string, JsonValue>
   try {
-    args = jsonObject(texts)
+    args =
+      inputs === null
+        ? jsonObject(texts)
+        : flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
   } catch (error) {
     return refuse(`${command}: ${(error as Error).message}`, 2)
   }

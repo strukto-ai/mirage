@@ -20,8 +20,8 @@ from mirage.commands.cli.mcp.call import call_tool, causes, command_name
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
-from mirage.commands.cli.source import command_clash, json_leaf
-from mirage.commands.cli.types import CLI, CLIHandler
+from mirage.commands.cli.source import command_clash, flag_leaf, json_leaf
+from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
@@ -50,18 +50,33 @@ def check_names(tools: Sequence[MCPTool]) -> None:
         raise MCPToolsError(clash)
 
 
-def leaf(tool: MCPTool) -> CommandSpec:
-    """One tool's subcommand: its first line, the rest and its schema.
+def leaf(
+    tool: MCPTool, flags: bool = False
+) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
+    """One tool's subcommand: its first line, the rest and its schema,
+    taking one JSON object, or with ``flags`` one option per argument;
+    and its options, None for the JSON object.
 
     Args:
         tool (MCPTool): the tool.
+        flags (bool): take options instead of one JSON object.
+
+    Raises:
+        MCPToolsError: an argument has no usable option name.
     """
-    return json_leaf(
-        command_name(tool.name),
-        tool.description,
-        tool.input_schema,
-        "the tool's arguments as one object",
-    )
+    name = command_name(tool.name)
+    if not flags:
+        spec = json_leaf(
+            name,
+            tool.description,
+            tool.input_schema,
+            "the tool's arguments as one object",
+        )
+        return spec, None
+    try:
+        return flag_leaf(name, tool.description, tool.input_schema)
+    except ValueError as error:
+        raise MCPToolsError(f"tool {tool.name!r}: {error}") from None
 
 
 def build_cli(source: MCPSource) -> CLI:
@@ -74,18 +89,19 @@ def build_cli(source: MCPSource) -> CLI:
         MCPToolsError: the tool list cannot be made into a CLI.
     """
     check_names(source.tools)
+    leaves = [leaf(tool, source.flags) for tool in source.tools]
     return CLI(
         spec=CommandSpec(
             name=NAME,
             description=source.title,
-            subcommands=tuple(leaf(tool) for tool in source.tools),
+            subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={
             command_name(tool.name): CLIHandler(
-                fn=functools.partial(call_tool, tool.name),
+                fn=functools.partial(call_tool, tool.name, inputs),
                 write=tool.annotations.get("readOnlyHint") is not True,
             )
-            for tool in source.tools
+            for tool, (_, inputs) in zip(source.tools, leaves)
         },
         config_model=MCPConfig,
         accessor=MCPAccessor,
@@ -137,5 +153,6 @@ async def mcp_cli(config: MCPConfig | Mapping[str, JsonValue]) -> CLI:
                 )
                 for tool in tools
             ),
+            flags=validated.flags,
         )
     )

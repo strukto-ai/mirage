@@ -125,6 +125,8 @@ export const OpenAPIConfig = z
       })
       .nullish(),
     auth: OpenAPIAuth.nullish(),
+    /** Each subcommand takes one option per argument instead of one JSON object. */
+    flags: z.boolean().default(false),
   })
   .superRefine((config, ctx) => {
     if (!URL.canParse(config.baseUrl)) return

@@ -246,3 +246,23 @@ describe('mcpCli', () => {
     }
   })
 })
+
+describe('buildCli with flags', () => {
+  it('gives each subcommand one option per argument', () => {
+    const cli = buildCli({ title: 'Items', tools: [tool('add_item')], flags: true })
+    const leaf = cli.spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.required])).toEqual([[['--name'], true]])
+  })
+
+  it('refuses an argument with no option name', () => {
+    const odd: MCPTool = {
+      name: 'odd',
+      description: 'Odd.',
+      inputSchema: { properties: { '': { type: 'string' } } },
+      annotations: {},
+    }
+    expect(() => buildCli({ title: 'Items', tools: [odd], flags: true })).toThrow(
+      "tool 'odd': property '' has no option name of its own",
+    )
+  })
+})

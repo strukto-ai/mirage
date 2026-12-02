@@ -106,6 +106,25 @@ export class OptionalCommandRoot extends GroupedCommand {
   }
 }
 
+/** How a flag-mode option's text becomes a JSON value. */
+export type FlagKind = 'str' | 'int' | 'float' | 'bool' | 'json'
+
+/**
+ * One option of a flag-mode leaf and the property of the argument object it
+ * sets: `negation` is a boolean's `--no-` spelling, which sets it false, and
+ * `required` marks a boolean that must be given one way or the other (the
+ * parser checks every other required option itself). Mirrors Python's
+ * `FlagInput`.
+ */
+export interface FlagInput {
+  readonly option: string
+  readonly key: string
+  readonly kind: FlagKind
+  readonly many: boolean
+  readonly negation: string | null
+  readonly required: boolean
+}
+
 /** Execution and policy for one canonical command path. */
 export class CLIHandler {
   readonly fn: CLIVerbFn | null

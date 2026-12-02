@@ -1895,7 +1895,8 @@ class MCPService:
     The server (integ/server/mcp/) is stateless, so both hosts share one
     instance; the tool list is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer.
+    loader with header auth, any other in code with a bearer; a
+    ``cli_flags`` target installs them taking options.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1911,6 +1912,7 @@ class MCPService:
     async def create(cls, target: dict) -> "MCPService":
         url = os.environ["MCP_URL"]
         names = target.get("clis", [])
+        flags = {"flags": True} if target.get("cli_flags") else {}
         if target.get("cli_door") == "yaml":
             auth = {
                 "type": "header",
@@ -1925,7 +1927,7 @@ class MCPService:
                             name: {
                                 "cli": "mcp",
                                 "machine": "in_process",
-                                "config": {"url": url, "auth": auth},
+                                "config": {"url": url, "auth": auth, **flags},
                             }
                             for name in names
                         },
@@ -1939,6 +1941,7 @@ class MCPService:
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
+            **flags,
         }
         cli = await mcp_cli(install)
         return cls({name: (cli, install) for name in names})
@@ -1956,7 +1959,8 @@ class OpenAPIService:
     The server (integ/server/openapi/) is stateless, so both hosts share
     one instance; the spec is read once, when the target opens. A
     ``cli_door: yaml`` target builds them through the workspace config
-    loader with header auth, any other in code with a bearer.
+    loader with header auth, any other in code with a bearer; a
+    ``cli_flags`` target installs them taking options.
 
     Args:
         installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
@@ -1973,6 +1977,7 @@ class OpenAPIService:
         url = os.environ["OPENAPI_URL"]
         names = target.get("clis", [])
         spec = f"{url}/openapi.json"
+        flags = {"flags": True} if target.get("cli_flags") else {}
         if target.get("cli_door") == "yaml":
             auth = {
                 "type": "header",
@@ -1991,6 +1996,7 @@ class OpenAPIService:
                                     "spec": spec,
                                     "base_url": url,
                                     "auth": auth,
+                                    **flags,
                                 },
                             }
                             for name in names
@@ -2006,6 +2012,7 @@ class OpenAPIService:
             "spec": spec,
             "base_url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
+            **flags,
         }
         cli = await openapi_cli(install)
         return cls({name: (cli, install) for name in names})

@@ -35,10 +35,10 @@ class _Listening(Policy):
 
 @asynccontextmanager
 async def installed(
-    policy: Policy | None = None,
+    policy: Policy | None = None, flags: bool = False
 ) -> AsyncIterator[tuple[Workspace, FakeMCP]]:
     async with served_mcp() as fake:
-        config = fake.bearer_config()
+        config = {**fake.bearer_config(), "flags": flags}
         ws = Workspace({"/data": RAMVFS()})
         if policy is not None:
             ws.policies.add(policy)
@@ -283,3 +283,20 @@ def test_causes_names_each_leaf_error_inside_a_group():
         "g", [TypeError("a"), ExceptionGroup("h", [ValueError("b")])]
     )
     assert list(causes(nested)) == ["TypeError: a", "ValueError: b"]
+
+
+@pytest.mark.asyncio
+async def test_options_reach_the_tool_as_its_arguments():
+    async with installed(flags=True) as (ws, fake):
+        added = await ws.shell("fx add-item --name pear")
+        missing = await ws.shell("fx add-item")
+        stray = await ws.shell("fx echo-args extra")
+        called = [r["mcp"] for r in fake.requests].count("tools/call")
+    assert (added.exit_code, added.stdout) == (0, b"added pear\n")
+    assert missing.exit_code == 2
+    assert b"option '--name' is required" in missing.stderr
+    assert (stray.exit_code, stray.stderr) == (
+        2,
+        b"echo-args: unrecognized arguments: extra\n",
+    )
+    assert called == 1

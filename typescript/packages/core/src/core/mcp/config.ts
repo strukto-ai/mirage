@@ -64,10 +64,15 @@ export const MCPAuth = z
 
 export type MCPAuth = ConfigOf<typeof MCPAuth>
 
-/** Where an MCP server is and how to authenticate to it; no auth for a public server. */
+/**
+ * Where an MCP server is and how to authenticate to it; no auth for a public
+ * server. With `flags`, each subcommand takes one option per argument instead
+ * of one JSON object.
+ */
 export const MCPConfig = z.strictObject({
   url: z.string(),
   auth: MCPAuth.nullish(),
+  flags: z.boolean().default(false),
 })
 
 export type MCPConfig = ConfigOf<typeof MCPConfig>

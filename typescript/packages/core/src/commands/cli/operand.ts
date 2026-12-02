@@ -16,6 +16,9 @@ import { fsStrerror, isEnotdir, isMissingPath } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
 import type { JsonValue, PathSpec } from '../../types.ts'
 import type { Files } from '../../workspace/files.ts'
+import { flagKwargName } from '../spec/constants.ts'
+import type { FlagView } from '../spec/flag_view.ts'
+import type { FlagInput, FlagKind } from './types.ts'
 
 /** The command's first operand, refused when absent or empty. */
 export function firstText(texts: readonly string[], label: string): string {
@@ -40,17 +43,80 @@ function finite(_key: string, value: unknown): unknown {
  */
 export function jsonObject(texts: readonly string[]): Record<string, JsonValue> {
   if (texts.length > 1) throw new Error('takes one JSON object')
-  let value: unknown
+  const value = texts.length > 0 ? jsonValue(texts[0] ?? '') : {}
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('JSON must be an object')
+  }
+  return value
+}
+
+/** Read one JSON text under the rules `finite` sets; throws `invalid JSON`, whatever the parser's reason. */
+function jsonValue(text: string): JsonValue {
   try {
-    value = texts.length > 0 ? JSON.parse(texts[0] ?? '', finite) : {}
+    return JSON.parse(text, finite) as JsonValue
   } catch {
     // The parser's own wording differs by host, so neither host prints it.
     throw new Error('invalid JSON')
   }
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('JSON must be an object')
+}
+
+/**
+ * One option value as the JSON value its kind reads it as: a number refused
+ * when not finite, or whole past the largest safe integer.
+ */
+function flagValue(kind: FlagKind, text: string): JsonValue {
+  if (kind === 'json') return jsonValue(text)
+  if (kind !== 'int' && kind !== 'float') return text
+  const value = Number(text)
+  if (!Number.isFinite(value)) throw new Error(`${text} is not a finite number`)
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new Error(`${text} is past the largest safe integer`)
   }
-  return value as Record<string, JsonValue>
+  return value
+}
+
+/**
+ * The object a flag-mode leaf's options describe, keyed as its schema spells
+ * each property; an option left out sets nothing. A boolean is true by its
+ * option and false by its `--no-` option, the last one typed winning; a
+ * repeated option is a list. Throws an Error whose message is the reason
+ * alone: an operand, a required boolean given neither way, or a value its
+ * kind cannot read.
+ */
+export function flagObject(
+  inputs: readonly FlagInput[],
+  flags: FlagView,
+  texts: readonly string[],
+): Record<string, JsonValue> {
+  if (texts.length > 0) throw new Error(`unrecognized arguments: ${texts.join(' ')}`)
+  // No prototype, so a property named `__proto__` is an own key, as JSON.parse makes it.
+  const args = Object.create(null) as Record<string, JsonValue>
+  for (const flag of inputs) {
+    const dest = flagKwargName(flag.option)
+    if (flag.kind === 'bool') {
+      const names = flag.negation === null ? [dest] : [dest, flagKwargName(flag.negation)]
+      const typed = flags.occurrences(...names)
+      const last = typed[typed.length - 1]
+      if (last !== undefined) {
+        args[flag.key] = last[0] === dest
+      } else if (flag.required) {
+        const spelled =
+          flag.negation === null ? `'${flag.option}'` : `'${flag.option}' or '${flag.negation}'`
+        throw new Error(`option ${spelled} is required`)
+      }
+      continue
+    }
+    const words = flags.asList(dest)
+    if (words.length === 0) continue
+    let values: JsonValue[]
+    try {
+      values = words.map((word) => flagValue(flag.kind, word))
+    } catch (error) {
+      throw new Error(`${flag.option}: ${(error as Error).message}`)
+    }
+    args[flag.key] = flag.many ? values : (values[values.length - 1] ?? null)
+  }
+  return args
 }
 
 /**

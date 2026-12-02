@@ -18,6 +18,14 @@ import { parseConfigWithSchema, REDACTED_SECRET, redactedConfigDump } from '../.
 import { MCPAuth, MCPConfig } from './config.ts'
 
 describe('MCPConfig', () => {
+  it('keeps flags off unless set, and takes only a boolean', () => {
+    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp' }).flags).toBe(false)
+    expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', flags: true }).flags).toBe(true)
+    expect(() =>
+      parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp', flags: 'maybe' }),
+    ).toThrow()
+  })
+
   it('takes no auth', () => {
     expect(parseConfigWithSchema(MCPConfig, { url: 'http://x/mcp' }).auth).toBeUndefined()
   })
@@ -70,6 +78,7 @@ describe('MCPConfig', () => {
     expect(redactedConfigDump(MCPConfig, config)).toEqual({
       url: 'http://x/mcp',
       auth: { type: 'header', name: 'x-api-key', token: REDACTED_SECRET },
+      flags: false,
     })
   })
 })

@@ -31,9 +31,11 @@ from tests.fixtures.openapi_server import (
 
 
 @asynccontextmanager
-async def installed() -> AsyncIterator[tuple[Workspace, FakeAPI]]:
+async def installed(
+    flags: bool = False,
+) -> AsyncIterator[tuple[Workspace, FakeAPI]]:
     async with served_openapi() as fake:
-        config = {"spec": fake.spec_url, "base_url": fake.url}
+        config = {"spec": fake.spec_url, "base_url": fake.url, "flags": flags}
         ws = Workspace({"/data": RAMVFS()})
         ws.register_cli("items", await openapi_cli(config), config)
         try:
@@ -199,3 +201,73 @@ async def test_a_bad_operand_exits_2_without_a_request(line, err):
         assert fake.requests == []
     assert result.exit_code == 2
     assert result.stderr.decode() == err
+
+
+@pytest.mark.parametrize(
+    "json_line, flag_line",
+    [
+        (
+            """items list-items '{"limit": 2, "X-Trace": "t1"}'""",
+            "items list-items --limit 2 --x-trace t1",
+        ),
+        (
+            """items create-item '{"name": "pear", "tags": ["a", "b,c"]}'""",
+            "items create-item --name pear --tags a --tags b,c",
+        ),
+        (
+            "items replace-item "
+            """'{"id__path": "a b", "id": "x", "metadata": {"k": "v"}}'""",
+            """items replace-item --id-path 'a b' --id x --metadata '{"k": "v"}'""",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_options_send_the_request_the_json_object_sends(
+    json_line, flag_line
+):
+    async with installed() as (ws, _):
+        by_json = await ws.shell(json_line)
+    async with installed(flags=True) as (ws, _):
+        by_flags = await ws.shell(flag_line)
+    assert (by_flags.exit_code, by_flags.stderr) == (0, None)
+    assert by_flags.stdout == by_json.stdout
+
+
+@pytest.mark.parametrize(
+    "line, err",
+    [
+        (
+            "items create-item",
+            "items create-item: option '--name' is required\n"
+            "Try 'items create-item --help' for more information.\n",
+        ),
+        (
+            "items create-item --nam pear",
+            "items create-item: unrecognized option '--nam'\n"
+            "Try 'items create-item --help' for more information.\n",
+        ),
+        (
+            "items create-item --name pear extra",
+            "create-item: unrecognized arguments: extra\n",
+        ),
+        (
+            "items list-items --limit 9007199254740993",
+            "list-items: --limit: 9007199254740993 is past the largest safe "
+            "integer\n",
+        ),
+        (
+            "items replace-item --id-path x --metadata '{'",
+            "replace-item: --metadata: invalid JSON\n",
+        ),
+        (
+            "items replace-item --id-path ''",
+            "replace-item: 'id__path' cannot be ''\n",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_bad_option_exits_2_without_a_request(line, err):
+    async with installed(flags=True) as (ws, fake):
+        result = await ws.shell(line)
+        assert fake.requests == []
+    assert (result.exit_code, result.stderr.decode()) == (2, err)

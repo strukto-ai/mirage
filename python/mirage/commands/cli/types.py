@@ -91,6 +91,34 @@ class OptionalCommandRoot(GroupedCommand):
     where another clap root refuses it on stderr with exit 2."""
 
 
+FlagKind = Literal["str", "int", "float", "bool", "json"]
+
+
+@dataclass(frozen=True)
+class FlagInput:
+    """One option of a flag-mode leaf and the property of the argument
+    object it sets.
+
+    Args:
+        option (str): the option's spelling, such as ``--pull-number``.
+        key (str): the property it sets, as the schema spells it.
+        kind (FlagKind): how its text becomes a JSON value: as a string,
+            a whole or other number, a boolean or a JSON text.
+        many (bool): whether it repeats, one item per occurrence.
+        negation (str | None): a boolean's ``--no-`` spelling, which sets
+            it false; None when it has none.
+        required (bool): whether a boolean must be given one way or the
+            other; the parser checks every other required option itself.
+    """
+
+    option: str
+    key: str
+    kind: FlagKind
+    many: bool = False
+    negation: str | None = None
+    required: bool = False
+
+
 @dataclass(frozen=True)
 class CLIHandler:
     """Execution and policy for one command path.
