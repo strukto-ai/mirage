@@ -457,7 +457,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "bin\ndev\nnote.txt\nusr\n",
+              "stdout": "dev\nnote.txt\nusr\n",
               "stderr": ""
             }
           }
