@@ -500,9 +500,10 @@ def test_boolean_schemas_read_as_any_value():
     [
         {"patternProperties": {"^x-": {"type": "string"}}},
         {"unevaluatedProperties": {"type": "string"}},
+        {"nullable": True},
     ],
 )
-def test_a_body_open_to_more_keys_goes_under_body(items, opening):
+def test_a_body_open_to_more_keys_or_null_goes_under_body(items, opening):
     items["components"]["schemas"]["Item"].update(opening)
     op = _operation(items, "create-item")
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")

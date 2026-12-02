@@ -373,13 +373,14 @@ def _closed(extra: Any) -> bool:
 
 def _flattens(schema: Mapping[str, Any]) -> bool:
     """Whether a body's properties become the command's own keys: an
-    object of fixed properties, open to no other key."""
+    object of fixed properties, open to no other key and never null."""
     return (
         isinstance(schema.get("properties"), dict)
         and schema.get("type", "object") == "object"
         and _closed(schema.get("additionalProperties"))
         and _closed(schema.get("unevaluatedProperties"))
         and not schema.get("patternProperties")
+        and not schema.get("nullable")
         and not {"allOf", "oneOf", "anyOf"} & schema.keys()
     )
 

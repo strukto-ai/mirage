@@ -556,7 +556,8 @@ describe('bodies the CLI cannot flatten', () => {
   it.each([
     { patternProperties: { '^x-': { type: 'string' } } },
     { unevaluatedProperties: { type: 'string' } },
-  ])('puts a body open to more keys under body (%j)', (opening) => {
+    { nullable: true },
+  ])('puts a body open to more keys or null under body (%j)', (opening) => {
     const doc = items()
     Object.assign(at(doc, 'components', 'schemas', 'Item'), opening)
     expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')

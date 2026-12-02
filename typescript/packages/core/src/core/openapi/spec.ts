@@ -327,7 +327,7 @@ function closed(extra: unknown): boolean {
   return extra === undefined || extra === null || extra === false
 }
 
-/** Whether a body's properties become the command's own keys: an object of fixed properties, open to no other key. */
+/** Whether a body's properties become the command's own keys: an object of fixed properties, open to no other key and never null. */
 function flattens(schema: Doc): boolean {
   return (
     isDoc(schema.properties) &&
@@ -335,6 +335,7 @@ function flattens(schema: Doc): boolean {
     closed(schema.additionalProperties) &&
     closed(schema.unevaluatedProperties) &&
     Object.keys(docOf(schema.patternProperties)).length === 0 &&
+    schema.nullable !== true &&
     !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
   )
 }
