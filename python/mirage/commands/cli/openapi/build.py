@@ -22,7 +22,12 @@ from mirage.commands.cli.openapi.constants import (
     NAME,
     READ_METHODS,
 )
-from mirage.commands.cli.source import command_clash, flag_leaf, json_leaf
+from mirage.commands.cli.source import (
+    command_clash,
+    flag_leaf,
+    inputs_note,
+    json_leaf,
+)
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
 from mirage.core.openapi.config import OpenAPIConfig
@@ -92,6 +97,7 @@ def build_cli(source: OpenAPISource) -> CLI:
         spec=CommandSpec(
             name=NAME,
             description=source.title,
+            epilog=inputs_note(source.flags),
             subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={

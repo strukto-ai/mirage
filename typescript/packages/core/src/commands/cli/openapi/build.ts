@@ -18,7 +18,7 @@ import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
 import { buildSource, loadDocument } from '../../../core/openapi/spec.ts'
 import type { OpenAPIOperation, OpenAPISource } from '../../../core/openapi/types.ts'
 import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, flagLeaf, jsonLeaf } from '../source.ts'
+import { commandClash, flagLeaf, inputsNote, jsonLeaf } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
@@ -67,6 +67,7 @@ export function buildCli(source: OpenAPISource): CLI {
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
+      epilog: inputsNote(source.flags === true),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(

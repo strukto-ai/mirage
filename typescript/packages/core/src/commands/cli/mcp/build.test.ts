@@ -17,6 +17,7 @@ import { bearerConfig, servedMcp, TITLE, TOKEN } from '../../../../tests/fixture
 import { MCPConfig } from '../../../core/mcp/config.ts'
 import type * as constants from '../../../core/mcp/constants.ts'
 import { MAX_REPLY, MAX_TOOLS } from '../../../core/mcp/constants.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { buildCli, mcpCli, MCPToolsError, type MCPSource, type MCPTool } from './index.ts'
 
 const limits = vi.hoisted(() => ({ timeout: 0 }))
@@ -264,5 +265,19 @@ describe('buildCli with flags', () => {
     expect(() => buildCli({ title: 'Items', tools: [odd], flags: true })).toThrow(
       "tool 'odd': property '' has no option name of its own",
     )
+  })
+})
+
+describe('SKILL.md', () => {
+  it.each([
+    { flags: false, note: 'takes its arguments as a single JSON string' },
+    { flags: true, note: 'takes its arguments as flags' },
+  ])('says how the subcommands take arguments (flags: $flags)', async ({ flags, note }) => {
+    const ws = new Workspace({})
+    ws.registerCli('items', buildCli({ title: 'Items', tools: [tool('add_item')], flags }), {
+      url: 'http://127.0.0.1:9/mcp',
+      flags,
+    })
+    expect(await ws.skillMd()).toContain(note)
   })
 })

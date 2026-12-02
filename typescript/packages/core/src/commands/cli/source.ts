@@ -74,6 +74,18 @@ export function jsonLeaf(
 }
 
 /**
+ * The line a source CLI's help ends with, saying how its subcommands take
+ * their arguments.
+ *
+ * @param flags - whether each subcommand takes one flag per argument.
+ */
+export function inputsNote(flags: boolean): string {
+  return flags
+    ? 'Each subcommand takes its arguments as flags; its --help lists them.'
+    : 'Each subcommand takes its arguments as a single JSON string; its --help shows the schema.'
+}
+
+/**
  * The one schema a value matches once null is set aside: the only other
  * `anyOf` or `oneOf` branch, or the only other type of a type list; null for
  * a union of several.

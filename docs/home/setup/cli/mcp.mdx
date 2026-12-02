@@ -62,9 +62,10 @@ issues search-issues --help
 issues search-issues '{"query": "login bug"}'
 ```
 
-With `flags: true` in the config, each subcommand takes one option per
-argument instead (`issues search-issues --query 'login bug'`); the SDK guides
-list how each schema type becomes an option.
+With `flags: true` in the config, each subcommand takes flags instead of a
+single JSON string: `issues search-issues --query 'login bug'` rather than
+`issues search-issues '{"query": "login bug"}'`. The SDK guides list how each
+schema type becomes a flag.
 
 ## SDK guides
 

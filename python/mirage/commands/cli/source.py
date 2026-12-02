@@ -87,6 +87,21 @@ def json_leaf(
     )
 
 
+def inputs_note(flags: bool) -> str:
+    """The line a source CLI's help ends with, saying how its subcommands
+    take their arguments.
+
+    Args:
+        flags (bool): whether each subcommand takes one flag per argument.
+    """
+    if flags:
+        return "Each subcommand takes its arguments as flags; its --help lists them."
+    return (
+        "Each subcommand takes its arguments as a single JSON string; "
+        "its --help shows the schema."
+    )
+
+
 def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
     """The one schema a value matches once null is set aside: the only
     other ``anyOf`` or ``oneOf`` branch, or the only other type of a type

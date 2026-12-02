@@ -70,9 +70,10 @@ github licenses-get --help
 github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
 ```
 
-With `flags: true` in the config, each subcommand takes one option per
-argument instead (`github licenses-get --license mit`); the SDK guides list
-how each schema type becomes an option.
+With `flags: true` in the config, each subcommand takes flags instead of a
+single JSON string: `github licenses-get --license mit` rather than
+`github licenses-get '{"license": "mit"}'`. The SDK guides list how each
+schema type becomes a flag.
 
 ## SDK guides
 

@@ -252,10 +252,10 @@ sent as `null`, so a PATCH can clear a field; `{"body": null}` sends a
 object spreads its keys; `deepObject` writes brackets
 (`metadata[plan]=pro`, as Stripe declares).
 
-## Options instead of JSON
+## Flags instead of a JSON string
 
-With `flags: true` in its config, each subcommand takes one option per
-argument instead of one JSON object, and sends the same request:
+With `flags: true` in its config, each subcommand takes one flag per
+argument instead of a single JSON string, and sends the same request:
 
 ```
 $ github licenses-get --license mit | jq -c '{key, name}'
