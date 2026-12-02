@@ -19,7 +19,13 @@ MAX_SCHEMA_NODES = 100_000
 LITERAL_KEYS = frozenset({"example", "examples", "default", "const", "enum"})
 # Schema keys whose values map names to schemas, any name allowed.
 MAP_KEYS = frozenset(
-    {"properties", "patternProperties", "$defs", "definitions"}
+    {
+        "properties",
+        "patternProperties",
+        "dependentSchemas",
+        "$defs",
+        "definitions",
+    }
 )
 # Bytes one reply may carry.
 MAX_REPLY = 16 * 1024 * 1024

@@ -564,9 +564,12 @@ describe('review round 6', () => {
     const props = at(doc, 'components', 'schemas', 'Item', 'properties')
     props.$ref = { type: 'string' }
     ;(props.name as Doc).example = { $ref: 'customer-123' }
+    const flags = { dependentSchemas: { $ref: { required: ['enabled'] } } }
+    props.flags = flags
     const out = operation(doc, 'create-item').inputSchema.properties as Doc
     expect(out.$ref).toEqual({ type: 'string' })
     expect((out.name as Doc).example).toEqual({ $ref: 'customer-123' })
+    expect(out.flags).toEqual(flags)
   })
 
   it('refuses a schema that expands past the budget', () => {

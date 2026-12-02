@@ -28,6 +28,7 @@ export const LITERAL_KEYS: ReadonlySet<string> = new Set([
 export const MAP_KEYS: ReadonlySet<string> = new Set([
   'properties',
   'patternProperties',
+  'dependentSchemas',
   '$defs',
   'definitions',
 ])

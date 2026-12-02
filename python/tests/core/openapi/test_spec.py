@@ -496,9 +496,12 @@ def test_literal_values_and_property_names_are_not_refs(items):
     item = items["components"]["schemas"]["Item"]
     item["properties"]["$ref"] = {"type": "string"}
     item["properties"]["name"]["example"] = {"$ref": "customer-123"}
+    flags = {"dependentSchemas": {"$ref": {"required": ["enabled"]}}}
+    item["properties"]["flags"] = flags
     props = _operation(items, "create-item").input_schema["properties"]
     assert props["$ref"] == {"type": "string"}
     assert props["name"]["example"] == {"$ref": "customer-123"}
+    assert props["flags"] == flags
 
 
 def test_a_schema_that_expands_past_the_budget_is_refused(items):
