@@ -43,6 +43,8 @@ import { ioReach, ioRefusal, namingRules, notAllowed } from '../../policy/match/
 import { commandRoute, settled } from '../../policy/policies.ts'
 import { type CommandNode, CommandWord, type EntryGate } from '../../policy/types.ts'
 import type { Encoded } from '../../rs/policy.ts'
+import type { Runtime } from '../../runtime/base.ts'
+import type { RouteDecision } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { getParts, getRedirects, getText, literalWord } from '../../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../../shell/types.ts'
@@ -708,23 +710,28 @@ export async function admit(
   unread: ReadonlySet<string> = new Set(),
   // Ask the profile's rules alone, as `gate` takes it.
   rulesOnly = false,
+  // What `gate` said about this run already, asked dry by a construct that
+  // evaluated the command itself and handed it over, which is read in place
+  // of asking again; null asks it.
+  gated: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null = null,
 ): Promise<Refused | Admitted> {
-  const gated = await gate(
-    name,
-    args,
-    operands,
-    session,
-    registry,
-    namespace,
-    stdin,
-    redirects,
-    intrinsic,
-    unread,
-    false,
-    rulesOnly,
-    claimant?.occurrence.source ?? '',
-  )
-  const [ctx, asked, answers] = gated
+  const [ctx, asked, answers] =
+    gated ??
+    (await gate(
+      name,
+      args,
+      operands,
+      session,
+      registry,
+      namespace,
+      stdin,
+      redirects,
+      intrinsic,
+      unread,
+      false,
+      rulesOnly,
+      claimant?.occurrence.source ?? '',
+    ))
   const action = await resolved(ctx, asked, registry, signal, claimant)
   if (action === null) {
     const granted = session.decisions
@@ -788,6 +795,60 @@ export async function admitTest(
     throw new CondRefused(verdict.stderr, verdict.exitCode, verdict.decision)
   }
   return verdict
+}
+
+/**
+ * The gate's answer, asked dry as the command path asks it, about a `[` or
+ * `test` the shell evaluates inside a loop; null where the test takes the
+ * command path whatever the gate says: the builtin does not answer to the
+ * name where the line is placed, a machine is named for it, or a post method
+ * watches a command's run. A test the gate answers nothing runs in the loop;
+ * one it answers runs as a command, whose gate reads this answer rather than
+ * asking again (`admit`'s `gated`). `words` are the words after its name,
+ * expanded, as the command takes them (`]` included). Mirrors Python's
+ * loop_test_gate.
+ */
+export async function loopTestGate(
+  name: string,
+  words: readonly string[],
+  session: SessionState,
+  registry: MountRegistry,
+  namespace: Namespace | null,
+  claimant: Claimant | null,
+  routing: RouteDecision<Runtime> | undefined,
+): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null> {
+  if ((routing?.machine ?? null) !== null) return null
+  if (lookup(name, session, registry, routing) !== Consumer.SESSION) return null
+  const policies = registry.policies
+  const sessionId = session.sessionId
+  if (
+    (await policies.wantsFor('postCommand', sessionId)) ||
+    (await policies.wantsFor('postExecute', sessionId))
+  ) {
+    return null
+  }
+  const classified = await classifiedWords(
+    name,
+    words,
+    session,
+    registry,
+    words.map(() => true),
+  )
+  return gate(
+    name,
+    words,
+    classified.slice(1),
+    session,
+    registry,
+    namespace,
+    null,
+    [],
+    false,
+    new Set(),
+    false,
+    false,
+    claimant?.occurrence.source ?? '',
+  )
 }
 
 /**

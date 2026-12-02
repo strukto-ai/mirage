@@ -73,6 +73,12 @@ export interface TaskHost {
     framed: boolean,
     said: readonly (string | Uint8Array)[],
   ): Promise<[number, string, number, boolean]>
+  /**
+   * Whether a test the construct evaluates itself may run there, on the shell
+   * the task lent: `name` is `[` or `test`, `words` its words expanded and
+   * `node` its statement; false runs the statement on the host.
+   */
+  admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<boolean>
 }
 
 /** The error an operation's stop throws. Mirrors Python's fault_error. */
@@ -136,12 +142,13 @@ export async function drive(
   const shown = host.session.visibility
   for (let ask = task.step(); ask !== null; ask = task.step()) {
     const held = records.shell
-    const moved = ask[0] === 'subscript' || ask[0] === 'run' ? ask[1] : null
+    const moved = ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' ? ask[1] : null
     const lent = ask[0] === 'pause' || moved !== null ? ask[1] : ask[1].fork()
     records.shell = lent
     const giveUp = (): void => {
       if (moved === null) task.answerFailed()
       else if (ask[0] === 'run') task.answerRan(moved, 0, 'stop', 0, false)
+      else if (ask[0] === 'admit') task.answerAdmitted(moved, false)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -186,6 +193,13 @@ export async function drive(
           const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7])
           answer = () => {
             task.answerRan(ask[1], ...ran)
+          }
+          break
+        }
+        case 'admit': {
+          const admitted = await host.admit(ask[2], ask[3], ask[4])
+          answer = () => {
+            task.answerAdmitted(ask[1], admitted)
           }
           break
         }

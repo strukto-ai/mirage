@@ -46,6 +46,15 @@ pub enum Ask {
     /// a branch; `shell` is the construct's own, handed back with the
     /// answer.
     Run { shell: Shell, run: ListRun },
+    /// Whether the test statement `node` may run inside its loop as the
+    /// command `name` on its expanded `words`; `shell` is the construct's
+    /// own, handed back with the answer.
+    Admit {
+        shell: Shell,
+        name: Vec<u8>,
+        words: Vec<Vec<u8>>,
+        node: usize,
+    },
     /// A long piece of work has run a while; the host lets others run, or
     /// stops the operation, before it goes on. `view` is the session as the
     /// work has left it so far, which whatever the host runs meanwhile reads
@@ -73,6 +82,12 @@ pub enum Answer {
     Ran {
         shell: Box<Shell>,
         ran: Ran,
+    },
+    /// Whether a test may run inside its loop, and the shell the host held
+    /// meanwhile.
+    Admitted {
+        shell: Box<Shell>,
+        admitted: bool,
     },
     /// The host could not do it; the operation stops with this.
     Failed(Fault),
@@ -213,6 +228,33 @@ impl Runs for Line {
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no run")),
+        }
+    }
+
+    async fn admit(
+        &mut self,
+        shell: &mut Shell,
+        name: &[u8],
+        words: &[Vec<u8>],
+        node: usize,
+    ) -> Result<bool, Fault> {
+        let lent = std::mem::replace(shell, stand_in());
+        let ask = Ask::Admit {
+            shell: lent,
+            name: name.to_vec(),
+            words: words.to_vec(),
+            node,
+        };
+        match self.ask(ask).await {
+            Answer::Admitted {
+                shell: back,
+                admitted,
+            } => {
+                *shell = *back;
+                Ok(admitted)
+            }
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no admission")),
         }
     }
 }

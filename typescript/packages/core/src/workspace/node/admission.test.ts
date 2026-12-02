@@ -33,7 +33,7 @@ import { MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { admit, Admitted } from './admission.ts'
+import { admit, Admitted, loopTestGate } from './admission.ts'
 import { admitLine } from './explain.ts'
 
 const DEC = new TextDecoder()
@@ -1211,4 +1211,142 @@ describe('each redirect no command owns', () => {
       expect(asked).toHaveLength(2)
     },
   )
+})
+
+/** Refuses a test with a `2` among its words, and keeps every test's words it was asked about. */
+function refuseTwos(seen: string[][]) {
+  return {
+    preCommand: (ctx: CommandContext): Action | null => {
+      if (ctx.command !== '[' && ctx.command !== 'test') return null
+      seen.push([...ctx.argv])
+      return ctx.argv.includes('2') ? { kind: 'deny', reason: 'no twos' } : null
+    },
+  }
+}
+
+describe("a loop's test", () => {
+  it('needs no command when the gate answers nothing', async () => {
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const answer = await loopTestGate(
+      '[',
+      ['1', '-lt', '3', ']'],
+      session,
+      w.registry,
+      w.namespace,
+      null,
+      undefined,
+    )
+    expect(answer).not.toBeNull()
+    const [ctx, asked, answers] = answer ?? []
+    expect([ctx?.command, ctx?.argv, asked, answers]).toEqual([
+      '[',
+      ['1', '-lt', '3', ']'],
+      null,
+      [],
+    ])
+  })
+
+  it('carries the answer of a policy that answers it', async () => {
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const answer = await loopTestGate(
+      'test',
+      ['2', '=', '2'],
+      session,
+      w.registry,
+      null,
+      null,
+      undefined,
+    )
+    expect(answer?.[1]?.kind).toBe('deny')
+    expect(answer?.[2]).toEqual([answer?.[1]])
+    expect(seen).toEqual([['2', '=', '2']])
+  })
+
+  it('has no dry answer where the command path must run it', async () => {
+    // A function shadowing the name, a post method watching a command's run
+    // and a machine named for the line each take the command path, whatever
+    // the gate would say.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const watched = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [{ postCommand: () => null }] },
+    )
+    open.push(w, watched)
+    await w.shell('test() { :; }')
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    expect(await loopTestGate('test', ['a'], session, w.registry, null, null, undefined)).toBeNull()
+    expect(
+      await loopTestGate('[', ['a', ']'], session, w.registry, null, null, {
+        bindings: {},
+        fallback: null,
+        machine: 'm',
+      }),
+    ).toBeNull()
+    const other = watched.sessionManager.get(watched.sessionManager.defaultId)
+    expect(
+      await loopTestGate('[', ['a', ']'], other, watched.registry, null, null, undefined),
+    ).toBeNull()
+  })
+
+  it('is admitted on the answer a dry gate handed over', async () => {
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    const words = ['2', '-lt', '3', ']']
+    const answer = await loopTestGate('[', words, session, w.registry, null, null, undefined)
+    const verdict = await admit(
+      '[',
+      words,
+      words,
+      session,
+      w.registry,
+      null,
+      null,
+      [],
+      undefined,
+      null,
+      false,
+      new Set(),
+      false,
+      answer,
+    )
+    expect(verdict).not.toBeInstanceOf(Admitted)
+    if (verdict instanceof Admitted) return
+    expect([verdict.exitCode, DEC.decode(verdict.stderr)]).toEqual([126, '[: Permission denied\n'])
+    expect(seen).toEqual([words])
+  })
+
+  it('asks a policy once about each test a loop runs', async () => {
+    // The loop evaluates a test the gate answers nothing; one it refuses runs
+    // as a command, whose gate reads the answer the loop got.
+    const seen: string[][] = []
+    const w = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, policies: [refuseTwos(seen)] },
+    )
+    open.push(w)
+    const ran = await w.shell('i=0; while [ $i -lt 4 ]; do i=$((i+1)); done; echo i=$i')
+    expect([
+      DEC.decode(await materialize(ran.stdout)),
+      DEC.decode(await materialize(ran.stderr)),
+      ran.exitCode,
+    ]).toEqual(['i=2\n', '[: Permission denied\n', 0])
+    expect(seen).toEqual([
+      ['0', '-lt', '4', ']'],
+      ['1', '-lt', '4', ']'],
+      ['2', '-lt', '4', ']'],
+    ])
+  })
 })

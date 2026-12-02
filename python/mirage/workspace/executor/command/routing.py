@@ -328,6 +328,8 @@ def command_tree(
     install = registry.clis.get(name)
     if install is not None:
         return install.cli
+    if not registry.serves_tree(name):
+        return None
     mount = (
         registry.command_mount(name, [], cwd)
         if argv is None

@@ -7,6 +7,7 @@ from typing import Protocol
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io.async_line_iterator import SharedInput
 from mirage.io.types import ByteSource, IOResult
+from mirage.policy.types import Ask, CommandContext, Deny, Occurrence, Route
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.console import JobConsole
 from mirage.shell.types import TSNodeLike
@@ -56,6 +57,28 @@ class PipeWriter:
     upstream: PipeWriter | None = None
 
 
+@dataclass(frozen=True)
+class DryGate:
+    """What the command gate said, asked dry, about a test a construct
+    evaluates itself and then handed to the host to run: the test's own
+    gate reads it in place of asking again, so a policy's
+    ``pre_command`` is asked once per run.
+
+    Args:
+        command (tuple[str, ...]): the test's name and words.
+        occurrence (Occurrence | None): its place on the line.
+        answer (tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask |
+            Route, ...]]): the context the chain was shown, its answer and
+            every answer it came from.
+    """
+
+    command: tuple[str, ...]
+    occurrence: Occurrence | None
+    answer: tuple[
+        CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]
+    ]
+
+
 @dataclass
 class ExecutionFrame:
     """Temporary state of one evaluation; never part of a session record.
@@ -86,6 +109,8 @@ class ExecutionFrame:
     ``folder_holders`` are the machines holding each folder a command of
     the line stood in, by folder, asked once for the whole line and
     shared by every frame it forks (``folder_holders``).
+    ``dry_gate`` is what the gate said about the test a construct handed
+    over, until that test's own gate takes it.
     """
 
     diagnostics: list[str | bytes] = field(default_factory=list)
@@ -105,6 +130,33 @@ class ExecutionFrame:
     stdin_writer: PipeWriter | None = None
     ending: int | None = None
     folder_holders: dict[str, list[str]] = field(default_factory=dict)
+    dry_gate: DryGate | None = None
+
+    def take_dry_gate(
+        self, command: tuple[str, ...], occurrence: Occurrence | None
+    ) -> (
+        tuple[
+            CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]
+        ]
+        | None
+    ):
+        """What the gate said about ``command`` at ``occurrence``, asked
+        dry by the construct that handed it over; None when what was
+        handed over is about another command. Either way it is gone
+        after, so it answers one run.
+
+        Args:
+            command (tuple[str, ...]): the command's name and words.
+            occurrence (Occurrence | None): its place on the line.
+        """
+        held, self.dry_gate = self.dry_gate, None
+        if (
+            held is None
+            or held.command != command
+            or held.occurrence != occurrence
+        ):
+            return None
+        return held.answer
 
     def fork(self, stdin: ByteSource | None = None) -> ExecutionFrame:
         """A child evaluation's frame, which starts empty but for the

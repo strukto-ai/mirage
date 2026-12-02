@@ -28,7 +28,7 @@ import { ArithError, ExitSignal, ReturnSignal } from '../../shell/errors.ts'
 import { NodeType as NT, type TSNodeLike } from '../../shell/types.ts'
 import { traceLine } from '../../shell/xtrace.ts'
 import type { Item, Shell, ShellSlot, ShellTask, ShellTreeNode } from '../../rs/shell.ts'
-import { shellNode } from '../../shell/parse/program.ts'
+import { type ParsedProgram, ProgramNode, shellNode } from '../../shell/parse/program.ts'
 import type { PathSpec } from '../../types.ts'
 import { wordText } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
@@ -62,6 +62,16 @@ export type BodyRun = (
   bound?: ReturnType<typeof fd0Binding>,
   leading?: Uint8Array,
 ) => Promise<RedirectResult>
+
+/**
+ * Whether a test a construct evaluates itself may run there: its name, its
+ * expanded words and its statement.
+ */
+export type TestAdmit = (
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike,
+) => Promise<boolean>
 
 export class LoopSignal extends Error {
   constructor(
@@ -368,6 +378,10 @@ class ConstructHost extends ExpandHost {
   // Each test and body reads the fd 0 the construct started with, so an
   // `exec < f` in one reaches the rest.
   readonly bound: ReturnType<typeof fd0Binding>
+  // The program the lists' statements belong to, which a test's statement is
+  // read under, each read once.
+  private readonly held: ParsedProgram | null
+  private readonly tests = new Map<number, TSNodeLike>()
 
   constructor(
     private readonly body: BodyRun,
@@ -377,9 +391,26 @@ class ConstructHost extends ExpandHost {
     callStack: CallStack | null,
     word: TSNodeLike | null,
     private readonly wholeTests: boolean,
+    private readonly admitTest: TestAdmit | null,
   ) {
     super(context, executeFn, callStack, word)
     this.bound = fd0Binding(context.session)
+    const found = lists.flat().find((item) => item instanceof ProgramNode)
+    this.held = found instanceof ProgramNode ? found.program : null
+  }
+
+  /**
+   * Whether a test the shell evaluates itself may run there, its statement
+   * read as the construct's own statements are.
+   */
+  override admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<boolean> {
+    if (this.admitTest === null) return Promise.resolve(false)
+    let statement = this.tests.get(node.id)
+    if (statement === undefined) {
+      statement = this.held === null ? node : this.held.wrap(node)
+      this.tests.set(node.id, statement)
+    }
+    return this.admitTest(name, words, statement)
   }
 
   override async run(
@@ -442,10 +473,20 @@ async function runConstruct(
   word: TSNodeLike | null = null,
   wholeTests = false,
   framed = true,
+  admitTest: TestAdmit | null = null,
 ): Promise<ConstructHost> {
   const session = context.session
   if (framed) frame(session, callStack)
-  const host = new ConstructHost(body, lists, context, executeFn, callStack, word, wholeTests)
+  const host = new ConstructHost(
+    body,
+    lists,
+    context,
+    executeFn,
+    callStack,
+    word,
+    wholeTests,
+    admitTest,
+  )
   let outcome: Item
   try {
     outcome = await drive(start(session.vars.shell), host, context.frame.diagnostics)
@@ -505,6 +546,7 @@ export async function handleIf(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
+  admitTest: TestAdmit | null = null,
 ): Promise<RedirectResult> {
   const lists: (readonly TSNodeLike[])[] = [elseBody ?? []]
   const pairs: [number, number][] = []
@@ -522,6 +564,7 @@ export async function handleIf(
     null,
     true,
     false,
+    admitTest,
   )
   return finished(host, '')
 }
@@ -536,6 +579,7 @@ export async function handleFor(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
+  admitTest: TestAdmit | null = null,
 ): Promise<RedirectResult> {
   const words = values.map((value) => wordText(value))
   const host = await runConstruct(
@@ -545,6 +589,10 @@ export async function handleFor(
     context,
     executeFn,
     callStack,
+    null,
+    false,
+    true,
+    admitTest,
   )
   return looped(host, 'for')
 }
@@ -558,6 +606,7 @@ export async function handleWhile(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   until = false,
+  admitTest: TestAdmit | null = null,
 ): Promise<RedirectResult> {
   const host = await runConstruct(
     (shell) => shell.runWhile(0, 1, until, statements(context.session, [test, body])),
@@ -566,6 +615,10 @@ export async function handleWhile(
     context,
     executeFn,
     callStack,
+    null,
+    false,
+    true,
+    admitTest,
   )
   return looped(host, until ? 'until' : 'while')
 }
@@ -609,6 +662,7 @@ export async function handleCfor(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
+  admitTest: TestAdmit | null = null,
 ): Promise<RedirectResult> {
   const slots = exprs.map(slot)
   const word = exprs.find((expr) => expr.length > 0)?.[0] ?? null
@@ -620,6 +674,9 @@ export async function handleCfor(
     executeFn,
     callStack,
     word,
+    false,
+    true,
+    admitTest,
   )
   return looped(host, 'for')
 }
@@ -636,6 +693,7 @@ export async function handleCase(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
+  admitTest: TestAdmit | null = null,
 ): Promise<RedirectResult> {
   const lists = items.map(([, body]) => body)
   const arms = items.map(
@@ -650,6 +708,9 @@ export async function handleCase(
     executeFn,
     callStack,
     first,
+    false,
+    true,
+    admitTest,
   )
   return finished(host, 'case')
 }

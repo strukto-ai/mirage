@@ -135,6 +135,18 @@ class ExpandHost:
     ) -> tuple[int, str, int, bool]:
         raise RuntimeError(f"no construct holds list {index} (test={test})")
 
+    async def admit(
+        self, name: str, words: list[str], node: ShellNode
+    ) -> bool:
+        """No construct runs here, so no test is evaluated inside one.
+
+        Args:
+            name (str): the test's name.
+            words (list[str]): its words, expanded.
+            node (ShellNode): the test's statement.
+        """
+        return False
+
     def _node(self, node: ShellNode) -> TSNodeLike:
         if self.program is None:
             return node

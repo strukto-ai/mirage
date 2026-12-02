@@ -35,7 +35,7 @@ from mirage.policy import (
 from mirage.policy.profile import PathsBlock, SessionProfile
 from mirage.policy.types import CommandContext
 from mirage.rs.policy import rule_table
-from mirage.runtime.types import RunResult
+from mirage.runtime.types import RouteDecision, RunResult
 from mirage.shell.parse import parse
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
@@ -43,7 +43,9 @@ from mirage.workspace import Workspace
 from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.node.admission import (
     Admitted,
+    Refused,
     admit,
+    loop_test_gate,
 )
 from mirage.workspace.node.explain import admit_line
 from mirage.workspace.tools.io_text import with_decision
@@ -1447,5 +1449,151 @@ async def test_a_line_run_whole_asks_each_redirect_no_command_owns(line):
         assert io.exit_code == 0
         assert await io.materialize_stdout() == b"ran\n"
         assert len(asked) == 2
+    finally:
+        await ws.close()
+
+
+class RefuseTwos(Policy):
+    """Refuses a test with a ``2`` among its words, and keeps every
+    test's words it was asked about."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, ...]] = []
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        if ctx.command not in ("[", "test"):
+            return None
+        self.seen.append(tuple(ctx.argv))
+        return Deny("no twos") if "2" in ctx.argv else None
+
+
+class Watching(Policy):
+    async def post_command(self, ctx):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_test_the_gate_answers_nothing_needs_no_command():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        answer = await loop_test_gate(
+            "[",
+            ["1", "-lt", "3", "]"],
+            session,
+            ws._registry,
+            ws._namespace,
+            None,
+            None,
+        )
+        assert answer is not None
+        ctx, asked, answers = answer
+        assert (ctx.command, ctx.argv, asked, answers) == (
+            "[",
+            ("1", "-lt", "3", "]"),
+            None,
+            (),
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_test_a_policy_answers_carries_its_answer():
+    policy = RefuseTwos()
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[policy]
+    )
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        answer = await loop_test_gate(
+            "test", ["2", "=", "2"], session, ws._registry, None, None, None
+        )
+        assert answer is not None
+        _, asked, answers = answer
+        assert isinstance(asked, Deny)
+        assert answers == (asked,)
+        assert policy.seen == [("2", "=", "2")]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_test_the_command_path_must_run_has_no_dry_answer():
+    # A function shadowing the name, a post method watching a command's
+    # run and a machine named for the line each take the command path,
+    # whatever the gate would say.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    watched = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[Watching()]
+    )
+    try:
+        await ws.shell("test() { :; }")
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        args = (session, ws._registry, None, None)
+        assert await loop_test_gate("test", ["a"], *args, None) is None
+        assert (
+            await loop_test_gate(
+                "[", ["a", "]"], *args, RouteDecision(machine="m")
+            )
+            is None
+        )
+        other = watched._session_mgr.get(watched._session_mgr.default_id)
+        assert (
+            await loop_test_gate(
+                "[", ["a", "]"], other, watched._registry, None, None, None
+            )
+            is None
+        )
+    finally:
+        await ws.close()
+        await watched.close()
+
+
+@pytest.mark.asyncio
+async def test_admit_reads_the_answer_a_dry_gate_handed_over():
+    policy = RefuseTwos()
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[policy]
+    )
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        words = ["2", "-lt", "3", "]"]
+        answer = await loop_test_gate(
+            "[", words, session, ws._registry, None, None, None
+        )
+        verdict = await admit(
+            "[", words, words, session, ws._registry, None, gated=answer
+        )
+        assert isinstance(verdict, Refused)
+        assert verdict.exit_code == 126
+        assert verdict.stderr == b"[: Permission denied\n"
+        assert policy.seen == [tuple(words)]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_policy_is_asked_once_about_each_test_a_loop_runs():
+    # The loop evaluates a test the gate answers nothing; one it refuses
+    # runs as a command, whose gate reads the answer the loop got.
+    policy = RefuseTwos()
+    ws = Workspace(
+        {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[policy]
+    )
+    try:
+        ran = await ws.shell(
+            "i=0; while [ $i -lt 4 ]; do i=$((i+1)); done; echo i=$i"
+        )
+        assert (ran.stdout, ran.stderr, ran.exit_code) == (
+            b"i=2\n",
+            b"[: Permission denied\n",
+            0,
+        )
+        assert policy.seen == [
+            ("0", "-lt", "4", "]"),
+            ("1", "-lt", "4", "]"),
+            ("2", "-lt", "4", "]"),
+        ]
     finally:
         await ws.close()

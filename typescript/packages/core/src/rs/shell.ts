@@ -791,6 +791,7 @@ export type Ask =
       boolean,
       readonly (string | Uint8Array)[],
     ]
+  | readonly ['admit', Shell, string, readonly string[], ShellTreeNode]
   | readonly ['pause', Shell]
 
 /** A C-style `for` expression: its nodes and the node whose start ends its text. */
@@ -1574,6 +1575,14 @@ export class ShellTask {
           asked[6] as boolean,
           asked[7] as readonly (string | Uint8Array)[],
         ]
+      case 'admit':
+        return [
+          'admit',
+          Shell.adopt(asked[1] as number),
+          asked[2] as string,
+          asked[3] as readonly string[],
+          this.node(asked[4] ?? null),
+        ]
       default:
         return ['pause', Shell.adopt(asked[1] as number)]
     }
@@ -1612,6 +1621,17 @@ export class ShellTask {
     shell.flush()
     shell.forget()
     this.land(this.call('answer_ran', handle, status, tag, levels, exiting))
+  }
+
+  /**
+   * Whether a test the construct evaluates itself may run there, and the
+   * shell the task lent, which goes back to it.
+   */
+  answerAdmitted(shell: Shell, admitted: boolean): void {
+    const handle = shell.handle
+    shell.flush()
+    shell.forget()
+    this.land(this.call('answer_admitted', handle, admitted))
   }
 
   /** The host has let others run; the operation goes on. */

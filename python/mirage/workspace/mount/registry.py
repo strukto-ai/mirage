@@ -893,6 +893,18 @@ class MountRegistry:
             and m.resolve_command(cmd_name) is not None
         ]
 
+    def serves_tree(self, cmd_name: str) -> bool:
+        """Whether some mount serves a command tree under ``cmd_name``,
+        visible or not: where none does, no invocation of the name walks
+        one, whichever mount it selects.
+
+        Args:
+            cmd_name (str): command name.
+        """
+        if self._root is not None and self._root.cli_for(cmd_name) is not None:
+            return True
+        return any(m.cli_for(cmd_name) is not None for m in self._mounts)
+
     def match_command_prefix(self, words: list[str]) -> int:
         """How many leading words form a registered command name.
 
