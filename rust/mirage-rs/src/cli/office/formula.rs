@@ -649,6 +649,7 @@ fn decimal_round(value: f64, places: f64) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::task::{Context, Poll, Waker};
 
     fn calculator<'a>(sheets: &'a [super::super::read::Entry]) -> Calculator<'a, 'a> {
         Calculator {
@@ -673,7 +674,6 @@ mod tests {
         }
     }
     fn ready<F: std::future::Future>(f: F) -> F::Output {
-        use std::task::{Context, Poll, Waker};
         let Poll::Ready(out) = std::pin::pin!(f).poll(&mut Context::from_waker(Waker::noop()))
         else {
             panic!("in-memory test unexpectedly requested I/O");

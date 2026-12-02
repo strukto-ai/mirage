@@ -1131,6 +1131,20 @@
         "stderr": "officecli query: memory exhausted\n"
       },
       "conformance_skip": "OfficeCLI runs under no workspace memory cap"
+    },
+    {
+      "id": "office_numeric_sheet_name_formula_preview",
+      "seq": 13600086,
+      "targets": [
+        "cli-office"
+      ],
+      "note": "Native OfficeCLI rewrites an unquoted Data reference to an unquoted numeric sheet name. Only the explicitly quoted numeric reference evaluates.",
+      "command": "officecli create /scratch/numeric.xlsx >/dev/null && officecli add /scratch/numeric.xlsx / --type sheet --prop name=Data >/dev/null && officecli set /scratch/numeric.xlsx /Data/A1 --prop value=13 >/dev/null && officecli set /scratch/numeric.xlsx /Sheet1/A1 --prop 'formula=Data!A1' >/dev/null && officecli set /scratch/numeric.xlsx /Data --prop name=2024 >/dev/null && officecli set /scratch/numeric.xlsx /Sheet1/A2 --prop \"formula='2024'!A1\" >/dev/null && mkdir -p /scratch/numeric-parts/xl/worksheets && cd /scratch/numeric-parts && unzip -p /scratch/numeric.xlsx xl/worksheets/sheet1.xml | sed -E 's#(</([[:alnum:]_]+:)?f>)<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>#\\1#g' > xl/worksheets/sheet1.xml && zip -q /scratch/numeric.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/numeric.xlsx /Sheet1/A1:A2 --depth 2 | grep '(cell)' | cut -d'\"' -f2",
+      "expect": {
+        "exit": 0,
+        "stdout": "#OCLI_NOTEVAL!\n13\n",
+        "stderr": ""
+      }
     }
   ]
 }
