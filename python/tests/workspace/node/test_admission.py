@@ -46,8 +46,8 @@ from mirage.workspace.node.admission import (
     Admitted,
     Refused,
     admit,
-    loop_test_gate,
-    loop_test_held,
+    loop_command_gate,
+    loop_command_held,
 )
 from mirage.workspace.node.explain import admit_line
 from mirage.workspace.tools.io_text import with_decision
@@ -1479,7 +1479,7 @@ async def test_a_test_the_gate_answers_nothing_needs_no_command():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        ctx, asked, answers = await loop_test_gate(
+        ctx, asked, answers = await loop_command_gate(
             "[",
             ["1", "-lt", "3", "]"],
             session,
@@ -1505,7 +1505,7 @@ async def test_a_test_a_policy_answers_carries_its_answer():
     )
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        _, asked, answers = await loop_test_gate(
+        _, asked, answers = await loop_command_gate(
             "test", ["2", "=", "2"], session, ws._registry, None, None
         )
         assert isinstance(asked, Deny)
@@ -1516,24 +1516,30 @@ async def test_a_test_a_policy_answers_carries_its_answer():
 
 
 @pytest.mark.asyncio
-async def test_a_test_the_command_path_must_run_is_held_for_it():
+async def test_a_command_the_command_path_must_run_is_held_for_it():
     # A function shadowing the name, a post method watching a command's
-    # run and a machine named for the line each take the command path,
-    # whatever the gate would say.
+    # run, a machine named for the line and a stdout an `exec` bound each
+    # take the command path, whatever the gate would say.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     watched = Workspace(
         {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[Watching()]
     )
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
-        assert not await loop_test_held("[", session, ws._registry, None)
+        for name in ("[", "test", "echo", "printf", ":", "true", "false"):
+            assert not await loop_command_held(
+                name, session, ws._registry, None
+            )
+        session.exec_stdout = "/data/out"
+        assert await loop_command_held("echo", session, ws._registry, None)
+        session.exec_stdout = None
         await ws.shell("test() { :; }")
-        assert await loop_test_held("test", session, ws._registry, None)
-        assert await loop_test_held(
+        assert await loop_command_held("test", session, ws._registry, None)
+        assert await loop_command_held(
             "[", session, ws._registry, RouteDecision(machine="m")
         )
         other = watched._session_mgr.get(watched._session_mgr.default_id)
-        assert await loop_test_held("[", other, watched._registry, None)
+        assert await loop_command_held("[", other, watched._registry, None)
     finally:
         await ws.close()
         await watched.close()
@@ -1548,7 +1554,7 @@ async def test_admit_reads_the_answer_a_dry_gate_handed_over():
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
         words = ["2", "-lt", "3", "]"]
-        answer = await loop_test_gate(
+        answer = await loop_command_gate(
             "[", words, session, ws._registry, None, None
         )
         verdict = await admit(
@@ -1616,14 +1622,14 @@ async def test_a_loop_runs_a_test_no_policy_watches_unread(monkeypatch):
 
     async def counted(name, *args):
         held.append(name)
-        return await loop_test_held(name, *args)
+        return await loop_command_held(name, *args)
 
     async def unread(*args, **kwargs):
         raise AssertionError("the gate read a test no policy watches")
 
     try:
-        monkeypatch.setattr(execute_node_module, "loop_test_held", counted)
-        monkeypatch.setattr(execute_node_module, "loop_test_gate", unread)
+        monkeypatch.setattr(execute_node_module, "loop_command_held", counted)
+        monkeypatch.setattr(execute_node_module, "loop_command_gate", unread)
         ran = await ws.shell(
             "i=0; while [ $i -lt 200 ]; do i=$((i+1)); done; echo i=$i"
         )
@@ -1645,7 +1651,7 @@ async def test_a_profile_rule_on_another_command_leaves_a_test_unread(
         raise AssertionError("the gate read a test no policy watches")
 
     try:
-        monkeypatch.setattr(execute_node_module, "loop_test_gate", unread)
+        monkeypatch.setattr(execute_node_module, "loop_command_gate", unread)
         ws.create_session("p", profile={"commands": {"rm": "deny"}})
         ran = await ws.shell(
             "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo i=$i",

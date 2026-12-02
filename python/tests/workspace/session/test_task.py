@@ -24,6 +24,7 @@ from mirage.policy.types import CommandContext, Deny
 from mirage.types import HiddenVars, Visibility
 from mirage.utils.clock import ManualClock
 from mirage.workspace import Workspace
+from mirage.workspace.executor import control as control_module
 from mirage.workspace.node import execute_node as execute_node_module
 from mirage.workspace.session import task as task_module
 from mirage.workspace.session.state import seed_var
@@ -215,7 +216,7 @@ async def test_a_failed_admission_stops_the_loop_it_was_asked_for(monkeypatch):
         raise RuntimeError("no gate")
 
     try:
-        monkeypatch.setattr(execute_node_module, "loop_test_held", fails)
+        monkeypatch.setattr(execute_node_module, "loop_command_held", fails)
         io = await ws.shell(
             "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo after"
         )
@@ -227,5 +228,68 @@ async def test_a_failed_admission_stops_the_loop_it_was_asked_for(monkeypatch):
         monkeypatch.undo()
         io = await ws.shell("echo $i")
         assert await io.stdout_str() == "0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_what_a_loop_writes_itself_lands_where_its_statements_write():
+    # echo and printf run in the shell, and what they write lands in order
+    # with what the host runs: through a pipe, a capture, a job's console
+    # and the line's own output, stderr kept in its place.
+    ws = Workspace({})
+    lines = {
+        "for i in $(seq 40); do echo $i; done | wc -l": "40\n",
+        "x=$(for i in 1 2 3; do printf '%s,' $i; done); echo $x": "1,2,3,\n",
+        "for i in 1 2; do echo $i; done & wait": "1\n2\n",
+        "for i in 1 2; do echo a$i; echo b$i >&2; done 2>&1": "a1\nb1\na2\nb2\n",
+        "printf '%s\\n' x y | while read l; do echo \"<$l>\"; done": "<x>\n<y>\n",
+        "for i in 1; do :; true; false; done; echo $?": "1\n",
+        "for i in 1; do echo -e 'a\\tb'; printf '%d\\n' 07; done": "a\tb\n7\n",
+    }
+    try:
+        for line, expected in lines.items():
+            io = await asyncio.wait_for(ws.shell(line), 10)
+            assert await io.stdout_str() == expected, line
+            assert await io.stderr_str() == "", line
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_whose_reader_left_stops_at_its_next_landing():
+    # Nothing but the pipe ends the loop: once head has its line, the next
+    # landing finds the reader gone, as bash's loop dies of SIGPIPE.
+    ws = Workspace({})
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                'while :; do echo y; done | head -n 1; echo "${PIPESTATUS[@]}"'
+            ),
+            10,
+        )
+        assert await io.stdout_str() == "y\n141 0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_session_reads_as_the_loop_left_it_while_its_output_lands(
+    monkeypatch,
+):
+    ws = Workspace({})
+    seen: list[str | None] = []
+    land = control_module._ConstructHost.land
+
+    async def reading(self, stdout: bytes) -> None:
+        seen.append(ws.get_session(self.session.session_id).env.get("v"))
+        await land(self, stdout)
+
+    try:
+        await ws.shell("export v=0")
+        monkeypatch.setattr(control_module._ConstructHost, "land", reading)
+        io = await ws.shell("for v in $(seq 20); do echo $v; done; echo end")
+        assert (await io.stdout_str()).splitlines()[-2:] == ["20", "end"]
+        assert seen == ["16", "20"]
     finally:
         await ws.close()

@@ -792,6 +792,7 @@ export type Ask =
       readonly (string | Uint8Array)[],
     ]
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode]
+  | readonly ['land', Shell, Uint8Array]
   | readonly ['pause', Shell]
 
 /** A C-style `for` expression: its nodes and the node whose start ends its text. */
@@ -1583,6 +1584,8 @@ export class ShellTask {
           asked[3] as readonly string[],
           this.node(asked[4] ?? null),
         ]
+      case 'land':
+        return ['land', Shell.adopt(asked[1] as number), asked[2] as Uint8Array]
       default:
         return ['pause', Shell.adopt(asked[1] as number)]
     }
@@ -1624,11 +1627,11 @@ export class ShellTask {
   }
 
   /**
-   * Whether a test the construct evaluates itself may run there, null when
-   * the host failed to say, which stops the construct, and the shell the
-   * task lent, which goes back to it; `watched` false when no policy watches
-   * the test's command, which then runs without asking until the host next
-   * answers anything.
+   * Whether a command the construct runs itself may run there, null when the
+   * host failed to say, which stops the construct, and the shell the task
+   * lent, which goes back to it; `watched` false when no policy watches the
+   * command, which then runs without asking until the host next answers
+   * anything.
    */
   answerAdmitted(shell: Shell, admitted: boolean | null, watched = true): void {
     const handle = shell.handle
@@ -1644,6 +1647,11 @@ export class ShellTask {
    */
   answerResumed(clock = 0, waiting = false): void {
     this.land(this.call('answer_resumed', clock, waiting))
+  }
+
+  /** The host landed what the construct wrote. */
+  answerLanded(): void {
+    this.land(this.call('answer_landed'))
   }
 
   /** The host could not do what was asked; the operation stops. */

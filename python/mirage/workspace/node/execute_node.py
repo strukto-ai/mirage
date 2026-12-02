@@ -158,8 +158,8 @@ from mirage.workspace.node.admission import (
     admit_redirect,
     admit_test,
     is_bare_exec,
-    loop_test_gate,
-    loop_test_held,
+    loop_command_gate,
+    loop_command_held,
 )
 from mirage.workspace.node.assignment import execute_assignment
 from mirage.workspace.node.command_dispatch import execute_command
@@ -1158,7 +1158,7 @@ async def _run_arith(
     return result(text, exit_code=0 if value != 0 else 1)
 
 
-async def _loop_test_admitted(
+async def _loop_command_admitted(
     deps: ExecuteNodeDeps,
     context: EvaluationContext,
     claimants: dict[tuple[int, int], Claimant | None],
@@ -1166,25 +1166,25 @@ async def _loop_test_admitted(
     words: list[str],
     node: TSNodeLike,
 ) -> tuple[bool, bool]:
-    """Whether a test a construct evaluates on the shell may run there, as
-    the line's placement reads it: the gate answers nothing about it, or
-    no policy watches its command at all, which the second answer says.
-    One the gate answers goes to the host with that answer, which its own
-    gate reads rather than asking again.
+    """Whether a command a construct runs on the shell itself may run
+    there, as the line's placement reads it: the gate answers nothing
+    about it, or no policy watches it at all, which the second answer
+    says. One the gate answers goes to the host with that answer, which
+    its own gate reads rather than asking again.
 
     Args:
         deps (ExecuteNodeDeps): what the construct runs against.
         context (EvaluationContext): the evaluation's session and frame.
-        claimants (dict[tuple[int, int], Claimant | None]): each test's
-            claimant by its statement's span, found once for the
-            construct.
-        name (str): ``[`` or ``test``.
-        words (list[str]): what it tests, expanded.
-        node (TSNodeLike): the test's statement.
+        claimants (dict[tuple[int, int], Claimant | None]): each
+            command's claimant by its statement's span, found once for
+            the construct.
+        name (str): the command's name.
+        words (list[str]): its words, expanded.
+        node (TSNodeLike): its statement.
     """
     session = context.session
     registry = deps.registry
-    if await loop_test_held(name, session, registry, context.frame.routing):
+    if await loop_command_held(name, session, registry, context.frame.routing):
         return False, True
     if not await registry.policies.watches_command(name, session.session_id):
         return True, False
@@ -1193,7 +1193,7 @@ async def _loop_test_admitted(
         claimant = claimants[span]
     else:
         claimant = claimants[span] = claimant_for(node, deps.handed)
-    answer = await loop_test_gate(
+    answer = await loop_command_gate(
         name, words, session, registry, deps.namespace, claimant
     )
     _, asked, answers = answer
@@ -1276,7 +1276,7 @@ async def _run_for(
             context,
             execute_fn,
             cs,
-            admit_test=partial(_loop_test_admitted, deps, context, {}),
+            admit_command=partial(_loop_command_admitted, deps, context, {}),
         )
 
 
@@ -1646,7 +1646,7 @@ async def _execute_node_body(
     if kind == NodeKind.COMPOUND:
         return await run_body(list(node.named_children))
 
-    admit_loop_test = partial(_loop_test_admitted, deps, context, {})
+    admit_loop_command = partial(_loop_command_admitted, deps, context, {})
 
     if kind == NodeKind.IF:
         branches, else_body = get_if_branches(node)
@@ -1657,7 +1657,7 @@ async def _execute_node_body(
             context,
             execute_fn,
             cs,
-            admit_test=admit_loop_test,
+            admit_command=admit_loop_command,
         )
 
     if scope == ScopeKind.REPEATED:
@@ -1671,7 +1671,7 @@ async def _execute_node_body(
                     context,
                     execute_fn,
                     cs,
-                    admit_test=admit_loop_test,
+                    admit_command=admit_loop_command,
                 )
 
         if kind in (NodeKind.FOR, NodeKind.SELECT):
@@ -1688,7 +1688,7 @@ async def _execute_node_body(
                 execute_fn,
                 cs,
                 until=kind == NodeKind.UNTIL,
-                admit_test=admit_loop_test,
+                admit_command=admit_loop_command,
             )
 
     if kind == NodeKind.CASE:
@@ -1703,7 +1703,7 @@ async def _execute_node_body(
             context,
             execute_fn,
             cs,
-            admit_test=admit_loop_test,
+            admit_command=admit_loop_command,
         )
 
     if scope == ScopeKind.DEFERRED:

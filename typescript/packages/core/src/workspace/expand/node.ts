@@ -137,13 +137,18 @@ export class ExpandHost implements TaskHost {
     return Promise.reject(new Error(`no list ${String(index)} to run (test: ${String(test)})`))
   }
 
-  /** No construct runs here, so no test is evaluated inside one. */
+  /** No construct runs here, so no command runs inside one. */
   admit(
     _name: string,
     _words: readonly string[],
     _node: ShellTreeNode,
   ): Promise<[boolean, boolean]> {
     return Promise.resolve([false, true])
+  }
+
+  /** No construct runs here, so nothing a construct wrote lands. */
+  land(stdout: Uint8Array): Promise<void> {
+    return Promise.reject(new Error(`no construct wrote ${String(stdout.byteLength)} bytes here`))
   }
 
   async process(shell: Shell, node: ShellTreeNode): Promise<string> {

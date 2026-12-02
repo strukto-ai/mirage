@@ -33,7 +33,7 @@ import { MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { Workspace } from '../workspace/workspace.ts'
-import { admit, Admitted, loopTestGate, loopTestHeld } from './admission.ts'
+import { admit, Admitted, loopCommandGate, loopCommandHeld } from './admission.ts'
 import { admitLine } from './explain.ts'
 
 const DEC = new TextDecoder()
@@ -1229,7 +1229,7 @@ describe("a loop's test", () => {
     const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    const [ctx, asked, answers] = await loopTestGate(
+    const [ctx, asked, answers] = await loopCommandGate(
       '[',
       ['1', '-lt', '3', ']'],
       session,
@@ -1248,16 +1248,16 @@ describe("a loop's test", () => {
     )
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    const answer = await loopTestGate('test', ['2', '=', '2'], session, w.registry, null, null)
+    const answer = await loopCommandGate('test', ['2', '=', '2'], session, w.registry, null, null)
     expect(answer[1]?.kind).toBe('deny')
     expect(answer[2]).toEqual([answer[1]])
     expect(seen).toEqual([['2', '=', '2']])
   })
 
   it('is held for the command path where it must run it', async () => {
-    // A function shadowing the name, a post method watching a command's run
-    // and a machine named for the line each take the command path, whatever
-    // the gate would say.
+    // A function shadowing the name, a post method watching a command's run,
+    // a machine named for the line and a stdout an `exec` bound each take the
+    // command path, whatever the gate would say.
     const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     const watched = new Workspace(
       { '/data': new RAMVFS() },
@@ -1265,18 +1265,23 @@ describe("a loop's test", () => {
     )
     open.push(w, watched)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
-    expect(await loopTestHeld('[', session, w.registry, undefined)).toBe(false)
+    for (const name of ['[', 'test', 'echo', 'printf', ':', 'true', 'false']) {
+      expect(await loopCommandHeld(name, session, w.registry, undefined)).toBe(false)
+    }
+    session.execStdout = '/data/out'
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(true)
+    session.execStdout = null
     await w.shell('test() { :; }')
-    expect(await loopTestHeld('test', session, w.registry, undefined)).toBe(true)
+    expect(await loopCommandHeld('test', session, w.registry, undefined)).toBe(true)
     expect(
-      await loopTestHeld('[', session, w.registry, {
+      await loopCommandHeld('[', session, w.registry, {
         bindings: {},
         fallback: null,
         machine: 'm',
       }),
     ).toBe(true)
     const other = watched.sessionManager.get(watched.sessionManager.defaultId)
-    expect(await loopTestHeld('[', other, watched.registry, undefined)).toBe(true)
+    expect(await loopCommandHeld('[', other, watched.registry, undefined)).toBe(true)
   })
 
   it('is admitted on the answer a dry gate handed over', async () => {
@@ -1288,7 +1293,7 @@ describe("a loop's test", () => {
     open.push(w)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
     const words = ['2', '-lt', '3', ']']
-    const answer = await loopTestGate('[', words, session, w.registry, null, null)
+    const answer = await loopCommandGate('[', words, session, w.registry, null, null)
     const verdict = await admit(
       '[',
       words,

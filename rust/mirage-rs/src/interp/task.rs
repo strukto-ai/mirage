@@ -21,6 +21,7 @@ use super::declare::{Declaration, Declared, Marking, run_declaration, run_markin
 use super::expand::{Expander, Field, Host, Substitution};
 use super::shell::Shell;
 use super::write::{Fault, Writer, element_reference};
+use crate::constants::FLUSH;
 use crate::integer::parse_decimal;
 use crate::shell::Tree;
 use crate::vars::{Assigned, Store, Value};
@@ -46,7 +47,7 @@ pub enum Ask {
     /// a branch; `shell` is the construct's own, handed back with the
     /// answer.
     Run { shell: Shell, run: ListRun },
-    /// Whether the test statement `node` may run inside its loop as the
+    /// Whether the statement `node` may run inside its construct as the
     /// command `name` on its expanded `words`; `shell` is the construct's
     /// own, handed back with the answer.
     Admit {
@@ -55,6 +56,10 @@ pub enum Ask {
         words: Vec<Vec<u8>>,
         node: usize,
     },
+    /// Land what the statements a construct ran itself wrote on stdout,
+    /// where the construct's output goes, after what it wrote before.
+    /// `view` is the session as the construct has left it, as a pause's.
+    Land { stdout: Vec<u8>, view: Store },
     /// A long piece of work has run a while; the host lets others run, or
     /// stops the operation, before it goes on. `view` is the session as the
     /// work has left it so far, which whatever the host runs meanwhile reads
@@ -89,15 +94,18 @@ pub enum Answer {
         shell: Box<Shell>,
         ran: Ran,
     },
-    /// Whether a test may run inside its loop, None when the host failed
-    /// to say, which stops the construct, and the shell the host held
-    /// meanwhile. An admitted test no policy `watched` lets every test of
-    /// its name run without asking until the host next answers anything.
+    /// Whether a command may run inside its construct, None when the host
+    /// failed to say, which stops the construct, and the shell the host
+    /// held meanwhile. An admitted command no policy `watched` lets every
+    /// command of its name run without asking until the host next answers
+    /// anything.
     Admitted {
         shell: Box<Shell>,
         admitted: Option<bool>,
         watched: bool,
     },
+    /// The host landed what was written.
+    Landed,
     /// The host could not do it; the operation stops with this.
     Failed(Fault),
 }
@@ -112,10 +120,13 @@ struct Slot {
     asked: Option<Ask>,
     answer: Option<Answer>,
     slices: u32,
-    /// The tests no policy watches, which run without asking: between two
-    /// answers no code of the host's runs, so nothing that decides a
-    /// test's admission can change.
+    /// The commands no policy watches, which run without asking: between
+    /// two answers no code of the host's runs, so nothing that decides a
+    /// command's admission can change.
     unwatched: Vec<Vec<u8>>,
+    /// What the statements run here wrote on stdout that the host has yet
+    /// to land.
+    wrote: Vec<u8>,
 }
 
 /// The operation's side of its host.
@@ -138,6 +149,21 @@ impl Line {
         })
         .await
     }
+
+    /// Hand the host what was written here, before it runs anything or
+    /// lets others run, so what it writes comes after.
+    async fn landed(&self, shell: &Shell) -> Result<(), Fault> {
+        let stdout = std::mem::take(&mut self.slot.borrow_mut().wrote);
+        if stdout.is_empty() {
+            return Ok(());
+        }
+        let view = shell.vars.fork();
+        match self.ask(Ask::Land { stdout, view }).await {
+            Answer::Landed => Ok(()),
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no landing")),
+        }
+    }
 }
 
 /// What an operation holds while its shell is lent to the host, which
@@ -149,6 +175,7 @@ fn stand_in() -> Shell {
 
 impl Host for Line {
     async fn subscript(&mut self, shell: &mut Shell, text: &[u8]) -> Result<Vec<u8>, Fault> {
+        self.landed(shell).await?;
         let lent = std::mem::replace(shell, stand_in());
         let ask = Ask::Subscript {
             shell: lent,
@@ -172,6 +199,7 @@ impl Host for Line {
         span: Option<(usize, usize)>,
         read: Option<&[Field]>,
     ) -> Result<Substitution, Fault> {
+        self.landed(shell).await?;
         let ask = Ask::Substitute {
             shell: shell.subshell(),
             body: body.to_vec(),
@@ -194,6 +222,7 @@ impl Host for Line {
         shell: &mut Shell,
         node: usize,
     ) -> Result<Vec<u8>, Fault> {
+        self.landed(shell).await?;
         match self
             .ask(Ask::ProcessSubstitution {
                 shell: shell.subshell(),
@@ -219,6 +248,7 @@ impl Host for Line {
         if !due {
             return Ok(());
         }
+        self.landed(shell).await?;
         match self
             .ask(Ask::Pause {
                 view: shell.vars.fork(),
@@ -234,6 +264,7 @@ impl Host for Line {
 
 impl Runs for Line {
     async fn run(&mut self, shell: &mut Shell, run: ListRun) -> Result<Ran, Fault> {
+        self.landed(shell).await?;
         let lent = std::mem::replace(shell, stand_in());
         match self.ask(Ask::Run { shell: lent, run }).await {
             Answer::Ran { shell: back, ran } => {
@@ -269,7 +300,8 @@ impl Runs for Line {
                 watched,
             } => {
                 *shell = *back;
-                let admitted = admitted.ok_or(Fault::Host("the host failed a test's admission"))?;
+                let admitted =
+                    admitted.ok_or(Fault::Host("the host failed a command's admission"))?;
                 if admitted && !watched {
                     self.slot.borrow_mut().unwatched.push(name.to_vec());
                 }
@@ -289,6 +321,7 @@ impl Runs for Line {
         if !due {
             return Ok(false);
         }
+        self.landed(shell).await?;
         match self
             .ask(Ask::Pause {
                 view: shell.vars.fork(),
@@ -302,6 +335,18 @@ impl Runs for Line {
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
         }
+    }
+
+    async fn write(&mut self, shell: &Shell, bytes: Vec<u8>) -> Result<(), Fault> {
+        let full = {
+            let mut slot = self.slot.borrow_mut();
+            slot.wrote.extend(bytes);
+            slot.wrote.len() >= FLUSH
+        };
+        if full {
+            self.landed(shell).await?;
+        }
+        Ok(())
     }
 }
 
@@ -476,7 +521,7 @@ pub fn control(
     Task::new(move |mut line| async move {
         let mut shell = shell;
         let mut diagnostics = Vec::new();
-        let result = run_construct(
+        let ran = run_construct(
             &mut shell,
             &mut line,
             &tree,
@@ -484,8 +529,11 @@ pub fn control(
             construct,
             statements,
         )
-        .await
-        .map(Expanded::Control);
+        .await;
+        let result = match (ran, line.landed(&shell).await) {
+            (Ok(control), Ok(())) => Ok(Expanded::Control(control)),
+            (Err(fault), _) | (Ok(_), Err(fault)) => Err(fault),
+        };
         Ended {
             shell,
             result,
@@ -860,9 +908,106 @@ mod tests {
 
     #[test]
     fn a_list_the_host_runs_ends_what_the_walker_held_unwatched() {
-        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; echo $i");
+        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; f $i");
         assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
         assert_eq!(asks, ["admit", "run", "admit"]);
+    }
+
+    /// Drive a `for` over 1 to `count` whose body is `line`, admitting
+    /// every command unwatched and answering each landing as `land`
+    /// says; each ask's tag, what was landed, and the end.
+    fn drive_writes(
+        line: &[u8],
+        count: usize,
+        admitted: impl Fn(usize) -> (Option<bool>, bool),
+        land: impl Fn(usize) -> Answer,
+    ) -> (Vec<&'static str>, Vec<u8>, Ended<Expanded>) {
+        let tree = crate::shell::parse(line);
+        let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+        let mut shell = shell();
+        shell.vars.seed("kept", Value::Scalar(b"yes".to_vec()));
+        let construct = Construct::For {
+            variable: "v".to_owned(),
+            head: Vec::new(),
+            values: (1..=count).map(|n| n.to_string().into_bytes()).collect(),
+            body: 0,
+        };
+        let mut task = control(shell, Arc::new(tree), construct, vec![Some(nodes)]);
+        let (mut asks, mut landed) = (Vec::new(), Vec::new());
+        while let Some(ask) = task.step() {
+            match ask {
+                Ask::Admit { shell, .. } => {
+                    asks.push("admit");
+                    let turn = asks.iter().filter(|&&ask| ask == "admit").count();
+                    let (admitted, watched) = admitted(turn);
+                    task.answer(Answer::Admitted {
+                        shell: Box::new(shell),
+                        admitted,
+                        watched,
+                    });
+                }
+                Ask::Pause { .. } => {
+                    asks.push("pause");
+                    task.answer(Answer::Resumed {
+                        now_us: 0,
+                        waiting: false,
+                    });
+                }
+                Ask::Land { stdout, .. } => {
+                    asks.push("land");
+                    landed.extend(stdout);
+                    task.answer(land(asks.iter().filter(|&&ask| ask == "land").count()));
+                }
+                _ => panic!("expected an admission, a pause or a landing"),
+            }
+        }
+        (asks, landed, task.output().unwrap())
+    }
+
+    #[test]
+    fn what_a_loop_writes_lands_before_each_pause_and_at_its_end() {
+        let (asks, landed, ended) =
+            drive_writes(b"echo $v", 40, |_| (Some(true), false), |_| Answer::Landed);
+        let expected: Vec<u8> = (1..=40)
+            .flat_map(|n| format!("{n}\n").into_bytes())
+            .collect();
+        assert_eq!(landed, expected);
+        assert_eq!(
+            asks,
+            [
+                "admit", "land", "pause", "admit", "land", "pause", "admit", "land"
+            ]
+        );
+        assert!(ended.result.is_ok());
+    }
+
+    #[test]
+    fn a_landing_the_host_fails_stops_the_loop_with_its_shell() {
+        let (asks, landed, ended) = drive_writes(
+            b"echo $v",
+            40,
+            |_| (Some(true), false),
+            |_| Answer::Failed(Fault::Host("the reader left")),
+        );
+        assert_eq!(asks, ["admit", "land"]);
+        assert_eq!(landed.iter().filter(|&&byte| byte == b'\n').count(), 15);
+        assert!(ended.result.is_err());
+        assert_eq!(ended.shell.vars.scalar("kept"), Some(&b"yes"[..]));
+        assert_eq!(ended.shell.vars.scalar("v"), Some(&b"16"[..]));
+    }
+
+    #[test]
+    fn what_a_loop_wrote_lands_before_its_fault_stops_it() {
+        let (asks, landed, ended) = drive_writes(
+            b"echo $v",
+            5,
+            |turn| ((turn < 3).then_some(true), true),
+            |_| Answer::Landed,
+        );
+        assert_eq!(asks, ["admit", "admit", "admit", "land"]);
+        assert_eq!(landed, b"1\n2\n");
+        assert!(ended.result.is_err());
+        assert_eq!(ended.shell.vars.scalar("v"), Some(&b"3"[..]));
     }
 
     #[test]

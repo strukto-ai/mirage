@@ -68,10 +68,9 @@ from mirage.workspace.types import ExecutionNode
 BodyRun = Callable[
     ..., Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
 ]
-# Whether a test a construct evaluates itself may run there, and whether a
-# policy watches its command: its name, its expanded words and its
-# statement.
-TestAdmit = Callable[
+# Whether a command a construct runs itself may run there, and whether a
+# policy watches it: its name, its expanded words and its statement.
+CommandAdmit = Callable[
     [str, list[str], TSNodeLike], Awaitable[tuple[bool, bool]]
 ]
 
@@ -85,6 +84,7 @@ async def execute_body(
     call_stack: CallStack | None,
     bound: tuple[SharedInput | None, bool] | None = None,
     leading: bytes = b"",
+    wrote: bytes = b"",
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Execute a list of statements in order: a group, a loop or ``if``
     body, a ``case`` arm, a function body.
@@ -112,6 +112,8 @@ async def execute_body(
             now.
         leading (bytes): stderr that goes out before the first
             statement.
+        wrote (bytes): stdout its construct wrote on the shell, which
+            goes out before ``leading``.
     """
     job_table = deps.job_table
     handed = deps.handed
@@ -124,6 +126,10 @@ async def execute_body(
     last_exec = ExecutionNode(command="", exit_code=0)
     if bound is None:
         bound = fd0_binding(session)
+    if wrote:
+        merged_io = await land(
+            [(Channel.STDOUT, wrote, False)], sink, all_stdout, merged_io
+        )
     if leading:
         merged_io = await land(
             [(Channel.STDERR, leading, False)], sink, all_stdout, merged_io
@@ -439,8 +445,8 @@ class _ConstructHost(ExpandHost):
             the nodes it names belong to.
         whole_tests (bool): a test's whole result joins the construct's
             rather than its stderr alone.
-        admit_test (TestAdmit): admits a test the shell evaluates itself,
-            bound to the walk.
+        admit_command (CommandAdmit): admits a command the shell runs
+            itself, bound to the walk.
     """
 
     def __init__(
@@ -452,14 +458,14 @@ class _ConstructHost(ExpandHost):
         call_stack: CallStack | None,
         word: TSNodeLike | None,
         whole_tests: bool,
-        admit_test: TestAdmit,
+        admit_command: CommandAdmit,
     ) -> None:
         super().__init__(context, execute_fn, call_stack, word)
         self.body = body
         self.lists = lists
         self.whole_tests = whole_tests
-        self.admit_test = admit_test
-        # The program the lists' statements belong to, which a test's
+        self.admit_command = admit_command
+        # The program the lists' statements belong to, which a command's
         # statement is read under, each read once.
         self.held = next(
             (
@@ -470,7 +476,7 @@ class _ConstructHost(ExpandHost):
             ),
             None,
         )
-        self.tests: dict[int, TSNodeLike] = {}
+        self.commands: dict[int, TSNodeLike] = {}
         self.all_stdout: list[ByteSource | None] = []
         self.merged_io = IOResult()
         self.last_exec: ExecutionNode | None = None
@@ -483,20 +489,30 @@ class _ConstructHost(ExpandHost):
     async def admit(
         self, name: str, words: list[str], node: ShellNode
     ) -> tuple[bool, bool]:
-        """Whether a test the shell evaluates itself may run there, and
-        whether a policy watches its command, its statement read as the
-        construct's own statements are.
+        """Whether a command the shell runs itself may run there, and
+        whether a policy watches it, its statement read as the construct's
+        own statements are.
 
         Args:
-            name (str): the test's name.
+            name (str): the command's name.
             words (list[str]): its words, expanded.
-            node (ShellNode): the test's statement.
+            node (ShellNode): its statement.
         """
-        statement = self.tests.get(node.id)
+        statement = self.commands.get(node.id)
         if statement is None:
             statement = node if self.held is None else self.held.wrap(node)
-            self.tests[node.id] = statement
-        return await self.admit_test(name, words, statement)
+            self.commands[node.id] = statement
+        return await self.admit_command(name, words, statement)
+
+    async def land(self, stdout: bytes) -> None:
+        """Land what the commands the shell ran itself wrote, where the
+        construct's statements write.
+
+        Args:
+            stdout (bytes): what they wrote.
+        """
+        written, _, _ = await self.body([], bound=self.bound, wrote=stdout)
+        _keep(self.all_stdout, written)
 
     async def run(
         self,
@@ -567,7 +583,7 @@ async def _run_construct(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
     word: TSNodeLike | None = None,
     whole_tests: bool = False,
     framed: bool = True,
@@ -582,7 +598,7 @@ async def _run_construct(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
         word (TSNodeLike | None): a word of the construct, for the nodes
             its expansions name.
         whole_tests (bool): a test's whole result joins the construct's.
@@ -602,7 +618,7 @@ async def _run_construct(
         call_stack,
         word,
         whole_tests,
-        admit_test,
+        admit_command,
     )
     try:
         said, failed, tag, levels, pending, status = await drive(
@@ -674,7 +690,7 @@ async def handle_if(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``if``: each test in turn, then the branch the first passing
     one opens, or the ``else``.
@@ -686,7 +702,7 @@ async def handle_if(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
     """
     lists = [else_body or []]
     pairs: list[tuple[int, int]] = []
@@ -702,7 +718,7 @@ async def handle_if(
         call_stack,
         whole_tests=True,
         framed=False,
-        admit_test=admit_test,
+        admit_command=admit_command,
     )
     return _finished(host, "")
 
@@ -716,7 +732,7 @@ async def handle_for(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``for``: bash keeps ``for f in sub/*.txt`` matches relative,
     so the variable takes each word as typed, and keeps the last.
@@ -730,7 +746,7 @@ async def handle_for(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
     """
     words = [word_text(value) for value in values]
     host = await _run_construct(
@@ -742,7 +758,7 @@ async def handle_for(
         context,
         execute_fn,
         call_stack,
-        admit_test=admit_test,
+        admit_command=admit_command,
     )
     return _looped(host, "for")
 
@@ -755,7 +771,7 @@ async def handle_while(
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
     until: bool,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``while`` or ``until``.
 
@@ -767,7 +783,7 @@ async def handle_while(
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
         until (bool): stop when the condition holds.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
     """
     host = await _run_construct(
         lambda shell: shell.run_while(
@@ -778,7 +794,7 @@ async def handle_while(
         context,
         execute_fn,
         call_stack,
-        admit_test=admit_test,
+        admit_command=admit_command,
     )
     return _looped(host, "until" if until else "while")
 
@@ -836,7 +852,7 @@ async def handle_cfor(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run bash's C-style for: ((init; cond; update)) around a body.
 
@@ -848,7 +864,7 @@ async def handle_cfor(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
     """
     slots = [_slot(expr) for expr in exprs]
     word = next((expr[0] for expr in exprs if expr), None)
@@ -862,7 +878,7 @@ async def handle_cfor(
         execute_fn,
         call_stack,
         word=word,
-        admit_test=admit_test,
+        admit_command=admit_command,
     )
     return _looped(host, "for")
 
@@ -874,7 +890,7 @@ async def handle_case(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit,
+    admit_command: CommandAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run the first arm whose pattern matches ``word``, and after it
     the arms its terminator reaches: ``;&`` falls into the next arm's
@@ -887,7 +903,7 @@ async def handle_case(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit): admits a test the shell evaluates itself.
+        admit_command (CommandAdmit): admits a command the shell runs itself.
     """
     lists = [body for _, body, _ in items]
     arms = [
@@ -903,7 +919,7 @@ async def handle_case(
         execute_fn,
         call_stack,
         word=first,
-        admit_test=admit_test,
+        admit_command=admit_command,
     )
     return _finished(host, "case")
 
