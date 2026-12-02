@@ -2170,7 +2170,7 @@ async def test_an_unanswered_kill_is_let_go_at_its_deadline_with_a_warning(
     await _until(
         lambda: "fake: killing the sshfs for /data failed" in caplog.text
     )
-    assert sandbox.kills_stopped == 1
+    await _until(lambda: sandbox.kills_stopped == 1)
     await _cancelled(line)
     await ws.close()
 

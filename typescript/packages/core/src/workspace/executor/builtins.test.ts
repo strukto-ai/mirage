@@ -1781,9 +1781,15 @@ async function goesOn(
   return new IOResult()
 }
 
+/**
+ * A shell whose lines sleep, counting how many run at once. No line sleeps
+ * until `gate` of them are running together, so a peak never depends on the
+ * runner's speed.
+ */
 function slowShell(
   delays: Record<string, number> = {},
   exitCodes: Record<string, number> = {},
+  gate = 1,
 ): {
   lines: string[]
   peak: () => number
@@ -1795,6 +1801,10 @@ function slowShell(
   const lines: string[] = []
   let active = 0
   let peak = 0
+  let open: () => void = () => undefined
+  const opened = new Promise<void>((resolve) => {
+    open = resolve
+  })
   return {
     lines,
     peak: () => peak,
@@ -1802,6 +1812,8 @@ function slowShell(
       lines.push(script)
       active += 1
       peak = Math.max(peak, active)
+      if (peak >= gate) open()
+      else await opened
       const wait = (stop: AbortSignal | null) =>
         new Promise<void>((resolve, reject) => {
           const timer = setTimeout(resolve, delays[script] ?? 10)
@@ -2549,7 +2561,7 @@ describe('handleXargs', () => {
   })
 
   it('-P runs side by side and keeps input order', async () => {
-    let shell = slowShell({ 'echo a': 50 })
+    let shell = slowShell({ 'echo a': 50 }, {}, 2)
     const [out, io] = await handleXargs(
       shell.fn,
       ['-P2', '-n1', 'echo'],
@@ -2560,7 +2572,7 @@ describe('handleXargs', () => {
     expect(shell.peak()).toBe(2)
     expect(decode(await materialize(out))).toBe('ran:echo a\nran:echo b\nran:echo c\nran:echo d\n')
     expect(io.exitCode).toBe(0)
-    shell = slowShell()
+    shell = slowShell({}, {}, 4)
     await handleXargs(
       shell.fn,
       ['-P0', '-n1', 'echo'],
