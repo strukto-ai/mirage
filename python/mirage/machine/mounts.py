@@ -1953,12 +1953,12 @@ class MachineMounts:
             await self._kill_cut(prefix)
         for prefix, source in sorted(pending.items()):
             if (
-                prefix not in detached
-                and present.get(prefix, ("", ""))[0] == source
-            ):
-                await self._tear_down(
+                prefix in detached
+                or present.get(prefix, ("", ""))[0] != source
+                or await self._tear_down(
                     self._unmount_line(prefix, source),
                     f"unmounting {prefix} in the machine",
                 )
-        self._detach.clear()
+            ) and self._detach.get(prefix) == source:
+                del self._detach[prefix]
         self._seen = None

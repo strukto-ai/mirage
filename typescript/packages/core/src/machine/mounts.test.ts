@@ -2413,6 +2413,24 @@ describe('MachineMounts', () => {
     }
   })
 
+  it('tries an unmount that failed at close again at the next', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.refuseUnmount = true
+      await ws.close()
+      expect([...sandbox.table.keys()].sort()).toEqual(['/data', '/my notes'])
+      sandbox.refuseUnmount = false
+      await sandbox.close()
+      expect([...sandbox.table.keys()]).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('finishes at close an unmount a line let go', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)

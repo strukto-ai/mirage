@@ -2624,6 +2624,20 @@ async def test_close_without_a_table_leaves_a_cut_mount_a_drop_unmounted():
 
 
 @pytest.mark.asyncio
+async def test_an_unmount_that_fails_at_close_is_tried_again_at_the_next():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.refuse_unmount = True
+    await ws.close()
+    assert sorted(sandbox.table) == ["/data", "/my notes"]
+    sandbox.refuse_unmount = False
+    await sandbox.close()
+    assert sandbox.table == {}
+
+
+@pytest.mark.asyncio
 async def test_close_finishes_an_unmount_a_line_let_go(monkeypatch):
     monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
     sandbox = FakeMachine("ssh")

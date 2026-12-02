@@ -1671,10 +1671,17 @@ export class MachineMounts {
     for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints))
       await this.killCut(prefix, signal)
     for (const [prefix, source] of pending) {
-      if (!detached.has(prefix) && present.get(prefix)?.[0] === source)
-        await this.tearDown(this.unmountLine(prefix, source), `unmounting ${prefix} in the machine`)
+      if (
+        (detached.has(prefix) ||
+          present.get(prefix)?.[0] !== source ||
+          (await this.tearDown(
+            this.unmountLine(prefix, source),
+            `unmounting ${prefix} in the machine`,
+          ))) &&
+        this.detach.get(prefix) === source
+      )
+        this.detach.delete(prefix)
     }
-    this.detach.clear()
     this.seen = null
   }
 }
