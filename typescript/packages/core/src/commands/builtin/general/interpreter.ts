@@ -151,7 +151,16 @@ export function runOutput(
       if (stopped) {
         const [said, status] = broken ?? [new Uint8Array(), SIGPIPE_STATUS]
         io.exitCode = status
-        if (said.byteLength > 0 && !refused) await (errors ?? keep)(said)
+        if (said.byteLength > 0 && !refused) {
+          try {
+            await (errors ?? keep)(said)
+          } catch (error) {
+            if (!(error instanceof PipeClosed)) throw error
+            // Its stderr is the closed pipe too: the message is lost, as the
+            // program's is.
+            console.debug('runtime output: its stderr is closed')
+          }
+        }
       }
       if (kept.length > 0) io.stderr = concat([await materialize(io.stderr), ...kept])
       await closeQuietly(stdin)
