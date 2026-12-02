@@ -208,10 +208,10 @@
       "session_profiles": {
         "loop-test-trap": {}
       },
-      "command": "( trap 'stop=1' USR1; stop=0; n=0; while (( !stop )); do n=$((n+1)); done; echo stopped ) & sleep 0.2; kill -USR1 $!; wait; echo \"wait:$?\"",
+      "command": "( trap 'stop=1' USR1; stop=0; n=0; me=$BASHPID; kill -USR1 $me & while (( !stop )); do n=$((n+1)); done; wait; echo stopped ); echo \"done:$?\"",
       "expect": {
         "exit": 0,
-        "stdout": "stopped\nwait:0\n",
+        "stdout": "stopped\ndone:0\n",
         "stderr": ""
       }
     },
