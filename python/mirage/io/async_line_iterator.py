@@ -163,11 +163,14 @@ class AsyncLineIterator:
         return data
 
     async def _close_after_pull(self) -> None:
-        """Close the source a discard left to the pull in flight."""
+        """Close the source a discard left to the pull in flight; a close
+        that fails is left for the last owner to try again."""
         try:
             await self._source.aclose()
         except Exception:
             logger.debug("reader close after its pull failed", exc_info=True)
+        else:
+            self._discarded = True
 
     def __aiter__(self) -> "AsyncLineIterator":
         return self
@@ -327,8 +330,8 @@ class AsyncLineIterator:
         self._exhausted = True
         if self._pull_lock.locked():
             self._closing = True
-        else:
-            await self._source.aclose()
+            return
+        await self._source.aclose()
         close = getattr(self.input, "aclose", None)
         if not self._started and close is not None:
             await close()
