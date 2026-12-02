@@ -82,6 +82,19 @@
       }
     },
     {
+      "id": "openapi_whole_body_sent_as_null",
+      "seq": 573013,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items tag-item '{\"name\": \"pear\", \"body\": null}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"null\"}\n",
+        "stderr": ""
+      }
+    },
+    {
       "id": "openapi_output_pipes_into_jq",
       "seq": 573006,
       "targets": [
