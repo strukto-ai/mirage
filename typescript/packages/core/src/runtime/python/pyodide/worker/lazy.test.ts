@@ -11,6 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+import '../../../engines.ts'
 import { CommandSpec } from '../../../../commands/spec/types.ts'
 
 import { readFileSync } from 'node:fs'

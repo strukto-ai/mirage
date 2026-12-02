@@ -80,7 +80,7 @@ from mirage.errors.fs import walk_refusal
 from mirage.errors.types import WalkLimitError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import close_quietly, yield_bytes
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import ByteSource, ClosedPipe, IOResult, materialize
 from mirage.rs.scan import scanned
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import decode_text, encode_text, text_view
@@ -742,7 +742,7 @@ async def rg_generic(
     ):
         listed = [h async for h in found]
         found = _replay(sort_haystacks(listed, f))
-    io = IOResult()
+    io = IOResult(closed_stdout=ClosedPipe())
     out = (
         _list_files(found, f, warnings, io, notes)
         if pat is None
@@ -862,7 +862,7 @@ async def _search_single(
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
     )
-    io = IOResult(exit_code=1)
+    io = IOResult(exit_code=1, closed_stdout=ClosedPipe())
     tally = Tally()
     return _written(
         _settled(
@@ -893,7 +893,8 @@ async def _written(
     """A search's output as a pipe takes it. A reader that goes away has
     taken the last chunk; the search runs on to its next write, which the
     closed pipe refuses as ripgrep's is refused, and the search's own end
-    settles its status and what it reports.
+    settles its status and what it reports: ripgrep ignores SIGPIPE, so
+    that status stands (its ``ClosedPipe``).
 
     Args:
         chunks (AsyncGenerator[bytes, None]): the search's output, which

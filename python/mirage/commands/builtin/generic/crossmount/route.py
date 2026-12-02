@@ -65,10 +65,17 @@ def _made_by_command(result: CrossResult) -> CrossResult:
     if stream is None or isinstance(stream, (bytes, bytearray)):
         return result
     caller = current_caller()
+    eager, paced, steady = (
+        (stream.eager, stream.paced, stream.steady)
+        if isinstance(stream, OutputStream)
+        else (False, False, False)
+    )
     return OutputStream(
         with_caller(stream, caller),
         functools.partial(awaits_as(caller, close_quietly), stream),
-        eager=isinstance(stream, OutputStream) and stream.eager,
+        eager=eager,
+        paced=paced,
+        steady=steady,
     ), io
 
 

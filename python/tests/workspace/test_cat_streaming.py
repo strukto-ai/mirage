@@ -42,11 +42,11 @@ async def _spy_iter(
         yield chunk
 
 
-def _seeded_ws() -> Workspace:
+def _seeded_ws(first: bytes = b"a1\na2\na3\n") -> Workspace:
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
 
     async def seed():
-        await ws.shell("tee /data/a.txt > /dev/null", stdin=b"a1\na2\na3\n")
+        await ws.shell("tee /data/a.txt > /dev/null", stdin=first)
         await ws.shell("tee /data/b.txt > /dev/null", stdin=b"b1\nb2\n")
 
     asyncio.run(seed())
@@ -66,11 +66,21 @@ async def _run_and_collect(ws, command):
     return out
 
 
-def test_multi_cat_head_skips_second_file():
+def test_multi_cat_head_reads_on_into_the_pipe_buffer():
+    # A writer whose reader left goes on into the room the pipe's buffer
+    # had, as bash's cat does: small files are all read.
     ws = _seeded_ws()
     pulled: list[str] = []
     out = _spy_cat_reads(ws, "cat /data/a.txt /data/b.txt | head -n 1", pulled)
     assert out == "a1\n"
+    assert pulled == ["/data/a.txt", "/data/b.txt"]
+
+
+def test_multi_cat_head_skips_a_file_past_the_pipe_buffer():
+    ws = _seeded_ws(b"a\n" * 50000)
+    pulled: list[str] = []
+    out = _spy_cat_reads(ws, "cat /data/a.txt /data/b.txt | head -n 1", pulled)
+    assert out == "a\n"
     assert pulled == ["/data/a.txt"]
 
 

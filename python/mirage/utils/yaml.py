@@ -18,12 +18,15 @@ from typing import Any
 import yaml
 
 
-class _YamlLoader(yaml.SafeLoader):
+class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
     """Resolve exponent numbers, and leave a timestamp a string, as
     TypeScript's YAML 1.2 loader does.
 
-    The remaining PyYAML resolvers stay unchanged, and this subclass
-    leaves ``yaml.safe_load`` untouched for other consumers.
+    It parses with libyaml when PyYAML ships it, several times faster on
+    a large document, and with PyYAML's own parser otherwise; both read
+    the resolvers below. The remaining PyYAML resolvers stay unchanged,
+    and this subclass leaves ``yaml.safe_load`` untouched for other
+    consumers.
     """
 
 
@@ -51,8 +54,18 @@ def parse_yaml(text: str) -> Any:
 
     Args:
         text (str): Workspace YAML or JSON document.
+
+    Raises:
+        yaml.YAMLError: the text is not YAML, or holds a character UTF-8
+            cannot carry, such as a lone surrogate from stdin read with
+            ``surrogateescape``.
     """
-    return yaml.load(text, Loader=_YamlLoader)
+    try:
+        return yaml.load(text, Loader=_YamlLoader)
+    except UnicodeEncodeError as error:
+        raise yaml.YAMLError(
+            f"the text is not valid UTF-8: {error}"
+        ) from error
 
 
 OCTAL = re.compile(r"^0o[0-7]+$")

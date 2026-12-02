@@ -21,6 +21,7 @@ import { watch } from '@struktoai/mirage-core/io/web/gateway'
 import { MachineName } from '@struktoai/mirage-core/execution/types'
 import { refuseUnseenAddresses, watchNetwork } from '@struktoai/mirage-core/io/web/network'
 import './io/spool.ts'
+import '@struktoai/mirage-core/runtime/engines'
 
 // TODO(MIRAGE-36): an OPFS spool store, so spools spill here too.
 export class Workspace extends CoreWorkspace {

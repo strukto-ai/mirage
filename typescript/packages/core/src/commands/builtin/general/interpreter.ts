@@ -177,7 +177,7 @@ export function runOutput(
       await close()
     }
   }
-  return [new OutputStream(withCaller(output(), caller), close), io]
+  return [new OutputStream(withCaller(output(), caller), close, false, true), io]
 }
 
 /** A console that hands each chunk a line writes on as it comes. */

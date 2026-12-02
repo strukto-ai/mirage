@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Context } from '../../commands/config.ts'
 import { bindCaller, currentCaller } from '../../context/session_context.ts'
+import { OutputStream, closeQuietly } from '../../io/stream.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { MachineHandle } from '../../machine/handle.ts'
 import type { Policy } from '../../policy/base.ts'
@@ -1226,42 +1227,50 @@ describe('a command on a staged mount', () => {
   })
 
   it.each([
-    ['aborted', true],
-    ['stopped', false],
-  ] as const)('lands nothing for a reader %s while its output waits', async (_, aborted) => {
-    // A reader that stops early lands what the command held; one aborted while
-    // the output waits closes it too, and lands nothing.
-    const ws = stagedWs()
-    const stage = ws.registry.openStage()
-    if (stage === null) throw new Error('no stage')
-    const unit = { ...currentCaller(), stage }
-    try {
-      await bindCaller(unit, () => ws.dispatch('write', '/data/a', [new TextEncoder().encode('x')]))
-      const output = async function* (): AsyncIterable<Uint8Array> {
-        await Promise.resolve()
-        yield new TextEncoder().encode('a')
-        yield new TextEncoder().encode('b')
+    ['aborted', 'plain', true, false],
+    ['stopped', 'plain', false, false],
+    ['aborted', 'steady', true, true],
+    ['stopped', 'steady', false, true],
+  ] as const)(
+    'lands nothing for a reader %s while its %s output waits',
+    async (_, _kind, aborted, steady) => {
+      // A reader that stops early lands what the command held; one aborted while
+      // the output waits closes it too, and lands nothing, steady output too.
+      const ws = stagedWs()
+      const stage = ws.registry.openStage()
+      if (stage === null) throw new Error('no stage')
+      const unit = { ...currentCaller(), stage }
+      try {
+        await bindCaller(unit, () =>
+          ws.dispatch('write', '/data/a', [new TextEncoder().encode('x')]),
+        )
+        const output = async function* (): AsyncGenerator<Uint8Array> {
+          await Promise.resolve()
+          yield new TextEncoder().encode('a')
+          yield new TextEncoder().encode('b')
+        }
+        const made = output()
+        const [drained] = await landed(ws.registry, stage, unit, [
+          new OutputStream(made, () => closeQuietly(made), false, false, steady),
+          new IOResult(),
+          new ExecutionNode({ command: 'x' }),
+        ])
+        const reading = new AbortController()
+        await bindCaller({ ...currentCaller(), fileSignal: reading.signal }, async () => {
+          const pulled: AsyncIterator<Uint8Array, undefined> = (
+            drained as AsyncIterable<Uint8Array, undefined>
+          )[Symbol.asyncIterator]()
+          expect(text((await pulled.next()).value ?? null)).toBe('a')
+          if (aborted) reading.abort()
+          await pulled.return?.()
+        })
+        expect(await ws.vfs.exists('/data/a')).toBe(!aborted)
+        expect(stage.size).toBe(0)
+      } finally {
+        await ws.close()
       }
-      const [drained] = await landed(ws.registry, stage, unit, [
-        output(),
-        new IOResult(),
-        new ExecutionNode({ command: 'x' }),
-      ])
-      const reading = new AbortController()
-      await bindCaller({ ...currentCaller(), fileSignal: reading.signal }, async () => {
-        const pulled: AsyncIterator<Uint8Array, undefined> = (
-          drained as AsyncIterable<Uint8Array, undefined>
-        )[Symbol.asyncIterator]()
-        expect(text((await pulled.next()).value ?? null)).toBe('a')
-        if (aborted) reading.abort()
-        await pulled.return?.()
-      })
-      expect(await ws.vfs.exists('/data/a')).toBe(!aborted)
-      expect(stage.size).toBe(0)
-    } finally {
-      await ws.close()
-    }
-  })
+    },
+  )
 
   it('holds its redirects with it', async () => {
     // The redirect is part of its command: the file it writes lands when the

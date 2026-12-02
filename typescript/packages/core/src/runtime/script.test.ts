@@ -1,3 +1,4 @@
+import './engines.ts'
 import { describe, expect, it } from 'vitest'
 import { LanguageRuntime } from './language.ts'
 import { ScriptSource } from './types.ts'

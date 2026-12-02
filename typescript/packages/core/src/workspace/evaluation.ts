@@ -1,3 +1,4 @@
+import type { BytePipe } from '../io/pipe.ts'
 import type { ByteSource } from '../io/types.ts'
 import type { ShellVars } from '../rs/session.ts'
 import { ExecutionFrame } from './frame.ts'
@@ -14,6 +15,21 @@ export class EvaluationContext {
   /** An evaluation on a fork of this session: a job or a stage. */
   fork(): EvaluationContext {
     return new EvaluationContext(this.session.fork(), this.frame.fork(), this)
+  }
+
+  /**
+   * The pipes of the `<( )` open where this evaluation runs, which a command
+   * may read by path or descriptor: those its running nodes hold
+   * (`ExecutionFrame.substitutionPipes`) and those a shell's descriptor kept
+   * (`exec 3< <(cmd)`), its parents' too.
+   */
+  substitutionPipes(): BytePipe[] {
+    const kept = [...this.session.substitutions, ...this.session.heldSubstitutions]
+    return [
+      ...this.frame.substitutionPipes,
+      ...kept.filter((child) => child.endpoint.readable).map((child) => child.endpoint.pipe),
+      ...(this.parent?.substitutionPipes() ?? []),
+    ]
   }
 }
 

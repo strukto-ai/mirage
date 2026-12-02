@@ -19,6 +19,8 @@ import { CLI, CLIHandler } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import { stopSignal } from '../../machine/constants.ts'
+import type { Policy } from '../../policy/base.ts'
+import type { Action, CommandResultContext } from '../../policy/types.ts'
 import { MountMode } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
@@ -615,3 +617,74 @@ it("timeout keeps a signal's status once its reader left", async () => {
     await ws.close()
   }
 })
+
+// Mirrors python's test_a_writer_goes_on_into_the_room_its_pipe_had.
+class Heard implements Policy {
+  postCommand(_ctx: CommandResultContext): Action | null {
+    return null
+  }
+}
+
+it('runs a steady writer on into the room its pipe had once the reader leaves', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("echo aaa > /data/a; head -c 70000 /dev/zero | tr '\\0' x > /data/big")
+    const short = await ws.shell(
+      'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(short.stdoutText).toBe('0 0 0\naaa\naaa\n')
+    for (const writer of ["printf 'aaa\\n'", 'echo aaa']) {
+      const made = await ws.shell(
+        `${writer} | cat - /data/a | tee /data/copy | head -c 1 >/dev/null; echo "\${PIPESTATUS[*]}"; cat /data/copy`,
+      )
+      expect(made.stdoutText, writer).toBe('0 0 0 0\naaa\naaa\n')
+    }
+    const long = await ws.shell(
+      'cat /data/big /data/a | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect(long.stdoutText).toBe('141 0\n')
+    const followed = await ws.shell('tail -f /data/a | grep a | head -c 1')
+    const substituted = await ws.shell('cat <(tail -f /data/a) | head -c 1')
+    const passed = await ws.shell('f() { cat "$1" | head -c 1; }; f <(tail -f /data/a)')
+    expect([followed.stdoutText, substituted.stdoutText, passed.stdoutText]).toEqual([
+      'a',
+      'a',
+      'a',
+    ])
+    ws.policies.add(new Heard())
+    const heard = await ws.shell(
+      'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(heard.stdoutText).toBe('0 0 0\naaa\naaa\n')
+  } finally {
+    await ws.close()
+  }
+  const staged = new Workspace(
+    { '/data': new RAMVFS() },
+    { mode: MountMode.WRITE, write: 'staged' },
+  )
+  try {
+    const landed = await staged.shell(
+      'echo aaa > /data/a; cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(landed.stdoutText).toBe('0 0 0\naaa\naaa\n')
+  } finally {
+    await staged.close()
+  }
+})
+
+// Mirrors python's test_a_writer_running_a_second_command_runs_on_no_more.
+it('runs a writer on no more once it runs a second command', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const looped = await ws.shell(
+      'cat <(while :; do seq 1; sleep 0.05; done) | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    const echoed = await ws.shell(
+      'while :; do echo y; sleep 0.05; done | cat | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect([looped.stdoutText, echoed.stdoutText]).toEqual(['141 0\n', '141 141 0\n'])
+  } finally {
+    await ws.close()
+  }
+}, 10_000)

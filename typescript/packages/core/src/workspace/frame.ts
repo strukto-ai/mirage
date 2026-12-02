@@ -1,4 +1,5 @@
 import { SharedInput } from '../io/async_line_iterator.ts'
+import type { BytePipe } from '../io/pipe.ts'
 import type { ByteSource, IOResult } from '../io/types.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
 import type { Ask, Claimant, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
@@ -87,6 +88,9 @@ export class ExecutionFrame {
   // reads; the commands a command runs (a function's body) keep its `<( )`,
   // as bash's inherit the descriptor.
   writers: (readonly [string | null, number])[] = []
+  // The pipes of the `<( )` the running nodes hold open, which a command they
+  // run may read by path (`f <(cmd)` running `cat "$1"`).
+  substitutionPipes: BytePipe[] = []
   // The pipe a pipeline stage reads, which a program the stage starts reads
   // too while its standard input is still that pipe.
   stdin: ByteSource | null = null

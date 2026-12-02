@@ -16,6 +16,7 @@ import asyncio
 
 import pytest
 
+from mirage import Action, Mount, Policy, WritePolicy
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
@@ -23,6 +24,7 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
+from mirage.policy import CommandResultContext
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.types import MountMode
@@ -425,5 +427,90 @@ async def test_timeout_keeps_a_signal_s_status_once_its_reader_left(
             "st=143\n",
             "",
         )
+    finally:
+        await ws.close()
+
+
+class Heard(Policy):
+    async def post_command(self, ctx: CommandResultContext) -> Action | None:
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_writer_goes_on_into_the_room_its_pipe_had():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell(
+            "echo aaa > /data/a; "
+            "head -c 70000 /dev/zero | tr '\\0' x > /data/big"
+        )
+        short = await ws.shell(
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert short.stdout == b"0 0 0\naaa\naaa\n"
+        for writer in ("printf 'aaa\\n'", "echo aaa"):
+            made = await ws.shell(
+                f"{writer} | cat - /data/a | tee /data/copy | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy'
+            )
+            assert made.stdout == b"0 0 0 0\naaa\naaa\n", writer
+        long = await ws.shell(
+            "cat /data/big /data/a | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"'
+        )
+        assert long.stdout == b"141 0\n"
+        async with asyncio.timeout(10):
+            followed = await ws.shell("tail -f /data/a | grep a | head -c 1")
+            substituted = await ws.shell("cat <(tail -f /data/a) | head -c 1")
+            passed = await ws.shell(
+                'f() { cat "$1" | head -c 1; }; f <(tail -f /data/a)'
+            )
+        assert (followed.stdout, substituted.stdout, passed.stdout) == (
+            b"a",
+            b"a",
+            b"a",
+        )
+        ws.policies.add(Heard())
+        heard = await ws.shell(
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert heard.stdout == b"0 0 0\naaa\naaa\n"
+    finally:
+        await ws.close()
+    staged = Workspace(
+        {
+            "/data": Mount(
+                RAMVFS(), mode=MountMode.WRITE, write=WritePolicy.STAGED
+            )
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        landed = await staged.shell(
+            "echo aaa > /data/a; "
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert landed.stdout == b"0 0 0\naaa\naaa\n"
+    finally:
+        await staged.close()
+
+
+@pytest.mark.asyncio
+async def test_a_writer_running_a_second_command_runs_on_no_more():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            looped = await ws.shell(
+                "cat <(while :; do seq 1; sleep 0.05; done) | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"'
+            )
+            echoed = await ws.shell(
+                "while :; do echo y; sleep 0.05; done | cat | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"'
+            )
+        assert (looped.stdout, echoed.stdout) == (b"141 0\n", b"141 141 0\n")
     finally:
         await ws.close()

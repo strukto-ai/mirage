@@ -56,9 +56,15 @@ class SubstitutionConsole extends JobConsole {
   }
 }
 
-/** Own the virtual descriptors and auxiliary children of one command node. */
+/**
+ * Own the virtual descriptors and auxiliary children of one command node. A
+ * `<( )` the node reads feeds the pipe of `sink`, where the node writes, while
+ * the node runs (`BytePipe.feeders`), and every pipe made while it runs
+ * (`ExecutionFrame.substitutionPipes`). Mirrors Python's ProcessSubScope.
+ */
 export class ProcessSubScope {
   private readonly held: Substitution[] = []
+  private readonly fed: [BytePipe, BytePipe][] = []
   private closing: Promise<void> | undefined
 
   constructor(
@@ -66,6 +72,7 @@ export class ProcessSubScope {
     private readonly registry: MountRegistry,
     private readonly jobs: JobTable,
     private readonly signal?: AbortSignal,
+    private readonly sink?: JobConsole,
   ) {}
 
   open = async (node: TSNodeLike, executeLine: ProcessSubLine): Promise<string> => {
@@ -74,6 +81,11 @@ export class ProcessSubScope {
     const dev = root.forSession(this.context.session.sessionId)
     const endpoint = new DevicePipe(getProcessSubDirection(node) !== ProcessSubDirection.OUTPUT)
     const [path, allocation] = dev.allocateInput(endpoint)
+    const fed = endpoint.readable ? (this.sink?.pipeFor(Channel.STDOUT) ?? null) : null
+    if (fed !== null) {
+      fed.feeders.push(endpoint.pipe)
+      this.fed.push([fed, endpoint.pipe])
+    }
     const abort = new AbortController()
     const signal =
       mergeSignals(this.signal ?? this.context.frame.abortSignal ?? undefined, abort.signal) ??
@@ -149,6 +161,7 @@ export class ProcessSubScope {
         else endpoint.pipe.closeReader()
       })
     this.held.push(child)
+    if (endpoint.readable) this.context.frame.substitutionPipes.push(endpoint.pipe)
     // Like a job, it holds open a capture (`$( )`, a pipe stage) one of its
     // streams leads into, which waits for it until it ends or its shell
     // points them elsewhere.
@@ -172,6 +185,11 @@ export class ProcessSubScope {
   }
 
   private async finish(failed: boolean): Promise<void> {
+    for (const [fed, pipe] of this.fed) fed.feeders.splice(fed.feeders.indexOf(pipe), 1)
+    const opened = this.context.frame.substitutionPipes
+    for (const child of this.held) {
+      if (child.endpoint.readable) opened.splice(opened.indexOf(child.endpoint.pipe), 1)
+    }
     const session = this.context.session
     const named = failed ? new Set<string>() : session.namedPipes()
     const ending = this.held.filter((child) => !named.has(child.path))

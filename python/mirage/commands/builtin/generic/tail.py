@@ -755,7 +755,7 @@ async def _follow(
     ]
     | None = None,
     processes: SessionProcesses | None = None,
-) -> AsyncIterator[bytes]:
+) -> AsyncGenerator[bytes, None]:
     """Print each operand's tail, then keep printing what it gains.
 
     GNU tail -f is a poll: every ``-s`` seconds each followed file is
@@ -1215,7 +1215,7 @@ async def tail_generic(
                     if read_range is None
                     else functools.partial(_polled_window, dispatch)
                 )
-            return _follow(
+            followed = _follow(
                 opened,
                 pending,
                 first=functools.partial(
@@ -1238,7 +1238,8 @@ async def tail_generic(
                 follow_lines=n if from_end else None,
                 follow=follow,
                 processes=ctx.processes,
-            ), io
+            )
+            return OutputStream(followed, followed.aclose, paced=True), io
         if not opened:
             return None, io
         return tail_multi(

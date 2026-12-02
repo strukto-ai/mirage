@@ -88,6 +88,7 @@ it('loads the Rust modules as .wasm files, with no base64 copy in the script', (
     'mirage_ast_grep.wasm',
     'mirage_gh.wasm',
     'mirage_pdf.wasm',
+    'mirage_office_catalog.wasm',
   ]) {
     expect([...files.keys()].some((name) => name.endsWith(module))).toBe(true)
   }
@@ -109,7 +110,12 @@ it('ships no engine a Worker did not import through its clis/ entry', () => {
   const into = mkdtempSync(join(tmpdir(), 'mirage-cloudflare-bundle-bare-'))
   try {
     const names = [...dryRun(into, './bundle_bare.toml', []).keys()]
-    for (const module of ['mirage_ast_grep.wasm', 'mirage_gh.wasm', 'mirage_pdf.wasm']) {
+    for (const module of [
+      'mirage_ast_grep.wasm',
+      'mirage_gh.wasm',
+      'mirage_pdf.wasm',
+      'mirage_office_catalog.wasm',
+    ]) {
       expect(names.some((name) => name.endsWith(module))).toBe(false)
     }
     expect(names.some((name) => name.endsWith('mirage_rs.wasm'))).toBe(true)
@@ -118,6 +124,22 @@ it('ships no engine a Worker did not import through its clis/ entry', () => {
   }
 }, 120_000)
 
-it('ships no QuickJS', () => {
+// The shared module every Worker loads leaves officecli's help catalog to its own.
+it('keeps the officecli help catalog out of mirage_rs.wasm', () => {
+  const catalog = readFileSync(path('../../../../rust/mirage-rs/src/cli/office/help/catalog.bin'))
+  const shared = [...files.keys()].find((name) => name.endsWith('mirage_rs.wasm')) ?? ''
+  expect(shared).not.toBe('')
+  const bytes = readFileSync(join(outdir, shared))
+  for (const at of [0, catalog.length >> 1, catalog.length - 64]) {
+    expect(bytes.includes(catalog.subarray(at, at + 64))).toBe(false)
+  }
+})
+
+it('ships neither QuickJS nor Pyodide, which a Worker cannot run', () => {
   expect([...files.keys()].some((name) => name.includes('qjs'))).toBe(false)
+  const script = readFileSync(join(outdir, 'corpus.js'), 'latin1')
+  expect(script).toContain('__name(this, "MontyRuntime")')
+  for (const engine of ['QuickJsRuntime', 'PyodideRuntime']) {
+    expect(script).not.toContain(`__name(this, "${engine}")`)
+  }
 })

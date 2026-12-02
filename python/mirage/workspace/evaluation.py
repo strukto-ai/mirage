@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 
+from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource
 from mirage.rs.session import ShellVars
 from mirage.workspace.frame import ExecutionFrame
@@ -25,6 +26,22 @@ class EvaluationContext:
             None
         """
         return EvaluationContext(self.session.fork(), self.frame.fork(), self)
+
+    def substitution_pipes(self) -> list[BytePipe]:
+        """The pipes of the ``<( )`` open where this evaluation runs, which
+        a command may read by path or descriptor: those its running nodes
+        hold (``ExecutionFrame.substitution_pipes``) and those a shell's
+        descriptor kept (``exec 3< <(cmd)``), its parents' too.
+
+        Args:
+            None
+        """
+        kept = (*self.session.substitutions, *self.session.held_substitutions)
+        return [
+            *self.frame.substitution_pipes,
+            *(c.endpoint.pipe for c in kept if c.endpoint.readable),
+            *(self.parent.substitution_pipes() if self.parent else ()),
+        ]
 
 
 def child_context(

@@ -235,7 +235,8 @@ async def run_handler(
     an answer that streams has ended or been closed, since a stream does
     its work as it is pulled. An answer carries the producer the
     output limits resolve from and has its stream framed so a failure
-    while it streams is worded too; a failure the runner framed carries
+    while it streams is worded too, and is ``steady`` unless the handler
+    marked it ``paced``; a failure the runner framed carries
     no producer. None is the handler declining, which a mount's cascade
     reads as "try the next handler". Rows a handler hands over in place
     of stdout (``IOResult.rows``) lose those the session cannot see and
@@ -286,6 +287,10 @@ async def run_handler(
         return stream, io
     pulled = framed(stream, io, voice)
     lazy = not isinstance(stream, bytes)
+    paced = any(
+        isinstance(part, OutputStream) and part.paced
+        for part in (source, stream)
+    )
 
     async def close() -> None:
         await close_quietly(source)
@@ -293,7 +298,7 @@ async def run_handler(
         if drop is not None and lazy:
             await drop()
 
-    return OutputStream(pulled, close, eager), io
+    return OutputStream(pulled, close, eager, paced, not paced), io
 
 
 async def _rendered(

@@ -566,7 +566,7 @@ async function curl(
     const letGo = async (): Promise<void> => {
       await keepJar()
     }
-    return [asyncChain([stdout, new OutputStream(rest(), letGo)]), io]
+    return [asyncChain([stdout, new OutputStream(rest(), letGo, false, true)]), io]
   }
   let method: string
   let bodyLen: number | null = null
@@ -635,7 +635,7 @@ async function curl(
     }
   }
   // Closing it lets the connection go, whether or not it was ever read.
-  const bodyOut = new OutputStream(delivered(), () => closeQuietly(final.body))
+  const bodyOut = new OutputStream(delivered(), () => closeQuietly(final.body), false, true)
   const hops = [...resp.history, resp]
   // The first request is the one this handler built; each redirect's is
   // the one the client reports, at the URL the server named.

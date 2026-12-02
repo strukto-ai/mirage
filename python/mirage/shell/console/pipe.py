@@ -13,11 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from collections.abc import AsyncIterator, Awaitable, Callable
+from types import AsyncGeneratorType
+from weakref import WeakKeyDictionary
 
+from mirage.io.async_line_iterator import SharedInput
 from mirage.io.memory import check_memory
 from mirage.io.pipe import CAPACITY, BytePipe
+from mirage.io.types import ByteSource
 from mirage.shell.console.job_console import JobConsole
 from mirage.shell.console.types import Channel
+
+_READERS: WeakKeyDictionary[AsyncIterator[bytes], BytePipe] = (
+    WeakKeyDictionary()
+)
 
 
 class PipeConsole(JobConsole):
@@ -50,7 +58,7 @@ class PipeConsole(JobConsole):
     ) -> None:
         super().__init__()
         self._pipe_stderr = pipe_stderr
-        self._pipe = BytePipe(buffer_bytes, gate)
+        self._pipe = BytePipe(buffer_bytes, gate, shell=True)
         self._errors = errors
         self._ordered = ordered
         self._held = 0
@@ -105,4 +113,34 @@ class PipeConsole(JobConsole):
         self._pipe.close_reader()
 
     def stream(self) -> AsyncIterator[bytes]:
-        return self._pipe.stream(joined=True)
+        reader = self._pipe.stream(joined=True)
+        _READERS[reader] = self._pipe
+        return reader
+
+    def reads(
+        self, stdin: ByteSource | None, substitutions: list[BytePipe]
+    ) -> None:
+        """Name the inputs this pipe's writer reads, so the writer goes on
+        past a reader that left only while they are steadily fed too
+        (``BytePipe.runs_on``): its stdin, which may wait on anything
+        unless it is none, bytes or another shell pipe, and the ``<( )``
+        open where it runs, which it may read by path.
+
+        Args:
+            stdin (ByteSource | None): the writer's input.
+            substitutions (list[BytePipe]): the pipes of those ``<( )``
+                (``EvaluationContext.substitution_pipes``).
+        """
+        self._pipe.feeders.extend(substitutions)
+        given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
+        if given is None or isinstance(given, bytes):
+            return
+        feeder = (
+            _READERS.get(given)
+            if isinstance(given, AsyncGeneratorType)
+            else None
+        )
+        if feeder is None:
+            self._pipe.fed_unsteadily = True
+        else:
+            self._pipe.feeders.append(feeder)

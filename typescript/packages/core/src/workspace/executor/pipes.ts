@@ -184,6 +184,8 @@ export async function handlePipe(
   if (parentSignal?.aborted === true) onAbort()
 
   const inputs: (ByteSource | null)[] = [stdin, ...pipes.slice(0, -1).map((pipe) => pipe.stream())]
+  const substitutions = context.substitutionPipes()
+  for (const [i, pipe] of pipes.entries()) pipe.reads(inputs[i] ?? null, substitutions)
   const writers = stageWriters(
     commands,
     inputs,

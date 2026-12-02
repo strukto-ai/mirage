@@ -179,7 +179,7 @@ def run_output(
         finally:
             await close()
 
-    return OutputStream(with_caller(output(), caller), close), io
+    return OutputStream(with_caller(output(), caller), close, paced=True), io
 
 
 class Relay(JobConsole):

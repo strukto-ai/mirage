@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { readFileSync } from 'node:fs'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { MountMode } from '../../../../types.ts'
@@ -20,7 +21,7 @@ import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { context } from '../../../../../tests/workspace/fixtures/context.ts'
 import { CommandSpec } from '../../../spec/types.ts'
 import { OFFICE } from './index.ts'
-import { runCommand } from './run.ts'
+import { officeCatalog, runCommand } from './run.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -480,4 +481,14 @@ describe('office under max_memory', () => {
     expect(savedZip.readUInt32LE(central)).toBe(0x02014b50)
     expect(savedZip.readUInt32LE(central + 16)).toBe(crc32(junk))
   })
+})
+
+it('hands help the catalog the build wrapped, byte for byte', async () => {
+  const built = readFileSync(
+    new URL(
+      '../../../../../../../../rust/mirage-rs/src/cli/office/help/catalog.bin',
+      import.meta.url,
+    ),
+  )
+  expect(Buffer.compare(Buffer.from(await officeCatalog()), built)).toBe(0)
 })

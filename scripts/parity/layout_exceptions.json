@@ -222,6 +222,11 @@
    "typescript_only": {
     "yaml": "Node's and the browser's module that gives core a YAML reader for specs (readYamlWith), so a Cloudflare Worker carries none; Python reads YAML with PyYAML in core/openapi/spec and needs no host module."
    }
+  },
+  "runtime": {
+   "typescript_only": {
+    "engines": "Registers Pyodide and QuickJS, which the node and browser hosts import and a Cloudflare Worker cannot run, so core's runtime table leaves them out of a Worker's bundle. Python's table builds QuickJS in, and Pyodide is TypeScript-only."
+   }
   }
  }
 }
