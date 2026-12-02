@@ -34,7 +34,10 @@ export const DEFAULT_ASK_REASON = 'no standing approval'
  */
 export const METADATA_OPS: ReadonlySet<string> = new Set(['stat', 'exists'])
 
-/** The commands whose operands the mount-root rule reads; it answers nothing for any other. */
+/**
+ * The commands the mount-root rule judges: its preCommand returns at once for
+ * any other, so its watchesCommand can never miss one.
+ */
 export const MOUNT_ROOT_COMMANDS: ReadonlySet<string> = new Set([
   'rm',
   'rmdir',

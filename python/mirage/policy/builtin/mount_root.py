@@ -327,9 +327,9 @@ class MountRootPolicy(Policy, CommandScopedMixin):
         return command in MOUNT_ROOT_COMMANDS
 
     async def pre_command(self, ctx: CommandContext) -> Action | None:
-        if not ctx.paths:
-            return None
         cmd = ctx.command
+        if not ctx.paths or cmd not in MOUNT_ROOT_COMMANDS:
+            return None
         operands = operand_paths(ctx)
         if cmd == "rm":
             root = first_root(self._registry, ctx.paths)
