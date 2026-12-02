@@ -1,5 +1,6 @@
 use memchr::memmem::Finder;
 use regex_automata::{Anchored, Input};
+use regex_syntax::hir::{Class as HirClass, Hir, HirKind};
 
 use super::backtrack::{Program, Scratch, Shape, unit_at};
 use super::hir::Lower;
@@ -77,6 +78,9 @@ pub(crate) struct Posix {
     /// substring search: a long fixed interval (`a\{32767\}`) makes an
     /// automaton too large to run fast.
     literal: Option<Literal>,
+    /// The set of bytes a pattern that is one set repeated matches, found
+    /// in one pass: the automata walk such a match three times.
+    run: Option<Box<Run>>,
     automata: Option<Automata>,
     program: Program,
     /// The program `test` runs when it reads the pattern otherwise: a
@@ -144,12 +148,12 @@ impl Posix {
         };
         // The automata know ASCII's word characters only, match a stray
         // byte inside a character, and read an anchor by the subject alone.
-        let automata = if backrefs
+        let (automata, run) = if backrefs
             || (options.utf8
                 && (has_raw_byte(ast) || (unicode_words && (options.word || ast.has_word_look()))))
             || (shape.consumed_newlines && !ast.anchors_at_edges())
         {
-            None
+            (None, None)
         } else {
             let lower = Lower {
                 ignore_case: options.ignore_case,
@@ -159,10 +163,12 @@ impl Posix {
                 nul_lines,
                 dot_skips_nul: shape.dot_skips_nul,
             };
-            Some(Automata::new(
-                &lower.pattern(ast, options.word, false),
-                if nul_lines { 0 } else { b'\n' },
-            )?)
+            let hir = lower.pattern(ast, options.word, false);
+            let run = Run::of(&hir, options.utf8);
+            (
+                Some(Automata::new(&hir, if nul_lines { 0 } else { b'\n' })?),
+                run,
+            )
         };
         // A raw byte under UTF-8 could be found inside a character, where
         // the matcher never looks.
@@ -176,6 +182,7 @@ impl Posix {
         };
         Ok(Posix {
             literal,
+            run,
             automata,
             program,
             tester,
@@ -223,6 +230,16 @@ impl Posix {
                 literal.start(at);
             }
             let found = literal.find(hay, budget);
+            if found == Step::Paused {
+                self.paused = Some(call);
+            }
+            return found;
+        }
+        if let Some(run) = &mut self.run {
+            if !resumed {
+                run.start(at);
+            }
+            let found = run.find(hay, budget);
             if found == Step::Paused {
                 self.paused = Some(call);
             }
@@ -622,6 +639,128 @@ impl Literal {
     }
 }
 
+/// One set of bytes repeated `min` to `max` times, and where a search for
+/// it stands: the leftmost match starts the first run of members at least
+/// `min` long, and the longest there takes that run up to `max`.
+struct Run {
+    members: [bool; 256],
+    min: usize,
+    max: Option<usize>,
+    /// The next byte the search reads.
+    at: usize,
+    /// Where the run of members the search is in began.
+    start: Option<usize>,
+}
+
+impl Run {
+    /// The run an expression lowered to `hir` is, when it is one set or
+    /// byte repeated. Under UTF-8 the set must hold ASCII alone, which is
+    /// a whole character wherever it stands, and must not match nothing,
+    /// which could fall inside a character.
+    fn of(hir: &Hir, utf8: bool) -> Option<Box<Run>> {
+        let (sub, min, max) = match hir.kind() {
+            HirKind::Repetition(repetition) => (&*repetition.sub, repetition.min, repetition.max),
+            _ => (hir, 1, Some(1)),
+        };
+        let mut members = [false; 256];
+        match sub.kind() {
+            HirKind::Literal(literal)
+                if literal.0.len() == 1 && (!utf8 || literal.0[0].is_ascii()) =>
+            {
+                members[usize::from(literal.0[0])] = true;
+            }
+            HirKind::Class(HirClass::Bytes(class)) if !utf8 => {
+                for range in class.ranges() {
+                    members[usize::from(range.start())..=usize::from(range.end())].fill(true);
+                }
+            }
+            HirKind::Class(HirClass::Unicode(class)) if utf8 => {
+                for range in class.ranges() {
+                    let (Ok(low), Ok(high)) =
+                        (u8::try_from(range.start()), u8::try_from(range.end()))
+                    else {
+                        return None;
+                    };
+                    if !high.is_ascii() {
+                        return None;
+                    }
+                    members[usize::from(low)..=usize::from(high)].fill(true);
+                }
+            }
+            _ => return None,
+        }
+        if utf8 && min == 0 {
+            return None;
+        }
+        Some(Box::new(Run {
+            members,
+            min: usize::try_from(min).ok()?,
+            max: max.map(|max| usize::try_from(max).unwrap_or(usize::MAX)),
+            at: 0,
+            start: None,
+        }))
+    }
+
+    fn start(&mut self, at: usize) {
+        self.at = at;
+        self.start = (self.min == 0).then_some(at);
+    }
+
+    /// The leftmost-longest match at or after where the search started, a
+    /// step for each byte read. Out of steps, the search goes on where it
+    /// stopped.
+    fn find(&mut self, hay: &[u8], budget: &mut u64) -> Step<Option<(usize, usize)>> {
+        loop {
+            let room = usize::try_from(*budget).unwrap_or(usize::MAX);
+            match self.start {
+                None => {
+                    let limit = hay.len().min(self.at.saturating_add(room));
+                    let found = hay[self.at..limit]
+                        .iter()
+                        .position(|&byte| self.members[usize::from(byte)]);
+                    let Some(offset) = found else {
+                        *budget -= (limit - self.at) as u64;
+                        self.at = limit;
+                        return if limit == hay.len() {
+                            Step::Done(None)
+                        } else {
+                            Step::Paused
+                        };
+                    };
+                    *budget -= offset as u64 + 1;
+                    self.start = Some(self.at + offset);
+                    self.at += offset + 1;
+                }
+                Some(start) => {
+                    let end = self
+                        .max
+                        .map_or(hay.len(), |max| hay.len().min(start.saturating_add(max)));
+                    let limit = end.min(self.at.saturating_add(room));
+                    let found = hay[self.at..limit]
+                        .iter()
+                        .position(|&byte| !self.members[usize::from(byte)]);
+                    let Some(offset) = found else {
+                        *budget -= (limit - self.at) as u64;
+                        self.at = limit;
+                        return match (limit == end, limit - start >= self.min) {
+                            (true, true) => Step::Done(Some((start, limit))),
+                            (true, false) => Step::Done(None),
+                            (false, _) => Step::Paused,
+                        };
+                    };
+                    *budget -= offset as u64 + 1;
+                    let stop = self.at + offset;
+                    if stop - start >= self.min {
+                        return Step::Done(Some((start, stop)));
+                    }
+                    self.start = None;
+                    self.at = stop + 1;
+                }
+            }
+        }
+    }
+}
+
 /// The most bytes a fixed text is spelled out to.
 const FIXED_LIMIT: usize = 1 << 20;
 
@@ -922,8 +1061,21 @@ mod tests {
             "[[:alpha:]]*",
             "\\bb",
             "\\Bb",
+            "[ab]",
+            "a{2,3}",
+            "[^a]+",
+            "b{0,2}",
+            ".",
+            ".+",
+            "a{2,}",
+            "[ab]{2}",
+            "(a)+",
+            "A+",
         ];
-        for pattern in patterns {
+        for (flags, pattern) in ["", "i", "m", "u"]
+            .into_iter()
+            .flat_map(|flags| patterns.map(|pattern| (flags, pattern)))
+        {
             for size in 0..=5 {
                 for bits in 0..3usize.pow(size) {
                     let mut bits = bits;
@@ -934,15 +1086,16 @@ mod tests {
                             byte
                         })
                         .collect();
-                    let mut reference = compile(pattern, true, "");
+                    let mut reference = compile(pattern, true, flags);
                     reference.automata = None;
                     reference.literal = None;
+                    reference.run = None;
                     let expected: Vec<_> = (0..=subject.len())
                         .map(|from| unbounded(|work| reference.find(&subject, from, work)))
                         .collect();
                     let walk = all(&mut reference, &subject);
                     for quantum in [1, 7] {
-                        let mut regex = compile(pattern, true, "");
+                        let mut regex = compile(pattern, true, flags);
                         for (from, expected) in expected.iter().enumerate() {
                             let found = loop {
                                 let mut work = quantum;
@@ -953,7 +1106,7 @@ mod tests {
                             };
                             assert_eq!(
                                 found, *expected,
-                                "{pattern:?} over {subject:?} from {from}, budget {quantum}"
+                                "{pattern:?} {flags:?} over {subject:?} from {from}, budget {quantum}"
                             );
                         }
                         let mut walked = Vec::new();
@@ -968,7 +1121,7 @@ mod tests {
                         }
                         assert_eq!(
                             walked, walk,
-                            "walk {pattern:?} over {subject:?}, budget {quantum}"
+                            "walk {pattern:?} {flags:?} over {subject:?}, budget {quantum}"
                         );
                         let tested = loop {
                             let mut work = quantum;
@@ -980,7 +1133,7 @@ mod tests {
                         assert_eq!(
                             tested,
                             expected[0].is_some(),
-                            "test {pattern:?} over {subject:?}, budget {quantum}"
+                            "test {pattern:?} {flags:?} over {subject:?}, budget {quantum}"
                         );
                     }
                 }
