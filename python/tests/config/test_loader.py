@@ -2236,6 +2236,17 @@ async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_an_openapi_spec_path_that_cannot_be_read_is_refused(tmp_path):
+    cfg = load_config(
+        _openapi_block(
+            {"spec": str(tmp_path / "gone.json"), "base_url": "https://x.io"}
+        )
+    )
+    with pytest.raises(OpenAPISpecError, match="^cannot read the spec: "):
+        await build_source_clis(cfg)
+
+
+@pytest.mark.asyncio
 async def test_an_openapi_spec_is_read_only_where_its_network_lets_it():
     async with served_openapi() as fake:
         block = _openapi_block({"spec": fake.spec_url, "base_url": fake.url})

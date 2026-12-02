@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import aiofiles
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -1251,7 +1252,8 @@ async def _source_cli(block: CLIBlock) -> CLI:
     if not isinstance(spec, str) or spec.startswith(("http://", "https://")):
         return await openapi.openapi_cli(block.config)
     try:
-        text = Path(spec).read_text(encoding="utf-8")
+        async with aiofiles.open(spec, encoding="utf-8") as file:
+            text = await file.read()
     except OSError as error:
         raise OpenAPISpecError(f"cannot read the spec: {error}") from error
     return await openapi.openapi_cli(block.config, load_document(text))
