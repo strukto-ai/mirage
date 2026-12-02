@@ -83,9 +83,7 @@ async def _made(
         if now is None:
             raise
         check_write_target(again, path)
-        logger.debug(
-            "%s was made under a pwrite; landing on it", path.virtual
-        )
+        logger.debug("%s was made under a pwrite; landing on it", path.virtual)
         return now
 
 

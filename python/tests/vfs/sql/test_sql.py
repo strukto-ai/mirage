@@ -558,7 +558,9 @@ async def test_a_pwrite_rewrites_only_the_rows_it_touches(vfs: SqlVFS):
     landed = _landed(vfs)
     await vfs.pwrite(at("/f"), b"XY", CS * 2 + 1)
     (statements,) = landed
-    deletes = [s for s in statements if s.sql.startswith("DELETE FROM fs_data")]
+    deletes = [
+        s for s in statements if s.sql.startswith("DELETE FROM fs_data")
+    ]
     assert all("chunk_index" in s.sql for s in deletes)
     assert _row_bytes(statements) == CS
     await vfs.pwrite(at("/f"), b"Z" * 4, CS - 2)
