@@ -190,7 +190,7 @@ function printed(
   const close = async (): Promise<void> => {
     await stream.return(undefined)
   }
-  return [new OutputStream(stream, close, true), io, node]
+  return [new OutputStream(stream, close, true, false, true), io, node]
 }
 
 /** The `printf` arm. */

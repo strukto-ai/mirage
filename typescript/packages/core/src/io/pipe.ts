@@ -15,8 +15,6 @@ export const SEALED = new WeakSet<ArrayBufferLike>()
 
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
 export class BytePipe {
-  /** What the writer writes now is a steady stream (`OutputStream.steady`). */
-  steadyWriter = false
   /** The pipes the writer reads: its stdin and the `<( )` files of the command writing now. */
   readonly feeders: BytePipe[] = []
   /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
@@ -41,6 +39,8 @@ export class BytePipe {
     if (!Number.isSafeInteger(capacity) || capacity < CHUNK_SIZE)
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
   }
+  private steadyWriter = false
+  private written = false
   private chunks: Uint8Array[] = []
   private bytes = 0
   private ended = false
@@ -63,8 +63,8 @@ export class BytePipe {
 
   /**
    * Whether what reaches this pipe waits on no clock or program: its writer
-   * writes a steady stream now, from no input but pipes that are steadily fed
-   * in turn. Mirrors Python's steadily_fed.
+   * is one command writing a steady stream (`beginWriter`), from no input but
+   * pipes that are steadily fed in turn. Mirrors Python's steadily_fed.
    */
   steadilyFed(): boolean {
     return (
@@ -72,6 +72,17 @@ export class BytePipe {
       !this.fedUnsteadily &&
       this.feeders.every((feeder) => feeder.steadilyFed())
     )
+  }
+
+  /**
+   * Note a command starting to write here. The first one's stream says
+   * whether the writer is steady (`OutputStream.steady`); a second one means
+   * the writer runs several commands, which may wait between them on a clock
+   * or an input, so it is steady no more. Mirrors Python's begin_writer.
+   */
+  beginWriter(steady: boolean): void {
+    this.steadyWriter = steady && !this.written
+    this.written = true
   }
 
   /**

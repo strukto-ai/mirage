@@ -209,7 +209,11 @@ def _printed(
             node.stderr = b"".join(said)
 
     stream = output()
-    return OutputStream(stream, stream.aclose, eager=True), io, node
+    return (
+        OutputStream(stream, stream.aclose, eager=True, steady=True),
+        io,
+        node,
+    )
 
 
 async def printf_builtin(call: BuiltinCall) -> Result:

@@ -442,6 +442,12 @@ async def test_a_writer_goes_on_into_the_room_its_pipe_had():
             'echo "${PIPESTATUS[*]}"; cat /data/copy'
         )
         assert short.stdout == b"0 0 0\naaa\naaa\n"
+        for writer in ("printf 'aaa\\n'", "echo aaa"):
+            made = await ws.shell(
+                f"{writer} | cat - /data/a | tee /data/copy | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy'
+            )
+            assert made.stdout == b"0 0 0 0\naaa\naaa\n", writer
         long = await ws.shell(
             "cat /data/big /data/a | head -c 1 >/dev/null; "
             'echo "${PIPESTATUS[*]}"'
@@ -451,5 +457,23 @@ async def test_a_writer_goes_on_into_the_room_its_pipe_had():
             followed = await ws.shell("tail -f /data/a | grep a | head -c 1")
             substituted = await ws.shell("cat <(tail -f /data/a) | head -c 1")
         assert (followed.stdout, substituted.stdout) == (b"a", b"a")
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_writer_running_a_second_command_runs_on_no_more():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        async with asyncio.timeout(10):
+            looped = await ws.shell(
+                "cat <(while :; do seq 1; sleep 0.05; done) | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"'
+            )
+            echoed = await ws.shell(
+                "while :; do echo y; sleep 0.05; done | cat | head -c 1 "
+                '>/dev/null; echo "${PIPESTATUS[*]}"'
+            )
+        assert (looped.stdout, echoed.stdout) == (b"141 0\n", b"141 141 0\n")
     finally:
         await ws.close()

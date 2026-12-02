@@ -625,6 +625,12 @@ it('runs a steady writer on into the room its pipe had once the reader leaves', 
       'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
     )
     expect(short.stdoutText).toBe('0 0 0\naaa\naaa\n')
+    for (const writer of ["printf 'aaa\\n'", 'echo aaa']) {
+      const made = await ws.shell(
+        `${writer} | cat - /data/a | tee /data/copy | head -c 1 >/dev/null; echo "\${PIPESTATUS[*]}"; cat /data/copy`,
+      )
+      expect(made.stdoutText, writer).toBe('0 0 0 0\naaa\naaa\n')
+    }
     const long = await ws.shell(
       'cat /data/big /data/a | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
     )
@@ -636,3 +642,19 @@ it('runs a steady writer on into the room its pipe had once the reader leaves', 
     await ws.close()
   }
 })
+
+// Mirrors python's test_a_writer_running_a_second_command_runs_on_no_more.
+it('runs a writer on no more once it runs a second command', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const looped = await ws.shell(
+      'cat <(while :; do seq 1; sleep 0.05; done) | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    const echoed = await ws.shell(
+      'while :; do echo y; sleep 0.05; done | cat | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect([looped.stdoutText, echoed.stdoutText]).toEqual(['141 0\n', '141 141 0\n'])
+  } finally {
+    await ws.close()
+  }
+}, 10_000)

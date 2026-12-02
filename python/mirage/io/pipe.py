@@ -24,8 +24,6 @@ class BytePipe:
             (``runs_on``), as a writer process fills a kernel pipe.
 
     Attributes:
-        steady_writer (bool): what the writer writes now is a steady
-            stream (``OutputStream.steady``).
         feeders (list[BytePipe]): the pipes the writer reads: its stdin
             and the ``<( )`` files of the command writing now.
         fed_unsteadily (bool): the writer reads an input that is no pipe
@@ -49,7 +47,8 @@ class BytePipe:
         self._capacity = capacity
         self._gate = gate
         self._shell = shell
-        self.steady_writer = False
+        self._steady_writer = False
+        self._written = False
         self.feeders: list[BytePipe] = []
         self.fed_unsteadily = False
         self._chunks: deque[bytes] = deque()
@@ -77,13 +76,28 @@ class BytePipe:
 
     def steadily_fed(self) -> bool:
         """Whether what reaches this pipe waits on no clock or program:
-        its writer writes a steady stream now, from no input but pipes
-        that are steadily fed in turn."""
+        its writer is one command writing a steady stream
+        (``begin_writer``), from no input but pipes that are steadily
+        fed in turn."""
         return (
-            self.steady_writer
+            self._steady_writer
             and not self.fed_unsteadily
             and all(feeder.steadily_fed() for feeder in self.feeders)
         )
+
+    def begin_writer(self, steady: bool) -> None:
+        """Note a command starting to write here. The first one's stream
+        says whether the writer is steady (``OutputStream.steady``); a
+        second one means the writer runs several commands, which may
+        wait between them on a clock or an input, so it is steady no
+        more.
+
+        Args:
+            steady (bool): the command's output waits on no clock or
+                program.
+        """
+        self._steady_writer = steady and not self._written
+        self._written = True
 
     def runs_on(self) -> bool:
         """Whether the writer goes on once the reader left, into the room
