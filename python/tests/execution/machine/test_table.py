@@ -724,9 +724,11 @@ class _Handler(_Sleeper):
     def __init__(self, name: str, handles: int) -> None:
         super().__init__(name)
         self.handles = handles
+        self.heard = asyncio.Event()
 
     async def signal(self, target, signum):
         self.sent.append((target, signum))
+        self.heard.set()
         if signum == self.handles:
             self.ended.set()
         return True
@@ -813,11 +815,15 @@ async def test_a_program_that_handles_quit_outlives_a_timeout(how):
         run = asyncio.ensure_future(
             ws.shell(f"timeout {how}-s QUIT 0.1 train 1")
         )
-        await asyncio.sleep(0.4)
+        want = {3, 18} if how == "" else {3}
+        async with asyncio.timeout(10):
+            while not want <= {signum for _, signum in box.sent}:
+                await box.heard.wait()
+                box.heard.clear()
+        for _ in range(20):
+            await asyncio.sleep(0)
         assert not run.done()
-        assert {signum for _, signum in box.sent} == (
-            {3, 18} if how == "" else {3}
-        )
+        assert {signum for _, signum in box.sent} == want
         box.ended.set()
         assert (await run).exit_code == 124
     finally:
