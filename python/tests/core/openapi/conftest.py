@@ -24,7 +24,7 @@ ITEMS: dict[str, Any] = {
         "/items": {
             "get": {
                 "operationId": "listItems",
-                "summary": "List the items.",
+                "description": "List the items.",
                 "tags": ["items"],
                 "parameters": [
                     {
@@ -87,7 +87,7 @@ ITEMS: dict[str, Any] = {
         },
         "/items/{id}/tags": {
             "post": {
-                "summary": "Tag an item.",
+                "description": "Tag an item.",
                 "parameters": [
                     {
                         "name": "id",

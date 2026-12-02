@@ -30,7 +30,7 @@ const ITEMS: Doc = {
     '/items': {
       get: {
         operationId: 'listItems',
-        summary: 'List the items.',
+        description: 'List the items.',
         tags: ['items'],
         parameters: [
           {
@@ -109,7 +109,7 @@ const ITEMS: Doc = {
     },
     '/items/{id}/tags': {
       post: {
-        summary: 'Tag an item.',
+        description: 'Tag an item.',
         parameters: [
           {
             name: 'id',
@@ -222,7 +222,7 @@ describe('requestOf', () => {
       paths: {
         '/r/{ids}/{pair}': {
           get: {
-            summary: 's',
+            description: 's',
             parameters: [
               { name: 'ids', in: 'path', required: true },
               { name: 'pair', in: 'path', required: true },
@@ -273,7 +273,7 @@ describe('requestOf', () => {
       paths: {
         '/f': {
           post: {
-            summary: 's',
+            description: 's',
             requestBody: {
               content: {
                 'application/x-www-form-urlencoded': {
@@ -284,7 +284,7 @@ describe('requestOf', () => {
             },
           },
           patch: {
-            summary: 's',
+            description: 's',
             requestBody: {
               content: {
                 'application/json': {
@@ -316,7 +316,7 @@ describe('keys an object inherits', () => {
     paths: {
       '/x': {
         post: {
-          summary: 's',
+          description: 's',
           parameters: [{ name: 'toString', in: 'query', schema: { type: 'string' } }],
           requestBody: {
             content: {

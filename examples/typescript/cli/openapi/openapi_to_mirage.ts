@@ -21,7 +21,7 @@ import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 
 // Writes a Mirage CLI module from an OpenAPI spec: the operations it selects,
 // frozen as an OpenAPISource, so the module builds its CLI without the spec.
-// Every check (a summary or description on each operation, local $ref only,
+// Every check (a description on each operation, local $ref only,
 // no two operations becoming one command) is the built-in `cli: openapi`'s.
 // Mirrors openapi_to_mirage.py. Run from examples/typescript:
 //

@@ -75,7 +75,9 @@ describe('buildCli', () => {
   })
 
   it('names operations without an id by method and path', async () => {
-    const paths = Object.fromEntries(['/a-b', '/a/b'].map((p) => [p, { get: { summary: 's' } }]))
+    const paths = Object.fromEntries(
+      ['/a-b', '/a/b'].map((p) => [p, { get: { description: 's' } }]),
+    )
     expect(
       await refusal(() => Promise.resolve(buildCli(buildSource({ openapi: '3.0.0', paths })))),
     ).toBe("operations 'GET /a-b' and 'GET /a/b' both become 'get-a-b'")

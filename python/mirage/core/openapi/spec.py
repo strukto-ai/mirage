@@ -117,8 +117,8 @@ def build_source(
     Raises:
         OpenAPISpecError: not an OpenAPI 3 document, a selection that is
             empty, unknown or too large, a ``$ref`` outside the document
-            or to nothing, or any selected operation without a summary or
-            description or that the CLI cannot send.
+            or to nothing, or any selected operation without a description
+            or that the CLI cannot send.
     """
     version = document.get("openapi")
     if not isinstance(version, str) or not version.startswith("3."):
@@ -147,8 +147,8 @@ def build_source(
             )
             if part
         )
-        if not text:
-            problems.append(f"{name} (no summary or description)")
+        if not str(op.get("description") or "").strip():
+            problems.append(f"{name} (no description)")
             continue
         if _own_servers(document, item, op):
             problems.append(f"{name} (names its own servers)")

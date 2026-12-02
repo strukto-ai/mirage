@@ -42,7 +42,7 @@ SPEC: dict[str, Any] = {
         "/items": {
             "get": {
                 "operationId": "listItems",
-                "summary": "List the items.",
+                "description": "List the items.",
                 "parameters": [
                     {
                         "name": "limit",

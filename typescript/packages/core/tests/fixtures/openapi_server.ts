@@ -36,7 +36,7 @@ export const SPEC = {
     '/items': {
       get: {
         operationId: 'listItems',
-        summary: 'List the items.',
+        description: 'List the items.',
         parameters: [
           { name: 'limit', in: 'query', description: 'How many.', schema: { type: 'integer' } },
           { name: 'X-Trace', in: 'header', description: 'A trace id.', schema: { type: 'string' } },

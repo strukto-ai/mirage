@@ -111,8 +111,8 @@ export function commandName(
  *
  * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
  * empty, unknown or too large, a `$ref` outside the document or to nothing,
- * or any selected operation without a summary or description or that the CLI
- * cannot send.
+ * or any selected operation without a description or that the CLI cannot
+ * send.
  */
 export function buildSource(
   document: Doc,
@@ -140,8 +140,8 @@ export function buildSource(
     const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
       .filter((part) => part !== '')
       .join('\n')
-    if (text === '') {
-      problems.push(`${name} (no summary or description)`)
+    if (textOf(op.description).trim() === '') {
+      problems.push(`${name} (no description)`)
       continue
     }
     if (ownServers(document, item, op)) {

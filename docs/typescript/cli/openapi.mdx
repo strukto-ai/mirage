@@ -127,23 +127,24 @@ An API whose spec uses something outside this list still installs when
 
 ## What a spec must hold
 
-An agent picks a command by its summary and description, so every selected
-operation needs one of them. Twilio's main spec has 47 operations with
-neither, and installing all of it is refused, naming each:
+An agent learns what a command does from its description, so every
+selected operation needs one; a summary alone is not enough. Twilio's main
+spec has 47 operations without one, and installing all of it is refused,
+naming each:
 
 ```
 OpenAPISpecError: operations that cannot become commands: list-address (no
-summary or description), create-address (no summary or description), ...
+description), create-address (no description), ...
 ```
 
-Selecting operations that have them installs:
+Selecting operations that have one installs:
 `operations: [ListCall, CreateCall, FetchCall]` gives `list-call`,
 `create-call` and `fetch-call`.
 
 The whole spec is refused, with `OpenAPISpecError` naming every operation
 at fault, when any selected operation:
 
-- has neither a summary nor a description;
+- has no description;
 - sends a body other than JSON or `application/x-www-form-urlencoded`, or
   takes a cookie parameter;
 - has a path that does not start with `/`;

@@ -756,7 +756,7 @@ async def test_get_verbose_internals_with_redis_cache():
             "cache": {
                 "type": "redis",
                 "url": os.environ["REDIS_URL"],
-                "key_prefix": "test:summary:",
+                "key_prefix": "test:description:",
             },
         },
     }

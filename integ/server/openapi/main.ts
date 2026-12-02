@@ -27,7 +27,7 @@ const SPEC = {
     '/items': {
       get: {
         operationId: 'listItems',
-        summary: 'List the items.',
+        description: 'List the items.',
         parameters: [
           { name: 'limit', in: 'query', description: 'How many.', schema: { type: 'integer' } },
           { name: 'X-Trace', in: 'header', description: 'A trace id.', schema: { type: 'string' } },
@@ -58,7 +58,7 @@ const SPEC = {
       parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
       put: {
         operationId: 'renameItem',
-        summary: 'Rename an item.',
+        description: 'Rename an item.',
         requestBody: {
           content: {
             'application/x-www-form-urlencoded': {
@@ -74,12 +74,12 @@ const SPEC = {
           },
         },
       },
-      delete: { operationId: 'deleteItem', summary: 'Delete an item.' },
+      delete: { operationId: 'deleteItem', description: 'Delete an item.' },
     },
     '/items/{name}/tags': {
       post: {
         operationId: 'tagItem',
-        summary: 'Tag an item.',
+        description: 'Tag an item.',
         parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
         requestBody: {
           content: {

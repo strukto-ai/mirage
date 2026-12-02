@@ -109,7 +109,9 @@ def test_a_json_media_type_is_kept_as_the_spec_writes_it(items):
 
 def test_a_referenced_path_item_is_read(items):
     items["components"]["pathItems"] = {
-        "Health": {"get": {"operationId": "getHealth", "summary": "Check."}}
+        "Health": {
+            "get": {"operationId": "getHealth", "description": "Check."}
+        }
     }
     items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
     op = _operation(items, "get-health")
@@ -119,7 +121,9 @@ def test_a_referenced_path_item_is_read(items):
 def test_a_path_item_reference_chain_is_followed(items):
     items["components"]["pathItems"] = {
         "Health": {"$ref": "#/components/pathItems/Check"},
-        "Check": {"get": {"operationId": "getHealth", "summary": "Check."}},
+        "Check": {
+            "get": {"operationId": "getHealth", "description": "Check."}
+        },
     }
     items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
     assert _operation(items, "get-health").path == "/health"
@@ -156,14 +160,18 @@ def test_a_one_of_body_goes_under_body(items):
     assert op.input_schema["required"] == ["body"]
 
 
-def test_every_operation_without_guidance_refuses_the_whole_spec(items):
-    del items["paths"]["/items"]["get"]["summary"]
+def test_every_operation_without_a_description_refuses_the_whole_spec(
+    items,
+):
+    get = items["paths"]["/items"]["get"]
+    get.pop("description", None)
+    get["summary"] = "A summary alone is not enough."
     items["paths"]["/items/{id}"]["put"]["description"] = "  "
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items)
     assert str(caught.value) == (
-        "operations that cannot become commands: list-items (no summary or "
-        "description), replace-item (no summary or description)"
+        "operations that cannot become commands: list-items (no "
+        "description), replace-item (no description)"
     )
 
 
@@ -202,7 +210,7 @@ def test_a_document_that_is_not_openapi_3_or_has_nothing_is_refused(
 
 
 def test_a_path_that_could_leave_the_base_url_is_refused(items):
-    items["paths"]["@evil.example/x"] = {"get": {"summary": "Steal."}}
+    items["paths"]["@evil.example/x"] = {"get": {"description": "Steal."}}
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items)
     assert str(caught.value) == (
@@ -248,7 +256,7 @@ def test_an_operation_is_named_by_id_or_command(items):
 
 
 def test_selection_checks_only_what_it_selects(items):
-    del items["paths"]["/items"]["get"]["summary"]
+    del items["paths"]["/items"]["get"]["description"]
     assert [
         op.name for op in build_source(items, tags=["admin"]).operations
     ] == ["replace-item"]
@@ -262,7 +270,8 @@ def test_an_unknown_operation_is_refused(items):
 
 def test_more_than_the_limit_is_refused():
     paths = {
-        f"/r{i}": {"get": {"summary": "s"}} for i in range(MAX_OPERATIONS + 1)
+        f"/r{i}": {"get": {"description": "s"}}
+        for i in range(MAX_OPERATIONS + 1)
     }
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
@@ -327,7 +336,7 @@ def test_a_malformed_path_or_operation_is_refused(paths, reason):
 
 
 def test_an_extension_under_paths_is_skipped():
-    paths = {"/x": {"get": {"summary": "s"}}, "x-meta": {"get": 1}}
+    paths = {"/x": {"get": {"description": "s"}}, "x-meta": {"get": 1}}
     source = build_source({"openapi": "3.0.0", "paths": paths})
     assert [op.name for op in source.operations] == ["get-x"]
 
@@ -343,7 +352,7 @@ def test_an_extension_under_paths_is_skipped():
     ],
 )
 def test_a_malformed_parameter_is_refused(param, reason):
-    paths = {"/x": {"get": {"summary": "s", "parameters": [param]}}}
+    paths = {"/x": {"get": {"description": "s", "parameters": [param]}}}
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
     assert str(caught.value) == (
@@ -355,7 +364,7 @@ def test_a_suffixed_name_that_meets_another_input_is_refused():
     paths = {
         "/x/{id}": {
             "post": {
-                "summary": "s",
+                "description": "s",
                 "parameters": [
                     {"name": "id", "in": "path", "required": True},
                     {"name": "id", "in": "query"},
@@ -406,7 +415,7 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
             {
                 "/x": {
                     "get": {
-                        "summary": "s",
+                        "description": "s",
                         "parameters": [
                             {
                                 "name": "filter",
@@ -422,15 +431,15 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
             "get-x (parameter 'filter' in query is written as content)",
         ),
         (
-            {"/x/{id}": {"get": {"summary": "s"}}},
+            {"/x/{id}": {"get": {"description": "s"}}},
             "get-x-id (path placeholder 'id' has no path parameter)",
         ),
-        ({"/x": {"trace": {"summary": "s"}}}, "trace-x (TRACE method)"),
+        ({"/x": {"trace": {"description": "s"}}}, "trace-x (TRACE method)"),
         (
             {
                 "/x": {
                     "head": {
-                        "summary": "s",
+                        "description": "s",
                         "requestBody": {
                             "content": {"application/json": {"schema": {}}}
                         },
@@ -493,7 +502,7 @@ def test_boolean_schemas_read_as_any_value():
         "paths": {
             "/x": {
                 "post": {
-                    "summary": "s",
+                    "description": "s",
                     "parameters": [
                         {"name": "q", "in": "query", "schema": True}
                     ],
@@ -549,10 +558,10 @@ def test_an_operation_on_another_server_is_refused(items):
 def test_a_referenced_path_item_does_not_expand_unselected_operations(items):
     items["components"]["pathItems"] = {
         "Health": {
-            "get": {"operationId": "getHealth", "summary": "Check."},
+            "get": {"operationId": "getHealth", "description": "Check."},
             "post": {
                 "operationId": "postHealth",
-                "summary": "Poke.",
+                "description": "Poke.",
                 "requestBody": {
                     "content": {
                         "application/json": {

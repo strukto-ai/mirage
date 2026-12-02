@@ -35,7 +35,7 @@ const ITEMS: Doc = {
     '/items': {
       get: {
         operationId: 'listItems',
-        summary: 'List the items.',
+        description: 'List the items.',
         tags: ['items'],
         parameters: [
           {
@@ -114,7 +114,7 @@ const ITEMS: Doc = {
     },
     '/items/{id}/tags': {
       post: {
-        summary: 'Tag an item.',
+        description: 'Tag an item.',
         parameters: [
           {
             name: 'id',
@@ -248,7 +248,7 @@ describe('buildSource', () => {
   it('reads a referenced path item', () => {
     const doc = items()
     at(doc, 'components').pathItems = {
-      Health: { get: { operationId: 'getHealth', summary: 'Check.' } },
+      Health: { get: { operationId: 'getHealth', description: 'Check.' } },
     }
     at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
     const op = operation(doc, 'get-health')
@@ -259,7 +259,7 @@ describe('buildSource', () => {
     const doc = items()
     at(doc, 'components').pathItems = {
       Health: { $ref: '#/components/pathItems/Check' },
-      Check: { get: { operationId: 'getHealth', summary: 'Check.' } },
+      Check: { get: { operationId: 'getHealth', description: 'Check.' } },
     }
     at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
     expect(operation(doc, 'get-health').path).toBe('/health')
@@ -304,13 +304,15 @@ describe('buildSource', () => {
     expect(op.inputSchema.required).toEqual(['body'])
   })
 
-  it('refuses the whole spec for every operation without guidance', () => {
+  it('refuses the whole spec for every operation without a description', () => {
     const doc = items()
-    delete at(doc, 'paths', '/items', 'get').summary
+    const get = at(doc, 'paths', '/items', 'get')
+    delete get.description
+    get.summary = 'A summary alone is not enough.'
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
     expect(refusal(() => buildSource(doc))).toBe(
-      'operations that cannot become commands: list-items (no summary or description), ' +
-        'replace-item (no summary or description)',
+      'operations that cannot become commands: list-items (no description), ' +
+        'replace-item (no description)',
     )
   })
 
@@ -337,7 +339,7 @@ describe('buildSource', () => {
 
   it('refuses a path that could leave the base URL', () => {
     const doc = items()
-    at(doc, 'paths')['@evil.example/x'] = { get: { summary: 'Steal.' } }
+    at(doc, 'paths')['@evil.example/x'] = { get: { description: 'Steal.' } }
     expect(refusal(() => buildSource(doc))).toBe(
       "operations that cannot become commands: get-evil-example-x (path '@evil.example/x' does not start with /)",
     )
@@ -375,7 +377,7 @@ describe('buildSource', () => {
 
   it('checks only what it selects', () => {
     const doc = items()
-    delete at(doc, 'paths', '/items', 'get').summary
+    delete at(doc, 'paths', '/items', 'get').description
     expect(buildSource(doc, ['admin']).operations.map((op) => op.name)).toEqual(['replace-item'])
   })
 
@@ -385,7 +387,8 @@ describe('buildSource', () => {
 
   it('refuses more than the limit', () => {
     const paths: Doc = {}
-    for (let i = 0; i <= MAX_OPERATIONS; i++) paths[`/r${String(i)}`] = { get: { summary: 's' } }
+    for (let i = 0; i <= MAX_OPERATIONS; i++)
+      paths[`/r${String(i)}`] = { get: { description: 's' } }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
       `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
     )
@@ -407,7 +410,7 @@ describe('a malformed spec', () => {
   })
 
   it('skips an extension under paths', () => {
-    const paths = { '/x': { get: { summary: 's' } }, 'x-meta': { get: 1 } }
+    const paths = { '/x': { get: { description: 's' } }, 'x-meta': { get: 1 } }
     expect(buildSource({ openapi: '3.0.0', paths }).operations.map((op) => op.name)).toEqual([
       'get-x',
     ])
@@ -417,7 +420,7 @@ describe('a malformed spec', () => {
     [{ in: 'query', schema: {} }, 'parameter without a name'],
     [{ name: 'q', in: 'body' }, "parameter 'q' is not in path, query, header or cookie"],
   ])('refuses the parameter %j', (param, reason) => {
-    const paths = { '/x': { get: { summary: 's', parameters: [param] } } }
+    const paths = { '/x': { get: { description: 's', parameters: [param] } } }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
       `operations that cannot become commands: get-x (${reason})`,
     )
@@ -429,7 +432,7 @@ describe('a suffixed name', () => {
     const paths = {
       '/x/{id}': {
         post: {
-          summary: 's',
+          description: 's',
           parameters: [
             { name: 'id', in: 'path', required: true },
             { name: 'id', in: 'query' },
@@ -476,7 +479,7 @@ describe('inputs the CLI cannot write', () => {
       {
         '/x': {
           get: {
-            summary: 's',
+            description: 's',
             parameters: [
               { name: 'filter', in: 'query', content: { 'application/json': { schema: {} } } },
             ],
@@ -486,15 +489,15 @@ describe('inputs the CLI cannot write', () => {
       "get-x (parameter 'filter' in query is written as content)",
     ],
     [
-      { '/x/{id}': { get: { summary: 's' } } },
+      { '/x/{id}': { get: { description: 's' } } },
       "get-x-id (path placeholder 'id' has no path parameter)",
     ],
-    [{ '/x': { trace: { summary: 's' } } }, 'trace-x (TRACE method)'],
+    [{ '/x': { trace: { description: 's' } } }, 'trace-x (TRACE method)'],
     [
       {
         '/x': {
           head: {
-            summary: 's',
+            description: 's',
             requestBody: { content: { 'application/json': { schema: {} } } },
           },
         },
@@ -553,7 +556,7 @@ describe('bodies the CLI cannot flatten', () => {
       paths: {
         '/x': {
           post: {
-            summary: 's',
+            description: 's',
             parameters: [{ name: 'q', in: 'query', schema: true }],
             requestBody: { content: { 'application/json': { schema: true } } },
           },
@@ -605,10 +608,10 @@ describe('review round 6', () => {
     const doc = items()
     at(doc, 'components').pathItems = {
       Health: {
-        get: { operationId: 'getHealth', summary: 'Check.' },
+        get: { operationId: 'getHealth', description: 'Check.' },
         post: {
           operationId: 'postHealth',
-          summary: 'Poke.',
+          description: 'Poke.',
           requestBody: {
             content: { 'application/json': { schema: { $ref: 'https://elsewhere/x.json' } } },
           },

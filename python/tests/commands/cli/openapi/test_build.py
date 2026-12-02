@@ -57,7 +57,7 @@ def test_two_operations_that_become_one_command_are_refused():
 
 
 def test_operations_without_an_id_are_named_by_method_and_path():
-    paths = {p: {"get": {"summary": "s"}} for p in ("/a-b", "/a/b")}
+    paths = {p: {"get": {"description": "s"}} for p in ("/a-b", "/a/b")}
     with pytest.raises(OpenAPISpecError) as caught:
         build_cli(build_source({"openapi": "3.0.0", "paths": paths}))
     assert str(caught.value) == (

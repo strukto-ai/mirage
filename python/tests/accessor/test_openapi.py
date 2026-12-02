@@ -67,7 +67,7 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
         "paths": {
             "/things": {
                 "post": {
-                    "summary": "Make a thing.",
+                    "description": "Make a thing.",
                     "requestBody": {
                         "content": {
                             "application/vnd.api+json": {
@@ -105,7 +105,7 @@ async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
         "paths": {
             "/things": {
                 "put": {
-                    "summary": "Set a thing.",
+                    "description": "Set a thing.",
                     "requestBody": {
                         "content": {
                             "application/json": {

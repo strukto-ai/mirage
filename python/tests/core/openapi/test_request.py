@@ -104,7 +104,7 @@ STYLED = {
     "paths": {
         "/r/{ids}/{pair}": {
             "get": {
-                "summary": "s",
+                "description": "s",
                 "parameters": [
                     {"name": "ids", "in": "path", "required": True},
                     {"name": "pair", "in": "path", "required": True},
@@ -165,7 +165,7 @@ FORMED = {
     "paths": {
         "/f": {
             "post": {
-                "summary": "s",
+                "description": "s",
                 "requestBody": {
                     "content": {
                         "application/x-www-form-urlencoded": {
@@ -188,7 +188,7 @@ FORMED = {
                 },
             },
             "patch": {
-                "summary": "s",
+                "description": "s",
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -230,7 +230,7 @@ def test_names_an_object_inherits_in_javascript_are_names_like_any_other():
         "paths": {
             "/x": {
                 "post": {
-                    "summary": "s",
+                    "description": "s",
                     "parameters": [
                         {
                             "name": "toString",

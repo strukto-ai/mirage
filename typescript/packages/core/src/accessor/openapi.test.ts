@@ -60,7 +60,7 @@ describe('OpenAPIAccessor', () => {
       paths: {
         '/things': {
           put: {
-            summary: 'Set a thing.',
+            description: 'Set a thing.',
             requestBody: {
               content: { 'application/json': { schema: { type: 'array', nullable: true } } },
             },
@@ -88,7 +88,7 @@ describe('OpenAPIAccessor', () => {
       paths: {
         '/things': {
           post: {
-            summary: 'Make a thing.',
+            description: 'Make a thing.',
             requestBody: {
               content: {
                 'application/vnd.api+json': {
