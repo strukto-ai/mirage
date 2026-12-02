@@ -16,6 +16,7 @@
 ACTING_USER = "urn:agentenv:set-acting-user/v1"
 CLOCK = "urn:agentenv:clock/v1"
 SNAPSHOT = "application/x-tar"
+GATEWAY = "gateway"
 DOCUMENTS = (("vfs", "/VFS.md"), ("skill", "/SKILL.md"))
 DAEMON_PORT = 8765
 STARTUP_SECONDS = 60.0

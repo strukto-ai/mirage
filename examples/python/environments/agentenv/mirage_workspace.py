@@ -17,25 +17,25 @@ from urllib.parse import urlparse
 
 from agentenv_protocol import ROLE_HEADER
 from clock import GatewayClock
+from constants import GATEWAY
 from daemon import Daemon
 
 
 class MirageWorkspace:
     """One Mirage workspace per user the gateway's tools are called as,
-    on the gateway's clock: RAM at ``/`` and the gateway an MCP CLI that
-    calls it as that user, reaching its host and nothing else.
+    on the gateway's clock: RAM at ``/`` and each of the gateway's tools
+    a command that calls it as that user, reaching its host and nothing
+    else.
 
     Args:
-        cli (str): the name the agent calls the gateway's tools by.
         gateway_url (str): the env gateway's MCP endpoint.
         daemon (Daemon): the daemon the workspaces live on.
         clock (GatewayClock): the clock they follow.
     """
 
     def __init__(
-        self, cli: str, gateway_url: str, daemon: Daemon, clock: GatewayClock
+        self, gateway_url: str, daemon: Daemon, clock: GatewayClock
     ) -> None:
-        self.cli = cli
         self.gateway_url = gateway_url
         self.daemon = daemon
         self.clock = clock
@@ -44,17 +44,16 @@ class MirageWorkspace:
         self.lock = asyncio.Lock()
 
     def clis(self, user: str) -> dict:
-        """The ``clis`` entry whose MCP CLI calls the gateway as
-        ``user``.
+        """The ``clis`` entry of the gateway's MCP CLI, calling it as
+        ``user``; flat, so each tool is a command of its own.
 
         Args:
             user (str): the agent-env role it calls as.
         """
         auth = {"type": "header", "name": ROLE_HEADER, "token": user}
         config = {"url": self.gateway_url, "auth": auth}
-        return {
-            self.cli: {"cli": "mcp", "machine": "in_process", "config": config}
-        }
+        entry = {"cli": "mcp", "flat": True, "machine": "in_process"}
+        return {GATEWAY: {**entry, "config": config}}
 
     def config(self, user: str, now: str | None) -> dict:
         """The config of ``user``'s workspace, starting at ``now``.
