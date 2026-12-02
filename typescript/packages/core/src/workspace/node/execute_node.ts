@@ -116,7 +116,14 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { sessionEntry, type SessionState } from '../session/session.ts'
 import { bindLastWord, positionalParams, sessionArith } from '../session/state.ts'
 import { ExecutionNode } from '../types.ts'
-import { type Admitted, admitRedirect, admitTest, isBareExec, loopTestGate } from './admission.ts'
+import {
+  type Admitted,
+  admitRedirect,
+  admitTest,
+  isBareExec,
+  loopTestGate,
+  loopTestHeld,
+} from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
 import { executeDeclaration } from './declaration.ts'
@@ -1008,11 +1015,11 @@ async function runArith(
 
 /**
  * Whether a test a construct evaluates on the shell may run there, as the
- * line's placement reads it: the gate answers nothing about it. One the gate
+ * line's placement reads it: the gate answers nothing about it, or no policy
+ * watches its command at all, which the second answer says. One the gate
  * answers goes to the host with that answer, which its own gate reads rather
- * than asking again. `claimants` holds each test's claimant by its
- * statement's span, found once for the construct. Mirrors Python's
- * `_loop_test_admitted`.
+ * than asking again. `claimants` holds each test's claimant by its statement's span,
+ * found once for the construct. Mirrors Python's `_loop_test_admitted`.
  */
 async function loopTestAdmitted(
   deps: ExecuteNodeDeps,
@@ -1021,27 +1028,24 @@ async function loopTestAdmitted(
   name: string,
   words: readonly string[],
   node: TSNodeLike,
-): Promise<boolean> {
+): Promise<[boolean, boolean]> {
+  const session = context.session
+  const registry = deps.registry
+  if (await loopTestHeld(name, session, registry, context.frame.routing)) return [false, true]
+  if (!(await registry.policies.watchesCommand(name, session.sessionId))) {
+    return [true, false]
+  }
   const span = `${String(node.startIndex)}:${String(node.endIndex)}`
   let claimant = claimants.get(span)
   if (claimant === undefined) {
     claimant = claimantFor(node, deps.handed)
     claimants.set(span, claimant)
   }
-  const answer = await loopTestGate(
-    name,
-    words,
-    context.session,
-    deps.registry,
-    deps.namespace,
-    claimant,
-    context.frame.routing,
-  )
-  if (answer === null) return false
+  const answer = await loopTestGate(name, words, session, registry, deps.namespace, claimant)
   const [, asked, answers] = answer
-  if (asked === null && answers.length === 0) return true
+  if (asked === null && answers.length === 0) return [true, true]
   context.frame.dryGate = { command: [name, ...words], claimant, answer }
-  return false
+  return [false, true]
 }
 
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */

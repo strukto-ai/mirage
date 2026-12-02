@@ -1,5 +1,5 @@
 {
- "baseline": 703,
+ "baseline": 701,
  "modules": {
   "commands/cli/builtin/ast_grep/engine": {
    "typescript_only": {
@@ -2003,6 +2003,14 @@
   "workspace/mount/registry": {
    "typescript_only": {
     "WriteOut": "TypeScript names the function type of the dispatcher's landing of a stage; Python annotates the registry field and set_write_out inline as a Callable."
+   }
+  },
+  "policy/mixin": {
+   "typescript_only": {
+    "COMMAND_SCOPED": "TypeScript has no multiple inheritance, so a policy implements the mixin's interface and carries this Symbol.for brand, which survives two loaded copies of the package. Python detects the mixin with isinstance.",
+    "SESSION_SCOPED": "TypeScript has no multiple inheritance, so a policy implements the mixin's interface and carries this Symbol.for brand, which survives two loaded copies of the package. Python detects the mixin with isinstance.",
+    "isCommandScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin.",
+    "isSessionScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin."
    }
   }
  }

@@ -57,6 +57,12 @@ import type {
   VfsResultContext,
   Route,
 } from './types.ts'
+import {
+  COMMAND_SCOPED,
+  type CommandScopedMixin,
+  SESSION_SCOPED,
+  type SessionScopedMixin,
+} from './mixin.ts'
 import { CALLS } from '../workspace/dispatcher/constants.ts'
 import { Files } from '../workspace/files.ts'
 import { ScriptSource } from '../runtime/types.ts'
@@ -130,6 +136,26 @@ class DenyRm implements Policy {
   preCommand(ctx: CommandContext): Action | null {
     if (ctx.command === 'rm') return { kind: 'deny', reason: 'no' }
     return null
+  }
+}
+
+class OnlyRm implements Policy, CommandScopedMixin {
+  readonly [COMMAND_SCOPED] = true as const
+  preCommand(ctx: CommandContext): Action | null {
+    return ctx.command === 'rm' ? { kind: 'deny', reason: 'no rm' } : null
+  }
+  watchesCommand(command: string): boolean {
+    return command === 'rm'
+  }
+}
+
+class CommandsForSomeSessions implements Policy, SessionScopedMixin {
+  readonly [SESSION_SCOPED] = true as const
+  preCommand(): Action | null {
+    return null
+  }
+  wantsFor(_method: string, sessionId: string): Promise<boolean> {
+    return Promise.resolve(sessionId === 'a')
   }
 }
 
@@ -2352,5 +2378,20 @@ describe('preVfsGate asks per session', () => {
     } finally {
       await ws.close()
     }
+  })
+
+  // The built-ins and a policy saying which commands it judges watch only
+  // theirs; one judging per session watches only its sessions'; any other
+  // policy judging commands watches every command.
+  it('watchesCommand asks each policy that judges commands', async () => {
+    const plain = new Policies([], new MountRootPolicy(new MountRegistry({}, MountMode.WRITE, {})))
+    expect(await plain.watchesCommand('rm', '')).toBe(true)
+    expect(await plain.watchesCommand('[', '')).toBe(false)
+    const scoped = new Policies([new OnlyRm(), new CommandsForSomeSessions()])
+    expect(await scoped.watchesCommand('rm', 'b')).toBe(true)
+    expect(await scoped.watchesCommand('[', 'b')).toBe(false)
+    expect(await scoped.watchesCommand('[', 'a')).toBe(true)
+    expect(await new Policies([new DenyRm()]).watchesCommand('[', '')).toBe(true)
+    expect(await new Policies([new AskOnOps()]).watchesCommand('[', '')).toBe(false)
   })
 })

@@ -159,6 +159,7 @@ from mirage.workspace.node.admission import (
     admit_test,
     is_bare_exec,
     loop_test_gate,
+    loop_test_held,
 )
 from mirage.workspace.node.assignment import execute_assignment
 from mirage.workspace.node.command_dispatch import execute_command
@@ -1164,9 +1165,10 @@ async def _loop_test_admitted(
     name: str,
     words: list[str],
     node: TSNodeLike,
-) -> bool:
-    """Whether a test a construct evaluates on the shell may run there,
-    as the line's placement reads it: the gate answers nothing about it.
+) -> tuple[bool, bool]:
+    """Whether a test a construct evaluates on the shell may run there, as
+    the line's placement reads it: the gate answers nothing about it, or
+    no policy watches its command at all, which the second answer says.
     One the gate answers goes to the host with that answer, which its own
     gate reads rather than asking again.
 
@@ -1180,27 +1182,25 @@ async def _loop_test_admitted(
         words (list[str]): what it tests, expanded.
         node (TSNodeLike): the test's statement.
     """
+    session = context.session
+    registry = deps.registry
+    if await loop_test_held(name, session, registry, context.frame.routing):
+        return False, True
+    if not await registry.policies.watches_command(name, session.session_id):
+        return True, False
     span = (node.start_byte, node.end_byte)
     if span in claimants:
         claimant = claimants[span]
     else:
         claimant = claimants[span] = claimant_for(node, deps.handed)
     answer = await loop_test_gate(
-        name,
-        words,
-        context.session,
-        deps.registry,
-        deps.namespace,
-        claimant,
-        context.frame.routing,
+        name, words, session, registry, deps.namespace, claimant
     )
-    if answer is None:
-        return False
     _, asked, answers = answer
     if asked is None and not answers:
-        return True
+        return True, True
     context.frame.dry_gate = DryGate((name, *words), claimant, answer)
-    return False
+    return False, True
 
 
 async def _run_for(

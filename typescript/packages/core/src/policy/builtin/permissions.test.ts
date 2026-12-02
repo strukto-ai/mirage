@@ -98,4 +98,13 @@ describe('PermissionsPolicy', () => {
     expect(deny?.policy).toBe('PermissionsPolicy')
     expect(policies.wants('preVfs')).toBe(false)
   })
+
+  it('watches a command only where its session tree could refuse it', () => {
+    const judge = policy()
+    expect(judge.watchesCommand('rm', 's')).toBe(true)
+    expect(judge.watchesCommand('cp', 's')).toBe(true)
+    expect(judge.watchesCommand('[', 's')).toBe(false)
+    expect(judge.watchesCommand('[', 'rev')).toBe(true)
+    expect(judge.watchesCommand('rm', 'unknown')).toBe(false)
+  })
 })

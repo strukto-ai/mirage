@@ -14,6 +14,8 @@
 
 import type { Policy } from '../base.ts'
 import { decide } from '../match/decide.ts'
+import { watches } from '../match/reads.ts'
+import { COMMAND_SCOPED, type CommandScopedMixin } from '../mixin.ts'
 import { Outcome, type Action, type CommandContext, type SessionCommandsQuery } from '../types.ts'
 
 /**
@@ -33,11 +35,16 @@ import { Outcome, type Action, type CommandContext, type SessionCommandsQuery } 
  * decisions when it asks. A tree judges lines only; what every entry point
  * must keep from a path is a hide.
  */
-export class PermissionsPolicy implements Policy {
+export class PermissionsPolicy implements Policy, CommandScopedMixin {
+  readonly [COMMAND_SCOPED] = true as const
   private readonly sessions: SessionCommandsQuery
 
   constructor(sessions: SessionCommandsQuery) {
     this.sessions = sessions
+  }
+
+  watchesCommand(command: string, sessionId: string): boolean {
+    return watches(this.sessions.commandsOf(sessionId), command)
   }
 
   preCommand(ctx: CommandContext): Action | null {

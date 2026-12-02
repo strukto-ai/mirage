@@ -215,7 +215,7 @@ async def test_a_failed_admission_stops_the_loop_it_was_asked_for(monkeypatch):
         raise RuntimeError("no gate")
 
     try:
-        monkeypatch.setattr(execute_node_module, "loop_test_gate", fails)
+        monkeypatch.setattr(execute_node_module, "loop_test_held", fails)
         io = await ws.shell(
             "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo after"
         )

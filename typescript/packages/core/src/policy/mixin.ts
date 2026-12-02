@@ -52,3 +52,33 @@ export interface SessionScopedMixin {
 export function isSessionScoped(policy: Policy): policy is Policy & SessionScopedMixin {
   return (policy as Partial<SessionScopedMixin>)[SESSION_SCOPED] === true
 }
+
+/**
+ * The nominal command-scoped brand (python's CommandScopedMixin
+ * inheritance), detected by this marker as the session-scoped one is.
+ */
+export const COMMAND_SCOPED: unique symbol = Symbol.for('mirage.policy.commandScoped')
+
+/**
+ * A policy whose `preCommand` speaks for some commands and not others. A
+ * Policy that also implements this says through `watchesCommand` which
+ * commands its `preCommand` may answer for in a session, whatever their
+ * words; `Policies.watchesCommand` consults it, so a test the shell evaluates
+ * inside a loop runs there unread when no policy watches its command. A
+ * policy without it watches every command. The answer must be exact: a
+ * command it says no for gets no answer from it.
+ */
+export interface CommandScopedMixin {
+  readonly [COMMAND_SCOPED]: true
+
+  /**
+   * Whether this policy's `preCommand` may answer for a command in one
+   * session, whatever its words.
+   */
+  watchesCommand(command: string, sessionId: string): boolean
+}
+
+/** Whether this policy says which commands it judges. */
+export function isCommandScoped(policy: Policy): policy is Policy & CommandScopedMixin {
+  return (policy as Partial<CommandScopedMixin>)[COMMAND_SCOPED] === true
+}

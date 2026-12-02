@@ -91,10 +91,12 @@ pub enum Answer {
     },
     /// Whether a test may run inside its loop, None when the host failed
     /// to say, which stops the construct, and the shell the host held
-    /// meanwhile.
+    /// meanwhile. An admitted test no policy `watched` lets every test of
+    /// its name run without asking until the host next answers anything.
     Admitted {
         shell: Box<Shell>,
         admitted: Option<bool>,
+        watched: bool,
     },
     /// The host could not do it; the operation stops with this.
     Failed(Fault),
@@ -110,6 +112,10 @@ struct Slot {
     asked: Option<Ask>,
     answer: Option<Answer>,
     slices: u32,
+    /// The tests no policy watches, which run without asking: between two
+    /// answers no code of the host's runs, so nothing that decides a
+    /// test's admission can change.
+    unwatched: Vec<Vec<u8>>,
 }
 
 /// The operation's side of its host.
@@ -120,6 +126,7 @@ pub struct Line {
 
 impl Line {
     async fn ask(&self, ask: Ask) -> Answer {
+        self.slot.borrow_mut().unwatched.clear();
         let mut ask = Some(ask);
         poll_fn(|_| {
             let mut slot = self.slot.borrow_mut();
@@ -245,6 +252,9 @@ impl Runs for Line {
         words: &[Vec<u8>],
         node: usize,
     ) -> Result<bool, Fault> {
+        if self.slot.borrow().unwatched.iter().any(|held| held == name) {
+            return Ok(true);
+        }
         let lent = std::mem::replace(shell, stand_in());
         let ask = Ask::Admit {
             shell: lent,
@@ -256,9 +266,14 @@ impl Runs for Line {
             Answer::Admitted {
                 shell: back,
                 admitted,
+                watched,
             } => {
                 *shell = *back;
-                admitted.ok_or(Fault::Host("the host failed a test's admission"))
+                let admitted = admitted.ok_or(Fault::Host("the host failed a test's admission"))?;
+                if admitted && !watched {
+                    self.slot.borrow_mut().unwatched.push(name.to_vec());
+                }
+                Ok(admitted)
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no admission")),
@@ -678,6 +693,7 @@ pub fn write(
 
 #[cfg(test)]
 mod tests {
+    use super::super::control::Unwound;
     use super::*;
     use crate::vars::{Indexed, Slot, Store, Var};
 
@@ -770,6 +786,83 @@ mod tests {
         );
         let written: *const Var = shell.vars.record("a").unwrap();
         assert_eq!(held, written);
+    }
+
+    /// Drive `while [ $i -lt 40 ]; do i=$((i+1)); done`, answering each
+    /// admission with `watched` and each list run the host is handed, and
+    /// give back what it asked, in order, and the shell it left.
+    fn drive_loop(watched: bool, line: &[u8]) -> (Vec<&'static str>, Shell) {
+        let tree = crate::shell::parse(line);
+        let lists = tree
+            .named_children(0)
+            .map(|node| Some(vec![(node, 1)]))
+            .collect();
+        let mut shell = shell();
+        shell.vars.seed("i", Value::Scalar(b"0".to_vec()));
+        let construct = Construct::While {
+            test: 0,
+            body: 1,
+            until: false,
+        };
+        let mut task = control(shell, Arc::new(tree), construct, lists);
+        let mut asks = Vec::new();
+        while let Some(ask) = task.step() {
+            match ask {
+                Ask::Admit { shell, .. } => {
+                    asks.push("admit");
+                    task.answer(Answer::Admitted {
+                        shell: Box::new(shell),
+                        admitted: Some(true),
+                        watched,
+                    });
+                }
+                Ask::Pause { .. } => {
+                    asks.push("pause");
+                    task.answer(Answer::Resumed {
+                        now_us: 0,
+                        waiting: false,
+                    });
+                }
+                Ask::Run { mut shell, .. } => {
+                    asks.push("run");
+                    shell.vars.seed("i", Value::Scalar(b"40".to_vec()));
+                    let ran = Ran {
+                        status: 0,
+                        unwound: Unwound::None,
+                        exiting: false,
+                    };
+                    task.answer(Answer::Ran {
+                        shell: Box::new(shell),
+                        ran,
+                    });
+                }
+                _ => panic!("expected an admission, a pause or a run"),
+            }
+        }
+        (asks, task.output().unwrap().shell)
+    }
+
+    #[test]
+    fn a_test_no_policy_watches_runs_unasked_until_the_host_answers_anything() {
+        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; i=$((i+1))");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks.first(), Some(&"admit"));
+        let pauses = asks.iter().filter(|&&ask| ask == "pause").count();
+        assert_eq!(pauses, 5);
+        for pair in asks.windows(2) {
+            assert!(pair != ["admit", "admit"], "{asks:?}");
+            assert!(pair[1] != "admit" || pair[0] == "pause", "{asks:?}");
+        }
+        let (asks, shell) = drive_loop(true, b"[ $i -lt 40 ]; i=$((i+1))");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks.iter().filter(|&&ask| ask == "admit").count(), 41);
+    }
+
+    #[test]
+    fn a_list_the_host_runs_ends_what_the_walker_held_unwatched() {
+        let (asks, shell) = drive_loop(false, b"[ $i -lt 40 ]; echo $i");
+        assert_eq!(shell.vars.scalar("i"), Some(&b"40"[..]));
+        assert_eq!(asks, ["admit", "run", "admit"]);
     }
 
     #[test]

@@ -20,6 +20,7 @@ from mirage.policy.match.reads import (
     has_rules,
     reads_args,
     scopes_paths,
+    watches,
 )
 from mirage.policy.match.rule import (
     io_reach,
@@ -51,4 +52,5 @@ __all__ = [
     "reads_args",
     "scopes_paths",
     "skipped_at_dispatch",
+    "watches",
 ]

@@ -12,12 +12,15 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import dataclasses
+
 from mirage.policy.match import (
     closed,
     closed_by_default,
     has_rules,
     reads_args,
     scopes_paths,
+    watches,
 )
 from mirage.policy.types import AdmissionRules
 from tests.fixtures.command_trees import trees
@@ -76,3 +79,33 @@ def test_closed_is_a_top_level_root_that_denies_and_names_nothing():
     )
     assert not closed_by_default(trees(mounts={"/a": {"*": "deny"}}))
     assert not closed(None)
+
+
+def test_watches_only_a_command_a_leaf_could_refuse():
+    rules = trees(
+        {
+            "*": "allow",
+            "rm": "deny",
+            "git": {"push": {"--force": "ask"}},
+            "cp": "allow",
+        },
+        mounts={"/repo": {"ls": "deny"}},
+    )
+    assert watches(rules, "rm")
+    assert watches(rules, "git")
+    assert watches(rules, "ls")
+    assert not watches(rules, "cp")
+    assert not watches(rules, "[")
+    assert not watches(None, "rm")
+    assert not watches(AdmissionRules(), "rm")
+
+
+def test_a_root_that_refuses_watches_every_command():
+    assert watches(trees({"*": "deny", "[": "allow"}), "[")
+    assert watches(trees({"*": {"decision": "ask", "paths": ["/x/*"]}}), "[")
+    assert watches(trees(inline={"*": "deny"}), "test")
+
+
+def test_a_command_named_past_its_grammar_is_watched():
+    rules = dataclasses.replace(trees({"rm": "deny"}), unread=frozenset({"x"}))
+    assert watches(rules, "x")
