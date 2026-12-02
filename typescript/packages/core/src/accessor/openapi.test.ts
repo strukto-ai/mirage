@@ -50,6 +50,37 @@ describe('OpenAPIAccessor', () => {
     expect([seen.path, seen.headers, seen.query]).toEqual(['/items', headers, query])
   })
 
+  it.each([
+    [{ body: null }, [true, 'null']],
+    [{}, [false, '']],
+  ])('sends a whole body given as %j as %j', async (args, sent) => {
+    const fake = await served()
+    const spec = {
+      openapi: '3.0.0',
+      paths: {
+        '/things': {
+          put: {
+            summary: 'Set a thing.',
+            requestBody: {
+              content: { 'application/json': { schema: { type: 'array', nullable: true } } },
+            },
+          },
+        },
+      },
+    }
+    const op = buildSource(spec).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
+    )
+    const [body] = await accessor.send(op, requestOf(op, args))
+    const seen = JSON.parse(new TextDecoder().decode(body)) as {
+      headers: Record<string, string>
+      body: string
+    }
+    expect([seen.headers['content-type'] === 'application/json', seen.body]).toEqual(sent)
+  })
+
   it('sends the JSON media type the spec names', async () => {
     const fake = await served()
     const spec = {

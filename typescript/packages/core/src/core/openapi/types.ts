@@ -57,8 +57,8 @@ export interface OpenAPISource {
 
 /**
  * One call's request before the base URL and auth: the filled, encoded path,
- * query pairs, header params, and the JSON body or the form's pairs (null to
- * send none).
+ * query pairs, header params, and the JSON body (sent when `hasBody`, even
+ * null) or the form's pairs (null to send none).
  */
 export interface OpenAPIRequest {
   readonly path: string
@@ -66,4 +66,5 @@ export interface OpenAPIRequest {
   readonly headers: Readonly<Record<string, string>>
   readonly jsonBody: JsonValue
   readonly form: readonly (readonly [string, string])[] | null
+  readonly hasBody: boolean
 }

@@ -92,6 +92,41 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
     assert seen["body"] == '{"data":{}}'
 
 
+@pytest.mark.parametrize(
+    ("arguments", "sent"),
+    [({"body": None}, (True, "null")), ({}, (False, ""))],
+)
+@pytest.mark.asyncio
+async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
+    arguments, sent
+):
+    spec = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/things": {
+                "put": {
+                    "summary": "Set a thing.",
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "array", "nullable": True}
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        op = build_source(spec).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(op, request_of(op, arguments))
+    seen = json.loads(body)
+    is_json = seen["headers"].get("content-type") == "application/json"
+    assert (is_json, seen["body"]) == sent
+
+
 @pytest.mark.asyncio
 async def test_the_spec_is_fetched_without_credentials():
     async with served_openapi() as fake:

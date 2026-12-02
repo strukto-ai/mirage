@@ -241,7 +241,8 @@ A config's `network:` also holds fetching the spec.
 
 A path value is percent-encoded whole, a list repeats its query parameter,
 a `null` query or header value is left out, and a `null` body property is
-sent as `null`, so a PATCH can clear a field. A form field follows its
+sent as `null`, so a PATCH can clear a field; `{"body": null}` sends a
+`null` body, while leaving `body` out sends none. A form field follows its
 `encoding`: by default a list repeats its key (`tags=a&tags=b`) and an
 object spreads its keys; `deepObject` writes brackets
 (`metadata[plan]=pro`, as Stripe declares).

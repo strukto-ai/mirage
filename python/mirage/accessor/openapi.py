@@ -116,7 +116,7 @@ class OpenAPIAccessor(SessionAccessor):
         if URL(url).origin() != URL(self.config.base_url).origin():
             raise ValueError(f"{url} is outside base_url")
         headers, query = self.auth()
-        json = request.json_body is not None and not is_form(operation.body)
+        json = request.has_body and not is_form(operation.body)
         data: bytes | list[tuple[str, str]] | None = (
             compact_json_bytes(request.json_body)
             if json

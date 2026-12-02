@@ -29,8 +29,8 @@ def request_of(
 ) -> OpenAPIRequest:
     """Split a command's JSON object into the request it describes.
 
-    A null query or header value is left out, a null body property is
-    sent as null; each param, and each form field, is written in its
+    A null query or header value is left out, a null body property or
+    whole body is sent as null; each param, and each form field, is written in its
     style (a list repeats a ``form`` key, joins with commas in the path
     or a header); a path value is percent-encoded whole and may not be
     empty, ``.`` or ``..``, so it cannot leave its segment; an empty form
@@ -98,12 +98,14 @@ def request_of(
             )
         )
         return OpenAPIRequest(path, tuple(query), headers, None, pairs or None)
+    has_body = operation.body is not None and (whole_given or not whole_body)
     return OpenAPIRequest(
         path,
         tuple(query),
         headers,
-        payload if operation.body is not None else None,
+        payload if has_body else None,
         None,
+        has_body,
     )
 
 

@@ -93,7 +93,7 @@ export class OpenAPIAccessor extends Accessor {
     if (url.origin !== new URL(this.config.baseUrl).origin)
       throw new Error(`${raw} is outside base_url`)
     for (const [name, value] of [...request.query, ...query]) url.searchParams.append(name, value)
-    const json = request.jsonBody !== null && !isForm(operation.body)
+    const json = request.hasBody && !isForm(operation.body)
     const answer = (await apiRequest(operation.method, url.toString(), {
       errorOf,
       headers: merged(

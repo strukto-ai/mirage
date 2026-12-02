@@ -93,9 +93,10 @@ class OpenAPIRequest:
         path (str): the path with its values filled in and encoded.
         query (tuple[tuple[str, str], ...]): query pairs, in order.
         headers (Mapping[str, str]): header params.
-        json_body (JsonValue): the JSON body; None to send none.
+        json_body (JsonValue): the JSON body, sent when ``has_body``.
         form (tuple[tuple[str, str], ...] | None): the form body's pairs;
             None to send none.
+        has_body (bool): whether a JSON body is sent, even a null one.
     """
 
     path: str
@@ -103,3 +104,4 @@ class OpenAPIRequest:
     headers: Mapping[str, str]
     json_body: JsonValue
     form: tuple[tuple[str, str], ...] | None
+    has_body: bool = False

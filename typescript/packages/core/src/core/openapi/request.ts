@@ -26,7 +26,7 @@ function encodeSegment(value: string): string {
 
 /**
  * Split a command's JSON object into the request it describes. A null query or
- * header value is left out, a null body property is sent as null; each param,
+ * header value is left out, a null body property or whole body is sent as null; each param,
  * and each form field, is written in its style (a
  * list repeats a `form` query param, joins with commas in the path or a
  * header); a path value is percent-encoded whole and may not be empty, `.` or
@@ -92,9 +92,17 @@ export function requestOf(
             item,
           ),
     )
-    return { path, query, headers, jsonBody: null, form: pairs.length > 0 ? pairs : null }
+    return {
+      path,
+      query,
+      headers,
+      jsonBody: null,
+      form: pairs.length > 0 ? pairs : null,
+      hasBody: false,
+    }
   }
-  return { path, query, headers, jsonBody: operation.body !== null ? payload : null, form: null }
+  const hasBody = operation.body !== null && (wholeGiven || !wholeBody)
+  return { path, query, headers, jsonBody: hasBody ? payload : null, form: null, hasBody }
 }
 
 /** A list or object written as one value: items joined by `sep`; an object's keys and values alternate, or with `explode` read `k=v`. */
