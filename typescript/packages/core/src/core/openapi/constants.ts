@@ -16,6 +16,8 @@
 export const MAX_OPERATIONS = 1024
 /** Schema nodes one operation's params and body may expand to. */
 export const MAX_SCHEMA_NODES = 100_000
+/** How deep an operation's schemas may nest, counting each $ref hop. */
+export const MAX_SCHEMA_DEPTH = 256
 /** Schema keys whose values are instance data, never references. */
 export const LITERAL_KEYS: ReadonlySet<string> = new Set([
   'example',

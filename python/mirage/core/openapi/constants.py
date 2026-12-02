@@ -15,6 +15,8 @@
 MAX_OPERATIONS = 1024
 # Schema nodes one operation's params and body may expand to.
 MAX_SCHEMA_NODES = 100_000
+# How deep an operation's schemas may nest, counting each $ref hop.
+MAX_SCHEMA_DEPTH = 256
 # Schema keys whose values are instance data, never references.
 LITERAL_KEYS = frozenset({"example", "examples", "default", "const", "enum"})
 # Schema keys whose values map names to schemas, any name allowed.

@@ -27,6 +27,7 @@ from mirage.core.openapi.constants import (
     LITERAL_KEYS,
     MAP_KEYS,
     MAX_OPERATIONS,
+    MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
     METHODS,
     RESERVED_HEADERS,
@@ -156,10 +157,8 @@ def build_source(
         try:
             params = _params_of(document, item, op, budget)
             body = _expand(document, op.get("requestBody") or {}, (), budget)
-        except _TooLarge:
-            problems.append(
-                f"{name} (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
-            )
+        except _TooLarge as error:
+            problems.append(f"{name} ({error})")
             continue
         content = body.get("content") or {}
         unsendable = _unsendable(path, params, content)
@@ -478,7 +477,8 @@ def _operation(
 
 
 class _TooLarge(Exception):
-    """An operation's schemas expanded past ``MAX_SCHEMA_NODES``."""
+    """An operation's schemas expanded past ``MAX_SCHEMA_NODES`` or nested
+    past ``MAX_SCHEMA_DEPTH``; its text says which."""
 
 
 def _expand(
@@ -486,6 +486,7 @@ def _expand(
     node: Any,
     stack: tuple[str, ...],
     budget: list[int],
+    depth: int = 0,
 ) -> Any:
     """``node`` with every local ``$ref`` replaced by what it points at; a
     ref already being expanded (a cycle) keeps only its sibling keys.
@@ -494,14 +495,18 @@ def _expand(
     """
     budget[0] -= 1
     if budget[0] < 0:
-        raise _TooLarge
+        raise _TooLarge(f"its schemas expand past {MAX_SCHEMA_NODES} nodes")
+    if depth > MAX_SCHEMA_DEPTH:
+        raise _TooLarge(f"its schemas nest past {MAX_SCHEMA_DEPTH} levels")
     if isinstance(node, list):
-        return [_expand(document, item, stack, budget) for item in node]
+        return [
+            _expand(document, item, stack, budget, depth + 1) for item in node
+        ]
     if not isinstance(node, dict):
         return node
     ref = node.get("$ref")
     siblings = {
-        key: _child(document, key, value, stack, budget)
+        key: _child(document, key, value, stack, budget, depth)
         for key, value in node.items()
         if ref is None or key != "$ref"
     }
@@ -511,7 +516,9 @@ def _expand(
         raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
     if ref in stack:
         return siblings
-    target = _expand(document, _pointer(document, ref), (*stack, ref), budget)
+    target = _expand(
+        document, _pointer(document, ref), (*stack, ref), budget, depth + 1
+    )
     return {**target, **siblings} if isinstance(target, dict) else target
 
 
@@ -521,15 +528,16 @@ def _child(
     value: Any,
     stack: tuple[str, ...],
     budget: list[int],
+    depth: int,
 ) -> Any:
     if key in LITERAL_KEYS or key.startswith("x-"):
         return value
     if key in MAP_KEYS and isinstance(value, dict):
         return {
-            name: _expand(document, schema, stack, budget)
+            name: _expand(document, schema, stack, budget, depth + 1)
             for name, schema in value.items()
         }
-    return _expand(document, value, stack, budget)
+    return _expand(document, value, stack, budget, depth + 1)
 
 
 def _pointer(document: Mapping[str, Any], ref: str) -> Any:

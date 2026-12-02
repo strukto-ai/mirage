@@ -19,6 +19,7 @@ import {
   JSON_MEDIA,
   LITERAL_KEYS,
   MAP_KEYS,
+  MAX_SCHEMA_DEPTH,
   MAX_SCHEMA_NODES,
   MAX_OPERATIONS,
   METHODS,
@@ -151,7 +152,7 @@ export function buildSource(
       body = docOf(expand(document, op.requestBody ?? {}, [], budget))
     } catch (error) {
       if (!(error instanceof TooLarge)) throw error
-      problems.push(`${name} (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`)
+      problems.push(`${name} (${error.message})`)
       continue
     }
     const content = docOf(body.content)
@@ -417,7 +418,7 @@ function operation(
   }
 }
 
-/** An operation's schemas expanded past `MAX_SCHEMA_NODES`. */
+/** An operation's schemas expanded past `MAX_SCHEMA_NODES` or nested past `MAX_SCHEMA_DEPTH`; its message says which. */
 class TooLarge extends Error {}
 
 /**
@@ -431,24 +432,29 @@ function expand(
   node: unknown,
   stack: readonly string[],
   budget: { left: number },
+  depth = 0,
 ): unknown {
   budget.left -= 1
-  if (budget.left < 0) throw new TooLarge()
+  if (budget.left < 0)
+    throw new TooLarge(`its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`)
+  if (depth > MAX_SCHEMA_DEPTH) {
+    throw new TooLarge(`its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`)
+  }
   if (Array.isArray(node))
-    return (node as unknown[]).map((item) => expand(document, item, stack, budget))
+    return (node as unknown[]).map((item) => expand(document, item, stack, budget, depth + 1))
   if (!isDoc(node)) return node
   const ref = node.$ref
   const siblings: Doc = Object.fromEntries(
     Object.entries(node)
       .filter(([key]) => ref === undefined || key !== '$ref')
-      .map(([key, value]) => [key, child(document, key, value, stack, budget)]),
+      .map(([key, value]) => [key, child(document, key, value, stack, budget, depth)]),
   )
   if (ref === undefined) return siblings
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
   }
   if (stack.includes(ref)) return siblings
-  const target = expand(document, pointer(document, ref), [...stack, ref], budget)
+  const target = expand(document, pointer(document, ref), [...stack, ref], budget, depth + 1)
   return isDoc(target) ? { ...target, ...siblings } : target
 }
 
@@ -458,17 +464,18 @@ function child(
   value: unknown,
   stack: readonly string[],
   budget: { left: number },
+  depth: number,
 ): unknown {
   if (LITERAL_KEYS.has(key) || key.startsWith('x-')) return value
   if (MAP_KEYS.has(key) && isDoc(value)) {
     return Object.fromEntries(
       Object.entries(value).map(([name, schema]) => [
         name,
-        expand(document, schema, stack, budget),
+        expand(document, schema, stack, budget, depth + 1),
       ]),
     )
   }
-  return expand(document, value, stack, budget)
+  return expand(document, value, stack, budget, depth + 1)
 }
 
 /** A pointer part percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */

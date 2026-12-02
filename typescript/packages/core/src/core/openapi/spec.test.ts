@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MAX_OPERATIONS, MAX_SCHEMA_NODES } from './constants.ts'
+import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { buildSource, commandName, loadDocument } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
@@ -634,6 +634,32 @@ describe('review round 6', () => {
     }
     expect(refusal(() => buildSource(doc, ['items']))).toBe(
       `operations that cannot become commands: create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
+  })
+
+  function chain(doc: Doc, levels: number): void {
+    const schemas = at(doc, 'components', 'schemas')
+    schemas.S0 = { type: 'string' }
+    for (let level = 1; level <= levels; level++) {
+      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+      schemas[`S${String(level)}`] = { type: 'object', properties: { a: below } }
+    }
+    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+      $ref: `#/components/schemas/S${String(levels)}`,
+    }
+  }
+
+  it('builds a schema nested within the depth limit', () => {
+    const doc = items()
+    chain(doc, MAX_SCHEMA_DEPTH / 2 - 8)
+    expect(operation(doc, 'create-item').name).toBe('create-item')
+  })
+
+  it('refuses a schema nested past the depth limit', () => {
+    const doc = items()
+    chain(doc, MAX_SCHEMA_DEPTH * 2)
+    expect(refusal(() => buildSource(doc, ['items']))).toBe(
+      `operations that cannot become commands: create-item (its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels)`,
     )
   })
 

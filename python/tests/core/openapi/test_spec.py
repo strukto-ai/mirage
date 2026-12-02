@@ -16,7 +16,11 @@ from typing import Any
 
 import pytest
 
-from mirage.core.openapi.constants import MAX_OPERATIONS, MAX_SCHEMA_NODES
+from mirage.core.openapi.constants import (
+    MAX_OPERATIONS,
+    MAX_SCHEMA_DEPTH,
+    MAX_SCHEMA_NODES,
+)
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
@@ -577,6 +581,33 @@ def test_a_schema_that_expands_past_the_budget_is_refused(items):
     assert str(caught.value) == (
         "operations that cannot become commands: create-item "
         f"(its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+
+
+def _chain(items, levels):
+    schemas = {"S0": {"type": "string"}}
+    for level in range(1, levels + 1):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        schemas[f"S{level}"] = {"type": "object", "properties": {"a": below}}
+    items["components"]["schemas"].update(schemas)
+    body = items["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"] = {
+        "$ref": f"#/components/schemas/S{levels}"
+    }
+
+
+def test_a_schema_nested_within_the_depth_limit_builds(items):
+    _chain(items, MAX_SCHEMA_DEPTH // 2 - 8)
+    assert _operation(items, "create-item").name == "create-item"
+
+
+def test_a_schema_nested_past_the_depth_limit_is_refused(items):
+    _chain(items, MAX_SCHEMA_DEPTH * 2)
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["items"])
+    assert str(caught.value) == (
+        "operations that cannot become commands: create-item "
+        f"(its schemas nest past {MAX_SCHEMA_DEPTH} levels)"
     )
 
 
