@@ -47,6 +47,25 @@ fn fields_records_and_arithmetic() {
         run("BEGIN{i=5; print i++, i, ++i, i--, --i}", ""),
         "5 6 7 7 5\n"
     );
+    assert_eq!(
+        run(
+            "BEGIN{s=1; s += (s=5); print s; t=1; t += t++; print t; $0=\"1 2\"; $1 += ($1=5); print $1; a[1]=1; a[1] += (a[1]=5); print a[1]; NR=1; NR += (NR=5); print NR}",
+            ""
+        ),
+        "10\n3\n10\n10\n10\n"
+    );
+    assert_eq!(
+        run("{$1 += ($1=5); x=2; x *= (x+=1); print $0, x}", "1 2\n"),
+        "10 2 9\n"
+    );
+    assert_eq!(
+        run("BEGIN{i=1; a[i++] += 5; print i, a[1], a[2]}", ""),
+        "2 5 \n"
+    );
+    assert_eq!(
+        run("{i=1; $(i++) += 2; print i, $0}", "a b c\n"),
+        "2 2 b c\n"
+    );
     assert_eq!(run("{$2=\"X\"; print}", "a b c\n"), "a X c\n");
     assert_eq!(run("{NF=2; print}", "a b c\n"), "a b\n");
     assert_eq!(run("BEGIN{OFS=\"-\"} {$1=$1; print}", "a b\n"), "a-b\n");

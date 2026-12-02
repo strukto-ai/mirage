@@ -321,12 +321,49 @@ fn parse_number(raw: &[u8]) -> Numeric {
         };
     }
     Numeric {
-        value: std::str::from_utf8(&body[..len])
-            .ok()
-            .and_then(|text| text.parse().ok())
-            .unwrap_or(0.0),
+        value: exact_decimal(&body[..len]).unwrap_or_else(|| {
+            std::str::from_utf8(&body[..len])
+                .ok()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(0.0)
+        }),
         whole: body[len..].iter().all(|&c| is_blank(c)),
     }
+}
+
+/// The powers of ten a double holds exactly.
+const EXACT_TENS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// A number of at most 15 digits and no exponent, read without a parse:
+/// its digits make an exact integer, and dividing that by an exact power
+/// of ten rounds once, as a full parse would.
+fn exact_decimal(number: &[u8]) -> Option<f64> {
+    let (negative, digits) = match number.split_first() {
+        Some((b'-', rest)) => (true, rest),
+        Some((b'+', rest)) => (false, rest),
+        _ => (false, number),
+    };
+    let mut mantissa: u64 = 0;
+    let mut count = 0;
+    let mut fraction = None;
+    for (at, &byte) in digits.iter().enumerate() {
+        match byte {
+            b'0'..=b'9' => {
+                mantissa = mantissa * 10 + u64::from(byte - b'0');
+                count += 1;
+            }
+            b'.' => fraction = Some(digits.len() - at - 1),
+            _ => return None,
+        }
+        if count > 15 {
+            return None;
+        }
+    }
+    let value = mantissa as f64 / EXACT_TENS[fraction.unwrap_or(0)];
+    Some(if negative { -value } else { value })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -479,6 +516,8 @@ pub(super) fn to_int(value: f64) -> i128 {
         0
     } else if value.is_infinite() {
         if value > 0.0 { 1 << 63 } else { -(1 << 63) }
+    } else if value.abs() < 9.0e18 {
+        i128::from(value as i64)
     } else {
         value.trunc() as i128
     }
@@ -749,6 +788,39 @@ pub(super) fn render_int(value: f64, conv: u8, flags: &[u8], precision: Option<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_decimals_read_as_a_parse_does() {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..200_000 {
+            let digits = 1 + (next() % 17) as usize;
+            let mut text: String = (0..digits)
+                .map(|_| char::from(b'0' + (next() % 10) as u8))
+                .collect();
+            if next() % 2 == 0 {
+                text.insert((next() as usize) % (digits + 1), '.');
+            }
+            match next() % 3 {
+                0 => text.insert(0, '-'),
+                1 => text.insert(0, '+'),
+                _ => {}
+            }
+            if number_len(text.as_bytes()) != text.len() {
+                continue;
+            }
+            let parsed: f64 = text.parse().expect("parses");
+            match exact_decimal(text.as_bytes()) {
+                Some(value) => assert_eq!(value.to_bits(), parsed.to_bits(), "{text}"),
+                None => assert!(digits > 15, "{text}"),
+            }
+        }
+    }
 
     #[test]
     fn numeric_scanning_matches_decimal_rounding_and_classification() {

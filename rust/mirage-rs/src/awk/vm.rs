@@ -290,10 +290,13 @@ impl Record {
         Ok(true)
     }
 
-    fn prepare_text(&mut self, ofs: &[u8], work: &mut u64) -> Result<bool, Vec<u8>> {
+    /// Rebuild the record's text from its fields, joined by OFS, if a field
+    /// changed.
+    fn prepare_text(&mut self, globals: &[Slot], work: &mut u64) -> Result<bool, Vec<u8>> {
         if !self.stale {
             return Ok(true);
         }
+        let ofs: &[u8] = &special(globals, OFS);
         let join = self.joining.get_or_insert_with(RecordJoin::default);
         if join.body.is_none() {
             while join.planned < self.fields.len() {
@@ -591,7 +594,8 @@ impl Plan {
             | Op::Exit(true)
             | Op::Srand(true)
             | Op::Substr(false)
-            | Op::Store(Var::Nf | Var::Nr | Var::Fnr) => 1,
+            | Op::Store(Var::Nf | Var::Nr | Var::Fnr)
+            | Op::ArithAssignVar(..) => 1,
             _ => 0,
         };
         let text_operands = matches!(
@@ -606,6 +610,7 @@ impl Plan {
         let fields = match op {
             Op::Load(Var::Nf)
             | Op::IncDec(Var::Nf, ..)
+            | Op::ArithAssignVar(Var::Nf, _)
             | Op::LengthVar(Var::Nf)
             | Op::Arg(Var::Nf)
             | Op::SubVar(Var::Nf, _) => Fields::All,
@@ -650,7 +655,7 @@ impl Plan {
         };
         let compare = matches!(op, Op::Compare(_));
         let held = match op {
-            Op::IncDec(var, ..) => Held::Var(var),
+            Op::IncDec(var, ..) | Op::ArithAssignVar(var, _) => Held::Var(var),
             Op::NextMain | Op::EnterMain | Op::Getline(GetlineKind::Plain, _) => {
                 Held::Var(Var::Global(ARGC))
             }
@@ -942,11 +947,7 @@ impl Machine {
         {
             return Ok(false);
         }
-        if (plan.record || index == Some(0))
-            && !self
-                .record
-                .prepare_text(&special(&self.globals, OFS), work)?
-        {
+        if (plan.record || index == Some(0)) && !self.record.prepare_text(&self.globals, work)? {
             return Ok(false);
         }
         if let Some(index) = index
@@ -1610,6 +1611,33 @@ impl Machine {
             }
             Op::Load(Var::Nr) => self.stack.push(Value::Num(self.nr)),
             Op::Load(Var::Fnr) => self.stack.push(Value::Num(self.fnr)),
+            Op::Store(var @ (Var::Global(_) | Var::Local(_))) if len > 0 => {
+                let value = self.stack[len - 1].clone();
+                if let Some(slot) = self.slot(var) {
+                    slot.scalar = Some(value);
+                }
+            }
+            Op::IncDec(var @ (Var::Global(_) | Var::Local(_)), delta, pre) => {
+                let Some(slot) = self.slot(var) else {
+                    return false;
+                };
+                let current = slot.scalar.as_ref().map_or(0.0, Value::num);
+                slot.scalar = Some(Value::Num(current + delta));
+                self.stack
+                    .push(Value::Num(if pre { current + delta } else { current }));
+            }
+            Op::ArithAssignVar(var @ (Var::Global(_) | Var::Local(_)), sym) if len > 0 => {
+                let rhs = self.stack[len - 1].num();
+                let Some(slot) = self.slot(var) else {
+                    return false;
+                };
+                let lhs = slot.scalar.as_ref().map_or(0.0, Value::num);
+                let Ok(value) = arith(sym, lhs, rhs, true) else {
+                    return false;
+                };
+                slot.scalar = Some(Value::Num(value));
+                self.stack[len - 1] = Value::Num(value);
+            }
             Op::Pop => {
                 self.stack.pop();
             }
@@ -1617,6 +1645,7 @@ impl Machine {
                 let top = self.stack.last().cloned().unwrap_or(Value::Uninit);
                 self.stack.push(top);
             }
+            Op::Swap if len >= 2 => self.stack.swap(len - 1, len - 2),
             Op::Jump(to) => {
                 self.pc = to as usize;
                 return true;
@@ -1683,8 +1712,11 @@ impl Machine {
             Op::Uninit => self.stack.push(Value::Uninit),
             Op::MatchRecord(at) => {
                 self.record_text()?;
-                self.regexes.get(&self.code.strings[at as usize])?;
-                self.pending = Some(Pending::MatchRecord(at as usize));
+                let regex = self.regexes.get(&self.code.strings[at as usize])?;
+                match regex.test(&self.record.text, work) {
+                    SearchStep::Paused => self.pending = Some(Pending::MatchRecord(at as usize)),
+                    SearchStep::Done(found) => self.stack.push(num(found)),
+                }
             }
             Op::Load(var) => {
                 let value = self.load(var)?;
@@ -1694,6 +1726,13 @@ impl Machine {
                 let value = self.pop();
                 self.store(var, value.clone())?;
                 self.stack.push(value);
+            }
+            Op::ArithAssignVar(var, sym) => {
+                let rhs = self.pop().num();
+                let lhs = self.load(var)?.num();
+                let value = arith(sym, lhs, rhs, true)?;
+                self.store(var, Value::Num(value))?;
+                self.stack.push(Value::Num(value));
             }
             Op::IncDec(var, delta, pre) => {
                 let current = self.load(var)?.num();
@@ -2527,15 +2566,13 @@ impl Machine {
                 }
             }
         }
-        if !formatted
-            && count == 0
-            && !self
-                .record
-                .prepare_text(&special(&self.globals, OFS), work)?
-        {
+        if !formatted && count == 0 && !self.record.prepare_text(&self.globals, work)? {
             return self.wait(1);
         }
         self.stage = 0;
+        if !formatted && redirect.is_none() && self.print_direct(count, work) {
+            return Ok(());
+        }
         let base = self.stack.len() - count - usize::from(redirect.is_some());
         let mut args = std::mem::take(&mut self.print_args);
         args.extend(self.stack.drain(base..));
@@ -2566,6 +2603,54 @@ impl Machine {
             });
         }
         Ok(())
+    }
+
+    /// A `print` to standard output of text alone, written there at once
+    /// when the steps a `Print` and its output would spend are there: one
+    /// for each byte, 16 for each argument and 16 for the record's end.
+    fn print_direct(&mut self, count: usize, work: &mut u64) -> bool {
+        let base = self.stack.len() - count;
+        let args = &self.stack[base..];
+        if args
+            .iter()
+            .any(|value| matches!(value, Value::Num(_) | Value::Array(_)))
+        {
+            return false;
+        }
+        let ofs = special(&self.globals, OFS);
+        let ors = special(&self.globals, ORS);
+        let record = (count == 0).then(|| self.record.text());
+        let body = match record {
+            Some(text) => text.len(),
+            None => {
+                args.iter()
+                    .map(|value| value.text().map_or(0, |text| text.len()))
+                    .sum::<usize>()
+                    + ofs.len() * count.saturating_sub(1)
+            }
+        };
+        let len = body + ors.len();
+        let cost = len as u64 + 16 * (count.max(1) as u64 + 1);
+        if len > MAX_HELD || *work < cost {
+            return false;
+        }
+        *work -= cost;
+        match record {
+            Some(text) => self.io.stdout(text),
+            None => {
+                for (at, value) in args.iter().enumerate() {
+                    if at > 0 {
+                        self.io.stdout(&ofs);
+                    }
+                    if let Some(text) = value.text() {
+                        self.io.stdout(text);
+                    }
+                }
+            }
+        }
+        self.io.stdout(&ors);
+        self.stack.truncate(base);
+        true
     }
 
     fn emit(&mut self, body: &[u8], target: Option<&(RedirKind, Text)>) {

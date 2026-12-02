@@ -30,6 +30,15 @@ impl<T> Buffer<T> {
         self.len() == 0
     }
 
+    /// The values that fit without growing: none while a growth is still
+    /// moving the old ones.
+    pub(super) fn spare(&self) -> usize {
+        match self.previous {
+            Some(_) => 0,
+            None => self.values.capacity() - self.values.len(),
+        }
+    }
+
     pub(super) fn reserve(&mut self, additional: usize, work: &mut u64) -> bool {
         loop {
             if let Some(previous) = &mut self.previous {
