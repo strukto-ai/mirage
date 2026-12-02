@@ -149,7 +149,12 @@ def run_output(
                     raise
                 said, io.exit_code = broken or (b"", SIGPIPE_STATUS)
                 if said and not refused:
-                    await (errors or keep)(said)
+                    try:
+                        await (errors or keep)(said)
+                    except PipeClosed:
+                        # Its stderr is the closed pipe too: the message
+                        # is lost, as the program's is.
+                        logger.debug("runtime output: its stderr is closed")
             except Exception as exc:
                 logger.debug("runtime output ended: %s", exc)
         if kept:
