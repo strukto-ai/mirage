@@ -859,12 +859,13 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Let the next run connect again, and read the machine's mounts again
-   * then: a connection that went may have taken them with it.
+   * Let the next run connect again, and serve the machine's mounts again
+   * then: a connection that went took their pipes with it
+   * (`MachineMounts.disconnected`).
    */
   protected disconnected(): void {
     this.connecting = null
-    this.mounts?.forget()
+    this.mounts?.disconnected()
     // What answers the next connect may be another machine (a sandbox started
     // anew), so its cgroups are asked again.
     this.cgroups = null

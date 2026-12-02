@@ -1394,11 +1394,12 @@ class MachineHandle:
         )
 
     def _disconnected(self) -> None:
-        """Let the next run connect again, and read the machine's mounts
-        again then: a connection that went may have taken them with it."""
+        """Let the next run connect again, and serve the machine's mounts
+        again then: a connection that went took their pipes with it
+        (``MachineMounts.disconnected``)."""
         self._connected = False
         if self._mounts is not None:
-            self._mounts.forget()
+            self._mounts.disconnected()
         # What answers the next connect may be another machine (a sandbox
         # started anew), so its cgroups are asked again.
         self._cgroups_known = False

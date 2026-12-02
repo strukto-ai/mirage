@@ -495,22 +495,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function within(task: Promise<void>, ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    await Promise.race([
-      task,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error(`still running after ${String(ms)} ms`))
-        }, ms)
-      }),
-    ])
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 interface Served {
   // The sshfs's source, its own to this serve.
   source: string
@@ -519,7 +503,11 @@ interface Served {
   // Settles when the server ends, never rejecting: `failure` says why.
   serving: Promise<void>
   ended: boolean
+  // Whether a lost connection ended it, its mount maybe still listed.
+  cut: boolean
   failure: Error | null
+  // Its pipe's stop and the server's end, once begun (`end`).
+  ending: Promise<void> | null
 }
 
 /**
@@ -852,6 +840,24 @@ export class MachineMounts {
    */
   forget(): void {
     this.seen = null
+  }
+
+  /**
+   * The connection to the machine went: a pause and resume, or a machine
+   * gone. Each served prefix's pipe went with it, though its server may
+   * never hear so, and a machine resumed from a snapshot still lists the
+   * mount, its sshfs or mirage-fuse blocked on a pipe nobody answers. Each
+   * server is ended now, within `UNMOUNT_WAIT_SECONDS`, and the next line
+   * kills what served the prefix and unmounts it before serving it again.
+   * Mirrors Python's `MachineMounts.disconnected`.
+   */
+  disconnected(): void {
+    this.seen = null
+    for (const [prefix, entry] of this.served) {
+      entry.ended = true
+      entry.cut = true
+      void this.end(prefix, entry, true)
+    }
   }
 
   /** Unmount every served prefix and end its SFTP server. */
@@ -1222,7 +1228,8 @@ export class MachineMounts {
     const [old, kind] = present.get(prefix) ?? ['', '']
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
-    else if (SERVED_KINDS.has(kind)) await this.run(this.unmountLine(prefix), signal)
+    else if (SERVED_KINDS.has(kind))
+      await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`, signal)
     const point = await this.mountpoint(prefix, folder, signal)
     const logPath = `${folder}/${this.program}-${crypto.randomUUID().replaceAll('-', '')}.log`
     const log = singleQuote(logPath)
@@ -1241,7 +1248,9 @@ export class MachineMounts {
       server,
       serving: Promise.resolve(),
       ended: false,
+      cut: false,
       failure: null,
+      ending: null,
     }
     entry.serving = Promise.resolve(
       runDetached(() => SERVED_BY.run(this.machine, () => server.serve(pipe.reader, pipe.writer))),
@@ -1299,16 +1308,18 @@ export class MachineMounts {
 
   /**
    * Kill the sshfs of a prefix whose server ended, unless a line dropped it
-   * already: a program blocked on the mount then gets an error rather than
-   * hanging. With no work on the machine no program of Mirage's is blocked,
-   * and the server most likely ended as the machine paused itself, so the
-   * sshfs is left for the next line. The next line unmounts it and serves
-   * the prefix again, as for any server that ended; a kill that lands late, even after a restart,
+   * already or a lost connection ended it: a program blocked on the mount
+   * then gets an error rather than hanging. With no work on the machine no
+   * program of Mirage's is blocked, and the server most likely ended as the
+   * machine paused itself, so the sshfs is left for the next line. The next
+   * line unmounts it and serves the prefix again, as for any server that
+   * ended; a kill that lands late, even after a restart,
    * reaches only this serve's sshfs, never the one serving the prefix again. A kill the machine does
    * not answer is let go after `UNMOUNT_WAIT_SECONDS`, or when the mounts
    * close.
    */
   private ended(prefix: string, entry: Served): void {
+    if (entry.ended) return
     entry.ended = true
     if (this.served.get(prefix) !== entry || !this.working()) return
     const kill = new AbortController()
@@ -1460,7 +1471,10 @@ export class MachineMounts {
 
   /**
    * Unmount `prefix` if the mount on top is still this instance's, then end
-   * its SFTP server.
+   * its server. The sshfs or mirage-fuse of a server a lost connection
+   * ended is killed first: it is blocked on a pipe nobody answers, and a
+   * lazy unmount alone leaves it so. Each command is let go
+   * after `UNMOUNT_WAIT_SECONDS`, warning.
    */
   private async drop(
     prefix: string,
@@ -1472,31 +1486,68 @@ export class MachineMounts {
     this.under.delete(prefix)
     this.sized.delete(prefix)
     if (present.get(prefix)?.[0] === entry.source) {
-      try {
-        const done = await this.run(this.unmountLine(prefix))
-        if (done.exitCode !== 0) {
-          console.warn(
-            `${this.provider}: unmounting ${prefix} in the machine failed: ${said(done.stderr)}`,
-          )
-        }
-      } catch (err) {
-        console.warn(`${this.provider}: unmounting ${prefix} in the machine failed:`, err)
+      if (entry.cut) {
+        await this.tearDown(
+          this.killLine(entry.source),
+          `killing the ${this.program} for ${prefix}`,
+        )
       }
+      await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
     }
+    await this.end(prefix, entry)
+  }
+
+  /**
+   * Run one command of a teardown, let go after `UNMOUNT_WAIT_SECONDS`,
+   * warning when it fails.
+   *
+   * @param line the command.
+   * @param what what it does, for the warning.
+   * @param signal the line's, whose abort propagates.
+   */
+  private async tearDown(line: string, what: string, signal?: AbortSignal): Promise<void> {
+    const deadline = mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000))
     try {
-      await entry.pipe.stop()
-      await within(entry.serving, UNMOUNT_WAIT_SECONDS * 1000)
-      if (entry.failure !== null) throw entry.failure
+      const done = await abortable(this.run(line, deadline), deadline)
+      if (done.exitCode !== 0)
+        console.warn(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
     } catch (err) {
-      console.warn(`${this.provider}: ending the file server for ${prefix} failed:`, err)
+      signal?.throwIfAborted()
+      console.warn(`${this.provider}: ${what} failed:`, err)
     }
+  }
+
+  /**
+   * Stop `entry`'s pipe and wait for its server to end, once however often
+   * asked, let go after `UNMOUNT_WAIT_SECONDS` in all. A failure warns, or
+   * only logs once a lost connection cut the pipe (`quiet`).
+   *
+   * @param prefix the served prefix, for the message.
+   * @param entry what serves it.
+   * @param quiet whether a lost connection cut the pipe.
+   */
+  private end(prefix: string, entry: Served, quiet = false): Promise<void> {
+    entry.ending ??= (async () => {
+      const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
+      try {
+        await abortable(entry.pipe.stop(), deadline)
+        await abortable(entry.serving, deadline)
+        if (entry.failure !== null) throw entry.failure
+      } catch (err) {
+        const failed = `${this.provider}: ending the file server for ${prefix} failed:`
+        if (quiet) logger.debug?.(`${failed} ${String(err)}`)
+        else console.warn(failed, err)
+      }
+    })()
+    return entry.ending
   }
 
   private async unmount(): Promise<void> {
     let present = new Map<string, [string, string]>()
     if (this.served.size > 0) {
       try {
-        present = await this.table()
+        const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
+        present = await abortable(this.table(deadline), deadline)
       } catch (err) {
         console.warn(
           `${this.provider}: reading the mount table to unmount failed; unmounting every served prefix:`,

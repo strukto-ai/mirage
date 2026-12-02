@@ -163,6 +163,9 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
         self.fail_check = False
         self.fail_kill = False
         self.hang_kill = False
+        # A pipe's stop and an unmount that never answer.
+        self.hang_stop = False
+        self.hang_unmount = False
         # Kills that never answered and were let go.
         self.kills_stopped = 0
         self.commands: list[str] = []
@@ -236,6 +239,8 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
             await asyncio.Event().wait()
         if line == "python3 fails.py":
             return RunAnswer(3, b"", b"boom\n")
+        if line.startswith("fusermount3 -uz ") and self.hang_unmount:
+            await asyncio.Event().wait()
         if line.startswith("fusermount3 -uz "):
             if self.fail_unmount:
                 raise RuntimeError("the machine went away")
@@ -287,10 +292,18 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
 
         async def stop() -> None:
             self.stopped.append(prefix)
+            if self.hang_stop:
+                await asyncio.Event().wait()
             writer.close()
             requests.feed_eof()
 
         return MachinePipe(requests, writer, stop)
+
+    def connection_lost(self):
+        """Lose the connection as a pause and resume does: each pipe goes
+        silent, its server never told, and the machine still lists every
+        mount."""
+        self._disconnected()
 
     def sshfs_exits(self, prefix):
         """End ``prefix``'s server: its sshfs then unmounts itself."""
@@ -2332,6 +2345,51 @@ async def test_a_sandbox_holding_no_mount_runs_its_lines_unguarded():
     assert (await agent.shell("python3 job.py")).exit_code == 0
     assert sandbox.guards == []
     await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_tears_down_every_mount_before_serving_it():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sources = [sandbox.table[p][0] for p in ("/data", "/my notes")]
+    sandbox.connection_lost()
+    await _until(lambda: len(sandbox.stopped) == 2)
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    for prefix, source in zip(("/data", "/my notes"), sources, strict=True):
+        killed = sandbox.commands.index(kill_line(source))
+        path = f"'{prefix}'"
+        assert (
+            sandbox.commands.index(
+                f"fusermount3 -uz {path} || fusermount -uz {path}"
+            )
+            == killed + 1
+        )
+        assert sandbox.table[prefix][0] != source
+    assert sandbox.stopped == ["/data", "/my notes"]
+    assert served(sandbox) == ["/data", "/my notes", "/data", "/my notes"]
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_stop_and_an_unmount_that_never_answer_are_let_go(
+    monkeypatch, caplog
+):
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    sandbox.hang_stop = True
+    sandbox.hang_unmount = True
+    sandbox.connection_lost()
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert served(sandbox) == ["/data", "/my notes", "/data", "/my notes"]
+    await ws.close()
+    assert sandbox.stopped == ["/data", "/my notes", "/data", "/my notes"]
+    assert "fake: unmounting /data in the machine failed" in caplog.text
+    assert "fake: ending the file server for /data failed" in caplog.text
 
 
 @pytest.mark.asyncio

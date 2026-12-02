@@ -129,6 +129,9 @@ class FakeMachine extends MachineHandle implements PipeTransport {
   failCheck = false
   failKill = false
   hangKill = false
+  // A pipe's stop and an unmount that never answer.
+  hangStop = false
+  hangUnmount = false
   // Kills that never answered and were let go.
   killsStopped = 0
   // How long the kill line takes to land.
@@ -261,6 +264,9 @@ class FakeMachine extends MachineHandle implements PipeTransport {
     if (line === SSHFS_LINE || line === MIRAGE_FUSE_LINE) {
       return Promise.resolve(answer('', this.sshfs ? 0 : 1))
     }
+    if (line.startsWith('fusermount3 -uz ') && this.hangUnmount) {
+      return new Promise(() => undefined)
+    }
     if (line.startsWith('fusermount3 -uz ')) {
       if (this.failUnmount) return Promise.reject(new Error('the machine went away'))
       if (this.refuseUnmount) return Promise.resolve(answer('', 1, 'fusermount: busy\n'))
@@ -296,10 +302,19 @@ class FakeMachine extends MachineHandle implements PipeTransport {
       writer: { write: () => undefined, drain: () => Promise.resolve(), end: () => undefined },
       stop: () => {
         this.stopped.push(prefix)
+        if (this.hangStop) return new Promise(() => undefined)
         end()
         return Promise.resolve()
       },
     })
+  }
+
+  /**
+   * Lose the connection as a pause and resume does: each pipe goes silent,
+   * its server never told, and the machine still lists every mount.
+   */
+  connectionLost(): void {
+    this.disconnected()
   }
 
   served(): string[] {
@@ -2238,6 +2253,61 @@ describe('MachineMounts', () => {
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
     expect(sandbox.guards).toEqual([])
     await ws.close()
+  })
+
+  it('tears down every mount a lost connection left before serving it again', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+    sandbox.connectionLost()
+    await until(() => sandbox.stopped.length === 2)
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    for (const [i, prefix] of ['/data', '/my notes'].entries()) {
+      const killed = sandbox.commands.indexOf(killLine(sources[i] ?? ''))
+      expect(killed).toBeGreaterThan(-1)
+      const path = `'${prefix}'`
+      expect(sandbox.commands.indexOf(`fusermount3 -uz ${path} || fusermount -uz ${path}`)).toBe(
+        killed + 1,
+      )
+      expect(sandbox.table.get(prefix)?.[0]).not.toBe(sources[i])
+    }
+    expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+    expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+    await ws.close()
+  })
+
+  it('lets go of a pipe stop and an unmount that never answer', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.hangStop = true
+      sandbox.hangUnmount = true
+      sandbox.connectionLost()
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      await ws.close()
+      expect(sandbox.stopped).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      expect(warn).toHaveBeenCalledWith(
+        'fake: unmounting /data in the machine failed:',
+        expect.anything(),
+      )
+      expect(warn).toHaveBeenCalledWith(
+        'fake: ending the file server for /data failed:',
+        expect.anything(),
+      )
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
   })
 
   it('stops a pipe whose unmount failed', async () => {
