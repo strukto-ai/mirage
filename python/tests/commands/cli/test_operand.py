@@ -140,6 +140,7 @@ def test_json_object_without_an_operand_is_empty():
         (["[1]"], "JSON must be an object"),
         (['{"id": 9007199254740993}'], "invalid JSON"),
         (['{"n": 1e20}'], "invalid JSON"),
+        (["[" * 100_000 + "]" * 100_000], "invalid JSON"),
     ],
 )
 def test_json_object_refuses(texts: list[str], reason: str):
@@ -207,6 +208,16 @@ def test_flag_object_takes_the_last_spelling_of_a_boolean(
     assert flag_object(INPUTS, _view(*typed), []) == {"isDraft": value}
 
 
+@pytest.mark.parametrize("word, value", [("true", True), ("false", False)])
+def test_flag_object_reads_a_boolean_without_a_negation_by_its_word(
+    word: str, value: bool
+):
+    inputs = (FlagInput("--draft", "isDraft", "bool"),)
+    assert flag_object(inputs, _view(("draft", word)), []) == {
+        "isDraft": value
+    }
+
+
 @pytest.mark.parametrize(
     "inputs, typed, texts, reason",
     [
@@ -224,12 +235,6 @@ def test_flag_object_takes_the_last_spelling_of_a_boolean(
             (),
             [],
             "option '--draft' or '--no-draft' is required",
-        ),
-        (
-            (FlagInput("--draft", "d", "bool", required=True),),
-            (),
-            [],
-            "option '--draft' is required",
         ),
         (
             INPUTS,

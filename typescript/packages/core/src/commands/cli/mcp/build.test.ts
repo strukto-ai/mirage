@@ -255,6 +255,17 @@ describe('buildCli with flags', () => {
     expect(leaf?.arguments.map((a) => [a.names, a.required])).toEqual([[['--name'], true]])
   })
 
+  it('keeps the JSON string for a composed schema', () => {
+    const search: MCPTool = {
+      name: 'search',
+      description: 'Search.',
+      inputSchema: { type: 'object', allOf: [{ properties: { query: { type: 'string' } } }] },
+      annotations: {},
+    }
+    const leaf = buildCli({ title: 'Items', tools: [search], flags: true }).spec.subcommands[0]
+    expect(leaf?.arguments.map((a) => [a.names, a.nargs])).toEqual([[['JSON'], '?']])
+  })
+
   it('refuses an argument with no option name', () => {
     const odd: MCPTool = {
       name: 'odd',

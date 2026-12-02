@@ -25,6 +25,7 @@ from mirage.commands.cli.source import (
     flag_leaf,
     inputs_note,
     json_leaf,
+    takes_flags,
 )
 from mirage.commands.cli.types import CLI, CLIHandler, FlagInput
 from mirage.commands.spec.types import CommandSpec
@@ -59,8 +60,9 @@ def leaf(
     tool: MCPTool, flags: bool = False
 ) -> tuple[CommandSpec, tuple[FlagInput, ...] | None]:
     """One tool's subcommand: its first line, the rest and its schema,
-    taking one JSON object, or with ``flags`` one option per argument;
-    and its options, None for the JSON object.
+    taking one JSON object, or with ``flags`` one option per argument
+    unless its schema is composed; and its options, None for the JSON
+    object.
 
     Args:
         tool (MCPTool): the tool.
@@ -70,7 +72,7 @@ def leaf(
         MCPToolsError: an argument has no usable option name.
     """
     name = command_name(tool.name)
-    if not flags:
+    if not flags or not takes_flags(tool.input_schema):
         spec = json_leaf(
             name,
             tool.description,

@@ -108,7 +108,7 @@ def _json_value(text: str) -> JsonValue:
             parse_float=_finite,
             parse_int=_whole,
         )
-    except ValueError:
+    except (ValueError, RecursionError):
         # The parser's own wording differs by host, so neither host prints it.
         raise ValueError("invalid JSON") from None
     return value
@@ -127,6 +127,8 @@ def _flag_value(kind: FlagKind, text: str) -> JsonValue:
         return _finite(text)
     if kind == "json":
         return _json_value(text)
+    if kind == "bool":
+        return text == "true"
     return text
 
 
@@ -137,7 +139,8 @@ def flag_object(
     schema spells each property; an option left out sets nothing.
 
     A boolean is true by its option and false by its ``--no-`` option,
-    the last one typed winning; a repeated option is a list.
+    the last one typed winning, or reads ``true`` or ``false`` where it
+    has no ``--no-`` option; a repeated option is a list.
 
     Args:
         inputs (Sequence[FlagInput]): the leaf's options.
@@ -153,20 +156,14 @@ def flag_object(
     arguments: dict[str, JsonValue] = {}
     for flag in inputs:
         dest = flag_kwarg_name(flag.option)
-        if flag.kind == "bool":
-            names = [dest]
-            if flag.negation is not None:
-                names.append(flag_kwarg_name(flag.negation))
-            typed = flags.occurrences(*names)
+        if flag.negation is not None:
+            typed = flags.occurrences(dest, flag_kwarg_name(flag.negation))
             if typed:
                 arguments[flag.key] = typed[-1][0] == dest
             elif flag.required:
-                spelled = (
-                    f"'{flag.option}'"
-                    if flag.negation is None
-                    else f"'{flag.option}' or '{flag.negation}'"
+                raise ValueError(
+                    f"option '{flag.option}' or '{flag.negation}' is required"
                 )
-                raise ValueError(f"option {spelled} is required")
             continue
         words = flags.as_list(dest)
         if not words:

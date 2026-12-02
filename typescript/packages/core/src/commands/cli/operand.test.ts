@@ -186,6 +186,14 @@ describe('flagObject', () => {
   })
 
   it.each([
+    ['true', true],
+    ['false', false],
+  ])('reads a boolean without a negation by its word (%s)', (word, value) => {
+    const inputs = [input('--draft', 'isDraft', 'bool')]
+    expect(flagObject(inputs, view(['draft', word]), [])).toEqual({ isDraft: value })
+  })
+
+  it.each([
     [
       [
         ['draft', true],
@@ -212,7 +220,6 @@ describe('flagObject', () => {
       [],
       "option '--draft' or '--no-draft' is required",
     ],
-    [[input('--draft', 'd', 'bool', { required: true })], [], [], "option '--draft' is required"],
     [
       INPUTS,
       [['count', '9007199254740993']],

@@ -86,6 +86,15 @@ export function inputsNote(flags: boolean): string {
 }
 
 /**
+ * Whether an object's arguments are its root `properties`, so each can become
+ * a flag; a schema composed with `allOf`, `anyOf`, `oneOf`, `not` or `$ref`
+ * keeps its single JSON string.
+ */
+export function takesFlags(schema: Readonly<Record<string, JsonValue>>): boolean {
+  return !['allOf', 'anyOf', 'oneOf', 'not', '$ref'].some((key) => key in schema)
+}
+
+/**
  * The one schema a value matches once null is set aside: the only other
  * `anyOf` or `oneOf` branch, or the only other type of a type list; null for
  * a union of several.
@@ -119,12 +128,9 @@ function flagType(schema: unknown): [FlagKind, boolean, string[]] {
   const plain = nonNull(schema)
   if (plain === null) return ['json', false, []]
   const kind = plain.type
-  const enumed = plain.enum
-  const strings = Array.isArray(enumed)
-    ? enumed.filter((item): item is string => typeof item === 'string')
-    : []
-  const choices =
-    Array.isArray(enumed) && enumed.length > 0 && strings.length === enumed.length ? strings : []
+  const members = Array.isArray(plain.enum) ? plain.enum.filter((item) => item !== null) : []
+  const strings = members.filter((item): item is string => typeof item === 'string')
+  const choices = members.length > 0 && strings.length === members.length ? strings : []
   if (kind === 'array') {
     const [item, many, inner] = flagType(plain.items)
     if (many || item === 'bool' || item === 'json') return ['json', false, []]
@@ -185,9 +191,10 @@ function flagHelp(schema: unknown): string | null {
  * A property's option is its name in dashed words (`pull_number` and
  * `pullNumber` read `--pull-number`), or, where two would read as one
  * option, each its own name.
- * A boolean also takes `--no-<name>`, a list of scalars repeats, and an
- * object or a union takes JSON text, whose schemas the epilog shows. Long
- * options are never abbreviated. Throws when a property has no usable
+ * A boolean also takes `--no-<name>`, or `true` or `false` where another
+ * property holds that name; a list of scalars repeats, and an object or a
+ * union takes JSON text, whose schemas the epilog shows. Long options are
+ * never abbreviated. Throws when a property has no usable
  * option name.
  */
 export function flagLeaf(
@@ -214,14 +221,14 @@ export function flagLeaf(
     const option = options[index] ?? ''
     const [kind, many, choices] = flagType(prop)
     const help = flagHelp(prop)
-    if (kind === 'bool') {
-      let negation: string | null = `--no-${option.slice(2)}`
-      if (taken.has(flagKwargName(negation))) negation = null
-      else taken.add(flagKwargName(negation))
-      args.push(new Argument(option, { action: 'store_true', help }))
-      if (negation !== null) {
-        args.push(new Argument(negation, { action: 'store_true', help: `set ${option} to false` }))
-      }
+    const negation = `--no-${option.slice(2)}`
+    if (kind === 'bool' && !taken.has(flagKwargName(negation))) {
+      taken.add(flagKwargName(negation))
+      const text = required.has(key)
+        ? `${help ?? ''} (required: ${option} or ${negation})`.trim()
+        : help
+      args.push(new Argument(option, { action: 'store_true', help: text }))
+      args.push(new Argument(negation, { action: 'store_true', help: `set ${option} to false` }))
       inputs.push({ option, key, kind, many: false, negation, required: required.has(key) })
       return
     }
@@ -231,7 +238,7 @@ export function flagLeaf(
       new Argument(option, {
         type,
         action: many ? 'append' : 'store',
-        choices,
+        choices: kind === 'bool' ? ['true', 'false'] : choices,
         required: required.has(key),
         metavar: kind === 'json' ? 'JSON' : null,
         help,
