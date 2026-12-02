@@ -77,6 +77,7 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
+import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
 import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
@@ -1300,38 +1301,43 @@ async function executeNodeBody(
       return sink === undefined ? ran : await drained(sink, ...ran)
     } catch (err) {
       // SIGPIPE ends a program alone; a builtin or a function writes as the
-      // shell, which dies, unless the shell ignores PIPE: then the write
-      // fails, the command says so and ends with 1, and the shell goes on.
-      // What the head expanded to decides (`$cmd` naming printf is the
-      // shell's); a command that never expanded (an alias) leaves it to its
-      // caller.
+      // shell, which dies. When the shell ignores PIPE the write fails
+      // instead: a builtin says so as the shell and ends with 1, a program
+      // in its own words with its own status (`brokenPipe`), and the shell
+      // goes on. What the head expanded to decides (`$cmd` naming printf is
+      // the shell's); a command that never expanded (an alias) leaves it to
+      // its caller.
       if (!(err instanceof PipeClosed) || expanded.words === null) throw err
-      if (!forks(node, session, expanded.words)) {
-        if (!ignoredSignals(session).has(SIGPIPE)) throw err
-        const failed: [ByteSource | null, IOResult, ExecutionNode] = [
+      const program = forks(node, session, expanded.words)
+      if (!ignoredSignals(session).has(SIGPIPE)) {
+        if (!program) throw err
+        return [
           null,
-          new IOResult({
-            exitCode: 1,
-            stderr: builtinError(expanded.words[0] ?? '', 'write error: Broken pipe'),
-          }),
-          new ExecutionNode({ command: getText(node), exitCode: 1 }),
+          new IOResult({ exitCode: SIGPIPE_STATUS }),
+          new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
         ]
-        if (sink === undefined) return failed
-        try {
-          return await drained(sink, ...failed)
-        } catch (error) {
-          if (!(error instanceof PipeClosed)) throw error
-          // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
-          // is lost, as bash's is, and it fails with 1.
-          console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
-          return [null, new IOResult({ exitCode: 1 }), failed[2]]
-        }
       }
-      return [
+      const [stderr, status] = program
+        ? brokenPipe(expanded.words, session)
+        : [
+            builtinError(writerWords(expanded.words, session)[0] ?? '', 'write error: Broken pipe'),
+            1,
+          ]
+      const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
-        new IOResult({ exitCode: SIGPIPE_STATUS }),
-        new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
+        new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),
+        new ExecutionNode({ command: getText(node), exitCode: status }),
       ]
+      if (sink === undefined) return failed
+      try {
+        return await drained(sink, ...failed)
+      } catch (error) {
+        if (!(error instanceof PipeClosed)) throw error
+        // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
+        // is lost, as bash's is.
+        console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
+        return [null, new IOResult({ exitCode: status }), failed[2]]
+      }
     }
   }
 

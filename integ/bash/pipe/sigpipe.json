@@ -98,11 +98,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
+      "command": "seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; printf '%s\\n' $(seq 30000) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 seq 100000 | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; timeout 5 false | true; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; for w in yes 'seq 100000' 'nice seq 100000' 'env seq 100000' 'timeout 5 seq 100000'; do $w | head -1 >/dev/null; echo \"${PIPESTATUS[*]}\"; done)",
       "expect": {
         "exit": 0,
-        "stdout": "141 0\n",
-        "stderr": ""
+        "stdout": "141 0\n141 0\n141 0\n1 0\n1 0\n1 0\n1 0\n1 0\n1 0\n",
+        "stderr": "yes: standard output: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\nseq: write error: Broken pipe\n"
       }
     },
     {

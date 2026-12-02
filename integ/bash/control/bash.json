@@ -133,11 +133,11 @@
         "databricks-prefix",
         "sharepoint-prefix"
       ],
-      "command": "echo hi | bash -c 'cat'; printf 'read x\\nhello\\necho \"got $x\"\\ncat\\nrest\\n' | bash; printf 'trap \"echo bye\" EXIT\\necho a\\nfi\\necho b\\n' | bash; echo rc=$?; printf 'false\\n\\n' | bash; echo rc=$?",
+      "command": "echo hi | bash -c 'cat'; printf 'read x\\nhello\\necho \"got $x\"\\ncat\\nrest\\n' | bash; printf 'trap \"echo bye\" EXIT\\necho a\\nfi\\necho b\\n' | bash; echo rc=$?; printf 'false\\n\\n' | bash; echo rc=$?; printf 'x=$(cat <<E\\nhi\\nF)\\necho \"[$x]\"\\n' | bash; echo rc=$?; printf 'x=$(cat <<E)\\nhi\\nE\\necho \"[$x]\"\\n' | bash",
       "expect": {
         "exit": 0,
-        "stdout": "hi\ngot hello\nrest\na\nbye\nrc=2\nrc=1\n",
-        "stderr": "bash: line 3: syntax error near unexpected token `fi'\nbash: line 3: `fi'\n"
+        "stdout": "hi\ngot hello\nrest\na\nbye\nrc=2\nrc=1\nrc=2\n[hi]\n",
+        "stderr": "bash: line 3: syntax error near unexpected token `fi'\nbash: line 3: `fi'\nbash: line 4: warning: here-document at line 1 delimited by end-of-file (wanted `E')\nbash: line 5: unexpected EOF while looking for matching `)'\nbash: line 1: warning: command substitution: 1 unterminated here-document\n"
       }
     },
     {

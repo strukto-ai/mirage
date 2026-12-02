@@ -35,10 +35,12 @@ from mirage.io.types import ByteSource
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
-from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP
+from mirage.shell.constants import NOT_FOUND_STATUS, SIGHUP, SIGPIPE
 from mirage.shell.join import shell_join
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
+from mirage.workspace.executor.broken_pipe import broken_pipe
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.lookup.constants import (
     DEFAULT_NICENESS,
@@ -69,6 +71,7 @@ def _run_program(
     traits: ProcessTraits,
     warned: str = "",
     sink: JobConsole | None = None,
+    broken: tuple[bytes, int] | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a wrapper's program in Mirage, as the program it execs, its
     output handed over as it runs: the process it runs as, and all it
@@ -84,6 +87,9 @@ def _run_program(
         traits (ProcessTraits): what the wrappers around it changed.
         warned (str): what the wrapper says before it runs the program.
         sink (JobConsole | None): where the wrapper's statement writes.
+        broken (tuple[bytes, int] | None): what the program says and ends
+            with when its reader leaves first and its shell ignores
+            SIGPIPE (``broken_pipe``).
     """
     node = ExecutionNode(command=name)
 
@@ -108,7 +114,7 @@ def _run_program(
         node.exit_code = ran.exit_code
         return IOResult(exit_code=ran.exit_code)
 
-    stdout, io = line_output(run, sink=sink)
+    stdout, io = line_output(run, sink=sink, broken=broken)
     return stdout, io, node
 
 
@@ -187,7 +193,17 @@ async def handle_wrapper(
     ):
         traits = dataclasses.replace(traits, leads=False)
     return _run_program(
-        execute_fn, name, line, session, stdin, traits, warned, sink
+        execute_fn,
+        name,
+        line,
+        session,
+        stdin,
+        traits,
+        warned,
+        sink,
+        broken_pipe(args[answer.runs_from :], session)
+        if SIGPIPE in ignored_signals(session)
+        else None,
     )
 
 

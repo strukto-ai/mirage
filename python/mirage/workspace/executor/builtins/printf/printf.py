@@ -13,12 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import aclosing
 
 from mirage.commands.spec.usage import usage_hint
 from mirage.context import is_program_invocation
 from mirage.io import IOResult
+from mirage.io.stream import OutputStream
 from mirage.io.types import ByteSource
 from mirage.policy import PolicyDenied
 from mirage.shell.bytes import decode_text, encode_text, utf8_locale
@@ -179,7 +180,10 @@ def _printed(
     fmt: str, args: list[str], program: bool, posix: bool, utf8: bool
 ) -> Result:
     """``printf`` to stdout: the output streams as the engine drains it,
-    and the status and stderr settle once it ends.
+    and the status and stderr settle once it ends. It reads nothing to
+    make its bytes, so a pipe takes what fits in its buffer as bash's
+    builtin writes it, and a reader that left fails the write after
+    (``OutputStream.eager``).
 
     Args:
         fmt (str): the format.
@@ -193,7 +197,7 @@ def _printed(
     voice = shell_voice()
     said: list[bytes] = []
 
-    async def output() -> AsyncIterator[bytes]:
+    async def output() -> AsyncGenerator[bytes, None]:
         try:
             async with aclosing(
                 printf_output(fmt, args, io, program, posix, utf8, voice, said)
@@ -204,7 +208,8 @@ def _printed(
             node.exit_code = io.exit_code
             node.stderr = b"".join(said)
 
-    return output(), io, node
+    stream = output()
+    return OutputStream(stream, stream.aclose, eager=True), io, node
 
 
 async def printf_builtin(call: BuiltinCall) -> Result:
