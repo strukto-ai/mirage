@@ -1209,6 +1209,14 @@ class MountRegistry:
         self._anchor = entry
         self._rows = None
 
+    def is_anchor(self, entry: MountEntry) -> bool:
+        """Whether `entry` is the root the workspace added (``anchor_root``).
+
+        Args:
+            entry (MountEntry): the mount to ask about.
+        """
+        return entry is self._anchor
+
     @property
     def file_cache(self) -> FileCacheMixin | None:
         return self._file_cache

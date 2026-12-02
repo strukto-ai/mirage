@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from typing import Any
 
 import pytest
 
@@ -20,6 +21,7 @@ from mirage import Workspace
 from mirage.types import FileType, MountMode
 from mirage.utils.dates import epoch_to_iso
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace, NodeMeta
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.mount.namespace.store import NodeFields
@@ -584,3 +586,47 @@ async def test_session_links_answer_as_the_session_sees():
     whole = ws.namespace.session_links(ws.get_session(ws.default_session_id))
     assert dict(whole.symlink_targets()) == ws.namespace.symlink_targets()
     assert whole.is_link("/data/lnk")
+
+
+@pytest.mark.asyncio
+async def test_the_bin_link_joins_only_the_scratch_root(monkeypatch):
+    # Debian's /bin -> usr/bin joins the root the workspace adds; a VFS
+    # mounted at / keeps its own top level, and so does a mount under /bin.
+    # The choice reads the mount table alone, so loading asks no backend.
+    scratch = Workspace({"/data": RAMVFS()})
+    rooted = Workspace({"/": RAMVFS()})
+    under = Workspace({"/data": RAMVFS(), "/bin/tools": RAMVFS()})
+
+    async def unasked(
+        self: MountEntry, op: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        raise AssertionError(f"{op} reached {self.prefix}")
+
+    monkeypatch.setattr(MountEntry, "call", unasked)
+    try:
+        for ws in (scratch, rooted, under):
+            await ws.namespace.ensure_loaded()
+        assert scratch.namespace.readlink("/bin") == "usr/bin"
+        assert rooted.namespace.readlink("/bin") is None
+        assert under.namespace.readlink("/bin") is None
+    finally:
+        monkeypatch.undo()
+        for ws in (scratch, rooted, under):
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_mount_added_under_bin_is_not_hidden_by_the_link():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    user = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        assert (await ws.shell("readlink /bin")).stdout == b"usr/bin\n"
+        ws.add_mount("/bin", RAMVFS(), MountMode.WRITE)
+        said = await ws.shell("echo hi > /bin/tool; ls /bin; readlink /bin")
+        assert (said.stdout, said.exit_code) == (b"tool\n", 1)
+        await user.shell("rm /bin && ln -s usr/bin /bin")
+        user.add_mount("/bin/x", RAMVFS())
+        assert user.namespace.readlink("/bin") == "usr/bin"
+    finally:
+        await ws.close()
+        await user.close()

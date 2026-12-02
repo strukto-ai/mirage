@@ -17,6 +17,7 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { MountMode } from '../../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
+import { MountEntry } from '../mount.ts'
 import { metaFromFields, metaToFields } from './namespace.ts'
 import { RAMNamespaceStore } from './ram.ts'
 import type { NodeFields } from './store.ts'
@@ -495,5 +496,51 @@ describe('Namespace session links', () => {
     expect(whole.symlinkTargets()).toEqual(ws.namespace.symlinkTargets())
     expect(whole.isLink('/data/lnk')).toBe(true)
     await ws.close()
+  })
+})
+
+describe("Debian's /bin link", () => {
+  // Mirrors python's test_the_bin_link_joins_only_the_scratch_root: the link
+  // joins the root the workspace adds; a VFS mounted at / keeps its own top
+  // level, and so does a mount under /bin. The choice reads the mount table
+  // alone, so loading asks no backend.
+  it('joins only the scratch root', async () => {
+    const scratch = new Workspace({ '/data': new RAMVFS() })
+    const rooted = new Workspace({ '/': new RAMVFS() })
+    const under = new Workspace({ '/data': new RAMVFS(), '/bin/tools': new RAMVFS() })
+    const call = vi
+      .spyOn(MountEntry.prototype, 'call')
+      .mockRejectedValue(new Error('a backend was asked'))
+    const keyed = vi
+      .spyOn(MountEntry.prototype, 'callKeyed')
+      .mockRejectedValue(new Error('a backend was asked'))
+    try {
+      for (const ws of [scratch, rooted, under]) await ws.namespace.ensureLoaded()
+      expect(scratch.namespace.readlink('/bin')).toBe('usr/bin')
+      expect(rooted.namespace.readlink('/bin')).toBeNull()
+      expect(under.namespace.readlink('/bin')).toBeNull()
+    } finally {
+      call.mockRestore()
+      keyed.mockRestore()
+      for (const ws of [scratch, rooted, under]) await ws.close()
+    }
+  })
+
+  // Mirrors python's test_a_mount_added_under_bin_is_not_hidden_by_the_link.
+  it('does not hide a mount added under /bin', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const user = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      expect((await ws.shell('readlink /bin')).stdoutText).toBe('usr/bin\n')
+      ws.addMount('/bin', new RAMVFS(), MountMode.WRITE)
+      const said = await ws.shell('echo hi > /bin/tool; ls /bin; readlink /bin')
+      expect([said.stdoutText, said.exitCode]).toEqual(['tool\n', 1])
+      await user.shell('rm /bin && ln -s usr/bin /bin')
+      user.addMount('/bin/x', new RAMVFS())
+      expect(user.namespace.readlink('/bin')).toBe('usr/bin')
+    } finally {
+      await ws.close()
+      await user.close()
+    }
   })
 })

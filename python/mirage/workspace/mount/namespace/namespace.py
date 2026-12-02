@@ -22,7 +22,6 @@ from functools import partial
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
-from mirage.errors.constants import MISS_ERRORS
 from mirage.shell.bytes import encode_text
 from mirage.shell.constants import BIN_LINK, BIN_LINK_TARGET
 from mirage.types import (
@@ -166,6 +165,10 @@ def link_stat(name: str, meta: NodeMeta) -> FileStat:
     )
 
 
+def _at_or_under_bin(prefix: str) -> bool:
+    return (prefix.rstrip("/") + "/").startswith(BIN_LINK + "/")
+
+
 class Namespace:
     """Addressing authority: maps virtual paths to their mounts.
 
@@ -198,6 +201,7 @@ class Namespace:
         self._loaded = False
         self._load_lock = asyncio.Lock()
         self._node_writes: dict[str | None, asyncio.Future[None]] = {}
+        self._seeded_bin: NodeMeta | None = None
 
     @property
     def registry(self) -> MountRegistry:
@@ -258,49 +262,56 @@ class Namespace:
 
         A snapshot restore (``replace_nodes``) marks the table loaded, so
         snapshot state wins over whatever the store held before it. The
-        table then holds Debian's ``/bin`` link to ``usr/bin`` unless
-        something already stands there (``_bin_is_free``); the link is
-        the working copy's alone, never written to the store.
+        table then holds Debian's ``/bin`` link to ``usr/bin`` when the
+        workspace owns ``/bin`` (``_bin_is_free``); the link is the
+        working copy's alone, never written to the store.
         """
         if self._loaded:
             return
         async with self._load_lock:
             if not self._loaded:
                 entries = await self._store.load()
-                seeded = BIN_LINK not in entries and await self._bin_is_free()
                 if self._loaded:
                     return
                 self._nodes = {
                     path: NodeMeta.from_fields(entry)
                     for path, entry in entries.items()
                 }
-                if seeded:
-                    self._nodes[BIN_LINK] = NodeMeta(
+                if BIN_LINK not in entries and self._bin_is_free():
+                    self._seeded_bin = NodeMeta(
                         target=BIN_LINK_TARGET, mtime=self.clock.now()
                     )
+                    self._nodes[BIN_LINK] = self._seeded_bin
                 self._links = None
                 self._loaded = True
 
-    async def _bin_is_free(self) -> bool:
-        """Whether nothing stands at ``/bin`` for its link to hide: no
-        mount at or under it, and no entry in the mount that holds it (a
-        project mounted at ``/`` keeps its own ``bin``). A stat that
-        fails any other way leaves the link out."""
-        if any(
-            (m.prefix.rstrip("/") + "/").startswith(BIN_LINK + "/")
-            for m in self._registry.mounts()
-        ):
+    def _bin_is_free(self) -> bool:
+        """Whether the workspace owns ``/bin``, read from the mount table
+        alone so no backend is asked: no mount at or under it, and ``/``
+        is the scratch root the workspace added (a VFS mounted at ``/``
+        keeps its own top level)."""
+        if any(_at_or_under_bin(m.prefix) for m in self._registry.mounts()):
             return False
-        mount = self._registry.try_mount_for(BIN_LINK)
-        if mount is None:
-            return True
-        try:
-            await mount.call("stat", BIN_LINK)
-        except MISS_ERRORS:
-            return True
-        except Exception as exc:
-            logger.debug("namespace: /bin left unlinked: %s", exc)
-        return False
+        holder = self._registry.try_mount_for(BIN_LINK)
+        return holder is None or self._registry.is_anchor(holder)
+
+    def mount_added(self, prefix: str) -> None:
+        """Drop the ``/bin`` link this table seeded once a mount lands at
+        or under ``/bin``, so the link never hides that mount. A link the
+        user made or changed there stays.
+
+        Args:
+            prefix (str): the new mount's prefix.
+        """
+        if not _at_or_under_bin(prefix):
+            return
+        if (
+            self._seeded_bin is not None
+            and self._nodes.get(BIN_LINK) is self._seeded_bin
+        ):
+            del self._nodes[BIN_LINK]
+            self._links = None
+        self._seeded_bin = None
 
     async def replace_nodes(self, entries: dict[str, NodeMeta]) -> None:
         self._nodes = dict(entries)
