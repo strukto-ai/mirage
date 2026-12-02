@@ -366,11 +366,14 @@ def _schema(value: Any) -> dict[str, Any]:
 
 
 def _flattens(schema: Mapping[str, Any]) -> bool:
-    """Whether a body's properties become the command's own keys."""
+    """Whether a body's properties become the command's own keys: an
+    object of fixed properties, open to no other key."""
     return (
         isinstance(schema.get("properties"), dict)
         and schema.get("type", "object") == "object"
         and schema.get("additionalProperties") in (None, False)
+        and schema.get("unevaluatedProperties") in (None, False)
+        and not schema.get("patternProperties")
         and not {"allOf", "oneOf", "anyOf"} & schema.keys()
     )
 

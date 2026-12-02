@@ -103,7 +103,9 @@ $ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
 The object holds every path, query and header parameter by name, and the
 body's top-level properties beside them. A parameter whose name another
 parameter or a body property also uses is spelled `<name>__<in>`
-(`id__path`); a body that is not an object goes under `body`. `Accept`,
+(`id__path`); a body that is not an object of fixed properties (one open
+to more keys, or composed with `allOf`, `oneOf` or `anyOf`) goes under
+`body`. `Accept`,
 `Content-Type` and `Authorization` header parameters are left to the
 client. A schema longer than 16,384 characters is cut in `--help`, and the
 heading says where.

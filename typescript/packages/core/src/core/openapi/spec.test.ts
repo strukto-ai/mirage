@@ -553,6 +553,15 @@ describe('bodies the CLI cannot flatten', () => {
     expect(op.bindings.at(-1)?.location).toBe('body_whole')
   })
 
+  it.each([
+    { patternProperties: { '^x-': { type: 'string' } } },
+    { unevaluatedProperties: { type: 'string' } },
+  ])('puts a body open to more keys under body (%j)', (opening) => {
+    const doc = items()
+    Object.assign(at(doc, 'components', 'schemas', 'Item'), opening)
+    expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
+  })
+
   it('puts a body with additional properties under body', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }

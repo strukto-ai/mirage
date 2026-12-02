@@ -491,6 +491,19 @@ def test_boolean_schemas_read_as_any_value():
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        {"patternProperties": {"^x-": {"type": "string"}}},
+        {"unevaluatedProperties": {"type": "string"}},
+    ],
+)
+def test_a_body_open_to_more_keys_goes_under_body(items, opening):
+    items["components"]["schemas"]["Item"].update(opening)
+    op = _operation(items, "create-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
 def test_a_body_with_additional_properties_goes_under_body(items):
     schema = items["components"]["schemas"]["Item"]
     schema["additionalProperties"] = {"type": "string"}

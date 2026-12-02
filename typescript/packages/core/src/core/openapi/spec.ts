@@ -317,13 +317,19 @@ function unsendable(path: string, params: Doc[], content: Doc): string | null {
   return null
 }
 
-/** Whether a body's properties become the command's own keys. */
+/** Whether a schema keyword that may open an object to more keys leaves it closed. */
+function closed(extra: unknown): boolean {
+  return extra === undefined || extra === null || extra === false
+}
+
+/** Whether a body's properties become the command's own keys: an object of fixed properties, open to no other key. */
 function flattens(schema: Doc): boolean {
-  const extra = schema.additionalProperties
   return (
     isDoc(schema.properties) &&
     (schema.type ?? 'object') === 'object' &&
-    (extra === undefined || extra === null || extra === false) &&
+    closed(schema.additionalProperties) &&
+    closed(schema.unevaluatedProperties) &&
+    Object.keys(docOf(schema.patternProperties)).length === 0 &&
     !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
   )
 }
