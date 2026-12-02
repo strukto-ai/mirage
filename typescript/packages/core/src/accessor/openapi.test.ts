@@ -51,8 +51,8 @@ describe('OpenAPIAccessor', () => {
   })
 
   it.each([
-    [{ body: null }, [true, 'null']],
-    [{}, [false, '']],
+    [{ body: null }, ['application/json', 'null']],
+    [{}, [null, '']],
   ])('sends a whole body given as %j as %j', async (args, sent) => {
     const fake = await served()
     const spec = {
@@ -78,7 +78,7 @@ describe('OpenAPIAccessor', () => {
       headers: Record<string, string>
       body: string
     }
-    expect([seen.headers['content-type'] === 'application/json', seen.body]).toEqual(sent)
+    expect([seen.headers['content-type'] ?? null, seen.body]).toEqual(sent)
   })
 
   it('sends the JSON media type the spec names', async () => {

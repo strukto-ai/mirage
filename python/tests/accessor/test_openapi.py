@@ -94,7 +94,7 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
 
 @pytest.mark.parametrize(
     ("arguments", "sent"),
-    [({"body": None}, (True, "null")), ({}, (False, ""))],
+    [({"body": None}, ("application/json", "null")), ({}, (None, ""))],
 )
 @pytest.mark.asyncio
 async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
@@ -123,8 +123,7 @@ async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
         async with OpenAPIAccessor(config) as accessor:
             body, _ = await accessor.send(op, request_of(op, arguments))
     seen = json.loads(body)
-    is_json = seen["headers"].get("content-type") == "application/json"
-    assert (is_json, seen["body"]) == sent
+    assert (seen["headers"].get("content-type"), seen["body"]) == sent
 
 
 @pytest.mark.asyncio

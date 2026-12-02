@@ -37,9 +37,9 @@ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
 github meta-get-zen
 ```
 
-With a token in `auth`, select the parts you need, such as `tags: [issues,
-pulls]`. The whole GitHub spec has more than 1024 operations and is
-refused; see [What a spec must hold](#what-a-spec-must-hold).
+With a token in `auth`, select the parts you need, such as `tags: [pulls]`.
+The whole GitHub spec has more than 1024 operations and is refused; see
+[What a spec must hold](#what-a-spec-must-hold).
 
 | Config | Meaning |
 | --- | --- |
@@ -208,7 +208,7 @@ clis:
     config:
       spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
       base_url: https://api.github.com
-      tags: [issues]
+      tags: [pulls]
       auth:
         type: bearer
         token:

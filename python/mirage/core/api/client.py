@@ -575,6 +575,7 @@ async def _attempt(
     window: ByteWindow | None,
     max_body_bytes: int,
     allow_redirects: bool,
+    skip_auto_headers: tuple[str, ...],
 ) -> Any:
     if json_body_present and json_body is None:
         request = session.request(
@@ -584,6 +585,7 @@ async def _attempt(
             params=params,
             data=JsonPayload(None),
             allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     elif json_body_present:
         request = session.request(
@@ -594,6 +596,7 @@ async def _attempt(
             json=json_body,
             data=data,
             allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     else:
         request = session.request(
@@ -603,6 +606,7 @@ async def _attempt(
             params=params,
             data=data,
             allow_redirects=allow_redirects,
+            skip_auto_headers=skip_auto_headers,
         )
     async with request as resp:
         if resp.status in retry.statuses:
@@ -663,6 +667,7 @@ async def api_request(
     timeout: float = DEFAULT_TIMEOUT,
     sleep: Callable[[float], Awaitable[None]] | None = None,
     allow_redirects: bool = True,
+    skip_auto_headers: tuple[str, ...] = (),
 ) -> Any:
     """One round-trip against an HTTP API, with retry and error mapping.
 
@@ -709,6 +714,10 @@ async def api_request(
             simulated clock spends no real time; None is ``asyncio.sleep``.
         allow_redirects (bool): follow a 3xx answer; when False it comes
             back as the answer.
+        skip_auto_headers (tuple[str, ...]): headers aiohttp would add
+            on its own and must not, such as the
+            ``application/octet-stream`` Content-Type it gives a bodiless
+            POST, PUT or PATCH.
     """
 
     if max_body_bytes is None:
@@ -775,6 +784,7 @@ async def api_request(
                 window,
                 max_body_bytes,
                 allow_redirects,
+                skip_auto_headers,
             )
         except _RetryableStatus as exhausted:
             # retries ran dry: the final retryable response maps through

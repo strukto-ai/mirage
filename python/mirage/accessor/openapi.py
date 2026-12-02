@@ -140,6 +140,7 @@ class OpenAPIAccessor(SessionAccessor):
             max_body_bytes=MAX_REPLY,
             session=self.pool,
             allow_redirects=False,
+            skip_auto_headers=("Content-Type",) if data is None else (),
         )
         if 300 <= answer.status < 400:
             location = answer.headers.get("location", "")
