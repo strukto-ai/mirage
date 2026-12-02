@@ -261,7 +261,13 @@ describe('buildSource', () => {
       type: 'array',
       items: { type: 'string' },
     })
-    expect(op.bindings.at(-1)).toEqual({ key: 'body', location: 'body_whole', name: 'body', style: null, explode: false })
+    expect(op.bindings.at(-1)).toEqual({
+      key: 'body',
+      location: 'body_whole',
+      name: 'body',
+      style: null,
+      explode: false,
+    })
   })
 
   it('puts a oneOf body under body', () => {
@@ -270,7 +276,9 @@ describe('buildSource', () => {
       oneOf: [{ type: 'string' }, { type: 'integer' }],
     }
     const op = operation(doc, 'create-item')
-    expect(op.bindings).toEqual([{ key: 'body', location: 'body_whole', name: 'body', style: null, explode: false }])
+    expect(op.bindings).toEqual([
+      { key: 'body', location: 'body_whole', name: 'body', style: null, explode: false },
+    ])
     expect(op.inputSchema.required).toEqual(['body'])
   })
 
@@ -431,7 +439,9 @@ describe('refs and styles', () => {
 
   it('refuses a parameter style the CLI cannot send', () => {
     const doc = items()
-    ;(at(doc, 'paths', '/items/{id}').parameters as Doc[])[0]!.style = 'matrix'
+    const param = (at(doc, 'paths', '/items/{id}').parameters as Doc[])[0]
+    if (param === undefined) throw new Error('no parameter')
+    param.style = 'matrix'
     expect(refusal(() => buildSource(doc, ['admin']))).toBe(
       "operations that cannot become commands: replace-item (parameter 'id' in path uses style 'matrix')",
     )
@@ -445,13 +455,18 @@ describe('inputs the CLI cannot write', () => {
         '/x': {
           get: {
             summary: 's',
-            parameters: [{ name: 'filter', in: 'query', content: { 'application/json': { schema: {} } } }],
+            parameters: [
+              { name: 'filter', in: 'query', content: { 'application/json': { schema: {} } } },
+            ],
           },
         },
       },
       "get-x (parameter 'filter' in query is written as content)",
     ],
-    [{ '/x/{id}': { get: { summary: 's' } } }, "get-x-id (path placeholder 'id' has no path parameter)"],
+    [
+      { '/x/{id}': { get: { summary: 's' } } },
+      "get-x-id (path placeholder 'id' has no path parameter)",
+    ],
   ])('refuses %j', (paths, reason) => {
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
       `operations that cannot become commands: ${reason}`,

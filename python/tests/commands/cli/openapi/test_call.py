@@ -117,7 +117,9 @@ async def test_a_reply_past_the_cap_exits_1():
 @pytest.mark.asyncio
 async def test_a_binary_answer_is_printed_byte_for_byte():
     async with installed() as (ws, _):
-        result = await ws.shell("""items replace-item '{"id__path": "binary"}'""")
+        result = await ws.shell(
+            """items replace-item '{"id__path": "binary"}'"""
+        )
     assert (result.exit_code, result.stdout) == (0, BINARY)
 
 

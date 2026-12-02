@@ -99,8 +99,6 @@ def test_a_path_value_that_names_no_segment_is_refused(items, value):
     assert str(caught.value) == f"'id__path' cannot be {value!r}"
 
 
-
-
 STYLED = {
     "openapi": "3.0.0",
     "paths": {

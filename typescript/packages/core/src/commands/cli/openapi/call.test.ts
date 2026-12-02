@@ -106,7 +106,7 @@ describe('an OpenAPI operation call', () => {
   it('prints a binary answer byte for byte', async () => {
     const { ws } = await installed()
     const result = await ws.shell(`items replace-item '{"id__path": "binary"}'`)
-    expect([result.exitCode, [...(result.stdout ?? new Uint8Array())]]).toEqual([0, [...BINARY]])
+    expect([result.exitCode, [...result.stdout]]).toEqual([0, [...BINARY]])
   })
 
   it('does not follow a redirect', async () => {

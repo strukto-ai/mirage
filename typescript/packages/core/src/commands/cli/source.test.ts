@@ -56,6 +56,14 @@ describe('commandClash', () => {
   })
 
   it('passes distinct names', () => {
-    expect(commandClash([['a', 'a'], ['b', 'b']], 'tool')).toBeNull()
+    expect(
+      commandClash(
+        [
+          ['a', 'a'],
+          ['b', 'b'],
+        ],
+        'tool',
+      ),
+    ).toBeNull()
   })
 })

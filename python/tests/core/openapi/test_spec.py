@@ -385,7 +385,9 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
                             {
                                 "name": "filter",
                                 "in": "query",
-                                "content": {"application/json": {"schema": {}}},
+                                "content": {
+                                    "application/json": {"schema": {}}
+                                },
                             }
                         ],
                     }
@@ -433,7 +435,9 @@ def test_an_operation_on_another_server_is_refused(items):
     items["paths"]["/items"]["post"]["servers"] = [
         {"url": "https://uploads.example.com"}
     ]
-    items["paths"]["/items/{id}"]["servers"] = [{"url": "https://api.example.com"}]
+    items["paths"]["/items/{id}"]["servers"] = [
+        {"url": "https://api.example.com"}
+    ]
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items)
     assert str(caught.value) == (

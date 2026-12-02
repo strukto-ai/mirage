@@ -80,7 +80,10 @@ describe('OpenAPIConfig', () => {
     expect(config.headers?.['User-Agent']).toBe('agent/1.0 (ops@example.com)')
   })
 
-  it.each([{ 'bad name:': 'x' }, { 'X-Tenant': 'a\r\nX-Evil: 1' }])('refuses the headers %j', (headers) => {
-    expect(() => parseOpenAPIConfig({ ...BASE, headers })).toThrow()
-  })
+  it.each([{ 'bad name:': 'x' }, { 'X-Tenant': 'a\r\nX-Evil: 1' }])(
+    'refuses the headers %j',
+    (headers) => {
+      expect(() => parseOpenAPIConfig({ ...BASE, headers })).toThrow()
+    },
+  )
 })

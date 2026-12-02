@@ -161,7 +161,11 @@ export async function servedOpenapi(): Promise<FakeAPI> {
   fake.specUrl = `${fake.url}/openapi.json`
   fake.close = async () => {
     http.closeAllConnections()
-    await new Promise<void>((resolve) => http.close(() => resolve()))
+    await new Promise<void>((resolve) =>
+      http.close(() => {
+        resolve()
+      }),
+    )
   }
   return fake
 }

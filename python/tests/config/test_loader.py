@@ -22,7 +22,6 @@ from pathlib import Path
 import pytest
 
 from mirage import MountBackend, MountMode, Workspace
-from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index import IndexConfig, RedisIndexConfig
 from mirage.commands.cli.mcp import MCPToolsError
@@ -39,6 +38,7 @@ from mirage.config import (
     load_config,
     resolve_secrets,
 )
+from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.execution.ram import RAMExecutionStore
 from mirage.execution.redis import RedisExecutionStore
 from mirage.io.memory import MAX_MEMORY
@@ -66,9 +66,9 @@ from mirage.workspace.store import (
     RAMWorkspaceStateStore,
     RedisWorkspaceStateStore,
 )
+from tests.fixtures.mcp_server import TOKEN, served_mcp
 from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import served_openapi
-from tests.fixtures.mcp_server import TOKEN, served_mcp
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
