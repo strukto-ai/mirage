@@ -516,6 +516,9 @@ impl<'a> Compiler<'a> {
                     let arr = self.arr(name);
                     self.key(subs);
                     self.emit(Op::Dup);
+                    self.emit(Op::Dup);
+                    self.emit(Op::LoadElem(arr));
+                    self.emit(Op::Pop);
                     self.expr(value);
                     self.emit(Op::Swap);
                     self.emit(Op::LoadElem(arr));
