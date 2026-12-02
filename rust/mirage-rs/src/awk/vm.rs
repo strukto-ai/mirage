@@ -2622,14 +2622,15 @@ impl Machine {
         let record = (count == 0).then(|| self.record.text());
         let body = match record {
             Some(text) => text.len(),
-            None => {
-                args.iter()
-                    .map(|value| value.text().map_or(0, |text| text.len()))
-                    .sum::<usize>()
-                    + ofs.len() * count.saturating_sub(1)
-            }
+            None => args
+                .iter()
+                .map(|value| value.text().map_or(0, |text| text.len()))
+                .fold(
+                    ofs.len().saturating_mul(count.saturating_sub(1)),
+                    usize::saturating_add,
+                ),
         };
-        let len = body + ors.len();
+        let len = body.saturating_add(ors.len());
         let cost = len as u64 + 16 * (count.max(1) as u64 + 1);
         if len > MAX_HELD || *work < cost {
             return false;
