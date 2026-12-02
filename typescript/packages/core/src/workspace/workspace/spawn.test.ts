@@ -35,8 +35,12 @@ it('preserves literal argv and uses the admission gate', async () => {
 it('drains stdin and stdout concurrently and isolates cwd', async () => {
   const ws = new Workspace({}, { machines: [] })
   try {
-    const data = new TextEncoder().encode('x'.repeat(300000))
-    expect((await ws.spawn({ argv: ['cat'] }).communicate(data)).stdout).toEqual(data)
+    // toEqual walks a typed array one element at a time, 200 ms for these
+    // bytes here and past the 5 s timeout on a loaded runner; text compares
+    // natively.
+    const text = 'x'.repeat(300000)
+    const piped = await ws.spawn({ argv: ['cat'] }).communicate(new TextEncoder().encode(text))
+    expect(new TextDecoder().decode(piped.stdout)).toBe(text)
     const result = await ws
       .spawn({ argv: ['pwd'], cwd: PathSpec.fromStrPath('/tmp') })
       .communicate()
