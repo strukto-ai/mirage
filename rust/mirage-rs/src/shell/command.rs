@@ -745,7 +745,7 @@ impl Parser<'_> {
         }
         if !matches!(
             self.s.get(end),
-            None | Some(b' ' | b'\t' | b'\r' | b'\n' | b';' | b'&' | b'|' | b')' | b'<' | b'>')
+            None | Some(b' ' | b'\t' | b'\n' | b';' | b'&' | b'|' | b')' | b'<' | b'>')
         ) {
             return None;
         }

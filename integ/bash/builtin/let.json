@@ -98,11 +98,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "let; echo rc=$?; let 'lca=1+'; echo rc=$?",
+      "command": "let; echo rc=$?; let 'lca=1+'; echo rc=$?; let 'lcb=1+2 @'; echo \"[$lcb] rc=$?\"; let 'lcc=5, lcd=1 @'; echo \"[$lcc][$lcd]\"; let 'lce=(1) @'; echo \"[$lce]\"",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\nrc=1\n",
-        "stderr": "bash: line 1: let: expression expected\nbash: line 1: let: lca=1+: syntax error: operand expected (error token is \"+\")\n"
+        "stdout": "rc=1\nrc=1\n[] rc=1\n[5][]\n[]\n",
+        "stderr": "bash: line 1: let: expression expected\nbash: line 1: let: lca=1+: syntax error: operand expected (error token is \"+\")\nbash: line 1: let: lcb=1+2 @: syntax error: invalid arithmetic operator (error token is \"@\")\nbash: line 1: let: lcc=5, lcd=1 @: syntax error: invalid arithmetic operator (error token is \"@\")\nbash: line 1: let: lce=(1) @: syntax error: operand expected (error token is \"@\")\n"
       }
     },
     {

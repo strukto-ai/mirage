@@ -1045,8 +1045,6 @@ impl Parser<'_> {
                 self.i += 1;
             } else if byte == b'\\' && self.at(1) == b'\n' {
                 self.i += 2;
-            } else if byte == b'\\' && self.at(1) == b'\r' && self.at(2) == b'\n' {
-                self.i += 3;
             } else if byte == b'#' {
                 self.comment();
             } else {
