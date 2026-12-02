@@ -603,6 +603,9 @@ export class MachineMounts {
   private readonly directories = new Map<string, { row: MountRow | null; directory: boolean }>()
   // Each kill of an ended server's sshfs still running, which close stops.
   private readonly kills = new Set<AbortController>()
+  // Each source a lost connection cut, with its prefix, until its kill went
+  // through.
+  private readonly cut = new Map<string, string>()
   // When each served sshfs source's mount began keeping answers, so a change
   // made before it is not waited out.
   private since = new Map<string, number>()
@@ -854,8 +857,10 @@ export class MachineMounts {
   disconnected(): void {
     this.seen = null
     for (const [prefix, entry] of this.served) {
+      if (entry.cut) continue
       entry.ended = true
       entry.cut = true
+      this.cut.set(entry.source, prefix)
       void this.end(prefix, entry, true)
     }
   }
@@ -1226,6 +1231,7 @@ export class MachineMounts {
   ): Promise<void> {
     this.under.set(prefix, JSON.stringify(present.get(prefix) ?? null))
     const [old, kind] = present.get(prefix) ?? ['', '']
+    await this.killCut(prefix)
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
     else if (SERVED_KINDS.has(kind))
@@ -1475,7 +1481,8 @@ export class MachineMounts {
    * ended is killed first: it is blocked on a pipe nobody answers, and a
    * lazy unmount alone leaves it so. Each command is let go
    * after `UNMOUNT_WAIT_SECONDS`, warning. A cut server's end began as the
-   * connection went, and the line never waits on it.
+   * connection went, and the line never waits on it. A kill not gone
+   * through leaves the source cut for the next serve of `prefix` or close.
    */
   private async drop(
     prefix: string,
@@ -1486,16 +1493,45 @@ export class MachineMounts {
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
-    if (present.get(prefix)?.[0] === entry.source) {
-      if (entry.cut) {
-        await this.tearDown(
-          this.killLine(entry.source),
-          `killing the ${this.program} for ${prefix}`,
-        )
-      }
+    if (entry.cut) await this.killCut(prefix)
+    if (present.get(prefix)?.[0] === entry.source)
       await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
-    }
     if (!entry.cut) await this.end(prefix, entry)
+  }
+
+  /**
+   * Kill the sshfs serving `source`, let go after `UNMOUNT_WAIT_SECONDS`,
+   * warning when it fails. Mirrors Python's `MachineMounts._kill`.
+   *
+   * @param prefix the served mountpoint, for the warning.
+   * @param source the sshfs's source.
+   * @returns whether the kill went through.
+   */
+  private async kill(prefix: string, source: string): Promise<boolean> {
+    const what = `killing the ${this.program} for ${prefix}`
+    const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
+    try {
+      const killed = await abortable(this.run(this.killLine(source), deadline), deadline)
+      if (killed.exitCode === 0) return true
+      console.warn(`${this.provider}: ${what} failed: ${said(killed.stderr)}`)
+    } catch (err) {
+      console.warn(`${this.provider}: ${what} failed:`, err)
+    }
+    return false
+  }
+
+  /**
+   * Kill each sshfs or mirage-fuse a lost connection cut that served
+   * `prefix`, and forget it once its kill went through; one not gone
+   * through is tried again by the next serve of `prefix` or by close.
+   * Mirrors Python's `MachineMounts._kill_cut`.
+   *
+   * @param prefix the served mountpoint.
+   */
+  private async killCut(prefix: string): Promise<void> {
+    for (const [source, at] of [...this.cut]) {
+      if (at === prefix && (await this.kill(prefix, source))) this.cut.delete(source)
+    }
   }
 
   /**
@@ -1545,7 +1581,7 @@ export class MachineMounts {
 
   private async unmount(): Promise<void> {
     let present = new Map<string, [string, string]>()
-    if (this.served.size > 0) {
+    if (this.served.size > 0 || this.cut.size > 0) {
       try {
         const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
         present = await abortable(this.table(deadline), deadline)
@@ -1554,10 +1590,25 @@ export class MachineMounts {
           `${this.provider}: reading the mount table to unmount failed; unmounting every served prefix:`,
           err,
         )
-        present = new Map([...this.served].map(([p, entry]) => [p, [entry.source, this.kind]]))
+        present = new Map([
+          ...[...this.cut].map(([source, p]): [string, [string, string]] => [
+            p,
+            [source, this.kind],
+          ]),
+          ...[...this.served].map(([p, entry]): [string, [string, string]] => [
+            p,
+            [entry.source, this.kind],
+          ]),
+        ])
       }
     }
     for (const prefix of [...this.served.keys()]) await this.drop(prefix, present)
+    for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints)) {
+      const stale = this.cut.has(present.get(prefix)?.[0] ?? '')
+      await this.killCut(prefix)
+      if (stale)
+        await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
+    }
     this.seen = null
   }
 }
