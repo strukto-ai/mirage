@@ -62,6 +62,31 @@ issues search-issues --help
 issues search-issues '{"query": "login bug"}'
 ```
 
+## Flat
+
+With `flat: true`, each tool is a command of its own. `issues` then names the
+entry, for snapshots and clone overrides, and runs nothing:
+
+```yaml
+clis:
+  issues:
+    cli: mcp
+    flat: true
+    machine: in_process
+    config:
+      url: https://mcp.example.com/mcp
+```
+
+```bash
+search-issues --help
+search-issues '{"query": "login bug"}'
+```
+
+`/SKILL.md` lists each command with the first line of its description, and
+`--help` shows the rest and the JSON schema of its arguments. In code, pass
+`replace(await mcp_cli(config), flat=True)` in Python or
+`new CLI({ ...(await mcpCli(config)), flat: true })` in TypeScript.
+
 ## SDK guides
 
 <CardGroup cols={2}>

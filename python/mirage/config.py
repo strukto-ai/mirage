@@ -15,6 +15,7 @@
 import os
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -286,7 +287,8 @@ class CLIBlock(BaseModel):
     ``config`` validates through the spec's
     ``config_model`` at install time (fail loud). A CLI never takes a
     mode and never shares a mount's credentials: a binary has no mode,
-    the credential does.
+    the credential does. ``flat`` installs each of the CLI's
+    subcommands as a command of its own, the key then naming the entry.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -296,11 +298,14 @@ class CLIBlock(BaseModel):
     machine: str
     runtime: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
+    flat: bool = False
 
     @model_validator(mode="after")
     def _v_handler(self) -> "CLIBlock":
         if (self.cli is None) == (self.script is None):
             raise ValueError("a clis entry takes exactly one of cli or script")
+        if self.flat and self.script is not None:
+            raise ValueError("a script entry cannot be flat")
         refused = placement_error(
             self.machine, self.runtime, self.script is not None
         )
@@ -649,13 +654,14 @@ def _build_cli_entries(
             f"clis entries {missing!r} are built from their MCP "
             "server: pass mcp_clis=await build_mcp_clis(config)"
         )
-    return {
-        name: (
-            built[name] if block.cli == MCP_CLI else _cli_entry(name, block),
-            dict(block.config),
-        )
-        for name, block in blocks.items()
-    }
+    entries: dict[str, tuple[str | CLI, dict[str, Any]]] = {}
+    for name, block in blocks.items():
+        entry = built[name] if block.cli == MCP_CLI else _cli_entry(name, block)
+        if block.flat:
+            tree = entry if isinstance(entry, CLI) else cli_spec_for(entry)
+            entry = replace(tree, flat=True)
+        entries[name] = (entry, dict(block.config))
+    return entries
 
 
 def expand_mounts(mounts: dict[str, Any]) -> dict[str, Any]:

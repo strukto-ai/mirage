@@ -29,6 +29,7 @@ from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
 from mirage.commands.cli import mcp
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
@@ -262,6 +263,8 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
         }
         entry[CLIKey.MACHINE] = install.cli.machine
         entry[CLIKey.RUNTIME] = install.cli.runtime
+    if install.cli.flat:
+        entry[CLIKey.FLAT] = True
     source = install.cli.mcp
     if source is not None:
         entry[CLIKey.MCP] = {
@@ -291,9 +294,10 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
             rather than carried to the selector, which would report the
             workspace's machines for a language that never existed.
     """
+    flat = bool(entry.get(CLIKey.FLAT))
     source = entry.get(CLIKey.MCP)
     if isinstance(source, dict):
-        return mcp.build_cli(
+        built = mcp.build_cli(
             MCPSource(
                 title=str(source[MCPKey.TITLE]),
                 tools=tuple(
@@ -307,9 +311,11 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                 ),
             )
         )
+        return replace(built, flat=True) if flat else built
     script = entry.get(CLIKey.SCRIPT)
     if not isinstance(script, dict):
-        return str(entry[CLIKey.SPEC])
+        key = str(entry[CLIKey.SPEC])
+        return replace(cli_spec_for(key), flat=True) if flat else key
     name = str(entry[CLIKey.SPEC])
     language = script.get(ScriptKey.LANGUAGE)
     if language not in get_args(Language):

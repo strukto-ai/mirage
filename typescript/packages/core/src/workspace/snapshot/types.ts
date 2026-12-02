@@ -115,6 +115,8 @@ export interface CLISnapshot {
   }
   machine?: string
   runtime?: string | null
+  /** Present for a flat install, whose subcommands are each a command of their own. */
+  flat?: boolean
   /** The tool list an MCP install was built from, so a load rebuilds it without the server. */
   mcp?: {
     title: string

@@ -118,6 +118,7 @@ export const CLIKey = Object.freeze({
   MACHINE: 'machine',
   RUNTIME: 'runtime',
   MCP: 'mcp',
+  FLAT: 'flat',
 } as const)
 
 export const ScriptKey = Object.freeze({

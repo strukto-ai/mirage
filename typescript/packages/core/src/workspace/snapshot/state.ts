@@ -19,7 +19,8 @@ import type { FileCacheMixin } from '../../cache/file/mixin.ts'
 import { RAMFileCacheStore } from '../../cache/file/ram.ts'
 import { tokenOrNull } from '../../cache/file/utils.ts'
 import { buildCli } from '../../commands/cli/mcp/build.ts'
-import { CLI } from '../../commands/cli/types.ts'
+import { cliSpecFor } from '../../commands/cli/specs.ts'
+import { CLI, type CLIInit } from '../../commands/cli/types.ts'
 import { CommandSpec } from '../../commands/spec/types.ts'
 import { IOConfig } from '../../io/config.ts'
 import { MAX_BODY_BYTES, MAX_MEMORY } from '../../io/memory.ts'
@@ -281,9 +282,10 @@ export async function toStateDict(ws: WorkspaceLike): Promise<WorkspaceStateDict
  * for a language that never existed.
  */
 function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
+  const flat = entry.flat === true
   const source = entry.mcp
   if (source !== undefined) {
-    return buildCli({
+    const built = buildCli({
       title: source[MCPKey.TITLE],
       tools: source[MCPKey.TOOLS].map((tool) => ({
         name: tool[MCPKey.NAME],
@@ -292,8 +294,14 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
         annotations: tool[MCPKey.ANNOTATIONS],
       })),
     })
+    const tree: CLIInit = built
+    return flat ? new CLI({ ...tree, flat: true }) : built
   }
-  if (entry.script === undefined) return entry.spec
+  if (entry.script === undefined) {
+    if (!flat) return entry.spec
+    const tree: CLIInit = cliSpecFor(entry.spec)
+    return new CLI({ ...tree, flat: true })
+  }
   const language = entry.script.language
   if (language !== 'python' && language !== 'js') {
     throw new Error(`snapshot cli '${entry.spec}': unknown script language '${language}'`)
@@ -341,6 +349,7 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
     entry[CLIKey.MACHINE] = install.cli.machine
     entry[CLIKey.RUNTIME] = install.cli.runtime
   }
+  if (install.cli.flat) entry[CLIKey.FLAT] = true
   // An MCP install's tool list rides along, so load rebuilds it with no request.
   const source = install.cli.mcp
   if (source !== null) {

@@ -111,6 +111,7 @@ class CLIKey(StrEnum):
     MACHINE = "machine"
     RUNTIME = "runtime"
     MCP = "mcp"
+    FLAT = "flat"
 
 
 class MCPKey(StrEnum):

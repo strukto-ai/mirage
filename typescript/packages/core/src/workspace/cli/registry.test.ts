@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
 import { Accessor, NOOPAccessor } from '../../accessor/base.ts'
-import { CLI } from '../../commands/cli/types.ts'
+import { CLI, type CLIInit } from '../../commands/cli/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { DISCORD } from '../../commands/cli/builtin/discord/index.ts'
 import { GIT } from '../../commands/cli/builtin/git/index.ts'
@@ -449,5 +449,48 @@ describe('CLIRegistry clock release', () => {
       shared.bindClock(new ManualClock(), 'later')
     }).toThrow(/another clock/)
     await registry.close()
+  })
+})
+
+function flatTree(): CLI {
+  const init: CLIInit = tree()
+  return new CLI({ ...init, flat: true })
+}
+
+describe('a flat install', () => {
+  it('runs each subcommand and not its name', () => {
+    const reg = new CLIRegistry()
+    const install = reg.install('prog', flatTree())
+    const head = reg.get('run')
+    expect(head?.cli.spec.name).toBe('run')
+    expect(head?.accessor).toBe(install.accessor)
+    expect(reg.get('prog')).toBeNull()
+    expect([...reg.items().keys()]).toEqual(['prog'])
+    expect([...reg.names()]).toEqual(['run'])
+  })
+
+  it('refuses a command another install holds', () => {
+    const reg = new CLIRegistry()
+    reg.install('run', tree())
+    expect(() => reg.install('prog', flatTree())).toThrow(/'run' is already installed/)
+    expect([...reg.items().keys()]).toEqual(['run'])
+  })
+
+  it('checks each command as a head word', () => {
+    const reg = new CLIRegistry()
+    const spec = new CLI({
+      spec: new CommandSpec({ name: 'prog', subcommands: [new CommandSpec({ name: 'cd' })] }),
+      handlers: { cd: new CLIHandler({ fn: noop }) },
+      flat: true,
+    })
+    expect(() => reg.install('prog', spec)).toThrow(/shell builtin/)
+  })
+
+  it('takes its commands away on uninstall', async () => {
+    const reg = new CLIRegistry()
+    reg.install('prog', flatTree())
+    await reg.uninstall('prog')
+    expect(reg.get('run')).toBeNull()
+    expect(reg.names().size).toBe(0)
   })
 })

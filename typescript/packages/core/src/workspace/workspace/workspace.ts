@@ -22,7 +22,7 @@ import {
 import { ListingCheckStore } from '../../cache/index/ram.ts'
 import { KeyLock } from '../../cache/lock.ts'
 import { cliSpecFor } from '../../commands/cli/specs.ts'
-import { CLI } from '../../commands/cli/types.ts'
+import { CLI, flatCommands } from '../../commands/cli/types.ts'
 import {
   type Caller,
   currentCaller,
@@ -1162,7 +1162,8 @@ export class Workspace {
   registerCli(name: string, spec: CLI, config: Record<string, unknown> | null = null): CLIInstall {
     if (this.isShuttingDown()) throw new Error('Workspace is closed')
     const grammars = new Map(this.grammars())
-    grammars.set(name, treeGrammar(spec))
+    const trees = spec.flat ? flatCommands(spec) : new Map([[name, spec]])
+    for (const [word, tree] of trees) grammars.set(word, treeGrammar(tree))
     this.checkTrees(grammars)
     const install = this.registry.clis.install(name, spec, config)
     this.restateTrees(grammars)
@@ -1702,7 +1703,7 @@ export class Workspace {
         served.set(name, held)
       }
     }
-    for (const [name, install] of this.registry.clis.items()) served.set(name, [install.cli])
+    for (const [name, install] of this.registry.clis.commands()) served.set(name, [install.cli])
     const out = new Map<string, Grammar>()
     for (const [name, [first, ...rest]] of served) {
       if (first !== undefined)

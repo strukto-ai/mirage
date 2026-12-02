@@ -141,6 +141,9 @@ class CLI:
             machine; None for the first that speaks its language.
         mcp (MCPSource | None): the MCP tool list the tree was built
             from, so a snapshot rebuilds it without the server.
+        flat (bool): install each subcommand as a command of its own
+            rather than under one head word; the install's name then
+            names the entry, not a command.
     """
 
     spec: CommandSpec
@@ -152,6 +155,7 @@ class CLI:
     runtime: str | None = None
     mcp: MCPSource | None = None
     vfs_only: bool = False
+    flat: bool = False
 
     def __post_init__(self) -> None:
         handlers = dict(self.handlers)
@@ -221,6 +225,12 @@ def _validate_cli(cli: CLI) -> None:
             raise ValueError(
                 f"cli {name!r}: a node takes fn or script, not both"
             )
+    if cli.flat and (cli.script is not None or not cli.spec.subcommands):
+        raise ValueError(f"cli {name!r}: only subcommands can be flat")
+    if cli.flat and cli.spec.arguments:
+        raise ValueError(
+            f"cli {name!r}: a flat CLI's own arguments would be unreachable"
+        )
     refused = placement_error(cli.machine, cli.runtime, cli.script is not None)
     if refused is not None:
         raise ValueError(f"cli {name!r}: {refused}")
@@ -363,3 +373,31 @@ class LeafParse(NamedTuple):
     mirage_help: bool
     unknown_is_operand: bool
     abbreviations: tuple[str, ...] | None
+
+
+def flat_commands(cli: CLI) -> dict[str, CLI]:
+    """The commands a flat CLI installs: each subcommand, and each of
+    its aliases, as a CLI of its own whose root is that subcommand.
+
+    Args:
+        cli (CLI): the flat CLI.
+    """
+    commands: dict[str, CLI] = {}
+    for sub in cli.spec.subcommands:
+        handlers = {
+            ("" if path == sub.name else path.removeprefix(f"{sub.name} ")): h
+            for path, h in cli.handlers.items()
+            if path == sub.name or path.startswith(f"{sub.name} ")
+        }
+        command = CLI(
+            spec=replace(sub, usage_style=cli.spec.usage_style),
+            handlers=handlers,
+            config_model=cli.config_model,
+            accessor=cli.accessor,
+            machine=cli.machine,
+            runtime=cli.runtime,
+            vfs_only=cli.vfs_only,
+        )
+        for word in (sub.name, *sub.aliases):
+            commands[word] = command
+    return commands
