@@ -41,7 +41,7 @@ class OpenAPIAccessor(SessionAccessor):
         """Args:
         config (OpenAPIConfig): the spec, base URL and auth.
         """
-        super().__init__()
+        super().__init__(retry_connection=False)
         self.config = config
 
     def auth(self) -> tuple[dict[str, str], list[tuple[str, str]]]:

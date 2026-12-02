@@ -144,6 +144,10 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from([0, 1]))
         return
       }
+      if (path.endsWith('/drop')) {
+        req.socket.destroy()
+        return
+      }
       if (path.endsWith('/utf16')) {
         res
           .writeHead(200, { 'content-type': 'application/xml; charset=utf-16' })

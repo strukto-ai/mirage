@@ -129,6 +129,16 @@ async def test_a_binary_answer_that_reads_as_utf8_gains_no_newline():
 
 
 @pytest.mark.asyncio
+async def test_a_write_whose_connection_drops_is_not_sent_again():
+    async with installed() as (ws, fake):
+        result = await ws.shell(
+            """items replace-item '{"id__path": "drop", "id": "x"}'"""
+        )
+    assert result.exit_code == 1
+    assert [seen["path"] for seen in fake.requests] == ["/items/drop"]
+
+
+@pytest.mark.asyncio
 async def test_a_text_answer_that_is_not_utf8_gains_no_newline():
     async with installed() as (ws, _):
         result = await ws.shell(

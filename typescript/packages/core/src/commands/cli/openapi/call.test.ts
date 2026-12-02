@@ -110,6 +110,13 @@ describe('an OpenAPI operation call', () => {
     expect([result.exitCode, [...result.stdout]]).toEqual([0, [0, 1]])
   })
 
+  it('does not send again a write whose connection drops', async () => {
+    const { ws, fake } = await installed()
+    const result = await ws.shell(`items replace-item '{"id__path": "drop", "id": "x"}'`)
+    expect(result.exitCode).toBe(1)
+    expect(fake.requests.map((seen) => seen.path)).toEqual(['/items/drop'])
+  })
+
   it('adds no newline to a text answer that is not UTF-8', async () => {
     const { ws } = await installed()
     const result = await ws.shell(`items replace-item '{"id__path": "utf16"}'`)

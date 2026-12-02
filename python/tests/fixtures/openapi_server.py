@@ -170,6 +170,10 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             )
         if seen["path"].endswith("/binary"):
             return web.Response(body=BINARY)
+        if seen["path"].endswith("/drop"):
+            assert request.transport is not None
+            request.transport.close()
+            return web.Response(status=204)
         if seen["path"].endswith("/utf16"):
             return web.Response(
                 body=UTF16,
