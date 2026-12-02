@@ -113,3 +113,17 @@ export function parseIdName(name: string, suffix = ''): [string, string] {
   }
   return [label, id]
 }
+
+/**
+ * A name in lower-case words joined by dashes: camelCase and acronyms split
+ * (`listPRsByID` reads `list-prs-by-id`), every run of other characters one
+ * dash, none at either end. Mirrors Python's `slug`.
+ */
+export function slug(text: string): string {
+  return text
+    .replace(/(?<=[a-z0-9])(?=[A-Z])/g, '-')
+    .replace(/(?<=[A-Z])(?=[A-Z][a-z]{2})/g, '-')
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase()
+}

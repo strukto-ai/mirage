@@ -330,12 +330,13 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
   const url = process.env.OPENAPI_URL
   if (!url) throw new Error('openapi target requires OPENAPI_URL')
   const spec = `${url}/openapi.json`
+  const flags = target.cli_flags === true ? { flags: true } : {}
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'openapi', machine: 'in_process', config: { spec, base_url: url, auth } },
+        { cli: 'openapi', machine: 'in_process', config: { spec, base_url: url, auth, ...flags } },
       ]),
     )
     const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
@@ -344,7 +345,7 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
     }
     return
   }
-  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' } }
+  const config = { spec, base_url: url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await openapiCli(config)
   for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
 }
@@ -356,12 +357,13 @@ async function installOpenapiClis(ws: Workspace, target: Target): Promise<void> 
 async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
   const url = process.env.MCP_URL
   if (!url) throw new Error('mcp target requires MCP_URL')
+  const flags = target.cli_flags === true ? { flags: true } : {}
   if (target.cli_door === 'yaml') {
     const auth = { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
     const clis = Object.fromEntries(
       (target.clis ?? []).map((name) => [
         name,
-        { cli: 'mcp', machine: 'in_process', config: { url, auth } },
+        { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
       ]),
     )
     const { options } = await configToWorkspaceArgs(loadWorkspaceConfig({ mounts: {}, clis }))
@@ -370,7 +372,7 @@ async function installMcpClis(ws: Workspace, target: Target): Promise<void> {
     }
     return
   }
-  const config = { url, auth: { type: 'bearer', token: 'integ-token' } }
+  const config = { url, auth: { type: 'bearer', token: 'integ-token' }, ...flags }
   const cli = await mcpCli(config)
   for (const name of target.clis ?? []) ws.registerCli(name, cli, config)
 }

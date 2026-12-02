@@ -19,7 +19,9 @@ import type { OpenAPIOperation } from '../../../core/openapi/types.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
-import { jsonObject } from '../operand.ts'
+import { FlagView } from '../../spec/flag_view.ts'
+import { flagObject, jsonObject } from '../operand.ts'
+import type { FlagInput } from '../types.ts'
 
 const ENCODER = new TextEncoder()
 
@@ -59,16 +61,19 @@ function refuse(message: string, code: number): CommandOutput {
 }
 
 /**
- * Call one operation with the JSON object given as its operand.
+ * Call one operation with the JSON object given as its operand, or the
+ * object its options describe.
  *
  * @param operation the operation.
+ * @param inputs the leaf's options; null when it takes one JSON object.
  * @param accessor the install's API.
  * @param _paths unused; an operation takes no path.
- * @param texts at most one JSON object.
+ * @param texts at most one JSON object; none with options.
  * @param ctx the command context; its signal abandons the call.
  */
 export async function callOperation(
   operation: OpenAPIOperation,
+  inputs: readonly FlagInput[] | null,
   accessor: OpenAPIAccessor,
   _paths: PathSpec[],
   texts: string[],
@@ -76,7 +81,11 @@ export async function callOperation(
 ): Promise<CommandOutput> {
   let request
   try {
-    request = requestOf(operation, jsonObject(texts))
+    const args =
+      inputs === null
+        ? jsonObject(texts)
+        : flagObject(inputs, new FlagView(ctx.flags, ctx.spec), texts)
+    request = requestOf(operation, args)
   } catch (error) {
     return refuse(`${operation.name}: ${(error as Error).message}`, 2)
   }

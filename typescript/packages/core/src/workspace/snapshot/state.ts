@@ -293,6 +293,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
         inputSchema: tool[MCPKey.INPUT_SCHEMA],
         annotations: tool[MCPKey.ANNOTATIONS],
       })),
+      flags: source[MCPKey.FLAGS] === true,
     })
   }
   const described = entry.openapi
@@ -315,6 +316,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
         })),
         body: op[OpenAPIKey.BODY],
       })),
+      flags: described[OpenAPIKey.FLAGS] === true,
     })
   }
   if (entry.script === undefined) return entry.spec
@@ -376,6 +378,7 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
         [MCPKey.INPUT_SCHEMA]: { ...tool.inputSchema },
         [MCPKey.ANNOTATIONS]: { ...tool.annotations },
       })),
+      [MCPKey.FLAGS]: source.flags === true,
     }
   }
   const described = install.cli.openapi
@@ -400,6 +403,7 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
         ),
         [OpenAPIKey.BODY]: op.body,
       })),
+      [OpenAPIKey.FLAGS]: described.flags === true,
     }
   }
   return entry

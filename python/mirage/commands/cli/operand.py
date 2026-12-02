@@ -14,7 +14,11 @@
 
 import json
 import math
+from collections.abc import Sequence
 
+from mirage.commands.cli.types import FlagInput, FlagKind
+from mirage.commands.spec.constants import flag_kwarg_name
+from mirage.commands.spec.flag_view import FlagView
 from mirage.errors.constants import MISS_ERRORS
 from mirage.errors.fs import fs_strerror
 from mirage.types import JsonValue, PathSpec
@@ -82,23 +86,97 @@ def json_object(texts: list[str]) -> dict[str, JsonValue]:
     """
     if len(texts) > 1:
         raise ValueError("takes one JSON object")
+    value = _json_value(texts[0]) if texts else {}
+    if not isinstance(value, dict):
+        raise ValueError("JSON must be an object")
+    return value
+
+
+def _json_value(text: str) -> JsonValue:
+    """Read one JSON text under the rules ``_finite`` and ``_whole`` set.
+
+    Args:
+        text (str): the JSON text.
+
+    Raises:
+        ValueError: ``invalid JSON``, whatever the parser's reason.
+    """
     try:
-        value = (
-            json.loads(
-                texts[0],
-                parse_constant=_finite,
-                parse_float=_finite,
-                parse_int=_whole,
-            )
-            if texts
-            else {}
+        value: JsonValue = json.loads(
+            text,
+            parse_constant=_finite,
+            parse_float=_finite,
+            parse_int=_whole,
         )
     except ValueError:
         # The parser's own wording differs by host, so neither host prints it.
         raise ValueError("invalid JSON") from None
-    if not isinstance(value, dict):
-        raise ValueError("JSON must be an object")
     return value
+
+
+def _flag_value(kind: FlagKind, text: str) -> JsonValue:
+    """One option value as the JSON value its kind reads it as.
+
+    Args:
+        kind (FlagKind): how the option reads its text.
+        text (str): the value as typed.
+    """
+    if kind == "int":
+        return _whole(text)
+    if kind == "float":
+        return _finite(text)
+    if kind == "json":
+        return _json_value(text)
+    return text
+
+
+def flag_object(
+    inputs: Sequence[FlagInput], flags: FlagView, texts: list[str]
+) -> dict[str, JsonValue]:
+    """The object a flag-mode leaf's options describe, keyed as its
+    schema spells each property; an option left out sets nothing.
+
+    A boolean is true by its option and false by its ``--no-`` option,
+    the last one typed winning; a repeated option is a list.
+
+    Args:
+        inputs (Sequence[FlagInput]): the leaf's options.
+        flags (FlagView): the parsed options, bound to the leaf's spec.
+        texts (list[str]): positional operands, which a leaf refuses.
+
+    Raises:
+        ValueError: an operand, a required boolean given neither way, or
+            a value its kind cannot read; the message is the reason alone.
+    """
+    if texts:
+        raise ValueError(f"unrecognized arguments: {' '.join(texts)}")
+    arguments: dict[str, JsonValue] = {}
+    for flag in inputs:
+        dest = flag_kwarg_name(flag.option)
+        if flag.kind == "bool":
+            names = [dest]
+            if flag.negation is not None:
+                names.append(flag_kwarg_name(flag.negation))
+            typed = flags.occurrences(*names)
+            if typed:
+                arguments[flag.key] = typed[-1][0] == dest
+            elif flag.required:
+                spelled = (
+                    f"'{flag.option}'"
+                    if flag.negation is None
+                    else f"'{flag.option}' or '{flag.negation}'"
+                )
+                raise ValueError(f"option {spelled} is required")
+            continue
+        words = flags.as_list(dest)
+        if not words:
+            continue
+        try:
+            values = [_flag_value(flag.kind, word) for word in words]
+        except ValueError as error:
+            raise ValueError(f"{flag.option}: {error}") from None
+        arguments[flag.key] = values if flag.many else values[-1]
+    return arguments
 
 
 async def read_operand(

@@ -42,6 +42,7 @@ from mirage.core.openapi.types import (
     OpenAPISource,
 )
 from mirage.types import JsonValue
+from mirage.utils.naming import slug
 from mirage.utils.yaml import parse_yaml
 
 logger = logging.getLogger(__name__)
@@ -87,14 +88,8 @@ def command_name(operation_id: str | None, method: str, path: str) -> str:
         method (str): its HTTP method.
         path (str): its path template.
     """
-    name = _slug(operation_id) if isinstance(operation_id, str) else ""
-    return name or _slug(f"{method} {path}")
-
-
-def _slug(text: str) -> str:
-    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", text)
-    text = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z]{2})", "-", text)
-    return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-").lower()
+    name = slug(operation_id) if isinstance(operation_id, str) else ""
+    return name or slug(f"{method} {path}")
 
 
 def build_source(

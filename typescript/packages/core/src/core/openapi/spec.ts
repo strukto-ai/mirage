@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { JsonValue } from '../../types.ts'
+import { slug } from '../../utils/naming.ts'
 import {
   FORM_MEDIA,
   JSON_MEDIA,
@@ -92,15 +93,6 @@ export function loadDocument(text: string): Doc {
   }
   if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
   return document
-}
-
-function slug(text: string): string {
-  return text
-    .replace(/(?<=[a-z0-9])(?=[A-Z])/g, '-')
-    .replace(/(?<=[A-Z])(?=[A-Z][a-z]{2})/g, '-')
-    .replace(/[^A-Za-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .toLowerCase()
 }
 
 /**

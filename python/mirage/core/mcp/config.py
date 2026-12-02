@@ -62,6 +62,8 @@ class MCPConfig(BaseModel):
         url (str): the server's streamable-HTTP endpoint.
         auth (MCPAuth | None): the header every request carries; none
             for a public server.
+        flags (bool): each subcommand takes one option per argument
+            instead of one JSON object.
     """
 
     model_config = ConfigDict(
@@ -70,3 +72,4 @@ class MCPConfig(BaseModel):
 
     url: str
     auth: MCPAuth | None = None
+    flags: bool = False

@@ -92,6 +92,7 @@ export const MCPKey = Object.freeze({
   DESCRIPTION: 'description',
   INPUT_SCHEMA: 'input_schema',
   ANNOTATIONS: 'annotations',
+  FLAGS: 'flags',
 } as const)
 
 /** An OpenAPI CLI's operations as a snapshot carries them, spelled as Python's. */
@@ -106,6 +107,7 @@ export const OpenAPIKey = Object.freeze({
   INPUT_SCHEMA: 'input_schema',
   BINDINGS: 'bindings',
   BODY: 'body',
+  FLAGS: 'flags',
 } as const)
 
 export const VFSStateKey = Object.freeze({

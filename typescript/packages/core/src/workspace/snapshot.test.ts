@@ -1448,7 +1448,11 @@ describe('an MCP CLI snapshot', () => {
       expect(raw.includes(auth.token)).toBe(false)
       const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
       const entry = state.clis[0]
-      expect(entry?.config).toEqual({ url: fake.url, auth: { ...auth, token: REDACTED_SECRET } })
+      expect(entry?.config).toEqual({
+        url: fake.url,
+        auth: { ...auth, token: REDACTED_SECRET },
+        flags: false,
+      })
       expect(entry?.mcp?.title).toBe(MCP_TITLE)
       expect(entry?.mcp?.tools[0]?.input_schema).toEqual({ type: 'object', properties: {} })
       await expect(Workspace.load(path)).rejects.toThrow(/clis= must include/)
@@ -1545,6 +1549,41 @@ describe('an OpenAPI CLI snapshot', () => {
       }
     } finally {
       await fake.close()
+    }
+  })
+})
+
+describe('a flag-mode CLI snapshot', () => {
+  it('loads back taking options', async () => {
+    const path = join(tempDir, 'flags.tar')
+    const mcpFake = await servedMcp()
+    const apiFake = await servedOpenapi()
+    const mcpConfig = { url: mcpFake.url, auth: { type: 'bearer', token: MCP_TOKEN } }
+    const apiConfig = { spec: apiFake.specUrl, base_url: apiFake.url }
+    try {
+      const ws = new Workspace({ '/data': new RAMVFS() })
+      ws.registerCli('fx', await mcpCli({ ...mcpConfig, flags: true }), mcpConfig)
+      ws.registerCli('items', await openapiCli({ ...apiConfig, flags: true }), apiConfig)
+      await ws.snapshot(path)
+      await ws.close()
+      const state = (await readSnapshotTar(new Uint8Array(readFileSync(path)))) as {
+        clis: CLISnapshot[]
+      }
+      const saved = Object.fromEntries(state.clis.map((entry) => [entry.name, entry]))
+      expect([saved.fx?.mcp?.flags, saved.items?.openapi?.flags]).toEqual([true, true])
+      const restored = await Workspace.load(path, {}, {}, { fx: mcpConfig, items: apiConfig })
+      try {
+        const added = await restored.shell('fx add-item --name pear')
+        const called = await restored.shell('items replace-item --id-path a --id x')
+        expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
+        expect(called.exitCode).toBe(0)
+        expect((JSON.parse(called.stdoutText) as { body: string }).body).toBe('id=x')
+      } finally {
+        await restored.close()
+      }
+    } finally {
+      await mcpFake.close()
+      await apiFake.close()
     }
   })
 })

@@ -27,9 +27,9 @@ import { openapiCli } from './index.ts'
 
 const opened: { ws: Workspace; fake: FakeAPI }[] = []
 
-async function installed(): Promise<{ ws: Workspace; fake: FakeAPI }> {
+async function installed(flags = false): Promise<{ ws: Workspace; fake: FakeAPI }> {
   const fake = await servedOpenapi()
-  const config = { spec: fake.specUrl, base_url: fake.url }
+  const config = { spec: fake.specUrl, base_url: fake.url, flags }
   const ws = new Workspace({ '/data': new RAMVFS() })
   ws.registerCli('items', await openapiCli(config), config)
   opened.push({ ws, fake })
@@ -152,6 +152,50 @@ describe('an OpenAPI operation call', () => {
     ['items replace-item', "replace-item: missing 'id__path'\n"],
   ])('exits 2 without a request for %s', async (line, err) => {
     const { ws, fake } = await installed()
+    const result = await ws.shell(line)
+    expect(fake.requests).toEqual([])
+    expect([result.exitCode, result.stderrText]).toEqual([2, err])
+  })
+})
+
+describe('a flag-mode OpenAPI operation call', () => {
+  it.each([
+    [`items list-items '{"limit": 2, "X-Trace": "t1"}'`, 'items list-items --limit 2 --x-trace t1'],
+    [
+      `items create-item '{"name": "pear", "tags": ["a", "b,c"]}'`,
+      'items create-item --name pear --tags a --tags b,c',
+    ],
+    [
+      `items replace-item '{"id__path": "a b", "id": "x", "metadata": {"k": "v"}}'`,
+      `items replace-item --id-path 'a b' --id x --metadata '{"k": "v"}'`,
+    ],
+  ])('sends the request the JSON object sends (%s)', async (jsonLine, flagLine) => {
+    const byJson = await (await installed()).ws.shell(jsonLine)
+    const byFlags = await (await installed(true)).ws.shell(flagLine)
+    expect([byFlags.exitCode, byFlags.stderrText]).toEqual([0, ''])
+    expect(byFlags.stdoutText).toBe(byJson.stdoutText)
+  })
+
+  it.each([
+    [
+      'items create-item',
+      "items create-item: option '--name' is required\n" +
+        "Try 'items create-item --help' for more information.\n",
+    ],
+    [
+      'items create-item --nam pear',
+      "items create-item: unrecognized option '--nam'\n" +
+        "Try 'items create-item --help' for more information.\n",
+    ],
+    ['items create-item --name pear extra', 'create-item: unrecognized arguments: extra\n'],
+    [
+      'items list-items --limit 9007199254740993',
+      'list-items: --limit: 9007199254740993 is past the largest safe integer\n',
+    ],
+    [`items replace-item --id-path x --metadata '{'`, 'replace-item: --metadata: invalid JSON\n'],
+    [`items replace-item --id-path ''`, "replace-item: 'id__path' cannot be ''\n"],
+  ])('exits 2 without a request for %s', async (line, err) => {
+    const { ws, fake } = await installed(true)
     const result = await ws.shell(line)
     expect(fake.requests).toEqual([])
     expect([result.exitCode, result.stderrText]).toEqual([2, err])

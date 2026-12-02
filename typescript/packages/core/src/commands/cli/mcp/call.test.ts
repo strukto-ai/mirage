@@ -41,9 +41,9 @@ vi.mock('../../../core/mcp/constants.ts', async (importOriginal) => {
 
 const opened: { ws: Workspace; fake: FakeMCP }[] = []
 
-async function installed(): Promise<{ ws: Workspace; fake: FakeMCP }> {
+async function installed(flags = false): Promise<{ ws: Workspace; fake: FakeMCP }> {
   const fake = await servedMcp()
-  const config = bearerConfig(fake)
+  const config = { ...bearerConfig(fake), flags }
   const ws = new Workspace({ '/data': new RAMVFS() })
   ws.registerCli('fx', await mcpCli(config), config)
   opened.push({ ws, fake })
@@ -205,5 +205,22 @@ describe('render', () => {
     ],
   ])('renders %j with structured %j', (content, structuredContent, out) => {
     expect(render({ content, ...(structuredContent ? { structuredContent } : {}) })).toBe(out)
+  })
+})
+
+describe('a flag-mode MCP tool call', () => {
+  it('sends its options as the arguments', async () => {
+    const { ws, fake } = await installed(true)
+    const added = await ws.shell('fx add-item --name pear')
+    const missing = await ws.shell('fx add-item')
+    const stray = await ws.shell('fx echo-args extra')
+    expect([added.exitCode, added.stdoutText]).toEqual([0, 'added pear\n'])
+    expect(missing.exitCode).toBe(2)
+    expect(missing.stderrText).toContain("option '--name' is required")
+    expect([stray.exitCode, stray.stderrText]).toEqual([
+      2,
+      'echo-args: unrecognized arguments: extra\n',
+    ])
+    expect(fake.requests.filter((r) => r.rpc === 'tools/call')).toHaveLength(1)
   })
 })

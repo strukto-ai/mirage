@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { commandClash, jsonLeaf } from './source.ts'
+import { commandClash, flagLeaf, jsonLeaf } from './source.ts'
 
 describe('jsonLeaf', () => {
   it('puts the rest and the schema in the epilog', () => {
@@ -66,4 +66,106 @@ describe('commandClash', () => {
       ),
     ).toBeNull()
   })
+})
+
+const SCHEMA = {
+  type: 'object',
+  required: ['pull_number', 'draft'],
+  properties: {
+    pull_number: { type: 'integer', description: 'The number.\nMore.' },
+    ratio: { type: ['number', 'null'], default: 0.5 },
+    state: { type: 'string', enum: ['open', 'closed'] },
+    kind: { enum: ['a', 'b'] },
+    title: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    labels: { type: 'array', items: { type: 'string' } },
+    draft: { type: 'boolean' },
+    meta: { type: 'object' },
+    either: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
+    rows: { type: 'array', items: { type: 'object' } },
+  },
+}
+
+describe('flagLeaf', () => {
+  it('makes one option per property', () => {
+    const [spec, inputs] = flagLeaf('pulls-update', 'Update.', SCHEMA)
+    expect(
+      spec.arguments.map((a) => [a.names, a.type, a.action, a.choices, a.required, a.metavar]),
+    ).toEqual([
+      [['--pull-number'], 'int', 'store', [], true, null],
+      [['--ratio'], 'float', 'store', [], false, null],
+      [['--state'], 'str', 'store', ['open', 'closed'], false, null],
+      [['--kind'], 'str', 'store', ['a', 'b'], false, null],
+      [['--title'], 'str', 'store', [], false, null],
+      [['--labels'], 'str', 'append', [], false, null],
+      [['--draft'], 'str', 'store_true', [], false, null],
+      [['--no-draft'], 'str', 'store_true', [], false, null],
+      [['--meta'], 'str', 'store', [], false, 'JSON'],
+      [['--either'], 'str', 'store', [], false, 'JSON'],
+      [['--rows'], 'str', 'store', [], false, 'JSON'],
+    ])
+    const plain = { many: false, negation: null, required: false }
+    expect(inputs).toEqual([
+      { ...plain, option: '--pull-number', key: 'pull_number', kind: 'int' },
+      { ...plain, option: '--ratio', key: 'ratio', kind: 'float' },
+      { ...plain, option: '--state', key: 'state', kind: 'str' },
+      { ...plain, option: '--kind', key: 'kind', kind: 'str' },
+      { ...plain, option: '--title', key: 'title', kind: 'str' },
+      { ...plain, option: '--labels', key: 'labels', kind: 'str', many: true },
+      {
+        option: '--draft',
+        key: 'draft',
+        kind: 'bool',
+        many: false,
+        negation: '--no-draft',
+        required: true,
+      },
+      { ...plain, option: '--meta', key: 'meta', kind: 'json' },
+      { ...plain, option: '--either', key: 'either', kind: 'json' },
+      { ...plain, option: '--rows', key: 'rows', kind: 'json' },
+    ])
+    expect(spec.allowAbbrev).toBe(false)
+    const helps = new Map(spec.arguments.map((a) => [a.names[0], a.help]))
+    expect([helps.get('--pull-number'), helps.get('--ratio'), helps.get('--no-draft')]).toEqual([
+      'The number.',
+      '(default: 0.5)',
+      'set --draft to false',
+    ])
+  })
+
+  it('shows only the JSON options schema', () => {
+    expect(flagLeaf('x', 'One.\nTwo.', SCHEMA)[0].epilog).toBe(
+      'Two.\n\nJSON options (schema):\n' +
+        '{"--meta":{"type":"object"},"--either":{"oneOf":[{"type":"string"},' +
+        '{"type":"integer"}]},"--rows":{"type":"array","items":{"type":"object"}}}',
+    )
+    expect(flagLeaf('x', 'One.', { properties: { a: { type: 'string' } } })[0].epilog).toBeNull()
+  })
+
+  it('names clashing properties as the schema does', () => {
+    const [spec, inputs] = flagLeaf('x', 'X.', {
+      properties: {
+        linodeId: { type: 'string' },
+        linode_id: { type: 'string' },
+        statementID: { type: 'string' },
+        no_draft: { type: 'string' },
+        draft: { type: 'boolean' },
+      },
+    })
+    expect(spec.arguments.map((a) => a.names[0])).toEqual([
+      '--linodeId',
+      '--linode_id',
+      '--statement-id',
+      '--no-draft',
+      '--draft',
+    ])
+    expect(inputs[inputs.length - 1]?.negation).toBeNull()
+  })
+
+  it.each([[['']], [['help']], [['a=b', 'a_b']], [['a-b', 'a_b']]])(
+    'refuses a property with no option name (%j)',
+    (keys) => {
+      const properties = Object.fromEntries(keys.map((key) => [key, { type: 'string' }]))
+      expect(() => flagLeaf('x', 'X.', { properties })).toThrow('has no option name of its own')
+    },
+  )
 })

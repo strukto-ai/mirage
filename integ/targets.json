@@ -2780,6 +2780,26 @@
       ]
     },
     {
+      "id": "cli-mcp-flags",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "mcp",
+      "facet": "cli",
+      "cli_flags": true,
+      "clis": [
+        "items"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
       "id": "cli-openapi",
       "hosts": [
         "python",
@@ -2821,6 +2841,27 @@
       ],
       "service": "openapi",
       "facet": "cli",
+      "cli_door": "yaml",
+      "clis": [
+        "items"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "cli-openapi-flags",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "openapi",
+      "facet": "cli",
+      "cli_flags": true,
       "cli_door": "yaml",
       "clis": [
         "items"

@@ -895,6 +895,7 @@ async def test_an_mcp_cli_loads_offline_with_its_token_redacted(
                 "token": REDACTED_SECRET,
                 "name": auth.get("name"),
             },
+            "flags": False,
         }
         assert entry[CLIKey.MCP]["title"] == TITLE
         assert entry[CLIKey.MCP]["tools"][0]["input_schema"] == {
@@ -1030,3 +1031,45 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
     seen = json.loads(called.stdout)
     assert (seen["path"], seen["body"]) == ("/items/a%20b", "id=x")
     assert seen["headers"]["authorization"] == "Bearer s3cr3t-token"
+
+
+@pytest.mark.asyncio
+async def test_a_flag_mode_cli_loads_back_taking_options(tmp_path):
+    path = tmp_path / "snap.tar"
+    async with served_mcp() as mcp_fake, served_openapi() as api_fake:
+        mcp_config = {
+            "url": mcp_fake.url,
+            "auth": {"type": "bearer", "token": TOKEN},
+        }
+        api_config = {"spec": api_fake.spec_url, "base_url": api_fake.url}
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli(
+            "fx", await mcp_cli({**mcp_config, "flags": True}), mcp_config
+        )
+        ws.register_cli(
+            "items",
+            await openapi_cli({**api_config, "flags": True}),
+            api_config,
+        )
+        await ws.snapshot(str(path))
+        await ws.close()
+        with tarfile.open(path) as tf:
+            entries = json.loads(tf.extractfile("manifest.json").read())[
+                StateKey.CLIS
+            ]
+        restored = await Workspace.load(
+            str(path), clis={"fx": mcp_config, "items": api_config}
+        )
+        try:
+            added = await restored.shell("fx add-item --name pear")
+            called = await restored.shell(
+                "items replace-item --id-path a --id x"
+            )
+        finally:
+            await restored.close()
+    saved = {e[CLIKey.NAME]: e for e in entries}
+    assert saved["fx"][CLIKey.MCP]["flags"] is True
+    assert saved["items"][CLIKey.OPENAPI]["flags"] is True
+    assert (added.exit_code, added.stdout) == (0, b"added pear\n")
+    assert called.exit_code == 0
+    assert json.loads(called.stdout)["body"] == "id=x"

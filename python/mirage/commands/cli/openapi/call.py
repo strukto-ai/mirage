@@ -15,8 +15,10 @@ import logging
 import re
 
 from mirage.accessor.openapi import OpenAPIAccessor
-from mirage.commands.cli.operand import json_object
+from mirage.commands.cli.operand import flag_object, json_object
+from mirage.commands.cli.types import FlagInput
 from mirage.commands.config import Context
+from mirage.commands.spec.flag_view import FlagView
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.types import OpenAPIOperation
@@ -34,22 +36,31 @@ def _refuse(message: str, code: int) -> tuple[None, IOResult]:
 
 async def call_operation(
     operation: OpenAPIOperation,
+    inputs: tuple[FlagInput, ...] | None,
     accessor: OpenAPIAccessor,
     paths: list[PathSpec],
     texts: list[str],
     ctx: Context,
 ) -> tuple[bytes | None, IOResult]:
-    """Call one operation with the JSON object given as its operand.
+    """Call one operation with the JSON object given as its operand, or
+    the object its options describe.
 
     Args:
         operation (OpenAPIOperation): the operation.
+        inputs (tuple[FlagInput, ...] | None): the leaf's options; None
+            when it takes one JSON object.
         accessor (OpenAPIAccessor): the install's API.
         paths (list[PathSpec]): unused; an operation takes no path.
-        texts (list[str]): at most one JSON object.
+        texts (list[str]): at most one JSON object; none with options.
         ctx (Context): the command context.
     """
     try:
-        request = request_of(operation, json_object(texts))
+        arguments = (
+            json_object(texts)
+            if inputs is None
+            else flag_object(inputs, FlagView(ctx.flags, ctx.spec), texts)
+        )
+        request = request_of(operation, arguments)
     except ValueError as error:
         return _refuse(f"{operation.name}: {error}", 2)
     try:

@@ -12,7 +12,10 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.commands.cli.source import command_clash, json_leaf
+import pytest
+
+from mirage.commands.cli.source import command_clash, flag_leaf, json_leaf
+from mirage.commands.cli.types import FlagInput
 
 
 def test_json_leaf_puts_the_rest_and_the_schema_in_the_epilog():
@@ -59,3 +62,113 @@ def test_command_clash_names_two_that_become_one():
 
 def test_command_clash_passes_distinct_names():
     assert command_clash([("a", "a"), ("b", "b")], "tool") is None
+
+
+SCHEMA = {
+    "type": "object",
+    "required": ["pull_number", "draft"],
+    "properties": {
+        "pull_number": {
+            "type": "integer",
+            "description": "The number.\nMore.",
+        },
+        "ratio": {"type": ["number", "null"], "default": 0.5},
+        "state": {"type": "string", "enum": ["open", "closed"]},
+        "kind": {"enum": ["a", "b"]},
+        "title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "labels": {"type": "array", "items": {"type": "string"}},
+        "draft": {"type": "boolean"},
+        "meta": {"type": "object"},
+        "either": {"oneOf": [{"type": "string"}, {"type": "integer"}]},
+        "rows": {"type": "array", "items": {"type": "object"}},
+    },
+}
+
+
+def test_flag_leaf_makes_one_option_per_property():
+    spec, inputs = flag_leaf("pulls-update", "Update.", SCHEMA)
+    shapes = [
+        (a.names, a.type, a.action, a.choices, a.required, a.metavar)
+        for a in spec.arguments
+    ]
+    assert shapes == [
+        (("--pull-number",), "int", "store", (), True, None),
+        (("--ratio",), "float", "store", (), False, None),
+        (("--state",), "str", "store", ("open", "closed"), False, None),
+        (("--kind",), "str", "store", ("a", "b"), False, None),
+        (("--title",), "str", "store", (), False, None),
+        (("--labels",), "str", "append", (), False, None),
+        (("--draft",), "str", "store_true", (), False, None),
+        (("--no-draft",), "str", "store_true", (), False, None),
+        (("--meta",), "str", "store", (), False, "JSON"),
+        (("--either",), "str", "store", (), False, "JSON"),
+        (("--rows",), "str", "store", (), False, "JSON"),
+    ]
+    assert inputs == (
+        FlagInput("--pull-number", "pull_number", "int"),
+        FlagInput("--ratio", "ratio", "float"),
+        FlagInput("--state", "state", "str"),
+        FlagInput("--kind", "kind", "str"),
+        FlagInput("--title", "title", "str"),
+        FlagInput("--labels", "labels", "str", many=True),
+        FlagInput(
+            "--draft", "draft", "bool", negation="--no-draft", required=True
+        ),
+        FlagInput("--meta", "meta", "json"),
+        FlagInput("--either", "either", "json"),
+        FlagInput("--rows", "rows", "json"),
+    )
+    assert spec.allow_abbrev is False
+    helps = {a.names[0]: a.help for a in spec.arguments}
+    assert helps["--pull-number"] == "The number."
+    assert helps["--ratio"] == "(default: 0.5)"
+    assert helps["--no-draft"] == "set --draft to false"
+
+
+def test_flag_leaf_shows_only_the_json_options_schema():
+    epilog = flag_leaf("x", "One.\nTwo.", SCHEMA)[0].epilog
+    assert epilog == (
+        "Two.\n\nJSON options (schema):\n"
+        '{"--meta":{"type":"object"},"--either":{"oneOf":[{"type":"string"},'
+        '{"type":"integer"}]},"--rows":{"type":"array","items":{"type":"object"}}}'
+    )
+    plain = flag_leaf("x", "One.", {"properties": {"a": {"type": "string"}}})[
+        0
+    ]
+    assert plain.epilog is None
+
+
+def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
+    spec, inputs = flag_leaf(
+        "x",
+        "X.",
+        {
+            "properties": {
+                "linodeId": {"type": "string"},
+                "linode_id": {"type": "string"},
+                "statementID": {"type": "string"},
+                "no_draft": {"type": "string"},
+                "draft": {"type": "boolean"},
+            }
+        },
+    )
+    assert [a.names[0] for a in spec.arguments] == [
+        "--linodeId",
+        "--linode_id",
+        "--statement-id",
+        "--no-draft",
+        "--draft",
+    ]
+    assert inputs[-1].negation is None
+
+
+@pytest.mark.parametrize(
+    "keys", [[""], ["help"], ["a=b", "a_b"], ["a-b", "a_b"]]
+)
+def test_flag_leaf_refuses_a_property_with_no_option_name(keys: list[str]):
+    with pytest.raises(ValueError, match="has no option name of its own"):
+        flag_leaf(
+            "x",
+            "X.",
+            {"properties": {key: {"type": "string"} for key in keys}},
+        )

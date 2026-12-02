@@ -16,38 +16,64 @@ import { OpenAPIAccessor } from '../../../accessor/openapi.ts'
 import { OpenAPIConfig, parseOpenAPIConfig } from '../../../core/openapi/config.ts'
 import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
 import { buildSource, loadDocument } from '../../../core/openapi/spec.ts'
-import type { OpenAPISource } from '../../../core/openapi/types.ts'
+import type { OpenAPIOperation, OpenAPISource } from '../../../core/openapi/types.ts'
 import { CommandSpec } from '../../spec/types.ts'
-import { commandClash, jsonLeaf } from '../source.ts'
-import { CLI, CLIHandler, type CLIVerbFn } from '../types.ts'
+import { commandClash, flagLeaf, jsonLeaf } from '../source.ts'
+import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
 import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
 
-/** The CLI a spec's operations become, one subcommand an operation. Throws OpenAPISpecError when two become one subcommand. */
+/**
+ * One operation's subcommand, taking one JSON object, or with `flags` one
+ * option per argument; and its options, null for the JSON object. Throws
+ * OpenAPISpecError when an argument has no usable option name.
+ */
+export function leaf(
+  operation: OpenAPIOperation,
+  flags = false,
+): [CommandSpec, FlagInput[] | null] {
+  if (!flags) {
+    return [
+      jsonLeaf(
+        operation.name,
+        operation.description,
+        operation.inputSchema,
+        "the operation's arguments as one object",
+        HELP_LIMIT,
+      ),
+      null,
+    ]
+  }
+  try {
+    return flagLeaf(operation.name, operation.description, operation.inputSchema, HELP_LIMIT)
+  } catch (error) {
+    throw new OpenAPISpecError(`operation '${operation.name}': ${(error as Error).message}`)
+  }
+}
+
+/**
+ * The CLI a spec's operations become, one subcommand an operation. Throws
+ * OpenAPISpecError when two become one subcommand, or an argument has no
+ * usable option name.
+ */
 export function buildCli(source: OpenAPISource): CLI {
   const clash = commandClash(
     source.operations.map((op) => [op.operationId ?? `${op.method} ${op.path}`, op.name] as const),
     'operation',
   )
   if (clash !== null) throw new OpenAPISpecError(clash)
+  const leaves = source.operations.map((op) => leaf(op, source.flags === true))
   return new CLI({
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      subcommands: source.operations.map((op) =>
-        jsonLeaf(
-          op.name,
-          op.description,
-          op.inputSchema,
-          "the operation's arguments as one object",
-          HELP_LIMIT,
-        ),
-      ),
+      subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
-      source.operations.map((op) => {
+      source.operations.map((op, index) => {
+        const inputs = leaves[index]?.[1] ?? null
         const fn: CLIVerbFn<OpenAPIAccessor> = (accessor, paths, texts, ctx) =>
-          callOperation(op, accessor, paths, texts, ctx)
+          callOperation(op, inputs, accessor, paths, texts, ctx)
         return [op.name, new CLIHandler({ fn, write: !READ_METHODS.has(op.method) })]
       }),
     ),
@@ -86,5 +112,6 @@ export async function openapiCli(
     }
     parsed = loadDocument(text)
   }
-  return buildCli(buildSource(parsed, validated.tags ?? null, validated.operations ?? null))
+  const source = buildSource(parsed, validated.tags ?? null, validated.operations ?? null)
+  return buildCli({ ...source, flags: validated.flags })
 }

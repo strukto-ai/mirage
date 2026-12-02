@@ -252,3 +252,23 @@ def test_loading_a_workspace_leaves_the_mcp_sdk_unimported():
         check=True,
     )
     assert out.stdout.strip() == "False"
+
+
+def test_flags_give_each_subcommand_one_option_per_argument():
+    cli = build_cli(
+        MCPSource(title="Items", tools=(_tool("add_item"),), flags=True)
+    )
+    leaf = cli.spec.subcommands[0]
+    assert [a.names for a in leaf.arguments] == [("--name",)]
+    assert leaf.arguments[0].required
+
+
+def test_flags_refuse_an_argument_with_no_option_name():
+    tool = MCPTool(
+        name="odd",
+        description="Odd.",
+        input_schema={"properties": {"": {"type": "string"}}},
+        annotations={},
+    )
+    with pytest.raises(MCPToolsError, match="tool 'odd': property '' has no"):
+        build_cli(MCPSource(title="Items", tools=(tool,), flags=True))
