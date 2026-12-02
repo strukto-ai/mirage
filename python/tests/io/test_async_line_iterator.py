@@ -396,9 +396,7 @@ async def test_a_discard_during_a_pull_closes_once_the_pull_settles():
 
 
 @pytest.mark.asyncio
-async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(
-    caplog, monkeypatch
-):
+async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(caplog):
     gate, waiting = asyncio.Event(), asyncio.Event()
     reader = AsyncLineIterator(_gated(gate, waiting, [b"b\n"], fails=True))
     assert await reader.readline() == b"a"
@@ -412,17 +410,36 @@ async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(
         assert await pending == b"b"
     failures = [r for r in caplog.records if r.exc_info is not None]
     assert [type(r.exc_info[1]) for r in failures] == [ValueError]
-    # The close failed, so the last owner letting go tries it again.
-    tried: list[AsyncLineIterator] = []
-    discard = AsyncLineIterator.discard
 
-    async def record(self: AsyncLineIterator) -> None:
-        tried.append(self)
-        await discard(self)
 
-    monkeypatch.setattr(AsyncLineIterator, "discard", record)
+@pytest.mark.asyncio
+async def test_a_deferred_close_that_failed_is_tried_again_by_the_last_owner():
+    gate, waiting = asyncio.Event(), asyncio.Event()
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            waiting.set()
+            await gate.wait()
+            return b"a\n"
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("close")
+
+    reader = AsyncLineIterator(Input())
+    pending = asyncio.create_task(reader.readline())
+    await waiting.wait()
+    await reader.discard()
+    gate.set()
+    assert await pending == b"a"
+    assert closes == [True]
     await reader.release()
-    assert tried == [reader]
+    assert closes == [True, True]
 
 
 @pytest.mark.asyncio
