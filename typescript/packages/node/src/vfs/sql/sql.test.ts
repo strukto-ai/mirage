@@ -136,7 +136,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     // In the middle of a row, across a row edge, at the end, and past the
     // end, whose gap reads as zeros: each keeps the rest of the file.
     const cs = DEFAULT_CHUNK_SIZE
-    let model = new Uint8Array(cs * 3 + 7).map((_, i) => i % 251)
+    let model: Uint8Array = new Uint8Array(cs * 3 + 7).map((_, i) => i % 251)
     await ops(vfs).write(at('/f'), model)
     const cases: [number, string][] = [
       [cs + 5, 'm'.repeat(10)],
@@ -174,7 +174,7 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     // A file written a window at a time, as a FUSE flush writes it: each
     // window costs the one or two rows it spans, never the whole file.
     const window = new Uint8Array(291).map((_, i) => i % 97)
-    let model = new Uint8Array(0)
+    let model: Uint8Array = new Uint8Array(0)
     const landed = landedBatches(driver)
     for (let i = 0; i < 60; i++) {
       await vfs.pwrite(at('/f'), window, i * window.byteLength)
@@ -211,11 +211,12 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
     const cs = DEFAULT_CHUNK_SIZE
     const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
     try {
+      // A rewrite would land the file's three rows again; a pwrite lands
+      // only the one its bytes fall in.
       await ws.vfs.write('/work/f', new Uint8Array(cs * 3).fill(97))
-      const [, records] = await recordingScope(() =>
-        ws.vfs.pwrite('/work/f', enc.encode('XY'), cs + 1),
-      )
-      expect(records.map((r) => r.op)).toEqual(['pwrite'])
+      const landed = landedBatches(driver)
+      await ws.vfs.pwrite('/work/f', enc.encode('XY'), cs + 1)
+      expect(landed.map(rowBytes).reduce((a, b) => a + b, 0)).toBe(cs)
       const data = await bytes(vfs, '/f')
       expect(data.byteLength).toBe(cs * 3)
       expect(dec.decode(data.subarray(cs, cs + 4))).toBe('aXYa')

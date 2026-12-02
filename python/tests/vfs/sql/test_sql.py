@@ -615,13 +615,12 @@ async def test_a_mount_hands_a_pwrite_to_the_database_not_a_rewrite(
 ):
     ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
     try:
+        # A rewrite would land the file's three rows again; a pwrite lands
+        # only the one its bytes fall in.
         await ws.vfs.write("/work/f", b"a" * (CS * 3))
-        scope = RecordingScope()
-        try:
-            await ws.vfs.pwrite("/work/f", b"XY", CS + 1)
-        finally:
-            scope.close()
-        assert [r.op for r in scope.records] == ["pwrite"]
+        landed = _landed(vfs)
+        await ws.vfs.pwrite("/work/f", b"XY", CS + 1)
+        assert sum(_row_bytes(b) for b in landed) == CS
         data = await ws.vfs.read("/work/f")
         assert data[CS : CS + 4] == b"aXYa" and len(data) == CS * 3
     finally:

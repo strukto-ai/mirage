@@ -79,7 +79,7 @@ export async function pwrite(
   const end = offset + data.byteLength
   let node = target(w)
   let size = data.byteLength === 0 ? 0 : end
-  if (node === null) node = await made(accessor, path, w, data, offset)
+  node ??= await made(accessor, path, w, data, offset)
   if (node !== null) {
     size = node.size
     if (data.byteLength > 0) {
