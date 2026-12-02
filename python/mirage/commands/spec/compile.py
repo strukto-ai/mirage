@@ -15,7 +15,11 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from mirage.commands.spec.constants import FLOAT_VALUE, INT_VALUE
+from mirage.commands.spec.constants import (
+    FLOAT_VALUE,
+    INT_VALUE,
+    flag_kwarg_name,
+)
 from mirage.commands.spec.types import Argument, CommandSpec, ValueType
 
 
@@ -235,6 +239,9 @@ class CompiledSpec:
         base_dest (str | None): canonical spelling of the option that
             re-bases the path operands after it (``CommandSpec.
             operand_base``, tar's -C).
+        flag_names (frozenset[str]): the kwarg name of each option's
+            canonical spelling, the names a spec-bound ``FlagView``
+            reads.
     """
 
     options: tuple[Argument, ...] = ()
@@ -268,6 +275,7 @@ class CompiledSpec:
     )
     detached_optional_spellings: frozenset[str] = frozenset()
     remainder: bool = False
+    flag_names: frozenset[str] = frozenset()
 
     def dest_of(self, spelling: str) -> str:
         """Canonical spelling for a typed spelling.
@@ -627,6 +635,9 @@ def compile_spec(spec: CommandSpec) -> CompiledSpec:
         rest_kind=rest.type if rest is not None else None,
         base_dest=base_dest,
         remainder=rest is not None and rest.nargs == "REMAINDER",
+        flag_names=frozenset(
+            flag_kwarg_name(argument_dest(opt)) for opt in options
+        ),
     )
     object.__setattr__(spec, "_compiled", compiled)
     return compiled

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import operator
 from abc import ABC, abstractmethod
 from collections.abc import (
     AsyncIterator,
@@ -312,18 +313,26 @@ class Caller:
         What ``dataclasses.replace`` returns, built by copying the slots:
         a command binds and resets its caller several times, and
         ``replace`` reads every field through ``fields()`` and runs the
-        frozen ``__init__`` each time. A name that is not a field still
-        fails, as no slot takes it.
+        frozen ``__init__`` each time. The fields are read at once and
+        written through their slots' own setters. A name that is not a
+        field still fails, as no slot takes it.
 
         Args:
             changes (Mapping[str, Any]): the fields to set.
         """
         new = object.__new__(Caller)
-        for name in Caller.__slots__:
-            object.__setattr__(new, name, getattr(self, name))
+        for write, value in zip(_CALLER_SETTERS, _read_caller(self)):
+            write(new, value)
         for name, value in changes.items():
             object.__setattr__(new, name, value)
         return new
+
+
+# Every field of a caller read at once, and each slot's setter, for a copy.
+_read_caller = operator.attrgetter(*Caller.__slots__)
+_CALLER_SETTERS = tuple(
+    getattr(Caller, name).__set__ for name in Caller.__slots__
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,11 +423,14 @@ def reset_caller(token: CallerToken) -> None:
     if current is token.after:
         _caller_storage.set(token.before)
         return
-    before, after = token.before, token.after
     restored = {
-        name: getattr(before, name)
-        for name in Caller.__slots__
-        if getattr(after, name) is not getattr(before, name)
+        name: value
+        for name, value, now in zip(
+            Caller.__slots__,
+            _read_caller(token.before),
+            _read_caller(token.after),
+        )
+        if now is not value
     }
     _caller_storage.set(current.changed(restored))
 

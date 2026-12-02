@@ -32,7 +32,7 @@ import { newLineId } from '../../execution/context.ts'
 import { share } from '../../io/async_line_iterator.ts'
 import { type ByteSource, IOResult } from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
-import type { HandOff } from '../../policy/types.ts'
+import type { Claimant, HandOff } from '../../policy/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
@@ -92,6 +92,7 @@ import {
   handleWhile,
   isUnwinding,
   LoopSignal,
+  type TestAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
 import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
@@ -115,7 +116,7 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { sessionEntry, type SessionState } from '../session/session.ts'
 import { bindLastWord, positionalParams, sessionArith } from '../session/state.ts'
 import { ExecutionNode } from '../types.ts'
-import { type Admitted, admitRedirect, admitTest, isBareExec } from './admission.ts'
+import { type Admitted, admitRedirect, admitTest, isBareExec, loopTestGate } from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
 import { executeDeclaration } from './declaration.ts'
@@ -1005,6 +1006,48 @@ async function runArith(
   return result(text, { exitCode: value !== 0n ? 0 : 1 })
 }
 
+/**
+ * Whether a test a construct evaluates on the shell may run there, as the
+ * line's placement reads it: the gate answers nothing about it. One the gate
+ * answers goes to the host with that answer, which its own gate reads rather
+ * than asking again. `claimants` holds each test's claimant by its
+ * statement's span, found once for the construct. Mirrors Python's
+ * `_loop_test_admitted`.
+ */
+async function loopTestAdmitted(
+  deps: ExecuteNodeDeps,
+  context: EvaluationContext,
+  claimants: Map<string, Claimant | null>,
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike,
+): Promise<boolean> {
+  const span = `${String(node.startIndex)}:${String(node.endIndex)}`
+  let claimant = claimants.get(span)
+  if (claimant === undefined) {
+    claimant = claimantFor(node, deps.handed)
+    claimants.set(span, claimant)
+  }
+  const answer = await loopTestGate(
+    name,
+    words,
+    context.session,
+    deps.registry,
+    deps.namespace,
+    claimant,
+    context.frame.routing,
+  )
+  if (answer === null) return false
+  const [, asked, answers] = answer
+  if (asked === null && answers.length === 0) return true
+  context.frame.dryGate = {
+    command: [name, ...words],
+    occurrence: claimant?.occurrence ?? null,
+    answer,
+  }
+  return false
+}
+
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 async function runFor(
   deps: ExecuteNodeDeps,
@@ -1051,8 +1094,11 @@ async function runFor(
       handleSelect(run, variable, resolved, head, body, context, stdin, signal, sink),
     )
   }
+  const claimants = new Map<string, Claimant | null>()
+  const admit: TestAdmit = (name, words, statement) =>
+    loopTestAdmitted(deps, context, claimants, name, words, statement)
   return callStack.loop(() =>
-    handleFor(run, variable, resolved, head, body, context, executeFn, callStack),
+    handleFor(run, variable, resolved, head, body, context, executeFn, callStack, admit),
   )
 }
 
@@ -1399,22 +1445,28 @@ async function executeNodeBody(
 
   if (kind === NodeKind.COMPOUND) return run(node.namedChildren)
 
+  const claimants = new Map<string, Claimant | null>()
+  const admit: TestAdmit = (name, words, statement) =>
+    loopTestAdmitted(deps, context, claimants, name, words, statement)
+
   if (kind === NodeKind.IF) {
     const [branches, elseBody] = getIfBranches(node)
-    return handleIf(run, branches, elseBody, context, executeFn, callStack)
+    return handleIf(run, branches, elseBody, context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.REPEATED) {
     if (kind === NodeKind.CFOR) {
       const [exprs, body] = getCforParts(node)
-      return callStack.loop(() => handleCfor(run, exprs, body, context, executeFn, callStack))
+      return callStack.loop(() =>
+        handleCfor(run, exprs, body, context, executeFn, callStack, admit),
+      )
     }
     if (kind === NodeKind.FOR || kind === NodeKind.SELECT) {
       return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink)
     }
     const [test, body] = getWhileParts(node)
     return callStack.loop(() =>
-      handleWhile(run, test, body, context, executeFn, callStack, kind === NodeKind.UNTIL),
+      handleWhile(run, test, body, context, executeFn, callStack, kind === NodeKind.UNTIL, admit),
     )
   }
 
@@ -1422,7 +1474,7 @@ async function executeNodeBody(
     if (session.shellOptions.xtrace === true)
       context.frame.diagnostics.push(traceLine(caseHead(node)))
     const word = await expandNode(getCaseWord(node), context, executeFn, callStack)
-    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack)
+    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.DEFERRED) {

@@ -1214,6 +1214,23 @@ impl ShellTask {
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Admit {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "admit",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                self.node(node),
+            )
+                .into_pyobject(py)?
+                .into_any(),
             Ask::Pause { view } => ("pause", Shell::wrap(Inner::new(view)))
                 .into_pyobject(py)?
                 .into_any(),
@@ -1333,6 +1350,24 @@ impl ShellTask {
                     unwound,
                     exiting,
                 },
+            },
+        )
+    }
+
+    /// Whether a test may run inside its loop, and the shell the task
+    /// lent.
+    fn answer_admitted(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        admitted: bool,
+    ) -> PyResult<()> {
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        self.answer(
+            py,
+            Answer::Admitted {
+                shell: Box::new(inner),
+                admitted,
             },
         )
     }

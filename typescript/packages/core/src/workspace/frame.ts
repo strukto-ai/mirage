@@ -1,6 +1,7 @@
 import { SharedInput } from '../io/async_line_iterator.ts'
 import type { ByteSource, IOResult } from '../io/types.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
+import type { Ask, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
 import type { JobConsole } from '../shell/console/index.ts'
 import type { TSNodeLike } from '../shell/types.ts'
 import type { SessionState } from './session/session.ts'
@@ -43,6 +44,21 @@ export interface PipeWriter {
 }
 
 /** Temporary state of one evaluation; never part of a session record. */
+/**
+ * What the command gate said, asked dry, about a test a construct evaluates
+ * itself and then handed to the host to run: the test's own gate reads it in
+ * place of asking again, so a policy's `preCommand` is asked once per run.
+ * Mirrors Python's DryGate.
+ */
+export interface DryGate {
+  /** The test's name and words. */
+  readonly command: readonly string[]
+  /** Its place on the line. */
+  readonly occurrence: Occurrence | null
+  /** The context the chain was shown, its answer and every answer it came from. */
+  readonly answer: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]
+}
+
 export class ExecutionFrame {
   diagnostics: (string | Uint8Array)[] = []
   cmdsubSeq = 0
@@ -87,6 +103,41 @@ export class ExecutionFrame {
   // folder, asked once for the whole line and shared by every frame it forks
   // (`folderHolders`).
   folderHolders = new Map<string, string[]>()
+  // What the gate said about the test a construct handed over, until that
+  // test's own gate takes it.
+  dryGate: DryGate | null = null
+
+  /**
+   * What the gate said about `command` at `occurrence`, asked dry by the
+   * construct that handed it over; null when what was handed over is about
+   * another command. Either way it is gone after, so it answers one run.
+   */
+  takeDryGate(
+    command: readonly string[],
+    occurrence: Occurrence | null,
+  ): readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null {
+    const held = this.dryGate
+    this.dryGate = null
+    if (
+      held?.command.length !== command.length ||
+      held.command.some((word, at) => word !== command[at])
+    ) {
+      return null
+    }
+    let mine = held.occurrence
+    let theirs = occurrence
+    while (
+      mine !== null &&
+      theirs !== null &&
+      mine.source === theirs.source &&
+      mine.start === theirs.start &&
+      mine.end === theirs.end
+    ) {
+      mine = mine.parent
+      theirs = theirs.parent
+    }
+    return mine === null && theirs === null ? held.answer : null
+  }
 
   /**
    * A child evaluation's frame. `stdin` is the input a child shell reads in

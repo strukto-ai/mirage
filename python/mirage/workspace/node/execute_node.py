@@ -46,7 +46,7 @@ from mirage.io import IOResult
 from mirage.io.async_line_iterator import share
 from mirage.io.errors import PipeClosed
 from mirage.io.types import ByteSource
-from mirage.policy import HandOff, PolicyDenied
+from mirage.policy import Claimant, HandOff, PolicyDenied
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
@@ -151,12 +151,14 @@ from mirage.workspace.expand import (
 from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.node import expand_arith
 from mirage.workspace.expand.types import ExecuteFn
+from mirage.workspace.frame import DryGate
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.admission import (
     admit_redirect,
     admit_test,
     is_bare_exec,
+    loop_test_gate,
 )
 from mirage.workspace.node.assignment import execute_assignment
 from mirage.workspace.node.command_dispatch import execute_command
@@ -1155,6 +1157,56 @@ async def _run_arith(
     return result(text, exit_code=0 if value != 0 else 1)
 
 
+async def _loop_test_admitted(
+    deps: ExecuteNodeDeps,
+    context: EvaluationContext,
+    claimants: dict[tuple[int, int], Claimant | None],
+    name: str,
+    words: list[str],
+    node: TSNodeLike,
+) -> bool:
+    """Whether a test a construct evaluates on the shell may run there,
+    as the line's placement reads it: the gate answers nothing about it.
+    One the gate answers goes to the host with that answer, which its own
+    gate reads rather than asking again.
+
+    Args:
+        deps (ExecuteNodeDeps): what the construct runs against.
+        context (EvaluationContext): the evaluation's session and frame.
+        claimants (dict[tuple[int, int], Claimant | None]): each test's
+            claimant by its statement's span, found once for the
+            construct.
+        name (str): ``[`` or ``test``.
+        words (list[str]): what it tests, expanded.
+        node (TSNodeLike): the test's statement.
+    """
+    span = (node.start_byte, node.end_byte)
+    if span in claimants:
+        claimant = claimants[span]
+    else:
+        claimant = claimants[span] = claimant_for(node, deps.handed)
+    answer = await loop_test_gate(
+        name,
+        words,
+        context.session,
+        deps.registry,
+        deps.namespace,
+        claimant,
+        context.frame.routing,
+    )
+    if answer is None:
+        return False
+    _, asked, answers = answer
+    if asked is None and not answers:
+        return True
+    context.frame.dry_gate = DryGate(
+        (name, *words),
+        claimant.occurrence if claimant is not None else None,
+        answer,
+    )
+    return False
+
+
 async def _run_for(
     deps: ExecuteNodeDeps,
     kind: NodeKind,
@@ -1220,7 +1272,15 @@ async def _run_for(
                 sink=deps.sink,
             )
         return await handle_for(
-            run_body, var, classified, head, body, context, execute_fn, cs
+            run_body,
+            var,
+            classified,
+            head,
+            body,
+            context,
+            execute_fn,
+            cs,
+            admit_test=partial(_loop_test_admitted, deps, context, {}),
         )
 
 
@@ -1590,10 +1650,18 @@ async def _execute_node_body(
     if kind == NodeKind.COMPOUND:
         return await run_body(list(node.named_children))
 
+    admit_loop_test = partial(_loop_test_admitted, deps, context, {})
+
     if kind == NodeKind.IF:
         branches, else_body = get_if_branches(node)
         return await handle_if(
-            run_body, branches, else_body, context, execute_fn, cs
+            run_body,
+            branches,
+            else_body,
+            context,
+            execute_fn,
+            cs,
+            admit_test=admit_loop_test,
         )
 
     if scope == ScopeKind.REPEATED:
@@ -1601,7 +1669,13 @@ async def _execute_node_body(
             exprs, body = get_cfor_parts(node)
             with cs.loop():
                 return await handle_cfor(
-                    run_body, exprs, body, context, execute_fn, cs
+                    run_body,
+                    exprs,
+                    body,
+                    context,
+                    execute_fn,
+                    cs,
+                    admit_test=admit_loop_test,
                 )
 
         if kind in (NodeKind.FOR, NodeKind.SELECT):
@@ -1618,6 +1692,7 @@ async def _execute_node_body(
                 execute_fn,
                 cs,
                 until=kind == NodeKind.UNTIL,
+                admit_test=admit_loop_test,
             )
 
     if kind == NodeKind.CASE:
@@ -1626,7 +1701,13 @@ async def _execute_node_body(
         word_node = get_case_word(node)
         word = await expand_node(word_node, context, execute_fn, cs)
         return await handle_case(
-            run_body, word, get_case_items(node), context, execute_fn, cs
+            run_body,
+            word,
+            get_case_items(node),
+            context,
+            execute_fn,
+            cs,
+            admit_test=admit_loop_test,
         )
 
     if scope == ScopeKind.DEFERRED:

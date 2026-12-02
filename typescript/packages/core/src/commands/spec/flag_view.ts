@@ -12,8 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { compileSpec, argumentDest } from './compile.ts'
-import { flagKwargName, OPERAND, REFUSED, SPELLED } from './constants.ts'
+import { compileSpec } from './compile.ts'
+import { OPERAND, REFUSED, SPELLED } from './constants.ts'
 import { compareCodePoints } from '../../utils/sort.ts'
 import { PathSpec } from '../../types.ts'
 import type { CommandSpec, FlagValue, ParsedFlagValue } from './types.ts'
@@ -78,7 +78,7 @@ export function spreadOperands(
  * into a throw. Mirrors Python's `spec_flag_names`.
  */
 export function specFlagNames(spec: CommandSpec): ReadonlySet<string> {
-  return new Set(compileSpec(spec).options.map((option) => flagKwargName(argumentDest(option))))
+  return compileSpec(spec).flagNames
 }
 
 /** One occurrence as typed text: a switch empty, an integer as digits. */

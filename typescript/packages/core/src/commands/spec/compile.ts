@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
-import { FLOAT_VALUE, INT_VALUE } from './constants.ts'
+import { FLOAT_VALUE, INT_VALUE, flagKwargName } from './constants.ts'
 import { type Argument, type CommandSpec, type ValueType } from './types.ts'
 
 /** First short and long spelling, for dialects that display each separately. */
@@ -188,6 +188,9 @@ export interface CompiledSpec {
   // Canonical spelling of the option that re-bases the path operands
   // after it (CommandSpec.operandBase, tar's -C).
   readonly baseDest: string | null
+  /** The kwarg name of each option's canonical spelling, the names a
+   * spec-bound `FlagView` reads. */
+  readonly flagNames: ReadonlySet<string>
 
   /** Canonical spelling for a typed spelling. */
   destOf(spelling: string): string
@@ -367,6 +370,7 @@ export function compileSpec(spec: CommandSpec): CompiledSpec {
     restKind: grammar.rest !== null ? grammar.rest.type : null,
     baseDest,
     remainder: grammar.rest?.nargs === 'REMAINDER',
+    flagNames: new Set(grammar.options.map((option) => flagKwargName(argumentDest(option)))),
     destOf(spelling: string): string {
       return dest.get(spelling) ?? spelling
     },

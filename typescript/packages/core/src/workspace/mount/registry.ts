@@ -935,6 +935,16 @@ export class MountRegistry {
    * scans every mount (mirroring mountForCommand) and returns the longest
    * prefix any mount recognises, or 1 (bare first token) when none does.
    */
+  /**
+   * Whether some mount serves a command tree under `cmdName`, visible or not:
+   * where none does, no invocation of the name walks one, whichever mount it
+   * selects. Mirrors Python's serves_tree.
+   */
+  servesTree(cmdName: string): boolean {
+    if ((this.rootRef?.cliFor(cmdName) ?? null) !== null) return true
+    return this.mountList.some((mount) => mount.cliFor(cmdName) !== null)
+  }
+
   matchCommandPrefix(words: string[]): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command

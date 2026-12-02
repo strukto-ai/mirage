@@ -110,6 +110,19 @@ class TaskHost(Protocol):
         """
         ...
 
+    async def admit(
+        self, name: str, words: list[str], node: ShellNode
+    ) -> bool:
+        """Whether a test the construct evaluates itself may run there, on
+        the shell the task lent: false runs the statement on the host.
+
+        Args:
+            name (str): the test's name, ``[`` or ``test``.
+            words (list[str]): its words, expanded.
+            node (ShellNode): the test's statement.
+        """
+        ...
+
 
 def fault_error(fault: tuple[Any, ...]) -> BaseException:
     """The exception an operation's stop raises.
@@ -174,7 +187,7 @@ async def drive(
             match ask[0]:
                 case "pause":
                     records.shell = ask[-1]
-                case "subscript" | "run":
+                case "subscript" | "run" | "admit":
                     records.shell = ask[1]
                 case _:
                     records.shell = ask[1].fork()
@@ -186,6 +199,8 @@ async def drive(
                     failed = partial(
                         task.answer_ran, ask[1], 0, "stop", 0, False
                     )
+                case "admit":
+                    failed = partial(task.answer_admitted, ask[1], False)
                 case _:
                     failed = task.answer_failed
             answer: Callable[[], None] = failed
@@ -235,6 +250,12 @@ async def drive(
                             *await host.run(
                                 index, test, start, pending, framed, said
                             ),
+                        )
+                    case ("admit", shell, name, words, node):
+                        answer = partial(
+                            task.answer_admitted,
+                            shell,
+                            await host.admit(name, words, node),
                         )
                     case ("pause", _):
                         await task_turn()

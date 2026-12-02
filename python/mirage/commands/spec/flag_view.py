@@ -16,13 +16,8 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Generic, TypeVar, overload
 
-from mirage.commands.spec.compile import argument_dest, compile_spec
-from mirage.commands.spec.constants import (
-    OPERAND,
-    REFUSED,
-    SPELLED,
-    flag_kwarg_name,
-)
+from mirage.commands.spec.compile import compile_spec
+from mirage.commands.spec.constants import OPERAND, REFUSED, SPELLED
 from mirage.commands.spec.types import CommandSpec, FlagValue
 from mirage.types import PathSpec
 
@@ -343,7 +338,4 @@ def spec_flag_names(spec: CommandSpec) -> frozenset[str]:
     Args:
         spec (CommandSpec): command spec whose options to enumerate.
     """
-    return frozenset(
-        flag_kwarg_name(argument_dest(option))
-        for option in compile_spec(spec).options
-    )
+    return compile_spec(spec).flag_names

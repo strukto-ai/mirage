@@ -1143,6 +1143,10 @@ async def _run_argv(
                 redirects=paths,
                 cancel=cancel,
                 claimant=claimant,
+                gated=context.frame.take_dry_gate(
+                    (name, *argv.args),
+                    claimant.occurrence if claimant is not None else None,
+                ),
             )
             if isinstance(verdict, Refused):
                 return _refused(" ".join([name, *argv.args]), verdict)
