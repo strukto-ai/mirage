@@ -83,8 +83,15 @@ def _is_text(content_type: str, body: bytes) -> bool:
         or base.endswith(("/json", "+json", "/xml", "+xml"))
     ):
         return False
-    charset = re.search(r"charset\s*=\s*\"?([^\";\s]+)", content_type, re.I)
-    if charset and charset[1].lower() not in UTF8_CHARSETS:
+    charset = next(
+        (
+            found[1]
+            for part in content_type.split(";")[1:]
+            if (found := re.match(r'\s*charset\s*=\s*"?([^"\s]*)', part, re.I))
+        ),
+        None,
+    )
+    if charset is not None and charset.lower() not in UTF8_CHARSETS:
         return False
     try:
         body.decode("utf-8")

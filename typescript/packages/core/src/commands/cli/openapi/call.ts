@@ -40,7 +40,11 @@ function isText(contentType: string, body: Uint8Array): boolean {
   const textual =
     base.startsWith('text/') || ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
   if (base !== '' && !textual) return false
-  const charset = /charset\s*=\s*"?([^";\s]+)/i.exec(contentType)?.[1]
+  const charset = contentType
+    .split(';')
+    .slice(1)
+    .map((part) => /^\s*charset\s*=\s*"?([^"\s]*)/i.exec(part)?.[1])
+    .find((value) => value !== undefined)
   if (charset !== undefined && !UTF8_CHARSETS.has(charset.toLowerCase())) return false
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)

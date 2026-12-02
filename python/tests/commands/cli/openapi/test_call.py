@@ -139,7 +139,8 @@ async def test_a_write_whose_connection_drops_is_not_sent_again():
 
 
 @pytest.mark.parametrize(
-    ("path", "body"), [("utf16", UTF16), ("utf16le", UTF16[2:])]
+    ("path", "body"),
+    [("utf16", UTF16), ("utf16le", UTF16[2:]), ("decoy", UTF16[2:])],
 )
 @pytest.mark.asyncio
 async def test_a_text_answer_that_is_not_utf8_gains_no_newline(path, body):
