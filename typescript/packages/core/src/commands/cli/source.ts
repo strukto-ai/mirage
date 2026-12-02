@@ -78,8 +78,16 @@ export function jsonLeaf(
  * their arguments.
  *
  * @param flags - whether each subcommand takes one flag per argument.
+ * @param strings - with `flags`, the subcommands that keep a single JSON string.
  */
-export function inputsNote(flags: boolean): string {
+export function inputsNote(flags: boolean, strings: readonly string[] = []): string {
+  if (flags && strings.length > 0) {
+    const verb = strings.length === 1 ? 'takes' : 'take'
+    return (
+      `Each subcommand takes its arguments as flags, except ${strings.join(', ')}, ` +
+      `which ${verb} a single JSON string; a subcommand's --help shows its usage.`
+    )
+  }
   return flags
     ? 'Each subcommand takes its arguments as flags; its --help lists them.'
     : 'Each subcommand takes its arguments as a single JSON string; its --help shows the schema.'
