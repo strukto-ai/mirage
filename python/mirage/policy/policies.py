@@ -943,9 +943,9 @@ class Policies:
         A policy that overrides the method counts, unless it speaks per
         command (``CommandScopedMixin``) or per session
         (``SessionScopedMixin``) and says this is not one of its. A
-        command-scoped answer counts only from a class that defines
-        ``watches_command`` where or below it defines ``pre_command``: a
-        subclass overriding ``pre_command`` alone watches every command.
+        command-scoped answer counts only from the class that defines the
+        ``pre_command`` in force: a subclass overriding ``pre_command``
+        without ``watches_command`` beside it watches every command.
         A command no policy watches is allowed by the chain whatever its
         words, so a test the shell evaluates inside a loop runs there
         unread. It is asked afresh on each call, as ``wants_for`` is.
@@ -966,8 +966,7 @@ class Policies:
                 owner = next(
                     cls
                     for cls in type(policy).__mro__
-                    if "watches_command" in vars(cls)
-                    or "pre_command" in vars(cls)
+                    if "pre_command" in vars(cls)
                 )
                 if "watches_command" in vars(owner):
                     if policy.watches_command(command, session_id):
