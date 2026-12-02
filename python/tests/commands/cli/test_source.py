@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.commands.cli.source import command_clash, flag_leaf, json_leaf
+from mirage.commands.cli.source import (
+    command_clash,
+    flag_leaf,
+    json_leaf,
+    takes_flags,
+)
 from mirage.commands.cli.types import FlagInput
 
 
@@ -73,7 +78,10 @@ SCHEMA = {
             "description": "The number.\nMore.",
         },
         "ratio": {"type": ["number", "null"], "default": 0.5},
-        "state": {"type": "string", "enum": ["open", "closed"]},
+        "state": {
+            "type": ["string", "null"],
+            "enum": ["open", "closed", None],
+        },
         "kind": {"enum": ["a", "b"]},
         "title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "labels": {"type": "array", "items": {"type": "string"}},
@@ -122,6 +130,7 @@ def test_flag_leaf_makes_one_option_per_property():
     helps = {a.names[0]: a.help for a in spec.arguments}
     assert helps["--pull-number"] == "The number."
     assert helps["--ratio"] == "(default: 0.5)"
+    assert helps["--draft"] == "(required: --draft or --no-draft)"
     assert helps["--no-draft"] == "set --draft to false"
 
 
@@ -149,7 +158,8 @@ def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
                 "statementID": {"type": "string"},
                 "no_draft": {"type": "string"},
                 "draft": {"type": "boolean"},
-            }
+            },
+            "required": ["draft"],
         },
     )
     assert [a.names[0] for a in spec.arguments] == [
@@ -159,7 +169,26 @@ def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
         "--no-draft",
         "--draft",
     ]
-    assert inputs[-1].negation is None
+    draft = spec.arguments[-1]
+    assert (draft.action, draft.choices, draft.required) == (
+        "store",
+        ("true", "false"),
+        True,
+    )
+    assert inputs[-1] == FlagInput("--draft", "draft", "bool")
+
+
+@pytest.mark.parametrize(
+    "schema, flat",
+    [
+        ({"type": "object", "properties": {"q": {"type": "string"}}}, True),
+        ({"allOf": [{"properties": {"q": {"type": "string"}}}]}, False),
+        ({"oneOf": [{"type": "object"}]}, False),
+        ({"$ref": "#/$defs/Args"}, False),
+    ],
+)
+def test_takes_flags_only_for_root_properties(schema, flat: bool):
+    assert takes_flags(schema) is flat
 
 
 @pytest.mark.parametrize(

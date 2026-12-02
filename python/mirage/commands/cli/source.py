@@ -102,6 +102,17 @@ def inputs_note(flags: bool) -> str:
     )
 
 
+def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
+    """Whether an object's arguments are its root ``properties``, so each
+    can become a flag; a schema composed with ``allOf``, ``anyOf``,
+    ``oneOf``, ``not`` or ``$ref`` keeps its single JSON string.
+
+    Args:
+        schema (Mapping[str, JsonValue]): the JSON schema of the object.
+    """
+    return not {"allOf", "anyOf", "oneOf", "not", "$ref"} & schema.keys()
+
+
 def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
     """The one schema a value matches once null is set aside: the only
     other ``anyOf`` or ``oneOf`` branch, or the only other type of a type
@@ -145,11 +156,14 @@ def _flag_type(schema: JsonValue) -> tuple[FlagKind, bool, tuple[str, ...]]:
         return "json", False, ()
     kind = plain.get("type")
     enum = plain.get("enum")
-    choices = (
-        tuple(str(item) for item in enum)
+    members = (
+        [item for item in enum if item is not None]
         if isinstance(enum, list)
-        and enum
-        and all(isinstance(item, str) for item in enum)
+        else []
+    )
+    choices = (
+        tuple(str(item) for item in members)
+        if members and all(isinstance(item, str) for item in members)
         else ()
     )
     if kind == "array":
@@ -230,7 +244,8 @@ def flag_leaf(
     A property's option is its name in dashed words (``pull_number`` and
     ``pullNumber`` read ``--pull-number``), or, where two would read as
     one option, each its own name. A boolean also takes ``--no-<name>``,
-    a list of scalars repeats, and an object or a union takes JSON text,
+    or ``true`` or ``false`` where another property holds that name; a
+    list of scalars repeats, and an object or a union takes JSON text,
     whose schemas the epilog shows. Long options are never abbreviated.
 
     Args:
@@ -260,21 +275,21 @@ def flag_leaf(
     for (key, prop), option in zip(properties.items(), options):
         kind, many, choices = _flag_type(prop)
         text = _flag_help(prop)
-        if kind == "bool":
-            spelled = f"--no-{option[2:]}"
-            free = flag_kwarg_name(spelled) not in taken
-            negation = spelled if free else None
-            if free:
-                taken.add(flag_kwarg_name(spelled))
-            arguments.append(Argument(option, action="store_true", help=text))
-            if negation is not None:
-                arguments.append(
-                    Argument(
-                        negation,
-                        action="store_true",
-                        help=f"set {option} to false",
-                    )
+        negation = f"--no-{option[2:]}"
+        if kind == "bool" and flag_kwarg_name(negation) not in taken:
+            taken.add(flag_kwarg_name(negation))
+            if key in required:
+                text = (
+                    f"{text or ''} (required: {option} or {negation})".strip()
                 )
+            arguments.append(Argument(option, action="store_true", help=text))
+            arguments.append(
+                Argument(
+                    negation,
+                    action="store_true",
+                    help=f"set {option} to false",
+                )
+            )
             inputs.append(
                 FlagInput(
                     option,
@@ -285,6 +300,8 @@ def flag_leaf(
                 )
             )
             continue
+        if kind == "bool":
+            choices = ("true", "false")
         if kind == "json":
             shown[option] = prop
         value_type: ValueType = kind if kind in ("int", "float") else "str"

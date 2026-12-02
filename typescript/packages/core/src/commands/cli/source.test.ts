@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { commandClash, flagLeaf, jsonLeaf } from './source.ts'
+import { commandClash, flagLeaf, jsonLeaf, takesFlags } from './source.ts'
 
 describe('jsonLeaf', () => {
   it('puts the rest and the schema in the epilog', () => {
@@ -74,7 +74,7 @@ const SCHEMA = {
   properties: {
     pull_number: { type: 'integer', description: 'The number.\nMore.' },
     ratio: { type: ['number', 'null'], default: 0.5 },
-    state: { type: 'string', enum: ['open', 'closed'] },
+    state: { type: ['string', 'null'], enum: ['open', 'closed', null] },
     kind: { enum: ['a', 'b'] },
     title: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     labels: { type: 'array', items: { type: 'string' } },
@@ -125,9 +125,15 @@ describe('flagLeaf', () => {
     ])
     expect(spec.allowAbbrev).toBe(false)
     const helps = new Map(spec.arguments.map((a) => [a.names[0], a.help]))
-    expect([helps.get('--pull-number'), helps.get('--ratio'), helps.get('--no-draft')]).toEqual([
+    expect([
+      helps.get('--pull-number'),
+      helps.get('--ratio'),
+      helps.get('--draft'),
+      helps.get('--no-draft'),
+    ]).toEqual([
       'The number.',
       '(default: 0.5)',
+      '(required: --draft or --no-draft)',
       'set --draft to false',
     ])
   })
@@ -150,6 +156,7 @@ describe('flagLeaf', () => {
         no_draft: { type: 'string' },
         draft: { type: 'boolean' },
       },
+      required: ['draft'],
     })
     expect(spec.arguments.map((a) => a.names[0])).toEqual([
       '--linodeId',
@@ -158,7 +165,29 @@ describe('flagLeaf', () => {
       '--no-draft',
       '--draft',
     ])
-    expect(inputs[inputs.length - 1]?.negation).toBeNull()
+    const draft = spec.arguments[spec.arguments.length - 1]
+    expect([draft?.action, draft?.choices, draft?.required]).toEqual([
+      'store',
+      ['true', 'false'],
+      true,
+    ])
+    expect(inputs[inputs.length - 1]).toEqual({
+      option: '--draft',
+      key: 'draft',
+      kind: 'bool',
+      many: false,
+      negation: null,
+      required: false,
+    })
+  })
+
+  it.each([
+    [{ type: 'object', properties: { q: { type: 'string' } } }, true],
+    [{ allOf: [{ properties: { q: { type: 'string' } } }] }, false],
+    [{ oneOf: [{ type: 'object' }] }, false],
+    [{ $ref: '#/$defs/Args' }, false],
+  ])('takes flags only for root properties (%j)', (schema, flat) => {
+    expect(takesFlags(schema)).toBe(flat)
   })
 
   it.each([[['']], [['help']], [['a=b', 'a_b']], [['a-b', 'a_b']]])(

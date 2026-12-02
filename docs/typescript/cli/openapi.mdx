@@ -272,10 +272,11 @@ $ github licenses-get --license mit | jq -c '{key, name}'
 | a property | `--` and its name in lower-case words joined by dashes: `pull_number` and `pullNumber` read `--pull-number`, `owner__path` reads `--owner-path`, a body taken whole is `--body`. Where two properties would read as one option, each keeps its own name (`--linodeId`, `--linode_id`) |
 | a string, integer or number | `--x VALUE`; an integer or number is checked before anything is sent |
 | an enum of strings | `--x {a,b}`, its choices checked |
-| a boolean | `--x` sends `true` and `--no-x` sends `false`; the last one typed wins |
-| a list of strings or numbers | the option repeats: `--tags a --tags b` |
-| anything else: an object, a list of objects, `oneOf` or `anyOf` | `--x JSON`, one JSON value, `null` included |
-| a required property | a required option |
+| a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the option of `T`, which cannot send `null` |
+| a boolean | `--x` sends `true` and `--no-x` sends `false`; the last one typed wins. Where another property holds `--no-x`, `--x {true,false}` |
+| a list of strings or numbers | the option repeats: `--tags a --tags b`; it cannot send an empty list |
+| anything else: an object, a list of objects, or a union of several types | `--x JSON`, one JSON value, `null` included |
+| a required property | a required option; a required boolean, `--x` or `--no-x` |
 
 `--help` lists each option with its description's first line and default,
 and ends with the schema of the JSON options. A long option is never

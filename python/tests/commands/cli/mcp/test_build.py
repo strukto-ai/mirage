@@ -264,6 +264,22 @@ def test_flags_give_each_subcommand_one_option_per_argument():
     assert leaf.arguments[0].required
 
 
+def test_flags_keep_the_json_string_for_a_composed_schema():
+    tool = MCPTool(
+        name="search",
+        description="Search.",
+        input_schema={
+            "type": "object",
+            "allOf": [{"properties": {"query": {"type": "string"}}}],
+        },
+        annotations={},
+    )
+    leaf = build_cli(MCPSource("Items", (tool,), flags=True)).spec.subcommands[
+        0
+    ]
+    assert [(a.names, a.nargs) for a in leaf.arguments] == [(("JSON",), "?")]
+
+
 def test_flags_refuse_an_argument_with_no_option_name():
     tool = MCPTool(
         name="odd",

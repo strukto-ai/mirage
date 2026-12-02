@@ -66,6 +66,7 @@ function jsonValue(text: string): JsonValue {
  */
 function flagValue(kind: FlagKind, text: string): JsonValue {
   if (kind === 'json') return jsonValue(text)
+  if (kind === 'bool') return text === 'true'
   if (kind !== 'int' && kind !== 'float') return text
   const value = Number(text)
   if (!Number.isFinite(value)) throw new Error(`${text} is not a finite number`)
@@ -78,8 +79,9 @@ function flagValue(kind: FlagKind, text: string): JsonValue {
 /**
  * The object a flag-mode leaf's options describe, keyed as its schema spells
  * each property; an option left out sets nothing. A boolean is true by its
- * option and false by its `--no-` option, the last one typed winning; a
- * repeated option is a list. Throws an Error whose message is the reason
+ * option and false by its `--no-` option, the last one typed winning, or reads
+ * `true` or `false` where it has no `--no-` option; a repeated option is a
+ * list. Throws an Error whose message is the reason
  * alone: an operand, a required boolean given neither way, or a value its
  * kind cannot read.
  */
@@ -93,16 +95,13 @@ export function flagObject(
   const args = Object.create(null) as Record<string, JsonValue>
   for (const flag of inputs) {
     const dest = flagKwargName(flag.option)
-    if (flag.kind === 'bool') {
-      const names = flag.negation === null ? [dest] : [dest, flagKwargName(flag.negation)]
-      const typed = flags.occurrences(...names)
+    if (flag.negation !== null) {
+      const typed = flags.occurrences(dest, flagKwargName(flag.negation))
       const last = typed[typed.length - 1]
       if (last !== undefined) {
         args[flag.key] = last[0] === dest
       } else if (flag.required) {
-        const spelled =
-          flag.negation === null ? `'${flag.option}'` : `'${flag.option}' or '${flag.negation}'`
-        throw new Error(`option ${spelled} is required`)
+        throw new Error(`option '${flag.option}' or '${flag.negation}' is required`)
       }
       continue
     }
