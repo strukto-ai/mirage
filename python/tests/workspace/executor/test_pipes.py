@@ -16,6 +16,7 @@ import asyncio
 
 import pytest
 
+from mirage import Action, Mount, Policy, WritePolicy
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.context import current_caller
@@ -23,6 +24,7 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
+from mirage.policy import CommandResultContext
 from mirage.shell.console import Channel, JobConsole
 from mirage.shell.console.pipe import PipeConsole
 from mirage.types import MountMode
@@ -429,6 +431,11 @@ async def test_timeout_keeps_a_signal_s_status_once_its_reader_left(
         await ws.close()
 
 
+class Heard(Policy):
+    async def post_command(self, ctx: CommandResultContext) -> Action | None:
+        return None
+
+
 @pytest.mark.asyncio
 async def test_a_writer_goes_on_into_the_room_its_pipe_had():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
@@ -456,9 +463,39 @@ async def test_a_writer_goes_on_into_the_room_its_pipe_had():
         async with asyncio.timeout(10):
             followed = await ws.shell("tail -f /data/a | grep a | head -c 1")
             substituted = await ws.shell("cat <(tail -f /data/a) | head -c 1")
-        assert (followed.stdout, substituted.stdout) == (b"a", b"a")
+            passed = await ws.shell(
+                'f() { cat "$1" | head -c 1; }; f <(tail -f /data/a)'
+            )
+        assert (followed.stdout, substituted.stdout, passed.stdout) == (
+            b"a",
+            b"a",
+            b"a",
+        )
+        ws.policies.add(Heard())
+        heard = await ws.shell(
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert heard.stdout == b"0 0 0\naaa\naaa\n"
     finally:
         await ws.close()
+    staged = Workspace(
+        {
+            "/data": Mount(
+                RAMVFS(), mode=MountMode.WRITE, write=WritePolicy.STAGED
+            )
+        },
+        mode=MountMode.WRITE,
+    )
+    try:
+        landed = await staged.shell(
+            "echo aaa > /data/a; "
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert landed.stdout == b"0 0 0\naaa\naaa\n"
+    finally:
+        await staged.close()
 
 
 @pytest.mark.asyncio

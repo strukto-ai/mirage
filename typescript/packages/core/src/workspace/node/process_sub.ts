@@ -59,7 +59,8 @@ class SubstitutionConsole extends JobConsole {
 /**
  * Own the virtual descriptors and auxiliary children of one command node. A
  * `<( )` the node reads feeds the pipe of `sink`, where the node writes, while
- * the node runs (`BytePipe.feeders`). Mirrors Python's ProcessSubScope.
+ * the node runs (`BytePipe.feeders`), and every pipe made while it runs
+ * (`ExecutionFrame.substitutionPipes`). Mirrors Python's ProcessSubScope.
  */
 export class ProcessSubScope {
   private readonly held: Substitution[] = []
@@ -160,6 +161,7 @@ export class ProcessSubScope {
         else endpoint.pipe.closeReader()
       })
     this.held.push(child)
+    if (endpoint.readable) this.context.frame.substitutionPipes.push(endpoint.pipe)
     // Like a job, it holds open a capture (`$( )`, a pipe stage) one of its
     // streams leads into, which waits for it until it ends or its shell
     // points them elsewhere.
@@ -184,6 +186,10 @@ export class ProcessSubScope {
 
   private async finish(failed: boolean): Promise<void> {
     for (const [fed, pipe] of this.fed) fed.feeders.splice(fed.feeders.indexOf(pipe), 1)
+    const opened = this.context.frame.substitutionPipes
+    for (const child of this.held) {
+      if (child.endpoint.readable) opened.splice(opened.indexOf(child.endpoint.pipe), 1)
+    }
     const session = this.context.session
     const named = failed ? new Set<string>() : session.namedPipes()
     const ending = this.held.filter((child) => !named.has(child.path))

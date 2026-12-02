@@ -35,6 +35,7 @@ import {
   sessionAccess,
   syntaxHead,
 } from '../../context/session_context.ts'
+import { withFlagsOf } from '../../io/stream.ts'
 import { type ByteSource, type OutputState, IOResult, materialize } from '../../io/types.ts'
 import { commandRecords } from '../../observe/context.ts'
 import type { OpRecord } from '../../observe/record.ts'
@@ -1220,7 +1221,7 @@ async function runArgv(
         await settle()
       }
     }
-    return [drained(), io, node]
+    return [withFlagsOf(stdout, drained()), io, node]
   }
   const run = (): Promise<RedirectResult> =>
     runner !== null
@@ -1653,7 +1654,7 @@ export async function landed(
       }
     }
   }
-  return [drained(), io, node]
+  return [withFlagsOf(stdout, drained()), io, node]
 }
 
 /**

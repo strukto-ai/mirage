@@ -15,7 +15,10 @@ export const SEALED = new WeakSet<ArrayBufferLike>()
 
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
 export class BytePipe {
-  /** The pipes the writer reads: its stdin and the `<( )` files of the command writing now. */
+  /**
+   * The pipes the writer may read: its stdin, the `<( )` files of the command
+   * writing now and those open where the pipe was made.
+   */
   readonly feeders: BytePipe[] = []
   /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
   fedUnsteadily = false

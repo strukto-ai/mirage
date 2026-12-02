@@ -6,6 +6,7 @@ from typing import Protocol
 
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io.async_line_iterator import SharedInput
+from mirage.io.pipe import BytePipe
 from mirage.io.types import ByteSource, IOResult
 from mirage.policy.types import Ask, Claimant, CommandContext, Deny, Route
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
@@ -96,7 +97,9 @@ class ExecutionFrame:
     command's substitutions started, each with the ``/dev/fd`` path a
     ``<( )`` gave it, None for a ``$( )``, which its program reads; the
     commands a command runs (a function's body) keep its ``<( )``, as
-    bash's inherit the descriptor.
+    bash's inherit the descriptor. ``substitution_pipes`` are the pipes
+    of the ``<( )`` the running nodes hold open, which a command they run
+    may read by path (``f <(cmd)`` running ``cat "$1"``).
     ``stdin`` is the pipe a pipeline stage reads, which a program the
     stage starts reads too while its standard input is still that pipe.
     ``stdin_writer`` is the one program that writes that pipe
@@ -127,6 +130,7 @@ class ExecutionFrame:
     shell: ProcessHandle | None = None
     substitution: bool = False
     writers: list[tuple[str | None, int]] = field(default_factory=list)
+    substitution_pipes: list[BytePipe] = field(default_factory=list)
     stdin: ByteSource | None = None
     stdin_writer: PipeWriter | None = None
     ending: int | None = None

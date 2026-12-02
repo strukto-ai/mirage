@@ -235,6 +235,31 @@ class OutputStream:
         await settle(self._closing)
 
 
+def with_flags_of(
+    stream: ByteSource | None, source: AsyncIterator[bytes]
+) -> AsyncIterator[bytes]:
+    """``source``, which passes ``stream`` on, with the flags ``stream``
+    carries (``OutputStream.eager``, ``paced``, ``steady``), since it
+    writes as what it passes on does.
+
+    Args:
+        stream (ByteSource | None): what ``source`` passes on.
+        source (AsyncIterator[bytes]): the bytes; closing the result
+            closes it.
+    """
+    if not isinstance(stream, OutputStream) or not (
+        stream.eager or stream.paced or stream.steady
+    ):
+        return source
+    return OutputStream(
+        source,
+        partial(close_quietly, source),
+        eager=stream.eager,
+        paced=stream.paced,
+        steady=stream.steady,
+    )
+
+
 async def discard_streams(*streams: ByteSource | None) -> None:
     """Discard failed reads without changing normal early-close behavior."""
     for stream in streams:
