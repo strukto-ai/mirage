@@ -64,6 +64,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private started = false
   holders = 0
   private released = false
+  private discarded = false
 
   constructor(readonly input: ByteSource | AsyncIterator<Uint8Array>) {
     const s = this.input as AsyncIterable<Uint8Array>
@@ -140,16 +141,23 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     return this.close()
   }
 
-  /** Close once no descriptor names this reader, or when the last job still holding it ends. */
+  /**
+   * Close once no descriptor names this reader, or when the last job still
+   * holding it ends; a reader a failed read already closed is let go of only
+   * that once.
+   */
   async release(): Promise<void> {
     this.released = true
-    if (this.holders === 0) await this.close()
+    if (this.holders === 0 && !this.discarded) await this.close()
   }
 
-  /** End a job's hold, closing a reader its shell already closed. */
+  /**
+   * End a job's hold, closing a reader its shell already closed unless a
+   * failed read closed it first (a job killed mid-read).
+   */
   async unhold(): Promise<void> {
     this.holders -= 1
-    if (this.holders === 0 && this.released) await this.close()
+    if (this.holders === 0 && this.released && !this.discarded) await this.close()
   }
 
   /**
@@ -196,6 +204,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   }
 
   private async close(): Promise<void> {
+    this.discarded = true
     this.exhausted = true
     this.buf = new Uint8Array(0)
     // A return queued behind a pull that never settles would hang the
