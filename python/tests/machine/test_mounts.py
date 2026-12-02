@@ -73,6 +73,7 @@ from mirage.machine.mounts import (
     source_name,
     sshfs_line,
     top_prefixes,
+    unmount_line,
 )
 from mirage.machine.types import MachinePipe
 from mirage.mount.changes import SERVED_BY
@@ -254,16 +255,23 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
             await asyncio.Event().wait()
         if line == "python3 fails.py":
             return RunAnswer(3, b"", b"boom\n")
-        if line.startswith("fusermount3 -uz ") and self.hang_unmount:
+        detach = unmounting(line)
+        if detach is not None and self.hang_unmount:
             await asyncio.Event().wait()
-        if line.startswith("fusermount3 -uz "):
+        if detach is not None:
             if self.fail_unmount:
                 raise RuntimeError("the machine went away")
             if self.refuse_unmount:
                 return RunAnswer(1, b"", b"fusermount: busy\n")
-            source, _ = self.table.pop(shlex.split(line)[2], (None, None))
-            self.running.discard(source)
+            self.detach(*detach)
         return RunAnswer(0, b"ran\n")
+
+    def detach(self, point, source):
+        """Unmount ``point`` as an unmount line does: only while
+        ``source`` is the mount on top of it."""
+        if self.table.get(point, ("", ""))[0] == source:
+            del self.table[point]
+            self.running.discard(source)
 
     def rows(self):
         return "".join(
@@ -378,10 +386,11 @@ class FakeMac(FakeMachine):
             if prefix.count("/") == 1 and prefix not in self.linked:
                 return RunAnswer(DARWIN_ADMIN_STATUS)
             return RunAnswer(0, f"{self.real(prefix)}\n".encode())
-        if line.startswith("umount -f "):
+        if line.startswith("if t=$(/sbin/mount)"):
             self.commands.append(line)
-            source, _ = self.table.pop(shlex.split(line)[2], (None, None))
-            self.running.discard(source)
+            detach = unmounting(line)
+            assert detach is not None
+            self.detach(*detach)
             return RunAnswer(0)
         return await super().exec_line(line, stdin, env, cwd, bounded=bounded)
 
@@ -419,6 +428,19 @@ class FakeMac(FakeMachine):
         finally:
             os.unlink(path)
         return RunAnswer(done.returncode, out, err)
+
+
+def unmounting(line):
+    """The mountpoint and source an unmount line detaches, or None for
+    another line."""
+    if "fusermount3 -uz " not in line and "umount -f " not in line:
+        return None
+    words = shlex.split(line)
+    flag = "-uz" if "-uz" in words else "-f"
+    source = next(w[2:] for w in words if w.startswith("S="))
+    return words[words.index(flag) + 1], re.sub(
+        r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), source
+    )
 
 
 def escaped(text, more=""):
@@ -620,6 +642,42 @@ def test_the_kill_line_fails_while_a_program_it_could_not_kill_runs(tmp_path):
         ).returncode
 
     assert [status("0"), status("1")] == [1, 0]
+
+
+# It unmounts only while its source is the mount on top, so one run late
+# leaves a mount served again since be, and fails with no table to read.
+def test_the_unmount_line_leaves_a_mount_another_source_put_on_top(tmp_path):
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "awk").write_text(
+        f'#!/bin/sh\nexec {shutil.which("awk")} "$1" "$TABLE"\n'
+    )
+    (tools / "fusermount3").write_text('#!/bin/sh\necho "$2" >> "$LOG"\n')
+    for tool in ("awk", "fusermount3"):
+        (tools / tool).chmod(0o755)
+    table = tmp_path / "mounts"
+    log = tmp_path / "log"
+
+    def status(rows: str | None) -> int:
+        if rows is None:
+            table.unlink()
+        else:
+            table.write_text(rows)
+        return subprocess.run(
+            [
+                "/bin/sh",
+                "-c",
+                unmount_line("/my notes", "mirage-x-1:/my notes"),
+            ],
+            env={"PATH": str(tools), "TABLE": str(table), "LOG": str(log)},
+            check=False,
+            timeout=10,
+        ).returncode
+
+    old = "mirage-x-1:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n"
+    new = "mirage-x-2:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n"
+    assert [status(old), status(old + new), status(None)] == [0, 0, 1]
+    assert log.read_text() == "/my notes\n"
 
 
 # With no process to read, the line cannot tell rather than answer that
@@ -1302,7 +1360,7 @@ async def test_a_dead_sshfs_mount_is_dropped_before_serving():
     ws = workspace(sandbox)
     agent = await ws.session("agent", profile="agent")
     assert (await agent.shell("python3 job.py")).exit_code == 0
-    drop = "fusermount3 -uz '/data' || fusermount -uz '/data'"
+    drop = unmount_line("/data", "mirage-gone:/data")
     assert sandbox.commands.index(drop) < sandbox.commands.index(
         "mkdir -p '/data' 2>/dev/null || { sudo -n mkdir -p '/data' && "
         "sudo -n chown \"$(id -u):$(id -g)\" '/data'; }"
@@ -1331,9 +1389,7 @@ async def test_a_restarted_workspace_takes_back_the_sshfs_it_left():
     two = await ws.session("agent", profile="agent")
     assert (await two.shell("python3 job.py")).exit_code == 0
     killed = second.commands.index(kill_line(stale))
-    assert killed < second.commands.index(
-        "fusermount3 -uz '/data' || fusermount -uz '/data'"
-    )
+    assert killed < second.commands.index(unmount_line("/data", stale))
     assert served(second) == ["/data", "/my notes"]
     # A kill the first instance started as it went lands late: it reaches
     # the sshfs it named, not the one the second serves the prefix with.
@@ -1480,8 +1536,8 @@ async def test_a_deleted_workspace_tries_every_mount_it_left():
     sandbox.refuse_unmount = True
     workspace(sandbox, workspace_id="w1")
     await sandbox.destroy()
-    tried = [c for c in sandbox.commands if c.startswith("fusermount3 -uz ")]
-    assert [shlex.split(c)[2] for c in tried] == ["/data", "/more"]
+    tried = [unmounting(c) for c in sandbox.commands if unmounting(c)]
+    assert [point for point, _ in tried] == ["/data", "/more"]
 
 
 @pytest.mark.asyncio
@@ -2042,12 +2098,7 @@ async def test_the_sshfs_of_a_mount_whose_server_ended_is_killed():
     with contextlib.suppress(asyncio.CancelledError):
         await line
     assert (await agent.shell("python3 job.py")).exit_code == 0
-    assert (
-        sandbox.commands.index(
-            "fusermount3 -uz '/data' || fusermount -uz '/data'"
-        )
-        > killed
-    )
+    assert sandbox.commands.index(unmount_line("/data", source)) > killed
     assert served(sandbox) == ["/data", "/my notes", "/data"]
     assert sandbox.table["/data"][0] != source
     await ws.close()
@@ -2407,12 +2458,8 @@ async def test_a_lost_connection_tears_down_every_mount_before_serving_it(
     assert (await agent.shell("python3 job.py")).exit_code == 0
     for prefix, source in zip(("/data", "/my notes"), sources, strict=True):
         killed = sandbox.commands.index(kill_line(source))
-        path = f"'{prefix}'"
         assert (
-            sandbox.commands.index(
-                f"fusermount3 -uz {path} || fusermount -uz {path}"
-            )
-            == killed + 1
+            sandbox.commands.index(unmount_line(prefix, source)) == killed + 1
         )
         assert sandbox.table[prefix][0] != source
     assert sandbox.stopped == ["/data", "/my notes"]
@@ -2455,9 +2502,8 @@ async def test_a_line_cancelled_mid_kill_leaves_the_kill_to_the_next_line():
     sent = len(sandbox.commands)
     assert (await agent.shell("python3 job.py")).exit_code == 0
     later = sandbox.commands[sent:]
-    path = "'/data'"
     assert (
-        later.index(f"fusermount3 -uz {path} || fusermount -uz {path}")
+        later.index(unmount_line("/data", source))
         == later.index(kill_line(source)) + 1
     )
     assert sandbox.table["/data"][0] != source
@@ -2511,12 +2557,24 @@ async def test_close_unmounts_a_cut_prefix_once_when_its_kill_fails():
     sandbox.connection_lost()
     sandbox.fail_kill = True
     await ws.close()
-    unmounted = [
-        shlex.split(c)[2]
-        for c in sandbox.commands
-        if c.startswith("fusermount3 -uz ")
-    ]
-    assert unmounted == ["/data", "/my notes"]
+    unmounted = [unmounting(c) for c in sandbox.commands if unmounting(c)]
+    assert [point for point, _ in unmounted] == ["/data", "/my notes"]
+
+
+@pytest.mark.asyncio
+async def test_close_without_a_table_leaves_a_cut_mount_a_drop_unmounted():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.connection_lost()
+    sandbox.fail_kill = True
+    await ws.unmount("/my notes")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.fail_table = True
+    await ws.close()
+    unmounted = [unmounting(c) for c in sandbox.commands if unmounting(c)]
+    assert [point for point, _ in unmounted].count("/my notes") == 1
 
 
 @pytest.mark.asyncio

@@ -681,7 +681,10 @@ async def test_destroying_a_sandbox_the_config_names_releases_its_mounts():
     machine.bind_memory(MapMemory())
     await machine.destroy()
     assert kill_line("mirage-w1.box-0123abcd-1:/data") in machine.lines
-    assert unmount_line("/data") in machine.lines
+    assert (
+        unmount_line("/data", "mirage-w1.box-0123abcd-1:/data")
+        in machine.lines
+    )
     assert FakeMachine.killed == []
 
 

@@ -346,25 +346,45 @@ def source_name(workspace_id: str, machine: str) -> str:
     )
 
 
-def unmount_line(prefix: str) -> str:
-    """The machine command that lazily unmounts ``prefix``.
+def unmount_line(prefix: str, source: str) -> str:
+    """The machine command that lazily unmounts ``prefix`` while
+    ``source`` is the mount on top of it, so one run late, after the
+    prefix was served again, leaves the new mount be. It fails when the
+    mount table cannot be read.
 
     Args:
         prefix (str): the mountpoint.
+        source (str): the mount's source.
     """
     path = single_quote(prefix)
-    return f"fusermount3 -uz {path} || fusermount -uz {path}"
+    return (
+        f"M={single_quote(mount_field(prefix))} "
+        f"S={single_quote(mount_field(source, source=True))} awk "
+        '\'BEGIN { m = ENVIRON["M"]; s = ENVIRON["S"] } '
+        "$2 == m { f = ($1 == s) } END { exit !f }' /proc/mounts; "
+        f"case $? in 0) fusermount3 -uz {path} || fusermount -uz {path};; "
+        "1) ;; *) false;; esac"
+    )
 
 
-def darwin_unmount_line(point: str) -> str:
+def darwin_unmount_line(point: str, source: str) -> str:
     """``unmount_line`` on a Mac: forced, as macOS cannot detach a mount
-    lazily, at the mount's real path.
+    lazily, at the mount's real path, reading what ``mount`` prints.
 
     Args:
         point (str): the mount's real path.
+        source (str): the mount's source.
     """
     path = single_quote(point)
-    return f"umount -f {path} 2>/dev/null || diskutil unmount force {path}"
+    return (
+        "if t=$(/sbin/mount); then printf '%s\\n' \"$t\" | "
+        f"P={path} S={single_quote(source)} awk "
+        '\'BEGIN { p = " on " ENVIRON["P"] " ("; s = ENVIRON["S"] p } '
+        "index($0, p) { f = (index($0, s) == 1) } END { exit !f }'; "
+        "else (exit 2); fi; "
+        f"case $? in 0) umount -f {path} 2>/dev/null || "
+        f"diskutil unmount force {path};; 1) ;; *) false;; esac"
+    )
 
 
 def darwin_mountpoint_line(prefix: str, root: str) -> str:
@@ -1430,7 +1450,7 @@ class MachineMounts:
             await self._reclaim(old, prefix)
         elif kind in SERVED_KINDS:
             await self._tear_down(
-                self._unmount_line(prefix),
+                self._unmount_line(prefix, old),
                 f"unmounting {prefix} in the machine",
             )
         point = await self._mountpoint(prefix, folder)
@@ -1637,7 +1657,9 @@ class MachineMounts:
             prefix (str): its mountpoint.
         """
         await self._let_go(self._run(self._kill_line(source)))
-        done = await self._let_go(self._run(self._unmount_line(prefix)))
+        done = await self._let_go(
+            self._run(self._unmount_line(prefix, source))
+        )
         if done.exit_code != 0:
             raise RuntimeError(
                 f"{self._provider}: cannot unmount {prefix}, which this "
@@ -1698,16 +1720,19 @@ class MachineMounts:
             )
         return prefix
 
-    def _unmount_line(self, prefix: str) -> str:
-        """The command that unmounts ``prefix``, at its real path on a
-        Mac.
+    def _unmount_line(self, prefix: str, source: str) -> str:
+        """The command that unmounts ``prefix`` while ``source`` is on top
+        of it, at its real path on a Mac.
 
         Args:
             prefix (str): the mountpoint.
+            source (str): the mount's source.
         """
         if self._darwin:
-            return darwin_unmount_line(self._points.get(prefix, prefix))
-        return unmount_line(prefix)
+            return darwin_unmount_line(
+                self._points.get(prefix, prefix), source
+            )
+        return unmount_line(prefix, source)
 
     def _kill_line(self, source: str) -> str:
         """The command that kills what serves ``source``.
@@ -1769,12 +1794,14 @@ class MachineMounts:
         self._under.pop(prefix, None)
         self._sized.pop(prefix, None)
         cut = source in self._cut
+        on_top = present.get(prefix, ("", ""))[0] == source
+        if on_top:
+            self._detach[prefix] = source
         if cut:
             await self._kill_cut(prefix)
-        if present.get(prefix, ("", ""))[0] == source:
-            self._detach[prefix] = source
+        if on_top:
             if await self._tear_down(
-                self._unmount_line(prefix),
+                self._unmount_line(prefix, source),
                 f"unmounting {prefix} in the machine",
             ):
                 self._detach.pop(prefix, None)
@@ -1877,20 +1904,13 @@ class MachineMounts:
                     self._provider,
                     exc_info=True,
                 )
-                present = (
-                    {
-                        p: (source, self._kind)
-                        for p, source in self._detach.items()
-                    }
-                    | {
-                        p: (source, self._kind)
-                        for source, p in self._cut.items()
-                    }
-                    | {
-                        p: (source, self._kind)
-                        for p, (_, _, _, source) in self._served.items()
-                    }
-                )
+                present = {
+                    p: (source, self._kind)
+                    for p, source in self._detach.items()
+                } | {
+                    p: (source, self._kind)
+                    for p, (_, _, _, source) in self._served.items()
+                }
         pending = dict(self._detach)
         detached = {
             p
@@ -1900,24 +1920,14 @@ class MachineMounts:
         for prefix in list(self._served):
             await self._drop(prefix, present)
         for prefix in sorted(set(self._cut.values())):
-            stale = (
-                prefix not in detached
-                and present.get(prefix, ("", ""))[0] in self._cut
-            )
             await self._kill_cut(prefix)
-            if stale:
-                detached.add(prefix)
-                await self._tear_down(
-                    self._unmount_line(prefix),
-                    f"unmounting {prefix} in the machine",
-                )
         for prefix, source in sorted(pending.items()):
             if (
                 prefix not in detached
                 and present.get(prefix, ("", ""))[0] == source
             ):
                 await self._tear_down(
-                    self._unmount_line(prefix),
+                    self._unmount_line(prefix, source),
                     f"unmounting {prefix} in the machine",
                 )
         self._detach.clear()

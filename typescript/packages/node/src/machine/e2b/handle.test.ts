@@ -33,7 +33,7 @@ import {
 } from '@struktoai/mirage-core/machine/e2b/constants'
 import type { Context } from '@struktoai/mirage-core/commands/config'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
-import { killLine } from '@struktoai/mirage-core/machine/mounts'
+import { killLine, unmountLine } from '@struktoai/mirage-core/machine/mounts'
 import type {
   MachineMemory,
   MachineOwner,
@@ -687,7 +687,7 @@ describe('E2BMachine started by Mirage', () => {
     machine.bindMemory(new MapMemory())
     await machine.destroy()
     expect(machine.lines).toContain(killLine('mirage-w1.box-0123abcd-1:/data'))
-    expect(machine.lines).toContain("fusermount3 -uz '/data' || fusermount -uz '/data'")
+    expect(machine.lines).toContain(unmountLine('/data', 'mirage-w1.box-0123abcd-1:/data'))
     expect(FakeMachine.killed).toEqual([])
   })
   it('pauses the sandbox it started', async () => {

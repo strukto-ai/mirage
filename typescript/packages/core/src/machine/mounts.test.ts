@@ -18,6 +18,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -71,6 +72,7 @@ import {
   darwinKillLine,
   darwinTableLine,
   killLine,
+  unmountLine,
   mirageSource,
   mountTable,
   registerPipeServer,
@@ -98,6 +100,17 @@ function answer(stdout = '', exitCode = 0, stderr = ''): RunAnswer {
 // sh -c's own reading of a single-quoted word, enough for these commands.
 function words(command: string): string[] {
   return [...command.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? '')
+}
+
+// The mountpoint and source an unmount line detaches, or undefined for
+// another line.
+function unmounting(line: string): [string, string] | undefined {
+  const point = /(?:fusermount3 -uz|umount -f) '([^']*)'/.exec(line)?.[1]
+  if (point === undefined) return undefined
+  const source = (/ S='([^']*)' /.exec(line)?.[1] ?? '').replace(/\\([0-7]{3})/g, (_, o: string) =>
+    String.fromCharCode(parseInt(o, 8)),
+  )
+  return [point, source]
 }
 
 // The source and mountpoint an sshfs pipe command names.
@@ -272,19 +285,25 @@ class FakeMachine extends MachineHandle implements PipeTransport {
     if (line === SSHFS_LINE || line === MIRAGE_FUSE_LINE) {
       return Promise.resolve(answer('', this.sshfs ? 0 : 1))
     }
-    if (line.startsWith('fusermount3 -uz ') && this.hangUnmount) {
+    const detach = unmounting(line)
+    if (detach !== undefined && this.hangUnmount) {
       return new Promise(() => undefined)
     }
-    if (line.startsWith('fusermount3 -uz ')) {
+    if (detach !== undefined) {
       if (this.failUnmount) return Promise.reject(new Error('the machine went away'))
       if (this.refuseUnmount) return Promise.resolve(answer('', 1, 'fusermount: busy\n'))
-      const prefix = words(line)[2] ?? ''
-      const [source] = this.table.get(prefix) ?? ['']
-      this.table.delete(prefix)
-      this.running.delete(source)
+      this.detach(...detach)
     }
     if (line === 'python3 fails.py') return Promise.resolve(answer('', 3, 'boom\n'))
     return Promise.resolve(answer('ran\n'))
+  }
+
+  // Unmount `point` as an unmount line does: only while `source` is the
+  // mount on top of it.
+  detach(point: string, source: string): void {
+    if (this.table.get(point)?.[0] !== source) return
+    this.table.delete(point)
+    this.running.delete(source)
   }
 
   openPipe(command: string): Promise<MachinePipe> {
@@ -410,12 +429,10 @@ class FakeMac extends FakeMachine {
       }
       return Promise.resolve(answer(`${this.real(prefix)}\n`))
     }
-    if (line.startsWith('umount -f ')) {
+    if (line.startsWith('if t=$(/sbin/mount)')) {
       this.commands.push(line)
-      const point = words(line)[2] ?? ''
-      const [source] = this.table.get(point) ?? ['']
-      this.table.delete(point)
-      this.running.delete(source)
+      const [point, source] = unmounting(line) ?? ['', '']
+      this.detach(point, source)
       return Promise.resolve(answer())
     }
     return super.execLine(line, stdin, env, cwd, signal)
@@ -798,6 +815,36 @@ describe('killLine', () => {
       expect(programs.map((program) => program.signalCode)).toEqual(['SIGKILL', null, null])
     } finally {
       for (const program of programs) program.kill('SIGKILL')
+    }
+  })
+})
+
+describe('unmountLine', () => {
+  it('unmounts only while its source is on top, and fails with no table', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'unmount-'))
+    try {
+      const tools = join(dir, 'bin')
+      mkdirSync(tools)
+      const awk = spawnSync('/bin/sh', ['-c', 'command -v awk']).stdout.toString().trim()
+      writeFileSync(join(tools, 'awk'), `#!/bin/sh\nexec ${awk} "$1" "$TABLE"\n`)
+      writeFileSync(join(tools, 'fusermount3'), '#!/bin/sh\necho "$2" >> "$LOG"\n')
+      for (const tool of ['awk', 'fusermount3']) chmodSync(join(tools, tool), 0o755)
+      const table = join(dir, 'mounts')
+      const log = join(dir, 'log')
+      const status = (rows: string | null): number | null => {
+        if (rows === null) rmSync(table)
+        else writeFileSync(table, rows)
+        return spawnSync('/bin/sh', ['-c', unmountLine('/my notes', 'mirage-x-1:/my notes')], {
+          env: { PATH: tools, TABLE: table, LOG: log },
+          timeout: 10_000,
+        }).status
+      }
+      const old = 'mirage-x-1:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n'
+      const now = 'mirage-x-2:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n'
+      expect([status(old), status(old + now), status(null)]).toEqual([0, 0, 1])
+      expect(readFileSync(log, 'utf8')).toBe('/my notes\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
@@ -1347,7 +1394,7 @@ describe('MachineMounts', () => {
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
-    const drop = "fusermount3 -uz '/data' || fusermount -uz '/data'"
+    const drop = unmountLine('/data', 'mirage-gone:/data')
     expect(sandbox.commands.indexOf(drop)).toBeLessThan(
       sandbox.commands.indexOf(
         "mkdir -p '/data' 2>/dev/null || { sudo -n mkdir -p '/data' && " +
@@ -1375,9 +1422,7 @@ describe('MachineMounts', () => {
     expect((await two.shell('python3 job.py')).exitCode).toBe(0)
     const killed = second.commands.indexOf(killLine(stale))
     expect(killed).toBeGreaterThan(-1)
-    expect(killed).toBeLessThan(
-      second.commands.indexOf("fusermount3 -uz '/data' || fusermount -uz '/data'"),
-    )
+    expect(killed).toBeLessThan(second.commands.indexOf(unmountLine('/data', stale)))
     expect(second.served()).toEqual(['/data', '/my notes'])
     // A kill the first instance started as it went lands late: it reaches
     // the sshfs it named, not the one the second serves the prefix with.
@@ -1473,8 +1518,8 @@ describe('MachineMounts', () => {
     sandbox.refuseUnmount = true
     workspace(sandbox, [], undefined, undefined, 'w1')
     await sandbox.destroy()
-    const tried = sandbox.commands.filter((c) => c.startsWith('fusermount3 -uz '))
-    expect(tried.map((c) => words(c)[2])).toEqual(['/data', '/more'])
+    const tried = sandbox.commands.flatMap((c) => unmounting(c) ?? [])
+    expect(tried.filter((_, i) => i % 2 === 0)).toEqual(['/data', '/more'])
   })
 
   it('fails loud when the mount a restarted instance left cannot be unmounted', async () => {
@@ -1951,9 +1996,7 @@ describe('MachineMounts', () => {
     abort.abort()
     await line
     expect((await ws.shell('python3 job.py', { sessionId: 'agent' })).exitCode).toBe(0)
-    expect(
-      sandbox.commands.indexOf("fusermount3 -uz '/data' || fusermount -uz '/data'"),
-    ).toBeGreaterThan(killed)
+    expect(sandbox.commands.indexOf(unmountLine('/data', source))).toBeGreaterThan(killed)
     expect(sandbox.served()).toEqual(['/data', '/my notes', '/data'])
     expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
     await ws.close()
@@ -2302,10 +2345,7 @@ describe('MachineMounts', () => {
       for (const [i, prefix] of ['/data', '/my notes'].entries()) {
         const killed = sandbox.commands.indexOf(killLine(sources[i] ?? ''))
         expect(killed).toBeGreaterThan(-1)
-        const path = `'${prefix}'`
-        expect(sandbox.commands.indexOf(`fusermount3 -uz ${path} || fusermount -uz ${path}`)).toBe(
-          killed + 1,
-        )
+        expect(sandbox.commands.indexOf(unmountLine(prefix, sources[i] ?? ''))).toBe(killed + 1)
         expect(sandbox.table.get(prefix)?.[0]).not.toBe(sources[i])
       }
       expect(sandbox.stopped).toEqual(['/data', '/my notes'])
@@ -2329,6 +2369,26 @@ describe('MachineMounts', () => {
     expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
     sandbox.hangStop = false
     await ws.close()
+  })
+
+  it('leaves at close, with no table, a cut mount a drop unmounted', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.unmount('/my notes')
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      sandbox.failTable = true
+      await ws.close()
+      const unmounted = sandbox.commands.flatMap((c) => unmounting(c)?.slice(0, 1) ?? [])
+      expect(unmounted.filter((p) => p === '/my notes')).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('finishes at close an unmount a line let go', async () => {
@@ -2365,9 +2425,9 @@ describe('MachineMounts', () => {
       sandbox.connectionLost()
       sandbox.failKill = true
       await ws.close()
-      expect(sandbox.commands.filter((c) => c.startsWith('fusermount3 -uz '))).toEqual([
-        "fusermount3 -uz '/data' || fusermount -uz '/data'",
-        "fusermount3 -uz '/my notes' || fusermount -uz '/my notes'",
+      expect(sandbox.commands.flatMap((c) => unmounting(c)?.slice(0, 1) ?? [])).toEqual([
+        '/data',
+        '/my notes',
       ])
     } finally {
       warn.mockRestore()

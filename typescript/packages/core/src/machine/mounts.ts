@@ -314,19 +314,37 @@ export function sourceName(workspaceId: string, machine: string): string {
   return `${SSHFS_SOURCE_PREFIX}${escapeName(workspaceId)}.${escapeName(machine)}`
 }
 
-/** The machine command that lazily unmounts `prefix`. */
-function unmountLine(prefix: string): string {
+/**
+ * The machine command that lazily unmounts `prefix` while `source` is the
+ * mount on top of it, so one run late, after the prefix was served again,
+ * leaves the new mount be. It fails when the mount table cannot be read.
+ */
+export function unmountLine(prefix: string, source: string): string {
   const path = singleQuote(prefix)
-  return `fusermount3 -uz ${path} || fusermount -uz ${path}`
+  return (
+    `M=${singleQuote(mountField(prefix))} S=${singleQuote(mountField(source, true))} awk ` +
+    `'BEGIN { m = ENVIRON["M"]; s = ENVIRON["S"] } ` +
+    `$2 == m { f = ($1 == s) } END { exit !f }' /proc/mounts; ` +
+    `case $? in 0) fusermount3 -uz ${path} || fusermount -uz ${path};; 1) ;; *) false;; esac`
+  )
 }
 
 /**
  * `unmountLine` on a Mac: forced, as macOS cannot detach a mount lazily, at
- * the mount's real path. Mirrors Python's `darwin_unmount_line`.
+ * the mount's real path, reading what `mount` prints. Mirrors Python's
+ * `darwin_unmount_line`.
  */
-function darwinUnmountLine(point: string): string {
+function darwinUnmountLine(point: string, source: string): string {
   const path = singleQuote(point)
-  return `umount -f ${path} 2>/dev/null || diskutil unmount force ${path}`
+  return (
+    `if t=$(/sbin/mount); then printf '%s\\n' "$t" | ` +
+    `P=${path} S=${singleQuote(source)} awk ` +
+    `'BEGIN { p = " on " ENVIRON["P"] " ("; s = ENVIRON["S"] p } ` +
+    `index($0, p) { f = (index($0, s) == 1) } END { exit !f }'; ` +
+    'else (exit 2); fi; ' +
+    `case $? in 0) umount -f ${path} 2>/dev/null || ` +
+    `diskutil unmount force ${path};; 1) ;; *) false;; esac`
+  )
 }
 
 /**
@@ -1239,7 +1257,11 @@ export class MachineMounts {
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
     else if (SERVED_KINDS.has(kind))
-      await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`, signal)
+      await this.tearDown(
+        this.unmountLine(prefix, old),
+        `unmounting ${prefix} in the machine`,
+        signal,
+      )
     const point = await this.mountpoint(prefix, folder, signal)
     const logPath = `${folder}/${this.program}-${crypto.randomUUID().replaceAll('-', '')}.log`
     const log = singleQuote(logPath)
@@ -1368,7 +1390,7 @@ export class MachineMounts {
       mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)),
     )
     const done = await this.run(
-      this.unmountLine(prefix),
+      this.unmountLine(prefix, source),
       mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)),
     )
     if (done.exitCode !== 0) {
@@ -1433,10 +1455,13 @@ export class MachineMounts {
     return prefix
   }
 
-  /** The command that unmounts `prefix`, at its real path on a Mac. */
-  private unmountLine(prefix: string): string {
-    if (this.darwin === true) return darwinUnmountLine(this.points.get(prefix) ?? prefix)
-    return unmountLine(prefix)
+  /**
+   * The command that unmounts `prefix` while `source` is on top of it, at
+   * its real path on a Mac.
+   */
+  private unmountLine(prefix: string, source: string): string {
+    if (this.darwin === true) return darwinUnmountLine(this.points.get(prefix) ?? prefix, source)
+    return unmountLine(prefix, source)
   }
 
   /** The command that kills what serves `source`. */
@@ -1500,12 +1525,17 @@ export class MachineMounts {
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
+    const onTop = present.get(prefix)?.[0] === entry.source
+    if (onTop) this.detach.set(prefix, entry.source)
     if (entry.cut) await this.killCut(prefix, signal)
-    if (present.get(prefix)?.[0] === entry.source) {
-      this.detach.set(prefix, entry.source)
-      if (await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`))
-        this.detach.delete(prefix)
-    }
+    if (
+      onTop &&
+      (await this.tearDown(
+        this.unmountLine(prefix, entry.source),
+        `unmounting ${prefix} in the machine`,
+      ))
+    )
+      this.detach.delete(prefix)
     if (!entry.cut) await this.end(prefix, entry)
   }
 
@@ -1611,10 +1641,6 @@ export class MachineMounts {
             p,
             [source, this.kind],
           ]),
-          ...[...this.cut].map(([source, p]): [string, [string, string]] => [
-            p,
-            [source, this.kind],
-          ]),
           ...[...this.served].map(([p, entry]): [string, [string, string]] => [
             p,
             [entry.source, this.kind],
@@ -1627,17 +1653,11 @@ export class MachineMounts {
       [...this.served].filter(([p, entry]) => present.get(p)?.[0] === entry.source).map(([p]) => p),
     )
     for (const prefix of [...this.served.keys()]) await this.drop(prefix, present)
-    for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints)) {
-      const stale = !detached.has(prefix) && this.cut.has(present.get(prefix)?.[0] ?? '')
+    for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints))
       await this.killCut(prefix)
-      if (stale) {
-        detached.add(prefix)
-        await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
-      }
-    }
     for (const [prefix, source] of pending) {
       if (!detached.has(prefix) && present.get(prefix)?.[0] === source)
-        await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
+        await this.tearDown(this.unmountLine(prefix, source), `unmounting ${prefix} in the machine`)
     }
     this.detach.clear()
     this.seen = null
