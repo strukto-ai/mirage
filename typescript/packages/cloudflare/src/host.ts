@@ -26,7 +26,7 @@ import { withinRequest } from '@struktoai/mirage-core/io/web/request'
 import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
 import { JsRuntime } from '@struktoai/mirage-core/runtime/js/base'
-import { REMOTE } from '@struktoai/mirage-core/runtime/constants'
+import { IN_PROCESS, REMOTE } from '@struktoai/mirage-core/runtime/constants'
 import { RUNTIME_HINTS, type MachineSpec } from '@struktoai/mirage-core/runtime/table'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
@@ -63,9 +63,17 @@ RUNTIME_HINTS.pyodide =
   "runtime 'pyodide' does not run on Cloudflare Workers: it reaches the workspace only from a " +
   'worker thread, which Workers lack'
 
-/** Refuse a QuickJS runtime a host built itself, which a Worker could not run. */
-function refuseQuickJs(spec: MachineSpec): void {
-  if (spec instanceof JsRuntime) throw new Error(RUNTIME_HINTS.quickjs)
+/** Refuse QuickJS and Pyodide however a host names them, registered or not. */
+function refuseEngines(spec: MachineSpec): void {
+  const name =
+    spec instanceof JsRuntime
+      ? 'quickjs'
+      : !(spec instanceof Runtime) &&
+          !(spec instanceof MachineHandle) &&
+          spec.provider === IN_PROCESS
+        ? spec.runtime
+        : undefined
+  if (name === 'quickjs' || name === 'pyodide') throw new Error(RUNTIME_HINTS[name])
 }
 
 /**
@@ -87,7 +95,7 @@ function refuseRemoteMonty(spec: MachineSpec): void {
 
 /** Refuse a machine this isolate cannot run. */
 function refuseOnWorkers(spec: MachineSpec): void {
-  refuseQuickJs(spec)
+  refuseEngines(spec)
   refuseRemoteMonty(spec)
 }
 
