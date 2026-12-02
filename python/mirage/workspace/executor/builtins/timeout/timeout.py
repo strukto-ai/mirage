@@ -41,6 +41,7 @@ from mirage.context import (
     set_program_invocation,
 )
 from mirage.context.session_context import ENOENT_REASON
+from mirage.execution.job.constants import STOP_WAIT_SECONDS
 from mirage.execution.process.config import (
     DEFAULT_PROCESS_PERMISSIONS,
 )
@@ -561,16 +562,23 @@ async def _supervise(
         # lets the run go, which ends as its next write to the closed pipe
         # would end it: 141, or under an ignored PIPE the program's own
         # write error (`broken`), as `run_output` ends a run its reader
-        # left. A command that had already ended on its own (`ran`) keeps
-        # its own answer. The line ran under the command's prefix
-        # assignments, which end as this settles.
+        # left. A command that had already ended keeps its own answer:
+        # the one it returned (`ran`), or the watch's once a signal ended
+        # it (`bash -c 'kill $$'`), given as soon as the watch has read
+        # what the command printed. The line ran under the command's
+        # prefix assignments, which end as this settles.
         console.close_reader()
+        killed = None if ran else process.ended_by
+        if killed is not None:
+            await asyncio.wait({watching}, timeout=STOP_WAIT_SECONDS)
         if not watching.done():
             await _cancel(watching)
             if ran:
                 _, result = ran[0]
                 io.exit_code = node.exit_code = result.exit_code
                 io.stderr = result.stderr
+            elif killed is not None:
+                io.exit_code = node.exit_code = 128 + killed
             else:
                 said, status = broken
                 io.exit_code = node.exit_code = status
