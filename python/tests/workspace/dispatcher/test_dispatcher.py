@@ -925,6 +925,7 @@ async def test_symlink_refuses_a_name_its_parent_cannot_hold(name, refusal):
                 "symlink", PathSpec.from_str_path(name), target="x"
             )
         assert sorted(ws.namespace.symlink_targets()) == [
+            "/bin",
             "/ram/dangling",
             "/ram/flink",
         ]

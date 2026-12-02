@@ -949,6 +949,67 @@ async def test_a_background_job_lets_go_of_its_readers_once(monkeypatch, line):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("started", "ended"),
+    [
+        ("{ read x <&3; } &", "kill %1; wait; exec 3<&-"),
+        ("{ read x <&3; } & exec 3<&-", "kill %1; wait"),
+    ],
+    ids=["closed-after", "closed-before"],
+)
+async def test_a_job_killed_mid_read_lets_go_of_its_reader_once(
+    monkeypatch, started, ended
+):
+    # The kill lands inside the job's pull (the file has no newline, so
+    # `read` pulls past what `exec` buffered): the failed read closes the
+    # reader, and the job's hold ending after the shell closed fd 3 must
+    # not close it again.
+    held: list[SharedInput] = []
+
+    def hold(inputs: list[SharedInput]) -> list[SharedInput]:
+        sources = hold_inputs(inputs)
+        held.extend(sources)
+        return sources
+
+    discarded: list[AsyncLineIterator] = []
+    discard = AsyncLineIterator.discard
+
+    async def record(self: AsyncLineIterator) -> None:
+        discarded.append(self)
+        await discard(self)
+
+    pulling = asyncio.Event()
+    armed = False
+    pull = AsyncLineIterator._next_chunk
+
+    async def blocked(self: AsyncLineIterator) -> bytes:
+        if not armed:
+            return await pull(self)
+        pulling.set()
+        await asyncio.Event().wait()
+        return b""
+
+    monkeypatch.setattr(background, "hold_inputs", hold)
+    monkeypatch.setattr(AsyncLineIterator, "discard", record)
+    monkeypatch.setattr(AsyncLineIterator, "_next_chunk", blocked)
+    ws = _workspace()
+    try:
+        await ws.shell("printf x >/m/f")
+        await ws.shell("exec 3</m/f")
+        armed = True
+        await ws.shell(started)
+        async with asyncio.timeout(10):
+            await pulling.wait()
+        await ws.shell(ended)
+        await handed()
+        [source] = held
+        assert source.lines.holders == 0
+        assert discarded.count(source.lines) == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_failed_release_still_lets_go_of_the_other_readers(
     monkeypatch,
 ):

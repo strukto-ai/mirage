@@ -281,3 +281,53 @@ it('lets go of a long line it read', async () => {
   expect(decode((await lines.readline()) ?? new Uint8Array())).toBe('end')
   expect((lines as unknown as { buf: Uint8Array }).buf.buffer.byteLength).toBe(0)
 })
+
+// Mirrors Python's test_a_close_that_failed_is_tried_again_by_the_last_owner.
+it('tries a close that failed again when the last owner lets go', async () => {
+  let closes = 0
+  const input: AsyncIterator<Uint8Array> = {
+    next: () => Promise.resolve({ done: true, value: undefined }),
+    return: () => {
+      closes += 1
+      return closes === 1
+        ? Promise.reject(new Error('busy'))
+        : Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const reader = new AsyncLineIterator(input)
+  await expect(reader.discard()).rejects.toThrow('busy')
+  await reader.release()
+  expect(closes).toBe(2)
+})
+
+// Mirrors Python's
+// test_a_deferred_close_that_failed_is_tried_again_by_the_last_owner.
+it('tries a close that failed behind a pull again when the last owner lets go', async () => {
+  let open = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  let returns = 0
+  const input: AsyncIterator<Uint8Array> = {
+    next: async () => {
+      await gate
+      return { done: false, value: new TextEncoder().encode('a\n') }
+    },
+    return: () => {
+      returns += 1
+      return returns === 1
+        ? Promise.reject(new Error('close'))
+        : Promise.resolve({ done: true, value: undefined })
+    },
+  }
+  const reader = new AsyncLineIterator(input)
+  const pending = reader.readline()
+  await reader.discard()
+  open()
+  await pending.catch(() => null)
+  await vi.waitFor(() => {
+    expect(returns).toBe(1)
+  })
+  await reader.release()
+  expect(returns).toBe(2)
+})

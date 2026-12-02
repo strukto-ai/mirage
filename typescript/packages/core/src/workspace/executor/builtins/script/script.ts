@@ -15,19 +15,30 @@
 import { resolvePathStat } from '../../../../commands/builtin/utils/paths.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { eisdir, fsStrerror } from '../../../../errors/fs.ts'
+import type { SharedInput } from '../../../../io/async_line_iterator.ts'
+import { checkMemory } from '../../../../io/memory.ts'
+import { asyncChain } from '../../../../io/stream.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { IOResult, materialize } from '../../../../io/types.ts'
+import { parseShell } from '../../../../rs/shell.ts'
+import type { ShellTree } from '../../../../rs/shell.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { decodeText, encodeText } from '../../../../shell/bytes.ts'
+import { endsEscaped } from '../../../../shell/escapes.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   NOT_FOUND_STATUS,
   STDIN_PATHS,
 } from '../../../../shell/constants.ts'
+import { NodeType as NT } from '../../../../shell/types.ts'
 import { FileType } from '../../../../types.ts'
+import type { PolicyDecision } from '../../../../types.ts'
+import { concat } from '../../../../utils/bytes.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
+import { restoreStatus, snapshotStatus } from '../../statement.ts'
+import { expandingAliases } from '../alias/alias.ts'
 import { toScope } from '../scope.ts'
 
 /**
@@ -157,4 +168,119 @@ export async function readScriptFile(
       ),
     ]
   }
+}
+
+/**
+ * The status of an array bash cannot read: it drops that line alone, and the
+ * reader goes on past it. Mirrors Python's ARRAY_REFUSAL_STATUS.
+ */
+export const ARRAY_REFUSAL_STATUS = 1
+
+/**
+ * Run a script read from the shell's own input a command at a time, as bash's
+ * reader does (`bash < file`, `cmd | bash`, `bash /dev/stdin`).
+ *
+ * Lines come off `source` until they make a whole command, which then runs
+ * with the rest of `source` as its standard input: a `read` or `cat` in it
+ * takes the lines after it, and the reader goes on from wherever they
+ * stopped. Each command keeps its rows in the script, so its diagnostics and
+ * `$LINENO` count from the script's first line. A command bash cannot parse
+ * ends the shell after its refusal, as `exit` and `set -e` do; a blank or
+ * comment line leaves `$?`. Inside a heredoc's body only a line that could
+ * end it is parsed again: one starting with its delimiter, or one a line
+ * continuation joins on. The command read so far, and the output the
+ * commands return when no sink takes it, count against the memory budget;
+ * `signal` stops a read that waits for input. Each probe parse is released
+ * as soon as the reader is done with it. `execute` runs one command in the shell, on
+ * `source`. The result carries the status of the last command that ran and
+ * the latest policy decision that refused one, as merging the results of a
+ * `-c` string keeps it. Mirrors Python's run_input.
+ */
+export async function runInput(
+  execute: (text: string) => Promise<IOResult>,
+  session: SessionState,
+  source: SharedInput,
+  signal: AbortSignal | null = null,
+): Promise<IOResult> {
+  let row = 0
+  let status = 0
+  let decision: PolicyDecision | null = null
+  const stdout: Uint8Array[] = []
+  const stderr: Uint8Array[] = []
+  let kept = 0
+  session.shellExited = false
+  // What it runs sets the flag as the shell ends, so each read is live.
+  const exited = (): boolean => session.shellExited
+  while (!exited()) {
+    let tree: ShellTree | null = null
+    try {
+      let text = ''
+      let size = 0
+      let rows = 0
+      let parsed = 0
+      let awaited: ShellTree['awaits'] = null
+      let escaped = false
+      for (;;) {
+        const line = await source.lines.readline(signal ?? undefined)
+        if (line === null) break
+        size += line.byteLength + 1
+        checkMemory(size)
+        const decoded = decodeText(line)
+        text += `${decoded}\n`
+        rows += 1
+        const joined = escaped
+        escaped = endsEscaped(decoded)
+        if (awaited !== null && !joined && !closesBody(decoded, awaited)) continue
+        tree?.dispose()
+        tree = parseInput(text, session)
+        parsed = rows
+        awaited = tree.awaits
+        if (!tree.readsOn) break
+      }
+      if (tree === null) break
+      if (parsed !== rows) {
+        tree.dispose()
+        tree = parseInput(text, session)
+      }
+      const commands = tree.rootNode.children.some(
+        (child) => child.isNamed && child.type !== NT.COMMENT,
+      )
+      const held = snapshotStatus(session)
+      session.parseFrom = row
+      const io = await execute(text)
+      const out = await io.materializeStdout()
+      const err = await io.materializeStderr()
+      stdout.push(out)
+      stderr.push(err)
+      kept += out.byteLength + err.byteLength
+      checkMemory(kept)
+      row += rows
+      if (commands || exited()) status = io.exitCode
+      else restoreStatus(session, held, session.statusWriter)
+      if (io.decision !== null) decision = io.decision
+      const refusal = tree.error
+      if (refusal !== null && refusal.status !== ARRAY_REFUSAL_STATUS) break
+    } finally {
+      tree?.dispose()
+    }
+  }
+  const written = stdout.filter((chunk) => chunk.byteLength > 0)
+  const err = concat(stderr)
+  return new IOResult({
+    stdout: written.length > 0 ? asyncChain(written) : null,
+    stderr: err.length > 0 ? err : null,
+    exitCode: status,
+    decision,
+  })
+}
+
+function parseInput(text: string, session: SessionState): ShellTree {
+  return parseShell(text, expandingAliases(session), session.shopts.extglob ?? false)
+}
+
+function closesBody(
+  line: string,
+  awaited: { readonly delimiter: string; readonly dash: boolean },
+): boolean {
+  return (awaited.dash ? line.replace(/^\t+/, '') : line).startsWith(awaited.delimiter)
 }

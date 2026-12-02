@@ -1,8 +1,11 @@
 import pytest
 
 from mirage.errors.fs import enoent
-from mirage.types import FileStat, FileType
+from mirage.io import IOResult
+from mirage.io.async_line_iterator import SharedInput
+from mirage.types import FileStat, FileType, PolicyDecision
 from mirage.workspace.executor.builtins.script import read_script_text
+from mirage.workspace.executor.builtins.script.script import run_input
 from mirage.workspace.session import SessionState
 
 
@@ -40,3 +43,25 @@ async def test_read_script_text_propagates_a_non_filesystem_failure():
 
     with pytest.raises(RuntimeError, match="token expired"):
         await read_script_text(dispatch, "/script.sh", session.cwd)
+
+
+@pytest.mark.asyncio
+async def test_run_input_keeps_the_latest_refusal_as_a_c_string_does():
+    # A refused command's decision rides the shell's result past the
+    # commands after it, as merging a `-c` string's results keeps it.
+    session = SessionState(session_id="s", cwd="/")
+    refusal = PolicyDecision(kind="deny", reason="rm is off", policy="NoRm")
+    ran: list[str] = []
+
+    async def execute(text: str) -> IOResult:
+        ran.append(text)
+        if text.startswith("rm"):
+            return IOResult(exit_code=126, decision=refusal)
+        return IOResult()
+
+    io = await run_input(execute, session, SharedInput(b"rm x\necho ok\n"))
+    assert (ran, io.exit_code, io.decision) == (
+        ["rm x\n", "echo ok\n"],
+        0,
+        refusal,
+    )

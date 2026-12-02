@@ -23,6 +23,8 @@ from mirage.execution.job import JobTable
 from mirage.io import IOResult
 from mirage.io.types import materialize
 from mirage.machine.constants import stop_signal
+from mirage.shell.console import Channel, JobConsole
+from mirage.shell.console.pipe import PipeConsole
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
@@ -245,3 +247,183 @@ async def test_a_stage_stderr_streams_as_it_is_written():
         ("stdout", b"o1\n"),
         ("stdout", b"o2\n"),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "stage",
+    [
+        "{ echo 1; echo e >&2; echo 3; }",
+        "( echo 1; echo e >&2; echo 3 )",
+        "{ cat /dev/null; echo 1; echo e >&2; echo 3; }",
+        "while :; do echo 1; echo e >&2; echo 3; break; done",
+    ],
+)
+async def test_the_last_stage_keeps_its_stdout_and_stderr_in_order(stage):
+    # The last stage writes to the shell's own fds as bash's does, so under
+    # a `2>&1` around the pipeline what it prints keeps its order (bash
+    # 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell("{ true | " + stage + "; } 2>&1")
+        assert await io.stdout_str() == "1\ne\n3\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_last_stage_s_stderr_waits_for_no_reader_downstream():
+    # The stage's stderr waits only until its stdout has been handed on,
+    # never until the outer reader asks for more: that reader waits for a
+    # file the stage writes after its stderr (bash 5.2.37 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                "{ true | { echo x; echo err >&2; : > /ready; }; }"
+                " | { read x; until [ -e /ready ]; do sleep 0.01; done;"
+                ' echo "got $x"; }'
+            ),
+            10,
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "got x\n",
+            "err\n",
+        )
+    finally:
+        await ws.close()
+
+
+SEQ_FAILS = "seq: write error: Broken pipe\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("writer", "said", "status"),
+    [
+        ("seq 1000000", SEQ_FAILS, 1),
+        ("yes", "yes: standard output: Broken pipe\n", 1),
+        ("cat /big", "cat: write error: Broken pipe\n", 1),
+        (
+            "sort /big",
+            "sort: write failed: 'standard output': Broken pipe\n"
+            "sort: write error\n",
+            2,
+        ),
+        (
+            "awk 'BEGIN{for(;;)print 1}'",
+            "awk: write failure (Broken pipe)\n"
+            'awk: close failed on file "/dev/stdout" (Broken pipe)\n',
+            2,
+        ),
+        ("tee </big", "", 0),
+        ("nice seq 1000000", SEQ_FAILS, 1),
+        ("env LC_ALL=C seq 1000000", SEQ_FAILS, 1),
+        ("timeout 5 seq 1000000", SEQ_FAILS, 1),
+        (
+            "printf '%s\\n' $(seq 30000)",
+            "bash: line 1: printf: write error: Broken pipe\n",
+            1,
+        ),
+        (
+            "command printf '%s\\n' $(seq 30000)",
+            "bash: line 1: printf: write error: Broken pipe\n",
+            1,
+        ),
+        (
+            "command sort /big",
+            "sort: write failed: 'standard output': Broken pipe\n"
+            "sort: write error\n",
+            2,
+        ),
+    ],
+)
+async def test_an_ignored_pipe_fails_a_writers_write_in_its_own_words(
+    writer, said, status
+):
+    # Under `trap '' PIPE`, which each program inherits, a write the reader
+    # left fails: a program says so in its own words and ends with its own
+    # status, through a wrapper too (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("seq 200000 > /big")
+        io = await ws.shell(
+            f"trap '' PIPE; {writer} | head -c1 >/dev/null;"
+            ' echo "st=${PIPESTATUS[0]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            f"st={status}\n",
+            said,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("writer", "reader", "status"),
+    [
+        ("timeout 5 seq 1000000", "head -c1", 141),
+        ("printf '%s\\n' $(seq 30000)", "head -c1", 141),
+        ("timeout 5 false", "true", 1),
+        ("timeout 5 true", "true", 0),
+    ],
+)
+async def test_a_writer_whose_reader_left_ends_as_bash_s_does(
+    writer, reader, status
+):
+    # `timeout` ends as its program does, one that ended before its reader
+    # left too, and the printf builtin runs ahead into the pipe as seq
+    # does, so the reader leaving fails a later write (bash 5.2.37 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            f'{writer} | {reader} >/dev/null; echo "st=${{PIPESTATUS[0]}}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            f"st={status}\n",
+            "",
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_timeout_keeps_a_signal_s_status_once_its_reader_left(
+    monkeypatch,
+):
+    # A signal ended timeout's command before its reader left, so timeout
+    # ends as the command did, 128 plus the signal, though the reader left
+    # before timeout had read what the command printed: that read is held
+    # until the reader leaves (bash 5.2.37 on debian:stable-slim).
+    left: dict[int, asyncio.Event] = {}
+    close_reader = PipeConsole.close_reader
+
+    def gone(console: PipeConsole) -> asyncio.Event:
+        return left.setdefault(id(console), asyncio.Event())
+
+    def closing(self: PipeConsole) -> None:
+        close_reader(self)
+        gone(self).set()
+
+    async def held(self: PipeConsole, channel: Channel | None = None) -> bytes:
+        if channel == Channel.STDOUT:
+            await asyncio.wait_for(gone(self).wait(), 10)
+        return await JobConsole.snapshot(self, channel)
+
+    monkeypatch.setattr(PipeConsole, "close_reader", closing)
+    monkeypatch.setattr(PipeConsole, "snapshot", held)
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            "timeout 5 bash -c 'seq 100; kill $$' | head -n1 >/dev/null; "
+            'echo "st=${PIPESTATUS[0]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "st=143\n",
+            "",
+        )
+    finally:
+        await ws.close()

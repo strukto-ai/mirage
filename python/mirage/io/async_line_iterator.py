@@ -111,6 +111,8 @@ class AsyncLineIterator:
         self._exhausted = False
         self.holders = 0
         self._released = False
+        self._discarded = False
+        self._close_failed = False
         self._pull_lock = asyncio.Lock()
         self._closing = False
 
@@ -162,11 +164,15 @@ class AsyncLineIterator:
         return data
 
     async def _close_after_pull(self) -> None:
-        """Close the source a discard left to the pull in flight."""
+        """Close the source a discard left to the pull in flight; a close
+        that fails is left for the last owner to try again."""
         try:
             await self._source.aclose()
         except Exception:
+            self._close_failed = True
             logger.debug("reader close after its pull failed", exc_info=True)
+        else:
+            self._discarded = True
 
     def __aiter__(self) -> "AsyncLineIterator":
         return self
@@ -320,28 +326,38 @@ class AsyncLineIterator:
         """Close the source and drop what it buffered, for input a failed
         line abandoned. A pull in flight keeps the source until it
         settles and closes it then; a close already running is left to
-        finish."""
+        finish. Only a close that went through counts: one that failed is
+        tried again when the last owner lets go."""
         self._buf, self._pos = bytearray(), 0
         self._exhausted = True
         if self._pull_lock.locked():
             self._closing = True
-        else:
+            return
+        try:
             await self._source.aclose()
+        except Exception:
+            self._close_failed = True
+            raise
+        # The reader's own wrapper is spent once its close failed, so a
+        # retry closes what it wraps itself.
         close = getattr(self.input, "aclose", None)
-        if not self._started and close is not None:
+        if (not self._started or self._close_failed) and close is not None:
             await close()
+        self._discarded = True
 
     async def release(self) -> None:
         """Close once no descriptor names this reader, or when the last
-        job still holding it ends."""
+        job still holding it ends; a reader a failed read already closed
+        is let go of only that once."""
         self._released = True
-        if not self.holders:
+        if not self.holders and not self._discarded:
             await self.discard()
 
     async def unhold(self) -> None:
-        """End a job's hold, closing a reader its shell already closed."""
+        """End a job's hold, closing a reader its shell already closed
+        unless a failed read closed it first (a job killed mid-read)."""
         self.holders -= 1
-        if not self.holders and self._released:
+        if not self.holders and self._released and not self._discarded:
             await self.discard()
 
     async def reopen(self, source: ByteSource) -> "AsyncLineIterator":

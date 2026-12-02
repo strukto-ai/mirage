@@ -536,6 +536,50 @@ impl CompiledTree {
         }) || self.scopes_paths(name, table)
     }
 
+    /// Whether the tree could refuse or question a line of the command: a
+    /// leaf other than an allow in its root, which every line meets, or at
+    /// the command's node or below it. A tree it says no for allows every
+    /// line of the command, whatever its words.
+    pub fn watches(&self, name: &[u32], table: &[Placed]) -> bool {
+        fn strict(ids: &[usize], table: &[Placed]) -> bool {
+            ids.iter()
+                .any(|&id| table[id].leaf.decision != Outcome::Allow)
+        }
+        fn option(rule: &CompiledOption, table: &[Placed]) -> bool {
+            strict(&rule.decision, table)
+                || rule
+                    .values
+                    .iter()
+                    .flat_map(|map| map.targets.iter())
+                    .any(|value| {
+                        strict(&value.decision, table)
+                            || value.options.iter().any(|(_, o)| option(o, table))
+                    })
+                || rule.options.iter().any(|(_, o)| option(o, table))
+        }
+        fn here(node: &CompiledNode, table: &[Placed]) -> bool {
+            strict(&node.decision, table)
+                || strict(&node.other_options, table)
+                || node.options.iter().any(|(_, o)| option(o, table))
+        }
+        fn subtree(node: &CompiledNode, table: &[Placed]) -> bool {
+            here(node, table)
+                || node
+                    .subcommands
+                    .values()
+                    .chain(node.operands.iter().flat_map(|map| map.targets.iter()))
+                    .any(|child| subtree(child, table))
+        }
+        here(&self.root, table)
+            || self
+                .root
+                .operands
+                .iter()
+                .flat_map(|map| map.targets.iter())
+                .any(|child| subtree(child, table))
+            || self.named(name).is_some_and(|node| subtree(node, table))
+    }
+
     /// Whether a decision the tree holds for a command is scoped to
     /// paths, at its node, below it, or in the root default.
     pub fn scopes_paths(&self, name: &[u32], table: &[Placed]) -> bool {
@@ -1017,5 +1061,28 @@ mod tests {
         assert!(tree.reads_args(&text("rm"), &table));
         assert!(tree.reads_args(&text("gh"), &table));
         assert!(!tree.reads_args(&text("ls"), &table));
+    }
+
+    #[test]
+    fn watches_a_command_only_where_a_leaf_could_refuse_it() {
+        let watches = |tree: serde_json::Value, name: &str| {
+            let mut table = Vec::new();
+            let tree = CompiledTree::new(&crate::document::tree_of(&tree).unwrap(), &mut table);
+            tree.watches(&text(name), &table)
+        };
+        let named = json!({"*": "allow", "rm": {"--force": "deny"}, "cp": "allow"});
+        assert!(watches(named.clone(), "rm"));
+        assert!(!watches(named.clone(), "cp"));
+        assert!(!watches(named, "["));
+        let scoped = json!({"cat": {"decision": "ask", "paths": ["/secret/*"]}});
+        assert!(watches(scoped.clone(), "cat"));
+        assert!(!watches(scoped, "test"));
+        assert!(watches(json!({"*": "deny", "[": "allow"}), "["));
+        assert!(watches(
+            json!({"*": {"decision": "deny", "paths": ["/r/*"]}}),
+            "["
+        ));
+        assert!(watches(json!({"git": {"push": {"*": "ask"}}}), "git"));
+        assert!(!watches(json!({}), "["));
     }
 }

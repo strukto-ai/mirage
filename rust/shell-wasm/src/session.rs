@@ -951,6 +951,18 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
         ]),
+        Ask::Admit {
+            shell,
+            name,
+            words,
+            node,
+        } => Item::list([
+            Item::text("admit"),
+            Item::int(engine.adopt(shell)),
+            Item::text(name),
+            Item::list(words.into_iter().map(Item::text)),
+            Item::int(node),
+        ]),
         Ask::Pause { view } => Item::list([
             Item::text("pause"),
             Item::int(engine.adopt(Inner::new(view))),
@@ -1025,7 +1037,26 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 },
             }
         }
-        "answer_resumed" => Answer::Resumed,
+        "answer_admitted" => {
+            let lent = args.handle()?;
+            let mut shell = engine
+                .shells
+                .remove(&lent)
+                .ok_or_else(|| format!("no shell {lent}"))?;
+            let inner = shell.0.take().ok_or_else(running)?;
+            Answer::Admitted {
+                shell: Box::new(inner),
+                admitted: args
+                    .maybe()?
+                    .map(|item| one(item, Args::flag))
+                    .transpose()?,
+                watched: args.flag()?,
+            }
+        }
+        "answer_resumed" => Answer::Resumed {
+            now_us: args.int()?,
+            waiting: args.flag()?,
+        },
         "answer_failed" => Answer::Failed(Fault::Host("the host failed")),
         other => return Err(format!("no task operation {other}")),
     };

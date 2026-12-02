@@ -134,6 +134,7 @@ export class MountRegistry {
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
   readonly retiredMounts = new WeakSet<BaseVFS>()
   private rootRef: MountEntry | null = null
+  private anchor: MountEntry | null = null
   private defaultRead: ReadSpec = DEFAULT_READ_SPEC
   private defaultWrite: WritePolicy = WritePolicy.UNCONDITIONAL
   private cacheStore: FileCacheMixin | null = null
@@ -763,6 +764,19 @@ export class MountRegistry {
     return this.rootRef
   }
 
+  // Mark `entry` as the root the workspace added, not one mounted: the
+  // scratch root made because no mount claims `/`, or the one a restore
+  // mounts from a saved scratch root. Mirrors Python's anchor_root.
+  anchorRoot(entry: MountEntry): void {
+    this.anchor = entry
+  }
+
+  // Whether `entry` is the root the workspace added (`anchorRoot`). Mirrors
+  // Python's is_anchor.
+  isAnchor(entry: MountEntry): boolean {
+    return entry === this.anchor
+  }
+
   get fileCache(): FileCacheMixin | null {
     return this.cacheStore
   }
@@ -935,6 +949,16 @@ export class MountRegistry {
    * scans every mount (mirroring mountForCommand) and returns the longest
    * prefix any mount recognises, or 1 (bare first token) when none does.
    */
+  /**
+   * Whether some mount serves a command tree under `cmdName`, visible or not:
+   * where none does, no invocation of the name walks one, whichever mount it
+   * selects. Mirrors Python's serves_tree.
+   */
+  servesTree(cmdName: string): boolean {
+    if ((this.rootRef?.cliFor(cmdName) ?? null) !== null) return true
+    return this.mountList.some((mount) => mount.cliFor(cmdName) !== null)
+  }
+
   matchCommandPrefix(words: string[]): number {
     if (words.length === 0) return 0
     // An installed CLI head wins over any multiword mount command

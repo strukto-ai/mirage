@@ -117,10 +117,12 @@ async def test_nice_prints_the_niceness_its_wrappers_gave_it(line, out):
 async def test_a_shell_s_inner_wrapper_leaves_the_job_alone():
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC)
     try:
+        # The job marks the file once its inner nohup has run; a job that
+        # ignored the HUP would sleep on and end with 0.
         io = await ws.shell(
-            "nice -n 0 sh -c 'nohup sleep 0; echo ready; sleep 3' & p=$!; "
-            "sleep 0.3; kill -HUP $p; sleep 0.2; "
-            "kill -0 $p 2>/dev/null && echo alive; wait $p; echo rc=$?"
+            "nice -n 0 sh -c 'nohup sleep 0; echo ready; : > /data/up;"
+            " sleep 3' & p=$!; until [ -e /data/up ]; do sleep 0.05; done;"
+            " kill -HUP $p; wait $p; echo rc=$?"
         )
         assert await io.stdout_str() == "ready\nrc=129\n"
     finally:

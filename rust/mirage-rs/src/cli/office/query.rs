@@ -20,6 +20,7 @@ use super::sheet::cell_ref;
 pub(super) struct Scope<'d> {
     pub(super) doc: &'d Doc,
     pub(super) grids: Vec<Grid>,
+    pub(super) sheet_counts: Vec<usize>,
     pub(super) comments: Vec<Vec<Comment>>,
     pub(super) tables: Vec<Vec<Table>>,
     /// Warnings the handler prints as it reads, before any result.
@@ -1101,6 +1102,29 @@ fn past_scope(s: &str) -> &str {
     }
 }
 
+fn normalize_selector(selector: &str) -> std::borrow::Cow<'_, str> {
+    if !selector.starts_with('/') && top_level_index(selector, '/').is_some() {
+        format!("/{selector}").into()
+    } else {
+        selector.into()
+    }
+}
+
+/// Whether every selector names only one of these element types.
+pub(super) fn only_elements(selector: &str, names: &[&str]) -> bool {
+    split_commas(selector).into_iter().all(|part| {
+        let normalized = normalize_selector(part.trim());
+        let part = past_scope(&normalized).trim_start_matches('/');
+        let name = part
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        names.iter().any(|n| name.eq_ignore_ascii_case(n))
+            && filtered_combinator(part).is_none()
+            && combinator_rhs(part).is_none()
+    })
+}
+
 fn targets_cells(selector: &str) -> bool {
     past_scope(selector)
         .to_ascii_lowercase()
@@ -1379,10 +1403,7 @@ impl Scope<'_> {
 
     fn dispatch(&self, selector: &str) -> Result<Vec<Node>, Fail> {
         let doc = self.doc;
-        let mut selector = selector.to_string();
-        if !selector.starts_with('/') && top_level_index(&selector, '/').is_some() {
-            selector = format!("/{selector}");
-        }
+        let selector = normalize_selector(selector);
         if let Some((sheet, range)) = native_ref(&selector) {
             let sheet = sheet
                 .strip_prefix('\'')
@@ -1474,7 +1495,7 @@ impl Scope<'_> {
                     if in_scope(&entry.name) {
                         let mut node = Node::new(format!("/{}", entry.name), "sheet");
                         node.preview = Some(entry.name.clone());
-                        node.child_count = self.grids[i].rows.len() + self.grids[i].charts;
+                        node.child_count = self.sheet_counts[i];
                         out.push(node);
                     }
                 }
@@ -2030,7 +2051,7 @@ impl Parsed {
                 return false;
             }
         }
-        let value = doc.display(cell);
+        let value = doc.stored_display(cell);
         let raw = doc.compared(cell);
         let hit = |t: &str| value.eq_ignore_ascii_case(t) || raw.eq_ignore_ascii_case(t);
         if self.value_eq.as_deref().is_some_and(|t| !hit(t))
@@ -2267,7 +2288,7 @@ impl Scope<'_> {
                         continue;
                     }
                     for cell in self.grids[i].cells() {
-                        let text = self.doc.display(cell);
+                        let text = self.doc.stored_display(cell);
                         if let Some(w) = wanted.iter().find(|w| w.eq_ignore_ascii_case(&text)) {
                             let at = format!("{}{}", super::sheet::col_name(cell.col), cell.row);
                             return Err(Fail::coded(

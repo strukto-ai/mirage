@@ -325,7 +325,7 @@ async def test_a_line_is_one_streamed_exec_of_the_wrapped_argv():
     [(machine_id, command, close_stdin, _)] = FakeClient.streams
     assert machine_id == "m-live"
     assert command == wrap_line(
-        ("/bin/sh", "-c", "echo hi"), {"E": "1"}, "/tmp"
+        ("/bin/sh", "-c", "echo hi"), {"E": "1", "PWD": "/tmp"}, "/tmp"
     )
     assert close_stdin is True
 

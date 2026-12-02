@@ -413,6 +413,36 @@ async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_deferred_close_that_failed_is_tried_again_by_the_last_owner():
+    gate, waiting = asyncio.Event(), asyncio.Event()
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            waiting.set()
+            await gate.wait()
+            return b"a\n"
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("close")
+
+    reader = AsyncLineIterator(Input())
+    pending = asyncio.create_task(reader.readline())
+    await waiting.wait()
+    await reader.discard()
+    gate.set()
+    assert await pending == b"a"
+    assert closes == [True]
+    await reader.release()
+    assert closes == [True, True]
+
+
+@pytest.mark.asyncio
 async def test_a_second_discard_during_the_close_leaves_it_to_finish():
     gate, waiting, closing, closed = (asyncio.Event() for _ in range(4))
 
@@ -438,6 +468,29 @@ async def test_a_second_discard_during_the_close_leaves_it_to_finish():
     await reader.discard()
     closed.set()
     assert await pending == b"b"
+
+
+@pytest.mark.asyncio
+async def test_a_close_that_failed_is_tried_again_by_the_last_owner():
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("busy")
+
+    reader = AsyncLineIterator(Input())
+    with pytest.raises(ValueError):
+        await reader.discard()
+    await reader.release()
+    assert closes == [True, True]
 
 
 @pytest.mark.asyncio

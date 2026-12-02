@@ -1810,3 +1810,31 @@ describe('a redirected compound', () => {
     }
   })
 })
+
+// Under `trap '' PIPE` a builtin's write into a pipe whose reader has gone
+// fails with 1 and the shell goes on, its own redirects or not; the write
+// error goes to its own stderr, lost when that is the closed pipe (bash
+// 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_an_ignored_pipe_fails_a_redirected_builtins_write.
+describe('an ignored PIPE', () => {
+  it.each([
+    'echo more 2>/dev/null',
+    "printf 'more\\n' 2>/dev/null",
+    'echo more 2>&1',
+    'f 2>/dev/null',
+    '{ echo more; } 2>/dev/null',
+    '{ echo more; } 2>&1',
+  ])('fails a redirected builtin write: %s', async (write) => {
+    const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
+    try {
+      const io = await ws.shell(
+        `(trap '' PIPE; f() { echo more; }; echo bye; while :; do ${write}` +
+          ' || { echo "st=$?" >&3; break; }; done)' +
+          ' 3>&2 | head -c1 >/dev/null; echo "${PIPESTATUS[*]}"',
+      )
+      expect([io.stdoutText, io.stderrText]).toEqual(['0 0\n', 'st=1\n'])
+    } finally {
+      await ws.close()
+    }
+  })
+})

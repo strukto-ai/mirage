@@ -1480,6 +1480,7 @@ class Workspace:
             vfs_ref=vfs_ref,
         )
         prepare_added_mount(self._registry, entry, previous)
+        self._namespace.mount_added(entry.prefix)
         self._registry.rows_changed()
         entry.trees_changed = self._trees_changed
         if handed:

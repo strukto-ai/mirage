@@ -33,6 +33,11 @@ class PipeConsole(JobConsole):
         gate (Callable[[], Awaitable[None]] | None): awaited before a
             write, to hold a paused job.
         errors (JobConsole | None): where stderr that is not piped goes.
+        ordered (bool): the last stage's, whose stdout reaches the
+            shell's own fd as bash writes it there directly: stderr waits
+            until the stdout written before it has been handed on, so the
+            two keep their order where they meet (``{ a | b; } 2>&1``),
+            never until a reader downstream asks for more.
     """
 
     def __init__(
@@ -41,17 +46,28 @@ class PipeConsole(JobConsole):
         buffer_bytes: int = CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
         errors: JobConsole | None = None,
+        ordered: bool = False,
     ) -> None:
         super().__init__()
         self._pipe_stderr = pipe_stderr
         self._pipe = BytePipe(buffer_bytes, gate)
         self._errors = errors
+        self._ordered = ordered
         self._held = 0
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         if channel == Channel.STDOUT or self._pipe_stderr:
             await self._pipe.write(data)
-        elif channel == Channel.STDERR and self._errors is not None:
+            return
+        if (
+            channel == Channel.STDERR
+            and self._ordered
+            and self._errors is not None
+        ):
+            # The wait can see the pipeline fail and go quiet, so where
+            # the stderr goes is decided after it.
+            await self._pipe.handed()
+        if channel == Channel.STDERR and self._errors is not None:
             if not self.finished and not self.store.closed:
                 await self._errors.emit(channel, data)
         else:

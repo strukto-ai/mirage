@@ -22,13 +22,20 @@ import {
   FILE,
   READ_RUN_BYTES,
 } from '@struktoai/mirage-core/core/sql/constants'
+import { walk } from '@struktoai/mirage-core/core/sql/path'
+import { pwrite } from '@struktoai/mirage-core/core/sql/pwrite'
 import { materialize } from '@struktoai/mirage-core/io/types'
 import { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { recordingScope } from '@struktoai/mirage-core/observe/context'
 import { ops } from '@struktoai/mirage-core/test-utils'
 import { CapacityState, FileType, MountMode, PathSpec } from '@struktoai/mirage-core/types'
 import { checkMutationContract } from '@struktoai/mirage-core/vfs/testing'
-import { SqlDialect, type SqlDriver, type SqlRow } from '@struktoai/mirage-core/vfs/sql/types'
+import {
+  SqlDialect,
+  type SqlDriver,
+  type SqlRow,
+  type SqlStatement,
+} from '@struktoai/mirage-core/vfs/sql/types'
 import { RecordNamespaceStore } from '@struktoai/mirage-core/workspace/mount/namespace/store'
 import { RECORD_SQL, SqlRecordClient } from '@struktoai/mirage-core/workspace/record/sql'
 import type { RecordFields } from '@struktoai/mirage-core/workspace/record/types'
@@ -78,6 +85,33 @@ function racing(driver: SqlDriver, other: readonly string[] | (() => Promise<voi
   }
 }
 
+function put(model: Uint8Array, offset: number, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(Math.max(model.byteLength, offset + data.byteLength))
+  out.set(model)
+  out.set(data, offset)
+  return out
+}
+
+// Every batch the next ops land, in order.
+function landedBatches(driver: SqlDriver): SqlStatement[][] {
+  const landed: SqlStatement[][] = []
+  const batch = driver.batch.bind(driver)
+  driver.batch = async (statements) => {
+    landed.push([...statements])
+    await batch(statements)
+  }
+  return landed
+}
+
+function rowBytes(statements: readonly SqlStatement[]): number {
+  let n = 0
+  for (const s of statements) {
+    if (!s.sql.startsWith('INSERT INTO fs_data')) continue
+    for (const p of s.params ?? []) if (p instanceof Uint8Array) n += p.byteLength
+  }
+  return n
+}
+
 // The filesystem behaviour every driver owes, run once per database, and
 // again on a folder of it: `top` is the inode of the mount's folder.
 function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void {
@@ -96,6 +130,99 @@ function behaves(open: () => Promise<{ vfs: SqlVFS; driver: SqlDriver }>): void 
   it('passes the mutation contract', async () => {
     await ops(vfs).mkdir(at('/scratch'))
     await checkMutationContract(vfs, { directory: DIRECTORY })
+  })
+
+  it('keeps every byte outside a pwrite', async () => {
+    // In the middle of a row, across a row edge, at the end, and past the
+    // end, whose gap reads as zeros: each keeps the rest of the file.
+    const cs = DEFAULT_CHUNK_SIZE
+    let model: Uint8Array = new Uint8Array(cs * 3 + 7).map((_, i) => i % 251)
+    await ops(vfs).write(at('/f'), model)
+    const cases: [number, string][] = [
+      [cs + 5, 'm'.repeat(10)],
+      [cs - 3, 'e'.repeat(6)],
+      [model.byteLength, 'tail'],
+      [model.byteLength + 4 + cs * 2 + 3, 'far'],
+      [cs * 4 + 1, 'gap'],
+    ]
+    for (const [offset, text] of cases) {
+      const data = enc.encode(text)
+      await vfs.pwrite(at('/f'), data, offset)
+      model = put(model, offset, data)
+      expect(await bytes(vfs, '/f')).toEqual(model)
+      expect((await ops(vfs).stat(at('/f'))).size).toBe(model.byteLength)
+    }
+  })
+
+  it('rewrites only the rows a pwrite touches', async () => {
+    const cs = DEFAULT_CHUNK_SIZE
+    await ops(vfs).write(at('/f'), new Uint8Array(cs * 4).fill(97))
+    const landed = landedBatches(driver)
+    await vfs.pwrite(at('/f'), enc.encode('XY'), cs * 2 + 1)
+    expect(landed).toHaveLength(1)
+    const deletes = (landed[0] ?? []).filter((s) => s.sql.startsWith('DELETE FROM fs_data'))
+    expect(deletes.every((s) => s.sql.includes('chunk_index'))).toBe(true)
+    expect(rowBytes(landed[0] ?? [])).toBe(cs)
+    await vfs.pwrite(at('/f'), enc.encode('ZZZZ'), cs - 2)
+    expect(rowBytes(landed[1] ?? [])).toBe(cs * 2)
+    const data = await bytes(vfs, '/f')
+    expect(dec.decode(data.subarray(cs * 2, cs * 2 + 4))).toBe('aXYa')
+    expect(dec.decode(data.subarray(cs - 3, cs + 3))).toBe('aZZZZa')
+  })
+
+  it('lands each of many small pwrites on only its own rows', async () => {
+    // A file written a window at a time, as a FUSE flush writes it: each
+    // window costs the one or two rows it spans, never the whole file.
+    const window = new Uint8Array(291).map((_, i) => i % 97)
+    let model: Uint8Array = new Uint8Array(0)
+    const landed = landedBatches(driver)
+    for (let i = 0; i < 60; i++) {
+      await vfs.pwrite(at('/f'), window, i * window.byteLength)
+      model = put(model, i * window.byteLength, window)
+    }
+    expect(await bytes(vfs, '/f')).toEqual(model)
+    expect(model.byteLength).toBeGreaterThan(DEFAULT_CHUNK_SIZE * 4)
+    expect(Math.max(...landed.map(rowBytes))).toBeLessThanOrEqual(DEFAULT_CHUNK_SIZE * 2)
+  })
+
+  it('makes a missing file on a pwrite and leaves one as it is on no bytes', async () => {
+    await vfs.pwrite(at('/new'), enc.encode('ab'), 3)
+    expect(await bytes(vfs, '/new')).toEqual(new Uint8Array([0, 0, 0, 97, 98]))
+    await vfs.pwrite(at('/new'), new Uint8Array(), 100)
+    expect((await ops(vfs).stat(at('/new'))).size).toBe(5)
+    await vfs.pwrite(at('/empty'), new Uint8Array(), 5)
+    expect((await ops(vfs).stat(at('/empty'))).size).toBe(0)
+    await expect(vfs.pwrite(at('/gone/f'), enc.encode('x'), 0)).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it('lands a pwrite on a file made after its walk', async () => {
+    // Another writer makes the file between the walk that found none and
+    // the pwrite's own batch: the pwrite lands on that file, as pwrite(2)
+    // under O_CREAT does, instead of failing on the name.
+    const stale = await walk(vfs.accessor, at('/f'))
+    await ops(vfs).write(at('/f'), enc.encode('abcdef'))
+    expect(await pwrite(vfs.accessor, at('/f'), enc.encode('XY'), 2, stale)).toBe(6)
+    expect(dec.decode(await bytes(vfs, '/f'))).toBe('abXYef')
+  })
+
+  it('takes a pwrite through a mount as a pwrite, not a rewrite', async () => {
+    const cs = DEFAULT_CHUNK_SIZE
+    const ws = new Workspace({ '/work': vfs }, { mode: MountMode.WRITE })
+    try {
+      // A rewrite would land the file's three rows again; a pwrite lands
+      // only the one its bytes fall in.
+      await ws.vfs.write('/work/f', new Uint8Array(cs * 3).fill(97))
+      const landed = landedBatches(driver)
+      await ws.vfs.pwrite('/work/f', enc.encode('XY'), cs + 1)
+      expect(landed.map(rowBytes).reduce((a, b) => a + b, 0)).toBe(cs)
+      const data = await bytes(vfs, '/f')
+      expect(data.byteLength).toBe(cs * 3)
+      expect(dec.decode(data.subarray(cs, cs + 4))).toBe('aXYa')
+    } finally {
+      await ws.close()
+    }
   })
 
   it('keeps a file across chunk boundaries whole and in windows', async () => {
@@ -912,6 +1039,21 @@ describe('SqlVFS folders', () => {
     expect(all.usage?.dirty).toBe(true)
     release()
     await first
+  })
+
+  it('counts only what a capped pwrite grew', async () => {
+    const vfs = new SqlVFS({ driver, capacity: 10 })
+    await vfs.write(at('/f'), enc.encode('abcd'))
+    await vfs.pwrite(at('/f'), enc.encode('XY'), 1)
+    expect(vfs.usage?.used).toBe(4)
+    await vfs.pwrite(at('/f'), enc.encode('!'), 7)
+    expect(vfs.usage?.used).toBe(8)
+    expect(await bytes(vfs, '/f')).toEqual(enc.encode('aXYd\0\0\0!'))
+    await expect(vfs.pwrite(at('/f'), enc.encode('123'), 9)).rejects.toMatchObject({
+      code: 'EDQUOT',
+    })
+    expect(vfs.usage?.used).toBe(8)
+    expect(await bytes(vfs, '/f')).toEqual(enc.encode('aXYd\0\0\0!'))
   })
 
   it("walks a capped write's path once and counts what it wrote", async () => {

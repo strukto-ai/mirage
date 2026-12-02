@@ -798,6 +798,7 @@ describe('the node table answers every verb that names a link', () => {
         })
       }
       expect([...ws.namespace.symlinkTargets().keys()].sort()).toEqual([
+        '/bin',
         '/ram/dangling',
         '/ram/link',
       ])

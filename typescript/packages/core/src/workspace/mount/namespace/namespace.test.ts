@@ -17,6 +17,7 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { CycleError } from '../../../utils/path.ts'
 import { MountMode } from '../../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
+import { MountEntry } from '../mount.ts'
 import { metaFromFields, metaToFields } from './namespace.ts'
 import { RAMNamespaceStore } from './ram.ts'
 import type { NodeFields } from './store.ts'
@@ -480,7 +481,12 @@ describe('Namespace session links', () => {
     expect(links.isLink('/data/lnk')).toBe(false)
     expect(links.readlink('/data/lnk')).toBeNull()
     expect(links.linkStatAt('/data/lnk')).toBeNull()
-    expect(links.symlinkTargets()).toEqual(new Map([['/data/pl', '/data/pub']]))
+    expect(links.symlinkTargets()).toEqual(
+      new Map([
+        ['/bin', 'usr/bin'],
+        ['/data/pl', '/data/pub'],
+      ]),
+    )
     expect(links.linkStatsBelow('/data').map(([path]) => path)).toEqual(['/data/pl'])
     expect(links.linkNamesUnder('/data')).toEqual(new Set(['pl']))
     expect(links.follow('/data/pl/x')).toBe('/data/pub/x')
@@ -490,5 +496,94 @@ describe('Namespace session links', () => {
     expect(whole.symlinkTargets()).toEqual(ws.namespace.symlinkTargets())
     expect(whole.isLink('/data/lnk')).toBe(true)
     await ws.close()
+  })
+})
+
+describe("Debian's /bin link", () => {
+  // Mirrors python's test_the_bin_link_joins_only_the_scratch_root: the link
+  // joins the root the workspace adds; a VFS mounted at / keeps its own top
+  // level, and so does a mount under /bin. The choice reads the mount table
+  // alone, so loading asks no backend.
+  it('joins only the scratch root', async () => {
+    const scratch = new Workspace({ '/data': new RAMVFS() })
+    const rooted = new Workspace({ '/': new RAMVFS() })
+    const under = new Workspace({ '/data': new RAMVFS(), '/bin/tools': new RAMVFS() })
+    const call = vi
+      .spyOn(MountEntry.prototype, 'call')
+      .mockRejectedValue(new Error('a backend was asked'))
+    const keyed = vi
+      .spyOn(MountEntry.prototype, 'callKeyed')
+      .mockRejectedValue(new Error('a backend was asked'))
+    try {
+      for (const ws of [scratch, rooted, under]) await ws.namespace.ensureLoaded()
+      expect(scratch.namespace.readlink('/bin')).toBe('usr/bin')
+      expect(rooted.namespace.readlink('/bin')).toBeNull()
+      expect(under.namespace.readlink('/bin')).toBeNull()
+    } finally {
+      call.mockRestore()
+      keyed.mockRestore()
+      for (const ws of [scratch, rooted, under]) await ws.close()
+    }
+  })
+
+  // Mirrors python's test_a_mount_added_under_bin_is_not_hidden_by_the_link.
+  it('does not hide a mount added under /bin', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const user = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      expect((await ws.shell('readlink /bin')).stdoutText).toBe('usr/bin\n')
+      ws.addMount('/bin', new RAMVFS(), MountMode.WRITE)
+      const said = await ws.shell('echo hi > /bin/tool; ls /bin; readlink /bin')
+      expect([said.stdoutText, said.exitCode]).toEqual(['tool\n', 1])
+      await user.shell('rm /bin && ln -s usr/bin /bin')
+      user.addMount('/bin/x', new RAMVFS())
+      expect(user.namespace.readlink('/bin')).toBe('usr/bin')
+    } finally {
+      await ws.close()
+      await user.close()
+    }
+  })
+
+  // Mirrors python's test_a_snapshot_leaves_the_seeded_bin_link_to_be_seeded_again.
+  it('is left out of a snapshot and seeded again on load', async () => {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    let tar: Uint8Array
+    try {
+      await ws.shell('ln -s /data /data/lnk')
+      expect([...ws.namespace.storedNodes().keys()]).toEqual(['/data/lnk'])
+      tar = await ws.snapshot()
+    } finally {
+      await ws.close()
+    }
+    const restored = await Workspace.load(tar, {})
+    try {
+      expect(restored.namespace.readlink('/bin')).toBe('usr/bin')
+      expect([...restored.namespace.storedNodes().keys()]).toEqual(['/data/lnk'])
+      restored.addMount('/bin', new RAMVFS(), MountMode.WRITE)
+      expect(restored.namespace.readlink('/bin')).toBeNull()
+    } finally {
+      await restored.close()
+    }
+  })
+
+  // Mirrors python's test_a_changed_bin_link_is_the_users_and_stays.
+  it('is the user’s once changed, and stays under a new mount', async () => {
+    const attrs = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    const moved = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await attrs.namespace.ensureLoaded()
+      await attrs.namespace.setAttrs('/bin', { uid: 123 })
+      expect([...attrs.namespace.storedNodes().keys()]).toEqual(['/bin'])
+      attrs.addMount('/bin/tools', new RAMVFS())
+      expect(attrs.namespace.readlink('/bin')).toBe('usr/bin')
+      await moved.namespace.ensureLoaded()
+      expect(await moved.namespace.rename('/bin', '/old')).toBe(true)
+      expect(await moved.namespace.rename('/old', '/bin')).toBe(true)
+      moved.addMount('/bin/tools', new RAMVFS())
+      expect(moved.namespace.readlink('/bin')).toBe('usr/bin')
+    } finally {
+      await attrs.close()
+      await moved.close()
+    }
   })
 })

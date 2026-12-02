@@ -19,7 +19,9 @@ from mirage.commands.spec.compile import expand_table_long
 from mirage.commands.spec.long_options import GNU_LONG_OPTIONS
 from mirage.errors.fs import ebusy, eexist, einval, eisdir
 from mirage.policy.base import Policy
+from mirage.policy.constants import MOUNT_ROOT_COMMANDS
 from mirage.policy.match import operand_paths
+from mirage.policy.mixin import CommandScopedMixin
 from mirage.policy.types import (
     Action,
     CommandContext,
@@ -286,7 +288,7 @@ def mv_destination(
     return f"{parent.rstrip('/')}/{name}"
 
 
-class MountRootPolicy(Policy):
+class MountRootPolicy(Policy, CommandScopedMixin):
     """The built-in rule: a mount root is not an ordinary directory.
 
     Two rules, one boundary. The first mirrors the kernel's refusal to
@@ -321,10 +323,13 @@ class MountRootPolicy(Policy):
     def __init__(self, registry: MountRootQuery) -> None:
         self._registry = registry
 
+    def watches_command(self, command: str, session_id: str) -> bool:
+        return command in MOUNT_ROOT_COMMANDS
+
     async def pre_command(self, ctx: CommandContext) -> Action | None:
-        if not ctx.paths:
-            return None
         cmd = ctx.command
+        if not ctx.paths or cmd not in MOUNT_ROOT_COMMANDS:
+            return None
         operands = operand_paths(ctx)
         if cmd == "rm":
             root = first_root(self._registry, ctx.paths)

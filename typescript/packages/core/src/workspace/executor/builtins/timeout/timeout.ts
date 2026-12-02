@@ -51,6 +51,8 @@ import {
   SIGCONT,
   SIGKILL,
   SIGNALS,
+  SIGPIPE,
+  SIGPIPE_STATUS,
   SIGRTMAX,
   SIGRTMIN,
   SIGSTOP,
@@ -74,6 +76,7 @@ import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { programText } from '../../background.ts'
 import { redirectedBody, reportedCommand } from '../../statement.ts'
+import { brokenPipe } from '../../broken_pipe.ts'
 import { ignoredSignals, ownAction } from '../../traps.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
@@ -501,16 +504,52 @@ export async function handleTimeout(
   const state = new OutputState()
   io.output = state
   const node = new ExecutionNode({ command: 'timeout', exitCode: 0 })
-  // A reader that stops early, or never starts, closes the pipe, so the
-  // line's next write fails as a write to a closed pipe does and the run is
-  // let go. The line ran under the command's prefix assignments, which end
-  // once it has unwound, or its grace to unwind has passed.
+  // A reader that stops early, or never starts, closes the pipe and lets the
+  // run go, which ends as its next write to the closed pipe would end it:
+  // 141, or under an ignored PIPE the program's own write error
+  // (`brokenPipe`), as `runOutput` ends a run its reader left. The line ran
+  // under the command's prefix assignments, which end once it has unwound,
+  // or its grace to unwind has passed. Mirrors Python's close.
+  // A watch that settled keeps its answer, and a command that had already
+  // ended keeps its own: the one it returned (`ran`), or the watch's once a
+  // signal ended it (`bash -c 'kill $$'`), given as soon as the watch has
+  // read what the command printed.
+  let settled = false
+  void watch.then(
+    () => {
+      settled = true
+    },
+    () => undefined,
+  )
   const close = async (): Promise<void> => {
+    const answered = settled
+    const own = ran
+    const killed = own === undefined ? process.endedBy : null
     sink.closeReader()
     abort.abort()
-    await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch((err: unknown) => {
-      console.debug(`timeout: the run ended: ${String(err)}`)
-    })
+    const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
+      (err: unknown) => {
+        console.debug(`timeout: the run ended: ${String(err)}`)
+        return null
+      },
+    )
+    if (answered || killed !== null) {
+      if (killed !== null) io.exitCode = node.exitCode = 128 + killed
+      if (ended !== null) {
+        const [, result] = ended
+        io.exitCode = node.exitCode = result.exitCode
+        io.stderr = result.stderr
+      }
+    } else if (own !== undefined) {
+      io.exitCode = node.exitCode = own.exitCode
+      io.stderr = own.stderr
+    } else {
+      const [said, status] = ignoredSignals(session).has(SIGPIPE)
+        ? brokenPipe(command, session)
+        : [new Uint8Array(), SIGPIPE_STATUS]
+      io.exitCode = node.exitCode = status
+      io.stderr = said.byteLength > 0 ? said : null
+    }
     state.finish()
   }
   return [new OutputStream(streamed(sink, watch, io, node), close), io, node]

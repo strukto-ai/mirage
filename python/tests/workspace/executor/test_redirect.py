@@ -1634,3 +1634,36 @@ async def test_a_redirected_compound_streams_what_it_prints(line, stream):
             assert (event.stream, event.data) == (stream, b"d\n")
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "write",
+    [
+        "echo more 2>/dev/null",
+        "printf 'more\\n' 2>/dev/null",
+        "echo more 2>&1",
+        "f 2>/dev/null",
+        "{ echo more; } 2>/dev/null",
+        "{ echo more; } 2>&1",
+    ],
+)
+async def test_an_ignored_pipe_fails_a_redirected_builtins_write(write):
+    # Under `trap '' PIPE` a builtin's write into a pipe whose reader has
+    # gone fails with 1 and the shell goes on, its own redirects or not;
+    # the write error goes to its own stderr, lost when that is the closed
+    # pipe (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.EXEC)
+    try:
+        io = await ws.shell(
+            "(trap '' PIPE; f() { echo more; }; echo bye; while :; do "
+            + write
+            + ' || { echo "st=$?" >&3; break; }; done)'
+            ' 3>&2 | head -c1 >/dev/null; echo "${PIPESTATUS[*]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "0 0\n",
+            "st=1\n",
+        )
+    finally:
+        await ws.close()

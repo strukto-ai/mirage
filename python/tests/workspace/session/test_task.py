@@ -24,6 +24,7 @@ from mirage.policy.types import CommandContext, Deny
 from mirage.types import HiddenVars, Visibility
 from mirage.utils.clock import ManualClock
 from mirage.workspace import Workspace
+from mirage.workspace.node import execute_node as execute_node_module
 from mirage.workspace.session import task as task_module
 from mirage.workspace.session.state import seed_var
 
@@ -160,5 +161,71 @@ async def test_seconds_counts_from_the_session_s_first_line():
         clock.advance(5)
         io = await ws.shell("echo $SECONDS")
         assert await io.stdout_str() == "5\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_quick_loop_reads_the_clock_each_pause_brings(monkeypatch):
+    # A loop that runs in the shell alone sees time go on: each pause the
+    # host answers brings the clock it went on at.
+    clock = ManualClock(1_000_000)
+    ws = Workspace({}, clock=clock)
+
+    async def turn() -> None:
+        clock.advance(1)
+        await asyncio.sleep(0)
+
+    monkeypatch.setattr(task_module, "task_turn", turn)
+    try:
+        line = "SECONDS=0; i=0; while (( SECONDS < 1 )); do i=$((i+1)); done"
+        io = await asyncio.wait_for(ws.shell(line + "; echo done"), 10)
+        assert await io.stdout_str() == "done\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_trap_runs_while_a_quick_loop_spins():
+    # The pause tells the loop a signal's trap waits, and the next list
+    # runs on the host, which runs the trap.
+    ws = Workspace({})
+    try:
+        # The subshell sets its trap before it sends the signal to itself,
+        # so it waits on no clock.
+        line = (
+            "( trap 'stop=1' USR1; stop=0; n=0; me=$BASHPID; "
+            "kill -USR1 $me & while (( !stop )); do n=$((n+1)); done; "
+            'wait; echo stopped ); echo "done:$?"'
+        )
+        io = await asyncio.wait_for(ws.shell(line), 10)
+        assert await io.stdout_str() == "stopped\ndone:0\n"
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_admission_stops_the_loop_it_was_asked_for(monkeypatch):
+    # A host that fails to admit a test answers as a failed run does: the
+    # construct stops, nothing after the test runs, and the failure is the
+    # line's.
+    ws = Workspace({})
+
+    async def fails(*args, **kwargs):
+        raise RuntimeError("no gate")
+
+    try:
+        monkeypatch.setattr(execute_node_module, "loop_test_held", fails)
+        io = await ws.shell(
+            "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo after"
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "",
+            "no gate\n",
+        )
+        assert io.exit_code == 1
+        monkeypatch.undo()
+        io = await ws.shell("echo $i")
+        assert await io.stdout_str() == "0\n"
     finally:
         await ws.close()

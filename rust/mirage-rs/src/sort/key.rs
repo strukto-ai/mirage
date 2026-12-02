@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::cost::{COST_BYTES, cost};
 use super::modifiers::{Mods, Translated, kept};
-use super::number::{Number, NumberScan, general_order, human_order, leading_number, number_spans};
+use super::number::{
+    Number, NumberScan, general_order, human_order, leading_number, number_spans, number_word,
+};
 use super::random::RandomScan;
 use super::version::{VersionScan, version_cmp};
 use crate::number::is_blank;
@@ -58,7 +60,32 @@ pub(super) struct Found {
     negative: bool,
 }
 
+/// What a sort by one number found of a record's number: its word
+/// (`number_word`), or its key when the digits do not fit one.
+#[derive(Clone, Copy)]
+pub(super) enum Held<'a> {
+    Word(u64),
+    Found(&'a Found),
+}
+
 impl Found {
+    /// A number's key in a field at `start` of its record, from
+    /// `number_spans` of that field, for a number too long for a word.
+    fn number_at(
+        start: usize,
+        negative: bool,
+        integer: (usize, usize),
+        fraction: (usize, usize),
+    ) -> Self {
+        let at = |offset: usize| u16::try_from(start + offset).expect("a short record");
+        Found {
+            start: at(integer.0),
+            end: at(integer.1),
+            fraction: (at(fraction.0), at(fraction.1)),
+            negative,
+        }
+    }
+
     fn number<'a>(&self, record: &'a [u8]) -> Number<'a> {
         Number {
             negative: self.negative,
@@ -107,6 +134,58 @@ impl Compare {
             .iter()
             .any(|key| !key.whole() || reads_number(&key.mods))
             && self.salt.len() <= COST_BYTES
+    }
+
+    /// Whether the sort orders by one key read as a number alone, which
+    /// `number_word` can hold in a word.
+    pub(super) fn by_one_number(&self) -> bool {
+        matches!(self.keys.as_slice(), [key] if reads_number(&key.mods))
+    }
+
+    /// The word the one number of `record`, of at most `COST_BYTES`, orders
+    /// by, or where the number is when its digits do not fit one.
+    pub(super) fn number_word(&self, record: &[u8]) -> Result<u64, Found> {
+        let (start, end) = self.key_range(record, &self.keys[0]);
+        let field = &record[start..end];
+        let (negative, integer, fraction) = number_spans(field);
+        number_word(
+            negative,
+            &field[integer.0..integer.1],
+            &field[fraction.0..fraction.1],
+        )
+        .ok_or_else(|| Found::number_at(start, negative, integer, fraction))
+    }
+
+    /// `records` for a sort by one number, from what was found of each
+    /// record's number: two words compare as they are, else each number is
+    /// read from its found key or again from its record.
+    pub(super) fn by_held(&self, a: &[u8], held_a: Held, b: &[u8], held_b: Held) -> Ordering {
+        let order = self.number_order(match (held_a, held_b) {
+            (Held::Word(x), Held::Word(y)) => x.cmp(&y),
+            _ => self
+                .held_number(a, held_a)
+                .cmp(&self.held_number(b, held_b)),
+        });
+        if order != Ordering::Equal {
+            return order;
+        }
+        self.last_resort(a, b)
+    }
+
+    /// Two numbers' order under the one key's `-r`.
+    pub(super) fn number_order(&self, order: Ordering) -> Ordering {
+        if self.keys[0].mods.reverse {
+            order.reverse()
+        } else {
+            order
+        }
+    }
+
+    fn held_number<'a>(&self, record: &'a [u8], held: Held) -> Number<'a> {
+        match held {
+            Held::Word(_) => leading_number(self.extract(record, &self.keys[0])),
+            Held::Found(found) => found.number(record),
+        }
     }
 
     /// Add where each key of `record`, of at most `COST_BYTES`, is to
@@ -179,7 +258,7 @@ impl Compare {
 
     /// The order of two records whose keys tie: equal under `-s` or `-u`,
     /// else by their bytes.
-    fn last_resort(&self, a: &[u8], b: &[u8]) -> Ordering {
+    pub(super) fn last_resort(&self, a: &[u8], b: &[u8]) -> Ordering {
         if self.stable || self.unique {
             return Ordering::Equal;
         }

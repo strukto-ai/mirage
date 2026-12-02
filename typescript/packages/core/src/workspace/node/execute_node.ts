@@ -32,7 +32,7 @@ import { newLineId } from '../../execution/context.ts'
 import { share } from '../../io/async_line_iterator.ts'
 import { type ByteSource, IOResult } from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
-import type { HandOff } from '../../policy/types.ts'
+import type { Claimant, HandOff } from '../../policy/types.ts'
 import type { ProcessHandle } from '../../execution/process/handle.ts'
 import type { ProcessTable } from '../../execution/process/table.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
@@ -77,6 +77,7 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
+import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
 import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
@@ -91,6 +92,7 @@ import {
   handleWhile,
   isUnwinding,
   LoopSignal,
+  type TestAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
 import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
@@ -114,7 +116,14 @@ import type { MountRegistry } from '../mount/registry.ts'
 import { sessionEntry, type SessionState } from '../session/session.ts'
 import { bindLastWord, positionalParams, sessionArith } from '../session/state.ts'
 import { ExecutionNode } from '../types.ts'
-import { type Admitted, admitRedirect, admitTest, isBareExec } from './admission.ts'
+import {
+  type Admitted,
+  admitRedirect,
+  admitTest,
+  isBareExec,
+  loopTestGate,
+  loopTestHeld,
+} from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
 import { executeDeclaration } from './declaration.ts'
@@ -1004,6 +1013,41 @@ async function runArith(
   return result(text, { exitCode: value !== 0n ? 0 : 1 })
 }
 
+/**
+ * Whether a test a construct evaluates on the shell may run there, as the
+ * line's placement reads it: the gate answers nothing about it, or no policy
+ * watches its command at all, which the second answer says. One the gate
+ * answers goes to the host with that answer, which its own gate reads rather
+ * than asking again. `claimants` holds each test's claimant by its statement's span,
+ * found once for the construct. Mirrors Python's `_loop_test_admitted`.
+ */
+async function loopTestAdmitted(
+  deps: ExecuteNodeDeps,
+  context: EvaluationContext,
+  claimants: Map<string, Claimant | null>,
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike,
+): Promise<[boolean, boolean]> {
+  const session = context.session
+  const registry = deps.registry
+  if (await loopTestHeld(name, session, registry, context.frame.routing)) return [false, true]
+  if (!(await registry.policies.watchesCommand(name, session.sessionId))) {
+    return [true, false]
+  }
+  const span = `${String(node.startIndex)}:${String(node.endIndex)}`
+  let claimant = claimants.get(span)
+  if (claimant === undefined) {
+    claimant = claimantFor(node, deps.handed)
+    claimants.set(span, claimant)
+  }
+  const answer = await loopTestGate(name, words, session, registry, deps.namespace, claimant)
+  const [, asked, answers] = answer
+  if (asked === null && answers.length === 0) return [true, true]
+  context.frame.dryGate = { command: [name, ...words], claimant, answer }
+  return [false, true]
+}
+
 /** Run a `for` or `select` over its expanded words. Mirrors Python's `_run_for`. */
 async function runFor(
   deps: ExecuteNodeDeps,
@@ -1050,8 +1094,11 @@ async function runFor(
       handleSelect(run, variable, resolved, head, body, context, stdin, signal, sink),
     )
   }
+  const claimants = new Map<string, Claimant | null>()
+  const admit: TestAdmit = (name, words, statement) =>
+    loopTestAdmitted(deps, context, claimants, name, words, statement)
   return callStack.loop(() =>
-    handleFor(run, variable, resolved, head, body, context, executeFn, callStack),
+    handleFor(run, variable, resolved, head, body, context, executeFn, callStack, admit),
   )
 }
 
@@ -1300,29 +1347,43 @@ async function executeNodeBody(
       return sink === undefined ? ran : await drained(sink, ...ran)
     } catch (err) {
       // SIGPIPE ends a program alone; a builtin or a function writes as the
-      // shell, which dies, unless the shell ignores PIPE: then the write
-      // fails, the command says so and ends with 1, and the shell goes on.
-      // What the head expanded to decides (`$cmd` naming printf is the
-      // shell's); a command that never expanded (an alias) leaves it to its
-      // caller.
+      // shell, which dies. When the shell ignores PIPE the write fails
+      // instead: a builtin says so as the shell and ends with 1, a program
+      // in its own words with its own status (`brokenPipe`), and the shell
+      // goes on. What the head expanded to decides (`$cmd` naming printf is
+      // the shell's); a command that never expanded (an alias) leaves it to
+      // its caller.
       if (!(err instanceof PipeClosed) || expanded.words === null) throw err
-      if (!forks(node, session, expanded.words)) {
-        if (!ignoredSignals(session).has(SIGPIPE)) throw err
-        const failed: [ByteSource | null, IOResult, ExecutionNode] = [
+      const program = forks(node, session, expanded.words)
+      if (!ignoredSignals(session).has(SIGPIPE)) {
+        if (!program) throw err
+        return [
           null,
-          new IOResult({
-            exitCode: 1,
-            stderr: builtinError(expanded.words[0] ?? '', 'write error: Broken pipe'),
-          }),
-          new ExecutionNode({ command: getText(node), exitCode: 1 }),
+          new IOResult({ exitCode: SIGPIPE_STATUS }),
+          new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
         ]
-        return sink === undefined ? failed : await drained(sink, ...failed)
       }
-      return [
+      const [stderr, status] = program
+        ? brokenPipe(expanded.words, session)
+        : [
+            builtinError(writerWords(expanded.words, session)[0] ?? '', 'write error: Broken pipe'),
+            1,
+          ]
+      const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
-        new IOResult({ exitCode: SIGPIPE_STATUS }),
-        new ExecutionNode({ command: getText(node), exitCode: SIGPIPE_STATUS }),
+        new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),
+        new ExecutionNode({ command: getText(node), exitCode: status }),
       ]
+      if (sink === undefined) return failed
+      try {
+        return await drained(sink, ...failed)
+      } catch (error) {
+        if (!(error instanceof PipeClosed)) throw error
+        // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
+        // is lost, as bash's is.
+        console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
+        return [null, new IOResult({ exitCode: status }), failed[2]]
+      }
     }
   }
 
@@ -1384,22 +1445,28 @@ async function executeNodeBody(
 
   if (kind === NodeKind.COMPOUND) return run(node.namedChildren)
 
+  const claimants = new Map<string, Claimant | null>()
+  const admit: TestAdmit = (name, words, statement) =>
+    loopTestAdmitted(deps, context, claimants, name, words, statement)
+
   if (kind === NodeKind.IF) {
     const [branches, elseBody] = getIfBranches(node)
-    return handleIf(run, branches, elseBody, context, executeFn, callStack)
+    return handleIf(run, branches, elseBody, context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.REPEATED) {
     if (kind === NodeKind.CFOR) {
       const [exprs, body] = getCforParts(node)
-      return callStack.loop(() => handleCfor(run, exprs, body, context, executeFn, callStack))
+      return callStack.loop(() =>
+        handleCfor(run, exprs, body, context, executeFn, callStack, admit),
+      )
     }
     if (kind === NodeKind.FOR || kind === NodeKind.SELECT) {
       return runFor(deps, kind, node, run, context, stdin, callStack, executeFn, sink)
     }
     const [test, body] = getWhileParts(node)
     return callStack.loop(() =>
-      handleWhile(run, test, body, context, executeFn, callStack, kind === NodeKind.UNTIL),
+      handleWhile(run, test, body, context, executeFn, callStack, kind === NodeKind.UNTIL, admit),
     )
   }
 
@@ -1407,7 +1474,7 @@ async function executeNodeBody(
     if (session.shellOptions.xtrace === true)
       context.frame.diagnostics.push(traceLine(caseHead(node)))
     const word = await expandNode(getCaseWord(node), context, executeFn, callStack)
-    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack)
+    return handleCase(run, word, getCaseItems(node), context, executeFn, callStack, admit)
   }
 
   if (scope === ScopeKind.DEFERRED) {

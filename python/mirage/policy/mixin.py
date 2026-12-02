@@ -44,3 +44,30 @@ class SessionScopedMixin(ABC):
                 ``pre_network``, ...).
             session_id (str): the session, empty when none is bound.
         """
+
+
+class CommandScopedMixin(ABC):
+    """A policy whose ``pre_command`` speaks for some commands and not
+    others.
+
+    A true mixin: no state, no constructor, one method. A Policy that
+    also inherits this says through ``watches_command`` which commands
+    its ``pre_command`` may answer for in a session, whatever their
+    words; ``Policies.watches_command`` consults it, so a test the shell
+    evaluates inside a loop runs there unread when no policy watches its
+    command. A policy without it watches every command, as does a
+    subclass that overrides ``pre_command`` without ``watches_command``
+    beside it.
+    The answer must be exact: a command it says no for gets no answer
+    from it.
+    """
+
+    @abstractmethod
+    def watches_command(self, command: str, session_id: str) -> bool:
+        """Whether this policy's ``pre_command`` may answer for a command
+        in one session, whatever its words.
+
+        Args:
+            command (str): the command name, as the line runs it.
+            session_id (str): the session, empty when none is bound.
+        """

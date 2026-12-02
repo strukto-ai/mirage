@@ -26,6 +26,7 @@ from mirage.core.sql.exists import exists as _exists
 from mirage.core.sql.mkdir import mkdir as _mkdir
 from mirage.core.sql.path import Walk
 from mirage.core.sql.path import walk as _walk
+from mirage.core.sql.pwrite import pwrite as _pwrite
 from mirage.core.sql.read import batch_read as _batch_read
 from mirage.core.sql.read import read as _read
 from mirage.core.sql.readdir import readdir as _readdir
@@ -262,6 +263,29 @@ class SqlVFS(BaseVFS):
             partial(_count, self.accessor),
         ):
             await _batch_write(self.accessor, files)
+
+    async def pwrite(self, path: PathSpec, data: bytes, offset: int) -> None:
+        # As a capped write does, a capped pwrite walks its path once, and
+        # the size it answers is what the file holds after.
+        found: list[tuple[int, Walk]] = []
+
+        async def size_of(_: PathSpec) -> int:
+            mark = self.accessor.structure()
+            found.append((mark, await _walk(self.accessor, path)))
+            return await _size_of(self.accessor, path, found[-1][1])
+
+        async with self._charge(path, size_of) as held:
+            if data:
+                held.grow_to(offset + len(data))
+            held.after = await _pwrite(
+                self.accessor,
+                path,
+                data,
+                offset,
+                walked=found[0][1]
+                if found and found[0][0] == self.accessor.structure()
+                else None,
+            )
 
     async def create(self, path: PathSpec) -> None:
         async with self._charge(path):

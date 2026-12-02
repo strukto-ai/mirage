@@ -32,6 +32,8 @@ from mirage.core.sql.constants import (
     READ_RUN_BYTES,
     clear_under,
 )
+from mirage.core.sql.path import walk
+from mirage.core.sql.pwrite import pwrite
 from mirage.io.stream import materialize
 from mirage.observe.context import RecordingScope
 from mirage.types import CapacityState, FileType, MountMode, PathSpec
@@ -500,6 +502,152 @@ async def test_append_crosses_a_chunk_edge_and_truncate_pads_zeros(
     assert await whole(vfs, "/f") == b"aa\x00\x00\x00"
     await vfs.truncate(at("/missing"), 3, True)
     assert not await vfs.exists(at("/missing"))
+
+
+def _put(model: bytearray, offset: int, data: bytes) -> None:
+    model.extend(b"\0" * max(0, offset - len(model)))
+    model[offset : offset + len(data)] = data
+
+
+def _landed(vfs: SqlVFS) -> list[list[SqlStatement]]:
+    """Every batch the next ops land, in order."""
+    landed: list[list[SqlStatement]] = []
+    driver = vfs.accessor.driver
+    batch = driver.batch
+
+    def counting(statements: Sequence[SqlStatement]) -> None:
+        landed.append(list(statements))
+        batch(statements)
+
+    driver.batch = counting  # type: ignore[method-assign]
+    return landed
+
+
+def _row_bytes(statements: list[SqlStatement]) -> int:
+    return sum(
+        len(p)
+        for s in statements
+        if s.sql.startswith("INSERT INTO fs_data")
+        for p in s.params
+        if isinstance(p, bytes)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_pwrite_keeps_every_byte_outside_it(vfs: SqlVFS):
+    # In the middle of a row, across a row edge, at the end, and past the
+    # end, whose gap reads as zeros: each keeps the rest of the file.
+    model = bytearray(i % 251 for i in range(CS * 3 + 7))
+    await vfs.write(at("/f"), bytes(model))
+    for offset, data in [
+        (CS + 5, b"m" * 10),
+        (CS - 3, b"e" * 6),
+        (len(model), b"tail"),
+        (len(model) + 4 + CS * 2 + 3, b"far"),
+        (CS * 4 + 1, b"gap"),
+    ]:
+        await vfs.pwrite(at("/f"), data, offset)
+        _put(model, offset, data)
+        assert await whole(vfs, "/f") == bytes(model)
+        assert (await vfs.stat(at("/f"))).size == len(model)
+
+
+@pytest.mark.asyncio
+async def test_a_pwrite_rewrites_only_the_rows_it_touches(vfs: SqlVFS):
+    await vfs.write(at("/f"), b"a" * (CS * 4))
+    landed = _landed(vfs)
+    await vfs.pwrite(at("/f"), b"XY", CS * 2 + 1)
+    (statements,) = landed
+    deletes = [
+        s for s in statements if s.sql.startswith("DELETE FROM fs_data")
+    ]
+    assert all("chunk_index" in s.sql for s in deletes)
+    assert _row_bytes(statements) == CS
+    await vfs.pwrite(at("/f"), b"Z" * 4, CS - 2)
+    assert _row_bytes(landed[1]) == CS * 2
+    data = await whole(vfs, "/f")
+    assert data[CS * 2 : CS * 2 + 4] == b"aXYa"
+    assert data[CS - 3 : CS + 3] == b"aZZZZa"
+
+
+@pytest.mark.asyncio
+async def test_many_small_pwrites_each_land_only_their_own_rows(vfs: SqlVFS):
+    # A file written a window at a time, as a FUSE flush writes it: each
+    # window costs the one or two rows it spans, never the whole file.
+    window = bytes(range(97)) * 3
+    model = bytearray()
+    landed = _landed(vfs)
+    for i in range(60):
+        await vfs.pwrite(at("/f"), window, i * len(window))
+        _put(model, i * len(window), window)
+    assert await whole(vfs, "/f") == bytes(model)
+    assert len(model) > CS * 4
+    assert max(_row_bytes(b) for b in landed) <= CS * 2
+
+
+@pytest.mark.asyncio
+async def test_a_pwrite_makes_a_missing_file_and_nothing_leaves_one_as_is(
+    vfs: SqlVFS,
+):
+    await vfs.pwrite(at("/new"), b"ab", 3)
+    assert await whole(vfs, "/new") == b"\0\0\0ab"
+    await vfs.pwrite(at("/new"), b"", 100)
+    assert (await vfs.stat(at("/new"))).size == 5
+    await vfs.pwrite(at("/empty"), b"", 5)
+    assert (await vfs.stat(at("/empty"))).size == 0
+    with pytest.raises(FileNotFoundError):
+        await vfs.pwrite(at("/gone/f"), b"x", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_pwrite_lands_on_a_file_made_after_its_walk(vfs: SqlVFS):
+    # Another writer makes the file between the walk that found none and
+    # the pwrite's own batch: the pwrite lands on that file, as pwrite(2)
+    # under O_CREAT does, instead of failing on the name.
+    stale = await walk(vfs.accessor, at("/f"))
+    await vfs.write(at("/f"), b"abcdef")
+    size = await pwrite(vfs.accessor, at("/f"), b"XY", 2, walked=stale)
+    assert size == 6
+    assert await whole(vfs, "/f") == b"abXYef"
+
+
+@pytest.mark.asyncio
+async def test_a_mount_hands_a_pwrite_to_the_database_not_a_rewrite(
+    vfs: SqlVFS,
+):
+    ws = Workspace({"/work": vfs}, mode=MountMode.WRITE)
+    try:
+        # A rewrite would land the file's three rows again; a pwrite lands
+        # only the one its bytes fall in.
+        await ws.vfs.write("/work/f", b"a" * (CS * 3))
+        landed = _landed(vfs)
+        await ws.vfs.pwrite("/work/f", b"XY", CS + 1)
+        assert sum(_row_bytes(b) for b in landed) == CS
+        data = await ws.vfs.read("/work/f")
+        assert data[CS : CS + 4] == b"aXYa" and len(data) == CS * 3
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_capped_pwrite_counts_only_what_it_grew():
+    driver = SqliteDriver()
+    vfs = SqlVFS(driver=driver, capacity=10)
+    usage = vfs.usage
+    assert usage is not None
+    await vfs.write(at("/f"), b"abcd")
+    await vfs.pwrite(at("/f"), b"XY", 1)
+    assert usage.used == 4
+    await vfs.pwrite(at("/f"), b"!", 7)
+    assert usage.used == 8
+    assert await whole(vfs, "/f") == b"aXYd\0\0\0!"
+    with pytest.raises(OSError) as raised:
+        await vfs.pwrite(at("/f"), b"123", 9)
+    assert raised.value.errno == errno.EDQUOT
+    assert usage.used == 8
+    assert await whole(vfs, "/f") == b"aXYd\0\0\0!"
+    await vfs.close()
+    driver.close()
 
 
 @pytest.mark.asyncio

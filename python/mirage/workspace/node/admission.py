@@ -55,6 +55,7 @@ from mirage.policy.match import (
 from mirage.policy.policies import command_route, settled
 from mirage.policy.types import CommandNode
 from mirage.rs.policy import Encoded
+from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
 from mirage.shell.helpers import (
     get_parts,
@@ -787,6 +788,12 @@ async def admit(
     intrinsic: bool = False,
     unread: frozenset[str] = frozenset(),
     rules_only: bool = False,
+    gated: (
+        tuple[
+            CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]
+        ]
+        | None
+    ) = None,
 ) -> Refused | Admitted:
     """The command plane's admission of one command: the policy chain,
     then the decisions.
@@ -834,21 +841,26 @@ async def admit(
             takes them.
         rules_only (bool): ask the profile's rules alone, as ``gate``
             takes it.
+        gated (tuple | None): what ``gate`` said about this run already,
+            asked dry by a construct that evaluated the command itself
+            and handed it over, which is read in place of asking again;
+            None asks it.
     """
-    gated = await gate(
-        name,
-        args,
-        operands,
-        session,
-        registry,
-        namespace,
-        stdin,
-        redirects,
-        intrinsic=intrinsic,
-        unread=unread,
-        rules_only=rules_only,
-        line=claimant.occurrence.source if claimant is not None else "",
-    )
+    if gated is None:
+        gated = await gate(
+            name,
+            args,
+            operands,
+            session,
+            registry,
+            namespace,
+            stdin,
+            redirects,
+            intrinsic=intrinsic,
+            unread=unread,
+            rules_only=rules_only,
+            line=claimant.occurrence.source if claimant is not None else "",
+        )
     ctx, asked, answers = gated
     action = await resolved(ctx, asked, registry, cancel, claimant)
     if action is None:
@@ -1078,6 +1090,78 @@ async def admit_test(
     if isinstance(verdict, Refused):
         raise CondRefused(verdict.stderr, verdict.exit_code, verdict.decision)
     return verdict
+
+
+async def loop_test_held(
+    name: str,
+    session: SessionState,
+    registry: MountRegistry,
+    routing: RouteDecision[RuntimeIdentity] | None,
+) -> bool:
+    """Whether a ``[`` or ``test`` the shell evaluates inside a loop takes
+    the command path whatever the gate says: the session holds an alias,
+    which may rewrite it, the builtin does not answer to the name where
+    the line is placed, a machine is named for it, or a post method
+    watches a command's run.
+
+    Args:
+        name (str): ``[`` or ``test``.
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies and the
+            CLI installs.
+        routing (RouteDecision | None): the line's placement.
+    """
+    if session.aliases or session._alias_view or session._alias_marks:
+        return True
+    if routing is not None and routing.machine is not None:
+        return True
+    if lookup(name, session, registry, routing) is not Consumer.SESSION:
+        return True
+    policies = registry.policies
+    sid = session.session_id
+    return await policies.wants_for(
+        "post_command", sid
+    ) or await policies.wants_for("post_execute", sid)
+
+
+async def loop_test_gate(
+    name: str,
+    words: list[str],
+    session: SessionState,
+    registry: MountRegistry,
+    namespace: Namespace | None,
+    claimant: Claimant | None,
+) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
+    """The gate's answer, asked dry as the command path asks it, about a
+    ``[`` or ``test`` the shell evaluates inside a loop, one no check of
+    ``loop_test_held`` sends down the command path. A test the gate
+    answers nothing runs in the loop; one it answers runs as a command,
+    whose gate reads this answer rather than asking again (``admit``'s
+    ``gated``).
+
+    Args:
+        name (str): ``[`` or ``test``.
+        words (list[str]): the words after its name, expanded, as the
+            command takes them (``]`` included).
+        session (SessionState): the session running the line.
+        registry (MountRegistry): registry holding the policies and the
+            CLI installs.
+        namespace (Namespace | None): the link table.
+        claimant (Claimant | None): the test and its line, None outside
+            a line.
+    """
+    classified = await classified_words(
+        name, words, session, registry, [True] * len(words)
+    )
+    return await gate(
+        name,
+        words,
+        classified[1:],
+        session,
+        registry,
+        namespace,
+        line=claimant.occurrence.source if claimant is not None else "",
+    )
 
 
 def _word_hints(

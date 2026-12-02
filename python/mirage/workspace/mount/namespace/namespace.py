@@ -23,6 +23,7 @@ from functools import partial
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import BIN_LINK, BIN_LINK_TARGET
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -164,6 +165,10 @@ def link_stat(name: str, meta: NodeMeta) -> FileStat:
     )
 
 
+def _at_or_under_bin(prefix: str) -> bool:
+    return (prefix.rstrip("/") + "/").startswith(BIN_LINK + "/")
+
+
 class Namespace:
     """Addressing authority: maps virtual paths to their mounts.
 
@@ -196,6 +201,7 @@ class Namespace:
         self._loaded = False
         self._load_lock = asyncio.Lock()
         self._node_writes: dict[str | None, asyncio.Future[None]] = {}
+        self._seeded_bin: NodeMeta | None = None
 
     @property
     def registry(self) -> MountRegistry:
@@ -251,11 +257,24 @@ class Namespace:
     def nodes(self) -> dict[str, NodeMeta]:
         return self._nodes
 
+    def stored_nodes(self) -> dict[str, NodeMeta]:
+        """The table as the store holds it: every node but the ``/bin``
+        link this table seeded and nobody has changed, which a snapshot
+        leaves out and a restore seeds again."""
+        return {
+            path: meta
+            for path, meta in self._nodes.items()
+            if meta is not self._seeded_bin
+        }
+
     async def ensure_loaded(self) -> None:
         """Hydrate the working copy from the store, once.
 
         A snapshot restore (``replace_nodes``) marks the table loaded, so
-        snapshot state wins over whatever the store held before it.
+        snapshot state wins over whatever the store held before it. The
+        table then holds Debian's ``/bin`` link to ``usr/bin`` when the
+        workspace owns ``/bin`` (``_bin_is_free``); the link is the
+        working copy's alone, never written to the store.
         """
         if self._loaded:
             return
@@ -268,11 +287,67 @@ class Namespace:
                     path: NodeMeta.from_fields(entry)
                     for path, entry in entries.items()
                 }
+                self._seed_bin()
                 self._links = None
                 self._loaded = True
 
+    def _seed_bin(self) -> None:
+        """Add Debian's ``/bin`` link to ``usr/bin`` when no node sits
+        there and the workspace owns ``/bin`` (``_bin_is_free``)."""
+        self._seeded_bin = None
+        if BIN_LINK not in self._nodes and self._bin_is_free():
+            self._seeded_bin = NodeMeta(
+                target=BIN_LINK_TARGET, mtime=self.clock.now()
+            )
+            self._nodes[BIN_LINK] = self._seeded_bin
+
+    def _adopt(self, meta: NodeMeta) -> None:
+        """Make the seeded ``/bin`` link the user's once a change to it is
+        stored: it then stays under a new mount and in a snapshot.
+
+        Args:
+            meta (NodeMeta): the node being written.
+        """
+        if meta is self._seeded_bin:
+            self._seeded_bin = None
+
+    def _bin_is_free(self) -> bool:
+        """Whether the workspace owns ``/bin``, read from the mount table
+        alone so no backend is asked: no mount at or under it, and ``/``
+        is the scratch root the workspace added (a VFS mounted at ``/``
+        keeps its own top level)."""
+        if any(_at_or_under_bin(m.prefix) for m in self._registry.mounts()):
+            return False
+        holder = self._registry.try_mount_for(BIN_LINK)
+        return holder is None or self._registry.is_anchor(holder)
+
+    def mount_added(self, prefix: str) -> None:
+        """Drop the ``/bin`` link this table seeded once a mount lands at
+        or under ``/bin``, so the link never hides that mount. A link the
+        user made or changed there stays.
+
+        Args:
+            prefix (str): the new mount's prefix.
+        """
+        if not _at_or_under_bin(prefix):
+            return
+        if (
+            self._seeded_bin is not None
+            and self._nodes.get(BIN_LINK) is self._seeded_bin
+        ):
+            del self._nodes[BIN_LINK]
+            self._links = None
+        self._seeded_bin = None
+
     async def replace_nodes(self, entries: dict[str, NodeMeta]) -> None:
+        """Install a snapshot's nodes as the table and the store, seeding
+        the ``/bin`` link again where the snapshot holds none.
+
+        Args:
+            entries (dict[str, NodeMeta]): the snapshot's nodes.
+        """
         self._nodes = dict(entries)
+        self._seed_bin()
         self._links = None
         self._loaded = True
         fields = {path: meta.to_fields() for path, meta in entries.items()}
@@ -327,6 +402,7 @@ class Namespace:
             raise
 
     async def _write_node(self, path: str, meta: NodeMeta) -> None:
+        self._adopt(meta)
         await self._write_nodes(
             [path], partial(self._store.set, path, meta.to_fields())
         )
@@ -602,6 +678,7 @@ class Namespace:
         meta = self._nodes.pop(src, None)
         if meta is None:
             return False
+        self._adopt(meta)
         self._nodes[dst] = meta
         self._links = None
         fields = meta.to_fields()

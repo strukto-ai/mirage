@@ -33,7 +33,7 @@ import {
 } from '@struktoai/mirage-core/machine/e2b/constants'
 import type { Context } from '@struktoai/mirage-core/commands/config'
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
-import { killLine } from '@struktoai/mirage-core/machine/mounts'
+import { killLine, unmountLine } from '@struktoai/mirage-core/machine/mounts'
 import type {
   MachineMemory,
   MachineOwner,
@@ -235,6 +235,8 @@ class FakePty {
   private end: () => void = () => undefined
   ended = false
   refuse = false
+  // A PTY whose connection went: it answers neither a kill nor its wait.
+  deaf = false
   readonly pid = 7
 
   create(opts: {
@@ -268,6 +270,7 @@ class FakePty {
 
   kill(pid: number): Promise<boolean> {
     expect(pid).toBe(this.pid)
+    if (this.deaf) return new Promise(() => undefined)
     this.ended = true
     this.end()
     return Promise.resolve(true)
@@ -684,7 +687,7 @@ describe('E2BMachine started by Mirage', () => {
     machine.bindMemory(new MapMemory())
     await machine.destroy()
     expect(machine.lines).toContain(killLine('mirage-w1.box-0123abcd-1:/data'))
-    expect(machine.lines).toContain("fusermount3 -uz '/data' || fusermount -uz '/data'")
+    expect(machine.lines).toContain(unmountLine('/data', 'mirage-w1.box-0123abcd-1:/data'))
     expect(FakeMachine.killed).toEqual([])
   })
   it('pauses the sandbox it started', async () => {
@@ -972,6 +975,26 @@ describe('E2BMachine', () => {
     pty.refuse = true
     pipe.writer.write(new Uint8Array([1]))
     await expect(chunks.read()).rejects.toThrow('the machine went away')
+    expect(pty.ended).toBe(true)
+  })
+  it('ends the reader on a stop the pty never answers', async () => {
+    const runtime = makeRuntime()
+    await runtime.connect()
+    const pty = FakeMachine.last.pty
+    const pipe = await runtime.openPipe('exec sshfs x y')
+    const chunks = pipe.reader.getReader()
+    await chunks.read()
+    pty.deaf = true
+    void pipe.stop()
+    expect((await chunks.read()).done).toBe(true)
+  })
+  it('kills the pty on a stop after its reader was cancelled', async () => {
+    const runtime = makeRuntime()
+    await runtime.connect()
+    const pty = FakeMachine.last.pty
+    const pipe = await runtime.openPipe('exec sshfs x y')
+    await pipe.reader.cancel()
+    await pipe.stop()
     expect(pty.ended).toBe(true)
   })
   it('kills a pty whose command cannot be sent', async () => {

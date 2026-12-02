@@ -28,10 +28,10 @@ from mirage.context import (
 from mirage.execution.job import JobTable
 from mirage.execution.process.handle import ProcessHandle
 from mirage.io import IOResult
-from mirage.io.stream import materialize, yield_bytes
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.stream import yield_bytes
 from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
-from mirage.shell.bytes import decode_text
 from mirage.shell.call_stack import CallStack
 from mirage.shell.console import JobConsole, JobOutput
 from mirage.shell.constants import SET_OPTION_NAMES
@@ -48,6 +48,7 @@ from mirage.workspace.executor.builtins.script.constants import (
 from mirage.workspace.executor.builtins.script.script import (
     names_stdin,
     read_script_file,
+    run_input,
     script_error,
 )
 from mirage.workspace.executor.builtins.script.types import BashArgs
@@ -224,30 +225,33 @@ async def handle_bash(
     named = script is not None and bool(parsed.argv)
     script_name = parsed.argv[0] if named else name
     positional = parsed.argv[1:] if script is not None else parsed.argv
+    # A script read from the shell's input runs a command at a time off
+    # it, sharing it with what it runs (`run_input`).
+    source: SharedInput | None = None
     if script is None and parsed.path is not None:
         script_name = parsed.path
-        if names_stdin(parsed.path, session.cwd):
-            script = decode_text(
-                b"" if stdin is None else await materialize(stdin)
-            )
-            stdin = None
-        else:
+        if not names_stdin(parsed.path, session.cwd):
             script, failure = await read_script_file(
                 dispatch, name, parsed.path, session
             )
             if failure is not None:
                 return failure
     if script is None and stdin is not None:
-        stdin_data = await materialize(stdin)
-        if stdin_data:
-            script = decode_text(stdin_data)
-            stdin = None
-    if script is None:
+        source = (
+            stdin if isinstance(stdin, SharedInput) else SharedInput(stdin)
+        )
+        stdin = source
+    if script is None and source is None:
         return None, IOResult(), ExecutionNode(command=name, exit_code=0)
-    # bash reads a file's or stdin's final backslash as a line continuation
-    # onto nothing, where -c keeps it; the newline it would have ended
-    # leaves it to the reader, so a quoted heredoc's `END\` still closes.
-    if name == "bash" and parsed.script is None and ends_escaped(script):
+    # bash reads a file's final backslash as a line continuation onto
+    # nothing, where -c keeps it; the newline it would have ended leaves it
+    # to the reader, so a quoted heredoc's `END\` still closes.
+    if (
+        name == "bash"
+        and script is not None
+        and parsed.script is None
+        and ends_escaped(script)
+    ):
         script += "\n"
     cs = (
         call_stack
@@ -271,7 +275,13 @@ async def handle_bash(
         return None, io, ExecutionNode(command=name, exit_code=io.exit_code)
     session.shell_nesting = cs.nesting + 1
     session.reads_input = parsed.script is None
-    label = f"{name} {parsed.path}" if parsed.path else f"{name} -c {script}"
+    label = (
+        f"{name} {parsed.path}"
+        if parsed.path
+        else name
+        if script is None
+        else f"{name} -c {script}"
+    )
     # A nested shell is its own process, with its own jobs: its `jobs` and
     # `wait` see only them, its EXIT action's included, and they are not
     # its caller's.
@@ -289,8 +299,13 @@ async def handle_bash(
         session.source_files = (
             (session._parse_name,) if session._parse_name is not None else ()
         )
+        # Its own input names them by the shell alone (`bash: line 2:`).
         session._parse_head = (
-            None if session._parse_name is None else f"{session._parse_name}: "
+            f"{session._parse_name}: "
+            if session._parse_name is not None
+            else f"{name}: "
+            if source is not None
+            else None
         )
         for option, enable in parsed.settings:
             session.shell_options[option] = enable
@@ -298,12 +313,24 @@ async def handle_bash(
         # its builtins again, whatever `find -exec` marked the outer line.
         token = clear_program_invocation()
         try:
-            io = await execute_fn(
-                script,
-                session_id=session.session_id,
-                stdin=stdin,
-                sink=sink,
-            )
+            if source is not None:
+                io = await run_input(
+                    partial(
+                        execute_fn,
+                        session_id=session.session_id,
+                        stdin=source,
+                        sink=sink,
+                    ),
+                    session,
+                    source,
+                )
+            else:
+                io = await execute_fn(
+                    script,
+                    session_id=session.session_id,
+                    stdin=stdin,
+                    sink=sink,
+                )
             return await finish_shell(
                 execute_fn, session, io, stdin, None, sink
             )

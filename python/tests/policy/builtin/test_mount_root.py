@@ -327,3 +327,14 @@ async def test_only_tar_create_reads_its_operands_from_the_filesystem(
         _ctx("tar", [_path("/data")], argv=argv)
     )
     assert (deny is not None) is denied
+
+
+def test_watches_only_the_commands_whose_operands_it_reads():
+    policy = MountRootPolicy(_registry())
+    for command in ("rm", "rmdir", "mv", "mkdir", "touch", "ln", "tar"):
+        assert policy.watches_command(command, "")
+    assert policy.watches_command("zip", "") and policy.watches_command(
+        "cp", ""
+    )
+    assert not policy.watches_command("[", "")
+    assert not policy.watches_command("cat", "")

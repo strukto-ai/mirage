@@ -52,6 +52,10 @@ async def no_line(*_args, **_kw):
     raise AssertionError("nothing to run")
 
 
+async def no_test(*_args, **_kw) -> tuple[bool, bool]:
+    return False, True
+
+
 def runner(execute, sess: SessionState):
     return partial(
         execute_body,
@@ -90,6 +94,8 @@ async def test_while_stops_at_a_set_e_failure_in_its_body():
         EvaluationContext(sess),
         no_line,
         None,
+        False,
+        no_test,
     )
     assert (turns, io.exit_code) == (1, 1)
 
@@ -120,6 +126,8 @@ async def test_while_runs_until_its_condition_fails():
         EvaluationContext(sess),
         no_line,
         None,
+        False,
+        no_test,
     )
     assert turns == 10002
     assert await materialize(io.stderr) == b""

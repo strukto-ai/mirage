@@ -24,6 +24,7 @@ from mirage.policy import PolicyError, SessionProfile
 from mirage.runtime.python import LocalRuntime
 from mirage.runtime.python.monty import MontyRuntime
 from mirage.types import FileType, MountMode, ReadPolicy, ReadSpec
+from mirage.utils.clock import ManualClock
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 
@@ -2696,8 +2697,15 @@ def test_job_numbering_restarts_once_the_table_empties():
 
 
 def test_bare_wait_reaps_so_jobs_is_empty_after_it():
-    """GNU prints nothing from `jobs` once `wait` has reaped."""
-    ws = _ws()
+    """GNU prints nothing from `jobs` once `wait` has reaped. A manual
+    clock holds the job's end and the wait's start at one instant, the
+    lone job that only just ended, which real time on a loaded runner can
+    stretch past ``JUST_ENDED_SECONDS``."""
+    ws = Workspace(
+        {"/ram": (RAMVFS(), MountMode.WRITE)},
+        mode=MountMode.WRITE,
+        clock=ManualClock(),
+    )
     io = _exec(ws, "echo hi & wait; jobs")
     assert _stdout(io) == b"hi\n"
 
@@ -2848,7 +2856,9 @@ def test_unmount_preserves_root_operations(explicit_root):
             assert (await ws.vfs.stat("/")).type == FileType.DIRECTORY
             result = await ws.shell("ls /")
             assert result.exit_code == 0
-            assert result.stdout == b"dev\nusr\n"
+            assert result.stdout == (
+                b"dev\nusr\n" if explicit_root else b"bin\ndev\nusr\n"
+            )
             assert not result.stderr
         finally:
             await ws.close()

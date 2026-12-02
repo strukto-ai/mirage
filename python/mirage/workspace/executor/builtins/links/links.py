@@ -535,12 +535,15 @@ async def _prepare_pair(
                 f"{posix_phrase(FsCondition.ELOOP)}\n",
             )
         return items, None
+    if not links.is_link(src.virtual) and not links.is_link(dst.virtual):
+        return items, None
 
-    # Where the move lands: inside a directory destination (followed, so
-    # node-meta keys line up with the followed paths stat merges on), else
-    # the destination itself, replaced like rename(2). A destination a
-    # link loop stands in stats ELOOP, which mv reads as not a directory:
-    # the rename replaces the link itself (GNU 9.7).
+    # Where the move lands, read only when one end is a link (the generic
+    # mv stats a plain pair itself): inside a directory destination
+    # (followed, so node-meta keys line up with the followed paths stat
+    # merges on), else the destination itself, replaced like rename(2). A
+    # destination a link loop stands in stats ELOOP, which mv reads as not
+    # a directory: the rename replaces the link itself (GNU 9.7).
     try:
         followed: str | None = links.follow(dst.virtual)
     except CycleError:

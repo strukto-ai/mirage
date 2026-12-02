@@ -24,6 +24,7 @@ interface Exports {
   mirage_rs_shell_table(): number
   mirage_rs_shell_error_at(): number
   mirage_rs_shell_status(): number
+  mirage_rs_shell_reads_on(): number
   mirage_rs_shell_words(
     handle: number,
     what: number,
@@ -119,6 +120,12 @@ export class ShellTree {
       readonly status: number
     } | null,
     private extras: ReturnType<typeof readExtras>,
+    /**
+     * Whether bash's reader takes another line before it runs the line: it
+     * ended inside a construct, a quote or a heredoc's body, or on a line
+     * continuation.
+     */
+    readonly readsOn = false,
   ) {
     kept.register(this, handle, this)
   }
@@ -150,6 +157,21 @@ export class ShellTree {
   get rootNode(): ShellTreeNode {
     this.check()
     return new ShellTreeNode(this, 0)
+  }
+
+  /**
+   * The heredoc whose body the line ended in: its delimiter, and whether a
+   * line's leading tabs go before it is compared; null outside one. Until a
+   * line starting with the delimiter comes, every line is more of that body.
+   * Mirrors `Tree::awaited`.
+   */
+  get awaits(): { readonly delimiter: string; readonly dash: boolean } | null {
+    let first: Heredoc | null = null
+    for (const heredoc of this.extras.heredocs) {
+      if (heredoc.terminated) continue
+      if (first === null || heredoc.bodyStart < first.bodyStart) first = heredoc
+    }
+    return first === null ? null : { delimiter: first.delimiter, dash: first.dash }
   }
 
   get source(): string {
@@ -459,8 +481,9 @@ export function parseShell(
   const at = wasm.mirage_rs_shell_error_at()
   let error: ShellTree['error'] = null
   if (at >= 0) error = { index: at, status: wasm.mirage_rs_shell_status() }
+  const readsOn = wasm.mirage_rs_shell_reads_on() === 1
   const extras = readExtras(wasm, source)
-  return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras)
+  return new ShellTree(source, table, wasm.mirage_rs_shell_tree(), error, extras, readsOn)
 }
 
 /** The parse's extras, laid out as `mirage_rs_shell_extras` describes them. */
@@ -768,6 +791,7 @@ export type Ask =
       boolean,
       readonly (string | Uint8Array)[],
     ]
+  | readonly ['admit', Shell, string, readonly string[], ShellTreeNode]
   | readonly ['pause', Shell]
 
 /** A C-style `for` expression: its nodes and the node whose start ends its text. */
@@ -1551,6 +1575,14 @@ export class ShellTask {
           asked[6] as boolean,
           asked[7] as readonly (string | Uint8Array)[],
         ]
+      case 'admit':
+        return [
+          'admit',
+          Shell.adopt(asked[1] as number),
+          asked[2] as string,
+          asked[3] as readonly string[],
+          this.node(asked[4] ?? null),
+        ]
       default:
         return ['pause', Shell.adopt(asked[1] as number)]
     }
@@ -1591,9 +1623,27 @@ export class ShellTask {
     this.land(this.call('answer_ran', handle, status, tag, levels, exiting))
   }
 
-  /** The host has let others run; the operation goes on. */
-  answerResumed(): void {
-    this.land(this.call('answer_resumed'))
+  /**
+   * Whether a test the construct evaluates itself may run there, null when
+   * the host failed to say, which stops the construct, and the shell the
+   * task lent, which goes back to it; `watched` false when no policy watches
+   * the test's command, which then runs without asking until the host next
+   * answers anything.
+   */
+  answerAdmitted(shell: Shell, admitted: boolean | null, watched = true): void {
+    const handle = shell.handle
+    shell.flush()
+    shell.forget()
+    this.land(this.call('answer_admitted', handle, admitted, watched))
+  }
+
+  /**
+   * The host has let others run; the operation goes on. `clock` is the time
+   * it went on at, in epoch microseconds (0 for no clock), and `waiting`
+   * whether a signal's trap waits for it to run the next statement.
+   */
+  answerResumed(clock = 0, waiting = false): void {
+    this.land(this.call('answer_resumed', clock, waiting))
   }
 
   /** The host could not do what was asked; the operation stops. */

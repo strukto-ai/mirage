@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import operator
 from abc import ABC, abstractmethod
 from collections.abc import (
     AsyncIterator,
@@ -26,7 +27,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from mirage.cache.staged.stage import Stage
 from mirage.cache.types import CacheInvalidator, Measured, WriteContext
@@ -300,6 +301,10 @@ class Caller:
     preferred_machine: str | None = None
     joins_errors: bool = False
     copied_from: set[str] | None = None
+    # Every field read at once, and each slot's setter, for a copy; set
+    # once the class exists.
+    _read: ClassVar[Callable[[Caller], tuple[Any, ...]]]
+    _writes: ClassVar[tuple[Callable[[Caller, Any], None], ...]]
 
     @property
     def visibility(self) -> Visibility | None:
@@ -312,18 +317,25 @@ class Caller:
         What ``dataclasses.replace`` returns, built by copying the slots:
         a command binds and resets its caller several times, and
         ``replace`` reads every field through ``fields()`` and runs the
-        frozen ``__init__`` each time. A name that is not a field still
-        fails, as no slot takes it.
+        frozen ``__init__`` each time. The fields are read at once and
+        written through their slots' own setters. A name that is not a
+        field still fails, as no slot takes it.
 
         Args:
             changes (Mapping[str, Any]): the fields to set.
         """
         new = object.__new__(Caller)
-        for name in Caller.__slots__:
-            object.__setattr__(new, name, getattr(self, name))
+        for write, value in zip(Caller._writes, Caller._read(self)):
+            write(new, value)
         for name, value in changes.items():
             object.__setattr__(new, name, value)
         return new
+
+
+Caller._read = operator.attrgetter(*Caller.__slots__)
+Caller._writes = tuple(
+    getattr(Caller, name).__set__ for name in Caller.__slots__
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,11 +426,14 @@ def reset_caller(token: CallerToken) -> None:
     if current is token.after:
         _caller_storage.set(token.before)
         return
-    before, after = token.before, token.after
     restored = {
-        name: getattr(before, name)
-        for name in Caller.__slots__
-        if getattr(after, name) is not getattr(before, name)
+        name: value
+        for name, value, now in zip(
+            Caller.__slots__,
+            Caller._read(token.before),
+            Caller._read(token.after),
+        )
+        if now is not value
     }
     _caller_storage.set(current.changed(restored))
 

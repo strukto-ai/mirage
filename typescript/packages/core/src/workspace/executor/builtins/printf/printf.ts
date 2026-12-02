@@ -16,6 +16,7 @@ import { shellVoice } from '../../../../shell/voice.ts'
 import { usageHint } from '../../../../commands/spec/usage.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { isProgramInvocation } from '../../../../context/session_context.ts'
+import { OutputStream } from '../../../../io/stream.ts'
 import { IOResult } from '../../../../io/types.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
 import { decodeText, encodeText, utf8Locale } from '../../../../shell/bytes.ts'
@@ -160,7 +161,10 @@ export async function handlePrintf(
 
 /**
  * `printf` to stdout: the output streams as the engine drains it, and the
- * status and stderr settle once it ends. Mirrors Python's _printed.
+ * status and stderr settle once it ends. It reads nothing to make its bytes,
+ * so a pipe takes what fits in its buffer as bash's builtin writes it, and a
+ * reader that left fails the write after (`OutputStream.eager`). Mirrors
+ * Python's _printed.
  */
 function printed(
   fmt: string,
@@ -182,7 +186,11 @@ function printed(
       node.stderr = concat(said)
     }
   }
-  return [output(), io, node]
+  const stream = output()
+  const close = async (): Promise<void> => {
+    await stream.return(undefined)
+  }
+  return [new OutputStream(stream, close, true), io, node]
 }
 
 /** The `printf` arm. */

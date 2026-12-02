@@ -34,6 +34,7 @@ import type { MountRegistry } from '../registry.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { NamespaceReader } from '../../dispatcher/reader.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { BIN_LINK, BIN_LINK_TARGET } from '../../../shell/constants.ts'
 import { getCurrentSession } from '../../../context/session_context.ts'
 import type { SessionState } from '../../session/session.ts'
 import type { MemoryBudget } from '../../../io/memory.ts'
@@ -95,6 +96,10 @@ function linkStat(name: string, meta: NodeMeta): FileStat {
   })
 }
 
+function atOrUnderBin(prefix: string): boolean {
+  return `${prefix.replace(/\/+$/, '')}/`.startsWith(`${BIN_LINK}/`)
+}
+
 export function metaToFields(meta: NodeMeta): NodeFields {
   const out: NodeFields = {}
   if (meta.target !== undefined) out.target = meta.target
@@ -150,6 +155,7 @@ export class Namespace {
   private links: Map<string, string> | null = null
   private loaded = false
   private loading: Promise<void> | null = null
+  private seededBin: NodeMeta | null = null
 
   constructor(registry: MountRegistry, resolveFn: ResolveFn, store?: NamespaceStore) {
     this.registry = registry
@@ -161,6 +167,19 @@ export class Namespace {
     return this.nodeTable
   }
 
+  /**
+   * The table as the store holds it: every node but the `/bin` link this
+   * table seeded and nobody has changed, which a snapshot leaves out and a
+   * restore seeds again. Mirrors Python's stored_nodes.
+   */
+  storedNodes(): Map<string, NodeMeta> {
+    const out = new Map<string, NodeMeta>()
+    for (const [path, meta] of this.nodeTable) {
+      if (meta !== this.seededBin) out.set(path, meta)
+    }
+    return out
+  }
+
   /** The workspace clock, which the dispatcher records a call outside a line on. */
   get clock(): Clock {
     return this.registry.clock
@@ -168,7 +187,10 @@ export class Namespace {
 
   // Hydrate the working copy from the store, once. A snapshot restore
   // (`replaceNodes`) marks the table loaded, so snapshot state wins over
-  // whatever the store held before it.
+  // whatever the store held before it. The table then holds Debian's `/bin`
+  // link to `usr/bin` when the workspace owns `/bin` (`binIsFree`); the link
+  // is the working copy's alone, never written to the store. Mirrors
+  // Python's ensure_loaded.
   async ensureLoaded(): Promise<void> {
     if (this.loaded) return
     this.loading ??= this.store.load().then((entries) => {
@@ -176,14 +198,60 @@ export class Namespace {
       const table = new Map<string, NodeMeta>()
       for (const [path, fields] of entries) table.set(path, metaFromFields(fields))
       this.nodeTable = table
+      this.seedBin()
       this.links = null
       this.loaded = true
     })
     await this.loading
   }
 
+  // Add Debian's `/bin` link to `usr/bin` when no node sits there and the
+  // workspace owns `/bin` (`binIsFree`). Mirrors Python's _seed_bin.
+  private seedBin(): void {
+    this.seededBin = null
+    if (!this.nodeTable.has(BIN_LINK) && this.binIsFree()) {
+      this.seededBin = { target: BIN_LINK_TARGET, mtime: this.clock.now() }
+      this.nodeTable.set(BIN_LINK, this.seededBin)
+    }
+  }
+
+  // Make the seeded `/bin` link the user's once a change to it is stored: it
+  // then stays under a new mount and in a snapshot. Mirrors Python's _adopt.
+  private adopt(meta: NodeMeta): void {
+    if (meta === this.seededBin) this.seededBin = null
+  }
+
+  // Whether the workspace owns `/bin`, read from the mount table alone so no
+  // backend is asked: no mount at or under it, and `/` is the scratch root
+  // the workspace added (a VFS mounted at `/` keeps its own top level).
+  // Mirrors Python's _bin_is_free.
+  private binIsFree(): boolean {
+    for (const m of this.registry.allMounts()) {
+      if (atOrUnderBin(m.prefix)) return false
+    }
+    const holder = this.registry.tryMountFor(BIN_LINK)
+    return holder === null || this.registry.isAnchor(holder)
+  }
+
+  // Drop the `/bin` link this table seeded once a mount lands at or under
+  // `/bin`, so the link never hides that mount. A link the user made or
+  // changed there stays. Mirrors Python's mount_added.
+  mountAdded(prefix: string): void {
+    if (!atOrUnderBin(prefix)) return
+    if (this.seededBin !== null && this.nodeTable.get(BIN_LINK) === this.seededBin) {
+      this.nodeTable.delete(BIN_LINK)
+      this.links = null
+    }
+    this.seededBin = null
+  }
+
+  /**
+   * Install a snapshot's nodes as the table and the store, seeding the `/bin`
+   * link again where the snapshot holds none. Mirrors Python's replace_nodes.
+   */
   async replaceNodes(entries: Map<string, NodeMeta>): Promise<void> {
     this.nodeTable = new Map(entries)
+    this.seedBin()
     this.links = null
     this.loaded = true
     const out = new Map<string, NodeFields>()
@@ -224,6 +292,7 @@ export class Namespace {
   }
 
   private writeNode(path: string, meta: NodeMeta): Promise<void> {
+    this.adopt(meta)
     const fields = metaToFields(meta)
     return this.writeNodes([path], () => this.store.set(path, fields))
   }
@@ -432,6 +501,7 @@ export class Namespace {
   async rename(src: string, dst: string): Promise<boolean> {
     const meta = this.nodeTable.get(src)
     if (meta === undefined) return false
+    this.adopt(meta)
     this.nodeTable.delete(src)
     this.nodeTable.set(dst, meta)
     this.links = null

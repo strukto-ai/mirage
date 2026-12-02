@@ -18,6 +18,10 @@ import {
   stderrStr,
   stdoutStr,
 } from '../../tests/workspace/fixtures/workspace_fixture.ts'
+import { MountMode } from '../types.ts'
+import { ManualClock } from '../utils/clock.ts'
+import { RAMVFS } from '../vfs/ram/ram.ts'
+import { Workspace } from './workspace/workspace.ts'
 
 describe('workspace: heredoc / herestring', () => {
   it('heredoc << EOF', async () => {
@@ -263,8 +267,15 @@ describe('workspace: job table cleanup', () => {
     await ws.close()
   })
 
+  // A manual clock holds the job's end and the wait's start at one instant,
+  // the lone job that only just ended, which real time on a loaded runner can
+  // stretch past JUST_ENDED_SECONDS. Mirrors Python's
+  // test_bare_wait_reaps_so_jobs_is_empty_after_it.
   it('bare wait reaps, so jobs is empty after it', async () => {
-    const { ws } = makeWorkspace()
+    const ws = new Workspace(
+      { '/ram': [new RAMVFS(), MountMode.WRITE] },
+      { mode: MountMode.WRITE, clock: new ManualClock() },
+    )
     const io = await ws.shell('echo hi & wait; jobs')
     expect(stdoutStr(io)).toBe('hi\n')
     await ws.close()

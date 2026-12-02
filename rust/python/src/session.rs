@@ -1214,6 +1214,23 @@ impl ShellTask {
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Admit {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "admit",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                self.node(node),
+            )
+                .into_pyobject(py)?
+                .into_any(),
             Ask::Pause { view } => ("pause", Shell::wrap(Inner::new(view)))
                 .into_pyobject(py)?
                 .into_any(),
@@ -1337,8 +1354,41 @@ impl ShellTask {
         )
     }
 
-    fn answer_resumed(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.answer(py, Answer::Resumed)
+    /// Whether a test may run inside its loop, None when the host failed
+    /// to say, which stops the construct, and the shell the task lent;
+    /// `watched` false when no policy watches the test's command, which
+    /// then runs without asking until the host next answers anything.
+    #[pyo3(signature = (shell, admitted, watched=true))]
+    fn answer_admitted(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        admitted: Option<bool>,
+        watched: bool,
+    ) -> PyResult<()> {
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        self.answer(
+            py,
+            Answer::Admitted {
+                shell: Box::new(inner),
+                admitted,
+                watched,
+            },
+        )
+    }
+
+    /// The host let others run; `clock` is the time it went on at, in
+    /// epoch microseconds (0 for no clock), and `waiting` whether a
+    /// signal's trap waits for it to run the next statement.
+    #[pyo3(signature = (clock=0, waiting=false))]
+    fn answer_resumed(&mut self, py: Python<'_>, clock: i64, waiting: bool) -> PyResult<()> {
+        self.answer(
+            py,
+            Answer::Resumed {
+                now_us: clock,
+                waiting,
+            },
+        )
     }
 
     /// The host could not do what was asked; the operation stops.

@@ -54,6 +54,7 @@ from mirage.shell.constants import (
     FD_STDIN,
     FD_STDOUT,
     OUTPUT_ONLY_BUILTINS,
+    SIGPIPE,
     SIGPIPE_STATUS,
 )
 from mirage.shell.descriptors import (
@@ -80,6 +81,10 @@ from mirage.utils.abort import MirageAbortError
 from mirage.utils.path import CycleError, ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
+from mirage.workspace.executor.broken_pipe import (
+    broken_pipe,
+    writer_words,
+)
 from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     descriptor_name,
@@ -94,6 +99,7 @@ from mirage.workspace.executor.builtins.exec.constants import (
     TO_STDIN,
     TO_STDOUT,
 )
+from mirage.workspace.executor.builtins.shared import builtin_error
 from mirage.workspace.executor.control import (
     Unwinding,
     carried,
@@ -107,6 +113,7 @@ from mirage.workspace.executor.create import (
     write_description,
 )
 from mirage.workspace.executor.statement import write_error_line
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.mount.registry import DEV_PREFIX
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.shell_dirs import tilde_homes
@@ -1744,10 +1751,36 @@ async def _handle_redirect(
 
             except PipeClosed:
                 # SIGPIPE ends a forked writer alone; a builtin's write,
-                # in a function or a group too, is the shell's, which dies.
-                if not forked:
+                # in a function or a group too, is the shell's, which dies,
+                # unless the shell ignores PIPE: then the write fails, and
+                # the command says so on its own stderr, a builtin as the
+                # shell with 1, a program in its own words with its own
+                # status (`broken_pipe`).
+                ignored = SIGPIPE in ignored_signals(session)
+                if forked and not ignored:
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                elif name and ignored:
+                    stderr, status = (
+                        broken_pipe((name, *args), session)
+                        if forked
+                        else (
+                            builtin_error(
+                                writer_words((name, *args), session)[0],
+                                "write error: Broken pipe",
+                            ),
+                            1,
+                        )
+                    )
+                    try:
+                        if stderr:
+                            await recorder.emit(Channel.STDERR, stderr)
+                    except PipeClosed:
+                        logger.debug("%s: its stderr is the closed pipe", name)
+                    io = IOResult(exit_code=status)
+                elif forked:
+                    io = IOResult(exit_code=SIGPIPE_STATUS)
+                else:
                     raise ExitSignal(SIGPIPE_STATUS) from None
-                io = IOResult(exit_code=SIGPIPE_STATUS)
                 await recorder.finish_writer()
     except Unwinding as sig:
         unwound, io = sig, IOResult()

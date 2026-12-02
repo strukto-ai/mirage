@@ -64,6 +64,8 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   private started = false
   holders = 0
   private released = false
+  private discarded = false
+  private closeFailed = false
 
   constructor(readonly input: ByteSource | AsyncIterator<Uint8Array>) {
     const s = this.input as AsyncIterable<Uint8Array>
@@ -140,16 +142,23 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     return this.close()
   }
 
-  /** Close once no descriptor names this reader, or when the last job still holding it ends. */
+  /**
+   * Close once no descriptor names this reader, or when the last job still
+   * holding it ends; a reader a failed read already closed is let go of only
+   * that once.
+   */
   async release(): Promise<void> {
     this.released = true
-    if (this.holders === 0) await this.close()
+    if (this.holders === 0 && !this.discarded) await this.close()
   }
 
-  /** End a job's hold, closing a reader its shell already closed. */
+  /**
+   * End a job's hold, closing a reader its shell already closed unless a
+   * failed read closed it first (a job killed mid-read).
+   */
   async unhold(): Promise<void> {
     this.holders -= 1
-    if (this.holders === 0 && this.released) await this.close()
+    if (this.holders === 0 && this.released && !this.discarded) await this.close()
   }
 
   /**
@@ -195,20 +204,40 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     if (pending !== undefined) return pending.then(() => signal?.throwIfAborted())
   }
 
+  // Only a close that went through counts: one that failed is tried again
+  // when the last owner lets go.
   private async close(): Promise<void> {
     this.exhausted = true
     this.buf = new Uint8Array(0)
     // A return queued behind a pull that never settles would hang the
     // abort itself; that one is not awaited.
     const closing = this.source.return?.()
-    if (closing !== undefined) {
-      if (this.pulling) void closing.catch(() => undefined)
-      else await closing
+    if (closing !== undefined && this.pulling) {
+      void closing.then(
+        () => {
+          this.discarded = true
+        },
+        () => {
+          this.closeFailed = true
+        },
+      )
+      return
     }
-    if (!this.started) {
+    if (closing !== undefined) {
+      try {
+        await closing
+      } catch (error) {
+        this.closeFailed = true
+        throw error
+      }
+    }
+    // The reader's own wrapper is spent once its close failed, so a retry
+    // closes what it wraps itself.
+    if (!this.started || this.closeFailed) {
       const original = this.input as AsyncIterator<Uint8Array>
       await original.return?.()
     }
+    this.discarded = true
   }
 
   private async pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {

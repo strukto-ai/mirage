@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import io
+from typing import Any
 
 import pytest
 
@@ -20,6 +22,7 @@ from mirage import Workspace
 from mirage.types import FileType, MountMode
 from mirage.utils.dates import epoch_to_iso
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.mount.mount import MountEntry
 from mirage.workspace.mount.namespace import Namespace, NodeMeta
 from mirage.workspace.mount.namespace.ram import RAMNamespaceStore
 from mirage.workspace.mount.namespace.store import NodeFields
@@ -572,7 +575,10 @@ async def test_session_links_answer_as_the_session_sees():
     assert not links.is_link("/data/lnk")
     assert links.readlink("/data/lnk") is None
     assert links.link_stat_at("/data/lnk") is None
-    assert dict(links.symlink_targets()) == {"/data/pl": "/data/pub"}
+    assert dict(links.symlink_targets()) == {
+        "/bin": "usr/bin",
+        "/data/pl": "/data/pub",
+    }
     assert [p for p, _ in links.link_stats_below("/data")] == ["/data/pl"]
     assert links.link_names_under("/data") == {"pl"}
     assert links.follow("/data/pl/x") == "/data/pub/x"
@@ -581,3 +587,87 @@ async def test_session_links_answer_as_the_session_sees():
     whole = ws.namespace.session_links(ws.get_session(ws.default_session_id))
     assert dict(whole.symlink_targets()) == ws.namespace.symlink_targets()
     assert whole.is_link("/data/lnk")
+
+
+@pytest.mark.asyncio
+async def test_the_bin_link_joins_only_the_scratch_root(monkeypatch):
+    # Debian's /bin -> usr/bin joins the root the workspace adds; a VFS
+    # mounted at / keeps its own top level, and so does a mount under /bin.
+    # The choice reads the mount table alone, so loading asks no backend.
+    scratch = Workspace({"/data": RAMVFS()})
+    rooted = Workspace({"/": RAMVFS()})
+    under = Workspace({"/data": RAMVFS(), "/bin/tools": RAMVFS()})
+
+    async def unasked(
+        self: MountEntry, op: str, *args: Any, **kwargs: Any
+    ) -> Any:
+        raise AssertionError(f"{op} reached {self.prefix}")
+
+    monkeypatch.setattr(MountEntry, "call", unasked)
+    try:
+        for ws in (scratch, rooted, under):
+            await ws.namespace.ensure_loaded()
+        assert scratch.namespace.readlink("/bin") == "usr/bin"
+        assert rooted.namespace.readlink("/bin") is None
+        assert under.namespace.readlink("/bin") is None
+    finally:
+        monkeypatch.undo()
+        for ws in (scratch, rooted, under):
+            await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_mount_added_under_bin_is_not_hidden_by_the_link():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    user = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        assert (await ws.shell("readlink /bin")).stdout == b"usr/bin\n"
+        ws.add_mount("/bin", RAMVFS(), MountMode.WRITE)
+        said = await ws.shell("echo hi > /bin/tool; ls /bin; readlink /bin")
+        assert (said.stdout, said.exit_code) == (b"tool\n", 1)
+        await user.shell("rm /bin && ln -s usr/bin /bin")
+        user.add_mount("/bin/x", RAMVFS())
+        assert user.namespace.readlink("/bin") == "usr/bin"
+    finally:
+        await ws.close()
+        await user.close()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_leaves_the_seeded_bin_link_to_be_seeded_again():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    buffer = io.BytesIO()
+    try:
+        await ws.shell("ln -s /data /data/lnk")
+        assert set(ws.namespace.stored_nodes()) == {"/data/lnk"}
+        await ws.snapshot(buffer)
+    finally:
+        await ws.close()
+    restored = await Workspace.load(io.BytesIO(buffer.getvalue()))
+    try:
+        assert restored.namespace.readlink("/bin") == "usr/bin"
+        assert set(restored.namespace.stored_nodes()) == {"/data/lnk"}
+        restored.add_mount("/bin", RAMVFS(), MountMode.WRITE)
+        assert restored.namespace.readlink("/bin") is None
+    finally:
+        await restored.close()
+
+
+@pytest.mark.asyncio
+async def test_a_changed_bin_link_is_the_users_and_stays():
+    attrs = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    moved = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await attrs.namespace.ensure_loaded()
+        await attrs.namespace.set_attrs("/bin", uid=123)
+        assert set(attrs.namespace.stored_nodes()) == {"/bin"}
+        attrs.add_mount("/bin/tools", RAMVFS())
+        assert attrs.namespace.readlink("/bin") == "usr/bin"
+        await moved.namespace.ensure_loaded()
+        assert await moved.namespace.rename("/bin", "/old")
+        assert await moved.namespace.rename("/old", "/bin")
+        moved.add_mount("/bin/tools", RAMVFS())
+        assert moved.namespace.readlink("/bin") == "usr/bin"
+    finally:
+        await attrs.close()
+        await moved.close()

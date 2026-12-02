@@ -123,6 +123,80 @@ describe('drive', () => {
     }
   })
 
+  // A loop that runs in the shell alone sees time go on: each pause the host
+  // answers brings the clock it went on at.
+  it('brings the clock to a quick loop at each pause', async () => {
+    const clock = new ManualClock(1_000_000)
+    const ws = new Workspace({}, { clock })
+    try {
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const run = YieldBudget.prototype.run
+      vi.spyOn(YieldBudget.prototype, 'run').mockImplementation(function (this: YieldBudget) {
+        clock.advance(1)
+        return run.call(this)
+      })
+      const result = await ws.shell(
+        'SECONDS=0; i=0; while (( SECONDS < 1 )); do i=$((i+1)); done; echo done',
+      )
+      expect(DEC.decode(result.stdout)).toBe('done\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // The pause tells the loop a signal's trap waits, and the next list runs on
+  // the host, which runs the trap.
+  it('runs a trap while a quick loop spins', async () => {
+    const ws = new Workspace({})
+    try {
+      // The subshell sets its trap before it sends the signal to itself, so it
+      // waits on no clock.
+      const result = await ws.shell(
+        "( trap 'stop=1' USR1; stop=0; n=0; me=$BASHPID; " +
+          'kill -USR1 $me & while (( !stop )); do n=$((n+1)); done; ' +
+          'wait; echo stopped ); echo "done:$?"',
+      )
+      expect(DEC.decode(result.stdout)).toBe('stopped\ndone:0\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A host that fails to admit a test answers as a failed run does: the
+  // construct stops, nothing after the test runs, and the failure is the
+  // line's.
+  it('stops the loop a failed admission was asked for', async () => {
+    const ws = new Workspace({})
+    try {
+      await ws.shell('i=0')
+      const policies = ws.registry.policies
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const wantsFor = policies.wantsFor
+      let armed = true
+      vi.spyOn(policies, 'wantsFor').mockImplementation(function (
+        this: typeof policies,
+        ...args: Parameters<typeof wantsFor>
+      ) {
+        if (armed && args[0] === 'postCommand') {
+          armed = false
+          return Promise.reject(new Error('no gate'))
+        }
+        return wantsFor.apply(this, args)
+      })
+      const failed = await ws.shell('while [ $i -lt 3 ]; do i=$((i+1)); done; echo after')
+      expect([DEC.decode(failed.stdout), DEC.decode(failed.stderr), failed.exitCode]).toEqual([
+        '',
+        'no gate\n',
+        1,
+      ])
+      vi.restoreAllMocks()
+      const result = await ws.shell('echo $i')
+      expect(DEC.decode(result.stdout)).toBe('0\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   // The count an unassigned SECONDS reads starts with the session's shell, so
   // a later top-level line counts on from it.
   it("counts SECONDS from the session's first line", async () => {

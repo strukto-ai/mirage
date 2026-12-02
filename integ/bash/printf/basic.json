@@ -1081,10 +1081,10 @@
         "gdrive",
         "gdrive-folder"
       ],
-      "command": "printf '[%b]\n' 'a\\tb'",
+      "command": "printf '[%b]\\n' 'a\\tb'; printf 'f:\\\"|\\?|'\"\\\\'\"'|\\q\\n'; printf '%b\\n' 'b:\\\"|\\?|'\"\\\\'\"'|\\q'; printf 'e:\\e|\\E|' | od -An -c; printf '%b' 'eb:\\e|\\E' | od -An -c",
       "expect": {
         "exit": 0,
-        "stdout": "[a\tb]\n",
+        "stdout": "[a\tb]\nf:\"|?|'|\\q\nb:\\\"|\\?|\\'|\\q\n   e   : 033   | 033   |\n   e   b   : 033   | 033\n",
         "stderr": ""
       }
     },

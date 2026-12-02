@@ -15,6 +15,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -36,7 +37,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -73,6 +74,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -94,7 +96,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -142,6 +144,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -163,7 +166,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -223,6 +226,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -244,7 +248,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -283,7 +287,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -298,7 +302,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -313,6 +317,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -334,7 +339,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -355,7 +360,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -370,6 +375,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -391,7 +397,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -567,6 +573,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -588,7 +595,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -678,6 +685,7 @@
           "expect": {
             "value": [
               "/.bash_history",
+              "/bin",
               "/dev",
               "/usr"
             ]
@@ -699,7 +707,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           }
@@ -1267,7 +1275,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\nwork\n",
+              "stdout": "bin\ndev\nusr\nwork\n",
               "stderr": ""
             }
           }
@@ -2100,7 +2108,7 @@
           "expect": {
             "value": {
               "exit_code": 0,
-              "stdout": "dev\nusr\n",
+              "stdout": "bin\ndev\nusr\n",
               "stderr": ""
             }
           },

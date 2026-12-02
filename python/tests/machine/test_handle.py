@@ -1467,3 +1467,33 @@ async def test_has_program_asks_the_machine_once_per_name():
     assert [line for line, _, _ in box.execs] == [
         "command -v grep >/dev/null 2>&1"
     ]
+
+
+class ArgvMachine(MachineHandle):
+    provider = "argvbox"
+
+    def __init__(self) -> None:
+        super().__init__("box")
+        self.execs: list[tuple[tuple[str, ...], dict[str, str], str]] = []
+
+    async def connect(self) -> None:
+        return None
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        self.execs.append((tuple(argv), dict(env), cwd))
+        return RunResult(exit_code=0)
+
+
+@pytest.mark.asyncio
+async def test_lookup_runs_with_pwd_at_its_folder_not_the_session_cwd():
+    box = ArgvMachine()
+    await box.look_up(
+        "command -v git", {"PWD": "/workspace", "HOME": "/home/user"}
+    )
+    assert box.execs == [
+        (
+            ("/bin/sh", "-c", "command -v git"),
+            {"PWD": "/", "HOME": "/home/user"},
+            "/",
+        )
+    ]

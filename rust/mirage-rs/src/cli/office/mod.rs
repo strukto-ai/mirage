@@ -199,8 +199,9 @@ async fn run(host: Host, config: Config) -> i32 {
                 Ok(b) => b,
                 Err(f) => return out.fail(&f),
             };
-            let scope = scope(&mut book, &doc).await;
-            match search(&scope, &path, config.find.as_deref()) {
+            let mut inputs = formula::InputCache::default();
+            let scope = scope(&mut book, &doc, &path, out.json, &mut inputs).await;
+            let status = match search(&scope, &path, config.find.as_deref()) {
                 Ok((mut results, warnings)) => {
                     for note in scope.notes.borrow().iter() {
                         host.warn(format!("{note}\n").as_bytes());
@@ -234,7 +235,10 @@ async fn run(host: Host, config: Config) -> i32 {
                     0
                 }
                 Err(f) => out.fail(&f),
-            }
+            };
+            scope.release(&mut book);
+            inputs.release(&mut book);
+            status
         }
         "get" => {
             let (mut book, doc) = match open_book(&host, &config).await {
@@ -807,7 +811,7 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
         return Err(Fail::of(format!("Element not found: {tail}")));
     };
     if goal == Target::Workbook {
-        return Ok(doc.workbook_node(book, depth).await);
+        return Ok(workbook_node(doc, book, depth).await);
     }
     let typed = goal.sheet().unwrap_or_default().to_string();
     let (index, entry) = resolve_sheet(doc, &typed, goal.cell())?;
@@ -816,8 +820,28 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
     } else {
         typed.clone()
     };
+    if let Target::Comment(_, n) = goal {
+        let list = sheet_comments(book, &entry.part).await;
+        if list.is_empty() {
+            return Err(Fail::of(format!(
+                "comment[{n}] not found (sheet has no comments)"
+            )));
+        }
+        let comment = n
+            .checked_sub(1)
+            .and_then(|i| list.get(i))
+            .ok_or_else(|| Fail::of(format!("comment[{n}] not found")))?;
+        return Ok(comment_node(&shown, comment, n));
+    }
     let mut grid = Grid::load(book, &entry.part).await;
-    grid.calculate(doc);
+    let preview_cell = match &goal {
+        Target::Cell(_, at) | Target::Run(_, at, _) => Some(*at),
+        _ => None,
+    };
+    let mut inputs = formula::InputCache::default();
+    grid.calculate(doc, book, index, preview_cell, &mut inputs)
+        .await;
+    inputs.release(book);
     Ok(match goal {
         Target::Workbook => unreachable!("the workbook is answered above"),
         Target::Sheet(_) => doc.sheet_node(&grid, index, &format!("/{shown}"), depth),
@@ -841,19 +865,7 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
                 depth,
             )
         }
-        Target::Comment(_, n) => {
-            let list = sheet_comments(book, &entry.part).await;
-            if list.is_empty() {
-                return Err(Fail::of(format!(
-                    "comment[{n}] not found (sheet has no comments)"
-                )));
-            }
-            let comment = n
-                .checked_sub(1)
-                .and_then(|i| list.get(i))
-                .ok_or_else(|| Fail::of(format!("comment[{n}] not found")))?;
-            comment_node(&shown, comment, n)
-        }
+        Target::Comment(..) => unreachable!("comment lookup is answered before reading cells"),
         Target::Run(_, (r, c), n) => {
             let at = format!("{}{r}", col_name(c));
             let cell = grid
@@ -871,6 +883,28 @@ async fn fetch(book: &mut Book<'_>, doc: &Doc, path: &str, depth: usize) -> Resu
     })
 }
 
+async fn workbook_node(doc: &Doc, book: &mut Book<'_>, depth: usize) -> Node {
+    let mut node = doc.workbook_properties(book).await;
+    let mut inputs = formula::InputCache::default();
+    for (index, entry) in doc.sheets.iter().enumerate() {
+        let mut grid = Grid::load(book, &entry.part).await;
+        if depth > 1 {
+            grid.calculate(doc, book, index, None, &mut inputs).await;
+        }
+        let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
+        sheet.preview = Some(entry.name.clone());
+        sheet.child_count = grid.distinct_rows() + grid.charts;
+        if depth > 1 {
+            sheet.children = doc.listing(&grid, &entry.name, depth - 1);
+            sheet.child_count = sheet.children.len();
+        }
+        node.children.push(sheet);
+    }
+    inputs.release(book);
+    node.child_count = node.children.len();
+    node
+}
+
 async fn sheet_comments(book: &mut Book<'_>, part: &str) -> Vec<read::Comment> {
     match related(book, part, "/comments").await {
         Some(p) => comments(&book.part(&p).await.unwrap_or_default()),
@@ -879,23 +913,56 @@ async fn sheet_comments(book: &mut Book<'_>, part: &str) -> Vec<read::Comment> {
 }
 
 /// Every sheet read for a query.
-async fn scope<'d>(book: &mut Book<'_>, doc: &'d Doc) -> Scope<'d> {
+async fn scope<'d>(
+    book: &mut Book<'_>,
+    doc: &'d Doc,
+    selector: &str,
+    hydrate: bool,
+    inputs: &mut formula::InputCache,
+) -> Scope<'d> {
     let mut grids = Vec::new();
     let mut notes = Vec::new();
     let mut tables = Vec::new();
-    for entry in &doc.sheets {
-        let mut grid = Grid::load(book, &entry.part).await;
-        grid.calculate(doc);
-        grids.push(grid);
+    let mut sheet_counts = Vec::new();
+    let comments_only = query::only_elements(selector, &["comment", "note"]);
+    let just_counts = !hydrate && query::only_elements(selector, &["sheet", "comment", "note"]);
+    for (index, entry) in doc.sheets.iter().enumerate() {
         notes.push(sheet_comments(book, &entry.part).await);
+        if comments_only {
+            sheet_counts.push(0);
+            grids.push(Grid::default());
+            tables.push(Vec::new());
+            continue;
+        }
+        let mut grid = Grid::load_retained(book, &entry.part).await;
+        sheet_counts.push(grid.rows.len() + grid.charts);
+        if just_counts {
+            book.held -= grid.retained_parse;
+            grids.push(Grid::default());
+            tables.push(Vec::new());
+            continue;
+        }
+        grid.calculate(doc, book, index, None, inputs).await;
+        grids.push(grid);
         tables.push(read::tables(book, &entry.part).await);
     }
     Scope {
         doc,
         grids,
+        sheet_counts,
         comments: notes,
         tables,
         notes: Default::default(),
+    }
+}
+
+impl Scope<'_> {
+    fn release(self, book: &mut Book<'_>) {
+        book.held -= self
+            .grids
+            .iter()
+            .map(|grid| grid.retained_parse)
+            .sum::<u64>();
     }
 }
 
@@ -1390,16 +1457,22 @@ async fn run_item(
             if selector.is_empty() {
                 return Err(("'query' command requires 'selector' field. Example: {\"command\": \"query\", \"selector\": \"row[Score>80]\"}".to_string(), None));
             }
-            let scope = scope(book, &doc).await;
-            let (results, warnings) =
-                search(&scope, &selector, item.text.as_deref()).map_err(fail)?;
-            notes.extend(scope.notes.borrow().iter().cloned());
-            notes.extend(warnings.into_iter().map(|w| w.message));
-            Ok(if out.json {
-                Output::Data(matches(&results))
-            } else {
-                Output::Text(lines(&results))
-            })
+            let mut inputs = formula::InputCache::default();
+            let scope = scope(book, &doc, &selector, false, &mut inputs).await;
+            let result = search(&scope, &selector, item.text.as_deref())
+                .map(|(results, warnings)| {
+                    notes.extend(scope.notes.borrow().iter().cloned());
+                    notes.extend(warnings.into_iter().map(|w| w.message));
+                    if out.json {
+                        Output::Data(matches(&results))
+                    } else {
+                        Output::Text(lines(&results))
+                    }
+                })
+                .map_err(fail);
+            scope.release(book);
+            inputs.release(book);
+            result
         }
         "set" => {
             let Some(path) = item.path.clone().filter(|p| !p.is_empty()) else {

@@ -129,16 +129,17 @@
       }
     },
     {
-      "id": "which_a_searches_the_one_directory",
+      "id": "which_a_finds_ls_again_through_the_bin_link",
       "seq": 991502,
       "targets": [
         "ram",
         "opfs"
       ],
-      "command": "which -a ls",
+      "note": "Debian's /bin is a link to usr/bin, so a PATH ending in /bin finds each program twice and command -p, which searches /bin first, names /bin/ls (debian:stable-slim).",
+      "command": "which -a ls; readlink /bin; ls -ld /bin | cut -c1-10; /bin/echo hi; command -pv ls; cd /bin && pwd -P",
       "expect": {
         "exit": 0,
-        "stdout": "/usr/bin/ls\n",
+        "stdout": "/usr/bin/ls\n/bin/ls\nusr/bin\nlrwxrwxrwx\nhi\n/bin/ls\n/usr/bin\n",
         "stderr": ""
       }
     },
