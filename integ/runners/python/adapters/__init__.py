@@ -53,9 +53,10 @@ from mirage.accessor.outlook import OutlookConfig
 from mirage.accessor.sharepoint import SharePointConfig
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.commands.cli.mcp import mcp_cli
+from mirage.commands.cli.openapi import openapi_cli
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI
-from mirage.config import build_mcp_clis, load_config, resolve_secrets
+from mirage.config import build_source_clis, load_config, resolve_secrets
 from mirage.core.databricks_volume.client import create_directory
 from mirage.core.databricks_volume.path import configured_root
 from mirage.core.email.config import EmailConfig
@@ -1931,13 +1932,82 @@ class MCPService:
                     }
                 )
             )
-            kwargs = config.to_workspace_kwargs(await build_mcp_clis(config))
+            kwargs = config.to_workspace_kwargs(
+                await build_source_clis(config)
+            )
             return cls(kwargs["clis"])
         install: dict[str, JsonValue] = {
             "url": url,
             "auth": {"type": "bearer", "token": "integ-token"},
         }
         cli = await mcp_cli(install)
+        return cls({name: (cli, install) for name in names})
+
+    def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
+        return self.installs
+
+    async def teardown(self) -> None:
+        return None
+
+
+class OpenAPIService:
+    """Builds the openapi installs from the shared fake API.
+
+    The server (integ/server/openapi/) is stateless, so both hosts share
+    one instance; the spec is read once, when the target opens. A
+    ``cli_door: yaml`` target builds them through the workspace config
+    loader with header auth, any other in code with a bearer.
+
+    Args:
+        installs (dict[str, tuple[CLI, dict[str, JsonValue]]]): each
+            CLI name's tree and install config.
+    """
+
+    def __init__(
+        self, installs: dict[str, tuple[CLI, dict[str, JsonValue]]]
+    ) -> None:
+        self.installs = installs
+
+    @classmethod
+    async def create(cls, target: dict) -> "OpenAPIService":
+        url = os.environ["OPENAPI_URL"]
+        names = target.get("clis", [])
+        spec = f"{url}/openapi.json"
+        if target.get("cli_door") == "yaml":
+            auth = {
+                "type": "header",
+                "name": "X-Api-Key",
+                "token": "integ-token",
+            }
+            config = await resolve_secrets(
+                load_config(
+                    {
+                        "mounts": {},
+                        "clis": {
+                            name: {
+                                "cli": "openapi",
+                                "machine": "in_process",
+                                "config": {
+                                    "spec": spec,
+                                    "base_url": url,
+                                    "auth": auth,
+                                },
+                            }
+                            for name in names
+                        },
+                    }
+                )
+            )
+            kwargs = config.to_workspace_kwargs(
+                await build_source_clis(config)
+            )
+            return cls(kwargs["clis"])
+        install: dict[str, JsonValue] = {
+            "spec": spec,
+            "base_url": url,
+            "auth": {"type": "bearer", "token": "integ-token"},
+        }
+        cli = await openapi_cli(install)
         return cls({name: (cli, install) for name in names})
 
     def cli_installs(self) -> dict[str, tuple[CLI, dict[str, JsonValue]]]:
@@ -2883,6 +2953,7 @@ class PostgresService:
 Service = (
     AirtableService
     | MCPService
+    | OpenAPIService
     | S3Service
     | S3DeniedService
     | OneDriveService
@@ -3493,6 +3564,8 @@ async def make_service(target: dict, run_id: str) -> "Service | None":
         return await DropboxService.create(run_id)
     if target.get("service") == "mcp":
         return await MCPService.create(target)
+    if target.get("service") == "openapi":
+        return await OpenAPIService.create(target)
     if target.get("service") == "github":
         fixture = "cli" if "gh" in (target.get("clis") or []) else "v1"
         return await GitHubService.create(
@@ -3587,6 +3660,7 @@ def cli_install(
             LinearService,
             MCPService,
             NotionService,
+            OpenAPIService,
             OutlookService,
             SlackService,
             TavilyService,

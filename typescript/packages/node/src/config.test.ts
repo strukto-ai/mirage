@@ -55,6 +55,7 @@ import {
   loadWorkspaceConfigFile,
   configToWorkspaceArgs,
 } from './config.ts'
+import { dumpYaml } from './utils/yaml.ts'
 
 describe('interpolateEnv', () => {
   it('substitutes ${VAR} from env', () => {
@@ -82,7 +83,12 @@ describe('absolutizeScripts', () => {
         '/pkg': { vfs: 'my-pkg/backends:WikiVFS' },
         '/ram': { vfs: 'ram' },
       },
-      clis: { tally: { cli: '../tools/tally.mjs:TALLY', machine: 'in_process' } },
+      clis: {
+        tally: { cli: '../tools/tally.mjs:TALLY', machine: 'in_process' },
+        local: { cli: 'openapi', config: { spec: './specs/api.yaml' } },
+        pinned: { cli: 'openapi', config: { spec: '/etc/api.yaml' } },
+        remote: { cli: 'openapi', config: { spec: 'https://api.example.com/openapi.json' } },
+      },
     }
     absolutizeScripts(raw, '/srv/deploy')
     const mounts = raw.mounts as Record<string, { vfs: string }>
@@ -91,6 +97,12 @@ describe('absolutizeScripts', () => {
     expect(mounts['/pkg']?.vfs).toBe('my-pkg/backends:WikiVFS')
     expect(mounts['/ram']?.vfs).toBe('ram')
     expect(clis.tally?.cli).toBe('/srv/tools/tally.mjs:TALLY')
+    const specs = raw.clis as Record<string, { config?: { spec: string } }>
+    expect(['local', 'pinned', 'remote'].map((name) => specs[name]?.config?.spec)).toEqual([
+      '/srv/deploy/specs/api.yaml',
+      '/etc/api.yaml',
+      'https://api.example.com/openapi.json',
+    ])
   })
 
   it("rebases a machine's runtime that is a code ref, not a registered name", () => {
@@ -2287,6 +2299,106 @@ describe('clis cli: mcp', () => {
       })
       await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot list/)
       expect(fake.requests).toEqual([])
+    } finally {
+      await fake.close()
+    }
+  })
+})
+
+// Mirrors test_loader.py's openapi entries.
+function block(config: Record<string, unknown>): Record<string, unknown> {
+  return { mounts: {}, clis: { items: { cli: 'openapi', machine: 'in_process', config } } }
+}
+
+describe('clis cli: openapi', () => {
+  interface Fixture {
+    SPEC: Record<string, unknown>
+    servedOpenapi: () => Promise<{
+      url: string
+      specUrl: string
+      specAuth: unknown[]
+      close: () => Promise<void>
+    }>
+  }
+  const FIXTURE = pathToFileURL(
+    resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/openapi_server.ts'),
+  ).href
+
+  it('builds from its URL', async () => {
+    const { servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec: fake.specUrl, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        const result = await ws.shell(`items list-items '{"limit": 1}'`)
+        expect(result.exitCode).toBe(0)
+        expect((JSON.parse(result.stdoutText) as { query: unknown }).query).toEqual([
+          ['limit', '1'],
+        ])
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+    }
+  })
+
+  it('reads a spec path', async () => {
+    const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'items.json')
+    writeFileSync(spec, JSON.stringify({ ...SPEC, info: { title: 'Ítems — ü', version: '1' } }))
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('items list-items')).exitCode).toBe(0)
+        expect((await ws.shell('items --help')).stdoutText).toContain('Ítems — ü')
+        expect(fake.specAuth).toEqual([])
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a spec path written in YAML', async () => {
+    const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'items.yaml')
+    writeFileSync(spec, dumpYaml(SPEC))
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('items list-items')).exitCode).toBe(0)
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads its spec only where its network lets it', async () => {
+    const { servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig({
+        ...block({ spec: fake.specUrl, base_url: fake.url }),
+        network: false,
+      })
+      await expect(configToWorkspaceArgs(cfg)).rejects.toThrow(/cannot read the spec/)
+      expect(fake.specAuth).toEqual([])
     } finally {
       await fake.close()
     }

@@ -18,6 +18,7 @@ import { compactJsonText } from '../../../core/render/json.ts'
 import { IOResult, type CommandOutput } from '../../../io/types.ts'
 import type { JsonValue, PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
+import { jsonObject } from '../operand.ts'
 
 const ENCODER = new TextEncoder()
 
@@ -45,12 +46,6 @@ export function render(result: Pick<CallToolResult, 'content' | 'structuredConte
   return text === '' || text.endsWith('\n') ? text : `${text}\n`
 }
 
-/** Refuse a number too large for a double, which JSON.parse reads as Infinity. */
-function finite(_key: string, value: unknown): unknown {
-  if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('not finite')
-  return value
-}
-
 function refuse(message: string, code: number): CommandOutput {
   return [null, new IOResult({ exitCode: code, stderr: ENCODER.encode(`${message}\n`) })]
 }
@@ -72,20 +67,15 @@ export async function callTool(
   ctx: Context,
 ): Promise<CommandOutput> {
   const command = commandName(tool)
-  if (texts.length > 1) return refuse(`${command}: takes one JSON object`, 2)
-  let args: unknown
+  let args: Record<string, JsonValue>
   try {
-    args = texts.length > 0 ? JSON.parse(texts[0] ?? '', finite) : {}
-  } catch {
-    // The parser's own wording differs by host, so neither host prints it.
-    return refuse(`${command}: invalid JSON`, 2)
-  }
-  if (args === null || typeof args !== 'object' || Array.isArray(args)) {
-    return refuse(`${command}: JSON must be an object`, 2)
+    args = jsonObject(texts)
+  } catch (error) {
+    return refuse(`${command}: ${(error as Error).message}`, 2)
   }
   let result: CallToolResult
   try {
-    result = await accessor.callTool(tool, args as Record<string, JsonValue>, ctx.signal)
+    result = await accessor.callTool(tool, args, ctx.signal)
   } catch (error) {
     if (ctx.signal?.aborted === true) throw error
     if (await timedOut(error)) return refuse(`${command}: MCP server timed out`, 1)

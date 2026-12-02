@@ -27,12 +27,17 @@ from mirage.cache.file.entry import CacheEntry
 from mirage.cache.file.mixin import FileCacheMixin
 from mirage.cache.file.ram import RAMFileCacheStore
 from mirage.cache.file.utils import token_or_none
-from mirage.commands.cli import mcp
+from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec.types import CommandSpec
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.utils import open_regular
+from mirage.core.openapi.types import (
+    OpenAPIBinding,
+    OpenAPIOperation,
+    OpenAPISource,
+)
 from mirage.execution.job import JobHandle, JobState, JobTable
 from mirage.execution.line.types import Line, LineState
 from mirage.execution.process.config import ProcessPermissions
@@ -138,6 +143,7 @@ from mirage.workspace.snapshot.keys import (
     JobKey,
     MCPKey,
     MountKey,
+    OpenAPIKey,
     ScriptKey,
     StateKey,
     VFSStateKey,
@@ -276,6 +282,27 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
                 for tool in source.tools
             ],
         }
+    described = install.cli.openapi
+    if described is not None:
+        entry[CLIKey.OPENAPI] = {
+            OpenAPIKey.TITLE: described.title,
+            OpenAPIKey.OPERATIONS: [
+                {
+                    OpenAPIKey.NAME: op.name,
+                    OpenAPIKey.OPERATION_ID: op.operation_id,
+                    OpenAPIKey.DESCRIPTION: op.description,
+                    OpenAPIKey.METHOD: op.method,
+                    OpenAPIKey.PATH: op.path,
+                    OpenAPIKey.INPUT_SCHEMA: dict(op.input_schema),
+                    OpenAPIKey.BINDINGS: [
+                        [b.key, b.location, b.name, b.style, b.explode]
+                        for b in op.bindings
+                    ],
+                    OpenAPIKey.BODY: op.body,
+                }
+                for op in described.operations
+            ],
+        }
     return entry
 
 
@@ -304,6 +331,29 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                         annotations=tool[MCPKey.ANNOTATIONS],
                     )
                     for tool in source[MCPKey.TOOLS]
+                ),
+            )
+        )
+    described = entry.get(CLIKey.OPENAPI)
+    if isinstance(described, dict):
+        return openapi.build_cli(
+            OpenAPISource(
+                title=str(described[OpenAPIKey.TITLE]),
+                operations=tuple(
+                    OpenAPIOperation(
+                        name=str(op[OpenAPIKey.NAME]),
+                        operation_id=op[OpenAPIKey.OPERATION_ID],
+                        description=str(op[OpenAPIKey.DESCRIPTION]),
+                        method=str(op[OpenAPIKey.METHOD]),
+                        path=str(op[OpenAPIKey.PATH]),
+                        input_schema=op[OpenAPIKey.INPUT_SCHEMA],
+                        bindings=tuple(
+                            OpenAPIBinding(*binding)
+                            for binding in op[OpenAPIKey.BINDINGS]
+                        ),
+                        body=op[OpenAPIKey.BODY],
+                    )
+                    for op in described[OpenAPIKey.OPERATIONS]
                 ),
             )
         )

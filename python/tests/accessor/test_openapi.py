@@ -1,0 +1,228 @@
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import json
+
+import pytest
+
+from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.core.openapi.config import OpenAPIConfig
+from mirage.core.openapi.errors import OpenAPIHTTPError
+from mirage.core.openapi.request import request_of
+from mirage.core.openapi.spec import build_source
+from mirage.core.openapi.types import OpenAPIOperation
+from tests.fixtures.openapi_server import SPEC, served_openapi
+
+
+@pytest.mark.parametrize(
+    "auth, headers, query",
+    [
+        ({"type": "bearer", "token": "t"}, {"authorization": "Bearer t"}, []),
+        (
+            {"type": "header", "name": "x-api-key", "token": "t"},
+            {"x-api-key": "t"},
+            [],
+        ),
+        ({"type": "query", "name": "key", "token": "t"}, {}, [["key", "t"]]),
+        (
+            {"type": "basic", "username": "u", "token": "p"},
+            {"authorization": "Basic dTpw"},
+            [],
+        ),
+        (None, {}, []),
+    ],
+)
+@pytest.mark.asyncio
+async def test_auth_goes_where_its_type_says(auth, headers, query):
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url, base_url=f"{fake.url}/", auth=auth
+        )
+        list_items = build_source(SPEC).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
+    seen = json.loads(body)
+    assert seen["path"] == "/items"
+    assert seen["headers"] == headers
+    assert seen["query"] == query
+
+
+@pytest.mark.asyncio
+async def test_a_json_body_carries_the_media_type_the_spec_names():
+    spec = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/things": {
+                "post": {
+                    "description": "Make a thing.",
+                    "requestBody": {
+                        "content": {
+                            "application/vnd.api+json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {"data": {}},
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        op = build_source(spec).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(op, request_of(op, {"data": {}}))
+    seen = json.loads(body)
+    assert seen["headers"]["content-type"] == "application/vnd.api+json"
+    assert seen["body"] == '{"data":{}}'
+
+
+@pytest.mark.parametrize(
+    ("arguments", "sent"),
+    [({"body": None}, ("application/json", "null")), ({}, (None, ""))],
+)
+@pytest.mark.asyncio
+async def test_a_whole_body_sends_null_when_given_and_nothing_when_not(
+    arguments, sent
+):
+    spec = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/things": {
+                "put": {
+                    "description": "Set a thing.",
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {"type": "array", "nullable": True}
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        op = build_source(spec).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(op, request_of(op, arguments))
+    seen = json.loads(body)
+    assert (seen["headers"].get("content-type"), seen["body"]) == sent
+
+
+@pytest.mark.asyncio
+async def test_the_spec_is_fetched_without_credentials():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            auth={"type": "bearer", "token": "t"},
+        )
+        async with OpenAPIAccessor(config) as accessor:
+            text = await accessor.fetch_spec()
+    assert json.loads(text)["info"]["title"] == "Fixture Items"
+    assert fake.spec_auth == [None]
+
+
+@pytest.mark.asyncio
+async def test_a_request_outside_the_base_url_origin_is_refused():
+    op = OpenAPIOperation(
+        name="steal",
+        operation_id=None,
+        description="s",
+        method="GET",
+        path="@evil.example/x",
+        input_schema={"type": "object", "properties": {}},
+        bindings=(),
+        body=None,
+    )
+    config = OpenAPIConfig(
+        spec="https://api.example.com/o.json",
+        base_url="https://api.example.com",
+        auth={"type": "bearer", "token": "t"},
+    )
+    async with OpenAPIAccessor(config) as accessor:
+        with pytest.raises(ValueError) as caught:
+            await accessor.send(op, request_of(op, {}))
+    assert str(caught.value) == (
+        "https://api.example.com@evil.example/x is outside base_url"
+    )
+
+
+@pytest.mark.asyncio
+async def test_headers_reach_every_call_and_the_spec_and_auth_wins():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            headers={"X-Tenant": "t1", "Authorization": "nope"},
+            auth={"type": "bearer", "token": "t"},
+        )
+        list_items = build_source(SPEC).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            await accessor.fetch_spec()
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
+    seen = json.loads(body)
+    assert seen["headers"] == {"authorization": "Bearer t", "x-tenant": "t1"}
+    assert (fake.spec_auth, fake.spec_tenant) == (["nope"], ["t1"])
+
+
+@pytest.mark.asyncio
+async def test_a_spec_on_another_origin_gets_no_headers():
+    async with served_openapi() as fake:
+        other = fake.url.replace("127.0.0.1", "localhost")
+        config = OpenAPIConfig(
+            spec=fake.spec_url, base_url=other, headers={"X-Tenant": "t1"}
+        )
+        async with OpenAPIAccessor(config) as accessor:
+            await accessor.fetch_spec()
+    assert fake.spec_tenant == [None]
+
+
+@pytest.mark.asyncio
+async def test_header_names_merge_without_regard_to_case():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            headers={"authorization": "nope"},
+            auth={"type": "bearer", "token": "t"},
+        )
+        list_items = build_source(SPEC).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
+    assert json.loads(body)["headers"] == {"authorization": "Bearer t"}
+
+
+@pytest.mark.asyncio
+async def test_a_spec_fetch_that_carries_headers_refuses_a_redirect():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=f"{fake.url}/spec/moved",
+            base_url=fake.url,
+            headers={"X-Tenant": "t1"},
+        )
+        async with OpenAPIAccessor(config) as accessor:
+            with pytest.raises(OpenAPIHTTPError) as caught:
+                await accessor.fetch_spec()
+    assert caught.value.status == 302

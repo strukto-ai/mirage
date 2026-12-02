@@ -1,0 +1,218 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { createServer, type IncomingMessage } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { MAX_REPLY } from '../../src/core/openapi/constants.ts'
+
+export const TITLE = 'Fixture Items'
+/** Where a path ending in /moved redirects: a port nothing listens on. */
+export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
+/** What a path ending in /binary answers: bytes that are not UTF-8. */
+export const BINARY = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00])
+/** What a path ending in /utf16 answers, as application/xml in UTF-16. */
+export const UTF16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00, 0x78, 0x00, 0x2f, 0x00, 0x3e, 0x00])
+/** What a path ending in /cjk answers: 中 in UTF-16LE, with no NUL byte. */
+export const CJK = new Uint8Array([0x2d, 0x4e])
+const ECHOED = ['authorization', 'x-api-key', 'x-trace', 'x-tenant', 'content-type']
+
+// Mirrors python's SPEC in tests/fixtures/openapi_server.py.
+export const SPEC = {
+  openapi: '3.0.3',
+  info: { title: TITLE, version: '1' },
+  servers: [{ url: 'https://elsewhere.example' }],
+  paths: {
+    '/items': {
+      get: {
+        operationId: 'listItems',
+        description: 'List the items.',
+        parameters: [
+          { name: 'limit', in: 'query', description: 'How many.', schema: { type: 'integer' } },
+          { name: 'X-Trace', in: 'header', description: 'A trace id.', schema: { type: 'string' } },
+        ],
+      },
+      post: {
+        operationId: 'createItem',
+        summary: 'Create an item.',
+        description: 'Stores it.',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name'],
+                properties: {
+                  name: { type: 'string' },
+                  tags: { type: 'array', items: { type: 'string' } },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/items/{id}': {
+      parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+      put: {
+        operationId: 'replaceItem',
+        description: 'Replace an item.',
+        requestBody: {
+          content: {
+            'application/x-www-form-urlencoded': {
+              schema: {
+                type: 'object',
+                properties: { id: { type: 'string' }, metadata: { type: 'object' } },
+              },
+              encoding: { metadata: { style: 'deepObject', explode: true } },
+            },
+          },
+        },
+      },
+    },
+  },
+}
+
+export interface Seen {
+  method: string
+  path: string
+  query: [string, string][]
+  headers: Record<string, string>
+  body: string
+}
+
+/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404. */
+export interface FakeAPI {
+  url: string
+  specUrl: string
+  requests: Seen[]
+  specAuth: (string | null)[]
+  specTenant: (string | null)[]
+  close: () => Promise<void>
+}
+
+async function bodyOf(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = []
+  for await (const chunk of req) chunks.push(chunk as Buffer)
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+export async function servedOpenapi(): Promise<FakeAPI> {
+  const fake: FakeAPI = {
+    url: '',
+    specUrl: '',
+    requests: [],
+    specAuth: [],
+    specTenant: [],
+    close: () => Promise.resolve(),
+  }
+  const http = createServer((req, res) => {
+    void (async () => {
+      const raw = req.url ?? '/'
+      const cut = raw.indexOf('?')
+      const path = cut === -1 ? raw : raw.slice(0, cut)
+      if (path === '/openapi.json') {
+        fake.specAuth.push(req.headers.authorization ?? null)
+        const tenant = req.headers['x-tenant']
+        fake.specTenant.push(typeof tenant === 'string' ? tenant : null)
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(SPEC))
+        return
+      }
+      const headers: Record<string, string> = {}
+      for (const name of ECHOED) {
+        const value = req.headers[name]
+        if (typeof value === 'string') headers[name] = value
+      }
+      const seen: Seen = {
+        method: req.method ?? '',
+        path,
+        query: [...new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1))],
+        headers,
+        body: await bodyOf(req),
+      }
+      fake.requests.push(seen)
+      if (path.endsWith('/octets')) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from([0, 1]))
+        return
+      }
+      if (path.endsWith('/drop')) {
+        req.socket.destroy()
+        return
+      }
+      if (path.endsWith('/cjk')) {
+        res
+          .writeHead(200, {
+            'content-type': 'text/plain; note="x;charset=utf-8"; charset=utf-16le',
+          })
+          .end(Buffer.from(CJK))
+        return
+      }
+      if (path.endsWith('/quoted')) {
+        res
+          .writeHead(200, {
+            'content-type': 'application/xml; note="x;charset=utf-8"; charset=utf-16le',
+          })
+          .end(Buffer.from(UTF16.subarray(2)))
+        return
+      }
+      if (path.endsWith('/decoy')) {
+        res
+          .writeHead(200, { 'content-type': 'application/xml; xcharset=utf-8; charset=utf-16le' })
+          .end(Buffer.from(UTF16.subarray(2)))
+        return
+      }
+      if (path.endsWith('/utf16le')) {
+        res
+          .writeHead(200, { 'content-type': 'application/xml; charset=utf-16le' })
+          .end(Buffer.from(UTF16.subarray(2)))
+        return
+      }
+      if (path.endsWith('/utf16')) {
+        res
+          .writeHead(200, { 'content-type': 'application/xml; charset=utf-16' })
+          .end(Buffer.from(UTF16))
+        return
+      }
+      if (path.endsWith('/binary')) {
+        res.writeHead(200).end(Buffer.from(BINARY))
+        return
+      }
+      if (path.endsWith('/huge')) {
+        res.writeHead(200).end(Buffer.alloc(MAX_REPLY + 1, 0x78))
+        return
+      }
+      if (path.endsWith('/moved')) {
+        res.writeHead(302, { location: MOVED_TO }).end()
+        return
+      }
+      if (path.endsWith('/missing')) {
+        res.writeHead(404).end('{"error":"no such item"}')
+        return
+      }
+      res.writeHead(200).end(JSON.stringify(seen))
+    })()
+  })
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  fake.url = `http://127.0.0.1:${String((http.address() as AddressInfo).port)}`
+  fake.specUrl = `${fake.url}/openapi.json`
+  fake.close = async () => {
+    http.closeAllConnections()
+    await new Promise<void>((resolve) =>
+      http.close(() => {
+        resolve()
+      }),
+    )
+  }
+  return fake
+}

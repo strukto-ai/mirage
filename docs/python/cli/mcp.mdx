@@ -91,11 +91,11 @@ program that loads the file itself passes the listed servers to
 
 ```python
 from mirage import Workspace
-from mirage.config import build_mcp_clis, load_config, resolve_secrets
+from mirage.config import build_source_clis, load_config, resolve_secrets
 
 config = await resolve_secrets(load_config("workspace.yaml"))
 ws = Workspace(
-    **config.to_workspace_kwargs(mcp_clis=await build_mcp_clis(config))
+    **config.to_workspace_kwargs(source_clis=await build_source_clis(config))
 )
 ```
 

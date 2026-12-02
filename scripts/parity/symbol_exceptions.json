@@ -788,7 +788,7 @@
   },
   "config": {
    "python_only": {
-    "build_mcp_clis": "Python's to_workspace_kwargs is sync, so the MCP servers a config names are listed in this separate async step after resolve_secrets; the TypeScript buildCliEntries is async and awaits mcpCli inline."
+    "build_source_clis": "Python's to_workspace_kwargs is sync, so the MCP servers a config names are listed in this separate async step after resolve_secrets; the TypeScript buildCliEntries is async and awaits mcpCli inline."
    },
    "typescript_only": {
     "validateIndexValues": "Python checks an index block's values through its pydantic models (str url and key_prefix, StrictFloat ttl); the TypeScript loader has no model for the block, so it checks the values by hand at the same entry point.",
@@ -870,9 +870,32 @@
     "CappedStream": "An httpx2 response hook can replace response.stream only with an AsyncByteStream, so Python's reply cap is a class; TypeScript pipes the fetch body through a TransformStream built inline in replyCap."
    }
   },
-  "commands/cli/mcp/call": {
+  "commands/cli/operand": {
    "python_only": {
+    "MAX_SAFE_INTEGER": "TypeScript reads the same bound from Number.isSafeInteger; python names it for its two checks.",
     "_whole": "json.loads reads whole numbers through parse_int, apart from floats; the TypeScript JSON.parse reviver sees both as numbers in finite."
+   }
+  },
+  "core/openapi/config": {
+   "typescript_only": {
+    "parseOpenAPIConfig": "A pydantic model validates itself (OpenAPIConfig.model_validate); a zod schema parses through parseConfigWithSchema in vfs/secrets, which a command may not import."
+   }
+  },
+  "core/openapi/request": {
+   "typescript_only": {
+    "encodeSegment": "Python's quote(value, safe=\"\") percent-encodes every reserved byte; encodeURIComponent leaves !'()* alone, so TypeScript encodes those itself."
+   }
+  },
+  "core/openapi/spec": {
+   "typescript_only": {
+    "Doc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
+    "isDoc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "listOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "operationIdOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "readYamlWith": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly.",
+    "textOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "yamlParse": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly."
    }
   },
   "core/mcp/config": {

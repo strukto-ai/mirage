@@ -16,9 +16,9 @@ import type { Tool } from '@modelcontextprotocol/client'
 import { MCPAccessor, refusal, timedOut } from '../../../accessor/mcp.ts'
 import { MCPConfig, parseMCPConfig } from '../../../core/mcp/config.ts'
 import { MAX_TOOLS } from '../../../core/mcp/constants.ts'
-import { compactJsonText } from '../../../core/render/json.ts'
 import type { JsonValue } from '../../../types.ts'
-import { Argument, CommandSpec } from '../../spec/types.ts'
+import { CommandSpec } from '../../spec/types.ts'
+import { commandClash, jsonLeaf } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn } from '../types.ts'
 import { callTool, causes, commandName } from './call.ts'
 import { NAME } from './constants.ts'
@@ -35,33 +35,21 @@ export function checkNames(tools: readonly MCPTool[]): void {
   if (tools.length > MAX_TOOLS) {
     throw new MCPToolsError(`the server lists more than ${String(MAX_TOOLS)} tools`)
   }
-  const seen = new Map<string, string>()
-  for (const tool of tools) {
-    const command = commandName(tool.name)
-    if (command.startsWith('-')) {
-      throw new MCPToolsError(`tool '${tool.name}' would become the option '${command}'`)
-    }
-    const first = seen.get(command)
-    if (first !== undefined) {
-      throw new MCPToolsError(`tools '${first}' and '${tool.name}' both become '${command}'`)
-    }
-    seen.set(command, tool.name)
-  }
+  const clash = commandClash(
+    tools.map((tool) => [tool.name, commandName(tool.name)] as const),
+    'tool',
+  )
+  if (clash !== null) throw new MCPToolsError(clash)
 }
 
 /** One tool's subcommand: its first line, the rest and its compact schema. */
 export function leaf(tool: MCPTool): CommandSpec {
-  const description = tool.description.trim()
-  const cut = description.indexOf('\n')
-  const first = cut === -1 ? description : description.slice(0, cut)
-  const rest = cut === -1 ? '' : description.slice(cut + 1)
-  return new CommandSpec({
-    name: commandName(tool.name),
-    description: first,
-    epilog:
-      `${rest.trim()}\n\nJSON arguments (schema):\n${compactJsonText(tool.inputSchema)}`.trimStart(),
-    arguments: [new Argument('JSON', { nargs: '?', help: "the tool's arguments as one object" })],
-  })
+  return jsonLeaf(
+    commandName(tool.name),
+    tool.description,
+    tool.inputSchema,
+    "the tool's arguments as one object",
+  )
 }
 
 /** The CLI an MCP server's tool list becomes, one subcommand a tool. Throws MCPToolsError. */

@@ -14,7 +14,12 @@
 
 import pytest
 
-from mirage.commands.cli.operand import ensure_dir, first_text, read_operand
+from mirage.commands.cli.operand import (
+    ensure_dir,
+    first_text,
+    json_object,
+    read_operand,
+)
 from mirage.types import PathSpec
 
 
@@ -100,3 +105,40 @@ async def test_ensure_dir_lets_a_refused_stat_or_mkdir_through():
     with pytest.raises(PermissionError):
         await ensure_dir(files, _path("/a/denied"))
     assert files.created == []
+
+
+def test_json_object_reads_one_object():
+    assert json_object(['{"b": [1, 2], "a": "x"}']) == {"b": [1, 2], "a": "x"}
+
+
+def test_json_object_reads_a_whole_number_float_as_an_int():
+    value = json_object(['{"a": 5.0, "b": 1e2, "c": 1.5}'])
+    assert value == {"a": 5, "b": 100, "c": 1.5}
+    assert [type(v) for v in value.values()] == [int, int, float]
+
+
+def test_json_object_keeps_the_largest_safe_integer():
+    assert json_object(['{"id": 9007199254740991}']) == {"id": 2**53 - 1}
+
+
+def test_json_object_without_an_operand_is_empty():
+    assert json_object([]) == {}
+
+
+@pytest.mark.parametrize(
+    "texts, reason",
+    [
+        (["{}", "{}"], "takes one JSON object"),
+        (["{nope"], "invalid JSON"),
+        (['{"n": NaN}'], "invalid JSON"),
+        (['{"n": 1e999}'], "invalid JSON"),
+        (['{"n": ' + "1" * 400 + "}"], "invalid JSON"),
+        (["[1]"], "JSON must be an object"),
+        (['{"id": 9007199254740993}'], "invalid JSON"),
+        (['{"n": 1e20}'], "invalid JSON"),
+    ],
+)
+def test_json_object_refuses(texts: list[str], reason: str):
+    with pytest.raises(ValueError) as caught:
+        json_object(texts)
+    assert str(caught.value) == reason

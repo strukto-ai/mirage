@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import aiofiles
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -32,11 +33,15 @@ from pydantic import (
 
 from mirage.cache.file.config import CacheConfig, RedisCacheConfig
 from mirage.cache.index.config import IndexConfig, RedisIndexConfig
-from mirage.commands.cli import mcp
+from mirage.commands.cli import mcp, openapi
+from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
 from mirage.commands.spec.types import CommandSpec
+from mirage.core.openapi.errors import OpenAPISpecError
+from mirage.core.openapi.spec import load_document
 from mirage.execution.process.config import ProcessPermissions
 from mirage.io.config import IOConfig
 from mirage.io.network import (
@@ -490,6 +495,7 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
             if isinstance(block, dict):
                 _absolutize_script_key(block, base)
                 _absolutize_code_ref(block, "cli", base)
+                _absolutize_spec(block, base)
     mounts = raw.get("mounts")
     if isinstance(mounts, dict):
         for block in mounts.values():
@@ -525,6 +531,25 @@ def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
         and not Path(script.strip()).is_absolute()
     ):
         entry["script"] = str(base / script.strip())
+
+
+def _absolutize_spec(entry: dict[str, Any], base: Path) -> None:
+    """Rebase a ``cli: openapi`` entry's relative spec path onto ``base``.
+
+    Args:
+        entry (dict[str, Any]): a ``clis`` entry, mutated in place.
+        base (Path): directory containing the config file.
+    """
+    config = entry.get("config")
+    if entry.get("cli") != OPENAPI_CLI or not isinstance(config, dict):
+        return
+    spec = config.get("spec")
+    if (
+        isinstance(spec, str)
+        and not spec.startswith(("http://", "https://"))
+        and not Path(spec).is_absolute()
+    ):
+        config["spec"] = str(base / spec)
 
 
 def _absolutize_code_ref(entry: dict[str, Any], key: str, base: Path) -> None:
@@ -642,16 +667,18 @@ def _build_cli_entries(
     missing = [
         name
         for name, block in blocks.items()
-        if block.cli == MCP_CLI and name not in built
+        if block.cli in SOURCE_CLIS and name not in built
     ]
     if missing:
         raise ValueError(
-            f"clis entries {missing!r} are built from their MCP "
-            "server: pass mcp_clis=await build_mcp_clis(config)"
+            f"clis entries {missing!r} are built from their server or "
+            "spec: pass source_clis=await build_source_clis(config)"
         )
     return {
         name: (
-            built[name] if block.cli == MCP_CLI else _cli_entry(name, block),
+            built[name]
+            if block.cli in SOURCE_CLIS
+            else _cli_entry(name, block),
             dict(block.config),
         )
         for name, block in blocks.items()
@@ -896,7 +923,7 @@ class WorkspaceConfig(BaseModel):
         return self
 
     def to_workspace_kwargs(
-        self, mcp_clis: Mapping[str, CLI] | None = None
+        self, source_clis: Mapping[str, CLI] | None = None
     ) -> dict[str, Any]:
         """Produce kwargs ready to splat into ``Workspace(**kwargs)``.
 
@@ -908,11 +935,13 @@ class WorkspaceConfig(BaseModel):
         the TypeScript ``configToWorkspaceArgs``, which is async.
 
         Args:
-            mcp_clis (Mapping[str, CLI] | None): the CLI each
-                ``cli: mcp`` entry became, from :func:`build_mcp_clis`.
+            source_clis (Mapping[str, CLI] | None): the CLI each
+                ``cli: mcp`` or ``cli: openapi`` entry became, from
+                :func:`build_source_clis`.
 
         Raises:
-            ValueError: a ``cli: mcp`` entry has no built CLI.
+            ValueError: a ``cli: mcp`` or ``cli: openapi`` entry has no
+                built CLI.
 
         Returns:
             dict[str, Any]: VFS instances, cache config, and
@@ -998,7 +1027,7 @@ class WorkspaceConfig(BaseModel):
             kwargs["secrets"] = self.secrets
 
         if self.clis is not None:
-            kwargs["clis"] = _build_cli_entries(self.clis, mcp_clis or {})
+            kwargs["clis"] = _build_cli_entries(self.clis, source_clis or {})
         return kwargs
 
     def kernel_mounts(self) -> dict[str, tuple[MountBackend, str | None]]:
@@ -1182,35 +1211,52 @@ async def resolve_secrets(config: "WorkspaceConfig") -> "WorkspaceConfig":
     return resolved
 
 
-async def build_mcp_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
-    """The CLI each ``cli: mcp`` entry becomes, read from its server.
+async def build_source_clis(config: "WorkspaceConfig") -> dict[str, CLI]:
+    """The CLI each ``cli: mcp`` or ``cli: openapi`` entry becomes.
 
     The second async step of the YAML loader, after
-    :func:`resolve_secrets`: an MCP CLI's subcommands are the server's
-    tools, so building one lists them over the network, held to the
-    config's ``network`` and any rule already bound. Mirrors the
-    TypeScript ``configToWorkspaceArgs``.
+    :func:`resolve_secrets`: an MCP CLI's subcommands are its server's
+    tools and an OpenAPI CLI's its spec's operations, so building one
+    reads them over the network (a spec given as a path is read from
+    disk), held to the config's ``network`` and any rule already bound.
+    Mirrors the TypeScript ``configToWorkspaceArgs``.
 
     Args:
         config (WorkspaceConfig): a config whose pointers are resolved.
 
     Raises:
-        ValidationError: an entry's config is not an MCPConfig.
+        ValidationError: an entry's config is not its CLI's config.
         MCPToolsError: a server could not be listed, its network refused
             it, or its tools cannot be made into a CLI.
+        OpenAPISpecError: a spec could not be read, its network refused
+            it, or it cannot be made into a CLI.
     """
     blocks = {
         name: block
         for name, block in (config.clis or {}).items()
-        if block.cli == MCP_CLI
+        if block.cli in SOURCE_CLIS
     }
     if not blocks:
         return {}
     rule = narrowed(network_bound(), config.network)
     return {
-        name: await run_with_network(rule, mcp.mcp_cli(block.config))
+        name: await run_with_network(rule, _source_cli(block))
         for name, block in blocks.items()
     }
+
+
+async def _source_cli(block: CLIBlock) -> CLI:
+    if block.cli == MCP_CLI:
+        return await mcp.mcp_cli(block.config)
+    spec = block.config.get("spec")
+    if not isinstance(spec, str) or spec.startswith(("http://", "https://")):
+        return await openapi.openapi_cli(block.config)
+    try:
+        async with aiofiles.open(spec, encoding="utf-8") as file:
+            text = await file.read()
+    except OSError as error:
+        raise OpenAPISpecError(f"cannot read the spec: {error}") from error
+    return await openapi.openapi_cli(block.config, load_document(text))
 
 
 def load_config(

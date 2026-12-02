@@ -132,6 +132,14 @@
         "MCP_URL"
       ]
     },
+    "openapi": {
+      "python": [
+        "OPENAPI_URL"
+      ],
+      "typescript": [
+        "OPENAPI_URL"
+      ]
+    },
     "linear": {
       "python": [
         "LINEAR_URL"
@@ -2758,6 +2766,60 @@
         "typescript-node"
       ],
       "service": "mcp",
+      "facet": "cli",
+      "cli_door": "yaml",
+      "clis": [
+        "items"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ]
+    },
+    {
+      "id": "cli-openapi",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "openapi",
+      "facet": "cli",
+      "clis": [
+        "items"
+      ],
+      "mounts": [
+        {
+          "path": "/scratch",
+          "vfs": "ram",
+          "backend": "memory"
+        }
+      ],
+      "profiles": {
+        "guarded": {
+          "commands": {
+            "items": {
+              "delete-item": {
+                "decision": "deny",
+                "reason": "deleting is off"
+              }
+            }
+          }
+        }
+      },
+      "sessions": {
+        "guarded": "guarded"
+      }
+    },
+    {
+      "id": "cli-openapi-yaml",
+      "hosts": [
+        "python",
+        "typescript-node"
+      ],
+      "service": "openapi",
       "facet": "cli",
       "cli_door": "yaml",
       "clis": [

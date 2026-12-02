@@ -1,0 +1,82 @@
+---
+title: From OpenAPI
+icon: code
+description: Install an API an OpenAPI 3 spec describes as one CLI, with Python or TypeScript.
+---
+
+An OpenAPI 3 spec's operations become one CLI: each operation is a
+subcommand that takes its parameters and body as one flat JSON object.
+Every selected operation needs a description; a summary alone is not
+enough, and a spec with an operation that has no description is refused
+whole.
+
+This installs the `licenses` and `meta` parts of GitHub's published spec,
+which need no token:
+
+```yaml workspace.yaml
+mounts:
+  /:
+    vfs: ram
+clis:
+  github:
+    cli: openapi
+    machine: in_process
+    config:
+      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+      base_url: https://api.github.com
+      tags: [licenses, meta]
+      headers:
+        User-Agent: my-agent
+```
+
+`mirage workspace create workspace.yaml` builds it on the server. In code,
+read the spec and register it on an existing `ws`:
+
+<Tabs>
+  <Tab title="Python" icon="/images/python-logo.svg">
+    ```python
+    from mirage import openapi_cli
+
+    config = {
+        "spec": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
+        "base_url": "https://api.github.com",
+        "tags": ["licenses", "meta"],
+        "headers": {"User-Agent": "my-agent"},
+    }
+    ws.register_cli("github", await openapi_cli(config), config)
+    ```
+  </Tab>
+  <Tab title="TypeScript" icon="/images/typescript-logo.svg">
+    ```typescript
+    import { openapiCli } from '@struktoai/mirage-node'
+
+    const config = {
+      spec: 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json',
+      base_url: 'https://api.github.com',
+      tags: ['licenses', 'meta'],
+      headers: { 'User-Agent': 'my-agent' },
+    }
+    ws.registerCli('github', await openapiCli(config), config)
+    ```
+  </Tab>
+</Tabs>
+
+The operation with operationId `licenses/get` (`GET /licenses/{license}`,
+summary "Get a license") becomes the subcommand `licenses-get`:
+
+```bash
+github --help
+github licenses-get --help
+github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+```
+
+## SDK guides
+
+<CardGroup cols={2}>
+  <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/openapi">
+    Spec options, how operations become commands, and what a spec must hold.
+  </Card>
+  <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/openapi">
+    Spec options, how operations become commands, and what a spec must hold.
+  </Card>
+</CardGroup>

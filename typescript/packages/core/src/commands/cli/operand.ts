@@ -14,7 +14,7 @@
 
 import { fsStrerror, isEnotdir, isMissingPath } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
-import type { PathSpec } from '../../types.ts'
+import type { JsonValue, PathSpec } from '../../types.ts'
 import type { Files } from '../../workspace/files.ts'
 
 /** The command's first operand, refused when absent or empty. */
@@ -22,6 +22,35 @@ export function firstText(texts: readonly string[], label: string): string {
   const value = texts[0]
   if (value === undefined || value === '') throw new Error(`${label} is required`)
   return value
+}
+
+/** Refuse a number too large for a double, which JSON.parse reads as Infinity, and a whole number past the largest safe integer, which it rounds. */
+function finite(_key: string, value: unknown): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new RangeError('not finite')
+  if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    throw new RangeError('past the largest safe integer')
+  }
+  return value
+}
+
+/**
+ * The one JSON object a leaf takes as its operand; `{}` without one. Throws
+ * an Error whose message is the reason alone: more than one operand, invalid
+ * JSON, or JSON that is not an object.
+ */
+export function jsonObject(texts: readonly string[]): Record<string, JsonValue> {
+  if (texts.length > 1) throw new Error('takes one JSON object')
+  let value: unknown
+  try {
+    value = texts.length > 0 ? JSON.parse(texts[0] ?? '', finite) : {}
+  } catch {
+    // The parser's own wording differs by host, so neither host prints it.
+    throw new Error('invalid JSON')
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('JSON must be an object')
+  }
+  return value as Record<string, JsonValue>
 }
 
 /**

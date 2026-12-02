@@ -33,7 +33,7 @@ from mirage.agents.hermes.constants import (
     ROUTED_SOURCES,
     SOURCE,
 )
-from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.specs import BUILTIN_CLI_SPECS
 from mirage.config import S3StoreBlock, WorkspaceConfig
 from mirage.secrets.config import EnvVar
@@ -44,7 +44,7 @@ from mirage.vfs.registry import REGISTRY, resolve_class, resolve_entry
 
 logger = logging.getLogger(__name__)
 
-BUILTIN_CLIS = frozenset({*BUILTIN_CLI_SPECS, MCP_CLI})
+BUILTIN_CLIS = frozenset({*BUILTIN_CLI_SPECS, *SOURCE_CLIS})
 
 SCOPE: ContextVar[Mapping[str, str] | None] = ContextVar(
     "mirage_hermes_secrets", default=None

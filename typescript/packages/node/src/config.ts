@@ -37,6 +37,7 @@ import {
 import type { SessionProfile } from '@struktoai/mirage-core/policy/profile'
 import { snakeToCamel } from '@struktoai/mirage-core/utils/normalize'
 import { isPlainObject } from '@struktoai/mirage-core/utils/records'
+import { NAME as OPENAPI_CLI } from '@struktoai/mirage-core/commands/cli/openapi/constants'
 import { compareCodePoints } from '@struktoai/mirage-core/utils/sort'
 import { parseConfigWithSchema } from '@struktoai/mirage-core/vfs/secrets'
 import type { WorkspaceStateStore } from '@struktoai/mirage-core/workspace/store/base'
@@ -47,6 +48,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 // The config loader is a workspace entry point of its own (the daemon
 // builds from here), so it arms the builtin secrets sources like the
 // node Workspace module does.
+import './core/openapi/yaml.ts'
 import './secrets/constants.ts'
 import { releaseNetwork, watchNetwork } from './io/network.ts'
 import { isModulePath, loadAttr, splitRef } from './utils/loader.ts'
@@ -149,6 +151,7 @@ export function absolutizeScripts(raw: Record<string, unknown>, base: string): v
       if (!isPlainObject(block)) continue
       absolutizeScriptKey(block, base)
       absolutizeCodeRef(block, 'cli', base)
+      absolutizeSpec(block, base)
     }
   }
   if (isPlainObject(raw.mounts)) {
@@ -176,6 +179,16 @@ function absolutizeScriptKey(entry: Record<string, unknown>, base: string): void
   const script = entry.script
   if (typeof script === 'string' && isScriptPath(script) && !isAbsolute(script.trim())) {
     entry.script = join(base, script.trim())
+  }
+}
+
+/** Rebase a `cli: openapi` entry's relative spec path onto `base`. */
+function absolutizeSpec(entry: Record<string, unknown>, base: string): void {
+  const config = entry.config
+  if (entry.cli !== OPENAPI_CLI || !isPlainObject(config)) return
+  const spec = config.spec
+  if (typeof spec === 'string' && !/^https?:\/\//.test(spec) && !isAbsolute(spec)) {
+    config.spec = join(base, spec)
   }
 }
 

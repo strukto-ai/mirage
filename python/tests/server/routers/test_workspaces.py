@@ -62,6 +62,7 @@ from mirage.workspace.snapshot.tar_io import write_tar
 from mirage.workspace.snapshot.utils import BLOB_REF_KEY
 from mirage.workspace.store import DiskWorkspaceStateStore
 from tests.fixtures.mcp_server import TOKEN, served_mcp
+from tests.fixtures.openapi_server import served_openapi
 
 # Every time the API reports: RFC 3339 in UTC to the millisecond.
 INSTANT = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"
@@ -755,7 +756,7 @@ async def test_get_verbose_internals_with_redis_cache():
             "cache": {
                 "type": "redis",
                 "url": os.environ["REDIS_URL"],
-                "key_prefix": "test:summary:",
+                "key_prefix": "test:description:",
             },
         },
     }
@@ -2542,6 +2543,34 @@ async def test_a_create_outside_its_network_never_reaches_the_server(
         assert r.status_code == 400
         assert "cannot list the server's tools" in r.json()["error"]["message"]
         assert fake.requests == []
+
+
+@pytest.mark.asyncio
+async def test_a_create_whose_openapi_spec_is_refused_answers_400(tmp_path):
+    app = build_app(idle_grace_seconds=10.0, state_root=tmp_path / "state")
+    async with (
+        served_openapi() as fake,
+        AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        body = _minimal_config()
+        body["config"]["clis"] = {
+            "items": {
+                "cli": "openapi",
+                "machine": "in_process",
+                "config": {
+                    "spec": fake.spec_url,
+                    "base_url": fake.url,
+                    "operations": ["nope"],
+                },
+            }
+        }
+        r = await client.post("/v1/workspaces", json=body)
+        assert r.status_code == 400
+        assert r.json()["error"]["message"].endswith(
+            "no operation named 'nope'"
+        )
 
 
 @pytest.mark.asyncio

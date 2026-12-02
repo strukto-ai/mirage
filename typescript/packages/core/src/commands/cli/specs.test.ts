@@ -108,6 +108,15 @@ describe('cli spec registry', () => {
   })
 })
 
+describe('the openapi name', () => {
+  it('is reserved for OpenAPI specs', () => {
+    expect(() => {
+      registerCliSpec(tree('openapi'))
+    }).toThrow(/openapiCli/)
+    expect(() => cliSpecFor('openapi')).toThrow(/openapiCli/)
+  })
+})
+
 describe('the mcp name', () => {
   it('is reserved for MCP servers', () => {
     expect(() => {

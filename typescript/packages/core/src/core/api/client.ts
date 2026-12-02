@@ -365,6 +365,8 @@ export interface ApiRequestOptions {
    * must still run once the call stopped, as aborting an upload does,
    * passes a bounded one of its own. */
   signal?: AbortSignal | undefined
+  /** Whether to follow a 3xx answer; `manual` hands it back as the answer. */
+  redirect?: RequestRedirect | undefined
 }
 
 /**
@@ -543,6 +545,7 @@ export async function apiRequest(
   for (;;) {
     const init: RequestInit = { method, headers: { ...headers } }
     if (signal !== undefined) init.signal = signal
+    if (options.redirect !== undefined) init.redirect = options.redirect
     if (options.json !== undefined) init.body = JSON.stringify(options.json)
     else if (options.body !== undefined) init.body = options.body
     let response: Response

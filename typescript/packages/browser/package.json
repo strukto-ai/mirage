@@ -59,7 +59,8 @@
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
-    "@struktoai/mirage-core": "workspace:*"
+    "@struktoai/mirage-core": "workspace:*",
+    "yaml": "^2.6.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.3.0",

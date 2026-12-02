@@ -12,6 +12,15 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { NAME as MCP_CLI } from './mcp/constants.ts'
+import { NAME as OPENAPI_CLI } from './openapi/constants.ts'
+
+/**
+ * The `cli:` names built from a remote source (an MCP server, an OpenAPI
+ * spec) rather than looked up, so the YAML loader builds them first.
+ */
+export const SOURCE_CLIS: ReadonlySet<string> = new Set([MCP_CLI, OPENAPI_CLI])
+
 // git prints usage errors at tree levels with exit 129; leaf spec errors
 // keep the GNU exit-2 machinery they already ride.
 export const USAGE_EXIT = 129

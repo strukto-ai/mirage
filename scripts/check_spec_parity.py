@@ -199,25 +199,23 @@ def check_shell_specs(trees: dict[str, dict[str, Any]]) -> list[str]:
     return failures
 
 
-def check_mcp_config(trees: dict[str, dict[str, Any]]) -> list[str]:
-    """Compare the fields a ``cli: mcp`` entry's config takes, per
-    model: which are required and the values an enum allows.
+def check_cli_config(trees: dict[str, dict[str, Any]], key: str) -> list[str]:
+    """Compare the fields a ``cli: mcp`` or ``cli: openapi`` entry's
+    config takes, per model: which are required and the values an enum
+    allows.
 
     Args:
         trees (dict[str, dict[str, Any]]): the generated host manifests.
+        key (str): the manifest key, ``mcp_config`` or ``openapi_config``.
     """
-    missing = [
-        host for host, tree in trees.items() if "mcp_config" not in tree
-    ]
+    missing = [host for host, tree in trees.items() if key not in tree]
     if missing:
-        return [f"mcp_config missing for {missing}; regenerate them"]
+        return [f"{key} missing for {missing}; regenerate them"]
     return [
         difference
         for host in ("node", "browser")
         for difference in cli_differences(
-            trees["python"]["mcp_config"],
-            trees[host]["mcp_config"],
-            f"mcp_config ({host})",
+            trees["python"][key], trees[host][key], f"{key} ({host})"
         )
     ]
 
@@ -1005,7 +1003,8 @@ def main() -> int:
     failures.extend(check_http_typescript())
     failures.extend(check_cli_specs(trees))
     failures.extend(check_shell_specs(trees))
-    failures.extend(check_mcp_config(trees))
+    failures.extend(check_cli_config(trees, "mcp_config"))
+    failures.extend(check_cli_config(trees, "openapi_config"))
     failures.extend(compare_variants(ts_variants))
     failures.extend(
         check_vfs_names(trees, language_only, expansions, unconstructible)

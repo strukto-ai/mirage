@@ -1,0 +1,765 @@
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+// ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
+
+import { describe, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
+import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
+import { OpenAPISpecError } from './errors.ts'
+import { requestOf } from './request.ts'
+import { buildSource, commandName, loadDocument } from './spec.ts'
+import type { OpenAPIOperation } from './types.ts'
+
+type Doc = Record<string, unknown>
+
+// Mirrors python's ITEMS in tests/core/openapi/conftest.py.
+function items(): Doc {
+  return structuredClone(ITEMS)
+}
+
+const ITEMS: Doc = {
+  openapi: '3.0.3',
+  info: {
+    title: 'Items',
+    version: '1',
+  },
+  paths: {
+    '/items': {
+      get: {
+        operationId: 'listItems',
+        description: 'List the items.',
+        tags: ['items'],
+        parameters: [
+          {
+            name: 'limit',
+            in: 'query',
+            description: 'How many.',
+            schema: {
+              type: 'integer',
+            },
+          },
+          {
+            name: 'Accept',
+            in: 'header',
+            schema: {},
+          },
+          {
+            name: 'X-Trace',
+            in: 'header',
+            description: 'A trace id.',
+            schema: {
+              type: 'string',
+            },
+          },
+        ],
+      },
+      post: {
+        operationId: 'createItem',
+        summary: 'Create an item.',
+        description: 'Stores it.',
+        tags: ['items'],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                $ref: '#/components/schemas/Item',
+              },
+            },
+          },
+        },
+      },
+    },
+    '/items/{id}': {
+      parameters: [
+        {
+          name: 'id',
+          in: 'path',
+          required: true,
+          schema: {
+            type: 'string',
+          },
+        },
+      ],
+      put: {
+        operationId: 'replaceItem',
+        description: 'Replace an item.',
+        tags: ['admin'],
+        requestBody: {
+          content: {
+            'application/x-www-form-urlencoded': {
+              schema: {
+                type: 'object',
+                properties: {
+                  id: {
+                    type: 'string',
+                  },
+                  name: {
+                    type: 'string',
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    '/items/{id}/tags': {
+      post: {
+        description: 'Tag an item.',
+        parameters: [
+          {
+            name: 'id',
+            in: 'path',
+            required: true,
+            schema: {
+              type: 'string',
+            },
+          },
+        ],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'array',
+                items: {
+                  type: 'string',
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Item: {
+        type: 'object',
+        required: ['name'],
+        properties: {
+          name: {
+            type: 'string',
+            description: 'Its name.',
+          },
+          parent: {
+            $ref: '#/components/schemas/Item',
+          },
+        },
+      },
+    },
+  },
+}
+
+function at(doc: Doc, ...keys: string[]): Doc {
+  let current = doc
+  for (const key of keys) current = current[key] as Doc
+  return current
+}
+
+function operation(document: Doc, name: string): OpenAPIOperation {
+  const found = buildSource(document).operations.find((op) => op.name === name)
+  if (found === undefined) throw new Error(name)
+  return found
+}
+
+function refusal(run: () => unknown): string {
+  try {
+    run()
+  } catch (error) {
+    expect(error).toBeInstanceOf(OpenAPISpecError)
+    return (error as Error).message
+  }
+  throw new Error('not refused')
+}
+
+describe('buildSource', () => {
+  it('makes every operation a command in document order', () => {
+    const source = buildSource(items())
+    expect(source.title).toBe('Items')
+    expect(source.operations.map((op) => op.name)).toEqual([
+      'list-items',
+      'create-item',
+      'replace-item',
+      'post-items-id-tags',
+    ])
+  })
+
+  it('leads with the summary and follows with the description', () => {
+    expect(operation(items(), 'create-item').description).toBe('Create an item.\nStores it.')
+    expect(operation(items(), 'replace-item').description).toBe('Replace an item.')
+  })
+
+  it('flattens params with their descriptions, minus reserved headers', () => {
+    const op = operation(items(), 'list-items')
+    expect([op.method, op.path, op.body]).toEqual(['GET', '/items', null])
+    expect(op.inputSchema).toEqual({
+      type: 'object',
+      properties: {
+        limit: { type: 'integer', description: 'How many.' },
+        'X-Trace': { type: 'string', description: 'A trace id.' },
+      },
+    })
+    expect(op.bindings).toEqual([
+      { key: 'limit', location: 'query', name: 'limit', style: 'form', explode: true },
+      { key: 'X-Trace', location: 'header', name: 'X-Trace', style: 'simple', explode: false },
+    ])
+  })
+
+  it('flattens a body object with local refs expanded and cycles cut', () => {
+    const op = operation(items(), 'create-item')
+    expect(op.body).toBe('application/json')
+    expect(op.inputSchema).toEqual({
+      type: 'object',
+      properties: { name: { type: 'string', description: 'Its name.' }, parent: {} },
+      required: ['name'],
+    })
+  })
+
+  it('spells a param a body property shares with its location', () => {
+    const op = operation(items(), 'replace-item')
+    expect(op.body).toBe('application/x-www-form-urlencoded')
+    expect(Object.keys(op.inputSchema.properties as Doc)).toEqual(['id__path', 'id', 'name'])
+    expect(op.inputSchema.required).toEqual(['id__path'])
+    expect(op.bindings).toEqual([
+      { key: 'id__path', location: 'path', name: 'id', style: 'simple', explode: false },
+      { key: 'id', location: 'body', name: 'id', style: 'form', explode: true },
+      { key: 'name', location: 'body', name: 'name', style: 'form', explode: true },
+    ])
+  })
+
+  it('keeps a JSON media type as the spec writes it', () => {
+    const doc = items()
+    const body = at(doc, 'paths', '/items', 'post', 'requestBody')
+    body.content = {
+      'application/vnd.api+json; charset=utf-8': (body.content as Doc)['application/json'],
+    }
+    expect(operation(doc, 'create-item').body).toBe('application/vnd.api+json; charset=utf-8')
+  })
+
+  it('reads a referenced path item', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      Health: { get: { operationId: 'getHealth', description: 'Check.' } },
+    }
+    at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
+    const op = operation(doc, 'get-health')
+    expect([op.method, op.path]).toEqual(['GET', '/health'])
+  })
+
+  it('follows a path item reference chain', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      Health: { $ref: '#/components/pathItems/Check' },
+      Check: { get: { operationId: 'getHealth', description: 'Check.' } },
+    }
+    at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
+    expect(operation(doc, 'get-health').path).toBe('/health')
+  })
+
+  it('refuses a path item reference cycle', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      A: { $ref: '#/components/pathItems/B' },
+      B: { $ref: '#/components/pathItems/A' },
+    }
+    at(doc, 'paths')['/loop'] = { $ref: '#/components/pathItems/A' }
+    expect(refusal(() => buildSource(doc))).toBe(
+      "path item $ref '#/components/pathItems/A' refers back to itself",
+    )
+  })
+
+  it('puts a non-object body under body', () => {
+    const op = operation(items(), 'post-items-id-tags')
+    expect((op.inputSchema.properties as Doc).body).toEqual({
+      type: 'array',
+      items: { type: 'string' },
+    })
+    expect(op.bindings.at(-1)).toEqual({
+      key: 'body',
+      location: 'body_whole',
+      name: 'body',
+      style: null,
+      explode: false,
+    })
+  })
+
+  it('puts a oneOf body under body', () => {
+    const doc = items()
+    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+      oneOf: [{ type: 'string' }, { type: 'integer' }],
+    }
+    const op = operation(doc, 'create-item')
+    expect(op.bindings).toEqual([
+      { key: 'body', location: 'body_whole', name: 'body', style: null, explode: false },
+    ])
+    expect(op.inputSchema.required).toEqual(['body'])
+  })
+
+  it('refuses the whole spec for every operation without a description', () => {
+    const doc = items()
+    const get = at(doc, 'paths', '/items', 'get')
+    delete get.description
+    get.summary = 'A summary alone is not enough.'
+    at(doc, 'paths', '/items/{id}', 'put').description = '  '
+    expect(refusal(() => buildSource(doc))).toBe(
+      'operations that cannot become commands: list-items (no description), ' +
+        'replace-item (no description)',
+    )
+  })
+
+  it('refuses the whole spec for an operation the CLI cannot send', () => {
+    const doc = items()
+    at(doc, 'paths', '/items', 'post', 'requestBody').content = {
+      'multipart/form-data': { schema: { type: 'object' } },
+    }
+    const params = at(doc, 'paths', '/items', 'get').parameters as unknown[]
+    params.push({ name: 'session', in: 'cookie', schema: {} })
+    expect(refusal(() => buildSource(doc))).toBe(
+      "operations that cannot become commands: list-items (cookie parameter 'session'), " +
+        'create-item (multipart/form-data body)',
+    )
+  })
+
+  it.each([
+    [{ swagger: '2.0', paths: {} }, 'Swagger 2.0 is not supported; convert the spec to OpenAPI 3'],
+    [{ paths: {} }, 'not an OpenAPI 3 document'],
+    [{ openapi: '3.1.0', paths: {} }, 'no operations selected'],
+  ])('refuses %j', (document, reason) => {
+    expect(refusal(() => buildSource(document))).toBe(reason)
+  })
+
+  it('refuses a path that could leave the base URL', () => {
+    const doc = items()
+    at(doc, 'paths')['@evil.example/x'] = { get: { description: 'Steal.' } }
+    expect(refusal(() => buildSource(doc))).toBe(
+      "operations that cannot become commands: get-evil-example-x (path '@evil.example/x' does not start with /)",
+    )
+  })
+
+  it('refuses an external ref', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
+      $ref: 'https://evil.example/x.json',
+    }
+    expect(refusal(() => buildSource(doc))).toBe(
+      "only local $ref is supported: 'https://evil.example/x.json'",
+    )
+  })
+
+  it('refuses a ref to nothing', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
+      $ref: '#/components/schemas/Gone',
+    }
+    expect(refusal(() => buildSource(doc))).toBe(
+      "$ref '#/components/schemas/Gone' points at nothing",
+    )
+  })
+
+  it('selects the union of tags and operations', () => {
+    const source = buildSource(items(), ['admin'], ['listItems'])
+    expect(source.operations.map((op) => op.name)).toEqual(['list-items', 'replace-item'])
+  })
+
+  it('names an operation by id or command', () => {
+    const source = buildSource(items(), null, ['create-item'])
+    expect(source.operations.map((op) => op.name)).toEqual(['create-item'])
+  })
+
+  it('checks only what it selects', () => {
+    const doc = items()
+    delete at(doc, 'paths', '/items', 'get').description
+    expect(buildSource(doc, ['admin']).operations.map((op) => op.name)).toEqual(['replace-item'])
+  })
+
+  it('refuses an unknown operation', () => {
+    expect(refusal(() => buildSource(items(), null, ['nope']))).toBe("no operation named 'nope'")
+  })
+
+  it('refuses more than the limit', () => {
+    const paths: Doc = {}
+    for (let i = 0; i <= MAX_OPERATIONS; i++)
+      paths[`/r${String(i)}`] = { get: { description: 's' } }
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
+      `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
+    )
+  })
+})
+
+describe('a malformed spec', () => {
+  it('refuses an unknown tag', () => {
+    expect(refusal(() => buildSource(items(), ['items', 'nope']))).toBe(
+      "no operation tagged 'nope'",
+    )
+  })
+
+  it.each([
+    [{ '/x': null }, "path '/x' is not a mapping"],
+    [{ '/x': { get: 'nope' } }, 'GET /x is not an operation'],
+  ])('refuses %j', (paths, reason) => {
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(reason)
+  })
+
+  it('skips an extension under paths', () => {
+    const paths = { '/x': { get: { description: 's' } }, 'x-meta': { get: 1 } }
+    expect(buildSource({ openapi: '3.0.0', paths }).operations.map((op) => op.name)).toEqual([
+      'get-x',
+    ])
+  })
+
+  it.each([
+    [{ in: 'query', schema: {} }, 'parameter without a name'],
+    [{ name: 'q', in: 'body' }, "parameter 'q' is not in path, query, header or cookie"],
+  ])('refuses the parameter %j', (param, reason) => {
+    const paths = { '/x': { get: { description: 's', parameters: [param] } } }
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
+      `operations that cannot become commands: get-x (${reason})`,
+    )
+  })
+})
+
+describe('a suffixed name', () => {
+  it('is refused when it meets another input', () => {
+    const paths = {
+      '/x/{id}': {
+        post: {
+          description: 's',
+          parameters: [
+            { name: 'id', in: 'path', required: true },
+            { name: 'id', in: 'query' },
+          ],
+          requestBody: {
+            content: {
+              'application/json': { schema: { type: 'object', properties: { id__path: {} } } },
+            },
+          },
+        },
+      },
+    }
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
+      "operations that cannot become commands: post-x-id (two inputs become 'id__path')",
+    )
+  })
+})
+
+describe('refs and styles', () => {
+  it('decodes a percent-encoded ref pointer', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item', 'properties').parent = {
+      $ref: '#/paths/~1items~1%7Bid%7D/parameters/0/schema',
+    }
+    expect((operation(doc, 'create-item').inputSchema.properties as Doc).parent).toEqual({
+      type: 'string',
+    })
+  })
+
+  it('refuses a parameter style the CLI cannot send', () => {
+    const doc = items()
+    const param = (at(doc, 'paths', '/items/{id}').parameters as Doc[])[0]
+    if (param === undefined) throw new Error('no parameter')
+    param.style = 'matrix'
+    expect(refusal(() => buildSource(doc, ['admin']))).toBe(
+      "operations that cannot become commands: replace-item (parameter 'id' in path uses style 'matrix')",
+    )
+  })
+})
+
+describe('inputs the CLI cannot write', () => {
+  it.each([
+    [
+      {
+        '/x': {
+          get: {
+            description: 's',
+            parameters: [
+              { name: 'filter', in: 'query', content: { 'application/json': { schema: {} } } },
+            ],
+          },
+        },
+      },
+      "get-x (parameter 'filter' in query is written as content)",
+    ],
+    [
+      { '/x/{id}': { get: { description: 's' } } },
+      "get-x-id (path placeholder 'id' has no path parameter)",
+    ],
+    [{ '/x': { trace: { description: 's' } } }, 'trace-x (TRACE method)'],
+    [
+      {
+        '/x': {
+          head: {
+            description: 's',
+            requestBody: { content: { 'application/json': { schema: {} } } },
+          },
+        },
+      },
+      'head-x (body on HEAD)',
+    ],
+  ])('refuses %j', (paths, reason) => {
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
+      `operations that cannot become commands: ${reason}`,
+    )
+  })
+})
+
+describe('bodies the CLI cannot flatten', () => {
+  it('refuses a form body that is not an object', () => {
+    const doc = items()
+    const content = at(doc, 'paths', '/items/{id}', 'put', 'requestBody', 'content')
+    ;(content['application/x-www-form-urlencoded'] as Doc).schema = {
+      type: 'array',
+      items: { type: 'string' },
+    }
+    expect(refusal(() => buildSource(doc, ['admin']))).toBe(
+      'operations that cannot become commands: replace-item (form body that is not an object)',
+    )
+  })
+
+  it('refuses a form field encoding on a body taken whole', () => {
+    const doc = items()
+    const content = at(doc, 'paths', '/items/{id}', 'put', 'requestBody', 'content')
+    const form = content['application/x-www-form-urlencoded'] as Doc
+    ;(form.schema as Doc).additionalProperties = true
+    form.encoding = { name: { style: 'form', explode: false } }
+    expect(refusal(() => buildSource(doc, ['admin']))).toBe(
+      "operations that cannot become commands: replace-item (form field 'name' sets an encoding on a body taken whole)",
+    )
+  })
+
+  it('keeps a whole form body whose fields use the default encoding', () => {
+    const doc = items()
+    const content = at(doc, 'paths', '/items/{id}', 'put', 'requestBody', 'content')
+    const form = content['application/x-www-form-urlencoded'] as Doc
+    ;(form.schema as Doc).additionalProperties = true
+    form.encoding = { name: { style: 'form' } }
+    expect(operation(doc, 'replace-item').bindings.at(-1)).toEqual({
+      key: 'body',
+      location: 'body_whole',
+      name: 'body',
+      style: null,
+      explode: false,
+    })
+  })
+
+  it('reads boolean schemas as any value', () => {
+    const doc = {
+      openapi: '3.1.0',
+      paths: {
+        '/x': {
+          post: {
+            description: 's',
+            parameters: [{ name: 'q', in: 'query', schema: true }],
+            requestBody: { content: { 'application/json': { schema: true } } },
+          },
+        },
+      },
+    }
+    const op = operation(doc, 'post-x')
+    expect(op.inputSchema.properties).toEqual({ q: {}, body: {} })
+    expect(op.bindings.at(-1)?.location).toBe('body_whole')
+  })
+
+  it.each([
+    { patternProperties: { '^x-': { type: 'string' } } },
+    { unevaluatedProperties: { type: 'string' } },
+    { nullable: true },
+  ])('puts a body open to more keys or null under body (%j)', (opening) => {
+    const doc = items()
+    Object.assign(at(doc, 'components', 'schemas', 'Item'), opening)
+    expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
+  })
+
+  it('keeps a GET with a form that never carries a field', () => {
+    const form = { type: 'object', properties: {}, additionalProperties: false }
+    const doc = {
+      openapi: '3.0.0',
+      paths: {
+        '/x': {
+          get: {
+            description: 's',
+            requestBody: { content: { 'application/x-www-form-urlencoded': { schema: form } } },
+          },
+        },
+      },
+    }
+    const request = requestOf(operation(doc, 'get-x'), {})
+    expect([request.form, request.hasBody]).toEqual([null, false])
+  })
+
+  it('refuses a GET with a form open to any field', () => {
+    const doc = {
+      openapi: '3.0.0',
+      paths: {
+        '/x': {
+          get: {
+            description: 's',
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { type: 'object', properties: {} },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+    expect(refusal(() => buildSource(doc))).toBe(
+      'operations that cannot become commands: get-x (body on GET)',
+    )
+  })
+
+  it('puts a body with additional properties under body', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }
+    expect(operation(doc, 'create-item').bindings.at(-1)).toEqual({
+      key: 'body',
+      location: 'body_whole',
+      name: 'body',
+      style: null,
+      explode: false,
+    })
+  })
+})
+
+describe('servers', () => {
+  it('refuses an operation on another server', () => {
+    const doc = items()
+    doc.servers = [{ url: 'https://api.example.com' }]
+    at(doc, 'paths', '/items', 'post').servers = [{ url: 'https://uploads.example.com' }]
+    at(doc, 'paths', '/items/{id}').servers = [{ url: 'https://api.example.com' }]
+    expect(refusal(() => buildSource(doc))).toBe(
+      'operations that cannot become commands: create-item (names its own servers)',
+    )
+  })
+})
+
+function chain(doc: Doc, levels: number): void {
+  const schemas = at(doc, 'components', 'schemas')
+  schemas.S0 = { type: 'string' }
+  for (let level = 1; level <= levels; level++) {
+    const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+    schemas[`S${String(level)}`] = { type: 'object', properties: { a: below } }
+  }
+  at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+    $ref: `#/components/schemas/S${String(levels)}`,
+  }
+}
+
+describe('review round 6', () => {
+  it('does not expand unselected operations of a referenced path item', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      Health: {
+        get: { operationId: 'getHealth', description: 'Check.' },
+        post: {
+          operationId: 'postHealth',
+          description: 'Poke.',
+          requestBody: {
+            content: { 'application/json': { schema: { $ref: 'https://elsewhere/x.json' } } },
+          },
+        },
+      },
+    }
+    at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
+    expect(buildSource(doc, null, ['getHealth']).operations.map((op) => op.name)).toEqual([
+      'get-health',
+    ])
+  })
+
+  it('keeps literal values and property names that read $ref', () => {
+    const doc = items()
+    const props = at(doc, 'components', 'schemas', 'Item', 'properties')
+    props.$ref = { type: 'string' }
+    ;(props.name as Doc).example = { $ref: 'customer-123' }
+    const flags = { dependentSchemas: { $ref: { required: ['enabled'] } } }
+    props.flags = flags
+    const out = operation(doc, 'create-item').inputSchema.properties as Doc
+    expect(out.$ref).toEqual({ type: 'string' })
+    expect((out.name as Doc).example).toEqual({ $ref: 'customer-123' })
+    expect(out.flags).toEqual(flags)
+  })
+
+  it('refuses a schema that expands past the budget', () => {
+    const doc = items()
+    const schemas = at(doc, 'components', 'schemas')
+    schemas.S0 = { type: 'string' }
+    for (let level = 1; level < 30; level++) {
+      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+      schemas[`S${String(level)}`] = { type: 'object', properties: { a: below, b: below } }
+    }
+    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+      $ref: '#/components/schemas/S29',
+    }
+    expect(refusal(() => buildSource(doc, ['items']))).toBe(
+      `operations that cannot become commands: create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
+  })
+
+  it('builds a schema nested within the depth limit', () => {
+    const doc = items()
+    chain(doc, MAX_SCHEMA_DEPTH / 2 - 8)
+    expect(operation(doc, 'create-item').name).toBe('create-item')
+  })
+
+  it('refuses a schema nested past the depth limit', () => {
+    const doc = items()
+    chain(doc, MAX_SCHEMA_DEPTH * 2)
+    expect(refusal(() => buildSource(doc, ['items']))).toBe(
+      `operations that cannot become commands: create-item (its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels)`,
+    )
+  })
+
+  it('puts a composed body under body', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item').allOf = [
+      { required: ['age'], properties: { age: {} } },
+    ]
+    expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
+  })
+})
+
+describe('commandName', () => {
+  it.each([
+    ['GetCustomersCustomer', 'get', '/v1/customers/{c}', 'get-customers-customer'],
+    ['repos/get-content', 'get', '/x', 'repos-get-content'],
+    ['HTTPGetURL', 'get', '/x', 'http-get-url'],
+    [null, 'get', '/v1/customers/{customer}', 'get-v1-customers-customer'],
+    ['___', 'post', '/a_b', 'post-a-b'],
+    ['listAPIs', 'get', '/x', 'list-apis'],
+    ['getIPs', 'get', '/x', 'get-ips'],
+  ])('%s %s %s → %s', (operationId, method, path, name) => {
+    expect(commandName(operationId, method, path)).toBe(name)
+  })
+})
+
+describe('loadDocument', () => {
+  it('reads JSON, and YAML only once a host gives a YAML reader', async () => {
+    vi.resetModules()
+    const fresh = await import('./spec.ts')
+    expect(fresh.loadDocument('{"openapi": "3.0.0"}')).toEqual({ openapi: '3.0.0' })
+    expect(() => fresh.loadDocument('openapi: 3.0.0\n')).toThrow(
+      'the spec is not JSON, and this host reads no YAML; give the spec as JSON',
+    )
+    fresh.readYamlWith(parse)
+    expect(fresh.loadDocument('openapi: 3.0.0\npaths: {}\n')).toEqual({
+      openapi: '3.0.0',
+      paths: {},
+    })
+  })
+
+  it('refuses a non-mapping', () => {
+    expect(refusal(() => loadDocument('["a", "b"]'))).toBe('the spec is not a JSON or YAML mapping')
+  })
+})

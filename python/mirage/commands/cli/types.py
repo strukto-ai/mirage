@@ -29,6 +29,7 @@ from mirage.commands.spec.types import (
     FlagValue,
     WordKind,
 )
+from mirage.core.openapi.types import OpenAPISource
 from mirage.runtime.constants import HOST, IN_PROCESS, SCRIPT_MACHINES
 from mirage.runtime.types import ScriptSource
 from mirage.types import Limit, PathSpec
@@ -141,6 +142,8 @@ class CLI:
             machine; None for the first that speaks its language.
         mcp (MCPSource | None): the MCP tool list the tree was built
             from, so a snapshot rebuilds it without the server.
+        openapi (OpenAPISource | None): the operations the tree was
+            built from, so a snapshot rebuilds it without the spec.
     """
 
     spec: CommandSpec
@@ -151,6 +154,7 @@ class CLI:
     machine: str = IN_PROCESS
     runtime: str | None = None
     mcp: MCPSource | None = None
+    openapi: OpenAPISource | None = None
     vfs_only: bool = False
 
     def __post_init__(self) -> None:
@@ -203,6 +207,8 @@ def _validate_cli(cli: CLI) -> None:
     name = cli.spec.name
     if cli.script is not None and cli.mcp is not None:
         raise ValueError(f"cli {name!r}: an MCP tree takes no script")
+    if cli.script is not None and cli.openapi is not None:
+        raise ValueError(f"cli {name!r}: an OpenAPI tree takes no script")
     if cli.script is not None:
         if cli.spec.subcommands:
             raise ValueError(

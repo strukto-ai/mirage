@@ -20,11 +20,11 @@ from mirage.commands.cli.mcp.call import call_tool, causes, command_name
 from mirage.commands.cli.mcp.constants import NAME
 from mirage.commands.cli.mcp.errors import MCPToolsError
 from mirage.commands.cli.mcp.types import MCPSource, MCPTool
+from mirage.commands.cli.source import command_clash, json_leaf
 from mirage.commands.cli.types import CLI, CLIHandler
-from mirage.commands.spec.types import Argument, CommandSpec
+from mirage.commands.spec.types import CommandSpec
 from mirage.core.mcp.config import MCPConfig
 from mirage.core.mcp.constants import MAX_TOOLS
-from mirage.core.render.json import compact_json_text
 from mirage.types import JsonValue
 
 
@@ -43,19 +43,11 @@ def check_names(tools: Sequence[MCPTool]) -> None:
         raise MCPToolsError("the server lists no tools")
     if len(tools) > MAX_TOOLS:
         raise MCPToolsError(f"the server lists more than {MAX_TOOLS} tools")
-    seen: dict[str, str] = {}
-    for tool in tools:
-        command = command_name(tool.name)
-        if command.startswith("-"):
-            raise MCPToolsError(
-                f"tool {tool.name!r} would become the option {command!r}"
-            )
-        if command in seen:
-            raise MCPToolsError(
-                f"tools {seen[command]!r} and {tool.name!r} "
-                f"both become {command!r}"
-            )
-        seen[command] = tool.name
+    clash = command_clash(
+        [(tool.name, command_name(tool.name)) for tool in tools], "tool"
+    )
+    if clash is not None:
+        raise MCPToolsError(clash)
 
 
 def leaf(tool: MCPTool) -> CommandSpec:
@@ -64,17 +56,11 @@ def leaf(tool: MCPTool) -> CommandSpec:
     Args:
         tool (MCPTool): the tool.
     """
-    first, _, rest = tool.description.strip().partition("\n")
-    schema = compact_json_text(tool.input_schema)
-    return CommandSpec(
-        name=command_name(tool.name),
-        description=first,
-        epilog=f"{rest.strip()}\n\nJSON arguments (schema):\n{schema}".lstrip(),
-        arguments=(
-            Argument(
-                "JSON", nargs="?", help="the tool's arguments as one object"
-            ),
-        ),
+    return json_leaf(
+        command_name(tool.name),
+        tool.description,
+        tool.input_schema,
+        "the tool's arguments as one object",
     )
 
 
