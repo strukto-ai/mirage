@@ -27,7 +27,7 @@ from collections.abc import (
 )
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from mirage.cache.staged.stage import Stage
 from mirage.cache.types import CacheInvalidator, Measured, WriteContext
@@ -301,6 +301,10 @@ class Caller:
     preferred_machine: str | None = None
     joins_errors: bool = False
     copied_from: set[str] | None = None
+    # Every field read at once, and each slot's setter, for a copy; set
+    # once the class exists.
+    _read: ClassVar[Callable[[Caller], tuple[Any, ...]]]
+    _writes: ClassVar[tuple[Callable[[Caller, Any], None], ...]]
 
     @property
     def visibility(self) -> Visibility | None:
@@ -321,16 +325,15 @@ class Caller:
             changes (Mapping[str, Any]): the fields to set.
         """
         new = object.__new__(Caller)
-        for write, value in zip(_CALLER_SETTERS, _read_caller(self)):
+        for write, value in zip(Caller._writes, Caller._read(self)):
             write(new, value)
         for name, value in changes.items():
             object.__setattr__(new, name, value)
         return new
 
 
-# Every field of a caller read at once, and each slot's setter, for a copy.
-_read_caller = operator.attrgetter(*Caller.__slots__)
-_CALLER_SETTERS = tuple(
+Caller._read = operator.attrgetter(*Caller.__slots__)
+Caller._writes = tuple(
     getattr(Caller, name).__set__ for name in Caller.__slots__
 )
 
@@ -427,8 +430,8 @@ def reset_caller(token: CallerToken) -> None:
         name: value
         for name, value, now in zip(
             Caller.__slots__,
-            _read_caller(token.before),
-            _read_caller(token.after),
+            Caller._read(token.before),
+            Caller._read(token.after),
         )
         if now is not value
     }

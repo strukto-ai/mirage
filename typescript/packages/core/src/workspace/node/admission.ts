@@ -800,9 +800,10 @@ export async function admitTest(
 /**
  * The gate's answer, asked dry as the command path asks it, about a `[` or
  * `test` the shell evaluates inside a loop; null where the test takes the
- * command path whatever the gate says: the builtin does not answer to the
- * name where the line is placed, a machine is named for it, or a post method
- * watches a command's run. A test the gate answers nothing runs in the loop;
+ * command path whatever the gate says: the session holds an alias, which may
+ * rewrite it, the builtin does not answer to the name where the line is
+ * placed, a machine is named for it, or a post method watches a command's
+ * run. A test the gate answers nothing runs in the loop;
  * one it answers runs as a command, whose gate reads this answer rather than
  * asking again (`admit`'s `gated`). `words` are the words after its name,
  * expanded, as the command takes them (`]` included). Mirrors Python's
@@ -817,6 +818,8 @@ export async function loopTestGate(
   claimant: Claimant | null,
   routing: RouteDecision<Runtime> | undefined,
 ): Promise<[CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null> {
+  if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
+    return null
   if ((routing?.machine ?? null) !== null) return null
   if (lookup(name, session, registry, routing) !== Consumer.SESSION) return null
   const policies = registry.policies

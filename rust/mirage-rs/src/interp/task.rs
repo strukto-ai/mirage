@@ -71,7 +71,13 @@ pub enum Answer {
         now_us: i64,
     },
     Path(Vec<u8>, Option<u32>),
-    Resumed,
+    /// The host let others run. `now_us` is the time it went on at, in
+    /// epoch microseconds (0 for none), and `waiting` whether something
+    /// waits for the host to run the next statement (a signal's trap).
+    Resumed {
+        now_us: i64,
+        waiting: bool,
+    },
     /// The subscript's text, None when the host failed, and the shell it
     /// held meanwhile.
     Subscripted {
@@ -83,11 +89,12 @@ pub enum Answer {
         shell: Box<Shell>,
         ran: Ran,
     },
-    /// Whether a test may run inside its loop, and the shell the host held
+    /// Whether a test may run inside its loop, None when the host failed
+    /// to say, which stops the construct, and the shell the host held
     /// meanwhile.
     Admitted {
         shell: Box<Shell>,
-        admitted: bool,
+        admitted: Option<bool>,
     },
     /// The host could not do it; the operation stops with this.
     Failed(Fault),
@@ -211,7 +218,7 @@ impl Host for Line {
             })
             .await
         {
-            Answer::Resumed => Ok(()),
+            Answer::Resumed { .. } => Ok(()),
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no resumption")),
         }
@@ -251,10 +258,34 @@ impl Runs for Line {
                 admitted,
             } => {
                 *shell = *back;
-                Ok(admitted)
+                admitted.ok_or(Fault::Host("the host failed a test's admission"))
             }
             Answer::Failed(fault) => Err(fault),
             _ => Err(Fault::Host("an answer that is no admission")),
+        }
+    }
+
+    async fn turn(&mut self, shell: &mut Shell) -> Result<bool, Fault> {
+        let due = {
+            let mut slot = self.slot.borrow_mut();
+            slot.slices += 1;
+            slot.slices % PAUSE_SLICES == 0
+        };
+        if !due {
+            return Ok(false);
+        }
+        match self
+            .ask(Ask::Pause {
+                view: shell.vars.fork(),
+            })
+            .await
+        {
+            Answer::Resumed { now_us, waiting } => {
+                shell.vars.set_now(now_us);
+                Ok(waiting)
+            }
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no resumption")),
         }
     }
 }

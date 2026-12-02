@@ -200,7 +200,9 @@ async def drive(
                         task.answer_ran, ask[1], 0, "stop", 0, False
                     )
                 case "admit":
-                    failed = partial(task.answer_admitted, ask[1], False)
+                    # A host that failed to say stops the construct, as a
+                    # failed run does, with the shell back.
+                    failed = partial(task.answer_admitted, ask[1], None)
                 case _:
                     failed = task.answer_failed
             answer: Callable[[], None] = failed
@@ -260,7 +262,15 @@ async def drive(
                     case ("pause", _):
                         await task_turn()
                         await while_paused()
-                        answer = task.answer_resumed
+                        # The clock it goes on at, and whether a signal's
+                        # trap waits for the next statement to end.
+                        session = host.session
+                        answer = partial(
+                            task.answer_resumed,
+                            int(system_now() * MICROS),
+                            bool(session.pending_signals)
+                            and not session.signal_trap_running,
+                        )
             except BaseException as exc:
                 failure = exc
                 answer = failed

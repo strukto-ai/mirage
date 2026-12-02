@@ -1328,6 +1328,20 @@ describe("a loop's test", () => {
     expect(seen).toEqual([words])
   })
 
+  // bash rewrites `test` and `[` an alias names, inside a loop as anywhere:
+  // the loop leaves them to the command path.
+  it('runs an aliased test as its alias', async () => {
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    await w.shell('shopt -s expand_aliases; alias test=false; alias [=false')
+    const ran = await w.shell(
+      'for i in 1; do test x; done; echo "test:$?"; ' +
+        'for i in 1; do [ x ]; done; echo "bracket:$?"; ' +
+        'i=0; while test $i -lt 2; do i=$((i+1)); done; echo "loop:$i"',
+    )
+    expect(DEC.decode(await materialize(ran.stdout))).toBe('test:1\nbracket:1\nloop:0\n')
+  })
+
   it('asks a policy once about each test a loop runs', async () => {
     // The loop evaluates a test the gate answers nothing; one it refuses runs
     // as a command, whose gate reads the answer the loop got.

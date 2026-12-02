@@ -33,6 +33,7 @@ function node(text: string, nextSibling: TSNodeLike | null = null): TSNodeLike {
 }
 
 const noLine = (): Promise<IOResult> => Promise.reject(new Error('nothing to run'))
+const noTest = (): Promise<boolean> => Promise.resolve(false)
 
 function bareDeps(): ExecuteNodeDeps {
   const registry = new MountRegistry({ '/ram': new RAMVFS() }, MountMode.WRITE)
@@ -71,6 +72,8 @@ describe('handleWhile', () => {
       new EvaluationContext(s),
       noLine,
       null,
+      false,
+      noTest,
     )
     expect([turns, io.exitCode]).toEqual([1, 1])
   })
@@ -93,6 +96,8 @@ describe('handleWhile', () => {
       new EvaluationContext(s),
       noLine,
       null,
+      false,
+      noTest,
     )
     expect(turns).toBe(10002)
     expect((await materialize(io.stderr)).byteLength).toBe(0)

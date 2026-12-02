@@ -436,8 +436,8 @@ class _ConstructHost(ExpandHost):
             the nodes it names belong to.
         whole_tests (bool): a test's whole result joins the construct's
             rather than its stderr alone.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself, bound to the walk; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself,
+            bound to the walk.
     """
 
     def __init__(
@@ -449,7 +449,7 @@ class _ConstructHost(ExpandHost):
         call_stack: CallStack | None,
         word: TSNodeLike | None,
         whole_tests: bool,
-        admit_test: TestAdmit | None,
+        admit_test: TestAdmit,
     ) -> None:
         super().__init__(context, execute_fn, call_stack, word)
         self.body = body
@@ -488,8 +488,6 @@ class _ConstructHost(ExpandHost):
             words (list[str]): its words, expanded.
             node (ShellNode): the test's statement.
         """
-        if self.admit_test is None:
-            return False
         statement = self.tests.get(node.id)
         if statement is None:
             statement = node if self.held is None else self.held.wrap(node)
@@ -565,10 +563,10 @@ async def _run_construct(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
+    admit_test: TestAdmit,
     word: TSNodeLike | None = None,
     whole_tests: bool = False,
     framed: bool = True,
-    admit_test: TestAdmit | None = None,
 ) -> _ConstructHost:
     """Run a compound command on the session's shell, which picks each
     list and hands it here to run.
@@ -580,12 +578,11 @@ async def _run_construct(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
         word (TSNodeLike | None): a word of the construct, for the nodes
             its expansions name.
         whole_tests (bool): a test's whole result joins the construct's.
         framed (bool): the shell reads the session as the construct goes.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
 
     Returns:
         The host holding what the lists wrote.
@@ -673,7 +670,7 @@ async def handle_if(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit | None = None,
+    admit_test: TestAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``if``: each test in turn, then the branch the first passing
     one opens, or the ``else``.
@@ -685,8 +682,7 @@ async def handle_if(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
     """
     lists = [else_body or []]
     pairs: list[tuple[int, int]] = []
@@ -716,7 +712,7 @@ async def handle_for(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit | None = None,
+    admit_test: TestAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``for``: bash keeps ``for f in sub/*.txt`` matches relative,
     so the variable takes each word as typed, and keeps the last.
@@ -730,8 +726,7 @@ async def handle_for(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
     """
     words = [word_text(value) for value in values]
     host = await _run_construct(
@@ -755,8 +750,8 @@ async def handle_while(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    until: bool = False,
-    admit_test: TestAdmit | None = None,
+    until: bool,
+    admit_test: TestAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``while`` or ``until``.
 
@@ -768,8 +763,7 @@ async def handle_while(
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
         until (bool): stop when the condition holds.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
     """
     host = await _run_construct(
         lambda shell: shell.run_while(
@@ -838,7 +832,7 @@ async def handle_cfor(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit | None = None,
+    admit_test: TestAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run bash's C-style for: ((init; cond; update)) around a body.
 
@@ -850,8 +844,7 @@ async def handle_cfor(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
     """
     slots = [_slot(expr) for expr in exprs]
     word = next((expr[0] for expr in exprs if expr), None)
@@ -877,7 +870,7 @@ async def handle_case(
     context: EvaluationContext,
     execute_fn: Callable[..., Any],
     call_stack: CallStack | None,
-    admit_test: TestAdmit | None = None,
+    admit_test: TestAdmit,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run the first arm whose pattern matches ``word``, and after it
     the arms its terminator reaches: ``;&`` falls into the next arm's
@@ -890,8 +883,7 @@ async def handle_case(
         context (EvaluationContext): the evaluation.
         execute_fn (Callable[..., Any]): evaluator for nested lines.
         call_stack (CallStack | None): shell call stack.
-        admit_test (TestAdmit | None): admits a test the shell evaluates
-            itself; None runs every test here.
+        admit_test (TestAdmit): admits a test the shell evaluates itself.
     """
     lists = [body for _, body, _ in items]
     arms = [

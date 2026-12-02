@@ -1,4 +1,10 @@
-from mirage.policy.types import CommandContext, Deny, Occurrence
+from mirage.policy.types import (
+    Claimant,
+    CommandContext,
+    Deny,
+    HandOff,
+    Occurrence,
+)
 from mirage.workspace.frame import DryGate, ExecutionFrame
 
 
@@ -19,15 +25,18 @@ def test_a_dry_gate_answers_its_own_command_once():
         deny,
         (deny,),
     )
-    at = Occurrence(None, "[ a ]", 0, 5)
+    line = HandOff()
+    at = Claimant(line, Occurrence(None, "[ a ]", 0, 5))
     frame = ExecutionFrame()
     frame.dry_gate = DryGate(("[", "a", "]"), at, answer)
-    same = Occurrence(None, "[ a ]", 0, 5)
+    same = Claimant(line, Occurrence(None, "[ a ]", 0, 5))
     assert frame.take_dry_gate(("[", "a", "]"), same) == answer
     assert frame.take_dry_gate(("[", "a", "]"), at) is None
+    elsewhere = Claimant(line, Occurrence(None, "[ a ]; [ a ]", 7, 12))
     for command, place in (
         (("[", "b", "]"), at),
-        (("[", "a", "]"), Occurrence(None, "[ a ]; [ a ]", 7, 12)),
+        (("[", "a", "]"), elsewhere),
+        (("[", "a", "]"), None),
     ):
         frame.dry_gate = DryGate(("[", "a", "]"), at, answer)
         assert frame.take_dry_gate(command, place) is None

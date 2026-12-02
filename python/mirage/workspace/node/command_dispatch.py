@@ -1144,8 +1144,7 @@ async def _run_argv(
                 cancel=cancel,
                 claimant=claimant,
                 gated=context.frame.take_dry_gate(
-                    (name, *argv.args),
-                    claimant.occurrence if claimant is not None else None,
+                    (name, *argv.args), claimant
                 ),
             )
             if isinstance(verdict, Refused):

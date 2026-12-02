@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { CommandContext, Deny, Occurrence } from '../policy/types.ts'
+import type { Claimant, CommandContext, Deny, HandOff, Occurrence } from '../policy/types.ts'
 import { ExecutionFrame } from './frame.ts'
 
 it('forks a frame that keeps the abort signal and shares nothing else', () => {
@@ -22,16 +22,20 @@ it('answers a dry gate to its own command once', () => {
   const deny: Deny = { kind: 'deny', reason: 'no' }
   const ctx = { command: '[', paths: [], argv: ['a', ']'], cwd: '/' } as unknown as CommandContext
   const answer = [ctx, deny, [deny]] as const
-  const at: Occurrence = { parent: null, source: '[ a ]', start: 0, end: 5 }
+  const line = {} as HandOff
+  const at: Claimant = { line, occurrence: { parent: null, source: '[ a ]', start: 0, end: 5 } }
   const frame = new ExecutionFrame()
-  frame.dryGate = { command: ['[', 'a', ']'], occurrence: at, answer: [ctx, deny, [deny]] }
-  expect(frame.takeDryGate(['[', 'a', ']'], { ...at })).toEqual(answer)
+  frame.dryGate = { command: ['[', 'a', ']'], claimant: at, answer: [ctx, deny, [deny]] }
+  const same: Claimant = { line, occurrence: { ...at.occurrence } }
+  expect(frame.takeDryGate(['[', 'a', ']'], same)).toEqual(answer)
   expect(frame.takeDryGate(['[', 'a', ']'], at)).toBeNull()
+  const elsewhere: Occurrence = { parent: null, source: '[ a ]; [ a ]', start: 7, end: 12 }
   for (const [command, place] of [
     [['[', 'b', ']'], at],
-    [['[', 'a', ']'], { parent: null, source: '[ a ]; [ a ]', start: 7, end: 12 }],
+    [['[', 'a', ']'], { line, occurrence: elsewhere }],
+    [['[', 'a', ']'], null],
   ] as const) {
-    frame.dryGate = { command: ['[', 'a', ']'], occurrence: at, answer: [ctx, deny, [deny]] }
+    frame.dryGate = { command: ['[', 'a', ']'], claimant: at, answer: [ctx, deny, [deny]] }
     expect(frame.takeDryGate(command, place)).toBeNull()
     expect(frame.dryGate).toBeNull()
   }

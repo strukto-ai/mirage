@@ -148,7 +148,9 @@ export async function drive(
     const giveUp = (): void => {
       if (moved === null) task.answerFailed()
       else if (ask[0] === 'run') task.answerRan(moved, 0, 'stop', 0, false)
-      else if (ask[0] === 'admit') task.answerAdmitted(moved, false)
+      // A host that failed to say stops the construct, as a failed run does,
+      // with the shell back.
+      else if (ask[0] === 'admit') task.answerAdmitted(moved, null)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -207,8 +209,15 @@ export async function drive(
           budget ??= new YieldBudget(callerSignal(host.context))
           await budget.run()
           await (whilePaused() ?? undefined)
-          answer = () => {
-            task.answerResumed()
+          {
+            // The clock it goes on at, and whether a signal's trap waits for
+            // the next statement to end.
+            const clock = Math.trunc(systemNow() * MICROS)
+            const session = host.session
+            const waiting = session.pendingSignals.size > 0 && !session.signalTrapRunning
+            answer = () => {
+              task.answerResumed(clock, waiting)
+            }
           }
       }
     } catch (err) {

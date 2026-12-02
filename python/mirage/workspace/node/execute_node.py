@@ -1199,11 +1199,7 @@ async def _loop_test_admitted(
     _, asked, answers = answer
     if asked is None and not answers:
         return True
-    context.frame.dry_gate = DryGate(
-        (name, *words),
-        claimant.occurrence if claimant is not None else None,
-        answer,
-    )
+    context.frame.dry_gate = DryGate((name, *words), claimant, answer)
     return False
 
 
