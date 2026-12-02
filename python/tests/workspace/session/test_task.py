@@ -191,13 +191,15 @@ async def test_a_trap_runs_while_a_quick_loop_spins():
     # runs on the host, which runs the trap.
     ws = Workspace({})
     try:
+        # The subshell sets its trap before it sends the signal to itself,
+        # so it waits on no clock.
         line = (
-            "( trap 'stop=1' USR1; stop=0; n=0; "
-            "while (( !stop )); do n=$((n+1)); done; echo stopped ) & "
-            "sleep 0.2; kill -USR1 $!; wait; echo wait:$?"
+            "( trap 'stop=1' USR1; stop=0; n=0; me=$BASHPID; "
+            "kill -USR1 $me & while (( !stop )); do n=$((n+1)); done; "
+            'wait; echo stopped ); echo "done:$?"'
         )
         io = await asyncio.wait_for(ws.shell(line), 10)
-        assert await io.stdout_str() == "stopped\nwait:0\n"
+        assert await io.stdout_str() == "stopped\ndone:0\n"
     finally:
         await ws.close()
 
