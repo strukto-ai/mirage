@@ -158,3 +158,64 @@ def test_each_param_is_written_in_its_style():
 def test_an_empty_form_sends_no_body(items):
     request = request_of(_operation(items, "replace-item"), {"id__path": "a"})
     assert request.form is None
+
+
+FORMED = {
+    "openapi": "3.0.0",
+    "paths": {
+        "/f": {
+            "post": {
+                "summary": "s",
+                "requestBody": {
+                    "content": {
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "tags": {},
+                                    "meta": {},
+                                    "spread": {},
+                                },
+                            },
+                            "encoding": {
+                                "meta": {"style": "deepObject", "explode": True}
+                            },
+                        }
+                    }
+                },
+            },
+            "patch": {
+                "summary": "s",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {"name": {}, "note": {}},
+                            }
+                        }
+                    }
+                },
+            },
+        }
+    },
+}
+
+
+def test_form_fields_follow_their_encoding():
+    op = build_source(FORMED).operations[0]
+    request = request_of(
+        op,
+        {"tags": ["a", "b"], "meta": {"plan": "pro"}, "spread": {"k": "v"}},
+    )
+    assert request.form == (
+        ("tags", "a"),
+        ("tags", "b"),
+        ("meta[plan]", "pro"),
+        ("k", "v"),
+    )
+
+
+def test_an_explicit_null_stays_in_a_json_body():
+    op = build_source(FORMED).operations[1]
+    assert request_of(op, {"name": None}).json_body == {"name": None}

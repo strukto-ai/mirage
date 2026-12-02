@@ -18,6 +18,7 @@ import pytest
 
 from mirage.accessor.openapi import OpenAPIAccessor
 from mirage.core.openapi.config import OpenAPIConfig
+from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.request import request_of
 from mirage.core.openapi.spec import build_source
 from mirage.core.openapi.types import OpenAPIOperation
@@ -50,7 +51,7 @@ async def test_auth_goes_where_its_type_says(auth, headers, query):
         )
         list_items = build_source(SPEC).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body = await accessor.send(list_items, request_of(list_items, {}))
+            body, _ = await accessor.send(list_items, request_of(list_items, {}))
     seen = json.loads(body)
     assert seen["path"] == "/items"
     assert seen["headers"] == headers
@@ -83,7 +84,7 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         op = build_source(spec).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body = await accessor.send(op, request_of(op, {"data": {}}))
+            body, _ = await accessor.send(op, request_of(op, {"data": {}}))
     seen = json.loads(body)
     assert seen["headers"]["content-type"] == "application/vnd.api+json"
     assert seen["body"] == '{"data":{}}'
@@ -140,7 +141,7 @@ async def test_headers_reach_every_call_and_the_spec_and_auth_wins():
         list_items = build_source(SPEC).operations[0]
         async with OpenAPIAccessor(config) as accessor:
             await accessor.fetch_spec()
-            body = await accessor.send(list_items, request_of(list_items, {}))
+            body, _ = await accessor.send(list_items, request_of(list_items, {}))
     seen = json.loads(body)
     assert seen["headers"] == {"authorization": "Bearer t", "x-tenant": "t1"}
     assert (fake.spec_auth, fake.spec_tenant) == (["nope"], ["t1"])
@@ -156,3 +157,32 @@ async def test_a_spec_on_another_origin_gets_no_headers():
         async with OpenAPIAccessor(config) as accessor:
             await accessor.fetch_spec()
     assert fake.spec_tenant == [None]
+
+
+@pytest.mark.asyncio
+async def test_header_names_merge_without_regard_to_case():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            headers={"authorization": "nope"},
+            auth={"type": "bearer", "token": "t"},
+        )
+        list_items = build_source(SPEC).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(list_items, request_of(list_items, {}))
+    assert json.loads(body)["headers"] == {"authorization": "Bearer t"}
+
+
+@pytest.mark.asyncio
+async def test_a_spec_fetch_that_carries_headers_refuses_a_redirect():
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=f"{fake.url}/spec/moved",
+            base_url=fake.url,
+            headers={"X-Tenant": "t1"},
+        )
+        async with OpenAPIAccessor(config) as accessor:
+            with pytest.raises(OpenAPIHTTPError) as caught:
+                await accessor.fetch_spec()
+    assert caught.value.status == 302

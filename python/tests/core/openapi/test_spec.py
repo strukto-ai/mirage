@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from mirage.core.openapi.constants import MAX_OPERATIONS
+from mirage.core.openapi.constants import MAX_OPERATIONS, MAX_SCHEMA_NODES
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import build_source, command_name, load_document
 from mirage.core.openapi.types import OpenAPIBinding
@@ -444,3 +444,60 @@ def test_an_operation_on_another_server_is_refused(items):
         "operations that cannot become commands: create-item "
         "(names its own servers)"
     )
+
+
+def test_a_referenced_path_item_does_not_expand_unselected_operations(items):
+    items["components"]["pathItems"] = {
+        "Health": {
+            "get": {"operationId": "getHealth", "summary": "Check."},
+            "post": {
+                "operationId": "postHealth",
+                "summary": "Poke.",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {"$ref": "https://elsewhere/x.json"}
+                        }
+                    }
+                },
+            },
+        }
+    }
+    items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
+    source = build_source(items, operations=["getHealth"])
+    assert [op.name for op in source.operations] == ["get-health"]
+
+
+def test_literal_values_and_property_names_are_not_refs(items):
+    item = items["components"]["schemas"]["Item"]
+    item["properties"]["$ref"] = {"type": "string"}
+    item["properties"]["name"]["example"] = {"$ref": "customer-123"}
+    props = _operation(items, "create-item").input_schema["properties"]
+    assert props["$ref"] == {"type": "string"}
+    assert props["name"]["example"] == {"$ref": "customer-123"}
+
+
+def test_a_schema_that_expands_past_the_budget_is_refused(items):
+    schemas = {"S0": {"type": "string"}}
+    for level in range(1, 30):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        schemas[f"S{level}"] = {
+            "type": "object",
+            "properties": {"a": below, "b": below},
+        }
+    items["components"]["schemas"].update(schemas)
+    body = items["paths"]["/items"]["post"]["requestBody"]["content"]
+    body["application/json"]["schema"] = {"$ref": "#/components/schemas/S29"}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["items"])
+    assert str(caught.value) == (
+        "operations that cannot become commands: create-item "
+        f"(its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+
+
+def test_a_composed_body_goes_under_body(items):
+    schema = items["components"]["schemas"]["Item"]
+    schema["allOf"] = [{"required": ["age"], "properties": {"age": {}}}]
+    op = _operation(items, "create-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")

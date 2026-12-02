@@ -103,6 +103,12 @@ describe('an OpenAPI operation call', () => {
     expect(err.startsWith('replace-item: request failed: ')).toBe(true)
   })
 
+  it('adds no newline to a binary answer that reads as UTF-8', async () => {
+    const { ws } = await installed()
+    const result = await ws.shell(`items replace-item '{"id__path": "octets"}'`)
+    expect([result.exitCode, [...result.stdout]]).toEqual([0, [0, 1]])
+  })
+
   it('prints a binary answer byte for byte', async () => {
     const { ws } = await installed()
     const result = await ws.shell(`items replace-item '{"id__path": "binary"}'`)

@@ -69,6 +69,7 @@ const SPEC = {
                   metadata: { type: 'object' },
                 },
               },
+              encoding: { metadata: { style: 'deepObject', explode: true } },
             },
           },
         },

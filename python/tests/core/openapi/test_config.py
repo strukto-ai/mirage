@@ -105,3 +105,25 @@ def test_headers_take_names_and_secret_values():
 def test_a_header_no_request_can_carry_is_refused(headers):
     with pytest.raises(ValidationError):
         OpenAPIConfig(**BASE, headers=headers)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"auth": {"type": "bearer", "token": "t"}},
+        {"headers": {"X-Api-Key": "k"}},
+    ],
+)
+def test_credentials_over_plain_http_to_a_remote_host_are_refused(extra):
+    with pytest.raises(ValidationError):
+        OpenAPIConfig(spec="x", base_url="http://api.example.com", **extra)
+
+
+@pytest.mark.parametrize(
+    "base_url", ["http://127.0.0.1:8000", "http://localhost", "http://[::1]"]
+)
+def test_credentials_over_plain_http_to_a_local_host_are_kept(base_url):
+    config = OpenAPIConfig(
+        spec="x", base_url=base_url, auth={"type": "bearer", "token": "t"}
+    )
+    assert config.base_url == base_url

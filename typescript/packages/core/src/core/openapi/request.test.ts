@@ -266,4 +266,42 @@ describe('requestOf', () => {
   it('sends no body for an empty form', () => {
     expect(requestOf(operation('replace-item'), { id__path: 'a' }).form).toBeNull()
   })
+
+  it('writes form fields in their encoding and keeps an explicit null in JSON', () => {
+    const formed = {
+      openapi: '3.0.0',
+      paths: {
+        '/f': {
+          post: {
+            summary: 's',
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { type: 'object', properties: { tags: {}, meta: {}, spread: {} } },
+                  encoding: { meta: { style: 'deepObject', explode: true } },
+                },
+              },
+            },
+          },
+          patch: {
+            summary: 's',
+            requestBody: {
+              content: {
+                'application/json': { schema: { type: 'object', properties: { name: {}, note: {} } } },
+              },
+            },
+          },
+        },
+      },
+    }
+    const [post, patch] = buildSource(formed).operations
+    if (post === undefined || patch === undefined) throw new Error('no operations')
+    expect(requestOf(post, { tags: ['a', 'b'], meta: { plan: 'pro' }, spread: { k: 'v' } }).form).toEqual([
+      ['tags', 'a'],
+      ['tags', 'b'],
+      ['meta[plan]', 'pro'],
+      ['k', 'v'],
+    ])
+    expect(requestOf(patch, { name: null }).jsonBody).toEqual({ name: null })
+  })
 })

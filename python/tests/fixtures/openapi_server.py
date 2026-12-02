@@ -99,7 +99,13 @@ SPEC: dict[str, Any] = {
                                     "id": {"type": "string"},
                                     "metadata": {"type": "object"},
                                 },
-                            }
+                            },
+                            "encoding": {
+                                "metadata": {
+                                    "style": "deepObject",
+                                    "explode": True,
+                                }
+                            },
                         }
                     }
                 },
@@ -156,6 +162,10 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             "body": await request.text(),
         }
         fake.requests.append(seen)
+        if seen["path"].endswith("/octets"):
+            return web.Response(
+                body=b"\x00\x01", content_type="application/octet-stream"
+            )
         if seen["path"].endswith("/binary"):
             return web.Response(body=BINARY)
         if seen["path"].endswith("/huge"):

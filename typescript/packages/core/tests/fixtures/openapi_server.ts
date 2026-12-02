@@ -71,6 +71,7 @@ export const SPEC = {
                 type: 'object',
                 properties: { id: { type: 'string' }, metadata: { type: 'object' } },
               },
+              encoding: { metadata: { style: 'deepObject', explode: true } },
             },
           },
         },
@@ -137,6 +138,10 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         body: await bodyOf(req),
       }
       fake.requests.push(seen)
+      if (path.endsWith('/octets')) {
+        res.writeHead(200, { 'content-type': 'application/octet-stream' }).end(Buffer.from([0, 1]))
+        return
+      }
       if (path.endsWith('/binary')) {
         res.writeHead(200).end(Buffer.from(BINARY))
         return

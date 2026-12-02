@@ -86,4 +86,19 @@ describe('OpenAPIConfig', () => {
       expect(() => parseOpenAPIConfig({ ...BASE, headers })).toThrow()
     },
   )
+
+  it.each([{ auth: { type: 'bearer', token: 't' } }, { headers: { 'X-Api-Key': 'k' } }])(
+    'refuses credentials over plain http to a remote host (%j)',
+    (extra) => {
+      expect(() => parseOpenAPIConfig({ spec: 'x', base_url: 'http://api.example.com', ...extra })).toThrow()
+    },
+  )
+
+  it.each(['http://127.0.0.1:8000', 'http://localhost', 'http://[::1]'])(
+    'keeps credentials over plain http to %s',
+    (baseUrl) => {
+      const config = parseOpenAPIConfig({ spec: 'x', base_url: baseUrl, auth: { type: 'bearer', token: 't' } })
+      expect(config.baseUrl).toBe(baseUrl)
+    },
+  )
 })

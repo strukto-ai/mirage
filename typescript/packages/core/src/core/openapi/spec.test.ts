@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { MAX_OPERATIONS } from './constants.ts'
+import { MAX_OPERATIONS, MAX_SCHEMA_NODES } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { buildSource, commandName, loadDocument } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
@@ -509,6 +509,56 @@ describe('servers', () => {
     expect(refusal(() => buildSource(doc))).toBe(
       'operations that cannot become commands: create-item (names its own servers)',
     )
+  })
+})
+
+describe('review round 6', () => {
+  it('does not expand unselected operations of a referenced path item', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      Health: {
+        get: { operationId: 'getHealth', summary: 'Check.' },
+        post: {
+          operationId: 'postHealth',
+          summary: 'Poke.',
+          requestBody: { content: { 'application/json': { schema: { $ref: 'https://elsewhere/x.json' } } } },
+        },
+      },
+    }
+    at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
+    expect(buildSource(doc, null, ['getHealth']).operations.map((op) => op.name)).toEqual(['get-health'])
+  })
+
+  it('keeps literal values and property names that read $ref', () => {
+    const doc = items()
+    const props = at(doc, 'components', 'schemas', 'Item', 'properties')
+    props.$ref = { type: 'string' }
+    ;(props.name as Doc).example = { $ref: 'customer-123' }
+    const out = operation(doc, 'create-item').inputSchema.properties as Doc
+    expect(out.$ref).toEqual({ type: 'string' })
+    expect((out.name as Doc).example).toEqual({ $ref: 'customer-123' })
+  })
+
+  it('refuses a schema that expands past the budget', () => {
+    const doc = items()
+    const schemas = at(doc, 'components', 'schemas')
+    schemas.S0 = { type: 'string' }
+    for (let level = 1; level < 30; level++) {
+      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+      schemas[`S${String(level)}`] = { type: 'object', properties: { a: below, b: below } }
+    }
+    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+      $ref: '#/components/schemas/S29',
+    }
+    expect(refusal(() => buildSource(doc, ['items']))).toBe(
+      `operations that cannot become commands: create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
+  })
+
+  it('puts a composed body under body', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item').allOf = [{ required: ['age'], properties: { age: {} } }]
+    expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
   })
 })
 
