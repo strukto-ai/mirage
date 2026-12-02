@@ -1135,6 +1135,22 @@ fn a_merge_resumes_a_long_comparison_on_its_way_up() {
 }
 
 #[test]
+fn a_unique_merge_pauses_once_a_climb_spends_the_work() {
+    // The climb's comparison finds the difference at the last byte its
+    // work allows, for every start a few steps in; the next head then
+    // meets the previous record only in the next call.
+    let options = [("key", "1"), ("unique", "")];
+    for spent in 0..8 {
+        let same = "x".repeat((super::STEP - spent) * super::COST_BYTES - 1);
+        let (later, earlier) = (format!("{same}c"), format!("{same}b"));
+        assert_eq!(
+            merged(&options, &[&["a", &later], &[&earlier]]),
+            ["a", earlier.as_str(), later.as_str()],
+        );
+    }
+}
+
+#[test]
 fn a_unique_merge_keeps_the_first_of_a_key_equal_series() {
     let unique = [("unique", "")];
     assert_eq!(merged(&unique, &[&["a", "b", "a"]]), ["a", "b", "a"]);
