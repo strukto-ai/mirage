@@ -63,7 +63,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "( cat /missing /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; { cat /missing /dev/zero; echo \"st=$?\" >&2; } | head -c 1 >/dev/null; f() { cat /dev/zero; }; f | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; echo bye; while :; do echo more || { echo \"echo=$?\" >&2; break; }; sleep 0.05; done) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; echo bye; while :; do echo more 2>/dev/null || { echo \"st=$?\" >&3; break; }; sleep 0.05; done) 3>&2 | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\" )",
+      "command": "( cat /missing /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; { cat /missing /dev/zero; echo \"st=$?\" >&2; } | head -c 1 >/dev/null; f() { cat /dev/zero; }; f | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; echo bye; while :; do echo more || { echo \"echo=$?\" >&2; break; }; sleep 0.05; done) | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\"; (trap '' PIPE; echo bye; while :; do echo more 2>/dev/null || { echo \"st=$?\" >&3; break; }; done) 3>&2 | head -c1 >/dev/null; echo \"${PIPESTATUS[*]}\" )",
       "expect": {
         "exit": 0,
         "stdout": "141 0\n141 0\n0 0\n0 0\n",

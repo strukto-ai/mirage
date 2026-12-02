@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
@@ -174,6 +175,8 @@ from mirage.workspace.session.state import (
     session_arith,
 )
 from mirage.workspace.types import ExecutionNode
+
+logger = logging.getLogger(__name__)
 
 STREAMING_KINDS = frozenset(
     {
@@ -1504,7 +1507,17 @@ async def _execute_node_body(
                     ),
                     ExecutionNode(command=get_text(node), exit_code=1),
                 )
-                return failed if sink is None else await drained(sink, *failed)
+                if sink is None:
+                    return failed
+                try:
+                    return await drained(sink, *failed)
+                except PipeClosed:
+                    # Its stderr is the closed pipe too (`{ echo; } 2>&1`):
+                    # the message is lost, as bash's is, and it fails with 1.
+                    logger.debug(
+                        "%s: its stderr is the closed pipe", expanded.words[0]
+                    )
+                    return None, IOResult(exit_code=1), failed[2]
             return (
                 None,
                 IOResult(exit_code=SIGPIPE_STATUS),

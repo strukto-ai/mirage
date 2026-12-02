@@ -267,3 +267,27 @@ async def test_the_last_stage_keeps_its_stdout_and_stderr_in_order(stage):
         assert await io.stdout_str() == "1\ne\n3\n"
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_the_last_stage_s_stderr_waits_for_no_reader_downstream():
+    # The stage's stderr waits only until its stdout has been handed on,
+    # never until the outer reader asks for more: that reader waits for a
+    # file the stage writes after its stderr (bash 5.2.37 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await asyncio.wait_for(
+            ws.shell(
+                "{ true | { echo x; echo err >&2; : > /ready; }; }"
+                " | { read x; until [ -e /ready ]; do sleep 0.01; done;"
+                ' echo "got $x"; }'
+            ),
+            10,
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            "got x\n",
+            "err\n",
+        )
+    finally:
+        await ws.close()

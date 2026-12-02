@@ -449,3 +449,20 @@ it.each([
     await ws.close()
   }
 })
+
+// The stage's stderr waits only until its stdout has been handed on, never
+// until the outer reader asks for more: that reader waits for a file the
+// stage writes after its stderr (bash 5.2.37 on debian:stable-slim). Mirrors
+// Python's test_the_last_stage_s_stderr_waits_for_no_reader_downstream.
+it("waits for no reader downstream before the last stage's stderr", async () => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(
+      '{ true | { echo x; echo err >&2; : > /ready; }; }' +
+        ' | { read x; until [ -e /ready ]; do sleep 0.01; done; echo "got $x"; }',
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual(['got x\n', 'err\n'])
+  } finally {
+    await ws.close()
+  }
+}, 10000)
