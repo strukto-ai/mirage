@@ -357,6 +357,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
   },
   mcp: (target) => {
     const url = env('MCP_URL')
+    const flags = target.cli_flags === true ? { flags: true } : {}
     const auth =
       target.cli_door === 'yaml'
         ? { type: 'header', name: 'X-Api-Key', token: 'integ-token' }
@@ -366,7 +367,7 @@ const OPENERS: Record<string, (target: Target) => Promise<Config>> = {
       clis: Object.fromEntries(
         (target.clis ?? []).map((name) => [
           name,
-          { cli: 'mcp', machine: 'in_process', config: { url, auth } },
+          { cli: 'mcp', machine: 'in_process', config: { url, auth, ...flags } },
         ]),
       ),
     })
