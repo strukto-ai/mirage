@@ -1659,8 +1659,10 @@ export async function landed(
 
 /**
  * Whether the running call is being cancelled: a reader aborted while a
- * command's output waits closes it, which is no early stop. Mirrors Python's
- * `_cancelling`, which reads the running task.
+ * command's output waits closes it, which is no early stop. An `OutputStream`
+ * closes in its closer's own call, so this is the reader's signal. Mirrors
+ * Python's `_cancelling`, which reads the reader's task, since a Python
+ * `OutputStream` closes in a task of its own.
  */
 function cancelling(): boolean {
   return callerSignal()?.aborted === true

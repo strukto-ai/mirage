@@ -15,6 +15,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from functools import partial
 from unittest.mock import ANY, patch
 
 import pytest
@@ -22,6 +23,7 @@ import pytest
 from mirage import Policy
 from mirage.context import current_caller
 from mirage.execution.types import MachineName
+from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import IOResult, materialize
 from mirage.machine.handle import MachineHandle
 from mirage.policy import CommandExplanation, Deny, Route, ShellNode
@@ -1297,10 +1299,14 @@ async def _output() -> AsyncIterator[bytes]:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("steady", [False, True], ids=["plain", "steady"])
 @pytest.mark.parametrize("cancelled", [True, False], ids=["cancel", "stop"])
-async def test_a_reader_cancelled_while_output_waits_lands_nothing(cancelled):
+async def test_a_reader_cancelled_while_output_waits_lands_nothing(
+    cancelled, steady
+):
     # A reader that stops early lands what the command held; one cancelled
-    # while the output waits closes it too, and lands nothing.
+    # while the output waits closes it too, and lands nothing, also when a
+    # steady stream's close runs in a task of its own.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE, write="staged")
     stage = ws._registry.open_stage()
     assert stage is not None
@@ -1309,11 +1315,15 @@ async def test_a_reader_cancelled_while_output_waits_lands_nothing(cancelled):
         await ws._dispatcher.dispatch(
             "write", PathSpec.from_str_path("/data/a"), caller=unit, data=b"x"
         )
+        made = _output()
+        output = OutputStream(
+            made, partial(close_quietly, made), steady=steady
+        )
         drained, _, _ = await _landed(
             ws._registry,
             stage,
             unit,
-            (_output(), IOResult(), ExecutionNode(command="x")),
+            (output, IOResult(), ExecutionNode(command="x")),
         )
 
         async def reader() -> None:
