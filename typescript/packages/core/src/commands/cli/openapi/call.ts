@@ -32,8 +32,9 @@ export const logger: { debug?: (message: string) => void } = {}
 /**
  * Whether an answer is UTF-8 text, which ends with a newline: its content
  * type, if any, says text (`text/*`, JSON, XML) in no charset but UTF-8 or
- * ASCII, and its bytes read as UTF-8. Other bytes, a file the API returns or
- * text in another encoding, print as they came.
+ * ASCII, and its bytes read as UTF-8 with no NUL, which UTF-16 and UTF-32
+ * text carries whatever its header says. Other bytes, a file the API returns
+ * or text in another encoding, print as they came.
  */
 function isText(contentType: string, body: Uint8Array): boolean {
   const base = contentType.replace(/;.*$/s, '').trim().toLowerCase()
@@ -46,6 +47,7 @@ function isText(contentType: string, body: Uint8Array): boolean {
     .map((part) => /^\s*charset\s*=\s*"?([^"\s]*)/i.exec(part)?.[1])
     .find((value) => value !== undefined)
   if (charset !== undefined && !UTF8_CHARSETS.has(charset.toLowerCase())) return false
+  if (body.includes(0)) return false
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)
     return true

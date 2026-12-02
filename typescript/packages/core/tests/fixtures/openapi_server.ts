@@ -148,6 +148,14 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         req.socket.destroy()
         return
       }
+      if (path.endsWith('/quoted')) {
+        res
+          .writeHead(200, {
+            'content-type': 'application/xml; note="x;charset=utf-8"; charset=utf-16le',
+          })
+          .end(Buffer.from(UTF16.subarray(2)))
+        return
+      }
       if (path.endsWith('/decoy')) {
         res
           .writeHead(200, { 'content-type': 'application/xml; xcharset=utf-8; charset=utf-16le' })

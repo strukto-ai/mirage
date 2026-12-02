@@ -121,6 +121,7 @@ describe('an OpenAPI operation call', () => {
     ['utf16', UTF16],
     ['utf16le', UTF16.subarray(2)],
     ['decoy', UTF16.subarray(2)],
+    ['quoted', UTF16.subarray(2)],
   ])('adds no newline to a text answer that is not UTF-8 (%s)', async (path, body) => {
     const { ws } = await installed()
     const result = await ws.shell(`items replace-item '{"id__path": "${path}"}'`)

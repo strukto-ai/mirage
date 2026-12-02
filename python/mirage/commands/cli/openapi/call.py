@@ -70,8 +70,9 @@ async def call_operation(
 def _is_text(content_type: str, body: bytes) -> bool:
     """Whether an answer is UTF-8 text, which ends with a newline: its
     content type, if any, says text (``text/*``, JSON, XML) in no charset
-    but UTF-8 or ASCII, and its bytes read as UTF-8. Other bytes, a file the
-    API returns or text in another encoding, print as they came.
+    but UTF-8 or ASCII, and its bytes read as UTF-8 with no NUL, which
+    UTF-16 and UTF-32 text carries whatever its header says. Other bytes, a
+    file the API returns or text in another encoding, print as they came.
 
     Args:
         content_type (str): the answer's Content-Type, empty without one.
@@ -92,6 +93,8 @@ def _is_text(content_type: str, body: bytes) -> bool:
         None,
     )
     if charset is not None and charset.lower() not in UTF8_CHARSETS:
+        return False
+    if b"\x00" in body:
         return False
     try:
         body.decode("utf-8")
