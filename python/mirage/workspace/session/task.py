@@ -113,16 +113,25 @@ class TaskHost(Protocol):
     async def admit(
         self, name: str, words: list[str], node: ShellNode
     ) -> tuple[bool, bool]:
-        """Whether a test the construct evaluates itself may run there, on
+        """Whether a command the construct runs itself may run there, on
         the shell the task lent: false runs the statement on the host; and
-        whether a policy watches its command: an admitted test none watches
-        lets every test of its name run unasked until the host next
-        answers anything.
+        whether a policy watches it: an admitted command none watches lets
+        every command of its name run unasked until the host next answers
+        anything.
 
         Args:
-            name (str): the test's name, ``[`` or ``test``.
+            name (str): the command's name.
             words (list[str]): its words, expanded.
-            node (ShellNode): the test's statement.
+            node (ShellNode): its statement.
+        """
+        ...
+
+    async def land(self, stdout: bytes) -> None:
+        """Land what the commands the construct ran itself wrote, where
+        its statements write, after what they wrote before.
+
+        Args:
+            stdout (bytes): what they wrote.
         """
         ...
 
@@ -188,9 +197,7 @@ async def drive(
         while (ask := task.step()) is not None:
             held = records.shell
             match ask[0]:
-                case "pause":
-                    records.shell = ask[-1]
-                case "subscript" | "run" | "admit":
+                case "pause" | "land" | "subscript" | "run" | "admit":
                     records.shell = ask[1]
                 case _:
                     records.shell = ask[1].fork()
@@ -262,6 +269,9 @@ async def drive(
                             shell,
                             *await host.admit(name, words, node),
                         )
+                    case ("land", _, stdout):
+                        await host.land(stdout)
+                        answer = task.answer_landed
                     case ("pause", _):
                         await task_turn()
                         await while_paused()

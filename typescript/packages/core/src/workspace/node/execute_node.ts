@@ -92,7 +92,7 @@ import {
   handleWhile,
   isUnwinding,
   LoopSignal,
-  type TestAdmit,
+  type CommandAdmit,
 } from '../executor/control.ts'
 import { drained, reportJobs, reportReaped, startShell, tell } from '../executor/background.ts'
 import { handleConnection, handlePipe, handleSubshell } from '../executor/pipes.ts'
@@ -121,8 +121,8 @@ import {
   admitRedirect,
   admitTest,
   isBareExec,
-  loopTestGate,
-  loopTestHeld,
+  loopCommandGate,
+  loopCommandHeld,
 } from './admission.ts'
 import { executeAssignment } from './assignment.ts'
 import { executeCommand } from './command_dispatch.ts'
@@ -1020,14 +1020,15 @@ async function runArith(
 }
 
 /**
- * Whether a test a construct evaluates on the shell may run there, as the
- * line's placement reads it: the gate answers nothing about it, or no policy
- * watches its command at all, which the second answer says. One the gate
+ * Whether a command a construct runs on the shell itself may run there, as
+ * the line's placement reads it: the gate answers nothing about it, or no
+ * policy watches it at all, which the second answer says. One the gate
  * answers goes to the host with that answer, which its own gate reads rather
- * than asking again. `claimants` holds each test's claimant by its statement's span,
- * found once for the construct. Mirrors Python's `_loop_test_admitted`.
+ * than asking again. `claimants` holds each command's claimant by its
+ * statement's span, found once for the construct. Mirrors Python's
+ * `_loop_command_admitted`.
  */
-async function loopTestAdmitted(
+async function loopCommandAdmitted(
   deps: ExecuteNodeDeps,
   context: EvaluationContext,
   claimants: Map<string, Claimant | null>,
@@ -1037,7 +1038,7 @@ async function loopTestAdmitted(
 ): Promise<[boolean, boolean]> {
   const session = context.session
   const registry = deps.registry
-  if (await loopTestHeld(name, session, registry, context.frame.routing)) return [false, true]
+  if (await loopCommandHeld(name, session, registry, context.frame.routing)) return [false, true]
   if (!(await registry.policies.watchesCommand(name, session.sessionId))) {
     return [true, false]
   }
@@ -1047,7 +1048,7 @@ async function loopTestAdmitted(
     claimant = claimantFor(node, deps.handed)
     claimants.set(span, claimant)
   }
-  const answer = await loopTestGate(name, words, session, registry, deps.namespace, claimant)
+  const answer = await loopCommandGate(name, words, session, registry, deps.namespace, claimant)
   const [, asked, answers] = answer
   if (asked === null && answers.length === 0) return [true, true]
   context.frame.dryGate = { command: [name, ...words], claimant, answer }
@@ -1101,8 +1102,8 @@ async function runFor(
     )
   }
   const claimants = new Map<string, Claimant | null>()
-  const admit: TestAdmit = (name, words, statement) =>
-    loopTestAdmitted(deps, context, claimants, name, words, statement)
+  const admit: CommandAdmit = (name, words, statement) =>
+    loopCommandAdmitted(deps, context, claimants, name, words, statement)
   return callStack.loop(() =>
     handleFor(run, variable, resolved, head, body, context, executeFn, callStack, admit),
   )
@@ -1446,14 +1447,14 @@ async function executeNodeBody(
     return runArith(node, context, executeFn, callStack)
   }
 
-  const run: BodyRun = (nodes, bound, leading) =>
-    executeBody(called, stream, nodes, context, stdin, callStack, bound, leading)
+  const run: BodyRun = (nodes, bound, leading, wrote) =>
+    executeBody(called, stream, nodes, context, stdin, callStack, bound, leading, wrote)
 
   if (kind === NodeKind.COMPOUND) return run(node.namedChildren)
 
   const claimants = new Map<string, Claimant | null>()
-  const admit: TestAdmit = (name, words, statement) =>
-    loopTestAdmitted(deps, context, claimants, name, words, statement)
+  const admit: CommandAdmit = (name, words, statement) =>
+    loopCommandAdmitted(deps, context, claimants, name, words, statement)
 
   if (kind === NodeKind.IF) {
     const [branches, elseBody] = getIfBranches(node)

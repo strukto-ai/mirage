@@ -138,14 +138,22 @@ class ExpandHost:
     async def admit(
         self, name: str, words: list[str], node: ShellNode
     ) -> tuple[bool, bool]:
-        """No construct runs here, so no test is evaluated inside one.
+        """No construct runs here, so no command runs inside one.
 
         Args:
-            name (str): the test's name.
+            name (str): the command's name.
             words (list[str]): its words, expanded.
-            node (ShellNode): the test's statement.
+            node (ShellNode): its statement.
         """
         return False, True
+
+    async def land(self, stdout: bytes) -> None:
+        """No construct runs here, so nothing a construct wrote lands.
+
+        Args:
+            stdout (bytes): what it wrote.
+        """
+        raise RuntimeError(f"no construct wrote {len(stdout)} bytes here")
 
     def _node(self, node: ShellNode) -> TSNodeLike:
         if self.program is None:

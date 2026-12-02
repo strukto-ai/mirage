@@ -197,6 +197,43 @@ describe('drive', () => {
     }
   })
 
+  it('lands what a loop writes itself where its statements write', async () => {
+    // echo and printf run in the shell, and what they write lands in order
+    // with what the host runs: through a pipe, a capture, a job's console and
+    // the line's own output, stderr kept in its place.
+    const ws = new Workspace({})
+    const lines: [string, string][] = [
+      ['for i in $(seq 40); do echo $i; done | wc -l', '40\n'],
+      ["x=$(for i in 1 2 3; do printf '%s,' $i; done); echo $x", '1,2,3,\n'],
+      ['for i in 1 2; do echo $i; done & wait', '1\n2\n'],
+      ['for i in 1 2; do echo a$i; echo b$i >&2; done 2>&1', 'a1\nb1\na2\nb2\n'],
+      ['printf \'%s\\n\' x y | while read l; do echo "<$l>"; done', '<x>\n<y>\n'],
+      ['for i in 1; do :; true; false; done; echo $?', '1\n'],
+      ["for i in 1; do echo -e 'a\\tb'; printf '%d\\n' 07; done", 'a\tb\n7\n'],
+    ]
+    try {
+      for (const [line, expected] of lines) {
+        const result = await ws.shell(line)
+        expect(DEC.decode(result.stdout), line).toBe(expected)
+        expect(DEC.decode(result.stderr), line).toBe('')
+      }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('stops a loop whose reader left at its next landing', async () => {
+    // Nothing but the pipe ends the loop: once head has its line, the next
+    // landing finds the reader gone, as bash's loop dies of SIGPIPE.
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell('while :; do echo y; done | head -n 1; echo "${PIPESTATUS[@]}"')
+      expect(DEC.decode(result.stdout)).toBe('y\n141 0\n')
+    } finally {
+      await ws.close()
+    }
+  })
+
   // The count an unassigned SECONDS reads starts with the session's shell, so
   // a later top-level line counts on from it.
   it("counts SECONDS from the session's first line", async () => {

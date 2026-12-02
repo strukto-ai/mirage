@@ -74,13 +74,18 @@ export interface TaskHost {
     said: readonly (string | Uint8Array)[],
   ): Promise<[number, string, number, boolean]>
   /**
-   * Whether a test the construct evaluates itself may run there, on the shell
-   * the task lent: `name` is `[` or `test`, `words` its words expanded and
-   * `node` its statement; false runs the statement on the host. And whether a
-   * policy watches its command: an admitted test none watches lets every test
-   * of its name run unasked until the host next answers anything.
+   * Whether a command the construct runs itself may run there, on the shell
+   * the task lent: `name` is its name, `words` its words expanded and `node`
+   * its statement; false runs the statement on the host. And whether a policy
+   * watches it: an admitted command none watches lets every command of its
+   * name run unasked until the host next answers anything.
    */
   admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<[boolean, boolean]>
+  /**
+   * Land `stdout`, what the commands the construct ran itself wrote, where
+   * its statements write, after what they wrote before.
+   */
+  land(stdout: Uint8Array): Promise<void>
 }
 
 /** The error an operation's stop throws. Mirrors Python's fault_error. */
@@ -145,7 +150,7 @@ export async function drive(
   for (let ask = task.step(); ask !== null; ask = task.step()) {
     const held = records.shell
     const moved = ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' ? ask[1] : null
-    const lent = ask[0] === 'pause' || moved !== null ? ask[1] : ask[1].fork()
+    const lent = ask[0] === 'pause' || ask[0] === 'land' || moved !== null ? ask[1] : ask[1].fork()
     records.shell = lent
     const giveUp = (): void => {
       if (moved === null) task.answerFailed()
@@ -204,6 +209,13 @@ export async function drive(
           const [admitted, watched] = await host.admit(ask[2], ask[3], ask[4])
           answer = () => {
             task.answerAdmitted(ask[1], admitted, watched)
+          }
+          break
+        }
+        case 'land': {
+          await host.land(ask[2])
+          answer = () => {
+            task.answerLanded()
           }
           break
         }

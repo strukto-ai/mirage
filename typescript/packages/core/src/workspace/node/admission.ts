@@ -798,13 +798,15 @@ export async function admitTest(
 }
 
 /**
- * Whether a `[` or `test` the shell evaluates inside a loop takes the command
- * path whatever the gate says: the session holds an alias, which may rewrite
- * it, the builtin does not answer to the name where the line is placed, a
- * machine is named for it, or a post method watches a command's run. Mirrors
- * Python's loop_test_held.
+ * Whether a command the shell runs itself inside a loop (a test, or `echo`,
+ * `printf`, `:`, `true`, `false`) takes the command path whatever the gate
+ * says: the session holds an alias, which may rewrite it, an `exec` bound its
+ * stdout, where a write goes through the bound descriptor, the builtin does
+ * not answer to the name where the line is placed, a machine is named for it,
+ * or a post method watches a command's run. Mirrors Python's
+ * loop_command_held.
  */
-export async function loopTestHeld(
+export async function loopCommandHeld(
   name: string,
   session: SessionState,
   registry: MountRegistry,
@@ -812,6 +814,7 @@ export async function loopTestHeld(
 ): Promise<boolean> {
   if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
     return true
+  if (session.execStdout !== null) return true
   if ((routing?.machine ?? null) !== null) return true
   if (lookup(name, session, registry, routing) !== Consumer.SESSION) return true
   const policies = registry.policies
@@ -823,15 +826,15 @@ export async function loopTestHeld(
 }
 
 /**
- * The gate's answer, asked dry as the command path asks it, about a `[` or
- * `test` the shell evaluates inside a loop, one no check of `loopTestHeld`
- * sends down the command path. A test the gate answers nothing runs in the
- * loop; one it answers runs as a command, whose gate reads this answer rather
- * than asking again (`admit`'s `gated`). `words` are the words after its
- * name, expanded, as the command takes them (`]` included). Mirrors Python's
- * loop_test_gate.
+ * The gate's answer, asked dry as the command path asks it, about a command
+ * the shell runs itself inside a loop, one no check of `loopCommandHeld`
+ * sends down the command path. A command the gate answers nothing runs in the
+ * loop; one it answers runs on the command path, whose gate reads this answer
+ * rather than asking again (`admit`'s `gated`). `words` are the words after
+ * its name, expanded, as the command takes them (a test's `]` included).
+ * Mirrors Python's loop_command_gate.
  */
-export async function loopTestGate(
+export async function loopCommandGate(
   name: string,
   words: readonly string[],
   session: SessionState,

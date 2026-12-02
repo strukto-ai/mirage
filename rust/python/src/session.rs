@@ -1231,6 +1231,13 @@ impl ShellTask {
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Land { stdout, view } => (
+                "land",
+                Shell::wrap(Inner::new(view)),
+                PyBytes::new(py, &stdout),
+            )
+                .into_pyobject(py)?
+                .into_any(),
             Ask::Pause { view } => ("pause", Shell::wrap(Inner::new(view)))
                 .into_pyobject(py)?
                 .into_any(),
@@ -1354,9 +1361,9 @@ impl ShellTask {
         )
     }
 
-    /// Whether a test may run inside its loop, None when the host failed
-    /// to say, which stops the construct, and the shell the task lent;
-    /// `watched` false when no policy watches the test's command, which
+    /// Whether a command may run inside its construct, None when the host
+    /// failed to say, which stops the construct, and the shell the task
+    /// lent; `watched` false when no policy watches the command, which
     /// then runs without asking until the host next answers anything.
     #[pyo3(signature = (shell, admitted, watched=true))]
     fn answer_admitted(
@@ -1389,6 +1396,11 @@ impl ShellTask {
                 waiting,
             },
         )
+    }
+
+    /// The host landed what the construct wrote.
+    fn answer_landed(&mut self, py: Python<'_>) -> PyResult<()> {
+        self.answer(py, Answer::Landed)
     }
 
     /// The host could not do what was asked; the operation stops.

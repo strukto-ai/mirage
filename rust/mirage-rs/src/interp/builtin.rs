@@ -384,6 +384,108 @@ pub fn read_counted(piece: &[u8], escaped: bool) -> (usize, bool) {
     (count, escaped)
 }
 
+/// What `echo` writes on `words`, as the host's builtin does: leading
+/// words spelling `-` and letters of `neE` are its options, the last of
+/// `-e` and `-E` deciding and `-n` dropping the newline, and the rest go
+/// out joined by spaces. None when `-e` has a backslash to interpret,
+/// which the host's builtin does.
+pub fn echo(words: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut newline = true;
+    let mut escapes = false;
+    let mut operands = words;
+    while let Some((word, rest)) = operands.split_first() {
+        let Some((b'-', letters)) = word.split_first() else {
+            break;
+        };
+        if letters.is_empty() || !letters.iter().all(|letter| b"neE".contains(letter)) {
+            break;
+        }
+        for &letter in letters {
+            match letter {
+                b'n' => newline = false,
+                b'e' => escapes = true,
+                _ => escapes = false,
+            }
+        }
+        operands = rest;
+    }
+    let mut out = operands.join(&b' ');
+    if escapes && out.contains(&b'\\') {
+        return None;
+    }
+    if newline {
+        out.push(b'\n');
+    }
+    Some(out)
+}
+
+/// What `printf` writes on `words`, its format and then its arguments,
+/// when the format holds no directive but `%s`, `%d` and `%%` and no
+/// escape but `\n`, `\t` and `\\`, and each argument `%d` takes is an
+/// integer spelled as it prints: the format again while arguments remain,
+/// a missing argument empty, or 0. None for any other format, which the
+/// host's builtin reads, or for output past `room`.
+pub fn printf(words: &[Vec<u8>], room: usize) -> Option<Vec<u8>> {
+    let (format, mut arguments) = words.split_first()?;
+    let mut out = Vec::new();
+    loop {
+        let mut took = false;
+        let mut at = 0;
+        while let Some(&byte) = format.get(at) {
+            at += 1;
+            match byte {
+                b'\\' => {
+                    out.push(match format.get(at)? {
+                        b'n' => b'\n',
+                        b't' => b'\t',
+                        b'\\' => b'\\',
+                        _ => return None,
+                    });
+                    at += 1;
+                }
+                b'%' => {
+                    let kind = *format.get(at)?;
+                    at += 1;
+                    if kind == b'%' {
+                        out.push(b'%');
+                        continue;
+                    }
+                    let argument = arguments.split_first().map(|(argument, rest)| {
+                        arguments = rest;
+                        argument.as_slice()
+                    });
+                    took |= argument.is_some();
+                    match (kind, argument) {
+                        (b's', argument) => out.extend_from_slice(argument.unwrap_or_default()),
+                        (b'd', None) => out.push(b'0'),
+                        (b'd', Some(argument)) if spelled_as_printed(argument) => {
+                            out.extend_from_slice(argument);
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => out.push(byte),
+            }
+        }
+        if out.len() > room {
+            return None;
+        }
+        if !took || arguments.is_empty() {
+            return Some(out);
+        }
+    }
+}
+
+/// Whether `%d` prints `text` as it is: `0`, or an integer of at most 18
+/// digits with no leading zero, `+` or space.
+fn spelled_as_printed(text: &[u8]) -> bool {
+    let digits = text.strip_prefix(b"-").unwrap_or(text);
+    text == b"0"
+        || (matches!(digits.first(), Some(b'1'..=b'9'))
+            && digits.len() <= 18
+            && digits.iter().all(u8::is_ascii_digit))
+}
+
 #[cfg(test)]
 mod tests {
     use std::future::Future;
@@ -505,5 +607,63 @@ mod tests {
         assert_eq!(read_text(b"a\\\nb\\c\\", false), b"abc");
         assert_eq!(read_text(b"a\\b", true), b"a\\b");
         assert_eq!(read_text(b"\xff\\\xfe", false), b"\xff\xfe");
+    }
+
+    #[test]
+    fn echo_takes_its_leading_option_words_alone() {
+        let echoed = |words: &[&[u8]]| echo(&words.iter().map(|w| w.to_vec()).collect::<Vec<_>>());
+        assert_eq!(echoed(&[b"a", b"b"]).unwrap(), b"a b\n");
+        assert_eq!(echoed(&[]).unwrap(), b"\n");
+        assert_eq!(echoed(&[b"-n", b"-E", b"a"]).unwrap(), b"a");
+        assert_eq!(echoed(&[b"-nE", b"a", b"-n"]).unwrap(), b"a -n");
+        assert_eq!(echoed(&[b"-x", b"-n"]).unwrap(), b"-x -n\n");
+        assert_eq!(echoed(&[b"-", b"--"]).unwrap(), b"- --\n");
+        assert_eq!(echoed(&[b"-e", b"plain"]).unwrap(), b"plain\n");
+        assert_eq!(echoed(&[b"-eE", b"a\\tb"]).unwrap(), b"a\\tb\n");
+        assert_eq!(echoed(&[b"-e", b"a\\tb"]), None);
+    }
+
+    #[test]
+    fn printf_answers_its_plain_formats_alone() {
+        let printed = |words: &[&[u8]]| {
+            let words: Vec<Vec<u8>> = words.iter().map(|w| w.to_vec()).collect();
+            printf(&words, 64).map(|out| String::from_utf8(out).unwrap())
+        };
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(printed(&[b"%s\\n", b"a", b"b", b"c"]), some("a\nb\nc\n"));
+        assert_eq!(printed(&[b"%s %s\\n", b"a"]), some("a \n"));
+        assert_eq!(printed(&[b"x\\n", b"a", b"b"]), some("x\n"));
+        assert_eq!(printed(&[b"%%\\n", b"a"]), some("%\n"));
+        assert_eq!(
+            printed(&[b"%d|%s\\n", b"5", b"x", b"-7"]),
+            some("5|x\n-7|\n")
+        );
+        assert_eq!(printed(&[b"%d\\t%s"]), some("0\t"));
+        assert_eq!(printed(&[b"", b"a"]), some(""));
+        assert_eq!(printed(&[b"a\\\\b"]), some("a\\b"));
+        for words in [
+            &[&b"%d"[..], b"07"][..],
+            &[b"%d", b"-0"],
+            &[b"%d", b"+1"],
+            &[b"%d", b" 1"],
+            &[b"%d", b"1234567890123456789"],
+            &[b"%5s", b"a"],
+            &[b"%b", b"a"],
+            &[b"\\a"],
+            &[b"%"],
+            &[b"\\"],
+            &[
+                b"%s",
+                b"0123456789",
+                b"0123456789",
+                b"0123456789",
+                b"0123456789",
+                b"0123456789",
+                b"0123456789",
+                b"0123456789",
+            ],
+        ] {
+            assert_eq!(printed(words), None, "{words:?}");
+        }
     }
 }

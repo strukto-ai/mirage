@@ -1092,26 +1092,30 @@ async def admit_test(
     return verdict
 
 
-async def loop_test_held(
+async def loop_command_held(
     name: str,
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None,
 ) -> bool:
-    """Whether a ``[`` or ``test`` the shell evaluates inside a loop takes
-    the command path whatever the gate says: the session holds an alias,
-    which may rewrite it, the builtin does not answer to the name where
+    """Whether a command the shell runs itself inside a loop (a test, or
+    ``echo``, ``printf``, ``:``, ``true``, ``false``) takes the command
+    path whatever the gate says: the session holds an alias, which may
+    rewrite it, an ``exec`` bound its stdout, where a write goes through
+    the bound descriptor, the builtin does not answer to the name where
     the line is placed, a machine is named for it, or a post method
     watches a command's run.
 
     Args:
-        name (str): ``[`` or ``test``.
+        name (str): the command's name.
         session (SessionState): the session running the line.
         registry (MountRegistry): registry holding the policies and the
             CLI installs.
         routing (RouteDecision | None): the line's placement.
     """
     if session.aliases or session._alias_view or session._alias_marks:
+        return True
+    if session.exec_stdout is not None:
         return True
     if routing is not None and routing.machine is not None:
         return True
@@ -1124,7 +1128,7 @@ async def loop_test_held(
     ) or await policies.wants_for("post_execute", sid)
 
 
-async def loop_test_gate(
+async def loop_command_gate(
     name: str,
     words: list[str],
     session: SessionState,
@@ -1133,22 +1137,22 @@ async def loop_test_gate(
     claimant: Claimant | None,
 ) -> tuple[CommandContext, Deny | Ask | None, tuple[Deny | Ask | Route, ...]]:
     """The gate's answer, asked dry as the command path asks it, about a
-    ``[`` or ``test`` the shell evaluates inside a loop, one no check of
-    ``loop_test_held`` sends down the command path. A test the gate
-    answers nothing runs in the loop; one it answers runs as a command,
-    whose gate reads this answer rather than asking again (``admit``'s
-    ``gated``).
+    command the shell runs itself inside a loop, one no check of
+    ``loop_command_held`` sends down the command path. A command the gate
+    answers nothing runs in the loop; one it answers runs on the command
+    path, whose gate reads this answer rather than asking again
+    (``admit``'s ``gated``).
 
     Args:
-        name (str): ``[`` or ``test``.
+        name (str): the command's name.
         words (list[str]): the words after its name, expanded, as the
-            command takes them (``]`` included).
+            command takes them (a test's ``]`` included).
         session (SessionState): the session running the line.
         registry (MountRegistry): registry holding the policies and the
             CLI installs.
         namespace (Namespace | None): the link table.
-        claimant (Claimant | None): the test and its line, None outside
-            a line.
+        claimant (Claimant | None): the command and its line, None
+            outside a line.
     """
     classified = await classified_words(
         name, words, session, registry, [True] * len(words)
