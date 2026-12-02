@@ -65,6 +65,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   holders = 0
   private released = false
   private discarded = false
+  private closeFailed = false
 
   constructor(readonly input: ByteSource | AsyncIterator<Uint8Array>) {
     const s = this.input as AsyncIterable<Uint8Array>
@@ -216,12 +217,23 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
         () => {
           this.discarded = true
         },
-        () => undefined,
+        () => {
+          this.closeFailed = true
+        },
       )
       return
     }
-    if (closing !== undefined) await closing
-    if (!this.started) {
+    if (closing !== undefined) {
+      try {
+        await closing
+      } catch (error) {
+        this.closeFailed = true
+        throw error
+      }
+    }
+    // The reader's own wrapper is spent once its close failed, so a retry
+    // closes what it wraps itself.
+    if (!this.started || this.closeFailed) {
       const original = this.input as AsyncIterator<Uint8Array>
       await original.return?.()
     }

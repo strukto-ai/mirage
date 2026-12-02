@@ -112,6 +112,7 @@ class AsyncLineIterator:
         self.holders = 0
         self._released = False
         self._discarded = False
+        self._close_failed = False
         self._pull_lock = asyncio.Lock()
         self._closing = False
 
@@ -168,6 +169,7 @@ class AsyncLineIterator:
         try:
             await self._source.aclose()
         except Exception:
+            self._close_failed = True
             logger.debug("reader close after its pull failed", exc_info=True)
         else:
             self._discarded = True
@@ -331,9 +333,15 @@ class AsyncLineIterator:
         if self._pull_lock.locked():
             self._closing = True
             return
-        await self._source.aclose()
+        try:
+            await self._source.aclose()
+        except Exception:
+            self._close_failed = True
+            raise
+        # The reader's own wrapper is spent once its close failed, so a
+        # retry closes what it wraps itself.
         close = getattr(self.input, "aclose", None)
-        if not self._started and close is not None:
+        if (not self._started or self._close_failed) and close is not None:
             await close()
         self._discarded = True
 
