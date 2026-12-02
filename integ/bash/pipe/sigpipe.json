@@ -136,13 +136,12 @@
       "command": "head -n 1 /dev/zero | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; head -c 200000 /dev/zero | cat -n | head -c 1 >/dev/null; echo \"${PIPESTATUS[1]} ${PIPESTATUS[2]}\"; head -c 40000 /dev/zero | cat -n | head -c 1 >/dev/null; echo \"${PIPESTATUS[1]} ${PIPESTATUS[2]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "141 0\n0 0\n0 0\n",
+        "stdout": "141 0\n141 0\n0 0\n",
         "stderr": ""
-      },
-      "note": "Divergence: GNU coreutils 9.7 in debian:stable-slim (sha256:a717a33469731894e77e912ea7d714e27c2dc38ee6554fd1a3102e92999cfc66) prints \"141 0\\n141 0\\n0 0\\n\". Mirage's cat display stream now writes bounded 16 KiB pieces instead of holding an entire unterminated line. Like tr in pipe_scanner_writer_stopped_between_pieces_keeps_its_status, it stops between writes with its own status once the reader exits. The line-oriented head still has a write cut short and receives SIGPIPE."
+      }
     },
     {
-      "id": "pipe_scanner_writer_stopped_between_pieces_keeps_its_status",
+      "id": "pipe_scanner_writer_past_the_pipe_buffer_dies_of_sigpipe",
       "seq": 1400005,
       "targets": [
         "ram",
@@ -172,10 +171,10 @@
       "command": "head -c 200000 /dev/zero | tr \"\\0\" a | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"; head -c 40000 /dev/zero | tr \"\\0\" a | head -c 1 >/dev/null; echo \"${PIPESTATUS[*]}\"",
       "expect": {
         "exit": 0,
-        "stdout": "141 0 0\n0 0 0\n",
+        "stdout": "141 141 0\n0 0 0\n",
         "stderr": ""
       },
-      "note": "Divergence: GNU bash 5.2.37 prints \"141 141 0\\n0 141 0\\n\": tr keeps writing past the 64 KiB pipe buffer after head exits and dies of SIGPIPE. A scanning command reads its input in 16 KiB pieces on both hosts, so mirage's tr writes those pieces and, once its reader is gone, stops between them with its own status; the head before it, whose one write the closed pipe cuts short, is SIGPIPE."
+      "note": "GNU bash 5.2.37 in debian:stable-slim prints \"141 141 0\" for the 200000-byte line every time. The 40000-byte line races in bash: tr most often finishes inside the 64 KiB pipe buffer before head exits (\"0 0 0\", 38 of 40 runs) and sometimes writes after it (\"0 141 0\"). Mirage takes the common answer: a writer whose reader left goes on into the room its pipe had, counting the chunk the reader took last as unread, and dies of SIGPIPE only past it."
     }
   ]
 }

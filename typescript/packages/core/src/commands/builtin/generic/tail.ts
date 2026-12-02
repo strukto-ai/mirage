@@ -17,7 +17,7 @@ import { stdinStream, stdinStat } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { closeQuietly, sliceStream, type OutputStream } from '../../../io/stream.ts'
+import { closeQuietly, OutputStream, sliceStream } from '../../../io/stream.ts'
 import { abortable, hasAborted } from '../../../utils/abort.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
@@ -1001,27 +1001,25 @@ export async function tailGeneric(
                 : (p: PathSpec, offset: number, size: number | null) =>
                     polledWindow(dispatch, p, offset, size),
           }
-    return [
-      follow(
-        opened,
-        pending,
-        (p, box) => tailFile(p, first, stat, readRange, undefined, counts, box),
-        polled.stream,
-        polled.stat,
-        polled.readRange,
-        counts,
-        showHeaders,
-        following,
-        io,
-        ctx.signal,
-        unread,
-        paths.every((p) => isStdin(p)),
-        fromEnd ? n : null,
-        followOp,
-        ctx.processes,
-      ),
+    const followed = follow(
+      opened,
+      pending,
+      (p, box) => tailFile(p, first, stat, readRange, undefined, counts, box),
+      polled.stream,
+      polled.stat,
+      polled.readRange,
+      counts,
+      showHeaders,
+      following,
       io,
-    ]
+      ctx.signal,
+      unread,
+      paths.every((p) => isStdin(p)),
+      fromEnd ? n : null,
+      followOp,
+      ctx.processes,
+    )
+    return [new OutputStream(followed, () => closeQuietly(followed), false, true), io]
   }
 
   async function* output(): AsyncIterable<Uint8Array> {

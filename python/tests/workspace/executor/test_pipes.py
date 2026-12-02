@@ -427,3 +427,29 @@ async def test_timeout_keeps_a_signal_s_status_once_its_reader_left(
         )
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_writer_goes_on_into_the_room_its_pipe_had():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell(
+            "echo aaa > /data/a; "
+            "head -c 70000 /dev/zero | tr '\\0' x > /data/big"
+        )
+        short = await ws.shell(
+            "cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"; cat /data/copy'
+        )
+        assert short.stdout == b"0 0 0\naaa\naaa\n"
+        long = await ws.shell(
+            "cat /data/big /data/a | head -c 1 >/dev/null; "
+            'echo "${PIPESTATUS[*]}"'
+        )
+        assert long.stdout == b"141 0\n"
+        async with asyncio.timeout(10):
+            followed = await ws.shell("tail -f /data/a | grep a | head -c 1")
+            substituted = await ws.shell("cat <(tail -f /data/a) | head -c 1")
+        assert (followed.stdout, substituted.stdout) == (b"a", b"a")
+    finally:
+        await ws.close()

@@ -574,7 +574,7 @@ export async function rgGeneric(
       for await (const h of found) listed.push(h)
       found = replay(sortHaystacks(listed, f))
     }
-    const io = new IOResult()
+    const io = new IOResult({ closedStdout: { stderr: new Uint8Array(), exitCode: null } })
     const out =
       pat === null
         ? listFiles(found, f, warnings, io, notes)
@@ -699,7 +699,10 @@ async function searchSingle(
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
-  const io = new IOResult({ exitCode: 1 })
+  const io = new IOResult({
+    exitCode: 1,
+    closedStdout: { stderr: new Uint8Array(), exitCode: null },
+  })
   const tally: Tally = { selected: false }
   return [
     written(
@@ -721,7 +724,8 @@ async function searchSingle(
 // A search's output as a pipe takes it. A reader that goes away has taken the
 // last chunk; the search runs on to its next write, which the closed pipe
 // refuses as ripgrep's is refused, and the search's own end settles its
-// status and what it reports. `chunks` stops at a `PipeClosed` thrown into
+// status and what it reports: ripgrep ignores SIGPIPE, so that status stands
+// (its `closedStdout`). `chunks` stops at a `PipeClosed` thrown into
 // it.
 async function* written(chunks: AsyncGenerator<Uint8Array>): AsyncGenerator<Uint8Array> {
   let pending = false

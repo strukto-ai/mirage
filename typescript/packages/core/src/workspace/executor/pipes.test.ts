@@ -615,3 +615,24 @@ it("timeout keeps a signal's status once its reader left", async () => {
     await ws.close()
   }
 })
+
+// Mirrors python's test_a_writer_goes_on_into_the_room_its_pipe_had.
+it('runs a steady writer on into the room its pipe had once the reader leaves', async () => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell("echo aaa > /data/a; head -c 70000 /dev/zero | tr '\\0' x > /data/big")
+    const short = await ws.shell(
+      'cat /data/a /data/a | tee /data/copy | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"; cat /data/copy',
+    )
+    expect(short.stdoutText).toBe('0 0 0\naaa\naaa\n')
+    const long = await ws.shell(
+      'cat /data/big /data/a | head -c 1 >/dev/null; echo "${PIPESTATUS[*]}"',
+    )
+    expect(long.stdoutText).toBe('141 0\n')
+    const followed = await ws.shell('tail -f /data/a | grep a | head -c 1')
+    const substituted = await ws.shell('cat <(tail -f /data/a) | head -c 1')
+    expect([followed.stdoutText, substituted.stdoutText]).toEqual(['a', 'a'])
+  } finally {
+    await ws.close()
+  }
+})

@@ -14,12 +14,29 @@ class BytePipe:
     A completed write means the pipe accepted the bytes. ``drain`` waits
     for their consumption. Closing either endpoint wakes blocked writers;
     ending the producer lets the reader consume the remaining bytes first.
+
+    Args:
+        capacity (int): the most bytes held before a write waits.
+        gate (Callable[[], Awaitable[None]] | None): awaited before each
+            write and read, to hold a paused job.
+        shell (bool): a pipe between two commands of a shell line, which
+            a steadily fed writer goes on filling once its reader left
+            (``runs_on``), as a writer process fills a kernel pipe.
+
+    Attributes:
+        steady_writer (bool): what the writer writes now is a steady
+            stream (``OutputStream.steady``).
+        feeders (list[BytePipe]): the pipes the writer reads: its stdin
+            and the ``<( )`` files of the command writing now.
+        fed_unsteadily (bool): the writer reads an input that is no pipe
+            of a shell line, which may wait on anything.
     """
 
     def __init__(
         self,
         capacity: int = CAPACITY,
         gate: Callable[[], Awaitable[None]] | None = None,
+        shell: bool = False,
     ) -> None:
         if (
             isinstance(capacity, bool)
@@ -31,6 +48,10 @@ class BytePipe:
             )
         self._capacity = capacity
         self._gate = gate
+        self._shell = shell
+        self.steady_writer = False
+        self.feeders: list[BytePipe] = []
+        self.fed_unsteadily = False
         self._chunks: deque[bytes] = deque()
         self._bytes = 0
         self._ended = False
@@ -49,6 +70,25 @@ class BytePipe:
     @property
     def closed_reader(self) -> bool:
         return self._reader_closed
+
+    @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    def steadily_fed(self) -> bool:
+        """Whether what reaches this pipe waits on no clock or program:
+        its writer writes a steady stream now, from no input but pipes
+        that are steadily fed in turn."""
+        return (
+            self.steady_writer
+            and not self.fed_unsteadily
+            and all(feeder.steadily_fed() for feeder in self.feeders)
+        )
+
+    def runs_on(self) -> bool:
+        """Whether the writer goes on once the reader left, into the room
+        the buffer had: a shell's pipe, steadily fed."""
+        return self._shell and self.steadily_fed()
 
     async def write(self, data: bytes) -> None:
         """Accept bytes in bounded chunks, waiting for available capacity.

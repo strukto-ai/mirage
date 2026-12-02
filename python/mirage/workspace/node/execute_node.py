@@ -870,7 +870,7 @@ async def execute_node(
     run = partial(_execute_node_body, deps, node, context, stdin, call_stack)
     # The node's own `<(...)` files go when it ends, so a command still
     # reading one is read out first.
-    process_subs = ProcessSubScope(context, deps.registry, job_table)
+    process_subs = ProcessSubScope(context, deps.registry, job_table, sink)
     previous = context.frame.process_sub
     context.frame.process_sub = process_subs.open
     writers = context.frame.writers

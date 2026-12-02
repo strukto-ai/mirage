@@ -48,6 +48,7 @@ from mirage.execution.process.types import ProcessRunner
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
 from mirage.io.errors import PipeClosed
+from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
@@ -160,10 +161,13 @@ async def pump(
     the next chunk is pulled, so a reader that closed stops the source
     before it fetches more; a source that reads nothing to make its
     bytes (``OutputStream.eager``) runs ahead into the pipe's buffer, as
-    bash's ``seq 1 | sleep 30`` writer does and exits. A write that fails
-    closes the source too, as TypeScript's ``for await`` does. With
-    ``io``, the stderr the command writes as its stream is read goes out
-    among the chunks (``interleaved``); the rest stays on ``io``.
+    bash's ``seq 1 | sleep 30`` writer does and exits. A steady source
+    on a shell's pipe goes on once its reader left (``_run_on``), so it
+    ends with its own status or a broken pipe as bash's writer does. A
+    write that fails closes the source too, as TypeScript's ``for await``
+    does. With ``io``, the stderr the command writes as its stream is
+    read goes out among the chunks (``interleaved``); the rest stays on
+    ``io``.
 
     Args:
         console (JobConsole): where the output goes.
@@ -173,6 +177,10 @@ async def pump(
     """
     if stream is None:
         return
+    steady = isinstance(stream, OutputStream) and stream.steady
+    own = console.pipe_for(channel)
+    if own is not None:
+        own.steady_writer = steady
     if isinstance(stream, bytes):
         if stream:
             await console.emit(channel, stream)
@@ -191,9 +199,44 @@ async def pump(
                     if not eager:
                         await pipe.drain()
                     if pipe.closed_reader:
+                        if steady and pipe.runs_on():
+                            await _run_on(console, parts, pipe, len(chunk))
                         return
     finally:
         await close_quietly(stream)
+
+
+async def _run_on(
+    console: JobConsole,
+    parts: AsyncIterator[tuple[Channel, bytes]],
+    pipe: BytePipe,
+    ahead: int,
+) -> None:
+    """Go on pulling a writer whose reader left, as a writer process goes
+    on into a kernel pipe's buffer: it ends with its own status when its
+    output ends within the room the buffer had, counting the chunk the
+    reader was handed last as unread, and with a broken pipe once it
+    passes it. What it writes to another channel still goes out; a
+    writer whose input stops being steadily fed stops at once.
+
+    Args:
+        console (JobConsole): where the output goes.
+        parts (AsyncIterator[tuple[Channel, bytes]]): the rest of it.
+        pipe (BytePipe): the pipe whose reader left.
+        ahead (int): the bytes counted past the reader so far.
+    """
+    if ahead > pipe.capacity:
+        raise PipeClosed()
+    async for part_channel, chunk in parts:
+        if console.pipe_for(part_channel) is not pipe:
+            if chunk:
+                await console.emit(part_channel, chunk)
+            continue
+        ahead += len(chunk)
+        if ahead > pipe.capacity:
+            raise PipeClosed()
+        if not pipe.runs_on():
+            return
 
 
 async def drained(
