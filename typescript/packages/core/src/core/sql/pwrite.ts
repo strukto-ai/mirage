@@ -29,8 +29,9 @@ import {
 } from './path.ts'
 import { landFresh } from './write.ts'
 
-// Make the file `data` lands in, or null when another writer made one at
-// its name after the walk read it, which the write then lands on instead.
+// Make the file `data` lands in and answer null, or answer the file another
+// writer made at its name after the walk read it, which the write then lands
+// on instead.
 async function made(
   accessor: SqlAccessor,
   path: PathSpec,
