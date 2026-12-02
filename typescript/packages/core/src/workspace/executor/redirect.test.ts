@@ -638,11 +638,12 @@ describe('a trailing redirect binds to the command it follows', () => {
     const { ws } = makeIntegrationWS({ 'b.txt': '1\n2\n3\n' })
     try {
       const [exit, out, err] = await runResult(ws, line)
-      // Redirecting cat's input leaves the producer unread. It may finish
-      // before the pipe closes, or receive SIGPIPE, as GNU bash does,
-      // whether or not cat opened its input.
+      // A reader that never reads the pipe, cat taking its input elsewhere or
+      // false, leaves the producer unread. It may finish before the pipe
+      // closes, or receive SIGPIPE, as GNU bash does, whether or not the
+      // reader opened its input.
       const allowed =
-        line.includes('| cat <') && stdout.includes('ps=0 ')
+        (line.includes('| cat <') || line.includes('| false')) && stdout.includes('ps=0 ')
           ? [stdout, stdout.replace('ps=0 ', 'ps=141 ')]
           : [stdout]
       expect(allowed).toContain(out)
