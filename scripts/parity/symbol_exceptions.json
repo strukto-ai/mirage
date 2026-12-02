@@ -891,7 +891,6 @@
    "typescript_only": {
     "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
     "Doc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
-    "docOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "isDoc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "listOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "operationIdOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",

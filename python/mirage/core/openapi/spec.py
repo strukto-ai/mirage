@@ -347,7 +347,7 @@ def _unsendable(
     if content and media is None:
         return f"{next(iter(content))} body"
     if media is not None and is_form(media[0]):
-        schema = _schema((media[1] or {}).get("schema"))
+        schema = _doc_of((media[1] or {}).get("schema"))
         if schema.get("type", "object") != "object":
             return "form body that is not an object"
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
@@ -359,9 +359,16 @@ def _unsendable(
     return None
 
 
-def _schema(value: Any) -> dict[str, Any]:
-    """A copy of a schema: a boolean one (3.1) reads as any value."""
+def _doc_of(value: Any) -> dict[str, Any]:
+    """A copy of a mapping, or ``{}``: a boolean schema (3.1) reads as any
+    value."""
     return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _closed(extra: Any) -> bool:
+    """Whether a keyword that may open an object to more keys leaves it
+    closed."""
+    return extra in (None, False)
 
 
 def _flattens(schema: Mapping[str, Any]) -> bool:
@@ -370,8 +377,8 @@ def _flattens(schema: Mapping[str, Any]) -> bool:
     return (
         isinstance(schema.get("properties"), dict)
         and schema.get("type", "object") == "object"
-        and schema.get("additionalProperties") in (None, False)
-        and schema.get("unevaluatedProperties") in (None, False)
+        and _closed(schema.get("additionalProperties"))
+        and _closed(schema.get("unevaluatedProperties"))
         and not schema.get("patternProperties")
         and not {"allOf", "oneOf", "anyOf"} & schema.keys()
     )
@@ -399,7 +406,7 @@ def _operation(
     }
     entries: list[_Entry] = []
     for param in params:
-        schema = _schema(param.get("schema"))
+        schema = _doc_of(param.get("schema"))
         if param.get("description"):
             schema["description"] = param["description"]
         entries.append(
@@ -417,7 +424,7 @@ def _operation(
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
             styles[("body", prop)] = _style_of({"in": "query", **encoding})
     if media is not None:
-        schema = _schema((media[1] or {}).get("schema"))
+        schema = _doc_of((media[1] or {}).get("schema"))
         needed = bool(body.get("required"))
         if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()
