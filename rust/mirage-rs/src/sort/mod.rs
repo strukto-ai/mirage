@@ -1043,7 +1043,7 @@ impl Merger {
             if self.waiting() {
                 return;
             }
-            if !self.climb(&mut work) {
+            if !self.climb(&mut work) || work >= STEP {
                 self.paused = true;
                 return;
             }
