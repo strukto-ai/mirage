@@ -1706,17 +1706,18 @@ class MachineMounts:
         pipe, task, _, source = self._served.pop(prefix)
         self._under.pop(prefix, None)
         self._sized.pop(prefix, None)
+        cut = source in self._cut
         if present.get(prefix, ("", ""))[0] == source:
-            if source in self._cut:
+            if cut:
                 await self._kill(prefix, source)
+            self._cut.discard(source)
             await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
             )
-        if source in self._cut:
-            self._cut.discard(source)
-            return
-        await self._end(prefix, pipe, task, source)
+        self._cut.discard(source)
+        if not cut:
+            await self._end(prefix, pipe, task, source)
 
     async def _tear_down(self, line: str, what: str) -> None:
         """Run one command of a teardown, let go after
