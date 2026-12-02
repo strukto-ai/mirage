@@ -705,6 +705,31 @@ async def test_watches_command_asks_each_policy_that_judges_commands():
     assert await Policies([ForEveryone()]).watches_command("[", "") is False
 
 
+class StricterRoot(MountRootPolicy):
+    """The mount-root rule with a pre_command of its own."""
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        return Deny("no") if ctx.command == "[" else None
+
+
+class StricterRootSayingSo(StricterRoot):
+    """The same rule, saying which commands it now judges."""
+
+    def watches_command(self, command: str, session_id: str) -> bool:
+        return command == "["
+
+
+@pytest.mark.asyncio
+async def test_a_subclass_judging_commands_anew_watches_until_it_says_otherwise():
+    # An inherited watches_command speaks for the pre_command it was
+    # written beside, not for one a subclass overrides.
+    stricter = Policies([StricterRoot(_registry())])
+    assert await stricter.watches_command("[", "") is True
+    saying = Policies([StricterRootSayingSo(_registry())])
+    assert await saying.watches_command("[", "") is True
+    assert await saying.watches_command("rm", "") is False
+
+
 @pytest.mark.asyncio
 async def test_remove_by_identity_refreshes_methods_and_keeps_admission_order():
     policies = Policies()

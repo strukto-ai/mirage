@@ -745,7 +745,10 @@ export class Policies {
    * Whether some policy's `preCommand` may answer for a command in one
    * session, whatever its words. A policy that defines the method counts,
    * unless it speaks per command (`CommandScopedMixin`) or per session
-   * (`SessionScopedMixin`) and says this is not one of its. A command no
+   * (`SessionScopedMixin`) and says this is not one of its. A command-scoped
+   * answer counts only from an object or prototype that defines
+   * `watchesCommand` where or below it defines `preCommand`: a subclass
+   * overriding `preCommand` alone watches every command. A command no
    * policy watches is allowed by the chain whatever its words, so a test the
    * shell evaluates inside a loop runs there unread. It is asked afresh on
    * each call, as `wantsFor` is. Mirrors Python's `watches_command`.
@@ -759,8 +762,15 @@ export class Policies {
     for (const policy of policies) {
       if (policy.preCommand === undefined) continue
       if (isCommandScoped(policy)) {
-        if (policy.watchesCommand(command, sessionId)) return true
-        continue
+        let owner: object | null = policy
+        while (owner !== null && !Object.hasOwn(owner, 'watchesCommand')) {
+          if (Object.hasOwn(owner, 'preCommand')) break
+          owner = Object.getPrototypeOf(owner) as object | null
+        }
+        if (owner !== null && Object.hasOwn(owner, 'watchesCommand')) {
+          if (policy.watchesCommand(command, sessionId)) return true
+          continue
+        }
       }
       if (!isSessionScoped(policy) || (await policy.wantsFor('preCommand', sessionId))) return true
     }
