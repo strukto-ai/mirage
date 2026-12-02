@@ -203,8 +203,9 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     if (pending !== undefined) return pending.then(() => signal?.throwIfAborted())
   }
 
+  // Only a close that went through counts: one that failed is tried again
+  // when the last owner lets go.
   private async close(): Promise<void> {
-    this.discarded = true
     this.exhausted = true
     this.buf = new Uint8Array(0)
     // A return queued behind a pull that never settles would hang the
@@ -218,6 +219,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
       const original = this.input as AsyncIterator<Uint8Array>
       await original.return?.()
     }
+    this.discarded = true
   }
 
   private async pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>> {

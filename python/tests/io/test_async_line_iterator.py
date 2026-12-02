@@ -441,6 +441,29 @@ async def test_a_second_discard_during_the_close_leaves_it_to_finish():
 
 
 @pytest.mark.asyncio
+async def test_a_close_that_failed_is_tried_again_by_the_last_owner():
+    closes: list[bool] = []
+
+    class Input:
+        def __aiter__(self) -> "Input":
+            return self
+
+        async def __anext__(self) -> bytes:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            closes.append(True)
+            if len(closes) == 1:
+                raise ValueError("busy")
+
+    reader = AsyncLineIterator(Input())
+    with pytest.raises(ValueError):
+        await reader.discard()
+    await reader.release()
+    assert closes == [True, True]
+
+
+@pytest.mark.asyncio
 async def test_a_reader_lets_go_of_a_long_line_it_read():
     reader = AsyncLineIterator(_chunks([b"x" * (RELEASE * 2) + b"\nend\n"]))
     assert await reader.readline() == b"x" * (RELEASE * 2)
