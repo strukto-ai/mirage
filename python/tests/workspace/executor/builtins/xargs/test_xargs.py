@@ -50,12 +50,23 @@ class SlowShell:
         self,
         delays: dict[str, float] | None = None,
         exit_codes: dict[str, int] | None = None,
+        gate: int = 1,
     ):
+        """A shell whose lines sleep, counting how many run at once.
+
+        Args:
+            delays (dict[str, float] | None): seconds a line sleeps, by line.
+            exit_codes (dict[str, int] | None): a line's status, by line.
+            gate (int): lines that must be running at once before any of
+                them sleeps, so a peak never depends on the runner's speed.
+        """
         self.lines: list[str] = []
         self.active = 0
         self.peak = 0
         self.delays = delays or {}
         self.exit_codes = exit_codes or {}
+        self.gate = gate
+        self.opened = asyncio.Event()
 
     async def __call__(
         self, line: str, session_id: str, stdin: bytes | None = None, sink=None
@@ -63,6 +74,9 @@ class SlowShell:
         self.lines.append(line)
         self.active += 1
         self.peak = max(self.peak, self.active)
+        if self.peak >= self.gate:
+            self.opened.set()
+        await self.opened.wait()
         await asyncio.sleep(self.delays.get(line, 0.01))
         self.active -= 1
         return IOResult(
@@ -797,26 +811,28 @@ async def test_optional_value_replace_and_max_lines(args, lines):
 
 @pytest.mark.asyncio
 async def test_max_procs_runs_side_by_side_in_input_order():
-    shell = SlowShell(delays={"echo a": 0.05})
-    out, io, _ = await handle_xargs(
-        shell,
-        ["-P2", "-n1", "echo"],
-        EvaluationContext(make_session()),
-        b"a b c d",
-    )
-    assert shell.lines == ["echo a", "echo b", "echo c", "echo d"]
-    assert shell.peak == 2
-    assert await materialize(out) == (
-        b"ran:echo a\nran:echo b\nran:echo c\nran:echo d\n"
-    )
+    shell = SlowShell(delays={"echo a": 0.05}, gate=2)
+    async with asyncio.timeout(10):
+        out, io, _ = await handle_xargs(
+            shell,
+            ["-P2", "-n1", "echo"],
+            EvaluationContext(make_session()),
+            b"a b c d",
+        )
+        assert shell.lines == ["echo a", "echo b", "echo c", "echo d"]
+        assert shell.peak == 2
+        assert await materialize(out) == (
+            b"ran:echo a\nran:echo b\nran:echo c\nran:echo d\n"
+        )
     assert io.exit_code == 0
-    shell = SlowShell()
-    await handle_xargs(
-        shell,
-        ["-P0", "-n1", "echo"],
-        EvaluationContext(make_session()),
-        b"a b c d",
-    )
+    shell = SlowShell(gate=4)
+    async with asyncio.timeout(10):
+        await handle_xargs(
+            shell,
+            ["-P0", "-n1", "echo"],
+            EvaluationContext(make_session()),
+            b"a b c d",
+        )
     assert shell.peak == 4
     shell = SlowShell()
     await handle_xargs(

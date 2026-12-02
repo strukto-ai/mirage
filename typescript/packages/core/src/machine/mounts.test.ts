@@ -2088,7 +2088,7 @@ describe('MachineMounts', () => {
     try {
       const line = await endedInALine(sandbox, ws)
       await until(() => warn.mock.calls.length > 0)
-      expect(sandbox.killsStopped).toBe(1)
+      await until(() => sandbox.killsStopped === 1)
       expect(warn).toHaveBeenCalledWith(
         'fake: killing the sshfs for /data failed:',
         expect.anything(),
