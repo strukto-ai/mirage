@@ -55,8 +55,10 @@ class CommandScopedMixin(ABC):
     its ``pre_command`` may answer for in a session, whatever their
     words; ``Policies.watches_command`` consults it, so a test the shell
     evaluates inside a loop runs there unread when no policy watches its
-    command. A policy without it watches every command. The answer must
-    be exact: a command it says no for gets no answer from it.
+    command. A policy without it watches every command, as does a
+    subclass that overrides ``pre_command`` but not ``watches_command``.
+    The answer must be exact: a command it says no for gets no answer
+    from it.
     """
 
     @abstractmethod

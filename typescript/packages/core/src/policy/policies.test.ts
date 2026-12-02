@@ -2394,4 +2394,25 @@ describe('preVfsGate asks per session', () => {
     expect(await new Policies([new DenyRm()]).watchesCommand('[', '')).toBe(true)
     expect(await new Policies([new AskOnOps()]).watchesCommand('[', '')).toBe(false)
   })
+
+  it('watchesCommand counts a subclass judging commands anew until it says otherwise', async () => {
+    // An inherited watchesCommand speaks for the preCommand it was written
+    // beside, not for one a subclass overrides.
+    class StricterRoot extends MountRootPolicy {
+      override preCommand(ctx: CommandContext): Action | null {
+        return ctx.command === '[' ? { kind: 'deny', reason: 'no' } : null
+      }
+    }
+    class StricterRootSayingSo extends StricterRoot {
+      override watchesCommand(command: string): boolean {
+        return command === '['
+      }
+    }
+    const registry = new MountRegistry({}, MountMode.WRITE, {})
+    const stricter = new Policies([new StricterRoot(registry)])
+    expect(await stricter.watchesCommand('[', '')).toBe(true)
+    const saying = new Policies([new StricterRootSayingSo(registry)])
+    expect(await saying.watchesCommand('[', '')).toBe(true)
+    expect(await saying.watchesCommand('rm', '')).toBe(false)
+  })
 })
