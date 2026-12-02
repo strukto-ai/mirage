@@ -211,10 +211,16 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     // A return queued behind a pull that never settles would hang the
     // abort itself; that one is not awaited.
     const closing = this.source.return?.()
-    if (closing !== undefined) {
-      if (this.pulling) void closing.catch(() => undefined)
-      else await closing
+    if (closing !== undefined && this.pulling) {
+      void closing.then(
+        () => {
+          this.discarded = true
+        },
+        () => undefined,
+      )
+      return
     }
+    if (closing !== undefined) await closing
     if (!this.started) {
       const original = this.input as AsyncIterator<Uint8Array>
       await original.return?.()

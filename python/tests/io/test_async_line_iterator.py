@@ -396,7 +396,9 @@ async def test_a_discard_during_a_pull_closes_once_the_pull_settles():
 
 
 @pytest.mark.asyncio
-async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(caplog):
+async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(
+    caplog, monkeypatch
+):
     gate, waiting = asyncio.Event(), asyncio.Event()
     reader = AsyncLineIterator(_gated(gate, waiting, [b"b\n"], fails=True))
     assert await reader.readline() == b"a"
@@ -410,6 +412,17 @@ async def test_a_deferred_close_that_fails_leaves_the_pull_its_chunk(caplog):
         assert await pending == b"b"
     failures = [r for r in caplog.records if r.exc_info is not None]
     assert [type(r.exc_info[1]) for r in failures] == [ValueError]
+    # The close failed, so the last owner letting go tries it again.
+    tried: list[AsyncLineIterator] = []
+    discard = AsyncLineIterator.discard
+
+    async def record(self: AsyncLineIterator) -> None:
+        tried.append(self)
+        await discard(self)
+
+    monkeypatch.setattr(AsyncLineIterator, "discard", record)
+    await reader.release()
+    assert tried == [reader]
 
 
 @pytest.mark.asyncio

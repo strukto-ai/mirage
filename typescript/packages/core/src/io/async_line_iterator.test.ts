@@ -299,3 +299,27 @@ it('tries a close that failed again when the last owner lets go', async () => {
   await reader.release()
   expect(closes).toBe(2)
 })
+
+// Mirrors the retry half of Python's
+// test_a_deferred_close_that_fails_leaves_the_pull_its_chunk.
+it('tries a close that failed behind a pull again when the last owner lets go', async () => {
+  let open = (): void => undefined
+  const gate = new Promise<void>((resolve) => {
+    open = resolve
+  })
+  const input: AsyncIterator<Uint8Array> = {
+    next: async () => {
+      await gate
+      return { done: false, value: new TextEncoder().encode('a\n') }
+    },
+    return: () => Promise.reject(new Error('close')),
+  }
+  const reader = new AsyncLineIterator(input)
+  const closing = vi.spyOn(reader as unknown as { close(): Promise<void> }, 'close')
+  const pending = reader.readline()
+  await reader.discard()
+  open()
+  await pending.catch(() => null)
+  await reader.release()
+  expect(closing).toHaveBeenCalledTimes(2)
+})
