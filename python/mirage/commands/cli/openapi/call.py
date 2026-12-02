@@ -50,7 +50,7 @@ async def call_operation(
     except ValueError as error:
         return _refuse(f"{operation.name}: {error}", 2)
     try:
-        body = await accessor.send(operation, request)
+        body, content_type = await accessor.send(operation, request)
     except OpenAPIHTTPError as error:
         return _refuse(f"{operation.name}: {error}", 1)
     except Exception as error:
@@ -59,18 +59,25 @@ async def call_operation(
             f"{operation.name}: request failed: {type(error).__name__}: {error}",
             1,
         )
-    if body and not body.endswith(b"\n") and _is_text(body):
+    if body and not body.endswith(b"\n") and _is_text(content_type, body):
         body += b"\n"
     return body, IOResult()
 
 
-def _is_text(body: bytes) -> bool:
-    """Whether an answer reads as UTF-8 text, which ends with a newline;
-    other bytes, a file the API returns, print as they came.
+def _is_text(content_type: str, body: bytes) -> bool:
+    """Whether an answer is text, which ends with a newline: its content
+    type says so (``text/*``, JSON, XML), or, without one, it reads as
+    UTF-8; other bytes, a file the API returns, print as they came.
 
     Args:
+        content_type (str): the answer's Content-Type, empty without one.
         body (bytes): the answer.
     """
+    base = content_type.split(";")[0].strip().lower()
+    if base:
+        return base.startswith("text/") or base.endswith(
+            ("/json", "+json", "/xml", "+xml")
+        )
     try:
         body.decode("utf-8")
     except UnicodeDecodeError:

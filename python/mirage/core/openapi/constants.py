@@ -13,6 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 # Operations one spec may select.
 MAX_OPERATIONS = 1024
+# Schema nodes one operation's params and body may expand to.
+MAX_SCHEMA_NODES = 100_000
+# Schema keys whose values are instance data, never references.
+LITERAL_KEYS = frozenset({"example", "examples", "default", "const", "enum"})
+# Schema keys whose values map names to schemas, any name allowed.
+MAP_KEYS = frozenset(
+    {"properties", "patternProperties", "$defs", "definitions"}
+)
 # Bytes one reply may carry.
 MAX_REPLY = 16 * 1024 * 1024
 # The methods an OpenAPI path item may hold, in the order it lists them.

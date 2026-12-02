@@ -23,8 +23,19 @@ import { jsonObject } from '../operand.ts'
 
 const ENCODER = new TextEncoder()
 
-/** Whether an answer reads as UTF-8 text, which ends with a newline; other bytes, a file the API returns, print as they came. */
-function isText(body: Uint8Array): boolean {
+/**
+ * Whether an answer is text, which ends with a newline: its content type says
+ * so (`text/*`, JSON, XML), or, without one, it reads as UTF-8; other bytes, a
+ * file the API returns, print as they came.
+ */
+function isText(contentType: string, body: Uint8Array): boolean {
+  const base = (contentType.split(';')[0] ?? '').trim().toLowerCase()
+  if (base !== '') {
+    return (
+      base.startsWith('text/') ||
+      ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
+    )
+  }
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)
     return true
@@ -60,15 +71,16 @@ export async function callOperation(
     return refuse(`${operation.name}: ${(error as Error).message}`, 2)
   }
   let body: Uint8Array
+  let contentType: string
   try {
-    body = await accessor.send(operation, request, ctx.signal)
+    ;[body, contentType] = await accessor.send(operation, request, ctx.signal)
   } catch (error) {
     if (ctx.signal?.aborted === true) throw error
     if (error instanceof OpenAPIHTTPError) return refuse(`${operation.name}: ${error.message}`, 1)
     const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
     return refuse(`${operation.name}: request failed: ${reason}`, 1)
   }
-  if (body.length > 0 && body[body.length - 1] !== 0x0a && isText(body)) {
+  if (body.length > 0 && body[body.length - 1] !== 0x0a && isText(contentType, body)) {
     const ended = new Uint8Array(body.length + 1)
     ended.set(body)
     ended[body.length] = 0x0a

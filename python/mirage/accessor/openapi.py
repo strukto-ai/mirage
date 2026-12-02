@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import base64
+from collections.abc import Mapping
 
 import aiohttp
 from multidict import MultiDict
@@ -67,31 +68,39 @@ class OpenAPIAccessor(SessionAccessor):
 
     async def fetch_spec(self) -> str:
         """The spec's text from its URL, fetched without credentials, and
-        with the configured headers only on ``base_url``'s origin.
+        with the configured headers only on ``base_url``'s origin, where
+        a redirect is then refused rather than followed with them.
 
         Raises:
-            OpenAPIHTTPError: the URL answered an error status.
+            OpenAPIHTTPError: the URL answered an error status, or a
+                redirect while carrying the configured headers.
         """
-        text: str = await api_request(
+        shared = (
+            URL(self.config.spec).origin()
+            == URL(self.config.base_url).origin()
+        )
+        headers = self.headers() if shared else {}
+        answer: ApiResponse = await api_request(
             "GET",
             self.config.spec,
             error_of=_error_of,
-            headers=(
-                self.headers()
-                if URL(self.config.spec).origin()
-                == URL(self.config.base_url).origin()
-                else {}
-            ),
-            read="text",
+            headers=headers,
+            read="bytes_response",
             max_body_bytes=MAX_REPLY,
             session=self.pool,
+            allow_redirects=not headers,
         )
-        return text
+        if 300 <= answer.status < 400:
+            location = answer.headers.get("location", "")
+            raise OpenAPIHTTPError(
+                answer.status, f"redirect to {location} not followed"
+            )
+        return bytes(answer.data).decode("utf-8")
 
     async def send(
         self, operation: OpenAPIOperation, request: OpenAPIRequest
-    ) -> bytes:
-        """Send one call and return the answer's body.
+    ) -> tuple[bytes, str]:
+        """Send one call and return the answer's body and content type.
 
         Args:
             operation (OpenAPIOperation): the operation called.
@@ -119,12 +128,12 @@ class OpenAPIAccessor(SessionAccessor):
             operation.method,
             url,
             error_of=_error_of,
-            headers={
-                **request.headers,
-                **({"Content-Type": str(operation.body)} if json else {}),
-                **self.headers(),
-                **headers,
-            },
+            headers=_merged(
+                request.headers,
+                {"Content-Type": str(operation.body)} if json else {},
+                self.headers(),
+                headers,
+            ),
             params=MultiDict([*request.query, *query]),
             data=data,
             read="bytes_response",
@@ -137,5 +146,14 @@ class OpenAPIAccessor(SessionAccessor):
             raise OpenAPIHTTPError(
                 answer.status, f"redirect to {location} not followed"
             )
-        body: bytes = answer.data
-        return body
+        return bytes(answer.data), answer.headers.get("content-type", "")
+
+
+def _merged(*layers: Mapping[str, str]) -> dict[str, str]:
+    """Header layers merged by name without regard to case, a later layer
+    replacing an earlier one."""
+    merged: dict[str, tuple[str, str]] = {}
+    for layer in layers:
+        for name, value in layer.items():
+            merged[name.lower()] = (name, value)
+    return dict(merged.values())

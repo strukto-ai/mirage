@@ -14,6 +14,23 @@
 
 /** Operations one spec may select. */
 export const MAX_OPERATIONS = 1024
+/** Schema nodes one operation's params and body may expand to. */
+export const MAX_SCHEMA_NODES = 100_000
+/** Schema keys whose values are instance data, never references. */
+export const LITERAL_KEYS: ReadonlySet<string> = new Set([
+  'example',
+  'examples',
+  'default',
+  'const',
+  'enum',
+])
+/** Schema keys whose values map names to schemas, any name allowed. */
+export const MAP_KEYS: ReadonlySet<string> = new Set([
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+])
 /** Bytes one reply may carry. */
 export const MAX_REPLY = 16 * 1024 * 1024
 /** The methods an OpenAPI path item may hold, in the order it lists them. */

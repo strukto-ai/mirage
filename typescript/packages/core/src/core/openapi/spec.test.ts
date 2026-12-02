@@ -231,8 +231,8 @@ describe('buildSource', () => {
     expect(op.inputSchema.required).toEqual(['id__path'])
     expect(op.bindings).toEqual([
       { key: 'id__path', location: 'path', name: 'id', style: 'simple', explode: false },
-      { key: 'id', location: 'body', name: 'id', style: null, explode: false },
-      { key: 'name', location: 'body', name: 'name', style: null, explode: false },
+      { key: 'id', location: 'body', name: 'id', style: 'form', explode: true },
+      { key: 'name', location: 'body', name: 'name', style: 'form', explode: true },
     ])
   })
 
@@ -521,12 +521,16 @@ describe('review round 6', () => {
         post: {
           operationId: 'postHealth',
           summary: 'Poke.',
-          requestBody: { content: { 'application/json': { schema: { $ref: 'https://elsewhere/x.json' } } } },
+          requestBody: {
+            content: { 'application/json': { schema: { $ref: 'https://elsewhere/x.json' } } },
+          },
         },
       },
     }
     at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
-    expect(buildSource(doc, null, ['getHealth']).operations.map((op) => op.name)).toEqual(['get-health'])
+    expect(buildSource(doc, null, ['getHealth']).operations.map((op) => op.name)).toEqual([
+      'get-health',
+    ])
   })
 
   it('keeps literal values and property names that read $ref', () => {
@@ -557,7 +561,9 @@ describe('review round 6', () => {
 
   it('puts a composed body under body', () => {
     const doc = items()
-    at(doc, 'components', 'schemas', 'Item').allOf = [{ required: ['age'], properties: { age: {} } }]
+    at(doc, 'components', 'schemas', 'Item').allOf = [
+      { required: ['age'], properties: { age: {} } },
+    ]
     expect(operation(doc, 'create-item').bindings.at(-1)?.location).toBe('body_whole')
   })
 })

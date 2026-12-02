@@ -24,7 +24,10 @@ import yaml
 from mirage.core.openapi.constants import (
     FORM_MEDIA,
     JSON_MEDIA,
+    LITERAL_KEYS,
+    MAP_KEYS,
     MAX_OPERATIONS,
+    MAX_SCHEMA_NODES,
     METHODS,
     RESERVED_HEADERS,
     STYLES,
@@ -149,8 +152,15 @@ def build_source(
         if _own_servers(document, item, op):
             problems.append(f"{name} (names its own servers)")
             continue
-        params = _params_of(document, item, op)
-        body = _expand(document, op.get("requestBody") or {}, ())
+        budget = [MAX_SCHEMA_NODES]
+        try:
+            params = _params_of(document, item, op, budget)
+            body = _expand(document, op.get("requestBody") or {}, (), budget)
+        except _TooLarge:
+            problems.append(
+                f"{name} (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+            )
+            continue
         content = body.get("content") or {}
         unsendable = _unsendable(path, params, content)
         if unsendable is not None:
@@ -210,7 +220,7 @@ def _found(document: Mapping[str, Any]) -> list[_Found]:
         if not isinstance(item, dict):
             raise OpenAPISpecError(f"path {path!r} is not a mapping")
         if "$ref" in item:
-            item = _expand(document, item, ())
+            item = _path_item(document, item)
         for method in METHODS:
             op = item.get(method)
             if op is None:
@@ -221,6 +231,20 @@ def _found(document: Mapping[str, Any]) -> list[_Found]:
                 )
             found.append((path, method, item, op))
     return found
+
+
+def _path_item(
+    document: Mapping[str, Any], item: Mapping[str, Any]
+) -> dict[str, Any]:
+    """A referenced path item, its operations left as written so only the
+    selected ones are expanded."""
+    ref = item["$ref"]
+    if not isinstance(ref, str) or not ref.startswith("#/"):
+        raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
+    target = _pointer(document, ref)
+    if not isinstance(target, dict):
+        raise OpenAPISpecError(f"$ref {ref!r} is not a path item")
+    return {**target, **{k: v for k, v in item.items() if k != "$ref"}}
 
 
 def _select(
@@ -259,13 +283,14 @@ def _params_of(
     document: Mapping[str, Any],
     item: Mapping[str, Any],
     op: Mapping[str, Any],
+    budget: list[int],
 ) -> list[dict[str, Any]]:
     merged: dict[tuple[str, str], dict[str, Any]] = {}
     for raw in [
         *(item.get("parameters") or ()),
         *(op.get("parameters") or ()),
     ]:
-        param = _expand(document, raw, ())
+        param = _expand(document, raw, (), budget)
         merged[(str(param.get("in")), str(param.get("name")))] = param
     return [
         param
@@ -318,6 +343,10 @@ def _unsendable(
         schema = (media[1] or {}).get("schema") or {}
         if schema.get("type", "object") != "object":
             return "form body that is not an object"
+        for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
+            style, _ = _style_of({"in": "query", **encoding})
+            if style not in STYLES["query"]:
+                return f"form field {prop!r} uses style {style!r}"
     return None
 
 
@@ -357,6 +386,9 @@ def _operation(
         )
     media = _media_of(content)
     kind = media[0] if media is not None else None
+    if media is not None and is_form(media[0]):
+        for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
+            styles[("body", prop)] = _style_of({"in": "query", **encoding})
     if media is not None:
         schema = (media[1] or {}).get("schema") or {}
         needed = bool(body.get("required"))
@@ -365,6 +397,7 @@ def _operation(
             isinstance(props, dict)
             and schema.get("type", "object") == "object"
             and schema.get("additionalProperties") in (None, False)
+            and not {"allOf", "oneOf", "anyOf"} & schema.keys()
         ):
             wanted = set(schema.get("required") or ()) if needed else set()
             entries += [
@@ -406,7 +439,15 @@ def _operation(
         input_schema=input_schema,
         bindings=tuple(
             OpenAPIBinding(
-                key, location, own, *styles.get((location, own), (None, False))
+                key,
+                location,
+                own,
+                *styles.get(
+                    (location, own),
+                    ("form", True)
+                    if location == "body" and is_form(kind)
+                    else (None, False),
+                ),
             )
             for key, location, own, _, _ in entries
         ),
@@ -414,32 +455,59 @@ def _operation(
     )
 
 
+class _TooLarge(Exception):
+    """An operation's schemas expanded past ``MAX_SCHEMA_NODES``."""
+
+
 def _expand(
-    document: Mapping[str, Any], node: Any, stack: tuple[str, ...]
+    document: Mapping[str, Any],
+    node: Any,
+    stack: tuple[str, ...],
+    budget: list[int],
 ) -> Any:
     """``node`` with every local ``$ref`` replaced by what it points at; a
     ref already being expanded (a cycle) keeps only its sibling keys.
+    Instance data (``example``, ``default``, ...) is kept as written, and a
+    property map's names are names, never references.
     """
+    budget[0] -= 1
+    if budget[0] < 0:
+        raise _TooLarge
     if isinstance(node, list):
-        return [_expand(document, item, stack) for item in node]
+        return [_expand(document, item, stack, budget) for item in node]
     if not isinstance(node, dict):
         return node
     ref = node.get("$ref")
+    siblings = {
+        key: _child(document, key, value, stack, budget)
+        for key, value in node.items()
+        if ref is None or key != "$ref"
+    }
     if ref is None:
-        return {
-            key: _expand(document, value, stack) for key, value in node.items()
-        }
+        return siblings
     if not isinstance(ref, str) or not ref.startswith("#/"):
         raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
-    siblings = {
-        key: _expand(document, value, stack)
-        for key, value in node.items()
-        if key != "$ref"
-    }
     if ref in stack:
         return siblings
-    target = _expand(document, _pointer(document, ref), (*stack, ref))
+    target = _expand(document, _pointer(document, ref), (*stack, ref), budget)
     return {**target, **siblings} if isinstance(target, dict) else target
+
+
+def _child(
+    document: Mapping[str, Any],
+    key: str,
+    value: Any,
+    stack: tuple[str, ...],
+    budget: list[int],
+) -> Any:
+    if key in LITERAL_KEYS or key.startswith("x-"):
+        return value
+    if key in MAP_KEYS and isinstance(value, dict):
+        return {
+            name: _expand(document, schema, stack, budget)
+            for name, schema in value.items()
+        }
+    return _expand(document, value, stack, budget)
 
 
 def _pointer(document: Mapping[str, Any], ref: str) -> Any:

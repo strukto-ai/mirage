@@ -135,3 +135,20 @@ class OpenAPIConfig(BaseModel):
                 "fragment or credentials"
             )
         return value
+
+    @model_validator(mode="after")
+    def _v_plain_http(self) -> "OpenAPIConfig":
+        host = urlsplit(self.base_url).hostname or ""
+        local = host in ("localhost", "127.0.0.1", "::1") or host.endswith(
+            ".localhost"
+        )
+        if (
+            urlsplit(self.base_url).scheme == "http"
+            and not local
+            and (self.auth is not None or self.headers)
+        ):
+            raise ValueError(
+                "auth and headers need an https base_url unless its host is "
+                "local"
+            )
+        return self

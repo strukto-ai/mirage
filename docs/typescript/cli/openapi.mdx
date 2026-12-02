@@ -113,7 +113,7 @@ heading says where.
 | Part of a spec | Supported |
 | --- | --- |
 | Versions | OpenAPI 3.0 and 3.1; convert a Swagger 2.0 spec first |
-| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, nested objects in brackets; not multipart, binary, XML or plain text |
+| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets); not multipart, binary, XML or plain text |
 | Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
 | `$ref` | inside the document only, path items included; a cycle is cut |
 | Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |
@@ -167,9 +167,11 @@ or `operations` to leave an operation out.
 
 Credentials go only to `base_url`: a call whose URL would leave its origin
 is refused, and a redirect from the API is never followed. The spec is
-fetched without them (following redirects). `base_url` must be an http(s)
-URL with a host and no query, fragment or credentials, and a basic
-`username` cannot hold `:`. The token is redacted in snapshots.
+fetched without them, following redirects unless it carries `headers`.
+`base_url` must be an http(s) URL with a host and no query, fragment or
+credentials, and https whenever `auth` or `headers` are set, unless the
+host is local (`localhost`, `127.0.0.1`, `::1`). A basic `username` cannot
+hold `:`. The token is redacted in snapshots.
 
 `headers` adds headers to every call, for an API that wants a `User-Agent`
 naming the caller, a version header or a tenant ID. The spec fetch carries
@@ -225,8 +227,11 @@ A config's `network:` also holds fetching the spec.
 | a non-object value for a form body | `a form body must be an object`, exit 2, nothing sent |
 
 A path value is percent-encoded whole, a list repeats its query parameter,
-and a `null` query, header or body value is left out. A form body writes nested objects and lists in
-brackets (`metadata[plan]=pro`, `items[0][price]=p_1`).
+a `null` query or header value is left out, and a `null` body property is
+sent as `null`, so a PATCH can clear a field. A form field follows its
+`encoding`: by default a list repeats its key (`tags=a&tags=b`) and an
+object spreads its keys; `deepObject` writes brackets
+(`metadata[plan]=pro`, as Stripe declares).
 
 ## Profiles
 

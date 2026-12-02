@@ -25,8 +25,9 @@ function encodeSegment(value: string): string {
 }
 
 /**
- * Split a command's JSON object into the request it describes. A null query,
- * header or body value is left out; each param is written in its style (a
+ * Split a command's JSON object into the request it describes. A null query or
+ * header value is left out, a null body property is sent as null; each param,
+ * and each form field, is written in its style (a
  * list repeats a `form` query param, joins with commas in the path or a
  * header); a path value is percent-encoded whole and may not be empty, `.` or
  * `..`, so it cannot leave its segment; an empty form sends no body. Throws an
@@ -46,9 +47,15 @@ export function requestOf(
   const headers: Record<string, string> = {}
   const fields: Record<string, JsonValue> = {}
   let whole: JsonValue = null
+  let wholeGiven = false
   for (const binding of operation.bindings) {
     const value = args[binding.key] ?? null
-    if (binding.location === 'path') {
+    if (binding.location === 'body') {
+      if (binding.key in args) fields[binding.name] = value
+    } else if (binding.location === 'body_whole') {
+      wholeGiven = binding.key in args
+      whole = value
+    } else if (binding.location === 'path') {
       if (value === null) throw new Error(`missing '${binding.key}'`)
       const segment = flat(value, ',', binding.explode)
       if (segment === '' || segment === '.' || segment === '..') {
@@ -59,20 +66,32 @@ export function requestOf(
       continue
     } else if (binding.location === 'query') {
       query.push(...queryPairs(binding, value))
-    } else if (binding.location === 'header') {
-      headers[binding.name] = flat(value, ',', binding.explode)
-    } else if (binding.location === 'body') {
-      fields[binding.name] = value
     } else {
-      whole = value
+      headers[binding.name] = flat(value, ',', binding.explode)
     }
   }
   const wholeBody = operation.bindings.some((binding) => binding.location === 'body_whole')
-  const payload: JsonValue = wholeBody ? whole : fields
+  const payload: JsonValue = wholeBody ? (wholeGiven ? whole : null) : fields
   if (isForm(operation.body) && payload !== null) {
     if (typeof payload !== 'object' || Array.isArray(payload))
       throw new Error('a form body must be an object')
-    const pairs = formPairs(payload)
+    const encodings = new Map(
+      operation.bindings.filter((b) => b.location === 'body').map((b) => [b.name, b]),
+    )
+    const pairs = Object.entries(payload).flatMap(([name, item]) =>
+      item === null
+        ? []
+        : queryPairs(
+            encodings.get(name) ?? {
+              key: name,
+              location: 'body',
+              name,
+              style: 'form',
+              explode: true,
+            },
+            item,
+          ),
+    )
     return { path, query, headers, jsonBody: null, form: pairs.length > 0 ? pairs : null }
   }
   return { path, query, headers, jsonBody: operation.body !== null ? payload : null, form: null }

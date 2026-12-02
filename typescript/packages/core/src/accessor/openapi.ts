@@ -51,29 +51,42 @@ export class OpenAPIAccessor extends Accessor {
     return { ...(this.config.headers ?? {}) }
   }
 
-  /** The spec's text from its URL, fetched without credentials, and with the configured headers only on `baseUrl`'s origin; OpenAPIHTTPError for an error status. */
+  /**
+   * The spec's text from its URL, fetched without credentials, and with the
+   * configured headers only on `baseUrl`'s origin, where a redirect is then
+   * refused rather than followed with them; OpenAPIHTTPError for an error
+   * status or such a redirect.
+   */
   async fetchSpec(): Promise<string> {
-    return (await apiRequest('GET', this.config.spec, {
+    const shared = new URL(this.config.spec).origin === new URL(this.config.baseUrl).origin
+    const headers = shared ? this.headers() : {}
+    const carried = Object.keys(headers).length > 0
+    const answer = (await apiRequest('GET', this.config.spec, {
       errorOf,
-      headers:
-        new URL(this.config.spec).origin === new URL(this.config.baseUrl).origin
-          ? this.headers()
-          : {},
-      read: 'text',
+      headers,
+      read: 'bytes_response',
       maxBodyBytes: MAX_REPLY,
-    })) as string
+      ...(carried ? { redirect: 'manual' as const } : {}),
+    })) as ApiResponse
+    if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
+      throw new OpenAPIHTTPError(
+        answer.status,
+        `redirect to ${answer.headers.location ?? ''} not followed`,
+      )
+    }
+    return new TextDecoder().decode(answer.data as Uint8Array)
   }
 
   /**
-   * Send one call and return the answer's body; OpenAPIHTTPError for an error
-   * status or a redirect, which is never followed: it could carry the
-   * credentials to another origin.
+   * Send one call and return the answer's body and content type;
+   * OpenAPIHTTPError for an error status or a redirect, which is never
+   * followed: it could carry the credentials to another origin.
    */
   async send(
     operation: OpenAPIOperation,
     request: OpenAPIRequest,
     signal?: AbortSignal,
-  ): Promise<Uint8Array> {
+  ): Promise<[Uint8Array, string]> {
     const [headers, query] = this.auth()
     const raw = this.config.baseUrl.replace(/\/+$/, '') + request.path
     const url = new URL(raw)
@@ -83,12 +96,12 @@ export class OpenAPIAccessor extends Accessor {
     const json = request.jsonBody !== null && !isForm(operation.body)
     const answer = (await apiRequest(operation.method, url.toString(), {
       errorOf,
-      headers: {
-        ...request.headers,
-        ...(json ? { 'Content-Type': operation.body ?? '' } : {}),
-        ...this.headers(),
-        ...headers,
-      },
+      headers: merged(
+        request.headers,
+        json ? { 'Content-Type': operation.body ?? '' } : {},
+        this.headers(),
+        headers,
+      ),
       ...(json ? { json: request.jsonBody } : {}),
       ...(request.form !== null
         ? { body: new URLSearchParams(request.form.map(([k, v]) => [k, v])) }
@@ -105,6 +118,15 @@ export class OpenAPIAccessor extends Accessor {
         `redirect to ${answer.headers.location ?? ''} not followed`,
       )
     }
-    return answer.data as Uint8Array
+    return [answer.data as Uint8Array, answer.headers['content-type'] ?? '']
   }
+}
+
+/** Header layers merged by name without regard to case, a later layer replacing an earlier one. */
+function merged(...layers: Readonly<Record<string, string>>[]): Record<string, string> {
+  const byName = new Map<string, [string, string]>()
+  for (const layer of layers) {
+    for (const [name, value] of Object.entries(layer)) byName.set(name.toLowerCase(), [name, value])
+  }
+  return Object.fromEntries(byName.values())
 }

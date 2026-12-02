@@ -80,46 +80,68 @@ export type OpenAPIAuth = ConfigOf<typeof OpenAPIAuth>
  * request goes (`baseUrl` plus the operation's path; the spec's `servers` are
  * never used), which operations to select, and how requests authenticate.
  */
-export const OpenAPIConfig = z.strictObject({
-  spec: z.string(),
-  baseUrl: z.string().refine(
-    (value) => {
-      if (!URL.canParse(value)) return false
-      const url = new URL(value)
-      return (
-        (url.protocol === 'http:' || url.protocol === 'https:') &&
-        url.hostname !== '' &&
-        url.search === '' &&
-        url.hash === '' &&
-        url.username === '' &&
-        url.password === ''
-      )
-    },
-    {
-      message: 'base_url must be an http(s) URL with a host and no query, fragment or credentials',
-    },
-  ),
-  tags: z.array(z.string()).readonly().nullish(),
-  operations: z.array(z.string()).readonly().nullish(),
-  /** Headers every call and the spec fetch carry, such as a User-Agent; auth wins over one of the same name. */
-  headers: z
-    .record(z.string(), secretStr())
-    .superRefine((headers, ctx) => {
-      for (const [name, value] of Object.entries(headers)) {
-        if (!HEADER_NAME.test(name)) {
-          ctx.addIssue({ code: 'custom', path: [name], message: `'${name}' is not a header name` })
-        } else if (!HEADER_VALUE.test(value)) {
-          ctx.addIssue({
-            code: 'custom',
-            path: [name],
-            message: `header '${name}' holds a character no header carries`,
-          })
+export const OpenAPIConfig = z
+  .strictObject({
+    spec: z.string(),
+    baseUrl: z.string().refine(
+      (value) => {
+        if (!URL.canParse(value)) return false
+        const url = new URL(value)
+        return (
+          (url.protocol === 'http:' || url.protocol === 'https:') &&
+          url.hostname !== '' &&
+          url.search === '' &&
+          url.hash === '' &&
+          url.username === '' &&
+          url.password === ''
+        )
+      },
+      {
+        message:
+          'base_url must be an http(s) URL with a host and no query, fragment or credentials',
+      },
+    ),
+    tags: z.array(z.string()).readonly().nullish(),
+    operations: z.array(z.string()).readonly().nullish(),
+    /** Headers every call and the spec fetch carry, such as a User-Agent; auth wins over one of the same name. */
+    headers: z
+      .record(z.string(), secretStr())
+      .superRefine((headers, ctx) => {
+        for (const [name, value] of Object.entries(headers)) {
+          if (!HEADER_NAME.test(name)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [name],
+              message: `'${name}' is not a header name`,
+            })
+          } else if (!HEADER_VALUE.test(value)) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [name],
+              message: `header '${name}' holds a character no header carries`,
+            })
+          }
         }
-      }
-    })
-    .nullish(),
-  auth: OpenAPIAuth.nullish(),
-})
+      })
+      .nullish(),
+    auth: OpenAPIAuth.nullish(),
+  })
+  .superRefine((config, ctx) => {
+    if (!URL.canParse(config.baseUrl)) return
+    const url = new URL(config.baseUrl)
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    const local = ['localhost', '127.0.0.1', '::1'].includes(host) || host.endsWith('.localhost')
+    const sends =
+      (config.auth !== undefined && config.auth !== null) ||
+      Object.keys(config.headers ?? {}).length > 0
+    if (url.protocol === 'http:' && !local && sends) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseUrl'],
+        message: 'auth and headers need an https base_url unless its host is local',
+      })
+    }
+  })
 
 export type OpenAPIConfig = ConfigOf<typeof OpenAPIConfig>
 

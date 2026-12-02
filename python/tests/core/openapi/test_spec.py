@@ -86,8 +86,8 @@ def test_a_param_a_body_property_shares_is_spelled_with_its_location(items):
     assert op.input_schema["required"] == ["id__path"]
     assert op.bindings == (
         OpenAPIBinding("id__path", "path", "id", "simple", False),
-        OpenAPIBinding("id", "body", "id"),
-        OpenAPIBinding("name", "body", "name"),
+        OpenAPIBinding("id", "body", "id", "form", True),
+        OpenAPIBinding("name", "body", "name", "form", True),
     )
 
 

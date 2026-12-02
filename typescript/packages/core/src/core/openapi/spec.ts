@@ -17,6 +17,9 @@ import type { JsonValue } from '../../types.ts'
 import {
   FORM_MEDIA,
   JSON_MEDIA,
+  LITERAL_KEYS,
+  MAP_KEYS,
+  MAX_SCHEMA_NODES,
   MAX_OPERATIONS,
   METHODS,
   RESERVED_HEADERS,
@@ -140,8 +143,17 @@ export function buildSource(
       problems.push(`${name} (names its own servers)`)
       continue
     }
-    const params = paramsOf(document, item, op)
-    const body = docOf(expand(document, op.requestBody ?? {}, []))
+    const budget = { left: MAX_SCHEMA_NODES }
+    let params: Doc[]
+    let body: Doc
+    try {
+      params = paramsOf(document, item, op, budget)
+      body = docOf(expand(document, op.requestBody ?? {}, [], budget))
+    } catch (error) {
+      if (!(error instanceof TooLarge)) throw error
+      problems.push(`${name} (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`)
+      continue
+    }
     const content = docOf(body.content)
     const reason = unsendable(path, params, content)
     if (reason !== null) {
@@ -170,12 +182,25 @@ function ownServers(document: Doc, item: Doc, op: Doc): boolean {
   return servers.some((server) => !isDoc(server) || !shared.has(textOf(server.url)))
 }
 
+/** A referenced path item, its operations left as written so only the selected ones are expanded. */
+function pathItem(document: Doc, item: Doc): Doc {
+  const ref = item.$ref
+  if (typeof ref !== 'string' || !ref.startsWith('#/')) {
+    throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
+  }
+  const target = pointer(document, ref)
+  if (!isDoc(target)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
+  const rest: Doc = {}
+  for (const [key, value] of Object.entries(item)) if (key !== '$ref') rest[key] = value
+  return { ...target, ...rest }
+}
+
 function found(document: Doc): Found[] {
   const out: Found[] = []
   for (const [path, item] of Object.entries(docOf(document.paths))) {
     if (path.startsWith('x-')) continue
     if (!isDoc(item)) throw new OpenAPISpecError(`path '${path}' is not a mapping`)
-    const resolved = '$ref' in item ? docOf(expand(document, item, [])) : item
+    const resolved = '$ref' in item ? pathItem(document, item) : item
     for (const method of METHODS) {
       const op = resolved[method]
       if (op === undefined || op === null) continue
@@ -218,10 +243,10 @@ function select(
   return out
 }
 
-function paramsOf(document: Doc, item: Doc, op: Doc): Doc[] {
+function paramsOf(document: Doc, item: Doc, op: Doc, budget: { left: number }): Doc[] {
   const merged = new Map<string, Doc>()
   for (const raw of [...listOf(item.parameters), ...listOf(op.parameters)]) {
-    const param = docOf(expand(document, raw, []))
+    const param = docOf(expand(document, raw, [], budget))
     merged.set(JSON.stringify([textOf(param.in), textOf(param.name)]), param)
   }
   return [...merged.values()].filter(
@@ -276,6 +301,12 @@ function unsendable(path: string, params: Doc[], content: Doc): string | null {
   ) {
     return 'form body that is not an object'
   }
+  if (media !== null && isForm(media[0])) {
+    for (const [prop, encoding] of Object.entries(docOf(media[1].encoding))) {
+      const [style] = styleOf({ in: 'query', ...docOf(encoding) })
+      if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
+    }
+  }
   return null
 }
 
@@ -294,7 +325,7 @@ function operation(
   body: Doc,
   content: Doc,
 ): OpenAPIOperation {
-  const styles = new Map(
+  const styles = new Map<string, [string, boolean]>(
     params.map((param) => [`${textOf(param.in)} ${textOf(param.name)}`, styleOf(param)]),
   )
   let entries: Entry[] = params.map((param) => {
@@ -309,6 +340,11 @@ function operation(
     ]
   })
   const media = mediaOf(content)
+  if (media !== null && isForm(media[0])) {
+    for (const [prop, encoding] of Object.entries(docOf(media[1].encoding))) {
+      styles.set(`body ${prop}`, styleOf({ in: 'query', ...docOf(encoding) }))
+    }
+  }
   if (media !== null) {
     const schema = docOf(media[1].schema)
     const needed = body.required === true
@@ -317,7 +353,8 @@ function operation(
     if (
       isDoc(props) &&
       (schema.type ?? 'object') === 'object' &&
-      (extra === undefined || extra === null || extra === false)
+      (extra === undefined || extra === null || extra === false) &&
+      !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
     ) {
       const wanted = new Set(needed ? listOf(schema.required).map(textOf) : [])
       for (const [prop, value] of Object.entries(props)) {
@@ -352,29 +389,67 @@ function operation(
     path,
     inputSchema,
     bindings: entries.map(([key, location, own]) => {
-      const [style, explode] = styles.get(`${location} ${own}`) ?? [null, false]
+      const fallback: [string | null, boolean] =
+        location === 'body' && isForm(media === null ? null : media[0])
+          ? ['form', true]
+          : [null, false]
+      const [style, explode] = styles.get(`${location} ${own}`) ?? fallback
       return { key, location, name: own, style, explode }
     }),
     body: media === null ? null : media[0],
   }
 }
 
-/** `node` with every local `$ref` replaced by what it points at; a ref already being expanded (a cycle) keeps only its sibling keys. */
-function expand(document: Doc, node: unknown, stack: readonly string[]): unknown {
-  if (Array.isArray(node)) return (node as unknown[]).map((item) => expand(document, item, stack))
+/** An operation's schemas expanded past `MAX_SCHEMA_NODES`. */
+class TooLarge extends Error {}
+
+/**
+ * `node` with every local `$ref` replaced by what it points at; a ref already
+ * being expanded (a cycle) keeps only its sibling keys. Instance data
+ * (`example`, `default`, ...) is kept as written, and a property map's names
+ * are names, never references.
+ */
+function expand(
+  document: Doc,
+  node: unknown,
+  stack: readonly string[],
+  budget: { left: number },
+): unknown {
+  budget.left -= 1
+  if (budget.left < 0) throw new TooLarge()
+  if (Array.isArray(node))
+    return (node as unknown[]).map((item) => expand(document, item, stack, budget))
   if (!isDoc(node)) return node
   const ref = node.$ref
   const siblings: Doc = {}
   for (const [key, value] of Object.entries(node)) {
-    if (ref === undefined || key !== '$ref') siblings[key] = expand(document, value, stack)
+    if (ref === undefined || key !== '$ref')
+      siblings[key] = child(document, key, value, stack, budget)
   }
   if (ref === undefined) return siblings
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
   }
   if (stack.includes(ref)) return siblings
-  const target = expand(document, pointer(document, ref), [...stack, ref])
+  const target = expand(document, pointer(document, ref), [...stack, ref], budget)
   return isDoc(target) ? { ...target, ...siblings } : target
+}
+
+function child(
+  document: Doc,
+  key: string,
+  value: unknown,
+  stack: readonly string[],
+  budget: { left: number },
+): unknown {
+  if (LITERAL_KEYS.has(key) || key.startsWith('x-')) return value
+  if (MAP_KEYS.has(key) && isDoc(value)) {
+    const out: Doc = {}
+    for (const [name, schema] of Object.entries(value))
+      out[name] = expand(document, schema, stack, budget)
+    return out
+  }
+  return expand(document, value, stack, budget)
 }
 
 /** A pointer part percent-decoded (RFC 6901 in a URI fragment); one that is not valid UTF-8 stays as written. */

@@ -1230,7 +1230,7 @@ async def _source_cli(block: CLIBlock) -> CLI:
     if not isinstance(spec, str) or spec.startswith(("http://", "https://")):
         return await openapi.openapi_cli(block.config)
     try:
-        text = Path(spec).read_text()
+        text = Path(spec).read_text(encoding="utf-8")
     except OSError as error:
         raise OpenAPISpecError(f"cannot read the spec: {error}") from error
     return await openapi.openapi_cli(block.config, load_document(text))

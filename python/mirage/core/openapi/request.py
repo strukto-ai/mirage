@@ -29,11 +29,12 @@ def request_of(
 ) -> OpenAPIRequest:
     """Split a command's JSON object into the request it describes.
 
-    A null query, header or body value is left out; each param is
-    written in its style (a list repeats a ``form`` query param, joins
-    with commas in the path or a header); a path value is percent-encoded
-    whole and may not be empty, ``.`` or ``..``, so it cannot leave its
-    segment; an empty form sends no body.
+    A null query or header value is left out, a null body property is
+    sent as null; each param, and each form field, is written in its
+    style (a list repeats a ``form`` key, joins with commas in the path
+    or a header); a path value is percent-encoded whole and may not be
+    empty, ``.`` or ``..``, so it cannot leave its segment; an empty form
+    sends no body.
 
     Args:
         operation (OpenAPIOperation): the operation.
@@ -52,9 +53,16 @@ def request_of(
     headers: dict[str, str] = {}
     fields: dict[str, JsonValue] = {}
     whole: JsonValue = None
+    whole_given = False
     for binding in operation.bindings:
         value = arguments.get(binding.key)
-        if binding.location == "path":
+        if binding.location == "body":
+            if binding.key in arguments:
+                fields[binding.name] = value
+        elif binding.location == "body_whole":
+            whole_given = binding.key in arguments
+            whole = value
+        elif binding.location == "path":
             if value is None:
                 raise ValueError(f"missing {binding.key!r}")
             segment = _flat(value, ",", binding.explode)
@@ -67,18 +75,28 @@ def request_of(
             continue
         elif binding.location == "query":
             query.extend(_query_pairs(binding, value))
-        elif binding.location == "header":
+        else:
             headers[binding.name] = _flat(value, ",", binding.explode)
-        elif binding.location == "body":
-            fields[binding.name] = value
-        elif binding.location == "body_whole":
-            whole = value
     whole_body = any(b.location == "body_whole" for b in operation.bindings)
-    payload: JsonValue = whole if whole_body else fields
+    payload: JsonValue = (
+        (whole if whole_given else None) if whole_body else fields
+    )
     if is_form(operation.body) and payload is not None:
         if not isinstance(payload, dict):
             raise ValueError("a form body must be an object")
-        pairs = tuple(form_pairs(payload))
+        encodings = {
+            b.name: b for b in operation.bindings if b.location == "body"
+        }
+        pairs = tuple(
+            pair
+            for name, item in payload.items()
+            if item is not None
+            for pair in _query_pairs(
+                encodings.get(name)
+                or OpenAPIBinding(name, "body", name, "form", True),
+                item,
+            )
+        )
         return OpenAPIRequest(path, tuple(query), headers, None, pairs or None)
     return OpenAPIRequest(
         path,
