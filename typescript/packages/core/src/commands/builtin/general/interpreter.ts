@@ -54,7 +54,8 @@ import {
  * so does the stderr the run wrote when no `errors` takes it, after what the
  * result already held. A reader that stops early stops the run,
  * which then exits 141, as SIGPIPE leaves a program, and keeps the stderr it
- * had written. A stopped run that does not end within the stop bound is left
+ * had written; a run that ignores SIGPIPE ends as its next write would have
+ * failed (`broken`). A stopped run that does not end within the stop bound is left
  * running, as a stopped handler is (`runCancellable`). Mirrors Python's
  * `run_output`, whose cancel ends the run outright.
  *
@@ -66,6 +67,8 @@ import {
  *   before it has been read; undefined lands it on the result's stderr.
  * @param stdin the run's input, closed once the output ends.
  * @param signal the command's own abort, which stops the run too.
+ * @param broken the stderr and status a run that ignores SIGPIPE ends with
+ *   when its reader stops early.
  */
 export function runOutput(
   run: (output: OutputFn, errors: OutputFn, signal: AbortSignal) => Promise<RunResult>,
@@ -73,6 +76,7 @@ export function runOutput(
   errors?: OutputFn,
   stdin: ByteSource | null = null,
   signal?: AbortSignal,
+  broken: [Uint8Array, number] | null = null,
 ): [OutputStream, IOResult] {
   const pipe = new BytePipe()
   const stop = new AbortController()
@@ -106,13 +110,20 @@ export function runOutput(
     hasAborted(signal) && (caller.process?.signal ?? null) === null
       ? ABORT_JOIN_MS
       : STOP_WAIT_SECONDS * 1000
+  // A write the closed pipe refused is one the run answers itself: it said
+  // its piece before the stop that follows.
+  let refused = false
+  const write = async (chunk: Uint8Array): Promise<void> => {
+    try {
+      await pipe.write(chunk)
+    } catch (error) {
+      if (error instanceof PipeClosed) refused = true
+      throw error
+    }
+  }
   const execute = async (): Promise<void> => {
     try {
-      const result = await run(
-        (chunk) => pipe.write(chunk),
-        errors === undefined ? keep : ordered,
-        runSignal,
-      )
+      const result = await run(write, errors === undefined ? keep : ordered, runSignal)
       if (stopped) return
       io.exitCode = result.exitCode
       pipe.end()
@@ -137,7 +148,11 @@ export function runOutput(
           console.debug(`runtime output ended: ${String(error)}`)
         })
       }
-      if (stopped) io.exitCode = SIGPIPE_STATUS
+      if (stopped) {
+        const [said, status] = broken ?? [new Uint8Array(), SIGPIPE_STATUS]
+        io.exitCode = status
+        if (said.byteLength > 0 && !refused) await (errors ?? keep)(said)
+      }
       if (kept.length > 0) io.stderr = concat([await materialize(io.stderr), ...kept])
       await closeQuietly(stdin)
       state.finish()
@@ -184,11 +199,14 @@ export class Relay extends JobConsole {
  * @param sink where the caller's statement writes, which the line's stderr
  *   goes to in its order with stdout (`runOutput`); none lands it on the
  *   result.
+ * @param broken the stderr and status a line that ignores SIGPIPE ends with
+ *   when its reader stops early.
  */
 export function lineOutput(
   run: (sink: JobConsole, signal: AbortSignal) => Promise<IOResult>,
   least = 0,
   sink?: JobConsole,
+  broken: [Uint8Array, number] | null = null,
 ): [OutputStream, IOResult] {
   return runOutput(
     async (output, errors, signal) => {
@@ -199,6 +217,9 @@ export function lineOutput(
     },
     null,
     sink === undefined ? undefined : (chunk) => sink.emit(Channel.STDERR, chunk),
+    null,
+    undefined,
+    broken,
   )
 }
 

@@ -89,6 +89,7 @@ import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
 import { createFile, openRead, soleStream, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
+import { brokenPipe } from './broken_pipe.ts'
 import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
@@ -1367,18 +1368,25 @@ async function runRedirects(
         if (!(error instanceof PipeClosed)) throw error
         // SIGPIPE ends a forked writer alone; a builtin's write, in a
         // function or a group too, is the shell's, which dies, unless the
-        // shell ignores PIPE: then the write fails, the builtin says so on
-        // its own stderr and ends with 1.
-        if (forked) {
+        // shell ignores PIPE: then the write fails, and the command says so
+        // on its own stderr, a builtin as the shell with 1, a program in its
+        // own words with its own status (`brokenPipe`).
+        const ignored = ignoredSignals(session).has(SIGPIPE)
+        if (forked && !ignored) {
           io = new IOResult({ exitCode: SIGPIPE_STATUS })
-        } else if (name !== '' && ignoredSignals(session).has(SIGPIPE)) {
+        } else if (name !== '' && ignored) {
+          const [stderr, status] = forked
+            ? brokenPipe([name, ...args])
+            : [builtinError(name, 'write error: Broken pipe'), 1]
           try {
-            await recorder.emit(Channel.STDERR, builtinError(name, 'write error: Broken pipe'))
+            if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
           } catch (failed) {
             if (!(failed instanceof PipeClosed)) throw failed
             console.debug(`${name}: its stderr is the closed pipe`)
           }
-          io = new IOResult({ exitCode: 1 })
+          io = new IOResult({ exitCode: status })
+        } else if (forked) {
+          io = new IOResult({ exitCode: SIGPIPE_STATUS })
         } else {
           throw new ExitSignal(SIGPIPE_STATUS)
         }

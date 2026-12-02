@@ -102,6 +102,7 @@ from mirage.workspace.executor.background import (
     start_shell,
     tell,
 )
+from mirage.workspace.executor.broken_pipe import broken_pipe
 from mirage.workspace.executor.builtins import handle_test, handle_unset
 from mirage.workspace.executor.builtins.alias import alias_mark, alias_view
 from mirage.workspace.executor.builtins.exec import install_exec_redirects
@@ -1487,44 +1488,52 @@ async def _execute_node_body(
             return ran if sink is None else await drained(sink, *ran)
         except PipeClosed:
             # SIGPIPE ends a program alone; a builtin or a function writes
-            # as the shell, which dies, unless the shell ignores PIPE: then
-            # the write fails, the command says so and ends with 1, and the
-            # shell goes on. What the head expanded to decides (`$cmd`
-            # naming printf is the shell's); a command that never expanded
-            # (an alias) leaves it to its caller.
+            # as the shell, which dies. When the shell ignores PIPE the
+            # write fails instead: a builtin says so as the shell and ends
+            # with 1, a program in its own words with its own status
+            # (`broken_pipe`), and the shell goes on. What the head
+            # expanded to decides (`$cmd` naming printf is the shell's); a
+            # command that never expanded (an alias) leaves it to its
+            # caller.
             if expanded.words is None:
                 raise
-            if not forks(node, session, expanded.words):
-                if SIGPIPE not in ignored_signals(session):
+            program = forks(node, session, expanded.words)
+            if SIGPIPE not in ignored_signals(session):
+                if not program:
                     raise
-                failed = (
+                return (
                     None,
-                    IOResult(
-                        exit_code=1,
-                        stderr=builtin_error(
-                            expanded.words[0], "write error: Broken pipe"
-                        ),
+                    IOResult(exit_code=SIGPIPE_STATUS),
+                    ExecutionNode(
+                        command=get_text(node), exit_code=SIGPIPE_STATUS
                     ),
-                    ExecutionNode(command=get_text(node), exit_code=1),
                 )
-                if sink is None:
-                    return failed
-                try:
-                    return await drained(sink, *failed)
-                except PipeClosed:
-                    # Its stderr is the closed pipe too (`{ echo; } 2>&1`):
-                    # the message is lost, as bash's is, and it fails with 1.
-                    logger.debug(
-                        "%s: its stderr is the closed pipe", expanded.words[0]
-                    )
-                    return None, IOResult(exit_code=1), failed[2]
-            return (
-                None,
-                IOResult(exit_code=SIGPIPE_STATUS),
-                ExecutionNode(
-                    command=get_text(node), exit_code=SIGPIPE_STATUS
-                ),
+            stderr, status = (
+                broken_pipe(expanded.words)
+                if program
+                else (
+                    builtin_error(
+                        expanded.words[0], "write error: Broken pipe"
+                    ),
+                    1,
+                )
             )
+            failed = (
+                None,
+                IOResult(exit_code=status, stderr=stderr or None),
+                ExecutionNode(command=get_text(node), exit_code=status),
+            )
+            if sink is None:
+                return failed
+            try:
+                return await drained(sink, *failed)
+            except PipeClosed:
+                # Its stderr is the closed pipe too (`{ echo; } 2>&1`):
+                # the message is lost, as bash's is.
+                logger.debug(
+                    "%s: its stderr is the closed pipe", expanded.words[0]
+                )
+                return None, IOResult(exit_code=status), failed[2]
 
     if scope == ScopeKind.PIPELINE:
         # `! a | b` parses as pipeline(negated_command(a), b), and a
