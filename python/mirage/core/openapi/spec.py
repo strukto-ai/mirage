@@ -161,7 +161,7 @@ def build_source(
             problems.append(f"{name} ({error})")
             continue
         content = body.get("content") or {}
-        unsendable = _unsendable(path, params, content)
+        unsendable = _unsendable(method, path, params, content)
         if unsendable is not None:
             problems.append(f"{name} ({unsendable})")
             continue
@@ -320,8 +320,18 @@ def _media_of(content: Mapping[str, Any]) -> tuple[str, Any] | None:
 
 
 def _unsendable(
-    path: str, params: list[dict[str, Any]], content: Mapping[str, Any]
+    method: str,
+    path: str,
+    params: list[dict[str, Any]],
+    content: Mapping[str, Any],
 ) -> str | None:
+    """Why an operation cannot be sent as written, or None; TypeScript's
+    fetch sends neither TRACE nor a body on GET or HEAD, so neither host
+    does."""
+    if method.upper() == "TRACE":
+        return "TRACE method"
+    if content and method.upper() in ("GET", "HEAD"):
+        return f"body on {method.upper()}"
     if not path.startswith("/"):
         return f"path {path!r} does not start with /"
     for param in params:

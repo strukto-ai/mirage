@@ -147,6 +147,8 @@ at fault, when any selected operation:
 - sends a body other than JSON or `application/x-www-form-urlencoded`, or
   takes a cookie parameter;
 - has a path that does not start with `/`;
+- is a `TRACE`, or sends a body on `GET` or `HEAD`, which fetch cannot
+  send;
 - names servers of its own, other than the spec's;
 - gives a form field an encoding other than the default while the form
   goes under `body` whole;

@@ -425,6 +425,20 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
             {"/x/{id}": {"get": {"summary": "s"}}},
             "get-x-id (path placeholder 'id' has no path parameter)",
         ),
+        ({"/x": {"trace": {"summary": "s"}}}, "trace-x (TRACE method)"),
+        (
+            {
+                "/x": {
+                    "head": {
+                        "summary": "s",
+                        "requestBody": {
+                            "content": {"application/json": {"schema": {}}}
+                        },
+                    }
+                }
+            },
+            "head-x (body on HEAD)",
+        ),
     ],
 )
 def test_an_operation_whose_inputs_cannot_be_written_is_refused(paths, reason):

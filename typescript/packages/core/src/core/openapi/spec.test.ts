@@ -489,6 +489,18 @@ describe('inputs the CLI cannot write', () => {
       { '/x/{id}': { get: { summary: 's' } } },
       "get-x-id (path placeholder 'id' has no path parameter)",
     ],
+    [{ '/x': { trace: { summary: 's' } } }, 'trace-x (TRACE method)'],
+    [
+      {
+        '/x': {
+          head: {
+            summary: 's',
+            requestBody: { content: { 'application/json': { schema: {} } } },
+          },
+        },
+      },
+      'head-x (body on HEAD)',
+    ],
   ])('refuses %j', (paths, reason) => {
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
       `operations that cannot become commands: ${reason}`,

@@ -160,7 +160,7 @@ export function buildSource(
       continue
     }
     const content = docOf(body.content)
-    const reason = unsendable(path, params, content)
+    const reason = unsendable(method, path, params, content)
     if (reason !== null) {
       problems.push(`${name} (${reason})`)
       continue
@@ -278,7 +278,13 @@ function mediaOf(content: Doc): [string, Doc] | null {
   return null
 }
 
-function unsendable(path: string, params: Doc[], content: Doc): string | null {
+/** Why an operation cannot be sent as written, or null; fetch sends neither TRACE nor a body on GET or HEAD, so neither host does. */
+function unsendable(method: string, path: string, params: Doc[], content: Doc): string | null {
+  const verb = method.toUpperCase()
+  if (verb === 'TRACE') return 'TRACE method'
+  if (Object.keys(content).length > 0 && (verb === 'GET' || verb === 'HEAD')) {
+    return `body on ${verb}`
+  }
   if (!path.startsWith('/')) return `path '${path}' does not start with /`
   for (const param of params) {
     const name = param.name
