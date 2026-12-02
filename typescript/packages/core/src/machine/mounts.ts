@@ -1179,7 +1179,7 @@ export class MachineMounts {
           )
         }
       } catch (err) {
-        await this.unmount()
+        await this.unmount(signal)
         throw err
       }
     }
@@ -1573,6 +1573,7 @@ export class MachineMounts {
    *   yet to the next serve or close.
    */
   private async killCut(prefix: string, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted === true) return
     for (const [source, at] of [...this.cut]) {
       if (at === prefix && (await this.kill(prefix, source, signal))) this.cut.delete(source)
     }
@@ -1625,7 +1626,15 @@ export class MachineMounts {
     return entry.ending
   }
 
-  private async unmount(): Promise<void> {
+  /**
+   * Unmount every served prefix and every unmount a drop left undone, and
+   * kill each source a lost connection cut. Mirrors Python's
+   * `MachineMounts._unmount`.
+   *
+   * @param signal the line's abort signal: once aborted, the cut sources are
+   *   left to the next serve or close.
+   */
+  private async unmount(signal?: AbortSignal): Promise<void> {
     let present = new Map<string, [string, string]>()
     if (this.served.size > 0 || this.cut.size > 0 || this.detach.size > 0) {
       try {
@@ -1652,9 +1661,9 @@ export class MachineMounts {
     const detached = new Set(
       [...this.served].filter(([p, entry]) => present.get(p)?.[0] === entry.source).map(([p]) => p),
     )
-    for (const prefix of [...this.served.keys()]) await this.drop(prefix, present)
+    for (const prefix of [...this.served.keys()]) await this.drop(prefix, present, signal)
     for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints))
-      await this.killCut(prefix)
+      await this.killCut(prefix, signal)
     for (const [prefix, source] of pending) {
       if (!detached.has(prefix) && present.get(prefix)?.[0] === source)
         await this.tearDown(this.unmountLine(prefix, source), `unmounting ${prefix} in the machine`)

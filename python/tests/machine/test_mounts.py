@@ -2511,6 +2511,32 @@ async def test_a_line_cancelled_mid_kill_leaves_the_kill_to_the_next_line():
 
 
 @pytest.mark.asyncio
+async def test_a_line_cancelled_as_a_serve_retries_a_kill_waits_on_no_other():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sources = [sandbox.table[p][0] for p in ("/data", "/my notes")]
+    sandbox.connection_lost()
+    sandbox.fail_kill = True
+    await ws.unmount("/my notes")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    ws.add_mount("/my notes", RAMVFS(), mode=MountMode.WRITE)
+    sandbox.fail_kill = False
+    sandbox.hang_kill = True
+    tried = [sandbox.commands.count(kill_line(s)) for s in sources]
+    line = asyncio.create_task(agent.shell("python3 job.py"))
+    await _until(
+        lambda: sandbox.commands.count(kill_line(sources[1])) == tried[1] + 1
+    )
+    await _cancelled(line)
+    assert sandbox.commands.count(kill_line(sources[0])) == tried[0]
+    sandbox.hang_kill = False
+    await ws.close()
+    assert not set(sources) & sandbox.running
+
+
+@pytest.mark.asyncio
 async def test_close_kills_and_unmounts_what_a_cancelled_line_left_cut():
     sandbox = FakeMachine("ssh")
     ws = workspace(sandbox)

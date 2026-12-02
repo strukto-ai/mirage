@@ -1362,8 +1362,10 @@ class MachineMounts:
                         folder,
                         sizes_known(files, prefix),
                     )
-            except BaseException:
-                await self._unmount()
+            except BaseException as error:
+                await self._unmount(
+                    kill=not isinstance(error, asyncio.CancelledError)
+                )
                 raise
         if self._mount_type != "own" or set(top_prefixes(every)) <= set(own):
             self._seen = (frozenset(every), visible)
@@ -1774,7 +1776,10 @@ class MachineMounts:
         return mount_table(listed.stdout.decode(errors="replace"))
 
     async def _drop(
-        self, prefix: str, present: dict[str, tuple[str, str]]
+        self,
+        prefix: str,
+        present: dict[str, tuple[str, str]],
+        kill: bool = True,
     ) -> None:
         """Unmount ``prefix`` if the mount on top is still this instance's,
         then end its server. The sshfs or mirage-fuse of a server a lost
@@ -1789,6 +1794,8 @@ class MachineMounts:
         Args:
             prefix (str): the served mountpoint.
             present (dict[str, tuple[str, str]]): the machine's mount table.
+            kill (bool): whether to kill a cut source now; a cancelled
+                line leaves it to the next serve or close.
         """
         pipe, task, _, source = self._served.pop(prefix)
         self._under.pop(prefix, None)
@@ -1797,7 +1804,7 @@ class MachineMounts:
         on_top = present.get(prefix, ("", ""))[0] == source
         if on_top:
             self._detach[prefix] = source
-        if cut:
+        if cut and kill:
             await self._kill_cut(prefix)
         if on_top:
             if await self._tear_down(
@@ -1892,7 +1899,14 @@ class MachineMounts:
             )
             task.cancel()
 
-    async def _unmount(self) -> None:
+    async def _unmount(self, kill: bool = True) -> None:
+        """Unmount every served prefix and every unmount a drop left
+        undone, and kill each source a lost connection cut.
+
+        Args:
+            kill (bool): whether to kill the cut sources; a cancelled line
+                leaves them to the next serve or close.
+        """
         present: dict[str, tuple[str, str]] = {}
         if self._served or self._cut or self._detach:
             try:
@@ -1918,8 +1932,8 @@ class MachineMounts:
             if present.get(p, ("", ""))[0] == source
         }
         for prefix in list(self._served):
-            await self._drop(prefix, present)
-        for prefix in sorted(set(self._cut.values())):
+            await self._drop(prefix, present, kill)
+        for prefix in sorted(set(self._cut.values()) if kill else ()):
             await self._kill_cut(prefix)
         for prefix, source in sorted(pending.items()):
             if (

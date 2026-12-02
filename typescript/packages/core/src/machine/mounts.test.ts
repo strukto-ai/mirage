@@ -2500,6 +2500,37 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('waits on no other cut kill when a line aborts as a serve retries one', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.unmount('/my notes')
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      ws.addMount('/my notes', new RAMVFS(), MountMode.WRITE)
+      sandbox.failKill = false
+      sandbox.hangKill = true
+      const kills = (s: string): number => sandbox.commands.filter((c) => c === killLine(s)).length
+      const tried = sources.map(kills)
+      const abort = new AbortController()
+      const running = ws.shell('python3 job.py', { sessionId: 'agent', signal: abort.signal })
+      await until(() => kills(sources[1] ?? '') === (tried[1] ?? 0) + 1)
+      abort.abort()
+      await expect(running).rejects.toThrow()
+      expect(kills(sources[0] ?? '')).toBe(tried[0])
+      sandbox.hangKill = false
+      await ws.close()
+      expect(sources.filter((s) => sandbox.running.has(s))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('lets go of a cut kill when the line is aborted', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)
