@@ -597,6 +597,29 @@ describe('bodies the CLI cannot flatten', () => {
     expect([request.form, request.hasBody]).toEqual([null, false])
   })
 
+  it('refuses a GET with a form open to any field', () => {
+    const doc = {
+      openapi: '3.0.0',
+      paths: {
+        '/x': {
+          get: {
+            description: 's',
+            requestBody: {
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { type: 'object', properties: {} },
+                },
+              },
+            },
+          },
+        },
+      },
+    }
+    expect(refusal(() => buildSource(doc))).toBe(
+      'operations that cannot become commands: get-x (body on GET)',
+    )
+  })
+
   it('puts a body with additional properties under body', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }
@@ -621,6 +644,18 @@ describe('servers', () => {
     )
   })
 })
+
+function chain(doc: Doc, levels: number): void {
+  const schemas = at(doc, 'components', 'schemas')
+  schemas.S0 = { type: 'string' }
+  for (let level = 1; level <= levels; level++) {
+    const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+    schemas[`S${String(level)}`] = { type: 'object', properties: { a: below } }
+  }
+  at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
+    $ref: `#/components/schemas/S${String(levels)}`,
+  }
+}
 
 describe('review round 6', () => {
   it('does not expand unselected operations of a referenced path item', () => {
@@ -671,18 +706,6 @@ describe('review round 6', () => {
       `operations that cannot become commands: create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
     )
   })
-
-  function chain(doc: Doc, levels: number): void {
-    const schemas = at(doc, 'components', 'schemas')
-    schemas.S0 = { type: 'string' }
-    for (let level = 1; level <= levels; level++) {
-      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
-      schemas[`S${String(level)}`] = { type: 'object', properties: { a: below } }
-    }
-    at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
-      $ref: `#/components/schemas/S${String(levels)}`,
-    }
-  }
 
   it('builds a schema nested within the depth limit', () => {
     const doc = items()

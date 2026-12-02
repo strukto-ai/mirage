@@ -327,8 +327,9 @@ def _unsendable(
 ) -> str | None:
     """Why an operation cannot be sent as written, or None; TypeScript's
     fetch sends neither TRACE nor a body on GET or HEAD, so neither host
-    does, unless that body is a form that can carry no field (Stripe
-    declares one on every GET), which sends nothing."""
+    does, unless that body is a form that can carry no field: no
+    properties and ``additionalProperties: false``, as Stripe declares on
+    every GET, which sends nothing."""
     if method.upper() == "TRACE":
         return "TRACE method"
     if not path.startswith("/"):
@@ -361,6 +362,7 @@ def _unsendable(
             is_form(media[0])
             and _flattens(schema)
             and not schema["properties"]
+            and schema.get("additionalProperties") is False
         ):
             return f"body on {method.upper()}"
     if media is not None and is_form(media[0]):

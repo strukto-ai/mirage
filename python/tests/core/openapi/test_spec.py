@@ -561,6 +561,31 @@ def test_a_get_with_a_form_that_never_carries_a_field_is_kept():
     assert (request.form, request.has_body) == (None, False)
 
 
+def test_a_get_with_a_form_open_to_any_field_is_refused():
+    document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/x": {
+                "get": {
+                    "description": "s",
+                    "requestBody": {
+                        "content": {
+                            "application/x-www-form-urlencoded": {
+                                "schema": {"type": "object", "properties": {}}
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document)
+    assert str(caught.value) == (
+        "operations that cannot become commands: get-x (body on GET)"
+    )
+
+
 def test_a_body_with_additional_properties_goes_under_body(items):
     schema = items["components"]["schemas"]["Item"]
     schema["additionalProperties"] = {"type": "string"}
