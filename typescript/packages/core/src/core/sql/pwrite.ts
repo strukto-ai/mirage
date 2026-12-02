@@ -51,6 +51,7 @@ async function made(
     const now = target(again)
     if (now === null) throw err
     checkWriteTarget(again, path)
+    console.debug(`${path.virtual} was made under a pwrite; landing on it: ${String(err)}`)
     return now
   }
 }

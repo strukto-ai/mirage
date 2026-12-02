@@ -77,13 +77,15 @@ async def _made(
             ]
         )
         return None
-    except Exception:
+    except Exception as err:
         again = await walk(accessor, path)
         now = target(again)
         if now is None:
             raise
         check_write_target(again, path)
-        logger.debug("%s was made under a pwrite; landing on it", path.virtual)
+        logger.debug(
+            "%s was made under a pwrite; landing on it: %s", path.virtual, err
+        )
         return now
 
 
