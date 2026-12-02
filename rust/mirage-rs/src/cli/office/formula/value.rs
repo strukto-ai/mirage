@@ -21,6 +21,16 @@ impl Cell {
             Self::Error(e) => e.to_string(),
         }
     }
+    // Strings copy their existing bytes. Finite doubles render in at most
+    // 24 bytes with the fixed/scientific formatting used by cell_text.
+    pub(super) fn output_bytes(&self) -> u64 {
+        match self {
+            Self::Text(s) | Self::Error(s) => s.len() as u64,
+            Self::Number(_) => 32,
+            Self::Bool(_) => 1,
+            Self::Blank => 0,
+        }
+    }
     pub(super) fn cell_text(&self) -> String {
         match self {
             Self::Bool(b) => u8::from(*b).to_string(),

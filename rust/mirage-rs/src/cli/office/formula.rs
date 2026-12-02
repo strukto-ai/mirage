@@ -59,10 +59,11 @@ const CACHE_BYTES: u64 = 32 * 1024 * 1024;
 pub(super) struct InputCache {
     sheets: HashMap<usize, Arc<SheetInputs>>,
     bytes: u64,
+    output_bytes: u64,
 }
 impl InputCache {
     pub(super) fn release(self, book: &mut Book<'_>) {
-        book.held -= self.bytes;
+        book.held -= self.bytes + self.output_bytes;
     }
 }
 struct Source<'a, 'h> {
@@ -110,6 +111,7 @@ struct Calculator<'a, 'h> {
     loaded: HashMap<usize, Arc<SheetInputs>>,
     memo: HashMap<Address, Cell>,
     active: HashSet<Address>,
+    deferred: Vec<Address>,
     budget: usize,
     frames: usize,
 }
@@ -150,6 +152,7 @@ impl Grid {
             loaded: HashMap::from([(sheet, inputs)]),
             memo: HashMap::new(),
             active: HashSet::new(),
+            deferred: Vec::new(),
             budget: 1_000_000,
             frames: 0,
         };
@@ -159,19 +162,29 @@ impl Grid {
             .map(|c| (sheet, c.row, c.col))
             .collect();
         calc.preview(positions).await;
+        let memo = calc.memo;
+        let output = self
+            .cells()
+            .filter(|c| c.uncached())
+            .filter_map(|c| memo.get(&(sheet, c.row, c.col)))
+            .map(Cell::output_bytes)
+            .sum();
+        book.reserve(output).await;
+        cache.output_bytes += output;
         for c in self.rows.iter_mut().flat_map(|r| &mut r.cells) {
             if c.uncached()
-                && let Some(v) = calc.memo.get(&(sheet, c.row, c.col))
+                && let Some(v) = memo.get(&(sheet, c.row, c.col))
             {
                 c.computed = Some(v.cell_text());
             }
         }
-        book.held = held + (cache.bytes - cached);
+        book.held = held + (cache.bytes - cached) + output;
         book.tag_cost = tag_cost;
     }
 }
 impl Calculator<'_, '_> {
     async fn preview(&mut self, mut pending: Vec<Address>) {
+        let mut scheduled = HashSet::new();
         while !pending.is_empty() && self.budget > 0 {
             let before = self.memo.len();
             let mut unresolved = Vec::new();
@@ -180,10 +193,12 @@ impl Calculator<'_, '_> {
                     unresolved.push(pos);
                 }
             }
-            if self.memo.len() == before {
+            self.deferred.retain(|p| scheduled.insert(*p));
+            if self.memo.len() == before && self.deferred.is_empty() {
                 break;
             }
-            pending = unresolved;
+            pending = std::mem::take(&mut self.deferred);
+            pending.extend(unresolved);
         }
     }
     async fn ensure(&mut self, sheet: usize) -> Option<()> {
@@ -203,9 +218,14 @@ impl Calculator<'_, '_> {
             Some(Input::Value(v)) => return Some(v.clone()),
             Some(Input::Formula(f)) => Arc::clone(f),
         };
-        if self.budget == 0 || self.active.len() >= 48 || !self.active.insert(pos) {
+        if self.budget == 0 || self.active.contains(&pos) {
             return None;
         }
+        if self.active.len() >= 48 || self.frames >= 96 {
+            self.deferred.push(pos);
+            return None;
+        }
+        self.active.insert(pos);
         let mut parser = Parser {
             rest: &formula,
             calc: self,
@@ -640,6 +660,7 @@ mod tests {
             source: None,
             memo: HashMap::new(),
             active: HashSet::new(),
+            deferred: Vec::new(),
             budget: 1_000_000,
             frames: 0,
         }
@@ -679,6 +700,72 @@ mod tests {
         }
         ready(calc.preview((1..=49).map(|r| (0, r, 1)).collect()));
         assert_eq!(calc.memo.get(&(0, 1, 1)), Some(&Cell::Number(49.)));
+    }
+    #[test]
+    fn a_single_requested_cell_resolves_long_dependencies_and_stops_on_cycles() {
+        for cycle in [false, true] {
+            let mut calc = calculator(&[]);
+            for row in 1..=110 {
+                let value = if row == 110 {
+                    if cycle {
+                        Input::Formula("A1".into())
+                    } else {
+                        Input::Value(Cell::Number(1.))
+                    }
+                } else {
+                    Input::Formula(format!("A{}+1", row + 1).into())
+                };
+                calc.input((0, row, 1), value);
+            }
+            ready(calc.preview(vec![(0, 1, 1)]));
+            assert_eq!(
+                calc.memo.get(&(0, 1, 1)),
+                if cycle {
+                    None
+                } else {
+                    Some(&Cell::Number(110.))
+                }
+            );
+            assert!(calc.budget > 0);
+        }
+    }
+    #[test]
+    fn date_limits_follow_native_officecli() {
+        let mut c = calculator(&[]);
+        for (i, (f, expected)) in [
+            ("DATE(9999,12,31)", Some("2958465")),
+            ("DATE(9999,12,32)", Some("#NUM!")),
+            ("DATE(9999,13,1)", Some("#NUM!")),
+            ("EDATE(2958465,1)", None),
+            ("EDATE(0,-1)", Some("-30")),
+            ("EDATE(4.5,0)", Some("4.5")),
+            ("EDATE(-4.5,0)", Some("-4.5")),
+            ("YEAR(2958466)", None),
+            ("YEAR(-657434)", Some("100")),
+            ("YEAR(-657435)", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                formula(&mut c, i as u32 + 1, f)
+                    .map(|v| v.cell_text())
+                    .as_deref(),
+                expected,
+                "{f}"
+            );
+        }
+    }
+    #[test]
+    fn lifted_text_results_charge_their_output_bytes() {
+        let mut c = calculator(&[]);
+        c.budget = 25;
+        assert!(formula(&mut c, 1, r#"TEXT(B1:B3,"00000000000000000000")"#).is_none());
+        c.budget = 150;
+        assert_eq!(
+            formula(&mut c, 2, r#"TEXT(B1:B3,"00000000000000000000")"#),
+            Some(Cell::Text("0".repeat(20).into()))
+        );
     }
     #[test]
     fn round_uses_decimal_midpoints_in_both_directions() {

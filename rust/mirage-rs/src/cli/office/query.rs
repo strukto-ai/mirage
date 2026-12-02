@@ -1101,6 +1101,20 @@ fn past_scope(s: &str) -> &str {
     }
 }
 
+/// Metadata selectors that can be answered solely from sheet comments.
+pub(super) fn comments_only(selector: &str) -> bool {
+    split_commas(selector).into_iter().all(|part| {
+        let part = past_scope(part.trim()).trim_start_matches('/');
+        let name = part
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        (name.eq_ignore_ascii_case("comment") || name.eq_ignore_ascii_case("note"))
+            && filtered_combinator(part).is_none()
+            && combinator_rhs(part).is_none()
+    })
+}
+
 fn targets_cells(selector: &str) -> bool {
     past_scope(selector)
         .to_ascii_lowercase()

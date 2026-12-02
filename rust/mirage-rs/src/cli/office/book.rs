@@ -167,7 +167,13 @@ impl<'h> Book<'h> {
             return None;
         }
         if let Some(data) = self.changed.get(&key(name)) {
-            let cost = data.len() as u64;
+            let cost = data.len() as u64 + self.tag_cost * opening_tags(data);
+            self.spool
+                .host
+                .ask(Request::Memory {
+                    size: self.held + cost,
+                })
+                .await;
             return Some((data.clone(), cost));
         }
         let entry = self.entry(name)?.clone();

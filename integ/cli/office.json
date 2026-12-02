@@ -1055,10 +1055,10 @@
       "targets": [
         "cli-office"
       ],
-      "command": "officecli create /scratch/uncached-style.xlsx >/dev/null && officecli set /scratch/uncached-style.xlsx /Sheet1/A1 --prop formula=1/4 --prop numberformat=0% >/dev/null && mkdir -p /scratch/styleparts/xl/worksheets && cd /scratch/styleparts && unzip -p /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml | sed -E 's#<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>##g' > xl/worksheets/sheet1.xml && zip -q /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/uncached-style.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli query /scratch/uncached-style.xlsx 'row:contains(0.25)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'cell:contains(0.25)' --json | jq -r .data.matches",
+      "command": "officecli create /scratch/uncached-style.xlsx >/dev/null && officecli set /scratch/uncached-style.xlsx /Sheet1/A1 --prop formula=1/4 --prop numberformat=0% >/dev/null && mkdir -p /scratch/styleparts/xl/worksheets && cd /scratch/styleparts && unzip -p /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml | sed -E 's#<([[:alnum:]_]+:)?v>[^<]*</([[:alnum:]_]+:)?v>##g' > xl/worksheets/sheet1.xml && zip -q /scratch/uncached-style.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/uncached-style.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli query /scratch/uncached-style.xlsx 'row:contains(0.25)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'cell:contains(0.25)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'cell:contains(25%)' --json | jq -r .data.matches && officecli query /scratch/uncached-style.xlsx 'row:contains(25%)' --json | jq -r .data.matches",
       "expect": {
         "exit": 0,
-        "stdout": "0.25\n0\n0\n",
+        "stdout": "0.25\n0\n0\n0\n0\n",
         "stderr": ""
       }
     },
@@ -1082,10 +1082,10 @@
         "cli-office-capped"
       ],
       "note": "Reading Sheet1/A1 requires the second worksheet. Its XML fits the workspace, but its parsed rows and cells exceed the 16 MiB limit.",
-      "command": "officecli create /docs/cap.xlsx >/dev/null && officecli add /docs/cap.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/cap-parts/xl/worksheets && cd /docs/cap-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>Data!A1</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData>\"; for (i=1;i<=20000;i++) printf \"<row><c><v>1</v></c></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet2.xml && zip -q /docs/cap.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/cap.xlsx /Sheet1/A1 ; officecli get /docs/cap.xlsx '/Sheet1/comment[1]'",
+      "command": "officecli create /docs/cap.xlsx >/dev/null && officecli add /docs/cap.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/cap-parts/xl/worksheets && cd /docs/cap-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>Data!A1</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData>\"; for (i=1;i<=20000;i++) printf \"<row><c><v>1</v></c></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet2.xml && zip -q /docs/cap.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/cap.xlsx /Sheet1/A1 ; officecli get /docs/cap.xlsx '/Sheet1/comment[1]' ; officecli query /docs/cap.xlsx 'Sheet1!comment,note' --json | jq -r .data.matches",
       "expect": {
-        "exit": 1,
-        "stdout": "",
+        "exit": 0,
+        "stdout": "0\n",
         "stderr": "officecli get: memory exhausted\nError: comment[1] not found (sheet has no comments)\n"
       },
       "conformance_skip": "OfficeCLI runs under no workspace memory cap"

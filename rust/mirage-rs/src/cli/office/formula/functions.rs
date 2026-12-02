@@ -291,14 +291,18 @@ impl Parser<'_, '_, '_, '_> {
                     }
                     element.cells[0] = a.get(row, col).clone();
                 }
-                cells.push(if present {
+                let result = if present {
                     Box::pin(self.function(name, &elements))
                         .await?
                         .cells
                         .pop()?
                 } else {
                     Cell::Error("#N/A".into())
-                });
+                };
+                if let Cell::Text(s) = &result {
+                    self.calc.budget = self.calc.budget.checked_sub(s.len())?;
+                }
+                cells.push(result);
             }
         }
         Some(Values {
@@ -577,9 +581,15 @@ fn multiply(a: &Values, b: &Values, budget: &mut usize) -> Option<Values> {
 fn date(name: &str, args: &[Values]) -> Option<Values> {
     // OfficeCLI evaluates date functions with OLE Automation day numbers.
     let to_serial = |days: i64| days + 25569;
-    let n = number(args.first()?)?.floor();
-    if !(0.0..=2_958_465.).contains(&n) {
+    let raw = number(args.first()?)?;
+    let n = raw.trunc();
+    // DateTime.FromOADate accepts dates from 0100-01-01 through 9999-12-31.
+    const OLE_DAYS: std::ops::RangeInclusive<i64> = -657434..=2958465;
+    if name == "DATE" && !(0.0..=9999.).contains(&n) {
         return error("#NUM!");
+    }
+    if name != "DATE" && !OLE_DAYS.contains(&(n as i64)) {
+        return None;
     }
     let serial = n as i64;
     let days = serial - 25569;
@@ -614,13 +624,13 @@ fn date(name: &str, args: &[Values]) -> Option<Values> {
                 return error("#NUM!");
             }
             let i = month as i64 - 1;
-            let v = to_serial(days_from_civil(
-                year + i.div_euclid(12),
-                1 + i.rem_euclid(12),
-                1,
-            )) + day as i64
-                - 1;
-            if v < 0 {
+            let month_year = year + i.div_euclid(12);
+            if !(1..=9999).contains(&month_year) {
+                return error("#NUM!");
+            }
+            let v =
+                to_serial(days_from_civil(month_year, 1 + i.rem_euclid(12), 1)) + day as i64 - 1;
+            if !OLE_DAYS.contains(&v) {
                 return error("#NUM!");
             }
             scalar(v as f64)
@@ -628,13 +638,22 @@ fn date(name: &str, args: &[Values]) -> Option<Values> {
         ("EDATE", [_, months]) => {
             let months = number(months)?.trunc();
             if months.abs() > 120000. {
-                return error("#NUM!");
+                return None;
             }
             let month = m - 1 + months as i64;
             let y = y + month.div_euclid(12);
             let m = 1 + month.rem_euclid(12);
             let next = days_from_civil(y + i64::from(m == 12), m % 12 + 1, 1);
-            scalar(to_serial((days_from_civil(y, m, 1) + d - 1).min(next - 1)) as f64)
+            let result = to_serial((days_from_civil(y, m, 1) + d - 1).min(next - 1));
+            if !OLE_DAYS.contains(&result) {
+                return None;
+            }
+            let time = raw.fract().abs();
+            scalar(if result < 0 {
+                result as f64 - time
+            } else {
+                result as f64 + time
+            })
         }
         _ => None,
     }
