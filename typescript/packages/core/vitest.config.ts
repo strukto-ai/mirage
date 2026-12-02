@@ -26,8 +26,6 @@ export default defineConfig({
     execArgv: ['--wasm-wrapper-tiering-budget=1000000000'],
     // Where a test file finds the run's kit fakes; it starts none itself.
     globalSetup: ['tests/fixtures/kit_fake_setup.ts'],
-    // Pyodide and QuickJS, which the node and browser hosts register.
-    setupFiles: ['src/runtime/engines.ts'],
     // A file's beforeAll waits for its kit fake, which `serve`
     // (tests/fixtures/kit_fake.ts) gives 20 s to start: a cold tsx start under
     // coverage on a loaded 4-core runner can pass vitest's 10 s default, which

@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import '../runtime/engines.ts'
 import { describe, expect, it } from 'vitest'
 import { Command, type Context } from '../commands/config.ts'
 import { CommandSpec } from '../commands/spec/types.ts'
