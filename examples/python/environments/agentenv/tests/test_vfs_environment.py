@@ -55,7 +55,7 @@ gateway = FastMCP("gateway")
 
 
 @gateway.tool()
-def echo(message: str, ctx: Context) -> str:
+def greet(message: str, ctx: Context) -> str:
     """The message, with the role it was sent as."""
     role = ctx.request_context.request.headers[ROLE_HEADER]
     return f"{role}: {message}"
@@ -104,7 +104,7 @@ async def gateway_url() -> str:
 @pytest.fixture
 async def env(daemon: Daemon, gateway_url: str) -> str:
     CLOCK_TIME["now"] = "2026-07-01T21:58:17Z"
-    vfs = VFSEnvironment(daemon, "gateway", f"{gateway_url}/mcp")
+    vfs = VFSEnvironment(daemon, f"{gateway_url}/mcp")
     async with served(vfs.create_app().streamable_http_app()) as url:
         yield url
         await reset_data(url)
@@ -133,7 +133,7 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 async def test_shell_calls_the_gateway_as_the_caller(env: str) -> None:
     assert (
-        await shell(env, 'gateway echo \'{"message": "hi"}\'') == "solver: hi"
+        await shell(env, 'greet \'{"message": "hi"}\'') == "solver: hi"
     )
 
 
@@ -142,7 +142,7 @@ async def test_set_acting_user_calls_the_gateway_as_that_user(
 ) -> None:
     await extension(env, ACTING_USER, {"user_email": USER})
 
-    said = await shell(env, 'gateway echo \'{"message": "hi"}\'')
+    said = await shell(env, 'greet \'{"message": "hi"}\'')
 
     assert said == f"{USER}: hi"
 
@@ -199,7 +199,7 @@ async def test_the_skill_is_the_workspace_skill_md(env: str) -> None:
     )
 
     assert skill["name"] == "vfs"
-    assert "gateway" in skill["skill_md"]
+    assert "greet" in skill["skill_md"]
     assert "VFS.md" in skill["files"]
 
 

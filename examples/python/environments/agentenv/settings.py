@@ -23,8 +23,6 @@ class Settings(BaseSettings):
     Args:
         mirage_python (str): a Python with ``mirage-ai``, which runs the
             Mirage daemon (``VFS_MIRAGE_PYTHON``).
-        cli (str): the name the agent calls the gateway's tools by
-            (``VFS_CLI``).
         gateway_url (str): the env gateway's MCP endpoint
             (``VFS_GATEWAY_URL``).
     """
@@ -34,5 +32,4 @@ class Settings(BaseSettings):
     )
 
     mirage_python: str
-    cli: str = "gateway"
     gateway_url: str = "http://gateway:18765/mcp"

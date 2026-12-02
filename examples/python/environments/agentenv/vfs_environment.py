@@ -55,36 +55,35 @@ def file_part(path: str, data: bytes) -> FilePart:
 
 @environment_card(name="vfs")
 class VFSEnvironment(AgentEnvEnvironment):
-    """The env gateway's tools as a CLI in a Mirage workspace; its one
-    tool is ``shell``.
+    """The env gateway's tools as commands in a Mirage workspace; its
+    one tool is ``shell``.
 
     Args:
         daemon (Daemon): the Mirage daemon the workspaces live on.
-        cli (str): the name the agent calls the gateway's tools by.
         gateway_url (str): the env gateway's MCP endpoint.
     """
 
-    def __init__(self, daemon: Daemon, cli: str, gateway_url: str) -> None:
+    def __init__(self, daemon: Daemon, gateway_url: str) -> None:
         self.daemon = daemon
         self.clock = GatewayClock()
-        self.workspace = MirageWorkspace(cli, gateway_url, daemon, self.clock)
+        self.workspace = MirageWorkspace(gateway_url, daemon, self.clock)
         self.acting_user: str | None = None
 
     def user(self, role: str | None = None) -> str:
-        """Who the CLI calls as for a caller: the acting user, else the
-        caller's role, else the default role (the data plane's).
+        """Who the tools are called as for a caller: the acting user,
+        else the caller's role, else the default role (the data plane's).
 
         Args:
             role (str | None): the caller's agent-env role.
         """
         return self.acting_user or role or DEFAULT_ROLE
 
-    @extension(uri=ACTING_USER, description="Set the user the CLI calls as.")
+    @extension(uri=ACTING_USER, description="Set the user the tools are called as.")
     async def set_acting_user(self, user_email: str) -> dict:
         """Act as ``user_email`` from the next workspace on.
 
         Args:
-            user_email (str): the agent-env role the CLI calls as.
+            user_email (str): the agent-env role the tools are called as.
         """
         await self.close()
         self.acting_user = user_email
@@ -109,8 +108,8 @@ class VFSEnvironment(AgentEnvEnvironment):
         self, command: str, context: ToolContext
     ) -> CallToolResult:
         """Run a bash command line in the workspace. /VFS.md lists the
-        mounts and /SKILL.md the CLIs: the env's tools are one CLI, and
-        `<cli> <tool> '<JSON arguments>'` calls one as you."""
+        mounts and /SKILL.md the commands: each of the env's tools is a
+        command, and `<tool> '<JSON arguments>'` calls it as you."""
         workspace_id = await self.workspace.get(self.user(context.caller.role))
         done = await self.daemon.shell(workspace_id, command)
         text = done["stdout"]
