@@ -201,8 +201,8 @@ The [supported VFS](/home/setup/vfs#supported-vfs) and [supported CLIs](/home/se
 `search` CLIs also run.
 
 A Worker carries a CLI only when it imports its entry, so its 64 MiB holds
-only the CLIs it runs. `ast-grep`, `gh`, `officecli`, `pdfinfo` and `pdftotext`
-each carry an engine and weigh the most:
+only the CLIs it runs. `ast-grep`, `gh`, `pdfinfo` and `pdftotext` each carry
+an engine, and `officecli` its schema reference; they weigh the most:
 
 ```ts src/worker.ts
 import '@struktoai/mirage-cloudflare/clis/slack'

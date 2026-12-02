@@ -14,6 +14,9 @@ gh = []
 # pdftotext and pdfinfo, which the Python module and their own Wasm module
 # carry.
 pdf = ["dep:pdf_oxide", "dep:brotli"]
+# officecli's help catalog built in, as the Python module carries it; a Wasm
+# host hands it in instead, from a module only the officecli entry loads.
+office-catalog = []
 
 [dependencies]
 blake2 = { version = "0.11", default-features = false }

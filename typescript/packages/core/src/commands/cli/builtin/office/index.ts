@@ -19,7 +19,7 @@ import { IOResult } from '../../../../io/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { findChild, nodeHelp } from '../../walk.ts'
-import { officeStream, runCommand } from './run.ts'
+import { officeCatalog, officeStream, runCommand } from './run.ts'
 
 // Descriptions and argument help as OfficeCLI 1.0.161 (iOfficeAI,
 // Apache-2.0) prints them; mirage serves its .xlsx commands and reads
@@ -281,7 +281,7 @@ export const OFFICECLI = new CLI({
 })
 
 /** Resolve command usage from the installed grammar and schemas from OfficeCLI. */
-function runHelp(
+async function runHelp(
   _accessor: unknown,
   _paths: PathSpec[],
   texts: string[],
@@ -294,7 +294,7 @@ function runHelp(
   const name = ctx.cliName ?? root.name
   if (texts.length === 0 && !(json && jsonl)) {
     const usage = nodeHelp(root.name, root).replaceAll(root.name, () => name)
-    return Promise.resolve([new TextEncoder().encode(usage), new IOResult()])
+    return [new TextEncoder().encode(usage), new IOResult()]
   }
   const commands: Record<string, string> = {}
   for (const word of texts.slice(0, 2)) {
@@ -302,7 +302,8 @@ function runHelp(
     if (child && child.name !== 'help')
       commands[child.name] = nodeHelp(`${name} ${child.name}`, child)
   }
-  return officeStream('office-help', { name, topics: texts, json, jsonl, commands }, [], ctx)
+  const config = { name, topics: texts, json, jsonl, commands, catalog_input: true }
+  return officeStream('office-help', config, [], { ...ctx, stdin: await officeCatalog() })
 }
 
 /** @alias OFFICECLI for callers using the original export. */

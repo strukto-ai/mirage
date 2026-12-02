@@ -1568,3 +1568,111 @@ fn only_element_openings_count() {
     assert_eq!(opening_tags(b"<!DOCTYPE a><a></a><"), 1);
     assert_eq!(opening_tags(b""), 0);
 }
+
+/// A catalog of one pptx element, `widget`, whose views say where they came from.
+fn widget_catalog() -> Vec<u8> {
+    use std::io::Write;
+    let views = serde_json::json!({
+        "json": r#"{"format": "pptx", "element": "widget"}"#,
+        "": "widget page from the catalog given as input\n",
+    });
+    let mut page = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    page.write_all(views.to_string().as_bytes()).unwrap();
+    let page = page.finish().unwrap();
+    let index = serde_json::json!({
+        "elements": {"pptx": {"widget": "widget"}},
+        "pages": {"pptx/element/widget": [[0, page.len()]]},
+    })
+    .to_string();
+    let mut catalog = (index.len() as u32).to_le_bytes().to_vec();
+    catalog.extend_from_slice(index.as_bytes());
+    catalog.extend_from_slice(&page);
+    catalog
+}
+
+/// `help` with `topics`, from the catalog `stdin` holds when given, else the built-in one: stdout, stderr, status.
+fn help(stdin: Option<Vec<u8>>, topics: &[&str]) -> (String, String, i32) {
+    help_on(crate::host::Host::default(), stdin, topics)
+}
+
+fn help_on(
+    mut host: crate::host::Host,
+    stdin: Option<Vec<u8>>,
+    topics: &[&str],
+) -> (String, String, i32) {
+    let config = serde_json::json!({
+        "name": null,
+        "topics": topics,
+        "json": false,
+        "jsonl": false,
+        "commands": {},
+        "catalog_input": stdin.is_some(),
+    });
+    host.stdin = stdin.unwrap_or_default();
+    host.chunk = Some(1 << 20);
+    let mut stream = crate::open("office-help", config.to_string().as_bytes()).expect("opens");
+    let status = host.drive(stream.as_mut());
+    (
+        String::from_utf8(std::mem::take(&mut host.out)).unwrap(),
+        String::from_utf8(std::mem::take(&mut host.err)).unwrap(),
+        status,
+    )
+}
+
+#[test]
+fn help_reads_the_catalog_its_input_holds() {
+    let (out, err, status) = help(Some(widget_catalog()), &["pptx", "widget"]);
+    assert_eq!(
+        (out.as_str(), err.as_str(), status),
+        ("widget page from the catalog given as input\n", "", 0)
+    );
+}
+
+#[test]
+fn help_refuses_an_input_that_holds_no_catalog() {
+    let (out, err, status) = help(Some(Vec::new()), &["pptx", "widget"]);
+    assert_eq!(
+        (out.as_str(), err.as_str(), status),
+        (
+            "",
+            "error: the Office help catalog is missing or damaged\n",
+            1
+        )
+    );
+}
+
+#[test]
+fn help_says_why_its_catalog_could_not_be_read() {
+    let mut host = crate::host::Host::default();
+    let fault = crate::host::Fault {
+        after: 8,
+        errno: "EIO",
+        text: "Input/output error",
+    };
+    host.faults.insert("-".into(), fault);
+    let (out, err, status) = help_on(host, Some(widget_catalog()), &["pptx", "widget"]);
+    assert_eq!(out, "");
+    assert_eq!(status, 1);
+    assert!(
+        err.starts_with("error: the Office help catalog could not be read: ")
+            && err.contains("Input/output error"),
+        "{err}"
+    );
+}
+
+#[cfg(feature = "office-catalog")]
+#[test]
+fn the_built_in_catalog_and_the_same_catalog_as_input_print_alike() {
+    let catalog = include_bytes!("help/catalog.bin").to_vec();
+    for topics in [
+        &["pptx", "model3d"][..],
+        &["docx", "paragraph", "set"],
+        &["xlsx"],
+        &["pptx", "shape", "add"],
+        &["pptx", "shap"],
+    ] {
+        let built_in = help(None, topics);
+        assert_eq!(built_in, help(Some(catalog.clone()), topics), "{topics:?}");
+        assert!(!built_in.0.is_empty() || built_in.2 != 0, "{topics:?}");
+    }
+}
