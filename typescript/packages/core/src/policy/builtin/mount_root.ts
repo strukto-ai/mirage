@@ -267,8 +267,8 @@ export class MountRootPolicy implements Policy, CommandScopedMixin {
   }
 
   preCommand(ctx: CommandContext): Action | null {
-    if (ctx.paths.length === 0) return null
     const cmd = ctx.command
+    if (ctx.paths.length === 0 || !MOUNT_ROOT_COMMANDS.has(cmd)) return null
     const operands = operandPaths(ctx)
 
     if (cmd === 'rm') {

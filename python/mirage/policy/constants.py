@@ -32,8 +32,8 @@ DEFAULT_ASK_REASON = "no standing approval"
 # vfs, so it cannot read the declarations itself.
 METADATA_OPS = frozenset({"stat", "exists"})
 
-# The commands whose operands the mount-root rule reads; it answers
-# nothing for any other.
+# The commands the mount-root rule judges: its pre_command returns at
+# once for any other, so its watches_command can never miss one.
 MOUNT_ROOT_COMMANDS = frozenset(
     {"rm", "rmdir", "mv", "mkdir", "touch", "ln", "tar", "zip", "cp"}
 )
