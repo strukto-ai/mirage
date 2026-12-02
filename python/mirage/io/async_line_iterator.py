@@ -111,6 +111,7 @@ class AsyncLineIterator:
         self._exhausted = False
         self.holders = 0
         self._released = False
+        self._discarded = False
         self._pull_lock = asyncio.Lock()
         self._closing = False
 
@@ -321,6 +322,7 @@ class AsyncLineIterator:
         line abandoned. A pull in flight keeps the source until it
         settles and closes it then; a close already running is left to
         finish."""
+        self._discarded = True
         self._buf, self._pos = bytearray(), 0
         self._exhausted = True
         if self._pull_lock.locked():
@@ -333,15 +335,17 @@ class AsyncLineIterator:
 
     async def release(self) -> None:
         """Close once no descriptor names this reader, or when the last
-        job still holding it ends."""
+        job still holding it ends; a reader a failed read already closed
+        is let go of only that once."""
         self._released = True
-        if not self.holders:
+        if not self.holders and not self._discarded:
             await self.discard()
 
     async def unhold(self) -> None:
-        """End a job's hold, closing a reader its shell already closed."""
+        """End a job's hold, closing a reader its shell already closed
+        unless a failed read closed it first (a job killed mid-read)."""
         self.holders -= 1
-        if not self.holders and self._released:
+        if not self.holders and self._released and not self._discarded:
             await self.discard()
 
     async def reopen(self, source: ByteSource) -> "AsyncLineIterator":

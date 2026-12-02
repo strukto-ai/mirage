@@ -457,6 +457,62 @@ it.each([
   }
 })
 
+// The kill lands inside the job's pull (the file has no newline, so `read`
+// pulls past what `exec` buffered): the failed read closes the reader, and
+// the job's hold ending after the shell closed fd 3 must not close it again.
+// Mirrors Python's test_a_job_killed_mid_read_lets_go_of_its_reader_once.
+it.each([
+  ['closed-after', '{ read x <&3; } &', 'kill %1; wait; exec 3<&-'],
+  ['closed-before', '{ read x <&3; } & exec 3<&-', 'kill %1; wait'],
+])('a job killed mid-read lets go of its reader once (%s)', async (_, started, ended) => {
+  interface Reader {
+    holders: number
+    close(): Promise<void>
+    pull(signal?: AbortSignal): Promise<IteratorResult<Uint8Array>>
+  }
+  const proto = AsyncLineIterator.prototype as unknown as Reader
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const pull = proto.pull
+  let armed = false
+  let pulling = (): void => undefined
+  const pulled = new Promise<void>((resolve) => {
+    pulling = resolve
+  })
+  const readers = new Set<Reader>()
+  const closing = vi.spyOn(proto, 'close')
+  const pulls = vi.spyOn(proto, 'pull').mockImplementation(function (
+    this: Reader,
+    signal?: AbortSignal,
+  ) {
+    if (!armed) return pull.call(this, signal)
+    readers.add(this)
+    pulling()
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => {
+        reject(signal.reason as Error)
+      })
+    })
+  })
+  const ws = buildWs()
+  try {
+    await ws.shell('printf x >/m/f')
+    await ws.shell('exec 3</m/f')
+    armed = true
+    await ws.shell(started)
+    await pulled
+    await ws.shell(ended)
+    const [reader] = [...readers]
+    await vi.waitFor(() => {
+      expect(reader?.holders).toBe(0)
+      expect(closing.mock.contexts.filter((r) => r === reader)).toHaveLength(1)
+    })
+  } finally {
+    closing.mockRestore()
+    pulls.mockRestore()
+    await ws.close()
+  }
+})
+
 it('logs a never-run job whose hold fails to drop and drops the others', async () => {
   const debug = vi.fn()
   logger.debug = debug
