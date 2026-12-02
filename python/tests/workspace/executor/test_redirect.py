@@ -1645,6 +1645,7 @@ async def test_a_redirected_compound_streams_what_it_prints(line, stream):
         "echo more 2>&1",
         "f 2>/dev/null",
         "{ echo more; } 2>/dev/null",
+        "{ echo more; } 2>&1",
     ],
 )
 async def test_an_ignored_pipe_fails_a_redirected_builtins_write(write):
@@ -1657,7 +1658,7 @@ async def test_an_ignored_pipe_fails_a_redirected_builtins_write(write):
         io = await ws.shell(
             "(trap '' PIPE; f() { echo more; }; echo bye; while :; do "
             + write
-            + ' || { echo "st=$?" >&3; break; }; sleep 0.05; done)'
+            + ' || { echo "st=$?" >&3; break; }; done)'
             ' 3>&2 | head -c1 >/dev/null; echo "${PIPESTATUS[*]}"'
         )
         assert (await io.stdout_str(), await io.stderr_str()) == (

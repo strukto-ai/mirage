@@ -36,6 +36,7 @@ export class BytePipe {
   private reading = false
   private waiting = false
   private delivered = 0
+  private given = 0
   private accepted = 0
   private failure: Error | undefined
   private wake: (() => void)[] = []
@@ -110,6 +111,11 @@ export class BytePipe {
     while (this.accepted < this.delivered && !this.readerClosed) await this.changed()
   }
 
+  /** Wait until the reader has been handed every accepted write, or closes: unlike `drain`, not until it comes back for more. */
+  async handed(): Promise<void> {
+    while (this.given < this.delivered && !this.readerClosed) await this.changed()
+  }
+
   /** Close the writer, preserving buffered bytes and a late failure. */
   end(error?: unknown): void {
     if (this.ended) return
@@ -176,6 +182,8 @@ export class BytePipe {
           this.notify()
           const held = this.gate?.() ?? null
           if (held !== null) await held
+          this.given += taken.length
+          this.notify()
           yield this.merged(taken)
           this.accepted += taken.length
           this.notify()

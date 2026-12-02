@@ -1823,12 +1823,13 @@ describe('an ignored PIPE', () => {
     'echo more 2>&1',
     'f 2>/dev/null',
     '{ echo more; } 2>/dev/null',
+    '{ echo more; } 2>&1',
   ])('fails a redirected builtin write: %s', async (write) => {
     const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC })
     try {
       const io = await ws.shell(
         `(trap '' PIPE; f() { echo more; }; echo bye; while :; do ${write}` +
-          ' || { echo "st=$?" >&3; break; }; sleep 0.05; done)' +
+          ' || { echo "st=$?" >&3; break; }; done)' +
           ' 3>&2 | head -c1 >/dev/null; echo "${PIPESTATUS[*]}"',
       )
       expect([io.stdoutText, io.stderrText]).toEqual(['0 0\n', 'st=1\n'])

@@ -23,9 +23,10 @@ import { Channel } from './types.ts'
  * pipeline stage's goes to the shell's own fd 2, or is kept here, checked
  * against the workspace's memory, when there is none. `ordered` is the last
  * stage's, whose stdout reaches the shell's own fd as bash writes it there
- * directly: stderr waits until the stdout written before it has been read,
- * so the two keep their order where they meet (`{ a | b; } 2>&1`). Mirrors
- * Python's `PipeConsole`.
+ * directly: stderr waits until the stdout written before it has been
+ * handed on, so the two keep their order where they meet (`{ a | b; }
+ * 2>&1`), never until a reader downstream asks for more. Mirrors Python's
+ * `PipeConsole`.
  */
 export class PipeConsole extends JobConsole {
   private readonly pipe: BytePipe
@@ -52,7 +53,7 @@ export class PipeConsole extends JobConsole {
     ) {
       // The wait can see the pipeline fail and go quiet, so where the stderr
       // goes is decided after it.
-      await this.pipe.drain()
+      await this.pipe.handed()
     }
     if (channel === Channel.STDERR && !this.pipeStderr && this.errors !== undefined) {
       if (!this.finished && !this.store.closed) await this.errors.emit(channel, data)

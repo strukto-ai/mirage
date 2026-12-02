@@ -1316,7 +1316,16 @@ async function executeNodeBody(
           }),
           new ExecutionNode({ command: getText(node), exitCode: 1 }),
         ]
-        return sink === undefined ? failed : await drained(sink, ...failed)
+        if (sink === undefined) return failed
+        try {
+          return await drained(sink, ...failed)
+        } catch (error) {
+          if (!(error instanceof PipeClosed)) throw error
+          // Its stderr is the closed pipe too (`{ echo; } 2>&1`): the message
+          // is lost, as bash's is, and it fails with 1.
+          console.debug(`${expanded.words[0] ?? ''}: its stderr is the closed pipe`)
+          return [null, new IOResult({ exitCode: 1 }), failed[2]]
+        }
       }
       return [
         null,

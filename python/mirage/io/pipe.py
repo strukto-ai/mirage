@@ -37,6 +37,7 @@ class BytePipe:
         self._reader_closed = False
         self._reading = False
         self._delivered = 0
+        self._given = 0
         self._accepted = 0
         self._failure: BaseException | None = None
         self._changed = asyncio.Event()
@@ -76,6 +77,13 @@ class BytePipe:
     async def drain(self) -> None:
         """Wait until the reader consumes accepted writes or closes."""
         while self._accepted < self._delivered and not self._reader_closed:
+            self._changed.clear()
+            await self._changed.wait()
+
+    async def handed(self) -> None:
+        """Wait until the reader has been handed every accepted write, or
+        closes: unlike ``drain``, not until it comes back for more."""
+        while self._given < self._delivered and not self._reader_closed:
             self._changed.clear()
             await self._changed.wait()
 
@@ -140,6 +148,8 @@ class BytePipe:
                     self._changed.set()
                     if self._gate is not None:
                         await self._gate()
+                    self._given += count
+                    self._changed.set()
                     yield chunk
                     self._accepted += count
                     self._changed.set()

@@ -35,8 +35,9 @@ class PipeConsole(JobConsole):
         errors (JobConsole | None): where stderr that is not piped goes.
         ordered (bool): the last stage's, whose stdout reaches the
             shell's own fd as bash writes it there directly: stderr waits
-            until the stdout written before it has been read, so the two
-            keep their order where they meet (``{ a | b; } 2>&1``).
+            until the stdout written before it has been handed on, so the
+            two keep their order where they meet (``{ a | b; } 2>&1``),
+            never until a reader downstream asks for more.
     """
 
     def __init__(
@@ -65,7 +66,7 @@ class PipeConsole(JobConsole):
         ):
             # The wait can see the pipeline fail and go quiet, so where
             # the stderr goes is decided after it.
-            await self._pipe.drain()
+            await self._pipe.handed()
         if channel == Channel.STDERR and self._errors is not None:
             if not self.finished and not self.store.closed:
                 await self._errors.emit(channel, data)
