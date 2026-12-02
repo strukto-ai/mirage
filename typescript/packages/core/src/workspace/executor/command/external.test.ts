@@ -690,7 +690,7 @@ describe.each(['process', 'shell'] as const)('native %s builtin precedence', (ki
       expect(DEC.decode((await ws.shell('printf "%s\n" "$NATIVE_TEST"')).stdout)).toBe('kept\n')
       expect(DEC.decode((await ws.shell('echo shell')).stdout)).toBe('shell\n')
       expect(DEC.decode((await ws.shell('type -a echo')).stdout)).toBe(
-        'echo is a shell builtin\necho is /usr/bin/echo\n',
+        'echo is a shell builtin\necho is /usr/bin/echo\necho is /bin/echo\n',
       )
       expect(probe instanceof ProcessProbe ? probe.requests : probe.lines).toHaveLength(0)
       for (const name of ['python', 'python3', 'node', 'js']) {

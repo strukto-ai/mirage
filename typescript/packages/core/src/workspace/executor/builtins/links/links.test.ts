@@ -614,8 +614,23 @@ describe('mv re-anchors what the node table holds', () => {
         op === 'stat' && path.virtual === '/data/b'
           ? Promise.reject(eacces('/data/b'))
           : real(op, path, ...rest)
+      const items = [PathSpec.fromStrPath('/data/l'), PathSpec.fromStrPath('/data/b')]
+      const prepared = await prepareMv(ws.namespace, refusing, items, ['/data/l', '/data/b'], '/')
+      expect(prepared).toEqual([items, null])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // Mirrors python's test_prepare_mv_asks_nothing_of_a_pair_with_no_link: only
+  // a link end needs to know where the move lands; the generic mv stats a
+  // plain pair itself, so a stat here cost a second request.
+  it('asks nothing of a pair with no link', async () => {
+    const ws = makeWs()
+    try {
+      const unasked: DispatchFn = (op, path) => Promise.reject(new Error(`${op} ${path.virtual}`))
       const items = [PathSpec.fromStrPath('/data/a'), PathSpec.fromStrPath('/data/b')]
-      const prepared = await prepareMv(ws.namespace, refusing, items, ['/data/a', '/data/b'], '/')
+      const prepared = await prepareMv(ws.namespace, unasked, items, ['/data/a', '/data/b'], '/')
       expect(prepared).toEqual([items, null])
     } finally {
       await ws.close()

@@ -532,7 +532,7 @@ it('batches a thousand vanished children in one cleanup', async () => {
     await mount.index.setDir('/data', [])
     expect(lock).toHaveBeenCalledTimes(1)
     expect(scans).toHaveBeenCalledTimes(1)
-    expect([...ws.namespace.nodes.keys()]).toEqual(['/data/keeper'])
+    expect([...ws.namespace.nodes.keys()]).toEqual(['/bin', '/data/keeper'])
     expect(await ws.cache.get('/data/keeper')).toEqual(ENC.encode('keep'))
     expect(await ws.cache.exists('/data/file-0')).toBe(false)
     expect(await ws.cache.exists('/data/file-999')).toBe(false)

@@ -572,7 +572,10 @@ async def test_session_links_answer_as_the_session_sees():
     assert not links.is_link("/data/lnk")
     assert links.readlink("/data/lnk") is None
     assert links.link_stat_at("/data/lnk") is None
-    assert dict(links.symlink_targets()) == {"/data/pl": "/data/pub"}
+    assert dict(links.symlink_targets()) == {
+        "/bin": "usr/bin",
+        "/data/pl": "/data/pub",
+    }
     assert [p for p, _ in links.link_stats_below("/data")] == ["/data/pl"]
     assert links.link_names_under("/data") == {"pl"}
     assert links.follow("/data/pl/x") == "/data/pub/x"

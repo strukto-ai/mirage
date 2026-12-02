@@ -22,7 +22,9 @@ from functools import partial
 
 from mirage.concurrency.limiter import owned_task, settle
 from mirage.context.session_context import get_current_session
+from mirage.errors.constants import MISS_ERRORS
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import BIN_LINK, BIN_LINK_TARGET
 from mirage.types import (
     LINK_TARGET_KEY,
     FileStat,
@@ -255,21 +257,50 @@ class Namespace:
         """Hydrate the working copy from the store, once.
 
         A snapshot restore (``replace_nodes``) marks the table loaded, so
-        snapshot state wins over whatever the store held before it.
+        snapshot state wins over whatever the store held before it. The
+        table then holds Debian's ``/bin`` link to ``usr/bin`` unless
+        something already stands there (``_bin_is_free``); the link is
+        the working copy's alone, never written to the store.
         """
         if self._loaded:
             return
         async with self._load_lock:
             if not self._loaded:
                 entries = await self._store.load()
+                seeded = BIN_LINK not in entries and await self._bin_is_free()
                 if self._loaded:
                     return
                 self._nodes = {
                     path: NodeMeta.from_fields(entry)
                     for path, entry in entries.items()
                 }
+                if seeded:
+                    self._nodes[BIN_LINK] = NodeMeta(
+                        target=BIN_LINK_TARGET, mtime=self.clock.now()
+                    )
                 self._links = None
                 self._loaded = True
+
+    async def _bin_is_free(self) -> bool:
+        """Whether nothing stands at ``/bin`` for its link to hide: no
+        mount at or under it, and no entry in the mount that holds it (a
+        project mounted at ``/`` keeps its own ``bin``). A stat that
+        fails any other way leaves the link out."""
+        if any(
+            (m.prefix.rstrip("/") + "/").startswith(BIN_LINK + "/")
+            for m in self._registry.mounts()
+        ):
+            return False
+        mount = self._registry.try_mount_for(BIN_LINK)
+        if mount is None:
+            return True
+        try:
+            await mount.call("stat", BIN_LINK)
+        except MISS_ERRORS:
+            return True
+        except Exception as exc:
+            logger.debug("namespace: /bin left unlinked: %s", exc)
+        return False
 
     async def replace_nodes(self, entries: dict[str, NodeMeta]) -> None:
         self._nodes = dict(entries)

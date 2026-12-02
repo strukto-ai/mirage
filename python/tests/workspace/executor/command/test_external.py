@@ -686,6 +686,7 @@ async def test_native_captures_preserve_shell_builtins(kind):
         assert await (await ws.shell("echo shell")).stdout_str() == "shell\n"
         assert await (await ws.shell("type -a echo")).stdout_str() == (
             "echo is a shell builtin\necho is /usr/bin/echo\n"
+            "echo is /bin/echo\n"
         )
         assert not (
             probe.requests if isinstance(probe, ProcessProbe) else probe.lines

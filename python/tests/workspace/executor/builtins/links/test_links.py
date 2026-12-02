@@ -573,11 +573,30 @@ async def test_prepare_mv_leaves_a_refused_destination_to_the_generic():
         return await real(op, path, **kwargs)
 
     items: list[str | PathSpec] = [
+        PathSpec.from_str_path("/data/l"),
+        PathSpec.from_str_path("/data/b"),
+    ]
+    rewritten, early = await prepare_mv(
+        ws.namespace, refusing, items, ("/data/l", "/data/b"), "/"
+    )
+    assert (rewritten, early) == (items, None)
+
+
+@pytest.mark.asyncio
+async def test_prepare_mv_asks_nothing_of_a_pair_with_no_link():
+    # Only a link end needs to know where the move lands; the generic mv
+    # stats a plain pair itself, so a stat here cost a second request.
+    ws = _ws()
+
+    async def unasked(op: str, path: PathSpec, **kwargs: Any) -> Any:
+        raise AssertionError(f"{op} {path.virtual}")
+
+    items: list[str | PathSpec] = [
         PathSpec.from_str_path("/data/a"),
         PathSpec.from_str_path("/data/b"),
     ]
     rewritten, early = await prepare_mv(
-        ws.namespace, refusing, items, ("/data/a", "/data/b"), "/"
+        ws.namespace, unasked, items, ("/data/a", "/data/b"), "/"
     )
     assert (rewritten, early) == (items, None)
 

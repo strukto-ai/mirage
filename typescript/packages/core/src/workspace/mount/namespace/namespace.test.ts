@@ -480,7 +480,12 @@ describe('Namespace session links', () => {
     expect(links.isLink('/data/lnk')).toBe(false)
     expect(links.readlink('/data/lnk')).toBeNull()
     expect(links.linkStatAt('/data/lnk')).toBeNull()
-    expect(links.symlinkTargets()).toEqual(new Map([['/data/pl', '/data/pub']]))
+    expect(links.symlinkTargets()).toEqual(
+      new Map([
+        ['/bin', 'usr/bin'],
+        ['/data/pl', '/data/pub'],
+      ]),
+    )
     expect(links.linkStatsBelow('/data').map(([path]) => path)).toEqual(['/data/pl'])
     expect(links.linkNamesUnder('/data')).toEqual(new Set(['pl']))
     expect(links.follow('/data/pl/x')).toBe('/data/pub/x')
