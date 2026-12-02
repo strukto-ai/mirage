@@ -66,6 +66,14 @@ fn fields_records_and_arithmetic() {
         run("{i=1; $(i++) += 2; print i, $0}", "a b c\n"),
         "2 2 b c\n"
     );
+    assert_eq!(
+        run(
+            "BEGIN{a[1] += (1 in a); b[\"k\"]=\"01\"; b[\"k\"] += length(b[\"k\"]); c[1] += length(c); print a[1], b[\"k\"], c[1]}",
+            ""
+        ),
+        "1 3 1\n"
+    );
+    assert_eq!(run("{$4 += NF; print NF; print}", "a b\n"), "4\na b  2\n");
     assert_eq!(run("{$2=\"X\"; print}", "a b c\n"), "a X c\n");
     assert_eq!(run("{NF=2; print}", "a b c\n"), "a b\n");
     assert_eq!(run("BEGIN{OFS=\"-\"} {$1=$1; print}", "a b\n"), "a-b\n");

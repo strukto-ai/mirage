@@ -756,8 +756,9 @@ enum SubPhase {
 pub(super) struct Substitution {
     subject: Text,
     template: Text,
-    /// The template holds no `&` and no `\`, so it is copied as it is.
-    plain: bool,
+    /// Whether the template holds no `&` and no `\`, so it is copied as it
+    /// is: read at the first match, a step of work for each byte.
+    plain: Option<bool>,
     out: Buffer<u8>,
     phase: SubPhase,
     global: bool,
@@ -791,7 +792,7 @@ impl Substitution {
         Self {
             out: Buffer::with_capacity(subject.len()),
             subject,
-            plain: memchr::memchr2(b'\\', b'&', &template).is_none(),
+            plain: None,
             template,
             global,
             phase: SubPhase::Search,
@@ -962,7 +963,23 @@ impl Substitution {
     /// the template is plain and the steps and the room for the text
     /// before the match, the template and the step past it are there.
     fn replace(&mut self, from: usize, to: usize, work: &mut u64) -> bool {
-        if !self.plain || (from == to && self.last_end == Some(from)) {
+        let plain = match self.plain {
+            Some(plain) => plain,
+            None => {
+                let len = self.template.len() as u64;
+                if *work < len {
+                    return false;
+                }
+                *work -= len;
+                let plain = !self
+                    .template
+                    .iter()
+                    .any(|&byte| byte == b'\\' || byte == b'&');
+                self.plain = Some(plain);
+                plain
+            }
+        };
+        if !plain || (from == to && self.last_end == Some(from)) {
             return false;
         }
         let before = &self.subject[self.pos..from];
