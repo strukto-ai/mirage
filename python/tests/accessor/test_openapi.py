@@ -51,7 +51,9 @@ async def test_auth_goes_where_its_type_says(auth, headers, query):
         )
         list_items = build_source(SPEC).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body, _ = await accessor.send(list_items, request_of(list_items, {}))
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
     seen = json.loads(body)
     assert seen["path"] == "/items"
     assert seen["headers"] == headers
@@ -141,7 +143,9 @@ async def test_headers_reach_every_call_and_the_spec_and_auth_wins():
         list_items = build_source(SPEC).operations[0]
         async with OpenAPIAccessor(config) as accessor:
             await accessor.fetch_spec()
-            body, _ = await accessor.send(list_items, request_of(list_items, {}))
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
     seen = json.loads(body)
     assert seen["headers"] == {"authorization": "Bearer t", "x-tenant": "t1"}
     assert (fake.spec_auth, fake.spec_tenant) == (["nope"], ["t1"])
@@ -170,7 +174,9 @@ async def test_header_names_merge_without_regard_to_case():
         )
         list_items = build_source(SPEC).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body, _ = await accessor.send(list_items, request_of(list_items, {}))
+            body, _ = await accessor.send(
+                list_items, request_of(list_items, {})
+            )
     assert json.loads(body)["headers"] == {"authorization": "Bearer t"}
 
 

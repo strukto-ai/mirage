@@ -117,7 +117,9 @@ async def test_a_reply_past_the_cap_exits_1():
 @pytest.mark.asyncio
 async def test_a_binary_answer_that_reads_as_utf8_gains_no_newline():
     async with installed() as (ws, _):
-        result = await ws.shell("""items replace-item '{"id__path": "octets"}'""")
+        result = await ws.shell(
+            """items replace-item '{"id__path": "octets"}'"""
+        )
     assert (result.exit_code, result.stdout) == (0, b"\x00\x01")
 
 

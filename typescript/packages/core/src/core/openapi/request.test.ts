@@ -287,7 +287,9 @@ describe('requestOf', () => {
             summary: 's',
             requestBody: {
               content: {
-                'application/json': { schema: { type: 'object', properties: { name: {}, note: {} } } },
+                'application/json': {
+                  schema: { type: 'object', properties: { name: {}, note: {} } },
+                },
               },
             },
           },
@@ -296,7 +298,9 @@ describe('requestOf', () => {
     }
     const [post, patch] = buildSource(formed).operations
     if (post === undefined || patch === undefined) throw new Error('no operations')
-    expect(requestOf(post, { tags: ['a', 'b'], meta: { plan: 'pro' }, spread: { k: 'v' } }).form).toEqual([
+    expect(
+      requestOf(post, { tags: ['a', 'b'], meta: { plan: 'pro' }, spread: { k: 'v' } }).form,
+    ).toEqual([
       ['tags', 'a'],
       ['tags', 'b'],
       ['meta[plan]', 'pro'],

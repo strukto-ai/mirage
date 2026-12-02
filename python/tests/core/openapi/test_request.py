@@ -178,7 +178,10 @@ FORMED = {
                                 },
                             },
                             "encoding": {
-                                "meta": {"style": "deepObject", "explode": True}
+                                "meta": {
+                                    "style": "deepObject",
+                                    "explode": True,
+                                }
                             },
                         }
                     }
