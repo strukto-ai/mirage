@@ -1118,9 +1118,8 @@ fn element_text(xml: &[u8], name: &str) -> Option<String> {
 }
 
 impl Doc {
-    /// The workbook node: its document properties, settings, theme and
-    /// application properties, and its sheets.
-    pub(super) async fn workbook_node(&self, book: &mut Book<'_>, depth: usize) -> Node {
+    /// Workbook metadata, without opening individual worksheets.
+    pub(super) async fn workbook_properties(&self, book: &mut Book<'_>) -> Node {
         let mut node = Node::new("/", "workbook");
         let root = book
             .part("_rels/.rels")
@@ -1182,23 +1181,6 @@ impl Doc {
                 }
             }
         }
-        let mut inputs = super::formula::InputCache::default();
-        for (index, entry) in self.sheets.iter().enumerate() {
-            let mut grid = Grid::load(book, &entry.part).await;
-            if depth > 1 {
-                grid.calculate(self, book, index, None, &mut inputs).await;
-            }
-            let mut sheet = Node::new(format!("/{}", entry.name), "sheet");
-            sheet.preview = Some(entry.name.clone());
-            sheet.child_count = grid.distinct_rows() + grid.charts;
-            if depth > 1 {
-                sheet.children = self.listing(&grid, &entry.name, depth - 1);
-                sheet.child_count = sheet.children.len();
-            }
-            node.children.push(sheet);
-        }
-        inputs.release(book);
-        node.child_count = node.children.len();
         node
     }
 
