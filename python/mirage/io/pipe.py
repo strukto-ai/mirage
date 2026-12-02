@@ -24,8 +24,9 @@ class BytePipe:
             (``runs_on``), as a writer process fills a kernel pipe.
 
     Attributes:
-        feeders (list[BytePipe]): the pipes the writer reads: its stdin
-            and the ``<( )`` files of the command writing now.
+        feeders (list[BytePipe]): the pipes the writer may read: its
+            stdin, the ``<( )`` files of the command writing now and those
+            open where the pipe was made.
         fed_unsteadily (bool): the writer reads an input that is no pipe
             of a shell line, which may wait on anything.
     """

@@ -125,12 +125,15 @@ export class PipeConsole extends JobConsole {
   }
 
   /**
-   * Name the input this pipe's writer reads, so the writer goes on past a
-   * reader that left only while that input is steadily fed too
-   * (`BytePipe.runsOn`): none, bytes, or another shell pipe; any other input
-   * may wait on anything. Mirrors Python's `reads`.
+   * Name the inputs this pipe's writer reads, so the writer goes on past a
+   * reader that left only while they are steadily fed too (`BytePipe.runsOn`):
+   * its stdin, which may wait on anything unless it is none, bytes or another
+   * shell pipe, and the `<( )` open where it runs, which it may read by path
+   * (`substitutions`, from `EvaluationContext.substitutionPipes`). Mirrors
+   * Python's `reads`.
    */
-  reads(stdin: ByteSource | null): void {
+  reads(stdin: ByteSource | null, substitutions: readonly BytePipe[]): void {
+    this.pipe.feeders.push(...substitutions)
     const given = stdin instanceof SharedInput ? stdin.lines.input : stdin
     if (given === null || given instanceof Uint8Array) return
     const feeder = READERS.get(given) ?? null

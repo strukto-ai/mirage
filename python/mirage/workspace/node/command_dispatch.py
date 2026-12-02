@@ -55,6 +55,7 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import strerror_of
 from mirage.execution.types import MachineName
 from mirage.io import IOResult
+from mirage.io.stream import with_flags_of
 from mirage.io.types import ByteSource, OutputState, materialize
 from mirage.observe.context import command_records
 from mirage.policy import (
@@ -770,7 +771,7 @@ async def _landed(
             raise
         await land()
 
-    return drained(), io, node
+    return with_flags_of(stdout, drained()), io, node
 
 
 def _cancelling() -> bool:
@@ -1387,7 +1388,7 @@ async def _run_argv(
                     await close()
                 await settle()
 
-        return drained(), io, node
+        return with_flags_of(stdout, drained()), io, node
 
     # A name the command's redirects make lands on the machine its
     # program runs on (``python gen.py > /tmp/out``), the machine a

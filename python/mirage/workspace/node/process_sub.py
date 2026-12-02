@@ -73,7 +73,8 @@ class ProcessSubScope:
         jobs (JobTable): where the children are tracked.
         sink (JobConsole | None): where the node writes; a ``<( )`` it
             reads feeds that console's pipe while the node runs
-            (``BytePipe.feeders``).
+            (``BytePipe.feeders``), and every pipe made while it runs
+            (``ExecutionFrame.substitution_pipes``).
     """
 
     def __init__(
@@ -161,6 +162,8 @@ class ProcessSubScope:
                 partial(dev.release_input, path, allocation),
             )
         )
+        if endpoint.readable:
+            self.context.frame.substitution_pipes.append(endpoint.pipe)
         # Like a job, it holds open a capture (`$( )`, a pipe stage) one of
         # its streams leads into, which waits for it until it ends or its
         # shell points them elsewhere.
@@ -219,6 +222,10 @@ class ProcessSubScope:
         self.closed = True
         for fed, pipe in self.fed:
             fed.feeders.remove(pipe)
+        opened = self.context.frame.substitution_pipes
+        for child in self.held:
+            if child.endpoint.readable:
+                opened.remove(child.endpoint.pipe)
         session = self.context.session
         kept = (
             set()

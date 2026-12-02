@@ -117,15 +117,21 @@ class PipeConsole(JobConsole):
         _READERS[reader] = self._pipe
         return reader
 
-    def reads(self, stdin: ByteSource | None) -> None:
-        """Name the input this pipe's writer reads, so the writer goes on
-        past a reader that left only while that input is steadily fed
-        too (``BytePipe.runs_on``): none, bytes, or another shell pipe;
-        any other input may wait on anything.
+    def reads(
+        self, stdin: ByteSource | None, substitutions: list[BytePipe]
+    ) -> None:
+        """Name the inputs this pipe's writer reads, so the writer goes on
+        past a reader that left only while they are steadily fed too
+        (``BytePipe.runs_on``): its stdin, which may wait on anything
+        unless it is none, bytes or another shell pipe, and the ``<( )``
+        open where it runs, which it may read by path.
 
         Args:
             stdin (ByteSource | None): the writer's input.
+            substitutions (list[BytePipe]): the pipes of those ``<( )``
+                (``EvaluationContext.substitution_pipes``).
         """
+        self._pipe.feeders.extend(substitutions)
         given = stdin.lines.input if isinstance(stdin, SharedInput) else stdin
         if given is None or isinstance(given, bytes):
             return
