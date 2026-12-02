@@ -50,6 +50,7 @@ SORT = (
         (["timeout", "-s", "KILL", "5", "nice", "-n", "3", "sort"], SORT),
         (["nohup", "stdbuf", "-o0", "setsid", "sort"], SORT),
         (["constructor"], (b"constructor: write error: Broken pipe\n", 1)),
+        (["tool{input}"], (b"tool{input}: write error: Broken pipe\n", 1)),
         (["tar", "-cf", "-", "--", "-foo"], (ARCHIVE, 2)),
         (["tar", "cfv", "-", "d"], (ARCHIVE, 2)),
         (["tar", "cbf", "20", "-", "d"], (ARCHIVE, 2)),

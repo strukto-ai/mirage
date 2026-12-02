@@ -561,14 +561,20 @@ async def _supervise(
         # lets the run go, which ends as its next write to the closed pipe
         # would end it: 141, or under an ignored PIPE the program's own
         # write error (`broken`), as `run_output` ends a run its reader
-        # left. The line ran under the command's prefix assignments,
-        # which end as this settles.
+        # left. A command that had already ended on its own (`ran`) keeps
+        # its own answer. The line ran under the command's prefix
+        # assignments, which end as this settles.
         console.close_reader()
         if not watching.done():
             await _cancel(watching)
-            said, status = broken
-            io.exit_code = node.exit_code = status
-            io.stderr = said or None
+            if ran:
+                _, result = ran[0]
+                io.exit_code = node.exit_code = result.exit_code
+                io.stderr = result.stderr
+            else:
+                said, status = broken
+                io.exit_code = node.exit_code = status
+                io.stderr = said or None
         elif watching.cancelled():
             logger.debug("timeout: the run was cancelled")
         elif watching.exception() is not None:

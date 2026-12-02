@@ -38,6 +38,7 @@ it.each<[string[], string, number]>([
   [['timeout', '-s', 'KILL', '5', 'nice', '-n', '3', 'sort'], SORT, 2],
   [['nohup', 'stdbuf', '-o0', 'setsid', 'sort'], SORT, 2],
   [['constructor'], 'constructor: write error: Broken pipe\n', 1],
+  [['tool{input}'], 'tool{input}: write error: Broken pipe\n', 1],
   [['tar', '-cf', '-', '--', '-foo'], ARCHIVE, 2],
   [['tar', 'cfv', '-', 'd'], ARCHIVE, 2],
   [['tar', 'cbf', '20', '-', 'd'], ARCHIVE, 2],
