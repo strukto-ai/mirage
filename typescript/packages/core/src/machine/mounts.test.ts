@@ -14,9 +14,11 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
@@ -67,8 +69,10 @@ import {
   darwinAdminHint,
   darwinLeft,
   darwinMountTable,
+  darwinKillLine,
   darwinTableLine,
   killLine,
+  unmountLine,
   mirageSource,
   mountTable,
   registerPipeServer,
@@ -96,6 +100,17 @@ function answer(stdout = '', exitCode = 0, stderr = ''): RunAnswer {
 // sh -c's own reading of a single-quoted word, enough for these commands.
 function words(command: string): string[] {
   return [...command.matchAll(/'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? '')
+}
+
+// The mountpoint and source an unmount line detaches, or undefined for
+// another line.
+function unmounting(line: string): [string, string] | undefined {
+  const point = /(?:fusermount3 -uz|umount -f) '([^']*)'/.exec(line)?.[1]
+  if (point === undefined) return undefined
+  const source = (/ S='([^']*)' /.exec(line)?.[1] ?? '').replace(/\\([0-7]{3})/g, (_, o: string) =>
+    String.fromCharCode(parseInt(o, 8)),
+  )
+  return [point, source]
 }
 
 // The source and mountpoint an sshfs pipe command names.
@@ -129,11 +144,16 @@ class FakeMachine extends MachineHandle implements PipeTransport {
   failCheck = false
   failKill = false
   hangKill = false
+  // A pipe's stop and an unmount that never answer.
+  hangStop = false
+  hangUnmount = false
   // Kills that never answered and were let go.
   killsStopped = 0
   // How long the kill line takes to land.
   killMs = 0
   hang = false
+  // What happens as the next mount-table read is answered, once.
+  onTable: (() => void) | undefined = undefined
 
   constructor(
     mountType: MountType,
@@ -224,12 +244,16 @@ class FakeMachine extends MachineHandle implements PipeTransport {
       return Promise.resolve(answer('', 1, 'gone\n'))
     }
     if (line === 'cat /proc/mounts') {
-      return Promise.resolve(answer(this.rows()))
+      const rows = this.rows()
+      const hook = this.onTable
+      this.onTable = undefined
+      hook?.()
+      return Promise.resolve(answer(rows))
     }
     if (line.startsWith('cat /proc/[0-9]*/cmdline') && this.failCheck) {
       return Promise.resolve(answer('', 2))
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.killMs > 0) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.killMs > 0) {
       return new Promise((resolve) =>
         setTimeout(() => {
           this.running.delete(/ S='([^']*)' /.exec(line)?.[1] ?? '')
@@ -237,7 +261,7 @@ class FakeMachine extends MachineHandle implements PipeTransport {
         }, this.killMs),
       )
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.hangKill) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.hangKill) {
       return new Promise((_, reject) => {
         signal?.addEventListener('abort', () => {
           this.killsStopped += 1
@@ -245,10 +269,10 @@ class FakeMachine extends MachineHandle implements PipeTransport {
         })
       })
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.failKill) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.failKill) {
       return Promise.reject(new Error('the machine went away'))
     }
-    if (line.startsWith('for p in /proc/[0-9]*')) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*')) {
       this.running.delete(/ S='([^']*)' /.exec(line)?.[1] ?? '')
     }
     if (line.startsWith('cat /proc/[0-9]*/cmdline')) {
@@ -261,16 +285,25 @@ class FakeMachine extends MachineHandle implements PipeTransport {
     if (line === SSHFS_LINE || line === MIRAGE_FUSE_LINE) {
       return Promise.resolve(answer('', this.sshfs ? 0 : 1))
     }
-    if (line.startsWith('fusermount3 -uz ')) {
+    const detach = unmounting(line)
+    if (detach !== undefined && this.hangUnmount) {
+      return new Promise(() => undefined)
+    }
+    if (detach !== undefined) {
       if (this.failUnmount) return Promise.reject(new Error('the machine went away'))
       if (this.refuseUnmount) return Promise.resolve(answer('', 1, 'fusermount: busy\n'))
-      const prefix = words(line)[2] ?? ''
-      const [source] = this.table.get(prefix) ?? ['']
-      this.table.delete(prefix)
-      this.running.delete(source)
+      this.detach(...detach)
     }
     if (line === 'python3 fails.py') return Promise.resolve(answer('', 3, 'boom\n'))
     return Promise.resolve(answer('ran\n'))
+  }
+
+  // Unmount `point` as an unmount line does: only while `source` is the
+  // mount on top of it.
+  detach(point: string, source: string): void {
+    if (this.table.get(point)?.[0] !== source) return
+    this.table.delete(point)
+    this.running.delete(source)
   }
 
   openPipe(command: string): Promise<MachinePipe> {
@@ -296,10 +329,19 @@ class FakeMachine extends MachineHandle implements PipeTransport {
       writer: { write: () => undefined, drain: () => Promise.resolve(), end: () => undefined },
       stop: () => {
         this.stopped.push(prefix)
+        if (this.hangStop) return new Promise(() => undefined)
         end()
         return Promise.resolve()
       },
     })
+  }
+
+  /**
+   * Lose the connection as a pause and resume does: each pipe goes silent,
+   * its server never told, and the machine still lists every mount.
+   */
+  connectionLost(): void {
+    this.disconnected()
   }
 
   served(): string[] {
@@ -387,12 +429,10 @@ class FakeMac extends FakeMachine {
       }
       return Promise.resolve(answer(`${this.real(prefix)}\n`))
     }
-    if (line.startsWith('umount -f ')) {
+    if (line.startsWith('if t=$(/sbin/mount)')) {
       this.commands.push(line)
-      const point = words(line)[2] ?? ''
-      const [source] = this.table.get(point) ?? ['']
-      this.table.delete(point)
-      this.running.delete(source)
+      const [point, source] = unmounting(line) ?? ['', '']
+      this.detach(point, source)
       return Promise.resolve(answer())
     }
     return super.execLine(line, stdin, env, cwd, signal)
@@ -775,6 +815,61 @@ describe('killLine', () => {
       expect(programs.map((program) => program.signalCode)).toEqual(['SIGKILL', null, null])
     } finally {
       for (const program of programs) program.kill('SIGKILL')
+    }
+  })
+})
+
+describe('unmountLine', () => {
+  it('unmounts only while its source is on top, and fails with no table', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'unmount-'))
+    try {
+      const tools = join(dir, 'bin')
+      mkdirSync(tools)
+      const awk = spawnSync('/bin/sh', ['-c', 'command -v awk']).stdout.toString().trim()
+      writeFileSync(join(tools, 'awk'), `#!/bin/sh\nexec ${awk} "$1" "$TABLE"\n`)
+      writeFileSync(join(tools, 'fusermount3'), '#!/bin/sh\necho "$2" >> "$LOG"\n')
+      for (const tool of ['awk', 'fusermount3']) chmodSync(join(tools, tool), 0o755)
+      const table = join(dir, 'mounts')
+      const log = join(dir, 'log')
+      const status = (rows: string | null): number | null => {
+        if (rows === null) rmSync(table)
+        else writeFileSync(table, rows)
+        return spawnSync('/bin/sh', ['-c', unmountLine('/my notes', 'mirage-x-1:/my notes')], {
+          env: { PATH: tools, TABLE: table, LOG: log },
+          timeout: 10_000,
+        }).status
+      }
+      const old = 'mirage-x-1:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n'
+      const now = 'mirage-x-2:/my\\040notes /my\\040notes fuse.sshfs rw 0 0\n'
+      expect([status(old), status(old + now), status(null)]).toEqual([0, 0, 1])
+      expect(readFileSync(log, 'utf8')).toBe('/my notes\n')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('darwinKillLine', () => {
+  it('fails while a program it could not kill runs, not once it is gone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kill-'))
+    try {
+      writeFileSync(
+        join(dir, 'ps'),
+        '#!/bin/sh\n[ "$1" = -p ] && exit "$GONE"\n' + "echo '2147483646 sshfs mirage-x:/a /a'\n",
+      )
+      chmodSync(join(dir, 'ps'), 0o755)
+      symlinkSync(
+        spawnSync('/bin/sh', ['-c', 'command -v awk']).stdout.toString().trim(),
+        join(dir, 'awk'),
+      )
+      const status = (gone: string): number | null =>
+        spawnSync('/bin/sh', ['-c', darwinKillLine('mirage-x:/a')], {
+          env: { PATH: dir, GONE: gone },
+          timeout: 10_000,
+        }).status
+      expect([status('0'), status('1')]).toEqual([1, 0])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
@@ -1293,13 +1388,35 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('serves nothing over a cut sshfs it can neither kill nor unmount', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      sandbox.refuseUnmount = true
+      const sent = sandbox.commands.length
+      expect((await agent.shell('python3 job.py')).exitCode).not.toBe(0)
+      expect(sandbox.commands.slice(sent).filter((c) => c.startsWith('mkdir -p '))).toEqual([])
+      sandbox.failKill = false
+      sandbox.refuseUnmount = false
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      await ws.close()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('drops a dead sshfs mount before serving', async () => {
     const sandbox = new FakeMachine('ssh')
     sandbox.table.set('/data', ['mirage-gone:/data', 'fuse.sshfs'])
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
-    const drop = "fusermount3 -uz '/data' || fusermount -uz '/data'"
+    const drop = unmountLine('/data', 'mirage-gone:/data')
     expect(sandbox.commands.indexOf(drop)).toBeLessThan(
       sandbox.commands.indexOf(
         "mkdir -p '/data' 2>/dev/null || { sudo -n mkdir -p '/data' && " +
@@ -1327,9 +1444,7 @@ describe('MachineMounts', () => {
     expect((await two.shell('python3 job.py')).exitCode).toBe(0)
     const killed = second.commands.indexOf(killLine(stale))
     expect(killed).toBeGreaterThan(-1)
-    expect(killed).toBeLessThan(
-      second.commands.indexOf("fusermount3 -uz '/data' || fusermount -uz '/data'"),
-    )
+    expect(killed).toBeLessThan(second.commands.indexOf(unmountLine('/data', stale)))
     expect(second.served()).toEqual(['/data', '/my notes'])
     // A kill the first instance started as it went lands late: it reaches
     // the sshfs it named, not the one the second serves the prefix with.
@@ -1425,8 +1540,8 @@ describe('MachineMounts', () => {
     sandbox.refuseUnmount = true
     workspace(sandbox, [], undefined, undefined, 'w1')
     await sandbox.destroy()
-    const tried = sandbox.commands.filter((c) => c.startsWith('fusermount3 -uz '))
-    expect(tried.map((c) => words(c)[2])).toEqual(['/data', '/more'])
+    const tried = sandbox.commands.flatMap((c) => unmounting(c) ?? [])
+    expect(tried.filter((_, i) => i % 2 === 0)).toEqual(['/data', '/more'])
   })
 
   it('fails loud when the mount a restarted instance left cannot be unmounted', async () => {
@@ -1459,7 +1574,7 @@ describe('MachineMounts', () => {
     const mounted = new Map(first.table)
     const result = await ws.shell('python3 job.py', { machine: 'box2' })
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([1, FOREIGN])
-    expect(second.commands.filter((c) => c.startsWith('for p in /proc/'))).toEqual([])
+    expect(second.commands.filter((c) => c.startsWith('r=0; for p in /proc/'))).toEqual([])
     expect(first.table).toEqual(mounted)
     await ws.close()
   })
@@ -1474,7 +1589,7 @@ describe('MachineMounts', () => {
     const mounted = new Map(first.table)
     const result = await (await ws2.session('agent', { profile: 'agent' })).shell('python3 job.py')
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([1, FOREIGN])
-    expect(second.commands.filter((c) => c.startsWith('for p in /proc/'))).toEqual([])
+    expect(second.commands.filter((c) => c.startsWith('r=0; for p in /proc/'))).toEqual([])
     expect(first.table).toEqual(mounted)
     await ws2.close()
     await ws1.close()
@@ -1903,9 +2018,7 @@ describe('MachineMounts', () => {
     abort.abort()
     await line
     expect((await ws.shell('python3 job.py', { sessionId: 'agent' })).exitCode).toBe(0)
-    expect(
-      sandbox.commands.indexOf("fusermount3 -uz '/data' || fusermount -uz '/data'"),
-    ).toBeGreaterThan(killed)
+    expect(sandbox.commands.indexOf(unmountLine('/data', source))).toBeGreaterThan(killed)
     expect(sandbox.served()).toEqual(['/data', '/my notes', '/data'])
     expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
     await ws.close()
@@ -1955,7 +2068,7 @@ describe('MachineMounts', () => {
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     const line = await endedInALine(sandbox, ws)
-    await until(() => sandbox.commands.some((c) => c.startsWith('for p in /proc/[0-9]*')))
+    await until(() => sandbox.commands.some((c) => c.startsWith('r=0; for p in /proc/[0-9]*')))
     await line.stop()
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
     expect(sandbox.served()).toEqual(['/data', '/my notes', '/data'])
@@ -1996,7 +2109,7 @@ describe('MachineMounts', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const line = await endedInALine(sandbox, ws)
-      await until(() => sandbox.commands.some((c) => c.startsWith('for p in /proc/[0-9]*')))
+      await until(() => sandbox.commands.some((c) => c.startsWith('r=0; for p in /proc/[0-9]*')))
       await line.stop()
       await ws.close()
       await until(() => sandbox.killsStopped === 1)
@@ -2238,6 +2351,310 @@ describe('MachineMounts', () => {
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
     expect(sandbox.guards).toEqual([])
     await ws.close()
+  })
+
+  it.each<MountType>(['ssh', 'mirage'])(
+    'tears down every mount a lost connection left before serving it again (%s)',
+    async (mountType) => {
+      const sandbox = new FakeMachine(mountType)
+      const ws = workspace(sandbox)
+      const agent = await ws.session('agent', { profile: 'agent' })
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+      sandbox.connectionLost()
+      await until(() => sandbox.stopped.length === 2)
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      for (const [i, prefix] of ['/data', '/my notes'].entries()) {
+        const killed = sandbox.commands.indexOf(killLine(sources[i] ?? ''))
+        expect(killed).toBeGreaterThan(-1)
+        expect(sandbox.commands.indexOf(unmountLine(prefix, sources[i] ?? ''))).toBe(killed + 1)
+        expect(sandbox.table.get(prefix)?.[0]).not.toBe(sources[i])
+      }
+      expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+      expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      await ws.close()
+    },
+  )
+
+  it('never holds the first line after a lost connection on a pipe that will not stop', async () => {
+    const sandbox = new FakeMachine('mirage')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    sandbox.hangStop = true
+    sandbox.connectionLost()
+    const began = Date.now()
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(Date.now() - began).toBeLessThan((UNMOUNT_WAIT_SECONDS * 1000) / 2)
+    expect(sandbox.commands).toContain(killLine(source))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
+    sandbox.hangStop = false
+    await ws.close()
+  })
+
+  it('leaves at close, with no table, a cut mount a drop unmounted', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.unmount('/my notes')
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      sandbox.failTable = true
+      await ws.close()
+      const unmounted = sandbox.commands.flatMap((c) => unmounting(c)?.slice(0, 1) ?? [])
+      expect(unmounted.filter((p) => p === '/my notes')).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('tries an unmount that failed at close again at the next', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.refuseUnmount = true
+      await ws.close()
+      expect([...sandbox.table.keys()].sort()).toEqual(['/data', '/my notes'])
+      sandbox.refuseUnmount = false
+      await sandbox.close()
+      expect([...sandbox.table.keys()]).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('finishes at close an unmount a line let go', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await ws.unmount('/my notes')
+      sandbox.hangUnmount = true
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.table.has('/my notes')).toBe(true)
+      sandbox.hangUnmount = false
+      await ws.close()
+      expect([...sandbox.table.keys()]).toEqual([])
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it('unmounts a cut prefix once at close when its kill fails', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.close()
+      expect(sandbox.commands.flatMap((c) => unmounting(c)?.slice(0, 1) ?? [])).toEqual([
+        '/data',
+        '/my notes',
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('tries a cut kill the machine never answered again, at close', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.hangKill = true
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      sandbox.hangKill = false
+      await ws.close()
+      expect(sandbox.commands.filter((c) => c === killLine(source)).length).toBeGreaterThanOrEqual(
+        3,
+      )
+      expect(sandbox.running.has(source)).toBe(false)
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it('serves again a mount whose connection went as a line read the table', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    ws.addMount('/extra', new RAMVFS(), MountMode.WRITE)
+    sandbox.onTable = () => {
+      sandbox.connectionLost()
+    }
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.commands).toContain(killLine(source))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
+    await ws.close()
+  })
+
+  it('fails a serve whose connection went as its mount came up', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    const cut: string[] = []
+    const loseOnceServed = (): void => {
+      const row = sandbox.table.get('/data')
+      if (row === undefined) {
+        sandbox.onTable = loseOnceServed
+        return
+      }
+      cut.push(row[0])
+      sandbox.connectionLost()
+    }
+    sandbox.onTable = loseOnceServed
+    expect((await agent.shell('python3 job.py')).exitCode).not.toBe(0)
+    const [source] = cut
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.commands).toContain(killLine(source ?? ''))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
+    await ws.close()
+  })
+
+  it('waits on no other cut kill when a line aborts as a serve retries one', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.unmount('/my notes')
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      ws.addMount('/my notes', new RAMVFS(), MountMode.WRITE)
+      sandbox.failKill = false
+      sandbox.hangKill = true
+      const kills = (s: string): number => sandbox.commands.filter((c) => c === killLine(s)).length
+      const tried = sources.map(kills)
+      const abort = new AbortController()
+      const running = ws.shell('python3 job.py', { sessionId: 'agent', signal: abort.signal })
+      await until(() => kills(sources[1] ?? '') === (tried[1] ?? 0) + 1)
+      abort.abort()
+      await expect(running).rejects.toThrow()
+      expect(kills(sources[0] ?? '')).toBe(tried[0])
+      sandbox.hangKill = false
+      await ws.close()
+      expect(sources.filter((s) => sandbox.running.has(s))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('lets go of a cut kill when the line is aborted', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    sandbox.connectionLost()
+    sandbox.hangKill = true
+    const abort = new AbortController()
+    const running = ws.shell('python3 job.py', { sessionId: 'agent', signal: abort.signal })
+    await until(() => sandbox.commands.includes(killLine(source)))
+    abort.abort()
+    await expect(running).rejects.toThrow()
+    expect(sandbox.killsStopped).toBe(1)
+    sandbox.hangKill = false
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.running.has(source)).toBe(false)
+    await ws.close()
+  })
+
+  it('stops each pipe no more on a second lost connection', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    sandbox.connectionLost()
+    await until(() => sandbox.stopped.length === 2)
+    sandbox.connectionLost()
+    await Promise.resolve()
+    expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+    await ws.close()
+  })
+
+  it('closes, stopping every pipe, while the mount table never answers', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.hang = true
+      await ws.close()
+      expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+      expect(sandbox.table.size).toBe(0)
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it('lets go of a pipe stop and an unmount that never answer', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.hangStop = true
+      sandbox.hangUnmount = true
+      sandbox.connectionLost()
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      await ws.close()
+      expect(sandbox.stopped).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      expect(warn).toHaveBeenCalledWith(
+        'fake: unmounting /data in the machine failed:',
+        expect.anything(),
+      )
+      expect(warn).toHaveBeenCalledWith(
+        'fake: ending the file server for /data failed:',
+        expect.anything(),
+      )
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
   })
 
   it('stops a pipe whose unmount failed', async () => {

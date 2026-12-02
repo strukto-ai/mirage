@@ -1187,12 +1187,16 @@ class MachineHandle:
         bounded: bool = False,
     ) -> RunAnswer:
         """Execute one of Mirage's own shell lines on the machine, as
-        ``/bin/sh -c``, and keep its answer whole for the caller.
+        ``/bin/sh -c``, and keep its answer whole for the caller. The
+        line's ``PWD`` is ``cwd``: a session's ``PWD`` names a mount the
+        machine may no longer be served, and the shell stats ``PWD`` as it
+        starts.
 
         Args:
             line (str): the raw shell line.
             stdin (ByteSource | None): bytes piped into the line.
-            env (dict[str, str]): the merged environment.
+            env (dict[str, str]): the merged environment; its ``PWD`` is
+                replaced.
             cwd (str): the working directory, passed through verbatim.
             bounded (bool): hold what it keeps to the workspace's memory
                 room, for a line that reads a file's content.
@@ -1200,7 +1204,12 @@ class MachineHandle:
         async with self._at_work():
             return await answer_of(
                 lambda output, errors: self._exec_argv(
-                    ("/bin/sh", "-c", line), stdin, env, cwd, output, errors
+                    ("/bin/sh", "-c", line),
+                    stdin,
+                    {**env, "PWD": cwd},
+                    cwd,
+                    output,
+                    errors,
                 ),
                 bounded=bounded,
             )
@@ -1394,11 +1403,12 @@ class MachineHandle:
         )
 
     def _disconnected(self) -> None:
-        """Let the next run connect again, and read the machine's mounts
-        again then: a connection that went may have taken them with it."""
+        """Let the next run connect again, and serve the machine's mounts
+        again then: a connection that went took their pipes with it
+        (``MachineMounts.disconnected``)."""
         self._connected = False
         if self._mounts is not None:
-            self._mounts.forget()
+            self._mounts.disconnected()
         # What answers the next connect may be another machine (a sandbox
         # started anew), so its cgroups are asked again.
         self._cgroups_known = False

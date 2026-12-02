@@ -163,6 +163,8 @@ describe('AppleContainerMachine', () => {
       '/',
       '-e',
       'E=1',
+      '-e',
+      'PWD=/root/ws',
       'box',
       '/bin/sh',
       '-c',

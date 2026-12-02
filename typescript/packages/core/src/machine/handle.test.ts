@@ -1628,3 +1628,36 @@ describe('hasProgram', () => {
     expect(machine.execs.map(([line]) => line)).toEqual(['command -v grep >/dev/null 2>&1'])
   })
 })
+
+class ArgvBox extends MachineHandle {
+  static override readonly provider = 'argvbox'
+  readonly execs: [readonly string[], Record<string, string>, string][] = []
+
+  constructor() {
+    super('box')
+  }
+
+  connect(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  protected execArgv(
+    argv: readonly string[],
+    _stdin: ByteSource | null,
+    env: Record<string, string>,
+    cwd: string,
+  ): Promise<RunResult> {
+    this.execs.push([argv, env, cwd])
+    return Promise.resolve({ exitCode: 0 })
+  }
+}
+
+describe('MachineHandle.execLine', () => {
+  it('runs a lookup with PWD at the folder it runs in, not the session cwd', async () => {
+    const box = new ArgvBox()
+    await box.lookUp('command -v git', { PWD: '/workspace', HOME: '/home/user' })
+    expect(box.execs).toEqual([
+      [['/bin/sh', '-c', 'command -v git'], { PWD: '/', HOME: '/home/user' }, '/'],
+    ])
+  })
+})

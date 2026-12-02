@@ -401,8 +401,7 @@
     "keysInOrder": "a JSON.stringify replacer that sorts object keys, so two views compare equal whatever order their mappings were built in; Python compares the view tuples directly, and dict equality already ignores key order.",
     "pipeServers": "the file server each transport's import registered (registerPipeServer); Python imports the transport's server module on the first mount (pipe_server).",
     "registerPipeServer": "a host opts into serving files by importing mount/sftp or mount/fsproto, each registering its server for its transport, since a bundle that cannot run ssh2 (the browser) must not import mount/sftp; Python imports the server module directly.",
-    "sleep": "asyncio.sleep in Python.",
-    "within": "asyncio.wait_for in Python."
+    "sleep": "asyncio.sleep in Python."
    }
   },
   "machine/constants": {
