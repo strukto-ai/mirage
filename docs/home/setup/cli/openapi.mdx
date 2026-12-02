@@ -9,23 +9,23 @@ subcommand that takes its parameters and body as one flat JSON object.
 Every selected operation needs a summary or a description; a spec with one
 that has neither is refused whole.
 
+This installs the `licenses` and `meta` parts of GitHub's published spec,
+which need no token:
+
 ```yaml workspace.yaml
 mounts:
   /:
     vfs: ram
 clis:
-  notes:
+  github:
     cli: openapi
     machine: in_process
     config:
-      spec: https://api.example.com/openapi.json
-      base_url: https://api.example.com
-      tags: [notes]
-      auth:
-        type: bearer
-        token:
-          from: env
-          key: NOTES_TOKEN
+      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+      base_url: https://api.github.com
+      tags: [licenses, meta]
+      headers:
+        User-Agent: my-agent
 ```
 
 `mirage workspace create workspace.yaml` builds it on the server. In code,
@@ -34,16 +34,15 @@ read the spec and register it on an existing `ws`:
 <Tabs>
   <Tab title="Python" icon="/images/python-logo.svg">
     ```python
-    import os
-
     from mirage import openapi_cli
 
     config = {
-        "spec": "https://api.example.com/openapi.json",
-        "base_url": "https://api.example.com",
-        "auth": {"type": "bearer", "token": os.environ["NOTES_TOKEN"]},
+        "spec": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
+        "base_url": "https://api.github.com",
+        "tags": ["licenses", "meta"],
+        "headers": {"User-Agent": "my-agent"},
     }
-    ws.register_cli("notes", await openapi_cli(config), config)
+    ws.register_cli("github", await openapi_cli(config), config)
     ```
   </Tab>
   <Tab title="TypeScript" icon="/images/typescript-logo.svg">
@@ -51,21 +50,23 @@ read the spec and register it on an existing `ws`:
     import { openapiCli } from '@struktoai/mirage-node'
 
     const config = {
-      spec: 'https://api.example.com/openapi.json',
-      base_url: 'https://api.example.com',
-      auth: { type: 'bearer', token: process.env.NOTES_TOKEN! },
+      spec: 'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json',
+      base_url: 'https://api.github.com',
+      tags: ['licenses', 'meta'],
+      headers: { 'User-Agent': 'my-agent' },
     }
-    ws.registerCli('notes', await openapiCli(config), config)
+    ws.registerCli('github', await openapiCli(config), config)
     ```
   </Tab>
 </Tabs>
 
-An operation `createNote` becomes the subcommand `create-note`:
+The operation with operationId `licenses/get` (`GET /licenses/{license}`,
+summary "Get a license") becomes the subcommand `licenses-get`:
 
 ```bash
-notes --help
-notes create-note --help
-notes create-note '{"title": "Buy milk", "tags": ["home"]}'
+github --help
+github licenses-get --help
+github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
 ```
 
 ## SDK guides

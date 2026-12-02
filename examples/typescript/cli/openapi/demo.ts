@@ -17,29 +17,37 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { type CLI, OpenAPISpecError, RAMVFS, Workspace, openapiCli } from '@struktoai/mirage-node'
-import { buildSource } from '@struktoai/mirage-core/core/openapi/spec'
+import { OpenAPIAccessor } from '@struktoai/mirage-core/accessor/openapi'
+import { parseOpenAPIConfig } from '@struktoai/mirage-core/core/openapi/config'
+import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 
-import { SPEC, served } from './demo_server.ts'
 import { generate } from './openapi_to_mirage.ts'
 
-// Serves demo_server.ts, installs its spec as the `notes` CLI, and runs a few
-// lines; then shows a spec refused for an undocumented operation, and the
-// same CLI written out by openapi_to_mirage.ts. Mirrors demo.py. Run from
-// examples/typescript:
+// Installs GitHub's REST API from its published OpenAPI spec and runs a few
+// reads that need no token; shows the whole spec refused (it has more than
+// 1024 operations) and the same CLI written out by openapi_to_mirage.ts.
+// Mirrors demo.py. Run from examples/typescript:
 //
 //   npx tsx cli/openapi/demo.ts
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
+const SPEC =
+  'https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json'
+const BASE = 'https://api.github.com'
+const CONFIG = {
+  spec: SPEC,
+  base_url: BASE,
+  tags: ['licenses', 'meta'],
+  headers: { 'User-Agent': 'mirage-openapi-example' },
+}
 const LINES = [
-  'notes --help',
-  'notes create-note --help',
-  `notes create-note '{"title": "Buy milk", "tags": ["home"]}'`,
-  `notes create-note '{"title": "Ship the CLI", "tags": ["work"]}'`,
-  `notes list-notes '{"tag": "home"}' | jq -r '.[].title'`,
-  `notes get-note '{"id": 2}'`,
-  `notes delete-note '{"id": 2}'`,
-  `notes get-note '{"id": 2}'`,
-  `notes list-notes '{"nope": 1}'`,
+  'github --help',
+  'github licenses-get --help',
+  `github licenses-get '{"license": "mit"}' | jq -c "{key, name, spdx_id}"`,
+  `github licenses-get-all-commonly-used '{"per_page": 3}' | jq -r '.[].key'`,
+  'github meta-get-zen',
+  `github licenses-get '{"license": "no-such-license"}'`,
+  `github licenses-get '{"nope": 1}'`,
 ]
 
 async function run(ws: Workspace, line: string): Promise<void> {
@@ -48,41 +56,39 @@ async function run(ws: Workspace, line: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const server = await served()
-  const config = { spec: `${server.url}/openapi.json`, base_url: server.url }
+  const text = await new OpenAPIAccessor(parseOpenAPIConfig({ spec: SPEC, base_url: BASE })).fetchSpec()
+  const document = loadDocument(text)
+
+  try {
+    await openapiCli({ spec: SPEC, base_url: BASE }, document)
+  } catch (error) {
+    if (!(error instanceof OpenAPISpecError)) throw error
+    console.log(`the whole spec is refused: ${error.message}\n`)
+  }
+
+  let ws = new Workspace({ '/data': new RAMVFS() })
+  ws.registerCli('github', await openapiCli(CONFIG, document), CONFIG)
+  try {
+    for (const line of LINES) await run(ws, line)
+  } finally {
+    await ws.close()
+  }
+
   // Inside this folder, so the generated module resolves the example's packages.
   const out = mkdtempSync(join(HERE, '.generated-'))
   try {
-    let ws = new Workspace({ '/data': new RAMVFS() })
-    ws.registerCli('notes', await openapiCli(config), config)
-    try {
-      for (const line of LINES) await run(ws, line)
-    } finally {
-      await ws.close()
-    }
-
-    const undocumented = structuredClone(SPEC) as { paths: Record<string, Record<string, object>> }
-    delete (undocumented.paths['/notes/{id}']?.get as { summary?: string }).summary
-    try {
-      buildSource(undocumented)
-    } catch (error) {
-      if (!(error instanceof OpenAPISpecError)) throw error
-      console.log(`refused: ${error.message}\n`)
-    }
-
-    const module = join(out, 'notes_cli.ts')
-    writeFileSync(module, await generate('notes', config.spec, null, ['listNotes']))
-    const { NOTES } = (await import(pathToFileURL(module).href)) as { NOTES: CLI }
+    const module = join(out, 'github_cli.ts')
+    writeFileSync(module, await generate('github', SPEC, ['licenses'], null, document))
+    const { GITHUB } = (await import(pathToFileURL(module).href)) as { GITHUB: CLI }
     ws = new Workspace({ '/data': new RAMVFS() })
-    ws.registerCli('notes', NOTES, config)
+    ws.registerCli('github', GITHUB, CONFIG)
     try {
-      await run(ws, 'notes --help')
+      await run(ws, 'github --help')
     } finally {
       await ws.close()
     }
   } finally {
     rmSync(out, { recursive: true, force: true })
-    await server.close()
   }
 }
 

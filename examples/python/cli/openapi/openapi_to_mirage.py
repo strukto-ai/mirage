@@ -14,26 +14,28 @@
 import argparse
 import asyncio
 import pprint
+from collections.abc import Mapping
 from pathlib import Path
 
 from mirage import openapi_cli
 from mirage.core.openapi.spec import load_document
+from mirage.types import JsonValue
 
 # Writes a Mirage CLI module from an OpenAPI spec: the operations it selects,
 # frozen as an OpenAPISource, so the module builds its CLI without the spec.
 # Every check (a summary or description on each operation, local $ref only,
 # no two operations becoming one command) is the built-in `cli: openapi`'s.
 #
-#   python openapi_to_mirage.py --name notes --out notes_cli.py \
-#       --spec http://127.0.0.1:8000/openapi.json
+#   python openapi_to_mirage.py --name github --out github_cli.py --tag licenses \
+#       --spec https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
 #
 # then, from workspace YAML (spec only names where the operations came from):
 #
 #   clis:
-#     notes:
-#       cli: ./notes_cli.py:NOTES
+#     github:
+#       cli: ./github_cli.py:GITHUB
 #       machine: in_process
-#       config: {spec: notes, base_url: "http://127.0.0.1:8000"}
+#       config: {spec: github, base_url: "https://api.github.com"}
 
 TEMPLATE = """from mirage.commands.cli.openapi import build_cli
 from mirage.core.openapi.types import (
@@ -53,7 +55,11 @@ SOURCE = {source}
 
 
 async def generate(
-    name: str, spec: str, tags: list[str] | None, operations: list[str] | None
+    name: str,
+    spec: str,
+    tags: list[str] | None,
+    operations: list[str] | None,
+    document: Mapping[str, JsonValue] | None = None,
 ) -> str:
     """The module text for the operations ``spec`` selects.
 
@@ -62,12 +68,11 @@ async def generate(
         spec (str): the spec's http(s) URL or a path to it.
         tags (list[str] | None): select the operations with these tags.
         operations (list[str] | None): select these operations.
+        document (Mapping[str, JsonValue] | None): the spec already read;
+            None reads ``spec``.
     """
-    document = (
-        None
-        if spec.startswith(("http://", "https://"))
-        else load_document(Path(spec).read_text())
-    )
+    if document is None and not spec.startswith(("http://", "https://")):
+        document = load_document(Path(spec).read_text())
     # Only the operations are kept; base_url comes from the install config.
     config = {
         "spec": spec,

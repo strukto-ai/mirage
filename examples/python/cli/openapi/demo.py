@@ -12,33 +12,43 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import asyncio
-import copy
 import importlib.util
 import tempfile
 from pathlib import Path
 
-import demo_server
 import openapi_to_mirage
 
 from mirage import CLI, RAMVFS, OpenAPISpecError, Workspace, openapi_cli
-from mirage.core.openapi.spec import build_source
+from mirage.accessor.openapi import OpenAPIAccessor
+from mirage.core.openapi.config import OpenAPIConfig
+from mirage.core.openapi.spec import load_document
 
-# Serves demo_server.py, installs its spec as the `notes` CLI, and runs a few
-# lines; then shows a spec refused for an undocumented operation, and the
-# same CLI written out by openapi_to_mirage.py. Run from the repo root:
+# Installs GitHub's REST API from its published OpenAPI spec and runs a few
+# reads that need no token; shows the whole spec refused (it has more than
+# 1024 operations) and the same CLI written out by openapi_to_mirage.py.
+# Run from the repo root:
 #
 #   ./python/.venv/bin/python examples/python/cli/openapi/demo.py
 
+SPEC = (
+    "https://raw.githubusercontent.com/github/rest-api-description/main/"
+    "descriptions/api.github.com/api.github.com.json"
+)
+BASE = "https://api.github.com"
+CONFIG = {
+    "spec": SPEC,
+    "base_url": BASE,
+    "tags": ["licenses", "meta"],
+    "headers": {"User-Agent": "mirage-openapi-example"},
+}
 LINES = [
-    "notes --help",
-    "notes create-note --help",
-    'notes create-note \'{"title": "Buy milk", "tags": ["home"]}\'',
-    'notes create-note \'{"title": "Ship the CLI", "tags": ["work"]}\'',
-    "notes list-notes '{\"tag\": \"home\"}' | jq -r '.[].title'",
-    "notes get-note '{\"id\": 2}'",
-    "notes delete-note '{\"id\": 2}'",
-    "notes get-note '{\"id\": 2}'",
-    "notes list-notes '{\"nope\": 1}'",
+    "github --help",
+    "github licenses-get --help",
+    'github licenses-get \'{"license": "mit"}\' | jq -c "{key, name, spdx_id}"',
+    "github licenses-get-all-commonly-used '{\"per_page\": 3}' | jq -r '.[].key'",
+    "github meta-get-zen",
+    'github licenses-get \'{"license": "no-such-license"}\'',
+    "github licenses-get '{\"nope\": 1}'",
 ]
 
 
@@ -59,36 +69,35 @@ def load_cli(path: Path, attr: str) -> CLI:
 
 
 async def main() -> None:
-    async with demo_server.served() as url:
-        config = {"spec": f"{url}/openapi.json", "base_url": url}
+    async with OpenAPIAccessor(OpenAPIConfig(spec=SPEC, base_url=BASE)) as api:
+        document = load_document(await api.fetch_spec())
+
+    try:
+        await openapi_cli({"spec": SPEC, "base_url": BASE}, document)
+    except OpenAPISpecError as error:
+        print(f"the whole spec is refused: {error}\n")
+
+    ws = Workspace({"/data": RAMVFS()})
+    ws.register_cli("github", await openapi_cli(CONFIG, document), CONFIG)
+    try:
+        for line in LINES:
+            await run(ws, line)
+    finally:
+        await ws.close()
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "github_cli.py"
+        out.write_text(
+            await openapi_to_mirage.generate(
+                "github", SPEC, ["licenses"], None, document
+            )
+        )
         ws = Workspace({"/data": RAMVFS()})
-        ws.register_cli("notes", await openapi_cli(config), config)
+        ws.register_cli("github", load_cli(out, "GITHUB"), CONFIG)
         try:
-            for line in LINES:
-                await run(ws, line)
+            await run(ws, "github --help")
         finally:
             await ws.close()
-
-        undocumented = copy.deepcopy(demo_server.SPEC)
-        del undocumented["paths"]["/notes/{id}"]["get"]["summary"]
-        try:
-            build_source(undocumented)
-        except OpenAPISpecError as error:
-            print(f"refused: {error}\n")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp) / "notes_cli.py"
-            out.write_text(
-                await openapi_to_mirage.generate(
-                    "notes", config["spec"], None, ["listNotes"]
-                )
-            )
-            ws = Workspace({"/data": RAMVFS()})
-            ws.register_cli("notes", load_cli(out, "NOTES"), config)
-            try:
-                await run(ws, "notes --help")
-            finally:
-                await ws.close()
 
 
 if __name__ == "__main__":

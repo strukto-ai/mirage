@@ -14,27 +14,32 @@ Profiles, network rules and snapshots apply to it as to any CLI.
 `openapi_cli` reads the spec and returns a `CLI`; install it with
 `register_cli`, passing the same config:
 
-```python
-import os
+GitHub publishes its REST API as an OpenAPI spec; this installs the
+`licenses` and `meta` parts, which need no token:
 
+```python
 from mirage import Workspace, openapi_cli
 
 config = {
-    "spec": "https://api.example.com/openapi.json",
-    "base_url": "https://api.example.com",
-    "tags": ["notes"],
-    "auth": {"type": "bearer", "token": os.environ["NOTES_TOKEN"]},
+    "spec": "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json",
+    "base_url": "https://api.github.com",
+    "tags": ["licenses", "meta"],
+    "headers": {"User-Agent": "my-agent"},
 }
 ws = Workspace({})
-ws.register_cli("notes", await openapi_cli(config), config)
+ws.register_cli("github", await openapi_cli(config), config)
 ```
 
 ```bash
-notes --help
-notes create-note --help
-notes create-note '{"title": "Buy milk", "tags": ["home"]}'
-notes get-note '{"id": 1}' | jq .title
+github --help
+github licenses-get --help
+github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+github meta-get-zen
 ```
+
+With a token in `auth`, select the parts you need, such as `tags: [issues,
+pulls]`. The whole GitHub spec has more than 1024 operations and is
+refused; see [What a spec must hold](#what-a-spec-must-hold).
 
 | Config | Meaning |
 | --- | --- |
@@ -47,19 +52,61 @@ notes get-note '{"id": 1}' | jq .title
 To build from a spec already in memory, pass it as `document`:
 `await openapi_cli(config, document=spec)`.
 
-## Commands
+## How an API becomes a CLI
 
-An operation's command is its operationId in lower-case words joined by
-dashes (`createNote` becomes `create-note`), or its method and path when it
-has none (`GET /notes/{id}` becomes `get-notes-id`). Its `--help` prints the
-summary, the description and the JSON schema of its object; a schema longer
-than 16,384 characters is cut there, and the heading says where.
+One spec is one CLI, and each operation in it one subcommand. GitHub's
+spec describes `GET /licenses/{license}` as:
+
+```yaml
+/licenses/{license}:
+  get:
+    operationId: licenses/get
+    tags: [licenses]
+    summary: Get a license
+    description: Gets information about a specific license. ...
+    parameters:
+      - name: license
+        in: path
+        required: true
+        schema: {type: string}
+```
+
+| In the spec | In the CLI |
+| --- | --- |
+| `operationId: licenses/get` | the subcommand `licenses-get`: the operationId in lower-case words joined by dashes. Without an operationId, the method and path: `get-licenses-license` |
+| `summary` | its line in `github --help` |
+| `description` | the text of `github licenses-get --help` |
+| `parameters` and the request body's properties | the keys of its one JSON object, whose schema `--help` shows |
+| `tags` | what the `tags` config selects |
+
+```
+$ github licenses-get --help
+usage: github licenses-get [-h] [JSON]
+
+Get a license
+
+positional arguments:
+  JSON  the operation's arguments as one object
+
+options:
+  -h, --help  Show this help and exit
+
+Gets information about a specific license. For more information, see ...
+
+JSON arguments (schema):
+{"type":"object","properties":{"license":{"type":"string"}},"required":["license"]}
+
+$ github licenses-get '{"license": "mit"}' | jq -c '{key, name}'
+{"key":"mit","name":"MIT License"}
+```
 
 The object holds every path, query and header parameter by name, and the
 body's top-level properties beside them. A parameter whose name another
 parameter or a body property also uses is spelled `<name>__<in>`
-(`id__path`); a body that is not an object goes under `body`. `Accept`, `Content-Type` and
-`Authorization` header parameters are left to the client.
+(`id__path`); a body that is not an object goes under `body`. `Accept`,
+`Content-Type` and `Authorization` header parameters are left to the
+client. A schema longer than 16,384 characters is cut in `--help`, and the
+heading says where.
 
 ## Coverage
 
@@ -77,6 +124,19 @@ An API whose spec uses something outside this list still installs when
 `tags` or `operations` leave those operations out.
 
 ## What a spec must hold
+
+An agent picks a command by its summary and description, so every selected
+operation needs one of them. Twilio's main spec has 47 operations with
+neither, and installing all of it is refused, naming each:
+
+```
+OpenAPISpecError: operations that cannot become commands: list-address (no
+summary or description), create-address (no summary or description), ...
+```
+
+Selecting operations that have them installs:
+`operations: [ListCall, CreateCall, FetchCall]` gives `list-call`,
+`create-call` and `fetch-call`.
 
 The whole spec is refused, with `OpenAPISpecError` naming every operation
 at fault, when any selected operation:
@@ -133,17 +193,18 @@ mounts:
   /:
     vfs: ram
 clis:
-  notes:
+  github:
     cli: openapi
     machine: in_process
     config:
-      spec: https://api.example.com/openapi.json
-      base_url: https://api.example.com
+      spec: https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
+      base_url: https://api.github.com
+      tags: [issues]
       auth:
         type: bearer
         token:
           from: env
-          key: NOTES_TOKEN
+          key: GITHUB_TOKEN
 ```
 
 `mirage workspace create workspace.yaml` builds it on the server. A
@@ -166,10 +227,10 @@ A config's `network:` also holds fetching the spec.
 
 | Call | Result |
 | --- | --- |
-| `notes get-note '{"id": 1}'` | the response body on stdout, exit 0 |
-| the API answers 400 or above | `get-note: HTTP <status>: <body>` on stderr, exit 1 |
-| the API cannot be reached | `get-note: request failed: <reason>`, exit 1 |
-| the API answers a redirect | `get-note: HTTP 302: redirect to <url> not followed`, exit 1 |
+| `github licenses-get '{"license": "mit"}'` | the response body on stdout, exit 0 |
+| the API answers 400 or above | `licenses-get: HTTP <status>: <body>` on stderr, exit 1 |
+| the API cannot be reached | `licenses-get: request failed: <reason>`, exit 1 |
+| the API answers a redirect | `licenses-get: HTTP 302: redirect to <url> not followed`, exit 1 |
 | the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
 | a key no parameter or property takes, or a path value missing, empty, `.` or `..` | `unknown argument 'k'`, `missing 'k'` or `'k' cannot be '..'`, exit 2, nothing sent |
 | a non-object value for a form body | `a form body must be an object`, exit 2, nothing sent |
@@ -190,13 +251,15 @@ A snapshot keeps the selected operations, so loading one rebuilds the CLI
 without the spec. The token is redacted, so pass the config again:
 
 ```python
-ws = await Workspace.load("snap.tar", clis={"notes": config})
+ws = await Workspace.load("snap.tar", clis={"github": config})
 ```
 
 ## Example
 
-`examples/python/cli/openapi/` serves a small notes API, installs it, and
-writes the same CLI out as a module with `openapi_to_mirage.py`:
+`examples/python/cli/openapi/` installs GitHub's REST API from its
+published spec, runs reads that need no token, shows the whole spec
+refused, and writes the same CLI out as a module with
+`openapi_to_mirage.py`:
 
 ```bash
 ./python/.venv/bin/python examples/python/cli/openapi/demo.py

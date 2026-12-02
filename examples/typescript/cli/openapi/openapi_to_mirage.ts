@@ -25,27 +25,29 @@ import { loadDocument } from '@struktoai/mirage-core/core/openapi/spec'
 // no two operations becoming one command) is the built-in `cli: openapi`'s.
 // Mirrors openapi_to_mirage.py. Run from examples/typescript:
 //
-//   npx tsx cli/openapi/openapi_to_mirage.ts --name notes --out notes_cli.ts \
-//       --spec http://127.0.0.1:8000/openapi.json
+//   npx tsx cli/openapi/openapi_to_mirage.ts --name github --out github_cli.ts --tag licenses \
+//       --spec https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
 //
 // then, from workspace YAML (spec only names where the operations came from):
 //
 //   clis:
-//     notes:
-//       cli: ./notes_cli.ts:NOTES
+//     github:
+//       cli: ./github_cli.ts:GITHUB
 //       machine: in_process
-//       config: {spec: notes, base_url: "http://127.0.0.1:8000"}
+//       config: {spec: github, base_url: "https://api.github.com"}
 
-/** The module text for the operations `spec` (an http(s) URL or a path) selects. */
+/** The module text for the operations `spec` (an http(s) URL or a path) selects; `document` is the spec already read, if it was. */
 export async function generate(
   name: string,
   spec: string,
   tags: string[] | null,
   operations: string[] | null,
+  document?: Record<string, unknown>,
 ): Promise<string> {
-  const document = /^https?:\/\//.test(spec) ? undefined : loadDocument(readFileSync(spec, 'utf8'))
+  const parsed =
+    document ?? (/^https?:\/\//.test(spec) ? undefined : loadDocument(readFileSync(spec, 'utf8')))
   // Only the operations are kept; base_url comes from the install config.
-  const cli = await openapiCli({ spec, base_url: 'http://localhost', tags, operations }, document)
+  const cli = await openapiCli({ spec, base_url: 'http://localhost', tags, operations }, parsed)
   return `import { buildCli } from '@struktoai/mirage-core/commands/cli/openapi/build'
 import type { OpenAPISource } from '@struktoai/mirage-core/core/openapi/types'
 
