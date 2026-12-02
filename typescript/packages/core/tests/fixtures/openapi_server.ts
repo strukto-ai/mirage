@@ -23,6 +23,8 @@ export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
 export const BINARY = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00])
 /** What a path ending in /utf16 answers, as application/xml in UTF-16. */
 export const UTF16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00, 0x78, 0x00, 0x2f, 0x00, 0x3e, 0x00])
+/** What a path ending in /cjk answers: 中 in UTF-16LE, with no NUL byte. */
+export const CJK = new Uint8Array([0x2d, 0x4e])
 const ECHOED = ['authorization', 'x-api-key', 'x-trace', 'x-tenant', 'content-type']
 
 // Mirrors python's SPEC in tests/fixtures/openapi_server.py.
@@ -146,6 +148,14 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       if (path.endsWith('/drop')) {
         req.socket.destroy()
+        return
+      }
+      if (path.endsWith('/cjk')) {
+        res
+          .writeHead(200, {
+            'content-type': 'text/plain; note="x;charset=utf-8"; charset=utf-16le',
+          })
+          .end(Buffer.from(CJK))
         return
       }
       if (path.endsWith('/quoted')) {

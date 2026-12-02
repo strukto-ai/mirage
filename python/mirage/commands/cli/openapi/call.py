@@ -69,9 +69,10 @@ async def call_operation(
 
 def _is_text(content_type: str, body: bytes) -> bool:
     """Whether an answer is UTF-8 text, which ends with a newline: its
-    content type, if any, says text (``text/*``, JSON, XML) in no charset
-    but UTF-8 or ASCII, and its bytes read as UTF-8 with no NUL, which
-    UTF-16 and UTF-32 text carries whatever its header says. Other bytes, a
+    content type, if any, says text (``text/*``, JSON, XML) and names no
+    charset but UTF-8 or ASCII anywhere, so a decoy parameter cannot hide
+    another, and its bytes read as UTF-8 with no NUL, which UTF-16 and
+    UTF-32 text of ASCII characters carries whatever its header says. Other bytes, a
     file the API returns or text in another encoding, print as they came.
 
     Args:
@@ -84,15 +85,8 @@ def _is_text(content_type: str, body: bytes) -> bool:
         or base.endswith(("/json", "+json", "/xml", "+xml"))
     ):
         return False
-    charset = next(
-        (
-            found[1]
-            for part in content_type.split(";")[1:]
-            if (found := re.match(r'\s*charset\s*=\s*"?([^"\s]*)', part, re.I))
-        ),
-        None,
-    )
-    if charset is not None and charset.lower() not in UTF8_CHARSETS:
+    charsets = re.findall(r'charset\s*=\s*"?([^";\s]*)', content_type, re.I)
+    if any(charset.lower() not in UTF8_CHARSETS for charset in charsets):
         return False
     if b"\x00" in body:
         return False

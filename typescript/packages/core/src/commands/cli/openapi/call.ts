@@ -31,9 +31,10 @@ export const logger: { debug?: (message: string) => void } = {}
 
 /**
  * Whether an answer is UTF-8 text, which ends with a newline: its content
- * type, if any, says text (`text/*`, JSON, XML) in no charset but UTF-8 or
- * ASCII, and its bytes read as UTF-8 with no NUL, which UTF-16 and UTF-32
- * text carries whatever its header says. Other bytes, a file the API returns
+ * type, if any, says text (`text/*`, JSON, XML) and names no charset but
+ * UTF-8 or ASCII anywhere, so a decoy parameter cannot hide another, and its
+ * bytes read as UTF-8 with no NUL, which UTF-16 and UTF-32 text of ASCII
+ * characters carries whatever its header says. Other bytes, a file the API returns
  * or text in another encoding, print as they came.
  */
 function isText(contentType: string, body: Uint8Array): boolean {
@@ -41,12 +42,8 @@ function isText(contentType: string, body: Uint8Array): boolean {
   const textual =
     base.startsWith('text/') || ['/json', '+json', '/xml', '+xml'].some((end) => base.endsWith(end))
   if (base !== '' && !textual) return false
-  const charset = contentType
-    .split(';')
-    .slice(1)
-    .map((part) => /^\s*charset\s*=\s*"?([^"\s]*)/i.exec(part)?.[1])
-    .find((value) => value !== undefined)
-  if (charset !== undefined && !UTF8_CHARSETS.has(charset.toLowerCase())) return false
+  const charsets = [...contentType.matchAll(/charset\s*=\s*"?([^";\s]*)/gi)]
+  if (charsets.some((found) => !UTF8_CHARSETS.has(String(found[1]).toLowerCase()))) return false
   if (body.includes(0)) return false
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(body)

@@ -23,6 +23,7 @@ from mirage.commands.cli.openapi import openapi_cli
 from mirage.vfs.ram import RAMVFS
 from tests.fixtures.openapi_server import (
     BINARY,
+    CJK,
     UTF16,
     FakeAPI,
     served_openapi,
@@ -145,6 +146,7 @@ async def test_a_write_whose_connection_drops_is_not_sent_again():
         ("utf16le", UTF16[2:]),
         ("decoy", UTF16[2:]),
         ("quoted", UTF16[2:]),
+        ("cjk", CJK),
     ],
 )
 @pytest.mark.asyncio

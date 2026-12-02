@@ -30,6 +30,8 @@ MOVED_TO = "http://127.0.0.1:9/elsewhere"
 BINARY = b"%PDF\xff\xfe\x00"
 # What a path ending in /utf16 answers, as application/xml in UTF-16.
 UTF16 = b"\xff\xfe" + "<x/>".encode("utf-16-le")
+# What a path ending in /cjk answers: UTF-16LE text with no NUL byte.
+CJK = "中".encode("utf-16-le")
 ECHOED = ("authorization", "x-api-key", "x-trace", "x-tenant", "content-type")
 
 SPEC: dict[str, Any] = {
@@ -174,6 +176,15 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             assert request.transport is not None
             request.transport.close()
             return web.Response(status=204)
+        if seen["path"].endswith("/cjk"):
+            return web.Response(
+                body=CJK,
+                headers={
+                    "Content-Type": (
+                        'text/plain; note="x;charset=utf-8"; charset=utf-16le'
+                    )
+                },
+            )
         if seen["path"].endswith("/quoted"):
             return web.Response(
                 body=UTF16[2:],
