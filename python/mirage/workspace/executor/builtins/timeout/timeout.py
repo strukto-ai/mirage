@@ -402,7 +402,7 @@ async def handle_timeout(
         command[0],
         processes if processes is not None else ProcessTable(),
         _nested_shell(command[0], session, registry, links),
-        broken_pipe(command)
+        broken_pipe(command, session)
         if SIGPIPE in ignored_signals(session)
         else (b"", SIGPIPE_STATUS),
     )

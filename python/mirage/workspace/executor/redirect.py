@@ -81,7 +81,10 @@ from mirage.utils.abort import MirageAbortError
 from mirage.utils.path import CycleError, ends_at_dot, owner_prefix
 from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.background import drained, pump
-from mirage.workspace.executor.broken_pipe import broken_pipe
+from mirage.workspace.executor.broken_pipe import (
+    broken_pipe,
+    writer_words,
+)
 from mirage.workspace.executor.builtins import _to_scope
 from mirage.workspace.executor.builtins.exec import (
     descriptor_name,
@@ -1758,10 +1761,13 @@ async def _handle_redirect(
                     io = IOResult(exit_code=SIGPIPE_STATUS)
                 elif name and ignored:
                     stderr, status = (
-                        broken_pipe((name, *args))
+                        broken_pipe((name, *args), session)
                         if forked
                         else (
-                            builtin_error(name, "write error: Broken pipe"),
+                            builtin_error(
+                                writer_words((name, *args), session)[0],
+                                "write error: Broken pipe",
+                            ),
                             1,
                         )
                     )

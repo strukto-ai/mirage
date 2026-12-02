@@ -324,6 +324,17 @@ SEQ_FAILS = "seq: write error: Broken pipe\n"
             "bash: line 1: printf: write error: Broken pipe\n",
             1,
         ),
+        (
+            "command printf '%s\\n' $(seq 30000)",
+            "bash: line 1: printf: write error: Broken pipe\n",
+            1,
+        ),
+        (
+            "command sort /big",
+            "sort: write failed: 'standard output': Broken pipe\n"
+            "sort: write error\n",
+            2,
+        ),
     ],
 )
 async def test_an_ignored_pipe_fails_a_writers_write_in_its_own_words(

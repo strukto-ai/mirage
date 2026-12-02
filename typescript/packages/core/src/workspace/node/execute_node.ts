@@ -77,7 +77,7 @@ import { LineHandle } from '../../execution/line/handle.ts'
 import { aliasMark, aliasView } from '../executor/builtins/alias/index.ts'
 import { installExecRedirects } from '../executor/builtins/exec/index.ts'
 import { handleTest, handleUnset } from '../executor/builtins/index.ts'
-import { brokenPipe } from '../executor/broken_pipe.ts'
+import { brokenPipe, writerWords } from '../executor/broken_pipe.ts'
 import { builtinError, fail, isValidName, result } from '../executor/builtins/shared.ts'
 import type { ExecuteNodeOpts } from '../executor/command/types.ts'
 import { type ExecuteNodeDeps, withOpts } from '../executor/deps.ts'
@@ -1318,8 +1318,11 @@ async function executeNodeBody(
         ]
       }
       const [stderr, status] = program
-        ? brokenPipe(expanded.words)
-        : [builtinError(expanded.words[0] ?? '', 'write error: Broken pipe'), 1]
+        ? brokenPipe(expanded.words, session)
+        : [
+            builtinError(writerWords(expanded.words, session)[0] ?? '', 'write error: Broken pipe'),
+            1,
+          ]
       const failed: [ByteSource | null, IOResult, ExecutionNode] = [
         null,
         new IOResult({ exitCode: status, stderr: stderr.byteLength > 0 ? stderr : null }),
