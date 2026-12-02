@@ -83,13 +83,19 @@ impl Cell {
             Self::Error(_) => 3,
         }
     }
-    pub(super) fn compare(&self, rhs: &Self) -> Ordering {
+    pub(super) fn compare(&self, rhs: &Self, budget: &mut usize) -> Option<Ordering> {
+        if let (Self::Text(a), Self::Text(b)) = (self, rhs) {
+            *budget = budget.checked_sub(a.len())?.checked_sub(b.len())?;
+        }
+        Some(self.order(rhs))
+    }
+    fn order(&self, rhs: &Self) -> Ordering {
         match (self, rhs) {
             (Self::Number(a), Self::Number(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
             (Self::Text(a), Self::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
             (Self::Bool(a), Self::Bool(b)) => a.cmp(b),
-            (Self::Blank, Self::Number(_)) => Self::Number(0.).compare(rhs),
-            (Self::Number(_), Self::Blank) => self.compare(&Self::Number(0.)),
+            (Self::Blank, Self::Number(_)) => Self::Number(0.).order(rhs),
+            (Self::Number(_), Self::Blank) => self.order(&Self::Number(0.)),
             (Self::Blank, Self::Text(b)) => "".cmp(b.as_ref()),
             (Self::Text(a), Self::Blank) => a.as_ref().cmp(""),
             _ => self.rank().cmp(&rhs.rank()),
@@ -131,7 +137,7 @@ impl Values {
         &self,
         other: &Self,
         budget: &mut usize,
-        f: impl Fn(&Cell, &Cell, usize) -> Option<Cell>,
+        f: impl Fn(&Cell, &Cell, &mut usize) -> Option<Cell>,
     ) -> Option<Self> {
         let rows = self.rows.max(other.rows);
         let cols = self.cols.max(other.cols);
@@ -148,7 +154,7 @@ impl Values {
                 let value = f(
                     self.get(r % self.rows, c % self.cols),
                     other.get(r % other.rows, c % other.cols),
-                    *budget,
+                    budget,
                 )?;
                 if let Cell::Text(s) = &value {
                     *budget = budget.checked_sub(s.len())?;
@@ -208,9 +214,6 @@ pub(super) fn binary(op: &str, a: &Cell, b: &Cell) -> Cell {
     }
     if let Cell::Error(_) = b {
         return b.clone();
-    }
-    if matches!(op, "=" | "<>" | "<" | ">" | "<=" | ">=") {
-        return Cell::Bool(comparison(op, a.compare(b)));
     }
     let (Ok(x), Ok(y)) = (a.number(), b.number()) else {
         return Cell::Error("#VALUE!".into());

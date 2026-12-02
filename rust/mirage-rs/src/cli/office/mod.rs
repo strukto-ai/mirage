@@ -200,8 +200,8 @@ async fn run(host: Host, config: Config) -> i32 {
                 Err(f) => return out.fail(&f),
             };
             let mut inputs = formula::InputCache::default();
-            let scope = scope(&mut book, &doc, &path, &mut inputs).await;
-            match search(&scope, &path, config.find.as_deref()) {
+            let scope = scope(&mut book, &doc, &path, out.json, &mut inputs).await;
+            let status = match search(&scope, &path, config.find.as_deref()) {
                 Ok((mut results, warnings)) => {
                     for note in scope.notes.borrow().iter() {
                         host.warn(format!("{note}\n").as_bytes());
@@ -235,7 +235,10 @@ async fn run(host: Host, config: Config) -> i32 {
                     0
                 }
                 Err(f) => out.fail(&f),
-            }
+            };
+            scope.release(&mut book);
+            inputs.release(&mut book);
+            status
         }
         "get" => {
             let (mut book, doc) = match open_book(&host, &config).await {
@@ -914,20 +917,31 @@ async fn scope<'d>(
     book: &mut Book<'_>,
     doc: &'d Doc,
     selector: &str,
+    hydrate: bool,
     inputs: &mut formula::InputCache,
 ) -> Scope<'d> {
     let mut grids = Vec::new();
     let mut notes = Vec::new();
     let mut tables = Vec::new();
-    let comments_only = query::comments_only(selector);
+    let mut sheet_counts = Vec::new();
+    let comments_only = query::only_elements(selector, &["comment", "note"]);
+    let just_counts = !hydrate && query::only_elements(selector, &["sheet", "comment", "note"]);
     for (index, entry) in doc.sheets.iter().enumerate() {
         notes.push(sheet_comments(book, &entry.part).await);
         if comments_only {
+            sheet_counts.push(0);
             grids.push(Grid::default());
             tables.push(Vec::new());
             continue;
         }
-        let mut grid = Grid::load(book, &entry.part).await;
+        let mut grid = Grid::load_retained(book, &entry.part).await;
+        sheet_counts.push(grid.rows.len() + grid.charts);
+        if just_counts {
+            book.held -= grid.retained_parse;
+            grids.push(Grid::default());
+            tables.push(Vec::new());
+            continue;
+        }
         grid.calculate(doc, book, index, None, inputs).await;
         grids.push(grid);
         tables.push(read::tables(book, &entry.part).await);
@@ -935,9 +949,20 @@ async fn scope<'d>(
     Scope {
         doc,
         grids,
+        sheet_counts,
         comments: notes,
         tables,
         notes: Default::default(),
+    }
+}
+
+impl Scope<'_> {
+    fn release(self, book: &mut Book<'_>) {
+        book.held -= self
+            .grids
+            .iter()
+            .map(|grid| grid.retained_parse)
+            .sum::<u64>();
     }
 }
 
@@ -1433,7 +1458,7 @@ async fn run_item(
                 return Err(("'query' command requires 'selector' field. Example: {\"command\": \"query\", \"selector\": \"row[Score>80]\"}".to_string(), None));
             }
             let mut inputs = formula::InputCache::default();
-            let scope = scope(book, &doc, &selector, &mut inputs).await;
+            let scope = scope(book, &doc, &selector, false, &mut inputs).await;
             let result = search(&scope, &selector, item.text.as_deref())
                 .map(|(results, warnings)| {
                     notes.extend(scope.notes.borrow().iter().cloned());
@@ -1445,7 +1470,7 @@ async fn run_item(
                     }
                 })
                 .map_err(fail);
-            drop(scope);
+            scope.release(book);
             inputs.release(book);
             result
         }

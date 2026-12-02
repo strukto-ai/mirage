@@ -1097,12 +1097,40 @@
         "cli-office"
       ],
       "note": "Reading Data!A1 suspends the calculation after scanning the sparse local range. The range fits the preview work budget once.",
-      "command": "officecli create /scratch/range-load.xlsx >/dev/null && officecli add /scratch/range-load.xlsx / --type sheet --prop name=Data >/dev/null && officecli set /scratch/range-load.xlsx /Data/A1 --prop value=7 >/dev/null && officecli set /scratch/range-load.xlsx /Sheet1/A1 --prop value=unused >/dev/null && mkdir -p /scratch/range-parts/xl/worksheets && cd /scratch/range-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>SUM(B1:B510000,Data!A1)</f></c><c r=\"C1\" t=\"e\"><v>#SPILL!</v></c><c r=\"D1\"><f>C1</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/range-load.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/range-load.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli get /scratch/range-load.xlsx /Sheet1/D1 | cut -d'\"' -f2",
+      "command": "officecli create /scratch/range-load.xlsx >/dev/null && officecli add /scratch/range-load.xlsx / --type sheet --prop name=Data >/dev/null && officecli set /scratch/range-load.xlsx /Data/A1 --prop value=7 >/dev/null && officecli set /scratch/range-load.xlsx /Sheet1/A1 --prop value=unused >/dev/null && mkdir -p /scratch/range-parts/xl/worksheets && cd /scratch/range-parts && printf '%s' '<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\"><f>SUM(B1:B510000,Data!A1)</f></c><c r=\"C1\" t=\"e\"><v>#SPILL!</v></c><c r=\"D1\"><f>C1</f></c><c r=\"E1\"><f>\"\"</f></c></row></sheetData></worksheet>' > xl/worksheets/sheet1.xml && zip -q /scratch/range-load.xlsx xl/worksheets/sheet1.xml && officecli get /scratch/range-load.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli get /scratch/range-load.xlsx /Sheet1/D1 | cut -d'\"' -f2 && officecli query /scratch/range-load.xlsx 'Sheet1!cell:empty' --json | jq -r .data.matches && officecli query /scratch/range-load.xlsx 'Sheet1!cell:not(:empty)' --json | jq -r '.data.results[] | select(.path == \"/Sheet1/E1\") | .path'",
       "expect": {
         "exit": 0,
-        "stdout": "7\n#SPILL!\n",
+        "stdout": "7\n#SPILL!\n0\n/Sheet1/E1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "office_metadata_names_are_also_valid_sheet_names",
+      "seq": 13600084,
+      "targets": [
+        "cli-office"
+      ],
+      "command": "officecli create /scratch/names.xlsx >/dev/null && officecli add /scratch/names.xlsx / --type sheet --prop name=comment >/dev/null && officecli add /scratch/names.xlsx / --type sheet --prop name=note >/dev/null && officecli set /scratch/names.xlsx /comment/A1 --prop value=hello >/dev/null && officecli set /scratch/names.xlsx /note/A1 --prop value=world >/dev/null && officecli query /scratch/names.xlsx 'comment/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx '/comment/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx 'note/cell' --json | jq -r '.data.results[].path' && officecli query /scratch/names.xlsx '/note/cell' --json | jq -r '.data.results[].path'",
+      "expect": {
+        "exit": 0,
+        "stdout": "/comment/A1\n/comment/A1\n/note/A1\n/note/A1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "office_query_retains_only_required_grids",
+      "seq": 13600085,
+      "targets": [
+        "cli-office-capped"
+      ],
+      "note": "Either sheet fits separately. Sheet listings need only counts, while cell queries retain both parsed sheets.",
+      "command": "officecli create /docs/retained.xlsx >/dev/null && officecli add /docs/retained.xlsx / --type sheet --prop name=Data >/dev/null && mkdir -p /docs/retained-parts/xl/worksheets && cd /docs/retained-parts && awk 'BEGIN {print \"<worksheet xmlns=\\\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\\\"><sheetData><row r=\\\"1\\\"><c r=\\\"A1\\\"><f>1+1</f></c></row>\"; for (i=1;i<=14000;i++) printf \"<row><c s=\\\"0\\\"/></row>\"; print \"</sheetData></worksheet>\"}' > xl/worksheets/sheet1.xml && cp xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && zip -q /docs/retained.xlsx xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml && officecli get /docs/retained.xlsx /Sheet1/A1 | cut -d'\"' -f2 && officecli query /docs/retained.xlsx sheet >/dev/null && echo sheets && officecli query /docs/retained.xlsx 'cell:has(formula)' >/dev/null",
+      "expect": {
+        "exit": 1,
+        "stdout": "2\nsheets\n",
+        "stderr": "officecli query: memory exhausted\n"
+      },
+      "conformance_skip": "OfficeCLI runs under no workspace memory cap"
     }
   ]
 }

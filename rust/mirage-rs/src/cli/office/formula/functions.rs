@@ -194,7 +194,7 @@ impl Parser<'_, '_, '_, '_> {
                     Some(v) => number(v)?,
                     None => 1.,
                 };
-                match lookup_index(key.first(), range, mode)? {
+                match lookup_index(key.first(), range, mode, &mut self.calc.budget)? {
                     Some(i) => scalar((i + 1) as f64),
                     None => error("#N/A"),
                 }
@@ -203,7 +203,7 @@ impl Parser<'_, '_, '_, '_> {
                 if range.cells.len() == results.cells.len()
                     && (range.cols == 1 || range.rows == 1) =>
             {
-                match lookup_index(key.first(), range, 1.)? {
+                match lookup_index(key.first(), range, 1., &mut self.calc.budget)? {
                     Some(i) => Some(Values::one(results.cells[i].clone())),
                     None => error("#N/A"),
                 }
@@ -441,7 +441,12 @@ fn select(test: &Values, yes: &Values, no: &Values, budget: &mut usize) -> Optio
     })
 }
 
-fn lookup_index(key: &Cell, range: &Values, mode: f64) -> Option<Option<usize>> {
+fn lookup_index(
+    key: &Cell,
+    range: &Values,
+    mode: f64,
+    budget: &mut usize,
+) -> Option<Option<usize>> {
     if !matches!(mode, 0. | 1. | -1.) || matches!(key,Cell::Text(s) if s.contains(['*','?','~'])) {
         return None;
     }
@@ -450,7 +455,7 @@ fn lookup_index(key: &Cell, range: &Values, mode: f64) -> Option<Option<usize>> 
         if std::mem::discriminant(v) != std::mem::discriminant(key) {
             continue;
         }
-        let cmp = v.compare(key);
+        let cmp = v.compare(key, budget)?;
         if mode == 0. {
             if cmp.is_eq() {
                 return Some(Some(i));
