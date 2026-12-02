@@ -134,6 +134,7 @@ export class MountRegistry {
   readonly retiringMounts = new Map<BaseVFS, Promise<void>>()
   readonly retiredMounts = new WeakSet<BaseVFS>()
   private rootRef: MountEntry | null = null
+  private anchor: MountEntry | null = null
   private defaultRead: ReadSpec = DEFAULT_READ_SPEC
   private defaultWrite: WritePolicy = WritePolicy.UNCONDITIONAL
   private cacheStore: FileCacheMixin | null = null
@@ -761,6 +762,19 @@ export class MountRegistry {
 
   get rootMount(): MountEntry | null {
     return this.rootRef
+  }
+
+  // Mark `entry` as the root the workspace added, not one mounted: the
+  // scratch root made because no mount claims `/`, or the one a restore
+  // mounts from a saved scratch root. Mirrors Python's anchor_root.
+  anchorRoot(entry: MountEntry): void {
+    this.anchor = entry
+  }
+
+  // Whether `entry` is the root the workspace added (`anchorRoot`). Mirrors
+  // Python's is_anchor.
+  isAnchor(entry: MountEntry): boolean {
+    return entry === this.anchor
   }
 
   get fileCache(): FileCacheMixin | null {

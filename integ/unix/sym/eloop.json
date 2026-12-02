@@ -763,11 +763,11 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "realpath /data/lp1",
+      "command": "realpath /data/lp1; cd /data/lp1; cd /data/lp1/..",
       "expect": {
         "exit": 1,
         "stdout": "",
-        "stderr": "realpath: /data/lp1: Too many levels of symbolic links\n"
+        "stderr": "realpath: /data/lp1: Too many levels of symbolic links\nbash: line 1: cd: /data/lp1: Too many levels of symbolic links\nbash: line 1: cd: /data/lp1/..: Too many levels of symbolic links\n"
       }
     },
     {
