@@ -93,4 +93,4 @@ async def test_ls_bare_still_lists_the_cwd(workspace):
     out = (io.stdout or b"").decode()
     # The dev mount is a row like any other now, so it sorts into the
     # listing instead of trailing it the way the old stdout patch did.
-    assert out.startswith("a.txt\ndev\nsub")
+    assert out.startswith("a.txt\nbin\ndev\nsub")

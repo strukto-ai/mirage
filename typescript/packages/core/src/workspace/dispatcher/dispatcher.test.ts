@@ -798,6 +798,7 @@ describe('the node table answers every verb that names a link', () => {
         })
       }
       expect([...ws.namespace.symlinkTargets().keys()].sort()).toEqual([
+        '/bin',
         '/ram/dangling',
         '/ram/link',
       ])
@@ -3921,6 +3922,7 @@ describe('retained reads use the shared policy boundary', () => {
         },
       }
       const ws = new Workspace({ '/data': new RAMVFS() }, { policies: [policy] })
+      await ws.namespace.ensureLoaded()
       const call = vi
         .spyOn(MountEntry.prototype, 'callKeyed')
         .mockRejectedValue(new Error('unexpected backend call'))
@@ -3963,6 +3965,7 @@ describe('retained reads use the shared policy boundary', () => {
       },
     )
     const session = ws.createSession('reader', { profile: { paths: { hide: ['/data/f'] } } })
+    await ws.namespace.ensureLoaded()
     const call = vi
       .spyOn(MountEntry.prototype, 'callKeyed')
       .mockRejectedValue(new Error('unexpected backend call'))
@@ -4077,6 +4080,7 @@ it.each(['/data/file', '/unmounted'])(
     }
     const ws = new Workspace({ '/data': new RAMVFS() }, { policies: [policy] })
     const session = ws.createSession('reader')
+    await ws.namespace.ensureLoaded()
     const call = vi
       .spyOn(MountEntry.prototype, 'callKeyed')
       .mockRejectedValue(new Error('retained stat reached backend'))

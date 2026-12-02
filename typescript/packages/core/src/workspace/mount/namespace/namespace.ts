@@ -34,6 +34,8 @@ import type { MountRegistry } from '../registry.ts'
 import { boundSystemClock, type Clock } from '../../../utils/clock.ts'
 import { NamespaceReader } from '../../dispatcher/reader.ts'
 import { encodeText } from '../../../shell/bytes.ts'
+import { BIN_LINK, BIN_LINK_TARGET } from '../../../shell/constants.ts'
+import { isMissError } from '../../../errors/fs.ts'
 import { getCurrentSession } from '../../../context/session_context.ts'
 import type { SessionState } from '../../session/session.ts'
 import type { MemoryBudget } from '../../../io/memory.ts'
@@ -168,18 +170,42 @@ export class Namespace {
 
   // Hydrate the working copy from the store, once. A snapshot restore
   // (`replaceNodes`) marks the table loaded, so snapshot state wins over
-  // whatever the store held before it.
+  // whatever the store held before it. The table then holds Debian's `/bin`
+  // link to `usr/bin` unless something already stands there (`binIsFree`);
+  // the link is the working copy's alone, never written to the store.
+  // Mirrors Python's ensure_loaded.
   async ensureLoaded(): Promise<void> {
     if (this.loaded) return
-    this.loading ??= this.store.load().then((entries) => {
+    this.loading ??= this.store.load().then(async (entries) => {
+      const seeded = !entries.has(BIN_LINK) && (await this.binIsFree())
       if (this.loaded) return
       const table = new Map<string, NodeMeta>()
       for (const [path, fields] of entries) table.set(path, metaFromFields(fields))
+      if (seeded) table.set(BIN_LINK, { target: BIN_LINK_TARGET, mtime: this.clock.now() })
       this.nodeTable = table
       this.links = null
       this.loaded = true
     })
     await this.loading
+  }
+
+  // Whether nothing stands at `/bin` for its link to hide: no mount at or
+  // under it, and no entry in the mount that holds it (a project mounted at
+  // `/` keeps its own `bin`). A stat that fails any other way leaves the link
+  // out. Mirrors Python's _bin_is_free.
+  private async binIsFree(): Promise<boolean> {
+    for (const m of this.registry.allMounts()) {
+      if (`${m.prefix.replace(/\/+$/, '')}/`.startsWith(`${BIN_LINK}/`)) return false
+    }
+    const mount = this.registry.tryMountFor(BIN_LINK)
+    if (mount === null) return true
+    try {
+      return (await mount.call('stat', BIN_LINK)) === null
+    } catch (err) {
+      if (isMissError(err)) return true
+      console.debug(`namespace: /bin left unlinked: ${String(err)}`)
+      return false
+    }
   }
 
   async replaceNodes(entries: Map<string, NodeMeta>): Promise<void> {

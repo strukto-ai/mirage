@@ -211,7 +211,8 @@ describe('--help and man through the executor', () => {
     const ws = cliWs()
     const io = await ws.shell('linear() { echo shadowed; }; type -a linear')
     expect(stdoutStr(io)).toBe(
-      'linear is a function\nlinear () \n{ \n    echo shadowed\n}\nlinear is /usr/bin/linear\n',
+      'linear is a function\nlinear () \n{ \n    echo shadowed\n}\nlinear is /usr/bin/linear\n' +
+        'linear is /bin/linear\n',
     )
   })
 

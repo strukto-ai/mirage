@@ -56,6 +56,6 @@ describe('bare invocations default to the cwd', () => {
     expect(io.exitCode).toBe(0)
     // The dev mount is a row like any other now, so it sorts into the
     // listing instead of trailing it the way the old stdout patch did.
-    expect(stdoutStr(io).startsWith('a.txt\ndev\nsub')).toBe(true)
+    expect(stdoutStr(io).startsWith('a.txt\nbin\ndev\nsub')).toBe(true)
   })
 })

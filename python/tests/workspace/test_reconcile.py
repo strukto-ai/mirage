@@ -668,7 +668,7 @@ async def test_relist_batches_a_thousand_vanished_children():
             await mount.index.set_dir("/data", [])
         assert lock.call_count == 1
         assert nodes.scans == 1
-        assert set(nodes) == {"/data/keeper"}
+        assert set(nodes) == {"/bin", "/data/keeper"}
         assert await ws.cache.get("/data/keeper") == b"keep"
         assert not await ws.cache.exists("/data/file-0")
         assert not await ws.cache.exists("/data/file-999")

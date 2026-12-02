@@ -925,6 +925,7 @@ async def test_symlink_refuses_a_name_its_parent_cannot_hold(name, refusal):
                 "symlink", PathSpec.from_str_path(name), target="x"
             )
         assert sorted(ws.namespace.symlink_targets()) == [
+            "/bin",
             "/ram/dangling",
             "/ram/flink",
         ]
@@ -4196,6 +4197,7 @@ async def test_retained_read_runs_current_pre_and_post_policy_without_fetch(
     policy = _RetainedReadPolicy()
     ws = Workspace({"/data": RAMVFS()}, policies=[policy])
     call = AsyncMock(side_effect=AssertionError("unexpected backend call"))
+    await ws.namespace.ensure_loaded()
     monkeypatch.setattr(MountEntry, "call", call)
     try:
         for stage in ("pre", "post", ""):
@@ -4231,6 +4233,7 @@ async def test_hidden_retained_read_is_refused_before_policy_and_restored(
         "reader", profile={"paths": {"hide": ["/data/f"]}}
     )
     call = AsyncMock(side_effect=AssertionError("unexpected backend call"))
+    await ws.namespace.ensure_loaded()
     monkeypatch.setattr(MountEntry, "call", call)
     token = set_current_session(session)
     try:
@@ -4406,6 +4409,7 @@ async def test_retained_stat_runs_current_policy_without_backend(
     call = AsyncMock(
         side_effect=AssertionError("retained stat reached backend")
     )
+    await ws.namespace.ensure_loaded()
     monkeypatch.setattr(MountEntry, "call", call)
     session = ws.create_session("reader")
     token = set_current_session(session)

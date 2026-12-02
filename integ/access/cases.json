@@ -234,7 +234,7 @@
    "setup": ["echo key > /vault/key.txt", "echo open > /open.txt"],
    "cases": [
     {"id": "hides_what_the_profile_hides", "input": {"command": "cat /vault/key.txt"}, "expect": {"text": "cat: /vault/key.txt: No such file or directory\n", "is_error": true}},
-    {"id": "lists_without_the_hidden_mount", "input": {"command": "ls /"}, "expect": {"text": "dev\nopen.txt\nusr\n", "is_error": false}},
+    {"id": "lists_without_the_hidden_mount", "input": {"command": "ls /"}, "expect": {"text": "bin\ndev\nopen.txt\nusr\n", "is_error": false}},
     {"id": "reads_what_it_may", "input": {"command": "cat /open.txt"}, "expect": {"text": "open\n", "is_error": false}},
     {"id": "is_refused_an_unlisted_command", "input": {"command": "sort /open.txt"}, "expect": {"text": "sort: Permission denied\n", "is_error": true}, "expect_by_access": {"mcp": {"text": "sort: Permission denied\npolicy denied: sort is not allowed\n", "is_error": true}, "mcp_stdio": {"text": "sort: Permission denied\npolicy denied: sort is not allowed\n", "is_error": true}, "ssh": {"text": "sort: Permission denied\npolicy denied: sort is not allowed\n", "is_error": true}}},
     {"id": "is_refused_a_denied_line", "input": {"command": "rm /open.txt"}, "expect": {"text": "rm: Permission denied\n", "is_error": true}, "expect_by_access": {"mcp": {"text": "rm: Permission denied\npolicy denied: no deletes here\n", "is_error": true}, "mcp_stdio": {"text": "rm: Permission denied\npolicy denied: no deletes here\n", "is_error": true}, "ssh": {"text": "rm: Permission denied\npolicy denied: no deletes here\n", "is_error": true}}},
@@ -356,7 +356,7 @@
     {"id": "lists_the_ask", "input": {"step": "asks", "id": "w"}, "expect": {"text": "removal needs sign-off"}},
     {"id": "allows_it", "input": {"step": "allow", "id": "w"}, "expect": {"text": "allowed"}},
     {"id": "the_retry_passes", "input": {"step": "shell", "id": "w", "session": "agent", "command": "rm /f"}, "expect": {"text": "", "is_error": false}},
-    {"id": "the_file_is_gone", "input": {"step": "shell", "id": "w", "command": "ls /"}, "expect": {"text": "dev\nusr\nvault\n", "is_error": false}},
+    {"id": "the_file_is_gone", "input": {"step": "shell", "id": "w", "command": "ls /"}, "expect": {"text": "bin\ndev\nusr\nvault\n", "is_error": false}},
     {"id": "no_ask_is_left", "input": {"step": "asks", "id": "w"}, "expect": {"text": ""}},
     {"id": "writes_another_file", "input": {"step": "shell", "id": "w", "command": "echo y > /g"}, "expect": {"text": "", "is_error": false}},
     {"id": "asks_again", "input": {"step": "shell", "id": "w", "session": "agent", "command": "rm /g"}, "expect": {"text": "rm: Permission denied\n", "is_error": true}},

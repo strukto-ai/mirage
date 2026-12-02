@@ -165,7 +165,7 @@
       "command": "type -a echo",
       "expect": {
         "exit": 0,
-        "stdout": "echo is a shell builtin\necho is /usr/bin/echo\n",
+        "stdout": "echo is a shell builtin\necho is /usr/bin/echo\necho is /bin/echo\n",
         "stderr": ""
       }
     },

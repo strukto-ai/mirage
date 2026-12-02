@@ -98,6 +98,12 @@ export const SHELL_ARGV0 = 'mirage'
 // directory, and which which, type and command -v report.
 export const BIN_PREFIX = '/usr/bin'
 
+// Debian's /bin, a link to usr/bin, so `/bin/ls` and a PATH that reaches /bin
+// find what /usr/bin holds. Every namespace starts with it unless something
+// already stands at /bin (`Namespace.ensureLoaded`).
+export const BIN_LINK = '/bin'
+export const BIN_LINK_TARGET = 'usr/bin'
+
 // The PATH a session starts with: the one Debian's login, Docker images and
 // E2B hand root, so `echo "$PATH"` reads as it does on a machine.
 export const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
