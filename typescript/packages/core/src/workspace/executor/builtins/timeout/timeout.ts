@@ -534,11 +534,12 @@ export async function handleTimeout(
       },
     )
     if (answered || killed !== null) {
+      if (killed !== null) io.exitCode = node.exitCode = 128 + killed
       if (ended !== null) {
         const [, result] = ended
         io.exitCode = node.exitCode = result.exitCode
         io.stderr = result.stderr
-      } else if (killed !== null) io.exitCode = node.exitCode = 128 + killed
+      }
     } else if (own !== undefined) {
       io.exitCode = node.exitCode = own.exitCode
       io.stderr = own.stderr
