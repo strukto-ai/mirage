@@ -686,11 +686,14 @@ class MachineMounts:
         self._sized: dict[str, bool] = {}
         self._lock = asyncio.Lock()
         # Each kill of the sshfs of a server that ended, until it has run.
-        self._kills: set[asyncio.Task[None]] = set()
+        self._kills: set[asyncio.Task[bool]] = set()
+        # Each teardown step let go at its deadline while it still unwinds.
+        self._unwinding: set[asyncio.Future[Any]] = set()
         # Each served source's pipe stop and server end, once begun
-        # (``_end``), until it ends; and each source a lost connection cut.
+        # (``_end``), until it ends; and each source a lost connection cut,
+        # with its prefix, until its kill went through.
         self._ending: dict[str, asyncio.Task[None]] = {}
-        self._cut: set[str] = set()
+        self._cut: dict[str, str] = {}
         self._random = f"{SSHFS_SOURCE_PREFIX}{uuid.uuid4().hex}"
         self._name = self._random
         # The prefixes served so far, numbering each sshfs's source, and
@@ -979,7 +982,7 @@ class MachineMounts:
         for prefix, (pipe, task, _, source) in self._served.items():
             if source in self._cut:
                 continue
-            self._cut.add(source)
+            self._cut[source] = prefix
             self._end(prefix, pipe, task, source, quiet=True)
 
     async def close(self) -> None:
@@ -1409,6 +1412,7 @@ class MachineMounts:
     ) -> None:
         self._under[prefix] = present.get(prefix)
         old, kind = present.get(prefix, ("", ""))
+        await self._kill_cut(prefix)
         if (
             kind in SERVED_KINDS
             and self._ours(old, prefix)
@@ -1416,9 +1420,6 @@ class MachineMounts:
         ):
             await self._reclaim(old, prefix)
         elif kind in SERVED_KINDS:
-            if old in self._cut:
-                await self._kill(prefix, old)
-                self._cut.discard(old)
             await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
@@ -1531,17 +1532,50 @@ class MachineMounts:
         self._kills.add(kill)
         kill.add_done_callback(self._kills.discard)
 
-    async def _kill(self, prefix: str, source: str) -> None:
+    async def _let_go(self, awaitable: Awaitable[T]) -> T:
+        """Await ``awaitable`` for at most ``UNMOUNT_WAIT_SECONDS``, then
+        cancel it and raise ``TimeoutError`` without waiting for it to
+        unwind: ``asyncio.wait_for`` waits that out too, and a machine
+        line's cancel may first stop what it started there.
+
+        Args:
+            awaitable (Awaitable[T]): the step.
+        """
+        task = asyncio.ensure_future(awaitable)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=UNMOUNT_WAIT_SECONDS)
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+        if task in done:
+            return task.result()
+        task.cancel()
+        self._unwinding.add(task)
+        task.add_done_callback(self._unwound)
+        raise TimeoutError(f"no answer in {UNMOUNT_WAIT_SECONDS} s")
+
+    def _unwound(self, task: asyncio.Future[Any]) -> None:
+        """Forget a step let go once it unwound, logging how it failed.
+
+        Args:
+            task (asyncio.Future[Any]): the step.
+        """
+        self._unwinding.discard(task)
+        if not task.cancelled() and (failed := task.exception()) is not None:
+            logger.debug("a teardown step let go failed: %s", failed)
+
+    async def _kill(self, prefix: str, source: str) -> bool:
         """Kill the sshfs serving ``source``, warning when it fails.
 
         Args:
             prefix (str): the served mountpoint, for the warning.
             source (str): the sshfs's source.
+
+        Returns:
+            bool: whether the kill went through.
         """
         try:
-            killed = await asyncio.wait_for(
-                self._run(self._kill_line(source)), UNMOUNT_WAIT_SECONDS
-            )
+            killed = await self._let_go(self._run(self._kill_line(source)))
         except Exception:
             logger.warning(
                 "%s: killing the %s for %s failed",
@@ -1550,7 +1584,7 @@ class MachineMounts:
                 prefix,
                 exc_info=True,
             )
-            return
+            return False
         if killed.exit_code != 0:
             logger.warning(
                 "%s: killing the %s for %s failed: %s",
@@ -1559,6 +1593,20 @@ class MachineMounts:
                 prefix,
                 said(killed.stderr),
             )
+            return False
+        return True
+
+    async def _kill_cut(self, prefix: str) -> None:
+        """Kill each sshfs or mirage-fuse a lost connection cut that served
+        ``prefix``, and forget it once its kill went through; one not gone
+        through is tried again by the next serve of ``prefix`` or by close.
+
+        Args:
+            prefix (str): the served mountpoint.
+        """
+        for source, at in list(self._cut.items()):
+            if at == prefix and await self._kill(prefix, source):
+                self._cut.pop(source, None)
 
     async def _reclaim(self, source: str, prefix: str) -> None:
         """Kill the sshfs an earlier instance of this workspace left serving
@@ -1571,12 +1619,8 @@ class MachineMounts:
             source (str): the stale mount's source.
             prefix (str): its mountpoint.
         """
-        await asyncio.wait_for(
-            self._run(self._kill_line(source)), UNMOUNT_WAIT_SECONDS
-        )
-        done = await asyncio.wait_for(
-            self._run(self._unmount_line(prefix)), UNMOUNT_WAIT_SECONDS
-        )
+        await self._let_go(self._run(self._kill_line(source)))
+        done = await self._let_go(self._run(self._unmount_line(prefix)))
         if done.exit_code != 0:
             raise RuntimeError(
                 f"{self._provider}: cannot unmount {prefix}, which this "
@@ -1696,8 +1740,8 @@ class MachineMounts:
         answers, and a lazy unmount alone leaves it so. Each command
         is let go after ``UNMOUNT_WAIT_SECONDS``, warning. A cut server's
         end began as the connection went, and the line never waits on it.
-        A line cancelled before the kill leaves the source cut, so the next
-        serve of ``prefix`` kills it first.
+        A kill not gone through, the line cancelled or the machine silent,
+        leaves the source cut for the next serve of ``prefix`` or close.
 
         Args:
             prefix (str): the served mountpoint.
@@ -1707,15 +1751,13 @@ class MachineMounts:
         self._under.pop(prefix, None)
         self._sized.pop(prefix, None)
         cut = source in self._cut
+        if cut:
+            await self._kill_cut(prefix)
         if present.get(prefix, ("", ""))[0] == source:
-            if cut:
-                await self._kill(prefix, source)
-            self._cut.discard(source)
             await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
             )
-        self._cut.discard(source)
         if not cut:
             await self._end(prefix, pipe, task, source)
 
@@ -1728,9 +1770,7 @@ class MachineMounts:
             what (str): what it does, for the warning.
         """
         try:
-            done = await asyncio.wait_for(
-                self._run(line), UNMOUNT_WAIT_SECONDS
-            )
+            done = await self._let_go(self._run(line))
         except Exception:
             logger.warning(
                 "%s: %s failed", self._provider, what, exc_info=True
@@ -1803,11 +1843,9 @@ class MachineMounts:
 
     async def _unmount(self) -> None:
         present: dict[str, tuple[str, str]] = {}
-        if self._served:
+        if self._served or self._cut:
             try:
-                present = await asyncio.wait_for(
-                    self._table(), UNMOUNT_WAIT_SECONDS
-                )
+                present = await self._let_go(self._table())
             except Exception:
                 logger.warning(
                     "%s: reading the mount table to unmount failed; "
@@ -1816,9 +1854,19 @@ class MachineMounts:
                     exc_info=True,
                 )
                 present = {
+                    p: (source, self._kind) for source, p in self._cut.items()
+                } | {
                     p: (source, self._kind)
                     for p, (_, _, _, source) in self._served.items()
                 }
         for prefix in list(self._served):
             await self._drop(prefix, present)
+        for prefix in sorted(set(self._cut.values())):
+            stale = present.get(prefix, ("", ""))[0] in self._cut
+            await self._kill_cut(prefix)
+            if stale:
+                await self._tear_down(
+                    self._unmount_line(prefix),
+                    f"unmounting {prefix} in the machine",
+                )
         self._seen = None

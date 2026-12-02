@@ -167,8 +167,10 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
         self.hang_stop = False
         self.hang_unmount = False
         self.hang_table = False
-        # Kills that never answered and were let go.
+        # Kills that never answered and were let go, and what a cancelled
+        # one waits on as it unwinds, as a machine line stopping its run does.
         self.kills_stopped = 0
+        self.unwind: asyncio.Event | None = None
         self.commands: list[str] = []
         self.pipes: list[str] = []
         self.ends: dict[str, Sink] = {}
@@ -220,6 +222,8 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
             try:
                 await asyncio.Event().wait()
             finally:
+                if self.unwind is not None:
+                    await self.unwind.wait()
                 self.kills_stopped += 1
         if line.startswith("for p in /proc/[0-9]*") and self.fail_kill:
             raise RuntimeError("the machine went away")
@@ -1402,7 +1406,7 @@ async def test_a_delete_lets_an_unanswered_kill_go_at_its_deadline(
     sandbox.hang_kill = True
     workspace(sandbox, workspace_id="w1")
     await asyncio.wait_for(sandbox.destroy(), 5)
-    assert sandbox.kills_stopped == 1
+    await _until(lambda: sandbox.kills_stopped == 1)
 
 
 @pytest.mark.asyncio
@@ -2419,6 +2423,62 @@ async def test_a_line_cancelled_mid_kill_leaves_the_kill_to_the_next_line():
         == later.index(kill_line(source)) + 1
     )
     assert sandbox.table["/data"][0] != source
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_close_kills_and_unmounts_what_a_cancelled_line_left_cut():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    source = sandbox.table["/data"][0]
+    sandbox.connection_lost()
+    sandbox.hang_kill = True
+    line = asyncio.create_task(agent.shell("python3 job.py"))
+    await _until(lambda: kill_line(source) in sandbox.commands)
+    await _cancelled(line)
+    sandbox.hang_kill = False
+    await ws.close()
+    assert sandbox.commands.count(kill_line(source)) == 2
+    assert source not in sandbox.running
+    assert "/data" not in sandbox.table
+
+
+@pytest.mark.asyncio
+async def test_a_cut_kill_the_machine_never_answered_is_tried_again(
+    monkeypatch,
+):
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    source = sandbox.table["/data"][0]
+    sandbox.connection_lost()
+    sandbox.hang_kill = True
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.hang_kill = False
+    await ws.close()
+    assert sandbox.commands.count(kill_line(source)) >= 3
+    assert source not in sandbox.running
+
+
+@pytest.mark.asyncio
+async def test_a_kill_let_go_at_its_deadline_is_not_waited_out(monkeypatch):
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    sandbox = FakeMachine("ssh")
+    sandbox.unwind = asyncio.Event()
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.connection_lost()
+    sandbox.hang_kill = True
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert sandbox.kills_stopped == 0
+    sandbox.unwind.set()
+    await _until(lambda: sandbox.kills_stopped >= 2)
+    sandbox.hang_kill = False
     await ws.close()
 
 
