@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import './core/openapi/yaml.ts'
 export * from '@struktoai/mirage-core'
 // The Airtable, Mem0, OneDrive, Outlook and SharePoint config types are named below
 // rather than left to the `export *` above: their VFS classes come through

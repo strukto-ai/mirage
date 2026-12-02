@@ -217,6 +217,11 @@
    "python_only": {
     "constants": "The knobs python's streamed disk write paces itself by: its aiofiles writer buffers, so a streamed write flushes on STREAM_FLUSH_SECONDS for a reader to see it, and each write is a hop to a worker thread, so it gathers chunks into STREAM_BATCH_BYTES batches. Node's file handle writes each chunk straight to the file and needs neither. The racy window both disk modules once kept is in utils/constants, where every backend whose fingerprint is a time reads it."
    }
+  },
+  "core/openapi": {
+   "typescript_only": {
+    "yaml": "Node's and the browser's module that gives core a YAML reader for specs (readYamlWith), so a Cloudflare Worker carries none; Python reads YAML with PyYAML in core/openapi/spec and needs no host module."
+   }
   }
  }
 }

@@ -12,7 +12,6 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { parse } from 'yaml'
 import type { JsonValue } from '../../types.ts'
 import {
   FORM_MEDIA,
@@ -60,7 +59,15 @@ function textOf(value: unknown): string {
 /** Where a spec read's fallbacks are reported; silent until a host sets `debug`. */
 export const logger: { debug?: (message: string) => void } = {}
 
-/** A spec's text, JSON or YAML, as a mapping. Throws OpenAPISpecError for anything else. */
+/** Reads a spec written in YAML; null until a host gives one, so a Worker that reads only JSON carries no YAML parser. */
+let yamlParse: ((text: string) => unknown) | null = null
+
+/** Read YAML specs with `parse`; node and browser call this when they load, and a Worker may too. */
+export function readYamlWith(parse: (text: string) => unknown): void {
+  yamlParse = parse
+}
+
+/** A spec's text, JSON or YAML (when a host reads YAML), as a mapping. Throws OpenAPISpecError for anything else. */
 export function loadDocument(text: string): Doc {
   let document: unknown
   try {
@@ -73,8 +80,13 @@ export function loadDocument(text: string): Doc {
     if (!isDoc(document)) throw new OpenAPISpecError('the spec is not a JSON or YAML mapping')
     return document
   }
+  if (yamlParse === null) {
+    throw new OpenAPISpecError(
+      'the spec is not JSON, and this host reads no YAML; give the spec as JSON',
+    )
+  }
   try {
-    document = parse(text)
+    document = yamlParse(text)
   } catch (error) {
     throw new OpenAPISpecError('the spec is not a JSON or YAML mapping', { cause: error })
   }

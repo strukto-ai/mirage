@@ -23,6 +23,11 @@ describe('@struktoai/mirage-browser barrel exports', () => {
     expect(browserPkg.PathSpec).toBeDefined()
   })
 
+  it('reads an OpenAPI spec written in YAML', async () => {
+    const { loadDocument } = await import('@struktoai/mirage-core/core/openapi/spec')
+    expect(loadDocument('openapi: 3.0.0\npaths: {}\n')).toEqual({ openapi: '3.0.0', paths: {} })
+  })
+
   it('exports browser-specific Workspace', () => {
     expect(browserPkg.Workspace).toBeDefined()
     expect(typeof browserPkg.Workspace).toBe('function')

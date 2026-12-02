@@ -503,6 +503,9 @@ importers:
       '@struktoai/mirage-core':
         specifier: workspace:*
         version: link:../core
+      yaml:
+        specifier: ^2.6.0
+        version: 2.9.1
     devDependencies:
       '@modelcontextprotocol/client':
         specifier: ^2.3.0

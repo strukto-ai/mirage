@@ -48,6 +48,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 // The config loader is a workspace entry point of its own (the daemon
 // builds from here), so it arms the builtin secrets sources like the
 // node Workspace module does.
+import './core/openapi/yaml.ts'
 import './secrets/constants.ts'
 import { releaseNetwork, watchNetwork } from './io/network.ts'
 import { isModulePath, loadAttr, splitRef } from './utils/loader.ts'

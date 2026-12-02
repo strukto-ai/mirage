@@ -889,12 +889,14 @@
   },
   "core/openapi/spec": {
    "typescript_only": {
-    "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
     "Doc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
     "isDoc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "listOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "operationIdOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
-    "textOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly."
+    "readYamlWith": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly.",
+    "textOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "yamlParse": "Core reads YAML specs only through a reader a host gives it, so a Cloudflare Worker that reads only JSON specs carries no YAML parser; Python has no bundle to keep small and reads YAML with PyYAML directly."
    }
   },
   "core/mcp/config": {

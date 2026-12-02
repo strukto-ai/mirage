@@ -55,6 +55,7 @@ import {
   loadWorkspaceConfigFile,
   configToWorkspaceArgs,
 } from './config.ts'
+import { dumpYaml } from './utils/yaml.ts'
 
 describe('interpolateEnv', () => {
   it('substitutes ${VAR} from env', () => {
@@ -2358,6 +2359,27 @@ describe('clis cli: openapi', () => {
         expect((await ws.shell('items list-items')).exitCode).toBe(0)
         expect((await ws.shell('items --help')).stdoutText).toContain('Ítems — ü')
         expect(fake.specAuth).toEqual([])
+      } finally {
+        await ws.close()
+      }
+    } finally {
+      await fake.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a spec path written in YAML', async () => {
+    const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
+    const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
+    const spec = join(dir, 'items.yaml')
+    writeFileSync(spec, dumpYaml(SPEC))
+    const fake = await servedOpenapi()
+    try {
+      const cfg = loadWorkspaceConfig(block({ spec, base_url: fake.url }))
+      const args = await configToWorkspaceArgs(cfg)
+      const ws = new Workspace(args.mounts, args.options)
+      try {
+        expect((await ws.shell('items list-items')).exitCode).toBe(0)
       } finally {
         await ws.close()
       }

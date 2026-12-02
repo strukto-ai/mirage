@@ -43,7 +43,7 @@ refused; see [What a spec must hold](#what-a-spec-must-hold).
 
 | Config | Meaning |
 | --- | --- |
-| `spec` | the spec's http(s) URL; in YAML also a path to a JSON or YAML file, read beside the YAML file when relative |
+| `spec` | the spec's http(s) URL; in YAML also a path to a JSON or YAML file, read beside the YAML file when relative. A YAML spec is read on Node and in the browser; a Cloudflare Worker reads JSON specs unless it [gives a YAML reader](#yaml-specs-on-cloudflare) |
 | `base_url` | every request goes here plus the operation's path; the spec's `servers` are never used |
 | `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
 | `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |
@@ -162,6 +162,22 @@ operation it doesn't have, selects no operation or more than 1024, has a
 path item or operation that is not a mapping, has a `$ref` outside the
 document or to nothing, or has two operations that become one command. Narrow the selection with `tags`
 or `operations` to leave an operation out.
+
+## YAML specs on Cloudflare
+
+Node and the browser read specs written in YAML. A Cloudflare Worker reads
+JSON specs and carries no YAML parser, so its upload stays small; given a
+YAML spec it refuses with `the spec is not JSON, and this host reads no
+YAML; give the spec as JSON`. To read YAML specs there, install
+[`yaml`](https://www.npmjs.com/package/yaml) and give it to core in the
+Worker's entry, which adds about 100 KB to the Worker:
+
+```ts src/worker.ts
+import { readYamlWith } from '@struktoai/mirage-core/core/openapi/spec'
+import { parse } from 'yaml'
+
+readYamlWith(parse)
+```
 
 ## Authentication
 

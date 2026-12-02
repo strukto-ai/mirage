@@ -12,7 +12,8 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { requestOf } from './request.ts'
@@ -721,12 +722,21 @@ describe('commandName', () => {
 })
 
 describe('loadDocument', () => {
-  it('reads JSON and YAML', () => {
-    expect(loadDocument('{"openapi": "3.0.0"}')).toEqual({ openapi: '3.0.0' })
-    expect(loadDocument('openapi: 3.0.0\npaths: {}\n')).toEqual({ openapi: '3.0.0', paths: {} })
+  it('reads JSON, and YAML only once a host gives a YAML reader', async () => {
+    vi.resetModules()
+    const fresh = await import('./spec.ts')
+    expect(fresh.loadDocument('{"openapi": "3.0.0"}')).toEqual({ openapi: '3.0.0' })
+    expect(() => fresh.loadDocument('openapi: 3.0.0\n')).toThrow(
+      'the spec is not JSON, and this host reads no YAML; give the spec as JSON',
+    )
+    fresh.readYamlWith(parse)
+    expect(fresh.loadDocument('openapi: 3.0.0\npaths: {}\n')).toEqual({
+      openapi: '3.0.0',
+      paths: {},
+    })
   })
 
   it('refuses a non-mapping', () => {
-    expect(refusal(() => loadDocument('- a\n- b\n'))).toBe('the spec is not a JSON or YAML mapping')
+    expect(refusal(() => loadDocument('["a", "b"]'))).toBe('the spec is not a JSON or YAML mapping')
   })
 })
