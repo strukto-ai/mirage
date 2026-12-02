@@ -2396,16 +2396,33 @@ describe('preVfsGate asks per session', () => {
   })
 
   it('watchesCommand counts a subclass judging commands anew until it says otherwise', async () => {
-    // An inherited watchesCommand speaks for the preCommand it was written
-    // beside, not for one a subclass overrides.
+    // A watchesCommand speaks only for the preCommand written beside it, not
+    // for one a subclass overrides, even one held on each instance.
+    const deny = (ctx: CommandContext): Action | null =>
+      ctx.command === '[' ? { kind: 'deny', reason: 'no' } : null
     class StricterRoot extends MountRootPolicy {
       override preCommand(ctx: CommandContext): Action | null {
-        return ctx.command === '[' ? { kind: 'deny', reason: 'no' } : null
+        return deny(ctx)
       }
     }
-    class StricterRootSayingSo extends StricterRoot {
+    class StricterRootSayingSo extends MountRootPolicy {
+      override preCommand(ctx: CommandContext): Action | null {
+        return deny(ctx)
+      }
       override watchesCommand(command: string): boolean {
         return command === '['
+      }
+    }
+    class FieldWatcher implements Policy, CommandScopedMixin {
+      readonly [COMMAND_SCOPED] = true as const
+      watchesCommand = (command: string): boolean => command === 'rm'
+      preCommand(ctx: CommandContext): Action | null {
+        return ctx.command === 'rm' ? { kind: 'deny', reason: 'no' } : null
+      }
+    }
+    class StricterFieldWatcher extends FieldWatcher {
+      override preCommand(ctx: CommandContext): Action | null {
+        return deny(ctx)
       }
     }
     const registry = new MountRegistry({}, MountMode.WRITE, {})
@@ -2414,5 +2431,6 @@ describe('preVfsGate asks per session', () => {
     const saying = new Policies([new StricterRootSayingSo(registry)])
     expect(await saying.watchesCommand('[', '')).toBe(true)
     expect(await saying.watchesCommand('rm', '')).toBe(false)
+    expect(await new Policies([new StricterFieldWatcher()]).watchesCommand('[', '')).toBe(true)
   })
 })

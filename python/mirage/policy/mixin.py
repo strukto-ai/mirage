@@ -56,7 +56,8 @@ class CommandScopedMixin(ABC):
     words; ``Policies.watches_command`` consults it, so a test the shell
     evaluates inside a loop runs there unread when no policy watches its
     command. A policy without it watches every command, as does a
-    subclass that overrides ``pre_command`` but not ``watches_command``.
+    subclass that overrides ``pre_command`` without ``watches_command``
+    beside it.
     The answer must be exact: a command it says no for gets no answer
     from it.
     """

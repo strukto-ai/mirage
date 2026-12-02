@@ -712,8 +712,11 @@ class StricterRoot(MountRootPolicy):
         return Deny("no") if ctx.command == "[" else None
 
 
-class StricterRootSayingSo(StricterRoot):
-    """The same rule, saying which commands it now judges."""
+class StricterRootSayingSo(MountRootPolicy):
+    """The same rule, saying beside it which commands it now judges."""
+
+    async def pre_command(self, ctx: CommandContext) -> Action | None:
+        return Deny("no") if ctx.command == "[" else None
 
     def watches_command(self, command: str, session_id: str) -> bool:
         return command == "["
@@ -721,8 +724,8 @@ class StricterRootSayingSo(StricterRoot):
 
 @pytest.mark.asyncio
 async def test_a_subclass_judging_commands_anew_watches_until_it_says_otherwise():
-    # An inherited watches_command speaks for the pre_command it was
-    # written beside, not for one a subclass overrides.
+    # A watches_command speaks only for the pre_command written beside
+    # it, not for one a subclass overrides.
     stricter = Policies([StricterRoot(_registry())])
     assert await stricter.watches_command("[", "") is True
     saying = Policies([StricterRootSayingSo(_registry())])

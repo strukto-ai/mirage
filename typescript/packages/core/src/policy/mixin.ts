@@ -66,7 +66,7 @@ export const COMMAND_SCOPED: unique symbol = Symbol.for('mirage.policy.commandSc
  * words; `Policies.watchesCommand` consults it, so a test the shell evaluates
  * inside a loop runs there unread when no policy watches its command. A
  * policy without it watches every command, as does a subclass that overrides
- * `preCommand` but not `watchesCommand`. The answer must be exact: a command
+ * `preCommand` without `watchesCommand` beside it. The answer must be exact: a command
  * it says no for gets no answer from it.
  */
 export interface CommandScopedMixin {
