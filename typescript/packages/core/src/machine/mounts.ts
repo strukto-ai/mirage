@@ -1256,11 +1256,17 @@ export class MachineMounts {
     await this.killCut(prefix, signal)
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
-    else if (SERVED_KINDS.has(kind))
-      await this.tearDown(
+    else if (
+      SERVED_KINDS.has(kind) &&
+      !(await this.tearDown(
         this.unmountLine(prefix, old),
         `unmounting ${prefix} in the machine`,
         signal,
+      )) &&
+      this.cut.has(old)
+    )
+      throw new Error(
+        `${this.provider}: cannot kill or unmount the ${this.program} left on ${prefix}, so it was not served again`,
       )
     const point = await this.mountpoint(prefix, folder, signal)
     const logPath = `${folder}/${this.program}-${crypto.randomUUID().replaceAll('-', '')}.log`

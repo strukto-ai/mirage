@@ -1388,6 +1388,28 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('serves nothing over a cut sshfs it can neither kill nor unmount', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      sandbox.refuseUnmount = true
+      const sent = sandbox.commands.length
+      expect((await agent.shell('python3 job.py')).exitCode).not.toBe(0)
+      expect(sandbox.commands.slice(sent).filter((c) => c.startsWith('mkdir -p '))).toEqual([])
+      sandbox.failKill = false
+      sandbox.refuseUnmount = false
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      await ws.close()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('drops a dead sshfs mount before serving', async () => {
     const sandbox = new FakeMachine('ssh')
     sandbox.table.set('/data', ['mirage-gone:/data', 'fuse.sshfs'])

@@ -1354,6 +1354,26 @@ async def test_a_sandbox_without_sshfs_fails_loud():
 
 
 @pytest.mark.asyncio
+async def test_a_cut_sshfs_neither_killed_nor_unmounted_is_not_served_over():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.connection_lost()
+    sandbox.fail_kill = True
+    sandbox.refuse_unmount = True
+    sent = len(sandbox.commands)
+    assert (await agent.shell("python3 job.py")).exit_code != 0
+    assert not [
+        c for c in sandbox.commands[sent:] if c.startswith("mkdir -p ")
+    ]
+    sandbox.fail_kill = False
+    sandbox.refuse_unmount = False
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_dead_sshfs_mount_is_dropped_before_serving():
     sandbox = FakeMachine("ssh")
     sandbox.table["/data"] = ("mirage-gone:/data", "fuse.sshfs")

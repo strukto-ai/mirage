@@ -1450,10 +1450,17 @@ class MachineMounts:
             and old not in self._sources
         ):
             await self._reclaim(old, prefix)
-        elif kind in SERVED_KINDS:
-            await self._tear_down(
+        elif (
+            kind in SERVED_KINDS
+            and not await self._tear_down(
                 self._unmount_line(prefix, old),
                 f"unmounting {prefix} in the machine",
+            )
+            and old in self._cut
+        ):
+            raise RuntimeError(
+                f"{self._provider}: cannot kill or unmount the {self._program} "
+                f"left on {prefix}, so it was not served again"
             )
         point = await self._mountpoint(prefix, folder)
         log_path = f"{folder}/{self._program}-{uuid.uuid4().hex}.log"
@@ -1584,14 +1591,23 @@ class MachineMounts:
         try:
             done, _ = await asyncio.wait({task}, timeout=UNMOUNT_WAIT_SECONDS)
         except asyncio.CancelledError:
-            task.cancel()
+            self._leave(task)
             raise
         if task in done:
             return task.result()
+        self._leave(task)
+        raise TimeoutError(f"no answer in {UNMOUNT_WAIT_SECONDS} s")
+
+    def _leave(self, task: asyncio.Future[Any]) -> None:
+        """Cancel a step let go and keep it until it unwound
+        (``_unwound``).
+
+        Args:
+            task (asyncio.Future[Any]): the step.
+        """
         task.cancel()
         self._unwinding.add(task)
         task.add_done_callback(self._unwound)
-        raise TimeoutError(f"no answer in {UNMOUNT_WAIT_SECONDS} s")
 
     def _unwound(self, task: asyncio.Future[Any]) -> None:
         """Forget a step let go once it unwound, logging how it failed.
