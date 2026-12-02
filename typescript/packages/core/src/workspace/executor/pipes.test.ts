@@ -515,6 +515,7 @@ it.each([
   ['timeout 5 seq 1000000', 'head -c1', 141],
   ["printf '%s\\n' $(seq 30000)", 'head -c1', 141],
   ['timeout 5 false', 'true', 1],
+  ['timeout 5 true', 'true', 0],
 ])('a writer whose reader left ends as bash does: %s | %s', async (writer, reader, status) => {
   const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

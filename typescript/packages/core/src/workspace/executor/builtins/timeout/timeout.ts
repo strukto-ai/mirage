@@ -510,15 +510,18 @@ export async function handleTimeout(
   // (`brokenPipe`), as `runOutput` ends a run its reader left. The line ran
   // under the command's prefix assignments, which end once it has unwound,
   // or its grace to unwind has passed. Mirrors Python's close.
-  let finished = false
+  // A watch that settled keeps its answer, and a command that had already
+  // ended on its own (`ran`) keeps its own.
+  let settled = false
   void watch.then(
     () => {
-      finished = true
+      settled = true
     },
     () => undefined,
   )
   const close = async (): Promise<void> => {
-    const ran = finished
+    const answered = settled
+    const own = ran
     sink.closeReader()
     abort.abort()
     const ended = await runCancellable(watch, abort.signal, STOP_WAIT_SECONDS * 1000).catch(
@@ -527,16 +530,21 @@ export async function handleTimeout(
         return null
       },
     )
-    if (!ran) {
+    if (answered) {
+      if (ended !== null) {
+        const [, result] = ended
+        io.exitCode = node.exitCode = result.exitCode
+        io.stderr = result.stderr
+      }
+    } else if (own !== undefined) {
+      io.exitCode = node.exitCode = own.exitCode
+      io.stderr = own.stderr
+    } else {
       const [said, status] = ignoredSignals(session).has(SIGPIPE)
         ? brokenPipe(command, session)
         : [new Uint8Array(), SIGPIPE_STATUS]
       io.exitCode = node.exitCode = status
       io.stderr = said.byteLength > 0 ? said : null
-    } else if (ended !== null) {
-      const [, result] = ended
-      io.exitCode = node.exitCode = result.exitCode
-      io.stderr = result.stderr
     }
     state.finish()
   }

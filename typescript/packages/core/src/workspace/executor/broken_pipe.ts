@@ -221,8 +221,6 @@ export function brokenPipe(given: readonly string[], session: SessionState): [Ui
     : [WRITE_ERROR, 1]
   const message = name === 'tar' && tarArchiveOut(args) ? TAR_ARCHIVE : found
   const input = bzip2Input(args)
-  return [
-    encodeText(message.replaceAll('{name}', () => name).replaceAll('{input}', () => input)),
-    status,
-  ]
+  const fill = (_: string, key: string): string => (key === 'name' ? name : input)
+  return [encodeText(message.replace(/\{(name|input)\}/g, fill)), status]
 }
