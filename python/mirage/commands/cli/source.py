@@ -87,13 +87,22 @@ def json_leaf(
     )
 
 
-def inputs_note(flags: bool) -> str:
+def inputs_note(flags: bool, strings: Sequence[str] = ()) -> str:
     """The line a source CLI's help ends with, saying how its subcommands
     take their arguments.
 
     Args:
         flags (bool): whether each subcommand takes one flag per argument.
+        strings (Sequence[str]): with ``flags``, the subcommands that keep
+            a single JSON string.
     """
+    if flags and strings:
+        verb = "takes" if len(strings) == 1 else "take"
+        return (
+            f"Each subcommand takes its arguments as flags, except "
+            f"{', '.join(strings)}, which {verb} a single JSON string; "
+            "a subcommand's --help shows its usage."
+        )
     if flags:
         return "Each subcommand takes its arguments as flags; its --help lists them."
     return (

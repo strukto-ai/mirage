@@ -101,7 +101,10 @@ def build_cli(source: MCPSource) -> CLI:
         spec=CommandSpec(
             name=NAME,
             description=source.title,
-            epilog=inputs_note(source.flags),
+            epilog=inputs_note(
+                source.flags,
+                [spec.name for spec, inputs in leaves if inputs is None],
+            ),
             subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={

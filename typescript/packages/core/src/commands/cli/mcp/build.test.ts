@@ -262,8 +262,13 @@ describe('buildCli with flags', () => {
       inputSchema: { type: 'object', allOf: [{ properties: { query: { type: 'string' } } }] },
       annotations: {},
     }
-    const leaf = buildCli({ title: 'Items', tools: [search], flags: true }).spec.subcommands[0]
+    const cli = buildCli({ title: 'Items', tools: [search, tool('add_item')], flags: true })
+    const leaf = cli.spec.subcommands[0]
     expect(leaf?.arguments.map((a) => [a.names, a.nargs])).toEqual([[['JSON'], '?']])
+    expect(cli.spec.epilog).toBe(
+      'Each subcommand takes its arguments as flags, except search, which ' +
+        "takes a single JSON string; a subcommand's --help shows its usage.",
+    )
   })
 
   it('refuses an argument with no option name', () => {

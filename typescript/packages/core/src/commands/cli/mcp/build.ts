@@ -71,7 +71,10 @@ export function buildCli(source: MCPSource): CLI {
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      epilog: inputsNote(source.flags === true),
+      epilog: inputsNote(
+        source.flags === true,
+        leaves.filter(([, inputs]) => inputs === null).map(([spec]) => spec.name),
+      ),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(

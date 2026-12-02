@@ -274,10 +274,13 @@ def test_flags_keep_the_json_string_for_a_composed_schema():
         },
         annotations={},
     )
-    leaf = build_cli(MCPSource("Items", (tool,), flags=True)).spec.subcommands[
-        0
-    ]
+    cli = build_cli(MCPSource("Items", (tool, _tool("add_item")), flags=True))
+    leaf = cli.spec.subcommands[0]
     assert [(a.names, a.nargs) for a in leaf.arguments] == [(("JSON",), "?")]
+    assert cli.spec.epilog == (
+        "Each subcommand takes its arguments as flags, except search, which "
+        "takes a single JSON string; a subcommand's --help shows its usage."
+    )
 
 
 def test_flags_refuse_an_argument_with_no_option_name():
