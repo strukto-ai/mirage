@@ -1,7 +1,7 @@
 import { SharedInput } from '../io/async_line_iterator.ts'
 import type { ByteSource, IOResult } from '../io/types.ts'
 import type { ProcessHandle } from '../execution/process/handle.ts'
-import type { Ask, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
+import type { Ask, Claimant, CommandContext, Deny, Occurrence, Route } from '../policy/types.ts'
 import type { JobConsole } from '../shell/console/index.ts'
 import type { TSNodeLike } from '../shell/types.ts'
 import type { SessionState } from './session/session.ts'
@@ -53,8 +53,8 @@ export interface PipeWriter {
 export interface DryGate {
   /** The test's name and words. */
   readonly command: readonly string[]
-  /** Its place on the line. */
-  readonly occurrence: Occurrence | null
+  /** The test and its line, null outside a line. */
+  readonly claimant: Claimant | null
   /** The context the chain was shown, its answer and every answer it came from. */
   readonly answer: readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]]
 }
@@ -108,13 +108,13 @@ export class ExecutionFrame {
   dryGate: DryGate | null = null
 
   /**
-   * What the gate said about `command` at `occurrence`, asked dry by the
-   * construct that handed it over; null when what was handed over is about
-   * another command. Either way it is gone after, so it answers one run.
+   * What the gate said about `command` where `claimant` stands, asked dry by
+   * the construct that handed it over; null when what was handed over is
+   * about another command. Either way it is gone after, so it answers one run.
    */
   takeDryGate(
     command: readonly string[],
-    occurrence: Occurrence | null,
+    claimant: Claimant | null,
   ): readonly [CommandContext, Deny | Ask | null, (Deny | Ask | Route)[]] | null {
     const held = this.dryGate
     this.dryGate = null
@@ -124,8 +124,8 @@ export class ExecutionFrame {
     ) {
       return null
     }
-    let mine = held.occurrence
-    let theirs = occurrence
+    let mine: Occurrence | null = held.claimant?.occurrence ?? null
+    let theirs: Occurrence | null = claimant?.occurrence ?? null
     while (
       mine !== null &&
       theirs !== null &&

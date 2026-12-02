@@ -1046,10 +1046,16 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             let inner = shell.0.take().ok_or_else(running)?;
             Answer::Admitted {
                 shell: Box::new(inner),
-                admitted: args.flag()?,
+                admitted: args
+                    .maybe()?
+                    .map(|item| one(item, Args::flag))
+                    .transpose()?,
             }
         }
-        "answer_resumed" => Answer::Resumed,
+        "answer_resumed" => Answer::Resumed {
+            now_us: args.int()?,
+            waiting: args.flag()?,
+        },
         "answer_failed" => Answer::Failed(Fault::Host("the host failed")),
         other => return Err(format!("no task operation {other}")),
     };

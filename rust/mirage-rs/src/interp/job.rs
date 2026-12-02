@@ -126,6 +126,12 @@ mod tests {
             vec![(format!("{}", SLICE * 2 + 4).into_bytes(), false)]
         );
         assert!(!job.more());
-        assert!(job.answer(Answer::Resumed).is_none());
+        assert!(
+            job.answer(Answer::Resumed {
+                now_us: 0,
+                waiting: false
+            })
+            .is_none()
+        );
     }
 }

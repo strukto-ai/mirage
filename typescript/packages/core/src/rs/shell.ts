@@ -1624,19 +1624,24 @@ export class ShellTask {
   }
 
   /**
-   * Whether a test the construct evaluates itself may run there, and the
-   * shell the task lent, which goes back to it.
+   * Whether a test the construct evaluates itself may run there, null when
+   * the host failed to say, which stops the construct, and the shell the
+   * task lent, which goes back to it.
    */
-  answerAdmitted(shell: Shell, admitted: boolean): void {
+  answerAdmitted(shell: Shell, admitted: boolean | null): void {
     const handle = shell.handle
     shell.flush()
     shell.forget()
     this.land(this.call('answer_admitted', handle, admitted))
   }
 
-  /** The host has let others run; the operation goes on. */
-  answerResumed(): void {
-    this.land(this.call('answer_resumed'))
+  /**
+   * The host has let others run; the operation goes on. `clock` is the time
+   * it went on at, in epoch microseconds (0 for no clock), and `waiting`
+   * whether a signal's trap waits for it to run the next statement.
+   */
+  answerResumed(clock = 0, waiting = false): void {
+    this.land(this.call('answer_resumed', clock, waiting))
   }
 
   /** The host could not do what was asked; the operation stops. */

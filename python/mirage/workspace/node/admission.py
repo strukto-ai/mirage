@@ -1106,9 +1106,10 @@ async def loop_test_gate(
 ):
     """The gate's answer, asked dry as the command path asks it, about a
     ``[`` or ``test`` the shell evaluates inside a loop; None where the
-    test takes the command path whatever the gate says: the builtin does
-    not answer to the name where the line is placed, a machine is named
-    for it, or a post method watches a command's run. A test the gate
+    test takes the command path whatever the gate says: the session holds
+    an alias, which may rewrite it, the builtin does not answer to the
+    name where the line is placed, a machine is named for it, or a post
+    method watches a command's run. A test the gate
     answers nothing runs in the loop; one it answers runs as a command,
     whose gate reads this answer rather than asking again (``admit``'s
     ``gated``).
@@ -1125,6 +1126,8 @@ async def loop_test_gate(
             a line.
         routing (RouteDecision | None): the line's placement.
     """
+    if session.aliases or session._alias_view or session._alias_marks:
+        return None
     if routing is not None and routing.machine is not None:
         return None
     if lookup(name, session, registry, routing) is not Consumer.SESSION:

@@ -391,7 +391,7 @@ class ConstructHost extends ExpandHost {
     callStack: CallStack | null,
     word: TSNodeLike | null,
     private readonly wholeTests: boolean,
-    private readonly admitTest: TestAdmit | null,
+    private readonly admitTest: TestAdmit,
   ) {
     super(context, executeFn, callStack, word)
     this.bound = fd0Binding(context.session)
@@ -404,7 +404,6 @@ class ConstructHost extends ExpandHost {
    * read as the construct's own statements are.
    */
   override admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<boolean> {
-    if (this.admitTest === null) return Promise.resolve(false)
     let statement = this.tests.get(node.id)
     if (statement === undefined) {
       statement = this.held === null ? node : this.held.wrap(node)
@@ -470,10 +469,10 @@ async function runConstruct(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
+  admitTest: TestAdmit,
   word: TSNodeLike | null = null,
   wholeTests = false,
   framed = true,
-  admitTest: TestAdmit | null = null,
 ): Promise<ConstructHost> {
   const session = context.session
   if (framed) frame(session, callStack)
@@ -546,7 +545,7 @@ export async function handleIf(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
-  admitTest: TestAdmit | null = null,
+  admitTest: TestAdmit,
 ): Promise<RedirectResult> {
   const lists: (readonly TSNodeLike[])[] = [elseBody ?? []]
   const pairs: [number, number][] = []
@@ -561,10 +560,10 @@ export async function handleIf(
     context,
     executeFn,
     callStack,
+    admitTest,
     null,
     true,
     false,
-    admitTest,
   )
   return finished(host, '')
 }
@@ -579,7 +578,7 @@ export async function handleFor(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
-  admitTest: TestAdmit | null = null,
+  admitTest: TestAdmit,
 ): Promise<RedirectResult> {
   const words = values.map((value) => wordText(value))
   const host = await runConstruct(
@@ -589,9 +588,6 @@ export async function handleFor(
     context,
     executeFn,
     callStack,
-    null,
-    false,
-    true,
     admitTest,
   )
   return looped(host, 'for')
@@ -605,8 +601,8 @@ export async function handleWhile(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
-  until = false,
-  admitTest: TestAdmit | null = null,
+  until: boolean,
+  admitTest: TestAdmit,
 ): Promise<RedirectResult> {
   const host = await runConstruct(
     (shell) => shell.runWhile(0, 1, until, statements(context.session, [test, body])),
@@ -615,9 +611,6 @@ export async function handleWhile(
     context,
     executeFn,
     callStack,
-    null,
-    false,
-    true,
     admitTest,
   )
   return looped(host, until ? 'until' : 'while')
@@ -662,7 +655,7 @@ export async function handleCfor(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
-  admitTest: TestAdmit | null = null,
+  admitTest: TestAdmit,
 ): Promise<RedirectResult> {
   const slots = exprs.map(slot)
   const word = exprs.find((expr) => expr.length > 0)?.[0] ?? null
@@ -673,10 +666,8 @@ export async function handleCfor(
     context,
     executeFn,
     callStack,
-    word,
-    false,
-    true,
     admitTest,
+    word,
   )
   return looped(host, 'for')
 }
@@ -693,7 +684,7 @@ export async function handleCase(
   context: EvaluationContext,
   executeFn: ExecuteFn,
   callStack: CallStack | null,
-  admitTest: TestAdmit | null = null,
+  admitTest: TestAdmit,
 ): Promise<RedirectResult> {
   const lists = items.map(([, body]) => body)
   const arms = items.map(
@@ -707,10 +698,8 @@ export async function handleCase(
     context,
     executeFn,
     callStack,
-    first,
-    false,
-    true,
     admitTest,
+    first,
   )
   return finished(host, 'case')
 }

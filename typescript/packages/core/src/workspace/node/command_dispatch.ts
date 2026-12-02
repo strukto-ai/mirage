@@ -994,7 +994,7 @@ async function runArgv(
         false,
         new Set(),
         false,
-        context.frame.takeDryGate([name, ...argv.args], claimant?.occurrence ?? null),
+        context.frame.takeDryGate([name, ...argv.args], claimant),
       )
       if (!(verdict instanceof Admitted)) return refused([name, ...argv.args].join(' '), verdict)
       admitted = verdict

@@ -1597,3 +1597,22 @@ async def test_a_policy_is_asked_once_about_each_test_a_loop_runs():
         ]
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_runs_an_aliased_test_as_its_alias():
+    # bash rewrites `test` and `[` an alias names, inside a loop as
+    # anywhere: the loop leaves them to the command path.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell(
+            "shopt -s expand_aliases; alias test=false; alias [=false"
+        )
+        ran = await ws.shell(
+            'for i in 1; do test x; done; echo "test:$?"; '
+            'for i in 1; do [ x ]; done; echo "bracket:$?"; '
+            'i=0; while test $i -lt 2; do i=$((i+1)); done; echo "loop:$i"'
+        )
+        assert ran.stdout == b"test:1\nbracket:1\nloop:0\n"
+    finally:
+        await ws.close()

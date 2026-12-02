@@ -1040,11 +1040,7 @@ async function loopTestAdmitted(
   if (answer === null) return false
   const [, asked, answers] = answer
   if (asked === null && answers.length === 0) return true
-  context.frame.dryGate = {
-    command: [name, ...words],
-    occurrence: claimant?.occurrence ?? null,
-    answer,
-  }
+  context.frame.dryGate = { command: [name, ...words], claimant, answer }
   return false
 }
 

@@ -1354,13 +1354,13 @@ impl ShellTask {
         )
     }
 
-    /// Whether a test may run inside its loop, and the shell the task
-    /// lent.
+    /// Whether a test may run inside its loop, None when the host failed
+    /// to say, which stops the construct, and the shell the task lent.
     fn answer_admitted(
         &mut self,
         py: Python<'_>,
         shell: &Bound<'_, Shell>,
-        admitted: bool,
+        admitted: Option<bool>,
     ) -> PyResult<()> {
         let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
         self.answer(
@@ -1372,8 +1372,18 @@ impl ShellTask {
         )
     }
 
-    fn answer_resumed(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.answer(py, Answer::Resumed)
+    /// The host let others run; `clock` is the time it went on at, in
+    /// epoch microseconds (0 for no clock), and `waiting` whether a
+    /// signal's trap waits for it to run the next statement.
+    #[pyo3(signature = (clock=0, waiting=false))]
+    fn answer_resumed(&mut self, py: Python<'_>, clock: i64, waiting: bool) -> PyResult<()> {
+        self.answer(
+            py,
+            Answer::Resumed {
+                now_us: clock,
+                waiting,
+            },
+        )
     }
 
     /// The host could not do what was asked; the operation stops.

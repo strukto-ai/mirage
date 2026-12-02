@@ -1,0 +1,270 @@
+{
+  "cases": [
+    {
+      "id": "loop_test_named_by_a_function_runs_the_function",
+      "seq": 502720,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-function",
+      "session_profiles": {
+        "loop-test-function": {}
+      },
+      "command": "test() { return 1; }; i=0; while test $i -lt 3; do i=$((i+1)); done; echo \"i=$i\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "i=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_test_named_by_an_alias_runs_the_alias",
+      "seq": 502721,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-alias",
+      "session_profiles": {
+        "loop-test-alias": {}
+      },
+      "command": "shopt -s expand_aliases; alias test=false\nfor i in 1; do test x; done; echo \"test:$?\"; i=0; while test $i -lt 2; do i=$((i+1)); done; echo \"loop:$i\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "test:1\nloop:0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_test_a_profile_refuses_is_refused",
+      "seq": 502722,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-refused",
+      "session_profiles": {
+        "loop-test-refused": {
+          "commands": {
+            "*": "allow",
+            "[": {
+              "decision": "deny",
+              "reason": "no brackets"
+            }
+          }
+        }
+      },
+      "command": "i=0; while [ $i -lt 3 ]; do i=$((i+1)); done; echo \"i=$i\"",
+      "expect": {
+        "exit": 126,
+        "stdout": "",
+        "stderr": "[: Permission denied\n"
+      }
+    },
+    {
+      "id": "loop_test_a_script_refuses_at_run_time_ends_the_loop",
+      "seq": 502723,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-script",
+      "session_profiles": {
+        "loop-test-script": {
+          "policy": {
+            "pre_command": [
+              {
+                "script": {
+                  "source": "def pre_command(ctx):\n    if ctx['command'] == '[' and '2' in ctx['argv']:\n        return {'kind': 'deny', 'reason': 'no twos'}\n",
+                  "language": "python"
+                },
+                "runtime": "monty"
+              }
+            ]
+          }
+        }
+      },
+      "command": "i=0; while [ $i -lt 4 ]; do i=$((i+1)); done; echo \"i=$i\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "i=2\n",
+        "stderr": "[: Permission denied\n"
+      }
+    },
+    {
+      "id": "loop_trap_runs_while_a_quick_loop_spins",
+      "seq": 502724,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-trap",
+      "session_profiles": {
+        "loop-test-trap": {}
+      },
+      "command": "( trap 'stop=1' USR1; stop=0; n=0; while (( !stop )); do n=$((n+1)); done; echo stopped ) & sleep 0.2; kill -USR1 $!; wait; echo \"wait:$?\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "stopped\nwait:0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_test_a_post_command_script_watches_runs_as_a_command",
+      "seq": 502725,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test-watched",
+      "session_profiles": {
+        "loop-test-watched": {
+          "policy": {
+            "post_command": [
+              {
+                "script": {
+                  "source": "def post_command(ctx):\n    if ctx['command'] == '[' and ctx['argv'][0] == '2':\n        return {'kind': 'deny', 'reason': 'no twos'}\n",
+                  "language": "python"
+                },
+                "runtime": "monty"
+              }
+            ]
+          }
+        }
+      },
+      "command": "i=0; while [ $i -lt 4 ]; do i=$((i+1)); done; echo \"i=$i\"",
+      "expect": {
+        "exit": 0,
+        "stdout": "i=2\n",
+        "stderr": "[: Permission denied\n"
+      }
+    }
+  ]
+}
