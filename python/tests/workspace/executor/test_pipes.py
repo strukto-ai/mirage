@@ -291,3 +291,86 @@ async def test_the_last_stage_s_stderr_waits_for_no_reader_downstream():
         )
     finally:
         await ws.close()
+
+
+SEQ_FAILS = "seq: write error: Broken pipe\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("writer", "said", "status"),
+    [
+        ("seq 1000000", SEQ_FAILS, 1),
+        ("yes", "yes: standard output: Broken pipe\n", 1),
+        ("cat /big", "cat: write error: Broken pipe\n", 1),
+        (
+            "sort /big",
+            "sort: write failed: 'standard output': Broken pipe\n"
+            "sort: write error\n",
+            2,
+        ),
+        (
+            "awk 'BEGIN{for(;;)print 1}'",
+            "awk: write failure (Broken pipe)\n"
+            'awk: close failed on file "/dev/stdout" (Broken pipe)\n',
+            2,
+        ),
+        ("tee </big", "", 0),
+        ("nice seq 1000000", SEQ_FAILS, 1),
+        ("env LC_ALL=C seq 1000000", SEQ_FAILS, 1),
+        ("timeout 5 seq 1000000", SEQ_FAILS, 1),
+        (
+            "printf '%s\\n' $(seq 30000)",
+            "bash: line 1: printf: write error: Broken pipe\n",
+            1,
+        ),
+    ],
+)
+async def test_an_ignored_pipe_fails_a_writers_write_in_its_own_words(
+    writer, said, status
+):
+    # Under `trap '' PIPE`, which each program inherits, a write the reader
+    # left fails: a program says so in its own words and ends with its own
+    # status, through a wrapper too (bash 5.2.37 on debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("seq 200000 > /big")
+        io = await ws.shell(
+            f"trap '' PIPE; {writer} | head -c1 >/dev/null;"
+            ' echo "st=${PIPESTATUS[0]}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            f"st={status}\n",
+            said,
+        )
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("writer", "reader", "status"),
+    [
+        ("timeout 5 seq 1000000", "head -c1", 141),
+        ("printf '%s\\n' $(seq 30000)", "head -c1", 141),
+        ("timeout 5 false", "true", 1),
+    ],
+)
+async def test_a_writer_whose_reader_left_ends_as_bash_s_does(
+    writer, reader, status
+):
+    # `timeout` ends as its program does, one that ended before its reader
+    # left too, and the printf builtin runs ahead into the pipe as seq
+    # does, so the reader leaving fails a later write (bash 5.2.37 on
+    # debian:stable-slim).
+    ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        io = await ws.shell(
+            f'{writer} | {reader} >/dev/null; echo "st=${{PIPESTATUS[0]}}"'
+        )
+        assert (await io.stdout_str(), await io.stderr_str()) == (
+            f"st={status}\n",
+            "",
+        )
+    finally:
+        await ws.close()

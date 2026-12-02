@@ -466,3 +466,55 @@ it("waits for no reader downstream before the last stage's stderr", async () => 
     await ws.close()
   }
 }, 10000)
+
+const SEQ_FAILS = 'seq: write error: Broken pipe\n'
+
+// Under `trap '' PIPE`, which each program inherits, a write the reader left
+// fails: a program says so in its own words and ends with its own status,
+// through a wrapper too (bash 5.2.37 on debian:stable-slim). Mirrors Python's
+// test_an_ignored_pipe_fails_a_writers_write_in_its_own_words.
+it.each([
+  ['seq 1000000', SEQ_FAILS, 1],
+  ['yes', 'yes: standard output: Broken pipe\n', 1],
+  ['cat /big', 'cat: write error: Broken pipe\n', 1],
+  ['sort /big', "sort: write failed: 'standard output': Broken pipe\nsort: write error\n", 2],
+  [
+    "awk 'BEGIN{for(;;)print 1}'",
+    'awk: write failure (Broken pipe)\nawk: close failed on file "/dev/stdout" (Broken pipe)\n',
+    2,
+  ],
+  ['tee </big', '', 0],
+  ['nice seq 1000000', SEQ_FAILS, 1],
+  ['env LC_ALL=C seq 1000000', SEQ_FAILS, 1],
+  ['timeout 5 seq 1000000', SEQ_FAILS, 1],
+  ["printf '%s\\n' $(seq 30000)", 'bash: line 1: printf: write error: Broken pipe\n', 1],
+])('an ignored PIPE fails a write in the writer own words: %s', async (writer, said, status) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('seq 200000 > /big')
+    const io = await ws.shell(
+      `trap '' PIPE; ${writer} | head -c1 >/dev/null; echo "st=\${PIPESTATUS[0]}"`,
+    )
+    expect([io.stdoutText, io.stderrText]).toEqual([`st=${String(status)}\n`, said])
+  } finally {
+    await ws.close()
+  }
+})
+
+// `timeout` ends as its program does, one that ended before its reader left
+// too, and the printf builtin runs ahead into the pipe as seq does, so the
+// reader leaving fails a later write (bash 5.2.37 on debian:stable-slim).
+// Mirrors Python's test_a_writer_whose_reader_left_ends_as_bash_s_does.
+it.each([
+  ['timeout 5 seq 1000000', 'head -c1', 141],
+  ["printf '%s\\n' $(seq 30000)", 'head -c1', 141],
+  ['timeout 5 false', 'true', 1],
+])('a writer whose reader left ends as bash does: %s | %s', async (writer, reader, status) => {
+  const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    const io = await ws.shell(`${writer} | ${reader} >/dev/null; echo "st=\${PIPESTATUS[0]}"`)
+    expect([io.stdoutText, io.stderrText]).toEqual([`st=${String(status)}\n`, ''])
+  } finally {
+    await ws.close()
+  }
+})
