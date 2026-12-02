@@ -134,7 +134,9 @@ impl Grid {
         let cached = cache.bytes;
         let tag_cost = book.tag_cost;
         book.tag_cost = super::package::TAG_COST;
-        book.reserve(self.parsed_cost()).await;
+        if self.retained_parse == 0 {
+            book.reserve(self.parsed_cost()).await;
+        }
         let mut source = Source {
             book,
             doc,
@@ -344,7 +346,12 @@ impl<'f> Parser<'f, '_, '_, '_> {
             let right = self.expression(prec + 1).await?;
             v = v.zip(&right, &mut self.calc.budget, |a, b, remaining| {
                 if op == "&" {
-                    value::concatenate(a, b, remaining)
+                    value::concatenate(a, b, *remaining)
+                } else if matches!(op, "=" | "<>" | "<" | ">" | "<=" | ">=")
+                    && !matches!(a, Cell::Error(_))
+                    && !matches!(b, Cell::Error(_))
+                {
+                    Some(Cell::Bool(value::comparison(op, a.compare(b, remaining)?)))
                 } else {
                     Some(binary(op, a, b))
                 }

@@ -320,6 +320,8 @@ pub(super) struct Grid {
     targets: Vec<(String, String)>,
     /// The charts its drawing holds.
     pub(super) charts: usize,
+    /// Parsed worksheet bytes charged to the book while this query grid is retained.
+    pub(super) retained_parse: u64,
     xml: Vec<u8>,
 }
 
@@ -340,6 +342,21 @@ fn attrs_of(tag: &Tag<'_>) -> Vec<(String, String)> {
 impl Grid {
     pub(super) async fn load(book: &mut Book<'_>, part: &str) -> Grid {
         let xml = book.part(part).await.unwrap_or_default();
+        Self::with_relationships(book, part, xml).await
+    }
+
+    pub(super) async fn load_retained(book: &mut Book<'_>, part: &str) -> Grid {
+        let before = book.held;
+        let old_cost = std::mem::replace(&mut book.tag_cost, super::package::TAG_COST);
+        let xml = book.keep(part).await.unwrap_or_default();
+        book.tag_cost = old_cost;
+        let retained = book.held - before;
+        let mut grid = Self::with_relationships(book, part, xml).await;
+        grid.retained_parse = retained;
+        grid
+    }
+
+    async fn with_relationships(book: &mut Book<'_>, part: &str, xml: Vec<u8>) -> Grid {
         let mut grid = Grid::read(xml);
         if let Some(rels) = book.part(&rels_of(part)).await {
             if !grid.links.is_empty() {
