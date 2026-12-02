@@ -2306,6 +2306,10 @@ describe('clis cli: mcp', () => {
 })
 
 // Mirrors test_loader.py's openapi entries.
+function block(config: Record<string, unknown>): Record<string, unknown> {
+  return { mounts: {}, clis: { items: { cli: 'openapi', machine: 'in_process', config } } }
+}
+
 describe('clis cli: openapi', () => {
   interface Fixture {
     SPEC: Record<string, unknown>
@@ -2319,10 +2323,6 @@ describe('clis cli: openapi', () => {
   const FIXTURE = pathToFileURL(
     resolve(fileURLToPath(import.meta.url), '../../../core/tests/fixtures/openapi_server.ts'),
   ).href
-
-  function block(config: Record<string, unknown>): Record<string, unknown> {
-    return { mounts: {}, clis: { items: { cli: 'openapi', machine: 'in_process', config } } }
-  }
 
   it('builds from its URL', async () => {
     const { servedOpenapi } = (await import(FIXTURE)) as Fixture
