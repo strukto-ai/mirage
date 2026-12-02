@@ -45,6 +45,7 @@ from mirage.cache.index import NULL_INDEX, IndexConfig
 from mirage.cache.staged.types import StagedLanding
 from mirage.commands.cli import CLI
 from mirage.commands.cli.specs import cli_spec_for
+from mirage.commands.cli.types import flat_commands
 from mirage.commands.cli.walk import owns_argv
 from mirage.commands.config import Context
 from mirage.concurrency.limiter import on_loop, run_blocking
@@ -1572,9 +1573,10 @@ class Workspace:
         """
         if self._shutting_down:
             raise RuntimeError("Workspace is closed")
+        trees = flat_commands(spec) if spec.flat else {name: spec}
         grammars = {
             **self._grammars(),
-            name: _tree_grammar(spec),
+            **{word: _tree_grammar(tree) for word, tree in trees.items()},
         }
         self._check_trees(grammars)
         install = self._registry.clis.install(name, spec, config)
@@ -2945,7 +2947,7 @@ class Workspace:
                 held = served.setdefault(name, [])
                 if all(cli.spec is not other.spec for other in held):
                     held.append(cli)
-        for name, install in self._registry.clis.items().items():
+        for name, install in self._registry.clis.commands().items():
             served[name] = [install.cli]
         return {
             name: replace(

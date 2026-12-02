@@ -112,6 +112,7 @@ class CLIKey(StrEnum):
     RUNTIME = "runtime"
     MCP = "mcp"
     OPENAPI = "openapi"
+    FLAT = "flat"
 
 
 class MCPKey(StrEnum):

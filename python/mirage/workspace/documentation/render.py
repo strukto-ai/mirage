@@ -18,6 +18,7 @@ from dataclasses import replace
 
 from mirage.commands.builtin.general import COMMANDS as GENERAL_COMMANDS
 from mirage.commands.builtin.generic_bind.factory import GENERIC_COMMANDS
+from mirage.commands.cli.types import flat_commands
 from mirage.commands.cli.walk import node_help, owns_argv
 from mirage.commands.spec.types import CommandSpec, UsageStyle
 from mirage.context import effective_path_mode
@@ -694,6 +695,23 @@ def skill_md(registry: MountRegistry, session: SessionState) -> str:
     sections: list[str] = []
     entries = False
     for head, install in sorted(registry.clis.items().items()):
+        if install.cli.flat:
+            rows = [
+                (word, command.spec.description or "")
+                for word, command in sorted(flat_commands(install.cli).items())
+                if allowed(session, registry, session.cwd, (word,), node=True)
+            ]
+            if rows:
+                width = max(len(word) for word, _ in rows)
+                listing = "\n".join(
+                    f"  {word.ljust(width)}  {text}".rstrip()
+                    for word, text in rows
+                )
+                names.extend(word for word, _ in rows)
+                sections.append(
+                    "## Commands\n\n" + fenced(f"commands:\n{listing}", "text")
+                )
+            continue
         spec = install.cli.spec
         if expressible(install.cli):
             found = cli_entries(head, spec, session, registry)

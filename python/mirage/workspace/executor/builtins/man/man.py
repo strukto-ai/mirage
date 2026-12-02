@@ -279,7 +279,7 @@ def _cli_lookup(name: str, registry: MountRegistry) -> ManPage | None:
         name (str): the page name.
         registry (MountRegistry): registry holding the installs.
     """
-    installs = registry.clis.items()
+    installs = registry.clis.commands()
     if name in installs:
         spec = installs[name].cli.spec
         return cli_page(name, (), spec, spec.usage_style)
@@ -345,7 +345,7 @@ def _all_pages(registry: MountRegistry) -> list[ManPage]:
         registry (MountRegistry): registry holding mounts and installs.
     """
     pages: dict[str, ManPage] = {}
-    for head, install in registry.clis.items().items():
+    for head, install in registry.clis.commands().items():
         spec = install.cli.spec
         for page in _cli_pages(head, (), spec, spec.usage_style):
             if page.name == head:

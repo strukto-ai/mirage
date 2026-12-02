@@ -154,6 +154,7 @@ machines:
 | `machine` | Required. `in_process`, or `host` for a script. A script needs a `machines` entry that runs its language. |
 | `runtime` | The runtime for a script on `in_process`, such as `monty`. |
 | `config` | The CLI's fields. A script's `config` takes no credential pointer. |
+| `flat` | `true` installs each subcommand as a command of its own, and the key then names the entry, not a command. A `script` entry can't be flat. |
 
 ## State and caches
 

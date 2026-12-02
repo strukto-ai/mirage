@@ -219,7 +219,7 @@ function subpage(node: CommandSpec, rest: string): [CommandSpec, string[]] | nul
  * subcommand spelled the same way.
  */
 function cliLookup(name: string, registry: MountRegistry): ManPage | null {
-  const installs = registry.clis.items()
+  const installs = registry.clis.commands()
   const exact = installs.get(name)
   if (exact !== undefined) return cliPage(name, [], exact.cli.spec, exact.cli.spec.usageStyle)
   for (const [head, install] of installs) {
@@ -261,7 +261,7 @@ function* cliPages(
 /** Every page of the manual, one per name, sorted by name. */
 function allPages(registry: MountRegistry): ManPage[] {
   const pages = new Map<string, ManPage>()
-  for (const [head, install] of registry.clis.items()) {
+  for (const [head, install] of registry.clis.commands()) {
     const spec = install.cli.spec
     for (const page of cliPages(head, [], spec, spec.usageStyle)) {
       if (page.name === head || !pages.has(page.name)) pages.set(page.name, page)

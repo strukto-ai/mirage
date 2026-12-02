@@ -15,7 +15,14 @@ import { describe, expect, it } from 'vitest'
 import { NOOPAccessor } from '../../accessor/base.ts'
 import { ScriptSource } from '../../runtime/types.ts'
 import { Argument, CommandSpec } from '../spec/types.ts'
-import { CLI, CLIHandler, type CLIVerbFn, GroupedCommand, OptionalCommandRoot } from './types.ts'
+import {
+  CLI,
+  CLIHandler,
+  type CLIVerbFn,
+  flatCommands,
+  GroupedCommand,
+  OptionalCommandRoot,
+} from './types.ts'
 
 const verb: CLIVerbFn = () => null
 const configModel = (input: Record<string, unknown>) => input
@@ -214,5 +221,54 @@ describe('CLI registration', () => {
           script,
         }),
     ).toThrow(/serves the whole program/)
+  })
+})
+
+describe('a flat CLI', () => {
+  it('roots a command at each subcommand and alias', () => {
+    const cli = new CLI({
+      spec: new CommandSpec({
+        name: 'tool',
+        subcommands: [
+          new CommandSpec({ name: 'run', aliases: ['r'] }),
+          new CommandSpec({ name: 'db', subcommands: [new CommandSpec({ name: 'up' })] }),
+        ],
+      }),
+      handlers: { run: new CLIHandler({ fn: verb }), 'db up': new CLIHandler({ fn: verb }) },
+      flat: true,
+    })
+    const commands = flatCommands(cli)
+    expect([...commands.keys()].sort()).toEqual(['db', 'r', 'run'])
+    expect(commands.get('r')).toBe(commands.get('run'))
+    expect(commands.get('run')?.spec.name).toBe('run')
+    expect(Object.keys(commands.get('run')?.handlers ?? {})).toEqual([''])
+    expect(Object.keys(commands.get('db')?.handlers ?? {})).toEqual(['up'])
+    expect(commands.get('run')?.flat).toBe(false)
+  })
+
+  it('needs subcommands', () => {
+    expect(
+      () =>
+        new CLI({
+          spec: new CommandSpec({ name: 'tool' }),
+          handlers: { '': new CLIHandler({ fn: verb }) },
+          flat: true,
+        }),
+    ).toThrow(/only subcommands can be flat/)
+  })
+
+  it('takes no arguments of its own', () => {
+    expect(
+      () =>
+        new CLI({
+          spec: new CommandSpec({
+            name: 'tool',
+            arguments: [new Argument('target')],
+            subcommands: [new CommandSpec({ name: 'run' })],
+          }),
+          handlers: { run: new CLIHandler({ fn: verb }) },
+          flat: true,
+        }),
+    ).toThrow(/would be unreachable/)
   })
 })
