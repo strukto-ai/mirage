@@ -15,6 +15,7 @@
 import asyncio
 import base64
 import codecs
+import contextlib
 import io
 import shlex
 import sys
@@ -216,6 +217,9 @@ class FakePty:
         self.on_data = None
         self.created = None
         self.refuse = False
+        # A PTY whose connection went: it answers neither a kill nor its
+        # wait.
+        self.deaf = False
         self.room = asyncio.Event()
         self.room.set()
 
@@ -236,6 +240,8 @@ class FakePty:
 
     async def kill(self, pid):
         assert pid == self.handle.pid
+        if self.deaf:
+            await asyncio.Event().wait()
         self.handle.ended.set()
         return True
 
@@ -1256,6 +1262,21 @@ async def test_a_pipe_is_a_raw_pty_past_the_shells_own_output():
     await pipe.stop()
     assert pty.handle.ended.is_set()
     assert pipe.reader.at_eof()
+
+
+@pytest.mark.asyncio
+async def test_a_stop_the_pty_never_answers_still_ends_the_reader():
+    runtime = E2BMachine("box", config={"sandbox_id": "sb-live"})
+    await runtime.connect()
+    pty = FakeMachine.last.pty
+    pipe = await runtime.open_pipe("exec sshfs x y")
+    assert await pipe.reader.readexactly(5) == b"\x00sftp"
+    pty.deaf = True
+    stopping = asyncio.create_task(pipe.stop())
+    assert await pipe.reader.read() == b""
+    stopping.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await stopping
 
 
 @pytest.mark.asyncio

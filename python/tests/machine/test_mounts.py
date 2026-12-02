@@ -2348,8 +2348,11 @@ async def test_a_sandbox_holding_no_mount_runs_its_lines_unguarded():
 
 
 @pytest.mark.asyncio
-async def test_a_lost_connection_tears_down_every_mount_before_serving_it():
-    sandbox = FakeMachine("ssh")
+@pytest.mark.parametrize("mount_type", ["ssh", "mirage"])
+async def test_a_lost_connection_tears_down_every_mount_before_serving_it(
+    mount_type,
+):
+    sandbox = FakeMachine(mount_type)
     ws = workspace(sandbox)
     agent = await ws.session("agent", profile="agent")
     assert (await agent.shell("python3 job.py")).exit_code == 0
@@ -2369,6 +2372,22 @@ async def test_a_lost_connection_tears_down_every_mount_before_serving_it():
         assert sandbox.table[prefix][0] != source
     assert sandbox.stopped == ["/data", "/my notes"]
     assert served(sandbox) == ["/data", "/my notes", "/data", "/my notes"]
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_pipe_that_will_not_stop_never_holds_the_next_line():
+    sandbox = FakeMachine("mirage")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.hang_stop = True
+    sandbox.connection_lost()
+    loop = asyncio.get_running_loop()
+    began = loop.time()
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert loop.time() - began < mounts.UNMOUNT_WAIT_SECONDS / 2
+    sandbox.hang_stop = False
     await ws.close()
 
 

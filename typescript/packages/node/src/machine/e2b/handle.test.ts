@@ -235,6 +235,8 @@ class FakePty {
   private end: () => void = () => undefined
   ended = false
   refuse = false
+  // A PTY whose connection went: it answers neither a kill nor its wait.
+  deaf = false
   readonly pid = 7
 
   create(opts: {
@@ -268,6 +270,7 @@ class FakePty {
 
   kill(pid: number): Promise<boolean> {
     expect(pid).toBe(this.pid)
+    if (this.deaf) return new Promise(() => undefined)
     this.ended = true
     this.end()
     return Promise.resolve(true)
@@ -973,6 +976,17 @@ describe('E2BMachine', () => {
     pipe.writer.write(new Uint8Array([1]))
     await expect(chunks.read()).rejects.toThrow('the machine went away')
     expect(pty.ended).toBe(true)
+  })
+  it('ends the reader on a stop the pty never answers', async () => {
+    const runtime = makeRuntime()
+    await runtime.connect()
+    const pty = FakeMachine.last.pty
+    const pipe = await runtime.openPipe('exec sshfs x y')
+    const chunks = pipe.reader.getReader()
+    await chunks.read()
+    pty.deaf = true
+    void pipe.stop()
+    expect((await chunks.read()).done).toBe(true)
   })
   it('kills a pty whose command cannot be sent', async () => {
     const runtime = makeRuntime()

@@ -688,8 +688,9 @@ class MachineMounts:
         # Each kill of the sshfs of a server that ended, until it has run.
         self._kills: set[asyncio.Task[None]] = set()
         # Each served source's pipe stop and server end, once begun
-        # (``_end``), until its prefix is dropped.
+        # (``_end``), until it ends; and each source a lost connection cut.
         self._ending: dict[str, asyncio.Task[None]] = {}
+        self._cut: set[str] = set()
         self._random = f"{SSHFS_SOURCE_PREFIX}{uuid.uuid4().hex}"
         self._name = self._random
         # The prefixes served so far, numbering each sshfs's source, and
@@ -976,6 +977,7 @@ class MachineMounts:
         prefix and unmounts it before serving it again."""
         self._seen = None
         for prefix, (pipe, task, _, source) in self._served.items():
+            self._cut.add(source)
             self._end(prefix, pipe, task, source, quiet=True)
 
     async def close(self) -> None:
@@ -1208,7 +1210,7 @@ class MachineMounts:
         ended = [
             p
             for p, (_, task, _, source) in self._served.items()
-            if task.done() or source in self._ending
+            if task.done() or source in self._cut
         ]
         # An sshfs serving a prefix whose mounts now size their files
         # differently keeps the wrong options, so it is served again.
@@ -1516,11 +1518,7 @@ class MachineMounts:
             task (asyncio.Task[None]): the server that ended.
         """
         served = self._served.get(prefix)
-        if (
-            served is None
-            or served[1] is not task
-            or served[3] in self._ending
-        ):
+        if served is None or served[1] is not task or served[3] in self._cut:
             return
         if self._working is not None and not self._working():
             return
@@ -1701,16 +1699,18 @@ class MachineMounts:
         self._under.pop(prefix, None)
         self._sized.pop(prefix, None)
         if present.get(prefix, ("", ""))[0] == source:
-            if source in self._ending:
+            if source in self._cut:
                 await self._kill(prefix, source)
             await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
             )
-        try:
-            await self._end(prefix, pipe, task, source)
-        finally:
-            self._ending.pop(source, None)
+        if source in self._cut:
+            # Its end began as the connection went; the line never waits on
+            # it.
+            self._cut.discard(source)
+            return
+        await self._end(prefix, pipe, task, source)
 
     async def _tear_down(self, line: str, what: str) -> None:
         """Run one command of a teardown, let go after
@@ -1759,6 +1759,7 @@ class MachineMounts:
         if ending is None:
             ending = asyncio.create_task(self._stop(prefix, pipe, task, quiet))
             self._ending[source] = ending
+            ending.add_done_callback(lambda _: self._ending.pop(source, None))
         return ending
 
     async def _stop(

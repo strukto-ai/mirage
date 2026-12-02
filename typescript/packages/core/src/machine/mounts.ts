@@ -1494,7 +1494,8 @@ export class MachineMounts {
       }
       await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
     }
-    await this.end(prefix, entry)
+    // A cut server's end began as the connection went; the line never waits on it.
+    if (!entry.cut) await this.end(prefix, entry)
   }
 
   /**

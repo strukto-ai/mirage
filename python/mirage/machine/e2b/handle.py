@@ -839,9 +839,13 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         reader = asyncio.StreamReader()
         head = bytearray()
         started = False
+        # Whether the reader has ended: the PTY ended or a stop closed it.
+        closed = False
 
         def on_data(data: bytes) -> None:
             nonlocal started
+            if closed:
+                return
             if started:
                 reader.feed_data(data)
                 return
@@ -876,18 +880,28 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
 
         writer = PtyWriter(pty, handle.pid, fail)
 
+        def close() -> None:
+            nonlocal closed
+            if closed:
+                return
+            closed = True
+            reader.feed_eof()
+            writer.close()
+
         async def wait() -> None:
             try:
                 await handle.wait()
             except Exception as exc:
                 logger.debug("e2b: the PTY for %r ended: %s", command, exc)
             finally:
-                reader.feed_eof()
-                writer.close()
+                close()
 
         waiter = asyncio.create_task(wait())
 
         async def stop() -> None:
+            # The reader closes first, so the server ends even when a PTY
+            # whose connection went answers neither the kill nor its wait.
+            close()
             if not waiter.done():
                 await pty.kill(handle.pid)
             await waiter

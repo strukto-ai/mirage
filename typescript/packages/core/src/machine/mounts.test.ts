@@ -2255,26 +2255,43 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
-  it('tears down every mount a lost connection left before serving it again', async () => {
-    const sandbox = new FakeMachine('ssh')
+  it.each<MountType>(['ssh', 'mirage'])(
+    'tears down every mount a lost connection left before serving it again (%s)',
+    async (mountType) => {
+      const sandbox = new FakeMachine(mountType)
+      const ws = workspace(sandbox)
+      const agent = await ws.session('agent', { profile: 'agent' })
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+      sandbox.connectionLost()
+      await until(() => sandbox.stopped.length === 2)
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      for (const [i, prefix] of ['/data', '/my notes'].entries()) {
+        const killed = sandbox.commands.indexOf(killLine(sources[i] ?? ''))
+        expect(killed).toBeGreaterThan(-1)
+        const path = `'${prefix}'`
+        expect(sandbox.commands.indexOf(`fusermount3 -uz ${path} || fusermount -uz ${path}`)).toBe(
+          killed + 1,
+        )
+        expect(sandbox.table.get(prefix)?.[0]).not.toBe(sources[i])
+      }
+      expect(sandbox.stopped).toEqual(['/data', '/my notes'])
+      expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+      await ws.close()
+    },
+  )
+
+  it('never holds the first line after a lost connection on a pipe that will not stop', async () => {
+    const sandbox = new FakeMachine('mirage')
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
-    const sources = ['/data', '/my notes'].map((p) => sandbox.table.get(p)?.[0] ?? '')
+    sandbox.hangStop = true
     sandbox.connectionLost()
-    await until(() => sandbox.stopped.length === 2)
+    const began = Date.now()
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
-    for (const [i, prefix] of ['/data', '/my notes'].entries()) {
-      const killed = sandbox.commands.indexOf(killLine(sources[i] ?? ''))
-      expect(killed).toBeGreaterThan(-1)
-      const path = `'${prefix}'`
-      expect(sandbox.commands.indexOf(`fusermount3 -uz ${path} || fusermount -uz ${path}`)).toBe(
-        killed + 1,
-      )
-      expect(sandbox.table.get(prefix)?.[0]).not.toBe(sources[i])
-    }
-    expect(sandbox.stopped).toEqual(['/data', '/my notes'])
-    expect(sandbox.served()).toEqual(['/data', '/my notes', '/data', '/my notes'])
+    expect(Date.now() - began).toBeLessThan((UNMOUNT_WAIT_SECONDS * 1000) / 2)
+    sandbox.hangStop = false
     await ws.close()
   })
 

@@ -827,7 +827,10 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       },
     })
     let head: Uint8Array | null = new Uint8Array(0)
+    // Whether the reader has ended: the PTY ended or a stop closed it.
+    let closed = false
     const onData = (data: Uint8Array): void => {
+      if (closed) return
       if (head === null) {
         feed?.enqueue(data.slice())
         return
@@ -853,6 +856,12 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       })
     }
     const writer = new PtyWriter((data) => pty.sendInput(handle.pid, data), fail)
+    const close = (): void => {
+      if (closed) return
+      closed = true
+      if (!failed) feed?.close()
+      writer.end()
+    }
     let ended = false
     const waiting = handle
       .wait()
@@ -864,10 +873,12 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
       )
       .finally(() => {
         ended = true
-        if (!failed) feed?.close()
-        writer.end()
+        close()
       })
+    // The reader closes first, so the server ends even when a PTY whose
+    // connection went answers neither the kill nor its wait.
     const stop = async (): Promise<void> => {
+      close()
       if (!ended) await pty.kill(handle.pid)
       await waiting
     }
