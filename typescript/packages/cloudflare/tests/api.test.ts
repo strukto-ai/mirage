@@ -364,6 +364,12 @@ describe('the server API in workerd', () => {
     })
     expect(named.status).toBe(400)
     expect(JSON.stringify(named.json)).toContain("runtime 'quickjs' does not run on Cloudflare")
+    const python = await call('POST', '/v1/workspaces', {
+      id: 'pyodide',
+      config: { ...config, machines: { py: { provider: 'in_process', runtime: 'pyodide' } } },
+    })
+    expect(python.status).toBe(400)
+    expect(JSON.stringify(python.json)).toContain("runtime 'pyodide' does not run on Cloudflare")
     const remote = await call('POST', '/v1/workspaces', {
       id: 'remote',
       config: {

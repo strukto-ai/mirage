@@ -25,8 +25,9 @@ import { refuseUnseenAddresses, watchNetwork } from '@struktoai/mirage-core/io/w
 import { withinRequest } from '@struktoai/mirage-core/io/web/request'
 import { MachineHandle } from '@struktoai/mirage-core/machine/handle'
 import { Runtime } from '@struktoai/mirage-core/runtime/base'
-import { IN_PROCESS, REMOTE } from '@struktoai/mirage-core/runtime/constants'
-import { runtimeClass, type MachineSpec } from '@struktoai/mirage-core/runtime/table'
+import { JsRuntime } from '@struktoai/mirage-core/runtime/js/base'
+import { REMOTE } from '@struktoai/mirage-core/runtime/constants'
+import { RUNTIME_HINTS, type MachineSpec } from '@struktoai/mirage-core/runtime/table'
 import type { BaseVFS } from '@struktoai/mirage-core/vfs/base'
 import { VFSConfigError } from '@struktoai/mirage-core/vfs/errors'
 import { CONFIG_SCHEMAS } from '@struktoai/mirage-core/vfs/registry'
@@ -54,24 +55,17 @@ import type { ServerHost } from '@struktoai/mirage-server/routes'
 import './monty.ts'
 import { buildVfs, knownVfsNames } from './vfs/registry.ts'
 
-/**
- * Refuse QuickJS, which would run on the isolate's only thread: a script that
- * never calls the host runs there until Cloudflare's CPU limit ends the
- * request, holding every workspace in the isolate.
- */
+// What a config naming an engine the node and browser hosts register is told on a Worker.
+RUNTIME_HINTS.quickjs =
+  "runtime 'quickjs' does not run on Cloudflare Workers: a script that never calls the host " +
+  'would hold the isolate'
+RUNTIME_HINTS.pyodide =
+  "runtime 'pyodide' does not run on Cloudflare Workers: it reaches the workspace only from a " +
+  'worker thread, which Workers lack'
+
+/** Refuse a QuickJS runtime a host built itself, which a Worker could not run. */
 function refuseQuickJs(spec: MachineSpec): void {
-  const quickjs =
-    spec instanceof Runtime
-      ? spec instanceof runtimeClass('quickjs')
-      : !(spec instanceof MachineHandle) &&
-        spec.provider === IN_PROCESS &&
-        spec.runtime === 'quickjs'
-  if (quickjs) {
-    throw new Error(
-      "runtime 'quickjs' does not run on Cloudflare Workers: a script that never calls the " +
-        'host would hold the isolate',
-    )
-  }
+  if (spec instanceof JsRuntime) throw new Error(RUNTIME_HINTS.quickjs)
 }
 
 /**

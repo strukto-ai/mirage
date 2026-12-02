@@ -72,9 +72,10 @@ curl -s localhost:8787 -d '{"command": "seq 1 100 | sort -rn | head -3"}'
   runaway loop cannot block the Worker.
 - `node` is refused: QuickJS would block the Worker until Cloudflare's CPU
   limit.
+- A `pyodide` machine is refused: Pyodide reaches the workspace only from a
+  worker thread, which a Worker lacks.
 - Import other core modules by subpath, such as
-  `@struktoai/mirage-core/vfs/registry`. The package root pulls in Pyodide,
-  which a Worker bundle cannot resolve.
+  `@struktoai/mirage-core/vfs/registry`.
 
 ## Serve the server API
 

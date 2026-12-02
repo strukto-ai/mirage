@@ -135,6 +135,11 @@ it('keeps the officecli help catalog out of mirage_rs.wasm', () => {
   }
 })
 
-it('ships no QuickJS', () => {
+it('ships neither QuickJS nor Pyodide, which a Worker cannot run', () => {
   expect([...files.keys()].some((name) => name.includes('qjs'))).toBe(false)
+  const script = readFileSync(join(outdir, 'corpus.js'), 'latin1')
+  expect(script).toContain('__name(this, "MontyRuntime")')
+  for (const engine of ['QuickJsRuntime', 'PyodideRuntime']) {
+    expect(script).not.toContain(`__name(this, "${engine}")`)
+  }
 })

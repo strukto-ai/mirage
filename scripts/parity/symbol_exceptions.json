@@ -2018,6 +2018,11 @@
     "isCommandScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin.",
     "isSessionScoped": "The type guard that reads the brand, TypeScript's stand-in for Python's isinstance check on the mixin."
    }
+  },
+  "runtime/table": {
+   "typescript_only": {
+    "ENGINE_RUNTIMES": "The in-process engines the node and browser hosts register through runtime/engines (see the layout exception for runtime/engines); Python's table builds QuickJS in and has no Pyodide."
+   }
   }
  }
 }
