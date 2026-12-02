@@ -2384,13 +2384,55 @@ async def test_a_pipe_that_will_not_stop_never_holds_the_next_line():
     ws = workspace(sandbox)
     agent = await ws.session("agent", profile="agent")
     assert (await agent.shell("python3 job.py")).exit_code == 0
+    source = sandbox.table["/data"][0]
     sandbox.hang_stop = True
     sandbox.connection_lost()
     loop = asyncio.get_running_loop()
     began = loop.time()
     assert (await agent.shell("python3 job.py")).exit_code == 0
     assert loop.time() - began < mounts.UNMOUNT_WAIT_SECONDS / 2
+    assert kill_line(source) in sandbox.commands
+    assert sandbox.table["/data"][0] != source
     sandbox.hang_stop = False
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_line_cancelled_mid_kill_leaves_the_kill_to_the_next_line():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    source = sandbox.table["/data"][0]
+    sandbox.connection_lost()
+    sandbox.hang_kill = True
+    line = asyncio.create_task(agent.shell("python3 job.py"))
+    await _until(lambda: kill_line(source) in sandbox.commands)
+    await _cancelled(line)
+    sandbox.hang_kill = False
+    sent = len(sandbox.commands)
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    later = sandbox.commands[sent:]
+    path = "'/data'"
+    assert (
+        later.index(f"fusermount3 -uz {path} || fusermount -uz {path}")
+        == later.index(kill_line(source)) + 1
+    )
+    assert sandbox.table["/data"][0] != source
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_second_lost_connection_stops_each_pipe_no_more():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.connection_lost()
+    await _until(lambda: len(sandbox.stopped) == 2)
+    sandbox.connection_lost()
+    await asyncio.sleep(0)
+    assert sandbox.stopped == ["/data", "/my notes"]
     await ws.close()
 
 

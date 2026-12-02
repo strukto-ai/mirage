@@ -90,6 +90,8 @@ class SSHMachine(MachineHandle, PipeTransportMixin):
 
     async def _ensure_connected(self) -> None:
         async with self._connect_lock:
+            if self._conn is not None and self._conn.is_closed():
+                self._disconnected()
             if self._conn is None or self._conn.is_closed():
                 await self.connect()
 

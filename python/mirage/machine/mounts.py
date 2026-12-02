@@ -977,6 +977,8 @@ class MachineMounts:
         prefix and unmounts it before serving it again."""
         self._seen = None
         for prefix, (pipe, task, _, source) in self._served.items():
+            if source in self._cut:
+                continue
             self._cut.add(source)
             self._end(prefix, pipe, task, source, quiet=True)
 
@@ -1414,6 +1416,9 @@ class MachineMounts:
         ):
             await self._reclaim(old, prefix)
         elif kind in SERVED_KINDS:
+            if old in self._cut:
+                await self._kill(prefix, old)
+                self._cut.discard(old)
             await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
@@ -1691,6 +1696,8 @@ class MachineMounts:
         answers, and a lazy unmount alone leaves it so. Each command
         is let go after ``UNMOUNT_WAIT_SECONDS``, warning. A cut server's
         end began as the connection went, and the line never waits on it.
+        A line cancelled before the kill leaves the source cut, so the next
+        serve of ``prefix`` kills it first.
 
         Args:
             prefix (str): the served mountpoint.

@@ -2286,12 +2286,28 @@ describe('MachineMounts', () => {
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
     sandbox.hangStop = true
     sandbox.connectionLost()
     const began = Date.now()
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
     expect(Date.now() - began).toBeLessThan((UNMOUNT_WAIT_SECONDS * 1000) / 2)
+    expect(sandbox.commands).toContain(killLine(source))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
     sandbox.hangStop = false
+    await ws.close()
+  })
+
+  it('stops each pipe no more on a second lost connection', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    sandbox.connectionLost()
+    await until(() => sandbox.stopped.length === 2)
+    sandbox.connectionLost()
+    await Promise.resolve()
+    expect(sandbox.stopped).toEqual(['/data', '/my notes'])
     await ws.close()
   })
 

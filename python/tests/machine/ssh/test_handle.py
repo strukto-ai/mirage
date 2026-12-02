@@ -640,6 +640,32 @@ async def test_dropped_connection_reconnects_before_next_command(monkeypatch):
     await runtime.close()
 
 
+@pytest.mark.asyncio
+async def test_a_dropped_connection_tells_the_mounts_before_reconnecting(
+    monkeypatch,
+):
+    connections: list[FakeConn] = []
+
+    async def connect(**kwargs):
+        conn = FakeConn()
+        connections.append(conn)
+        return conn
+
+    monkeypatch.setattr(asyncssh, "connect", connect)
+    runtime = FakeSSHMachine(config={"host": "box"})
+    told: list[int] = []
+    monkeypatch.setattr(
+        runtime, "_disconnected", lambda: told.append(len(connections))
+    )
+    await _line(runtime, "true")
+    assert told == []
+    connections[0].close()
+    await _line(runtime, "true")
+    assert told == [1]
+    assert len(connections) == 2
+    await runtime.close()
+
+
 async def _fake_connect(**kwargs):
     return FakeConn()
 
