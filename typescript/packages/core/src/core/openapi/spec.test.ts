@@ -487,6 +487,32 @@ describe('bodies the CLI cannot flatten', () => {
     )
   })
 
+  it('refuses a form field encoding on a body taken whole', () => {
+    const doc = items()
+    const content = at(doc, 'paths', '/items/{id}', 'put', 'requestBody', 'content')
+    const form = content['application/x-www-form-urlencoded'] as Doc
+    ;(form.schema as Doc).additionalProperties = true
+    form.encoding = { name: { style: 'form', explode: false } }
+    expect(refusal(() => buildSource(doc, ['admin']))).toBe(
+      "operations that cannot become commands: replace-item (form field 'name' sets an encoding on a body taken whole)",
+    )
+  })
+
+  it('keeps a whole form body whose fields use the default encoding', () => {
+    const doc = items()
+    const content = at(doc, 'paths', '/items/{id}', 'put', 'requestBody', 'content')
+    const form = content['application/x-www-form-urlencoded'] as Doc
+    ;(form.schema as Doc).additionalProperties = true
+    form.encoding = { name: { style: 'form' } }
+    expect(operation(doc, 'replace-item').bindings.at(-1)).toEqual({
+      key: 'body',
+      location: 'body_whole',
+      name: 'body',
+      style: null,
+      explode: false,
+    })
+  })
+
   it('puts a body with additional properties under body', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }

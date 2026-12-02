@@ -423,6 +423,30 @@ def test_a_form_body_that_is_not_an_object_is_refused(items):
     )
 
 
+def test_a_form_field_encoding_on_a_whole_body_is_refused(items):
+    form = items["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["additionalProperties"] = True
+    form["encoding"] = {"name": {"style": "form", "explode": False}}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, tags=["admin"])
+    assert str(caught.value) == (
+        "operations that cannot become commands: replace-item "
+        "(form field 'name' sets an encoding on a body taken whole)"
+    )
+
+
+def test_a_whole_form_body_without_encodings_is_kept(items):
+    form = items["paths"]["/items/{id}"]["put"]["requestBody"]["content"][
+        "application/x-www-form-urlencoded"
+    ]
+    form["schema"]["additionalProperties"] = True
+    form["encoding"] = {"name": {"style": "form"}}
+    op = _operation(items, "replace-item")
+    assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
 def test_a_body_with_additional_properties_goes_under_body(items):
     schema = items["components"]["schemas"]["Item"]
     schema["additionalProperties"] = {"type": "string"}

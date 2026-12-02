@@ -303,11 +303,25 @@ function unsendable(path: string, params: Doc[], content: Doc): string | null {
   }
   if (media !== null && isForm(media[0])) {
     for (const [prop, encoding] of Object.entries(docOf(media[1].encoding))) {
-      const [style] = styleOf({ in: 'query', ...docOf(encoding) })
+      const [style, explode] = styleOf({ in: 'query', ...docOf(encoding) })
       if (STYLES.query?.has(style) !== true) return `form field '${prop}' uses style '${style}'`
+      if ((style !== 'form' || !explode) && !flattens(docOf(media[1].schema))) {
+        return `form field '${prop}' sets an encoding on a body taken whole`
+      }
     }
   }
   return null
+}
+
+/** Whether a body's properties become the command's own keys. */
+function flattens(schema: Doc): boolean {
+  const extra = schema.additionalProperties
+  return (
+    isDoc(schema.properties) &&
+    (schema.type ?? 'object') === 'object' &&
+    (extra === undefined || extra === null || extra === false) &&
+    !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
+  )
 }
 
 function styleOf(param: Doc): [string, boolean] {
@@ -348,16 +362,9 @@ function operation(
   if (media !== null) {
     const schema = docOf(media[1].schema)
     const needed = body.required === true
-    const props = schema.properties
-    const extra = schema.additionalProperties
-    if (
-      isDoc(props) &&
-      (schema.type ?? 'object') === 'object' &&
-      (extra === undefined || extra === null || extra === false) &&
-      !['allOf', 'oneOf', 'anyOf'].some((key) => key in schema)
-    ) {
+    if (flattens(schema)) {
       const wanted = new Set(needed ? listOf(schema.required).map(textOf) : [])
-      for (const [prop, value] of Object.entries(props)) {
+      for (const [prop, value] of Object.entries(docOf(schema.properties))) {
         entries.push([prop, 'body', prop, value as JsonValue, wanted.has(prop)])
       }
     } else {

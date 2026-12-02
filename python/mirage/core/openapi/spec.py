@@ -344,10 +344,22 @@ def _unsendable(
         if schema.get("type", "object") != "object":
             return "form body that is not an object"
         for prop, encoding in ((media[1] or {}).get("encoding") or {}).items():
-            style, _ = _style_of({"in": "query", **encoding})
+            style, explode = _style_of({"in": "query", **encoding})
             if style not in STYLES["query"]:
                 return f"form field {prop!r} uses style {style!r}"
+            if (style, explode) != ("form", True) and not _flattens(schema):
+                return f"form field {prop!r} sets an encoding on a body taken whole"
     return None
+
+
+def _flattens(schema: Mapping[str, Any]) -> bool:
+    """Whether a body's properties become the command's own keys."""
+    return (
+        isinstance(schema.get("properties"), dict)
+        and schema.get("type", "object") == "object"
+        and schema.get("additionalProperties") in (None, False)
+        and not {"allOf", "oneOf", "anyOf"} & schema.keys()
+    )
 
 
 def _style_of(param: Mapping[str, Any]) -> tuple[str, bool]:
@@ -392,17 +404,11 @@ def _operation(
     if media is not None:
         schema = (media[1] or {}).get("schema") or {}
         needed = bool(body.get("required"))
-        props = schema.get("properties")
-        if (
-            isinstance(props, dict)
-            and schema.get("type", "object") == "object"
-            and schema.get("additionalProperties") in (None, False)
-            and not {"allOf", "oneOf", "anyOf"} & schema.keys()
-        ):
+        if _flattens(schema):
             wanted = set(schema.get("required") or ()) if needed else set()
             entries += [
                 (prop, "body", prop, value, prop in wanted)
-                for prop, value in props.items()
+                for prop, value in schema["properties"].items()
             ]
         else:
             entries.append(("body", "body_whole", "body", schema, needed))
