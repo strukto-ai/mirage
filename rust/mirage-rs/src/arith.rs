@@ -356,7 +356,6 @@ enum Kind {
     Op,
     Pre,
     Post,
-    Bad,
 }
 
 /// One evaluation: the host's variables, and the writes it has made, which
@@ -631,8 +630,11 @@ impl<'t> Reader<'_, '_, '_, 't> {
     /// and anywhere else two signs (`1++2` is `1 + +2`). A name joined to a
     /// `[` takes its subscript along unread. At the end the reader stays on
     /// the last token, which an error then names. A byte that starts no
-    /// token is one of its own; an error names the text from it on, so its
-    /// width never shows.
+    /// token fails as soon as it is read, before the value it follows is
+    /// stored (`x=1+2 @` leaves x unset): after a number, a name or a
+    /// postfix operator it is an invalid operator, anywhere else (`)`
+    /// included) a missing operand. The error names the text from it on,
+    /// so its width never shows.
     fn advance(&mut self) -> Step<()> {
         let text = self.text;
         let mut pos = self.pos;
@@ -672,8 +674,12 @@ impl<'t> Reader<'_, '_, '_, 't> {
             return Ok(());
         }
         let Some(op) = operator_at(text, pos) else {
-            self.set(pos + 1, Kind::Bad, pos);
-            return Ok(());
+            let reason = if matches!(self.kind, Kind::Num | Kind::Name | Kind::Post) {
+                "syntax error: invalid arithmetic operator"
+            } else {
+                "syntax error: operand expected"
+            };
+            return Err(self.fail(reason, None));
         };
         let mut len = op.len();
         if op == b"++" || op == b"--" {
@@ -703,14 +709,6 @@ impl<'t> Reader<'_, '_, '_, 't> {
         self.kind == Kind::Op && ASSIGN_OPS.contains(&self.tok())
     }
 
-    /// The error for a token where an operator or closer belongs.
-    fn stray(&self, reason: &str) -> Box<Error> {
-        if self.kind == Kind::Bad {
-            return self.fail("syntax error: invalid arithmetic operator", None);
-        }
-        self.fail(reason, None)
-    }
-
     /// Enter one more nested operator, or stop past `MAX_NEST`, naming the
     /// whole expression as bash names a recursion it gave up on.
     fn nest(&mut self) -> Step<()> {
@@ -733,7 +731,7 @@ impl<'t> Reader<'_, '_, '_, 't> {
         }
         let value = self.comma()?;
         if self.kind != Kind::End {
-            return Err(self.stray("syntax error in expression"));
+            return Err(self.fail("syntax error in expression", None));
         }
         Ok(value)
     }
@@ -817,7 +815,7 @@ impl<'t> Reader<'_, '_, '_, 't> {
         let then = self.comma()?;
         self.skip -= usize::from(!taken);
         if !self.at(b":") {
-            return Err(self.stray("`:' expected for conditional expression"));
+            return Err(self.fail("`:' expected for conditional expression", None));
         }
         self.advance()?;
         if self.kind == Kind::End {
@@ -981,7 +979,7 @@ impl<'t> Reader<'_, '_, '_, 't> {
             self.advance()?;
             let value = self.comma()?;
             if !self.at(b")") {
-                return Err(self.stray("missing `)'"));
+                return Err(self.fail("missing `)'", None));
             }
             self.advance()?;
             return Ok(value);
@@ -1155,6 +1153,35 @@ mod tests {
         assert_eq!(
             line(b"x", &mut session),
             b"y: expression recursion level exceeded (error token is \"y\")"
+        );
+    }
+
+    #[test]
+    fn a_byte_that_starts_no_token_fails_before_the_value_it_follows_is_stored() {
+        let stored = |expression: &[u8]| -> Vec<String> {
+            let outcome = run(expression, &mut Session::default());
+            assert!(outcome.value.is_err());
+            outcome
+                .writes
+                .iter()
+                .map(|write| format!("{}={}", write.name, write.value))
+                .collect()
+        };
+        assert!(stored(b"x=1+2 @").is_empty());
+        assert!(stored(b"x=1+2\r").is_empty());
+        assert!(stored(b"x=(1) @").is_empty());
+        assert!(stored(b"x=1 || y=2 @").is_empty());
+        assert_eq!(stored(b"x=5, y=1 @"), ["x=5"]);
+        assert_eq!(stored(b"y++ @"), ["y=1"]);
+        assert_eq!(stored(b"x=1+2 z"), ["x=3"]);
+        let mut session = Session::default();
+        assert_eq!(
+            line(b"(1) @", &mut session),
+            b"(1) @: syntax error: operand expected (error token is \"@\")"
+        );
+        assert_eq!(
+            line(b"x++ @", &mut session),
+            b"x++ @: syntax error: invalid arithmetic operator (error token is \"@\")"
         );
     }
 

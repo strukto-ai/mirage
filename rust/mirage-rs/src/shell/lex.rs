@@ -1,6 +1,7 @@
-/// Blanks the grammar skips between tokens on a line.
+/// Blanks the grammar skips between tokens on a line: bash's space and
+/// tab, so a carriage return, vertical tab or form feed is part of a word.
 pub(super) fn is_blank(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\r' | 0x0b | 0x0c)
+    matches!(byte, b' ' | b'\t')
 }
 
 pub(super) fn is_space(byte: u8) -> bool {
@@ -52,7 +53,6 @@ pub(super) fn word_end(source: &[u8], at: usize) -> usize {
         if byte == b'\\' {
             match source.get(end + 1) {
                 Some(b'\n') => break,
-                Some(b'\r') if source.get(end + 2) == Some(&b'\n') => break,
                 None => {
                     end += 1;
                     break;
