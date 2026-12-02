@@ -183,15 +183,19 @@ function ownServers(document: Doc, item: Doc, op: Doc): boolean {
 }
 
 /** A referenced path item, its operations left as written so only the selected ones are expanded. */
-function pathItem(document: Doc, item: Doc): Doc {
+/** A referenced path item, its chain of references followed and its operations left as written. */
+function pathItem(document: Doc, item: Doc, seen: readonly string[] = []): Doc {
   const ref = item.$ref
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
   }
-  const target = pointer(document, ref)
-  if (!isDoc(target)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
-  const rest: Doc = {}
-  for (const [key, value] of Object.entries(item)) if (key !== '$ref') rest[key] = value
+  if (seen.includes(ref)) {
+    throw new OpenAPISpecError(`path item $ref '${seen[0] ?? ref}' refers back to itself`)
+  }
+  const found = pointer(document, ref)
+  if (!isDoc(found)) throw new OpenAPISpecError(`$ref '${ref}' is not a path item`)
+  const target = '$ref' in found ? pathItem(document, found, [...seen, ref]) : found
+  const rest = Object.fromEntries(Object.entries(item).filter(([key]) => key !== '$ref'))
   return { ...target, ...rest }
 }
 

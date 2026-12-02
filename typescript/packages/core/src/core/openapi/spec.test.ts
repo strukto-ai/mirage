@@ -255,6 +255,28 @@ describe('buildSource', () => {
     expect([op.method, op.path]).toEqual(['GET', '/health'])
   })
 
+  it('follows a path item reference chain', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      Health: { $ref: '#/components/pathItems/Check' },
+      Check: { get: { operationId: 'getHealth', summary: 'Check.' } },
+    }
+    at(doc, 'paths')['/health'] = { $ref: '#/components/pathItems/Health' }
+    expect(operation(doc, 'get-health').path).toBe('/health')
+  })
+
+  it('refuses a path item reference cycle', () => {
+    const doc = items()
+    at(doc, 'components').pathItems = {
+      A: { $ref: '#/components/pathItems/B' },
+      B: { $ref: '#/components/pathItems/A' },
+    }
+    at(doc, 'paths')['/loop'] = { $ref: '#/components/pathItems/A' }
+    expect(refusal(() => buildSource(doc))).toBe(
+      "path item $ref '#/components/pathItems/A' refers back to itself",
+    )
+  })
+
   it('puts a non-object body under body', () => {
     const op = operation(items(), 'post-items-id-tags')
     expect((op.inputSchema.properties as Doc).body).toEqual({

@@ -234,16 +234,24 @@ def _found(document: Mapping[str, Any]) -> list[_Found]:
 
 
 def _path_item(
-    document: Mapping[str, Any], item: Mapping[str, Any]
+    document: Mapping[str, Any],
+    item: Mapping[str, Any],
+    seen: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """A referenced path item, its operations left as written so only the
-    selected ones are expanded."""
+    """A referenced path item, its chain of references followed and its
+    operations left as written so only the selected ones are expanded."""
     ref = item["$ref"]
     if not isinstance(ref, str) or not ref.startswith("#/"):
         raise OpenAPISpecError(f"only local $ref is supported: {ref!r}")
+    if ref in seen:
+        raise OpenAPISpecError(
+            f"path item $ref {seen[0]!r} refers back to itself"
+        )
     target = _pointer(document, ref)
     if not isinstance(target, dict):
         raise OpenAPISpecError(f"$ref {ref!r} is not a path item")
+    if "$ref" in target:
+        target = _path_item(document, target, (*seen, ref))
     return {**target, **{k: v for k, v in item.items() if k != "$ref"}}
 
 

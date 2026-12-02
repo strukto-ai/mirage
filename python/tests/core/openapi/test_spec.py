@@ -112,6 +112,28 @@ def test_a_referenced_path_item_is_read(items):
     assert (op.method, op.path) == ("GET", "/health")
 
 
+def test_a_path_item_reference_chain_is_followed(items):
+    items["components"]["pathItems"] = {
+        "Health": {"$ref": "#/components/pathItems/Check"},
+        "Check": {"get": {"operationId": "getHealth", "summary": "Check."}},
+    }
+    items["paths"]["/health"] = {"$ref": "#/components/pathItems/Health"}
+    assert _operation(items, "get-health").path == "/health"
+
+
+def test_a_path_item_reference_cycle_is_refused(items):
+    items["components"]["pathItems"] = {
+        "A": {"$ref": "#/components/pathItems/B"},
+        "B": {"$ref": "#/components/pathItems/A"},
+    }
+    items["paths"]["/loop"] = {"$ref": "#/components/pathItems/A"}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items)
+    assert str(caught.value) == (
+        "path item $ref '#/components/pathItems/A' refers back to itself"
+    )
+
+
 def test_a_non_object_body_goes_under_body(items):
     op = _operation(items, "post-items-id-tags")
     assert op.input_schema["properties"]["body"] == {
