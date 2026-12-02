@@ -14,6 +14,7 @@
 
 import { spawn, spawnSync } from 'node:child_process'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -67,6 +68,7 @@ import {
   darwinAdminHint,
   darwinLeft,
   darwinMountTable,
+  darwinKillLine,
   darwinTableLine,
   killLine,
   mirageSource,
@@ -137,6 +139,8 @@ class FakeMachine extends MachineHandle implements PipeTransport {
   // How long the kill line takes to land.
   killMs = 0
   hang = false
+  // What happens as the next mount-table read is answered, once.
+  onTable: (() => void) | undefined = undefined
 
   constructor(
     mountType: MountType,
@@ -227,12 +231,16 @@ class FakeMachine extends MachineHandle implements PipeTransport {
       return Promise.resolve(answer('', 1, 'gone\n'))
     }
     if (line === 'cat /proc/mounts') {
-      return Promise.resolve(answer(this.rows()))
+      const rows = this.rows()
+      const hook = this.onTable
+      this.onTable = undefined
+      hook?.()
+      return Promise.resolve(answer(rows))
     }
     if (line.startsWith('cat /proc/[0-9]*/cmdline') && this.failCheck) {
       return Promise.resolve(answer('', 2))
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.killMs > 0) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.killMs > 0) {
       return new Promise((resolve) =>
         setTimeout(() => {
           this.running.delete(/ S='([^']*)' /.exec(line)?.[1] ?? '')
@@ -240,7 +248,7 @@ class FakeMachine extends MachineHandle implements PipeTransport {
         }, this.killMs),
       )
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.hangKill) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.hangKill) {
       return new Promise((_, reject) => {
         signal?.addEventListener('abort', () => {
           this.killsStopped += 1
@@ -248,10 +256,10 @@ class FakeMachine extends MachineHandle implements PipeTransport {
         })
       })
     }
-    if (line.startsWith('for p in /proc/[0-9]*') && this.failKill) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*') && this.failKill) {
       return Promise.reject(new Error('the machine went away'))
     }
-    if (line.startsWith('for p in /proc/[0-9]*')) {
+    if (line.startsWith('r=0; for p in /proc/[0-9]*')) {
       this.running.delete(/ S='([^']*)' /.exec(line)?.[1] ?? '')
     }
     if (line.startsWith('cat /proc/[0-9]*/cmdline')) {
@@ -790,6 +798,31 @@ describe('killLine', () => {
       expect(programs.map((program) => program.signalCode)).toEqual(['SIGKILL', null, null])
     } finally {
       for (const program of programs) program.kill('SIGKILL')
+    }
+  })
+})
+
+describe('darwinKillLine', () => {
+  it('fails while a program it could not kill runs, not once it is gone', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kill-'))
+    try {
+      writeFileSync(
+        join(dir, 'ps'),
+        '#!/bin/sh\n[ "$1" = -p ] && exit "$GONE"\n' + "echo '2147483646 sshfs mirage-x:/a /a'\n",
+      )
+      chmodSync(join(dir, 'ps'), 0o755)
+      symlinkSync(
+        spawnSync('/bin/sh', ['-c', 'command -v awk']).stdout.toString().trim(),
+        join(dir, 'awk'),
+      )
+      const status = (gone: string): number | null =>
+        spawnSync('/bin/sh', ['-c', darwinKillLine('mirage-x:/a')], {
+          env: { PATH: dir, GONE: gone },
+          timeout: 10_000,
+        }).status
+      expect([status('0'), status('1')]).toEqual([1, 0])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 })
@@ -1474,7 +1507,7 @@ describe('MachineMounts', () => {
     const mounted = new Map(first.table)
     const result = await ws.shell('python3 job.py', { machine: 'box2' })
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([1, FOREIGN])
-    expect(second.commands.filter((c) => c.startsWith('for p in /proc/'))).toEqual([])
+    expect(second.commands.filter((c) => c.startsWith('r=0; for p in /proc/'))).toEqual([])
     expect(first.table).toEqual(mounted)
     await ws.close()
   })
@@ -1489,7 +1522,7 @@ describe('MachineMounts', () => {
     const mounted = new Map(first.table)
     const result = await (await ws2.session('agent', { profile: 'agent' })).shell('python3 job.py')
     expect([result.exitCode, DEC.decode(result.stderr)]).toEqual([1, FOREIGN])
-    expect(second.commands.filter((c) => c.startsWith('for p in /proc/'))).toEqual([])
+    expect(second.commands.filter((c) => c.startsWith('r=0; for p in /proc/'))).toEqual([])
     expect(first.table).toEqual(mounted)
     await ws2.close()
     await ws1.close()
@@ -1970,7 +2003,7 @@ describe('MachineMounts', () => {
     const ws = workspace(sandbox)
     const agent = await ws.session('agent', { profile: 'agent' })
     const line = await endedInALine(sandbox, ws)
-    await until(() => sandbox.commands.some((c) => c.startsWith('for p in /proc/[0-9]*')))
+    await until(() => sandbox.commands.some((c) => c.startsWith('r=0; for p in /proc/[0-9]*')))
     await line.stop()
     expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
     expect(sandbox.served()).toEqual(['/data', '/my notes', '/data'])
@@ -2011,7 +2044,7 @@ describe('MachineMounts', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const line = await endedInALine(sandbox, ws)
-      await until(() => sandbox.commands.some((c) => c.startsWith('for p in /proc/[0-9]*')))
+      await until(() => sandbox.commands.some((c) => c.startsWith('r=0; for p in /proc/[0-9]*')))
       await line.stop()
       await ws.close()
       await until(() => sandbox.killsStopped === 1)
@@ -2298,6 +2331,25 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('unmounts a cut prefix once at close when its kill fails', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      sandbox.connectionLost()
+      sandbox.failKill = true
+      await ws.close()
+      expect(sandbox.commands.filter((c) => c.startsWith('fusermount3 -uz '))).toEqual([
+        "fusermount3 -uz '/data' || fusermount -uz '/data'",
+        "fusermount3 -uz '/my notes' || fusermount -uz '/my notes'",
+      ])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('tries a cut kill the machine never answered again, at close', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)
@@ -2323,6 +2375,65 @@ describe('MachineMounts', () => {
       short.mockRestore()
       warn.mockRestore()
     }
+  })
+
+  it('serves again a mount whose connection went as a line read the table', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    ws.addMount('/extra', new RAMVFS(), MountMode.WRITE)
+    sandbox.onTable = () => {
+      sandbox.connectionLost()
+    }
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.commands).toContain(killLine(source))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
+    await ws.close()
+  })
+
+  it('fails a serve whose connection went as its mount came up', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    const cut: string[] = []
+    const loseOnceServed = (): void => {
+      const row = sandbox.table.get('/data')
+      if (row === undefined) {
+        sandbox.onTable = loseOnceServed
+        return
+      }
+      cut.push(row[0])
+      sandbox.connectionLost()
+    }
+    sandbox.onTable = loseOnceServed
+    expect((await agent.shell('python3 job.py')).exitCode).not.toBe(0)
+    const [source] = cut
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.commands).toContain(killLine(source ?? ''))
+    expect(sandbox.table.get('/data')?.[0]).not.toBe(source)
+    await ws.close()
+  })
+
+  it('lets go of a cut kill when the line is aborted', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const source = sandbox.table.get('/data')?.[0] ?? ''
+    sandbox.connectionLost()
+    sandbox.hangKill = true
+    const abort = new AbortController()
+    const running = ws.shell('python3 job.py', { sessionId: 'agent', signal: abort.signal })
+    await until(() => sandbox.commands.includes(killLine(source)))
+    abort.abort()
+    await expect(running).rejects.toThrow()
+    expect(sandbox.killsStopped).toBe(1)
+    sandbox.hangKill = false
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.running.has(source)).toBe(false)
+    await ws.close()
   })
 
   it('stops each pipe no more on a second lost connection', async () => {

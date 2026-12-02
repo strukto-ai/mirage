@@ -526,17 +526,19 @@ def kill_line(source: str) -> str:
     one of its arguments, as an sshfs serving it has, reading ``/proc`` as
     ``running_line`` does, so it never kills itself. SIGKILL: what the
     server never answered can no longer land, and only the daemon's death
-    frees a program blocked on the mount.
+    frees a program blocked on the mount. It fails when a kill failed and
+    its program still runs.
 
     Args:
         source (str): the mount's source.
     """
     return (
-        "for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' "
+        "r=0; for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' "
         '<"$p/cmdline" 2>/dev/null | '
         f"S={single_quote(source.replace(chr(10), chr(1)))} awk "
         "'BEGIN { s = ENVIRON[\"S\"] } $0 == s { f = 1 } END { exit !f }' "
-        '&& kill -KILL "${p#/proc/}" 2>/dev/null; done; :'
+        '&& { kill -KILL "${p#/proc/}" 2>/dev/null || [ ! -d "$p" ] || r=1; }; '
+        'done; [ "$r" = 0 ]'
     )
 
 
@@ -548,11 +550,12 @@ def darwin_kill_line(source: str) -> str:
         source (str): the mount's source.
     """
     return (
-        "for p in $(ps -axww -o pid=,command= 2>/dev/null | "
+        "r=0; for p in $(ps -axww -o pid=,command= 2>/dev/null | "
         f"S={single_quote(source)} awk "
         '\'BEGIN { s = " " ENVIRON["S"] " " } '
-        'index(" " $0 " ", s) { print $1 }\'); '
-        'do kill -KILL "$p" 2>/dev/null; done; :'
+        'index(" " $0 " ", s) { print $1 }\'); do '
+        'kill -KILL "$p" 2>/dev/null || ! ps -p "$p" >/dev/null 2>&1 || r=1; '
+        'done; [ "$r" = 0 ]'
     )
 
 
@@ -1235,7 +1238,10 @@ class MachineMounts:
         self._looked |= set(every) | set(served) | set(self._served)
         present = await self._table()
         ended += [
-            p for p in self._served if p not in ended and p not in present
+            p
+            for p, (_, task, _, source) in self._served.items()
+            if p not in ended
+            and (task.done() or source in self._cut or p not in present)
         ]
         own = tuple(
             sorted(
@@ -1449,7 +1455,11 @@ class MachineMounts:
             while True:
                 try:
                     row = (await self._table()).get(prefix)
-                    if not task.done() and row == (source, self._kind):
+                    if (
+                        not task.done()
+                        and source not in self._cut
+                        and row == (source, self._kind)
+                    ):
                         return
                 except Exception as error:
                     diagnostic = (
@@ -1463,7 +1473,11 @@ class MachineMounts:
                             f"{prefix}: {error}; helper said: {diagnostic}"
                         ) from error
                     raise
-                if task.done() or asyncio.get_running_loop().time() > deadline:
+                if (
+                    task.done()
+                    or source in self._cut
+                    or asyncio.get_running_loop().time() > deadline
+                ):
                     failed = (
                         task.exception()
                         if task.done() and not task.cancelled()
@@ -1859,10 +1873,18 @@ class MachineMounts:
                     p: (source, self._kind)
                     for p, (_, _, _, source) in self._served.items()
                 }
+        detached = {
+            p
+            for p, (_, _, _, source) in self._served.items()
+            if present.get(p, ("", ""))[0] == source
+        }
         for prefix in list(self._served):
             await self._drop(prefix, present)
         for prefix in sorted(set(self._cut.values())):
-            stale = present.get(prefix, ("", ""))[0] in self._cut
+            stale = (
+                prefix not in detached
+                and present.get(prefix, ("", ""))[0] in self._cut
+            )
             await self._kill_cut(prefix)
             if stale:
                 await self._tear_down(

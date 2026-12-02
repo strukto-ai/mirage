@@ -821,14 +821,18 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
     const sdk = await this.ensureSdk()
     const pty = this.sandbox.pty
     let feed: ReadableStreamDefaultController<Uint8Array> | null = null
+    // Whether the reader has ended: the PTY ended, a stop closed it or its
+    // consumer cancelled it.
+    let closed = false
     const reader = new ReadableStream<Uint8Array>({
       start(controller) {
         feed = controller
       },
+      cancel() {
+        feed = null
+      },
     })
     let head: Uint8Array | null = new Uint8Array(0)
-    // Whether the reader has ended: the PTY ended or a stop closed it.
-    let closed = false
     const onData = (data: Uint8Array): void => {
       if (closed) return
       if (head === null) {

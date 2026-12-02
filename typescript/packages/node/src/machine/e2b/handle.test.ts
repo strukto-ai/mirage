@@ -988,6 +988,15 @@ describe('E2BMachine', () => {
     void pipe.stop()
     expect((await chunks.read()).done).toBe(true)
   })
+  it('kills the pty on a stop after its reader was cancelled', async () => {
+    const runtime = makeRuntime()
+    await runtime.connect()
+    const pty = FakeMachine.last.pty
+    const pipe = await runtime.openPipe('exec sshfs x y')
+    await pipe.reader.cancel()
+    await pipe.stop()
+    expect(pty.ended).toBe(true)
+  })
   it('kills a pty whose command cannot be sent', async () => {
     const runtime = makeRuntime()
     await runtime.connect()

@@ -462,14 +462,14 @@ export function darwinRunningLine(source: string): string {
  * arguments, as an sshfs serving it has, reading `/proc` as `runningLine`
  * does, so it never kills itself. SIGKILL: what the server never answered
  * can no longer land, and only the daemon's death frees a program blocked
- * on the mount.
+ * on the mount. It fails when a kill failed and its program still runs.
  */
 export function killLine(source: string): string {
   return (
-    "for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' <\"$p/cmdline\" 2>/dev/null | " +
+    "r=0; for p in /proc/[0-9]*; do tr '\\0\\n' '\\n\\001' <\"$p/cmdline\" 2>/dev/null | " +
     `S=${singleQuote(source.replaceAll('\n', '\x01'))} awk ` +
     `'BEGIN { s = ENVIRON["S"] } $0 == s { f = 1 } END { exit !f }' && ` +
-    'kill -KILL "${p#/proc/}" 2>/dev/null; done; :'
+    '{ kill -KILL "${p#/proc/}" 2>/dev/null || [ ! -d "$p" ] || r=1; }; done; [ "$r" = 0 ]'
   )
 }
 
@@ -479,11 +479,11 @@ export function killLine(source: string): string {
  */
 export function darwinKillLine(source: string): string {
   return (
-    'for p in $(ps -axww -o pid=,command= 2>/dev/null | ' +
+    'r=0; for p in $(ps -axww -o pid=,command= 2>/dev/null | ' +
     `S=${singleQuote(source)} awk ` +
     `'BEGIN { s = " " ENVIRON["S"] " " } ` +
-    `index(" " $0 " ", s) { print $1 }'); ` +
-    'do kill -KILL "$p" 2>/dev/null; done; :'
+    `index(" " $0 " ", s) { print $1 }'); do ` +
+    'kill -KILL "$p" 2>/dev/null || ! ps -p "$p" >/dev/null 2>&1 || r=1; done; [ "$r" = 0 ]'
   )
 }
 
@@ -1075,7 +1075,8 @@ export class MachineMounts {
     this.seen = null
     for (const p of [...every, ...served, ...this.served.keys()]) this.looked.add(p)
     let present = await this.table(signal)
-    for (const p of this.served.keys()) if (!ended.includes(p) && !present.has(p)) ended.push(p)
+    for (const [p, entry] of this.served)
+      if (!ended.includes(p) && (entry.ended || !present.has(p))) ended.push(p)
     const own = [...every]
       .filter(
         (p) =>
@@ -1116,7 +1117,7 @@ export class MachineMounts {
     const dropped = [...this.served.keys()].filter(
       (p) => !wanted.includes(p) || ended.includes(p) || resized.includes(p),
     )
-    for (const prefix of dropped) await this.drop(prefix, present)
+    for (const prefix of dropped) await this.drop(prefix, present, signal)
     // What a drop unmounted is gone from the machine: a prefix served again
     // records what is under it now, not its old sshfs.
     if (dropped.length > 0) present = await this.table(signal)
@@ -1231,7 +1232,7 @@ export class MachineMounts {
   ): Promise<void> {
     this.under.set(prefix, JSON.stringify(present.get(prefix) ?? null))
     const [old, kind] = present.get(prefix) ?? ['', '']
-    await this.killCut(prefix)
+    await this.killCut(prefix, signal)
     if (SERVED_KINDS.has(kind) && this.ours(old, prefix) && !this.sources.has(old))
       await this.reclaim(old, prefix, signal)
     else if (SERVED_KINDS.has(kind))
@@ -1482,18 +1483,20 @@ export class MachineMounts {
    * lazy unmount alone leaves it so. Each command is let go
    * after `UNMOUNT_WAIT_SECONDS`, warning. A cut server's end began as the
    * connection went, and the line never waits on it. A kill not gone
-   * through leaves the source cut for the next serve of `prefix` or close.
+   * through, or one `signal` stopped, leaves the source cut for the next
+   * serve of `prefix` or close.
    */
   private async drop(
     prefix: string,
     present: ReadonlyMap<string, [string, string]>,
+    signal?: AbortSignal,
   ): Promise<void> {
     const entry = this.served.get(prefix)
     if (entry === undefined) return
     this.served.delete(prefix)
     this.under.delete(prefix)
     this.sized.delete(prefix)
-    if (entry.cut) await this.killCut(prefix)
+    if (entry.cut) await this.killCut(prefix, signal)
     if (present.get(prefix)?.[0] === entry.source)
       await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
     if (!entry.cut) await this.end(prefix, entry)
@@ -1505,16 +1508,18 @@ export class MachineMounts {
    *
    * @param prefix the served mountpoint, for the warning.
    * @param source the sshfs's source.
+   * @param signal the line's abort signal, which stops the wait.
    * @returns whether the kill went through.
    */
-  private async kill(prefix: string, source: string): Promise<boolean> {
+  private async kill(prefix: string, source: string, signal?: AbortSignal): Promise<boolean> {
     const what = `killing the ${this.program} for ${prefix}`
-    const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
+    const deadline = mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000))
     try {
       const killed = await abortable(this.run(this.killLine(source), deadline), deadline)
       if (killed.exitCode === 0) return true
       console.warn(`${this.provider}: ${what} failed: ${said(killed.stderr)}`)
     } catch (err) {
+      signal?.throwIfAborted()
       console.warn(`${this.provider}: ${what} failed:`, err)
     }
     return false
@@ -1527,10 +1532,12 @@ export class MachineMounts {
    * Mirrors Python's `MachineMounts._kill_cut`.
    *
    * @param prefix the served mountpoint.
+   * @param signal the line's abort signal, which leaves what is not killed
+   *   yet to the next serve or close.
    */
-  private async killCut(prefix: string): Promise<void> {
+  private async killCut(prefix: string, signal?: AbortSignal): Promise<void> {
     for (const [source, at] of [...this.cut]) {
-      if (at === prefix && (await this.kill(prefix, source))) this.cut.delete(source)
+      if (at === prefix && (await this.kill(prefix, source, signal))) this.cut.delete(source)
     }
   }
 
@@ -1602,9 +1609,12 @@ export class MachineMounts {
         ])
       }
     }
+    const detached = new Set(
+      [...this.served].filter(([p, entry]) => present.get(p)?.[0] === entry.source).map(([p]) => p),
+    )
     for (const prefix of [...this.served.keys()]) await this.drop(prefix, present)
     for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints)) {
-      const stale = this.cut.has(present.get(prefix)?.[0] ?? '')
+      const stale = !detached.has(prefix) && this.cut.has(present.get(prefix)?.[0] ?? '')
       await this.killCut(prefix)
       if (stale)
         await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)

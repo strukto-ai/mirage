@@ -25,6 +25,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 
 import pytest
 
@@ -59,6 +60,7 @@ from mirage.machine.handle import MachineHandle
 from mirage.machine.mixin import PipeTransportMixin
 from mirage.machine.mounts import (
     darwin_admin_hint,
+    darwin_kill_line,
     darwin_left,
     darwin_mount_table,
     darwin_table_line,
@@ -167,6 +169,8 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
         self.hang_stop = False
         self.hang_unmount = False
         self.hang_table = False
+        # What happens as the next mount-table read is answered, once.
+        self.on_table: Callable[[], None] | None = None
         # Kills that never answered and were let go, and what a cancelled
         # one waits on as it unwinds, as a machine line stopping its run does.
         self.kills_stopped = 0
@@ -215,19 +219,23 @@ class FakeMachine(MachineHandle, PipeTransportMixin):
             return RunAnswer(1, b"", b"gone\n")
         if line == "cat /proc/mounts":
             await asyncio.sleep(0)
-            return RunAnswer(0, self.rows().encode())
-        if line.startswith("for p in /proc/[0-9]*") and self.kill_seconds:
+            rows = self.rows().encode()
+            hook, self.on_table = self.on_table, None
+            if hook is not None:
+                hook()
+            return RunAnswer(0, rows)
+        if line.startswith("r=0; for p in /proc/[0-9]*") and self.kill_seconds:
             await asyncio.sleep(self.kill_seconds)
-        if line.startswith("for p in /proc/[0-9]*") and self.hang_kill:
+        if line.startswith("r=0; for p in /proc/[0-9]*") and self.hang_kill:
             try:
                 await asyncio.Event().wait()
             finally:
                 if self.unwind is not None:
                     await self.unwind.wait()
                 self.kills_stopped += 1
-        if line.startswith("for p in /proc/[0-9]*") and self.fail_kill:
+        if line.startswith("r=0; for p in /proc/[0-9]*") and self.fail_kill:
             raise RuntimeError("the machine went away")
-        if line.startswith("for p in /proc/[0-9]*"):
+        if line.startswith("r=0; for p in /proc/[0-9]*"):
             self.running.discard(
                 next(w[2:] for w in shlex.split(line) if w.startswith("S="))
             )
@@ -590,6 +598,28 @@ def test_the_kill_line_kills_only_a_program_carrying_the_source():
             program.wait()
             assert program.stdout is not None
             program.stdout.close()
+
+
+# A kill that fails fails the line while its program still runs, and not
+# once the program is gone.
+def test_the_kill_line_fails_while_a_program_it_could_not_kill_runs(tmp_path):
+    fake = tmp_path / "ps"
+    fake.write_text(
+        '#!/bin/sh\n[ "$1" = -p ] && exit "$GONE"\n'
+        "echo '2147483646 sshfs mirage-x:/a /a'\n"
+    )
+    fake.chmod(0o755)
+    os.symlink(shutil.which("awk"), tmp_path / "awk")
+
+    def status(gone: str) -> int:
+        return subprocess.run(
+            ["/bin/sh", "-c", darwin_kill_line("mirage-x:/a")],
+            env={"PATH": str(tmp_path), "GONE": gone},
+            check=False,
+            timeout=10,
+        ).returncode
+
+    assert [status("0"), status("1")] == [1, 0]
 
 
 # With no process to read, the line cannot tell rather than answer that
@@ -1485,7 +1515,9 @@ async def test_another_machine_entrys_live_sshfs_on_the_sandbox_is_refused():
     mounted = dict(first.table)
     result = await ws.shell("python3 job.py", machine="box2")
     assert (result.exit_code, await result.stderr_str()) == (1, FOREIGN)
-    assert not [c for c in second.commands if c.startswith("for p in /proc/")]
+    assert not [
+        c for c in second.commands if c.startswith("r=0; for p in /proc/")
+    ]
     assert first.table == mounted
     await ws.close()
 
@@ -1503,7 +1535,9 @@ async def test_the_live_sshfs_of_a_workspace_whose_id_starts_alike_is_refused():
         "python3 job.py"
     )
     assert (result.exit_code, await result.stderr_str()) == (1, FOREIGN)
-    assert not [c for c in second.commands if c.startswith("for p in /proc/")]
+    assert not [
+        c for c in second.commands if c.startswith("r=0; for p in /proc/")
+    ]
     assert first.table == mounted
     await ws2.close()
     await ws1.close()
@@ -2042,7 +2076,9 @@ async def test_the_next_line_runs_while_an_ended_servers_kill_is_unanswered():
     agent = await ws.session("agent", profile="agent")
     line = await _ended_in_a_line(sandbox, agent)
     await _until(
-        lambda: any(c.startswith("for p in /proc/") for c in sandbox.commands)
+        lambda: any(
+            c.startswith("r=0; for p in /proc/") for c in sandbox.commands
+        )
     )
     await _cancelled(line)
     assert (await agent.shell("python3 job.py")).exit_code == 0
@@ -2078,7 +2114,9 @@ async def test_an_unanswered_kill_is_let_go_quietly_when_the_mounts_close(
     agent = await ws.session("agent", profile="agent")
     line = await _ended_in_a_line(sandbox, agent)
     await _until(
-        lambda: any(c.startswith("for p in /proc/") for c in sandbox.commands)
+        lambda: any(
+            c.startswith("r=0; for p in /proc/") for c in sandbox.commands
+        )
     )
     await _cancelled(line)
     await ws.close()
@@ -2465,6 +2503,23 @@ async def test_a_cut_kill_the_machine_never_answered_is_tried_again(
 
 
 @pytest.mark.asyncio
+async def test_close_unmounts_a_cut_prefix_once_when_its_kill_fails():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    sandbox.connection_lost()
+    sandbox.fail_kill = True
+    await ws.close()
+    unmounted = [
+        shlex.split(c)[2]
+        for c in sandbox.commands
+        if c.startswith("fusermount3 -uz ")
+    ]
+    assert unmounted == ["/data", "/my notes"]
+
+
+@pytest.mark.asyncio
 async def test_a_kill_let_go_at_its_deadline_is_not_waited_out(monkeypatch):
     monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
     sandbox = FakeMachine("ssh")
@@ -2479,6 +2534,45 @@ async def test_a_kill_let_go_at_its_deadline_is_not_waited_out(monkeypatch):
     sandbox.unwind.set()
     await _until(lambda: sandbox.kills_stopped >= 2)
     sandbox.hang_kill = False
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_lost_while_a_line_reads_the_table_serves_again():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    source = sandbox.table["/data"][0]
+    ws.add_mount("/extra", RAMVFS(), mode=MountMode.WRITE)
+    sandbox.on_table = sandbox.connection_lost
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert kill_line(source) in sandbox.commands
+    assert sandbox.table["/data"][0] != source
+    await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_connection_lost_as_a_mount_comes_up_fails_its_serve():
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+
+    cut: list[str] = []
+
+    def lose_once_served():
+        if "/data" in sandbox.table:
+            cut.append(sandbox.table["/data"][0])
+            sandbox.connection_lost()
+        else:
+            sandbox.on_table = lose_once_served
+
+    sandbox.on_table = lose_once_served
+    assert (await agent.shell("python3 job.py")).exit_code != 0
+    [source] = cut
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert kill_line(source) in sandbox.commands
+    assert sandbox.table["/data"][0] != source
     await ws.close()
 
 
