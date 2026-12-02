@@ -47,6 +47,12 @@ def test_timestamps_stay_strings(text: str):
     assert parse_yaml(f"at: {text}") == {"at": text}
 
 
+@pytest.mark.parametrize("text", ["a: [1, 2", "a: '\ud800'"])
+def test_unreadable_text_raises_yaml_error(text: str):
+    with pytest.raises(yaml.YAMLError):
+        parse_yaml(text)
+
+
 @pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")
 def test_parse_runs_on_libyaml():
     assert issubclass(_YamlLoader, yaml.cyaml.CParser)
