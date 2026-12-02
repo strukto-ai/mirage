@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 
@@ -45,7 +45,7 @@ export async function generate(
   document?: Record<string, unknown>,
 ): Promise<string> {
   const parsed =
-    document ?? (/^https?:\/\//.test(spec) ? undefined : loadDocument(readFileSync(spec, 'utf8')))
+    document ?? (/^https?:\/\//.test(spec) ? undefined : loadDocument(await readFile(spec, 'utf8')))
   // Only the operations are kept; base_url comes from the install config.
   const cli = await openapiCli({ spec, base_url: 'http://localhost', tags, operations }, parsed)
   return `import { buildCli } from '@struktoai/mirage-core/commands/cli/openapi/build'
@@ -76,6 +76,6 @@ if (entrypoint !== undefined && import.meta.url === pathToFileURL(entrypoint).hr
     throw new Error('--name, --spec and --out are required')
   }
   const text = await generate(values.name, values.spec, values.tag ?? null, values.operation ?? null)
-  writeFileSync(values.out, text)
+  await writeFile(values.out, text)
   console.log(`wrote ${values.out}`)
 }
