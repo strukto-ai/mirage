@@ -697,6 +697,9 @@ class MachineMounts:
         # with its prefix, until its kill went through.
         self._ending: dict[str, asyncio.Task[None]] = {}
         self._cut: dict[str, str] = {}
+        # Each dropped prefix whose unmount has not gone through, with the
+        # source it unmounts, which close unmounts if still on top.
+        self._detach: dict[str, str] = {}
         self._random = f"{SSHFS_SOURCE_PREFIX}{uuid.uuid4().hex}"
         self._name = self._random
         # The prefixes served so far, numbering each sshfs's source, and
@@ -1755,7 +1758,8 @@ class MachineMounts:
         is let go after ``UNMOUNT_WAIT_SECONDS``, warning. A cut server's
         end began as the connection went, and the line never waits on it.
         A kill not gone through, the line cancelled or the machine silent,
-        leaves the source cut for the next serve of ``prefix`` or close.
+        leaves the source cut for the next serve of ``prefix`` or close; an
+        unmount not gone through is left to close.
 
         Args:
             prefix (str): the served mountpoint.
@@ -1768,20 +1772,25 @@ class MachineMounts:
         if cut:
             await self._kill_cut(prefix)
         if present.get(prefix, ("", ""))[0] == source:
-            await self._tear_down(
+            self._detach[prefix] = source
+            if await self._tear_down(
                 self._unmount_line(prefix),
                 f"unmounting {prefix} in the machine",
-            )
+            ):
+                self._detach.pop(prefix, None)
         if not cut:
             await self._end(prefix, pipe, task, source)
 
-    async def _tear_down(self, line: str, what: str) -> None:
+    async def _tear_down(self, line: str, what: str) -> bool:
         """Run one command of a teardown, let go after
         ``UNMOUNT_WAIT_SECONDS``, warning when it fails.
 
         Args:
             line (str): the command.
             what (str): what it does, for the warning.
+
+        Returns:
+            bool: whether it went through.
         """
         try:
             done = await self._let_go(self._run(line))
@@ -1789,11 +1798,12 @@ class MachineMounts:
             logger.warning(
                 "%s: %s failed", self._provider, what, exc_info=True
             )
-            return
+            return False
         if done.exit_code != 0:
             logger.warning(
                 "%s: %s failed: %s", self._provider, what, said(done.stderr)
             )
+        return done.exit_code == 0
 
     def _end(
         self,
@@ -1857,7 +1867,7 @@ class MachineMounts:
 
     async def _unmount(self) -> None:
         present: dict[str, tuple[str, str]] = {}
-        if self._served or self._cut:
+        if self._served or self._cut or self._detach:
             try:
                 present = await self._let_go(self._table())
             except Exception:
@@ -1867,12 +1877,21 @@ class MachineMounts:
                     self._provider,
                     exc_info=True,
                 )
-                present = {
-                    p: (source, self._kind) for source, p in self._cut.items()
-                } | {
-                    p: (source, self._kind)
-                    for p, (_, _, _, source) in self._served.items()
-                }
+                present = (
+                    {
+                        p: (source, self._kind)
+                        for p, source in self._detach.items()
+                    }
+                    | {
+                        p: (source, self._kind)
+                        for source, p in self._cut.items()
+                    }
+                    | {
+                        p: (source, self._kind)
+                        for p, (_, _, _, source) in self._served.items()
+                    }
+                )
+        pending = dict(self._detach)
         detached = {
             p
             for p, (_, _, _, source) in self._served.items()
@@ -1887,8 +1906,19 @@ class MachineMounts:
             )
             await self._kill_cut(prefix)
             if stale:
+                detached.add(prefix)
                 await self._tear_down(
                     self._unmount_line(prefix),
                     f"unmounting {prefix} in the machine",
                 )
+        for prefix, source in sorted(pending.items()):
+            if (
+                prefix not in detached
+                and present.get(prefix, ("", ""))[0] == source
+            ):
+                await self._tear_down(
+                    self._unmount_line(prefix),
+                    f"unmounting {prefix} in the machine",
+                )
+        self._detach.clear()
         self._seen = None

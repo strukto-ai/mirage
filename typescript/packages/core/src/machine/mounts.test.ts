@@ -2331,6 +2331,30 @@ describe('MachineMounts', () => {
     await ws.close()
   })
 
+  it('finishes at close an unmount a line let go', async () => {
+    const sandbox = new FakeMachine('ssh')
+    const ws = workspace(sandbox)
+    const agent = await ws.session('agent', { profile: 'agent' })
+    expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    const short = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => timeout(ms === UNMOUNT_WAIT_SECONDS * 1000 ? 50 : ms))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      await ws.unmount('/my notes')
+      sandbox.hangUnmount = true
+      expect((await agent.shell('python3 job.py')).exitCode).toBe(0)
+      expect(sandbox.table.has('/my notes')).toBe(true)
+      sandbox.hangUnmount = false
+      await ws.close()
+      expect([...sandbox.table.keys()]).toEqual([])
+    } finally {
+      short.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
   it('unmounts a cut prefix once at close when its kill fails', async () => {
     const sandbox = new FakeMachine('ssh')
     const ws = workspace(sandbox)

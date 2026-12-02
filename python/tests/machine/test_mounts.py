@@ -2520,6 +2520,22 @@ async def test_close_unmounts_a_cut_prefix_once_when_its_kill_fails():
 
 
 @pytest.mark.asyncio
+async def test_close_finishes_an_unmount_a_line_let_go(monkeypatch):
+    monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
+    sandbox = FakeMachine("ssh")
+    ws = workspace(sandbox)
+    agent = await ws.session("agent", profile="agent")
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    await ws.unmount("/my notes")
+    sandbox.hang_unmount = True
+    assert (await agent.shell("python3 job.py")).exit_code == 0
+    assert "/my notes" in sandbox.table
+    sandbox.hang_unmount = False
+    await ws.close()
+    assert sandbox.table == {}
+
+
+@pytest.mark.asyncio
 async def test_a_kill_let_go_at_its_deadline_is_not_waited_out(monkeypatch):
     monkeypatch.setattr(mounts, "UNMOUNT_WAIT_SECONDS", 0.05)
     sandbox = FakeMachine("ssh")

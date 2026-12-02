@@ -606,6 +606,9 @@ export class MachineMounts {
   // Each source a lost connection cut, with its prefix, until its kill went
   // through.
   private readonly cut = new Map<string, string>()
+  // Each dropped prefix whose unmount has not gone through, with the source
+  // it unmounts, which close unmounts if still on top.
+  private readonly detach = new Map<string, string>()
   // When each served sshfs source's mount began keeping answers, so a change
   // made before it is not waited out.
   private since = new Map<string, number>()
@@ -1484,7 +1487,8 @@ export class MachineMounts {
    * after `UNMOUNT_WAIT_SECONDS`, warning. A cut server's end began as the
    * connection went, and the line never waits on it. A kill not gone
    * through, or one `signal` stopped, leaves the source cut for the next
-   * serve of `prefix` or close.
+   * serve of `prefix` or close; an unmount not gone through is left to
+   * close.
    */
   private async drop(
     prefix: string,
@@ -1497,8 +1501,11 @@ export class MachineMounts {
     this.under.delete(prefix)
     this.sized.delete(prefix)
     if (entry.cut) await this.killCut(prefix, signal)
-    if (present.get(prefix)?.[0] === entry.source)
-      await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
+    if (present.get(prefix)?.[0] === entry.source) {
+      this.detach.set(prefix, entry.source)
+      if (await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`))
+        this.detach.delete(prefix)
+    }
     if (!entry.cut) await this.end(prefix, entry)
   }
 
@@ -1548,17 +1555,19 @@ export class MachineMounts {
    * @param line the command.
    * @param what what it does, for the warning.
    * @param signal the line's, whose abort propagates.
+   * @returns whether it went through.
    */
-  private async tearDown(line: string, what: string, signal?: AbortSignal): Promise<void> {
+  private async tearDown(line: string, what: string, signal?: AbortSignal): Promise<boolean> {
     const deadline = mergeSignals(signal, AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000))
     try {
       const done = await abortable(this.run(line, deadline), deadline)
-      if (done.exitCode !== 0)
-        console.warn(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
+      if (done.exitCode === 0) return true
+      console.warn(`${this.provider}: ${what} failed: ${said(done.stderr)}`)
     } catch (err) {
       signal?.throwIfAborted()
       console.warn(`${this.provider}: ${what} failed:`, err)
     }
+    return false
   }
 
   /**
@@ -1588,7 +1597,7 @@ export class MachineMounts {
 
   private async unmount(): Promise<void> {
     let present = new Map<string, [string, string]>()
-    if (this.served.size > 0 || this.cut.size > 0) {
+    if (this.served.size > 0 || this.cut.size > 0 || this.detach.size > 0) {
       try {
         const deadline = AbortSignal.timeout(UNMOUNT_WAIT_SECONDS * 1000)
         present = await abortable(this.table(deadline), deadline)
@@ -1598,6 +1607,10 @@ export class MachineMounts {
           err,
         )
         present = new Map([
+          ...[...this.detach].map(([p, source]): [string, [string, string]] => [
+            p,
+            [source, this.kind],
+          ]),
           ...[...this.cut].map(([source, p]): [string, [string, string]] => [
             p,
             [source, this.kind],
@@ -1609,6 +1622,7 @@ export class MachineMounts {
         ])
       }
     }
+    const pending = [...this.detach].sort(([a], [b]) => compareCodePoints(a, b))
     const detached = new Set(
       [...this.served].filter(([p, entry]) => present.get(p)?.[0] === entry.source).map(([p]) => p),
     )
@@ -1616,9 +1630,16 @@ export class MachineMounts {
     for (const prefix of [...new Set(this.cut.values())].sort(compareCodePoints)) {
       const stale = !detached.has(prefix) && this.cut.has(present.get(prefix)?.[0] ?? '')
       await this.killCut(prefix)
-      if (stale)
+      if (stale) {
+        detached.add(prefix)
+        await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
+      }
+    }
+    for (const [prefix, source] of pending) {
+      if (!detached.has(prefix) && present.get(prefix)?.[0] === source)
         await this.tearDown(this.unmountLine(prefix), `unmounting ${prefix} in the machine`)
     }
+    this.detach.clear()
     this.seen = null
   }
 }
