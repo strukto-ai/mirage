@@ -43,7 +43,7 @@ refused; see [What a spec must hold](#what-a-spec-must-hold).
 
 | Config | Meaning |
 | --- | --- |
-| `spec` | the spec's http(s) URL; in YAML also a path to a JSON or YAML file |
+| `spec` | the spec's http(s) URL; in YAML also a path to a JSON or YAML file, read beside the YAML file when relative |
 | `base_url` | every request goes here plus the operation's path; the spec's `servers` are never used |
 | `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
 | `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |

@@ -35,6 +35,7 @@ from mirage.cache.index.config import IndexConfig, RedisIndexConfig
 from mirage.commands.cli import mcp, openapi
 from mirage.commands.cli.constants import SOURCE_CLIS
 from mirage.commands.cli.mcp.constants import NAME as MCP_CLI
+from mirage.commands.cli.openapi.constants import NAME as OPENAPI_CLI
 from mirage.commands.cli.specs import cli_spec_for
 from mirage.commands.cli.types import CLI, placement_error
 from mirage.commands.spec.types import CommandSpec
@@ -493,6 +494,7 @@ def _absolutize_scripts(raw: dict[str, Any], base: Path) -> None:
             if isinstance(block, dict):
                 _absolutize_script_key(block, base)
                 _absolutize_code_ref(block, "cli", base)
+                _absolutize_spec(block, base)
     mounts = raw.get("mounts")
     if isinstance(mounts, dict):
         for block in mounts.values():
@@ -528,6 +530,25 @@ def _absolutize_script_key(entry: dict[str, Any], base: Path) -> None:
         and not Path(script.strip()).is_absolute()
     ):
         entry["script"] = str(base / script.strip())
+
+
+def _absolutize_spec(entry: dict[str, Any], base: Path) -> None:
+    """Rebase a ``cli: openapi`` entry's relative spec path onto ``base``.
+
+    Args:
+        entry (dict[str, Any]): a ``clis`` entry, mutated in place.
+        base (Path): directory containing the config file.
+    """
+    config = entry.get("config")
+    if entry.get("cli") != OPENAPI_CLI or not isinstance(config, dict):
+        return
+    spec = config.get("spec")
+    if (
+        isinstance(spec, str)
+        and not spec.startswith(("http://", "https://"))
+        and not Path(spec).is_absolute()
+    ):
+        config["spec"] = str(base / spec)
 
 
 def _absolutize_code_ref(entry: dict[str, Any], key: str, base: Path) -> None:

@@ -82,7 +82,12 @@ describe('absolutizeScripts', () => {
         '/pkg': { vfs: 'my-pkg/backends:WikiVFS' },
         '/ram': { vfs: 'ram' },
       },
-      clis: { tally: { cli: '../tools/tally.mjs:TALLY', machine: 'in_process' } },
+      clis: {
+        tally: { cli: '../tools/tally.mjs:TALLY', machine: 'in_process' },
+        local: { cli: 'openapi', config: { spec: './specs/api.yaml' } },
+        pinned: { cli: 'openapi', config: { spec: '/etc/api.yaml' } },
+        remote: { cli: 'openapi', config: { spec: 'https://api.example.com/openapi.json' } },
+      },
     }
     absolutizeScripts(raw, '/srv/deploy')
     const mounts = raw.mounts as Record<string, { vfs: string }>
@@ -91,6 +96,12 @@ describe('absolutizeScripts', () => {
     expect(mounts['/pkg']?.vfs).toBe('my-pkg/backends:WikiVFS')
     expect(mounts['/ram']?.vfs).toBe('ram')
     expect(clis.tally?.cli).toBe('/srv/tools/tally.mjs:TALLY')
+    const specs = raw.clis as Record<string, { config?: { spec: string } }>
+    expect(['local', 'pinned', 'remote'].map((name) => specs[name]?.config?.spec)).toEqual([
+      '/srv/deploy/specs/api.yaml',
+      '/etc/api.yaml',
+      'https://api.example.com/openapi.json',
+    ])
   })
 
   it("rebases a machine's runtime that is a code ref, not a registered name", () => {
