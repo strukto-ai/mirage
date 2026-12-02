@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import io
 from typing import Any
 
 import pytest
@@ -630,3 +631,43 @@ async def test_a_mount_added_under_bin_is_not_hidden_by_the_link():
     finally:
         await ws.close()
         await user.close()
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_leaves_the_seeded_bin_link_to_be_seeded_again():
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    buffer = io.BytesIO()
+    try:
+        await ws.shell("ln -s /data /data/lnk")
+        assert set(ws.namespace.stored_nodes()) == {"/data/lnk"}
+        await ws.snapshot(buffer)
+    finally:
+        await ws.close()
+    restored = await Workspace.load(io.BytesIO(buffer.getvalue()))
+    try:
+        assert restored.namespace.readlink("/bin") == "usr/bin"
+        assert set(restored.namespace.stored_nodes()) == {"/data/lnk"}
+        restored.add_mount("/bin", RAMVFS(), MountMode.WRITE)
+        assert restored.namespace.readlink("/bin") is None
+    finally:
+        await restored.close()
+
+
+@pytest.mark.asyncio
+async def test_a_changed_bin_link_is_the_users_and_stays():
+    attrs = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    moved = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await attrs.namespace.ensure_loaded()
+        await attrs.namespace.set_attrs("/bin", uid=123)
+        assert set(attrs.namespace.stored_nodes()) == {"/bin"}
+        attrs.add_mount("/bin/tools", RAMVFS())
+        assert attrs.namespace.readlink("/bin") == "usr/bin"
+        await moved.namespace.ensure_loaded()
+        assert await moved.namespace.rename("/bin", "/old")
+        assert await moved.namespace.rename("/old", "/bin")
+        moved.add_mount("/bin/tools", RAMVFS())
+        assert moved.namespace.readlink("/bin") == "usr/bin"
+    finally:
+        await attrs.close()
+        await moved.close()

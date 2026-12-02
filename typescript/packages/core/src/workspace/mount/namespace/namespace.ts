@@ -167,6 +167,19 @@ export class Namespace {
     return this.nodeTable
   }
 
+  /**
+   * The table as the store holds it: every node but the `/bin` link this
+   * table seeded and nobody has changed, which a snapshot leaves out and a
+   * restore seeds again. Mirrors Python's stored_nodes.
+   */
+  storedNodes(): Map<string, NodeMeta> {
+    const out = new Map<string, NodeMeta>()
+    for (const [path, meta] of this.nodeTable) {
+      if (meta !== this.seededBin) out.set(path, meta)
+    }
+    return out
+  }
+
   /** The workspace clock, which the dispatcher records a call outside a line on. */
   get clock(): Clock {
     return this.registry.clock
@@ -184,15 +197,28 @@ export class Namespace {
       if (this.loaded) return
       const table = new Map<string, NodeMeta>()
       for (const [path, fields] of entries) table.set(path, metaFromFields(fields))
-      if (!entries.has(BIN_LINK) && this.binIsFree()) {
-        this.seededBin = { target: BIN_LINK_TARGET, mtime: this.clock.now() }
-        table.set(BIN_LINK, this.seededBin)
-      }
       this.nodeTable = table
+      this.seedBin()
       this.links = null
       this.loaded = true
     })
     await this.loading
+  }
+
+  // Add Debian's `/bin` link to `usr/bin` when no node sits there and the
+  // workspace owns `/bin` (`binIsFree`). Mirrors Python's _seed_bin.
+  private seedBin(): void {
+    this.seededBin = null
+    if (!this.nodeTable.has(BIN_LINK) && this.binIsFree()) {
+      this.seededBin = { target: BIN_LINK_TARGET, mtime: this.clock.now() }
+      this.nodeTable.set(BIN_LINK, this.seededBin)
+    }
+  }
+
+  // Make the seeded `/bin` link the user's once a change to it is stored: it
+  // then stays under a new mount and in a snapshot. Mirrors Python's _adopt.
+  private adopt(meta: NodeMeta): void {
+    if (meta === this.seededBin) this.seededBin = null
   }
 
   // Whether the workspace owns `/bin`, read from the mount table alone so no
@@ -219,8 +245,13 @@ export class Namespace {
     this.seededBin = null
   }
 
+  /**
+   * Install a snapshot's nodes as the table and the store, seeding the `/bin`
+   * link again where the snapshot holds none. Mirrors Python's replace_nodes.
+   */
   async replaceNodes(entries: Map<string, NodeMeta>): Promise<void> {
     this.nodeTable = new Map(entries)
+    this.seedBin()
     this.links = null
     this.loaded = true
     const out = new Map<string, NodeFields>()
@@ -261,6 +292,7 @@ export class Namespace {
   }
 
   private writeNode(path: string, meta: NodeMeta): Promise<void> {
+    this.adopt(meta)
     const fields = metaToFields(meta)
     return this.writeNodes([path], () => this.store.set(path, fields))
   }
@@ -469,6 +501,7 @@ export class Namespace {
   async rename(src: string, dst: string): Promise<boolean> {
     const meta = this.nodeTable.get(src)
     if (meta === undefined) return false
+    this.adopt(meta)
     this.nodeTable.delete(src)
     this.nodeTable.set(dst, meta)
     this.links = null

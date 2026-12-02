@@ -457,7 +457,8 @@ async def to_state_dict(ws: WorkspaceLike) -> dict[str, Any]:
         StateKey.FINGERPRINTS: fingerprints,
         StateKey.LIVE_ONLY_MOUNTS: live_only_mounts,
         StateKey.NODES: {
-            path: meta.to_fields() for path, meta in ws.namespace.nodes.items()
+            path: meta.to_fields()
+            for path, meta in ws.namespace.stored_nodes().items()
         },
         # The profile table and the limits are what every session here
         # runs under: a load built without them ran each one unconfined.
