@@ -54,8 +54,18 @@ def parse_yaml(text: str) -> Any:
 
     Args:
         text (str): Workspace YAML or JSON document.
+
+    Raises:
+        yaml.YAMLError: the text is not YAML, or holds a character UTF-8
+            cannot carry, such as a lone surrogate from stdin read with
+            ``surrogateescape``.
     """
-    return yaml.load(text, Loader=_YamlLoader)
+    try:
+        return yaml.load(text, Loader=_YamlLoader)
+    except UnicodeEncodeError as error:
+        raise yaml.YAMLError(
+            f"the text is not valid UTF-8: {error}"
+        ) from error
 
 
 OCTAL = re.compile(r"^0o[0-7]+$")
