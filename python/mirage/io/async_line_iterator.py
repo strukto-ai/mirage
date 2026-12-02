@@ -321,8 +321,8 @@ class AsyncLineIterator:
         """Close the source and drop what it buffered, for input a failed
         line abandoned. A pull in flight keeps the source until it
         settles and closes it then; a close already running is left to
-        finish."""
-        self._discarded = True
+        finish. Only a close that went through counts: one that failed is
+        tried again when the last owner lets go."""
         self._buf, self._pos = bytearray(), 0
         self._exhausted = True
         if self._pull_lock.locked():
@@ -332,6 +332,7 @@ class AsyncLineIterator:
         close = getattr(self.input, "aclose", None)
         if not self._started and close is not None:
             await close()
+        self._discarded = True
 
     async def release(self) -> None:
         """Close once no descriptor names this reader, or when the last
