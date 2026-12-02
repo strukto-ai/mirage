@@ -1,4 +1,5 @@
 use super::super::node::number_text;
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -182,22 +183,22 @@ pub(super) fn comparison(operator: &str, cmp: Ordering) -> bool {
     }
 }
 
-pub(super) fn concatenate(a: &Cell, b: &Cell, remaining: usize) -> Option<Cell> {
-    use std::borrow::Cow;
-    fn text(c: &Cell) -> Cow<'_, str> {
-        if let Cell::Text(s) = c {
-            Cow::Borrowed(s)
-        } else {
-            Cow::Owned(c.text())
-        }
+fn concat_text(c: &Cell) -> Cow<'_, str> {
+    if let Cell::Text(s) = c {
+        Cow::Borrowed(s)
+    } else {
+        Cow::Owned(c.text())
     }
+}
+
+pub(super) fn concatenate(a: &Cell, b: &Cell, remaining: usize) -> Option<Cell> {
     for c in [a, b] {
         if matches!(c, Cell::Error(_)) {
             return Some(c.clone());
         }
     }
-    let a = text(a);
-    let b = text(b);
+    let a = concat_text(a);
+    let b = concat_text(b);
     let len = a.len().checked_add(b.len())?;
     if len > remaining {
         return None;
