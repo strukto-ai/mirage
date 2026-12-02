@@ -100,8 +100,10 @@ export const logger: { debug?: (message: string) => void } = {}
  * ahead into the pipe's buffer, as bash's `seq 1 | sleep 30` writer does and
  * exits. A steady source on a shell's pipe goes on once its reader left
  * (`runOn`), so it ends with its own status or a broken pipe as bash's writer
- * does. With `io`, the stderr the command writes as its stream is read goes
- * out among the chunks (`interleaved`); the rest stays on `io`.
+ * does; output already made (bytes) is steady, and a stage that runs a second
+ * command is steady no more (`BytePipe.beginWriter`). With `io`, the stderr
+ * the command writes as its stream is read goes out among the chunks
+ * (`interleaved`); the rest stays on `io`.
  */
 export async function pump(
   console_: JobConsole,
@@ -110,9 +112,9 @@ export async function pump(
   io: IOResult | null = null,
 ): Promise<void> {
   if (stream === null) return
-  const steady = stream instanceof OutputStream && stream.steady
+  const steady = stream instanceof Uint8Array || (stream instanceof OutputStream && stream.steady)
   const own = console_.pipeFor(channel)
-  if (own !== null) own.steadyWriter = steady
+  if (own !== null) own.beginWriter(steady)
   if (stream instanceof Uint8Array) {
     if (stream.byteLength > 0) await console_.emit(channel, stream)
     return
@@ -146,7 +148,8 @@ export async function pump(
  * within the room the buffer had, counting the chunk the reader was handed
  * last as unread (`ahead`), and with a broken pipe once it passes it. What it
  * writes to another channel still goes out; a writer whose input stops being
- * steadily fed stops at once. Mirrors Python's `_run_on`.
+ * steadily fed writes what it pulled after its reader is gone, a broken pipe
+ * too. Mirrors Python's `_run_on`.
  */
 async function runOn(
   console_: JobConsole,
@@ -165,7 +168,10 @@ async function runOn(
     }
     ahead += chunk.byteLength
     if (ahead > pipe.capacity) throw new PipeClosed()
-    if (!pipe.runsOn()) return
+    if (!pipe.runsOn()) {
+      if (chunk.byteLength > 0) throw new PipeClosed()
+      return
+    }
   }
 }
 

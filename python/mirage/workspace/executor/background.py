@@ -163,7 +163,9 @@ async def pump(
     bytes (``OutputStream.eager``) runs ahead into the pipe's buffer, as
     bash's ``seq 1 | sleep 30`` writer does and exits. A steady source
     on a shell's pipe goes on once its reader left (``_run_on``), so it
-    ends with its own status or a broken pipe as bash's writer does. A
+    ends with its own status or a broken pipe as bash's writer does;
+    output already made (bytes) is steady, and a stage that runs a
+    second command is steady no more (``BytePipe.begin_writer``). A
     write that fails closes the source too, as TypeScript's ``for await``
     does. With ``io``, the stderr the command writes as its stream is
     read goes out among the chunks (``interleaved``); the rest stays on
@@ -177,10 +179,12 @@ async def pump(
     """
     if stream is None:
         return
-    steady = isinstance(stream, OutputStream) and stream.steady
+    steady = isinstance(stream, bytes) or (
+        isinstance(stream, OutputStream) and stream.steady
+    )
     own = console.pipe_for(channel)
     if own is not None:
-        own.steady_writer = steady
+        own.begin_writer(steady)
     if isinstance(stream, bytes):
         if stream:
             await console.emit(channel, stream)
@@ -217,7 +221,8 @@ async def _run_on(
     output ends within the room the buffer had, counting the chunk the
     reader was handed last as unread, and with a broken pipe once it
     passes it. What it writes to another channel still goes out; a
-    writer whose input stops being steadily fed stops at once.
+    writer whose input stops being steadily fed writes what it pulled
+    after its reader is gone, a broken pipe too.
 
     Args:
         console (JobConsole): where the output goes.
@@ -236,6 +241,8 @@ async def _run_on(
         if ahead > pipe.capacity:
             raise PipeClosed()
         if not pipe.runs_on():
+            if chunk:
+                raise PipeClosed()
             return
 
 
