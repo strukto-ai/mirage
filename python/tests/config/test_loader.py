@@ -2219,7 +2219,8 @@ async def test_an_openapi_entry_builds_from_its_url():
 @pytest.mark.asyncio
 async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
     spec = tmp_path / "items.json"
-    spec.write_text(json.dumps(OPENAPI_SPEC))
+    titled = {**OPENAPI_SPEC, "info": {"title": "Ítems — ü", "version": "1"}}
+    spec.write_bytes(json.dumps(titled, ensure_ascii=False).encode())
     async with served_openapi() as fake:
         cfg = load_config(
             _openapi_block({"spec": str(spec), "base_url": fake.url})
@@ -2229,9 +2230,11 @@ async def test_an_openapi_entry_reads_a_spec_path(tmp_path):
         )
         try:
             result = await ws.shell("items list-items")
+            helped = await ws.shell("items --help")
         finally:
             await ws.close()
     assert result.exit_code == 0
+    assert "Ítems — ü" in helped.stdout.decode()
     assert fake.spec_auth == []
 
 

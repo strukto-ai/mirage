@@ -2348,7 +2348,7 @@ describe('clis cli: openapi', () => {
     const { SPEC, servedOpenapi } = (await import(FIXTURE)) as Fixture
     const dir = mkdtempSync(join(tmpdir(), 'openapi-'))
     const spec = join(dir, 'items.json')
-    writeFileSync(spec, JSON.stringify(SPEC))
+    writeFileSync(spec, JSON.stringify({ ...SPEC, info: { title: 'Ítems — ü', version: '1' } }))
     const fake = await servedOpenapi()
     try {
       const cfg = loadWorkspaceConfig(block({ spec, base_url: fake.url }))
@@ -2356,6 +2356,7 @@ describe('clis cli: openapi', () => {
       const ws = new Workspace(args.mounts, args.options)
       try {
         expect((await ws.shell('items list-items')).exitCode).toBe(0)
+        expect((await ws.shell('items --help')).stdoutText).toContain('Ítems — ü')
         expect(fake.specAuth).toEqual([])
       } finally {
         await ws.close()
