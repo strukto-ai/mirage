@@ -57,12 +57,16 @@ function textOf(value: unknown): string {
   return ''
 }
 
+/** Where a spec read's fallbacks are reported; silent until a host sets `debug`. */
+export const logger: { debug?: (message: string) => void } = {}
+
 /** A spec's text, JSON or YAML, as a mapping. Throws OpenAPISpecError for anything else. */
 export function loadDocument(text: string): Doc {
   let document: unknown
   try {
     document = JSON.parse(text)
-  } catch {
+  } catch (error) {
+    logger.debug?.(`the spec is not JSON; reading it as YAML: ${String(error)}`)
     document = undefined
   }
   if (document !== undefined) {
@@ -482,7 +486,8 @@ function child(
 function decodedPart(part: string): string {
   try {
     return decodeURIComponent(part)
-  } catch {
+  } catch (error) {
+    logger.debug?.(`keeping $ref part ${part} as written: ${String(error)}`)
     return part
   }
 }
