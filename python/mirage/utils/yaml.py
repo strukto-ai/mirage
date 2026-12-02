@@ -18,12 +18,15 @@ from typing import Any
 import yaml
 
 
-class _YamlLoader(yaml.SafeLoader):
+class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignore[misc]
     """Resolve exponent numbers, and leave a timestamp a string, as
     TypeScript's YAML 1.2 loader does.
 
-    The remaining PyYAML resolvers stay unchanged, and this subclass
-    leaves ``yaml.safe_load`` untouched for other consumers.
+    It parses with libyaml when PyYAML ships it, several times faster on
+    a large document, and with PyYAML's own parser otherwise; both read
+    the resolvers below. The remaining PyYAML resolvers stay unchanged,
+    and this subclass leaves ``yaml.safe_load`` untouched for other
+    consumers.
     """
 
 

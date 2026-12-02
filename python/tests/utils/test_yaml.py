@@ -1,7 +1,7 @@
 import pytest
 import yaml
 
-from mirage.utils.yaml import dump_yaml, parse_yaml
+from mirage.utils.yaml import _YamlLoader, dump_yaml, parse_yaml
 
 
 @pytest.mark.parametrize(
@@ -38,6 +38,18 @@ def test_json_numbers_are_preserved():
 def test_exponent_resolver_does_not_change_pyyaml_safe_load():
     assert parse_yaml("1e3") == 1000
     assert yaml.safe_load("1e3") == "1e3"
+
+
+@pytest.mark.parametrize(
+    "text", ["2026-03-02T09:00:00Z", "2026-03-02 09:00:00", "2026-01-02"]
+)
+def test_timestamps_stay_strings(text: str):
+    assert parse_yaml(f"at: {text}") == {"at": text}
+
+
+@pytest.mark.skipif(not yaml.__with_libyaml__, reason="PyYAML without libyaml")
+def test_parse_runs_on_libyaml():
+    assert issubclass(_YamlLoader, yaml.cyaml.CParser)
 
 
 def test_python_object_tags_are_rejected():
