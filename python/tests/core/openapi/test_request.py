@@ -222,3 +222,45 @@ def test_form_fields_follow_their_encoding():
 def test_an_explicit_null_stays_in_a_json_body():
     op = build_source(FORMED).operations[1]
     assert request_of(op, {"name": None}).json_body == {"name": None}
+
+
+def test_names_an_object_inherits_in_javascript_are_names_like_any_other():
+    document = {
+        "openapi": "3.0.3",
+        "paths": {
+            "/x": {
+                "post": {
+                    "summary": "s",
+                    "parameters": [
+                        {
+                            "name": "toString",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "requestBody": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "constructor": {"type": "string"},
+                                        "__proto__": {"type": "integer"},
+                                    },
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    op = _operation(document, "post-x")
+    assert list(op.input_schema["properties"]) == [
+        "toString",
+        "constructor",
+        "__proto__",
+    ]
+    left = request_of(op, {})
+    assert (left.query, left.json_body) == ((), {})
+    assert request_of(op, {"__proto__": 1}).json_body == {"__proto__": 1}

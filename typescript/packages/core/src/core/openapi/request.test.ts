@@ -309,3 +309,43 @@ describe('requestOf', () => {
     expect(requestOf(patch, { name: null }).jsonBody).toEqual({ name: null })
   })
 })
+
+describe('keys an object inherits', () => {
+  const doc: Doc = {
+    openapi: '3.0.3',
+    paths: {
+      '/x': {
+        post: {
+          summary: 's',
+          parameters: [{ name: 'toString', in: 'query', schema: { type: 'string' } }],
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: JSON.parse(
+                    '{"constructor": {"type": "string"}, "__proto__": {"type": "integer"}}',
+                  ) as Doc,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }
+
+  it('are names like any other', () => {
+    const op = buildSource(doc).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    expect(Object.keys(op.inputSchema.properties as Doc)).toEqual([
+      'toString',
+      'constructor',
+      '__proto__',
+    ])
+    const left = requestOf(op, {})
+    expect([left.query, JSON.stringify(left.jsonBody)]).toEqual([[], '{}'])
+    const given = requestOf(op, JSON.parse('{"__proto__": 1}') as Record<string, never>)
+    expect(JSON.stringify(given.jsonBody)).toBe('{"__proto__":1}')
+  })
+})

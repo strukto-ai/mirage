@@ -45,15 +45,16 @@ export function requestOf(
   let path = operation.path
   const query: [string, string][] = []
   const headers: Record<string, string> = {}
-  const fields: Record<string, JsonValue> = {}
+  const fields: [string, JsonValue][] = []
   let whole: JsonValue = null
   let wholeGiven = false
   for (const binding of operation.bindings) {
-    const value = args[binding.key] ?? null
+    const given = Object.hasOwn(args, binding.key)
+    const value = given ? (args[binding.key] ?? null) : null
     if (binding.location === 'body') {
-      if (binding.key in args) fields[binding.name] = value
+      if (given) fields.push([binding.name, value])
     } else if (binding.location === 'body_whole') {
-      wholeGiven = binding.key in args
+      wholeGiven = given
       whole = value
     } else if (binding.location === 'path') {
       if (value === null) throw new Error(`missing '${binding.key}'`)
@@ -71,7 +72,7 @@ export function requestOf(
     }
   }
   const wholeBody = operation.bindings.some((binding) => binding.location === 'body_whole')
-  const payload: JsonValue = wholeBody ? (wholeGiven ? whole : null) : fields
+  const payload: JsonValue = wholeBody ? (wholeGiven ? whole : null) : Object.fromEntries(fields)
   if (isForm(operation.body) && payload !== null) {
     if (typeof payload !== 'object' || Array.isArray(payload))
       throw new Error('a form body must be an object')

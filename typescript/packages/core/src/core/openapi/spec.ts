@@ -428,11 +428,11 @@ function expand(
     return (node as unknown[]).map((item) => expand(document, item, stack, budget))
   if (!isDoc(node)) return node
   const ref = node.$ref
-  const siblings: Doc = {}
-  for (const [key, value] of Object.entries(node)) {
-    if (ref === undefined || key !== '$ref')
-      siblings[key] = child(document, key, value, stack, budget)
-  }
+  const siblings: Doc = Object.fromEntries(
+    Object.entries(node)
+      .filter(([key]) => ref === undefined || key !== '$ref')
+      .map(([key, value]) => [key, child(document, key, value, stack, budget)]),
+  )
   if (ref === undefined) return siblings
   if (typeof ref !== 'string' || !ref.startsWith('#/')) {
     throw new OpenAPISpecError(`only local $ref is supported: '${textOf(ref)}'`)
@@ -451,10 +451,12 @@ function child(
 ): unknown {
   if (LITERAL_KEYS.has(key) || key.startsWith('x-')) return value
   if (MAP_KEYS.has(key) && isDoc(value)) {
-    const out: Doc = {}
-    for (const [name, schema] of Object.entries(value))
-      out[name] = expand(document, schema, stack, budget)
-    return out
+    return Object.fromEntries(
+      Object.entries(value).map(([name, schema]) => [
+        name,
+        expand(document, schema, stack, budget),
+      ]),
+    )
   }
   return expand(document, value, stack, budget)
 }
