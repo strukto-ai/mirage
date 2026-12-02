@@ -374,6 +374,8 @@ async def handle_pipe(
         stdin,
         *(pipe.stream() for pipe in pipes[:-1]),
     ]
+    for pipe, read in zip(pipes, inputs):
+        pipe.reads(read)
     writers = _stage_writers(
         commands,
         inputs,

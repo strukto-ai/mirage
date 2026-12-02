@@ -198,7 +198,8 @@ export async function answered(body: Promise<CommandFnResult>): Promise<CommandO
  * again once an answer that streams has ended or
  * been closed, since a stream does its work as it is pulled. An answer
  * carries the producer the output limits resolve from and
- * has its stream framed so a failure while it streams is worded too; a
+ * has its stream framed so a failure while it streams is worded too, and is
+ * `steady` unless the handler marked it `paced`; a
  * failure the runner framed carries no producer. Null is the handler
  * declining, which a mount's cascade reads as "try the next handler".
  * Rows a handler hands over in place of stdout (`IOResult.rows`) lose those
@@ -261,6 +262,7 @@ export async function runHandler(
   if (stream === null || (stream instanceof Uint8Array && !voice.splits)) return [stream, io]
   const pulled = framed(stream, io, voice)
   const lazy = !(stream instanceof Uint8Array)
+  const paced = [source, stream].some((part) => part instanceof OutputStream && part.paced)
   return [
     new OutputStream(
       pulled,
@@ -270,6 +272,8 @@ export async function runHandler(
         if (drop !== undefined && lazy) await drop()
       },
       opts.eager === true,
+      paced,
+      !paced,
     ),
     io,
   ]

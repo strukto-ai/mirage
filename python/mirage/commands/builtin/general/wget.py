@@ -120,7 +120,9 @@ async def wget(
             cut.append(exc)
 
     # Closing it lets the connection go, whether or not it was ever read.
-    body = OutputStream(delivered(), lambda: close_quietly(resp.body))
+    body = OutputStream(
+        delivered(), lambda: close_quietly(resp.body), paced=True
+    )
 
     async def broke(io: IOResult) -> None:
         if not cut:
@@ -159,7 +161,7 @@ async def wget(
                 yield chunk
             await broke(io)
 
-        return OutputStream(out(), lambda: close_quietly(body)), io
+        return OutputStream(out(), lambda: close_quietly(body), paced=True), io
 
     dest_raw: str | PathSpec
     if isinstance(args_O, (str, PathSpec)) and args_O:

@@ -794,10 +794,9 @@
       "command": "(set -o pipefail; cat <(head -c 200000 /dev/zero) | head -c 1 | od -An -c; echo \"st=$? ${PIPESTATUS[*]}\")",
       "expect": {
         "exit": 0,
-        "stdout": "  \\0\nst=0 0 0 0\n",
+        "stdout": "  \\0\nst=141 141 0 0\n",
         "stderr": ""
-      },
-      "note": "Divergence: GNU bash 5.2.37 prints \"  \\\\0\\nst=141 141 0 0\\n\": the substitution's writer dies of SIGPIPE and cat reports it. In Mirage the substitution's line ends quietly when its reader closes early, so pipefail sees no failure."
+      }
     },
     {
       "id": "procsub_timeout_unread_input",

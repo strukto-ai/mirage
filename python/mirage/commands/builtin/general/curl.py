@@ -650,7 +650,9 @@ async def curl(
 
         # The body streams out first; what curl prints after it waits for
         # its end, which is when the size and any failure are known.
-        return async_chain([stdout, OutputStream(rest(), let_go)]), io
+        return async_chain(
+            [stdout, OutputStream(rest(), let_go, paced=True)]
+        ), io
 
     async def settle(io: IOResult, response: HttpResponse | None) -> bytes:
         if cut:
@@ -752,7 +754,9 @@ async def curl(
             cut.append(exc)
 
     # Closing it lets the connection go, whether or not it was ever read.
-    body_out = OutputStream(delivered(), lambda: close_quietly(resp.body))
+    body_out = OutputStream(
+        delivered(), lambda: close_quietly(resp.body), paced=True
+    )
     hops = [*resp.history, resp]
     # The first request is the one this handler built; each redirect's is
     # the one the client reports, at the URL the server named.

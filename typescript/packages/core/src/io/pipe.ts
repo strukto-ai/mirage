@@ -15,16 +15,28 @@ export const SEALED = new WeakSet<ArrayBufferLike>()
 
 /** One reader and bounded asynchronous writes. Closing either endpoint wakes writers. */
 export class BytePipe {
+  /** What the writer writes now is a steady stream (`OutputStream.steady`). */
+  steadyWriter = false
+  /** The pipes the writer reads: its stdin and the `<( )` files of the command writing now. */
+  readonly feeders: BytePipe[] = []
+  /** The writer reads an input that is no pipe of a shell line, which may wait on anything. */
+  fedUnsteadily = false
+
   /**
    * @param capacity The most bytes held before a write waits.
    * @param polled The two ends sit in different requests on an edge runtime,
    * where a wake from one request would run the waiter inside it, so a waiter
    * looks for a change on its own timer instead, every 10 ms.
+   * @param gate Awaited before each write and read, to hold a paused job.
+   * @param shell A pipe between two commands of a shell line, which a
+   * steadily fed writer goes on filling once its reader left (`runsOn`), as a
+   * writer process fills a kernel pipe.
    */
   constructor(
-    private readonly capacity = CAPACITY,
+    readonly capacity = CAPACITY,
     private readonly polled = false,
     private readonly gate: (() => Promise<void> | null) | null = null,
+    private readonly shell = false,
   ) {
     if (!Number.isSafeInteger(capacity) || capacity < CHUNK_SIZE)
       throw new Error('pipe capacity must be an integer from 16384 to 9007199254740991')
@@ -47,6 +59,27 @@ export class BytePipe {
 
   get closedReader(): boolean {
     return this.readerClosed
+  }
+
+  /**
+   * Whether what reaches this pipe waits on no clock or program: its writer
+   * writes a steady stream now, from no input but pipes that are steadily fed
+   * in turn. Mirrors Python's steadily_fed.
+   */
+  steadilyFed(): boolean {
+    return (
+      this.steadyWriter &&
+      !this.fedUnsteadily &&
+      this.feeders.every((feeder) => feeder.steadilyFed())
+    )
+  }
+
+  /**
+   * Whether the writer goes on once the reader left, into the room the buffer
+   * had: a shell's pipe, steadily fed. Mirrors Python's runs_on.
+   */
+  runsOn(): boolean {
+    return this.shell && this.steadilyFed()
   }
 
   private notify(): void {
