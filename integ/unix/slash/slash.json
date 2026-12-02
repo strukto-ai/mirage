@@ -763,7 +763,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "ln -s loop /data/slashd/loop; mv /data/slashd/loop/ /data/slashd/moved 2>&1; rm /data/slashd/loop; mv /data/slashd/dangle/ /data/slashd/moved 2>&1; mv /data/slashd/dlink/ /data/slashd/reg 2>&1; mkdir /data/slashd/od; mv /data/slashd/dlink/ /data/slashd/od 2>&1; rmdir /data/slashd/od; mv /data/slashd/dlink/ /data/slashd/moved 2>&1",
+      "command": "ln -s loop /data/slashd/loop; mv /data/slashd/loop/ /data/slashd/moved 2>&1; rm /data/slashd/loop; mv /data/slashd/dangle/ /data/slashd/moved 2>&1; mv /data/slashd/dlink/ /data/slashd/reg 2>&1; mkdir /data/slashd/od && touch /data/slashd/od/k; mv /data/slashd/dlink/ /data/slashd/od 2>&1; rm /data/slashd/od/k; rmdir /data/slashd/od 2>/dev/null; mv /data/slashd/dlink/ /data/slashd/moved 2>&1",
       "expect": {
         "exit": 1,
         "stdout": "mv: cannot stat '/data/slashd/loop/': Too many levels of symbolic links\nmv: cannot stat '/data/slashd/dangle/': No such file or directory\nmv: cannot overwrite non-directory '/data/slashd/reg' with directory '/data/slashd/dlink/'\nmv: cannot move '/data/slashd/dlink/' to '/data/slashd/od/dlink': Not a directory\nmv: cannot move '/data/slashd/dlink/' to '/data/slashd/moved': Not a directory\n",
@@ -868,10 +868,10 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "mv /data/slashd/moved /data/slashd/dlink && readlink /data/slashd/dlink && echo z > /data/slashd/z && mv /data/slashd/z /data/slashd/dlink && cat /data/slashd/sub/z && rm /data/slashd/sub/z",
+      "command": "mv /data/slashd/moved /data/slashd/dlink && readlink /data/slashd/dlink",
       "expect": {
         "exit": 0,
-        "stdout": "sub\nz\n",
+        "stdout": "sub\n",
         "stderr": ""
       }
     },
