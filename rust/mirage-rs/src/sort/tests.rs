@@ -1018,7 +1018,7 @@ fn a_sort_by_one_number_orders_as_the_full_comparison_does() {
         state ^= state << 17;
         state
     };
-    let owned: Vec<String> = (0..3000)
+    let fields: Vec<(String, String)> = (0..3000)
         .map(|n| {
             let draw = next();
             let digits = format!("{:020}{:020}", draw, next());
@@ -1038,21 +1038,32 @@ fn a_sort_by_one_number_orders_as_the_full_comparison_does() {
             } else {
                 String::new()
             };
-            format!("r{},{number},{}{tail}", n % 17, draw % 5)
+            (number, format!("r{},{}{tail}", n % 17, draw % 5))
         })
         .collect();
-    let all: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let second: Vec<String> = fields
+        .iter()
+        .map(|(number, rest)| {
+            let (first, last) = rest.split_once(',').expect("two fields");
+            format!("{first},{number},{last}")
+        })
+        .collect();
+    let leading: Vec<String> = fields
+        .iter()
+        .map(|(number, rest)| format!("{number},{rest}"))
+        .collect();
     let sep = ("field_separator", ",");
-    for options in [
-        vec![("key", "2,2n"), sep],
-        vec![("key", "2,2nr"), sep],
-        vec![("key", "2n"), sep],
-        vec![("key", "2,2n"), ("stable", ""), sep],
-        vec![("key", "2,2n"), ("unique", ""), sep],
-        vec![("key", "2,2n"), ("reverse", ""), sep],
-        vec![("numeric_sort", "")],
-        vec![("numeric_sort", ""), ("reverse", "")],
+    for (options, lines) in [
+        (vec![("key", "2,2n"), sep], &second),
+        (vec![("key", "2,2nr"), sep], &second),
+        (vec![("key", "2n"), sep], &second),
+        (vec![("key", "2,2n"), ("stable", ""), sep], &second),
+        (vec![("key", "2,2n"), ("unique", ""), sep], &second),
+        (vec![("key", "2,2n"), ("reverse", ""), sep], &second),
+        (vec![("numeric_sort", "")], &leading),
+        (vec![("numeric_sort", ""), ("reverse", "")], &leading),
     ] {
+        let all: Vec<&str> = lines.iter().map(String::as_str).collect();
         let config: Json =
             serde_json::from_str(&engine(&options, json!({"mode": "sort"}))).unwrap();
         let compare: super::Compare = serde_json::from_value(config["compare"].clone()).unwrap();
