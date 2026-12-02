@@ -24,6 +24,8 @@ import { makeAbortError } from '../../utils/abort.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { IOResult, materialize } from '../../io/types.ts'
+import { OutputStream } from '../../io/stream.ts'
+import { ProcessHandle } from '../../execution/process/handle.ts'
 import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { PipeConsole } from '../../shell/console/pipe.ts'
 import { NodeType as NT } from '../../shell/types.ts'
@@ -531,8 +533,9 @@ it.each([
 // A signal ended timeout's command before its reader left, so timeout ends as
 // the command did, 128 plus the signal, though the reader left before timeout
 // had read what the command printed: that read is held until the reader
-// leaves (bash 5.2.37 on debian:stable-slim). Mirrors Python's
-// test_timeout_keeps_a_signal_s_status_once_its_reader_left.
+// leaves (bash 5.2.37 on debian:stable-slim). A reader that leaves a stream
+// early waits for the signal to end the command, which asyncio's order gives
+// Python's test_timeout_keeps_a_signal_s_status_once_its_reader_left.
 it("timeout keeps a signal's status once its reader left", async () => {
   const left = new WeakMap<PipeConsole, { at: Promise<void>; open: () => void }>()
   const gone = (sink: PipeConsole): { at: Promise<void>; open: () => void } => {
@@ -561,6 +564,42 @@ it("timeout keeps a signal's status once its reader left", async () => {
     if (channel === Channel.STDOUT) await gone(this).at
     return await JobConsole.prototype.snapshot.call(this, channel)
   })
+  let signalled = (): void => undefined
+  const killed = new Promise<void>((resolve) => {
+    signalled = resolve
+  })
+  const handle = ProcessHandle.prototype as unknown as { settle: (...args: unknown[]) => unknown }
+  const settle = handle.settle
+  const settling = vi.spyOn(handle, 'settle').mockImplementation(function (
+    this: ProcessHandle,
+    ...args: unknown[]
+  ): unknown {
+    const made = settle.apply(this, args)
+    if (this.endedBy !== null) signalled()
+    return made
+  })
+  const reading = new WeakSet<OutputStream>()
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const next = OutputStream.prototype.next
+  const pulling = vi.spyOn(OutputStream.prototype, 'next').mockImplementation(async function (
+    this: OutputStream,
+  ): Promise<IteratorResult<Uint8Array>> {
+    reading.add(this)
+    try {
+      return await next.call(this)
+    } finally {
+      reading.delete(this)
+    }
+  })
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const stop = OutputStream.prototype.return
+  const leaving = vi.spyOn(OutputStream.prototype, 'return').mockImplementation(async function (
+    this: OutputStream,
+  ): Promise<IteratorResult<Uint8Array>> {
+    const open = (this as unknown as { closing: unknown }).closing === null
+    if (open && !reading.has(this)) await killed
+    return await stop.call(this)
+  })
   const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
   try {
     const io = await ws.shell(
@@ -570,6 +609,9 @@ it("timeout keeps a signal's status once its reader left", async () => {
   } finally {
     closing.mockRestore()
     held.mockRestore()
+    settling.mockRestore()
+    pulling.mockRestore()
+    leaving.mockRestore()
     await ws.close()
   }
 })
