@@ -726,7 +726,7 @@ async def _landed(
     stops. Writes that cannot land (a file changed since the session read
     it) land none, and the command exits 1 with the shell's line for it;
     a command cancelled first lands nothing, and so does one whose reader
-    is cancelled while its output waits.
+    is cancelled while its output waits, whichever task closes it.
 
     Args:
         registry (MountRegistry): the workspace's mounts.
@@ -754,9 +754,11 @@ async def _landed(
     pulled = aiter(stdout)
 
     async def drained() -> AsyncIterator[bytes]:
+        reader = asyncio.current_task()
         try:
             async for chunk in pulled:
                 yield chunk
+                reader = asyncio.current_task()
         except asyncio.CancelledError:
             stage.drop()
             raise
@@ -764,7 +766,7 @@ async def _landed(
             close = getattr(pulled, "aclose", None)
             if close is not None:
                 await close()
-            if _cancelling():
+            if _cancelling(reader) or _cancelling(asyncio.current_task()):
                 stage.drop()
             else:
                 await land()
@@ -774,10 +776,14 @@ async def _landed(
     return with_flags_of(stdout, drained()), io, node
 
 
-def _cancelling() -> bool:
-    """Whether the running task is being cancelled: a reader cancelled
-    while a command's output waits closes it, which is no early stop."""
-    task = asyncio.current_task()
+def _cancelling(task: asyncio.Task[Any] | None) -> bool:
+    """Whether ``task`` is being cancelled: a reader cancelled while a
+    command's output waits closes it, which is no early stop, whichever
+    task runs the close (``OutputStream`` runs it in one of its own).
+
+    Args:
+        task (asyncio.Task[Any] | None): the reader, or the task closing.
+    """
     return task is not None and task.cancelling() > 0
 
 
