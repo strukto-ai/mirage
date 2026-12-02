@@ -5,7 +5,6 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { optimizeWasm } from './optimize-wasm.mjs'
-import { stripCustomSections } from './strip-custom-sections.mjs'
 
 const workspace = fileURLToPath(new URL('../../../../rust/', import.meta.url))
 const target = 'wasm32-unknown-unknown'
@@ -94,11 +93,12 @@ async function compile(crate, name, build, small) {
     .flatMap((message) => message.filenames)
     .find((file) => file.endsWith(artifact))
   if (path === undefined) throw new Error(`cargo reported no ${artifact}`)
-  // The shared streams module also carries the Office schema reference.
-  // Shrink it and the PDF module after linking so the full Worker stays within 64 MiB.
-  return crate === 'mirage-rs-wasm' || crate === 'mirage-pdf-wasm'
-    ? optimizeWasm(path, ['-Os', '--enable-simd'])
-    : stripCustomSections(readFileSync(path))
+  return shrink(path)
+}
+
+// After linking, so a Worker carrying every module stays within 64 MiB.
+function shrink(source) {
+  return optimizeWasm(source, ['-Oz', '--enable-simd'])
 }
 
 // Write the files a module's `#mirage-*-wasm` import names.
@@ -215,7 +215,9 @@ if (failures.size > 0) {
 
 writeModule(
   'mirage_ast_grep',
-  gunzipSync(
-    readFileSync(join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz')),
+  shrink(
+    gunzipSync(
+      readFileSync(join(workspace, '../python/mirage/commands/cli/builtin/ast_grep/engine.wasm.gz')),
+    ),
   ),
 )
