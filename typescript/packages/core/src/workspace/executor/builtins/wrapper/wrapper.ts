@@ -170,7 +170,7 @@ export async function handleWrapper(
     worn,
     warned,
     sink,
-    ignoredSignals(session).has(SIGPIPE) ? brokenPipe(program) : null,
+    ignoredSignals(session).has(SIGPIPE) ? brokenPipe(program, session) : null,
   )
 }
 

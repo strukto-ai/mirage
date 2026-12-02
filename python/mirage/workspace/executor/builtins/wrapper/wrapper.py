@@ -201,7 +201,7 @@ async def handle_wrapper(
         traits,
         warned,
         sink,
-        broken_pipe(args[answer.runs_from :])
+        broken_pipe(args[answer.runs_from :], session)
         if SIGPIPE in ignored_signals(session)
         else None,
     )

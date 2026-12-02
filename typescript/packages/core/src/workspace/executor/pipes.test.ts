@@ -488,6 +488,12 @@ it.each([
   ['env LC_ALL=C seq 1000000', SEQ_FAILS, 1],
   ['timeout 5 seq 1000000', SEQ_FAILS, 1],
   ["printf '%s\\n' $(seq 30000)", 'bash: line 1: printf: write error: Broken pipe\n', 1],
+  ["command printf '%s\\n' $(seq 30000)", 'bash: line 1: printf: write error: Broken pipe\n', 1],
+  [
+    'command sort /big',
+    "sort: write failed: 'standard output': Broken pipe\nsort: write error\n",
+    2,
+  ],
 ])('an ignored PIPE fails a write in the writer own words: %s', async (writer, said, status) => {
   const ws = new Workspace({ '/': new RAMVFS() }, { mode: MountMode.WRITE })
   try {

@@ -14,12 +14,15 @@
 
 import { expect, it } from 'vitest'
 import { decodeText } from '../../shell/bytes.ts'
+import { SessionState } from '../session/session.ts'
 import { brokenPipe } from './broken_pipe.ts'
 
 const ARCHIVE = 'tar: -: Cannot write: Broken pipe\ntar: Error is not recoverable: exiting now\n'
 const LISTING = 'tar: stdout: write error\n'
+const SORT = "sort: write failed: 'standard output': Broken pipe\nsort: write error\n"
 
-// The programs on debian:stable-slim under `trap '' PIPE`. Mirrors Python's
+// The programs on debian:stable-slim under `trap '' PIPE`; behind a prefix or
+// wrapper, the program it runs is the one that writes. Mirrors Python's
 // test_a_program_names_its_failed_write_in_its_own_words.
 it.each<[string[], string, number]>([
   [['/usr/bin/grep', 'x'], 'grep: write error: Broken pipe\n', 2],
@@ -28,6 +31,17 @@ it.each<[string[], string, number]>([
   [['rg', 'x'], '', 1],
   [['env', '-i', '-u', 'X', 'A=1', 'seq', '9'], 'seq: write error: Broken pipe\n', 1],
   [['env', '--', 'env', 'yes'], 'yes: standard output: Broken pipe\n', 1],
+  [['env', '-iu', 'FOO', 'sort', '/big'], SORT, 2],
+  [['command', 'sort', '/big'], SORT, 2],
+  [['command', '-p', '--', 'sort', '/big'], SORT, 2],
+  [['exec', '-a', 'x', 'sort', '/big'], SORT, 2],
+  [['timeout', '-s', 'KILL', '5', 'nice', '-n', '3', 'sort'], SORT, 2],
+  [['nohup', 'stdbuf', '-o0', 'setsid', 'sort'], SORT, 2],
+  [['constructor'], 'constructor: write error: Broken pipe\n', 1],
+  [['tar', '-cf', '-', '--', '-foo'], ARCHIVE, 2],
+  [['tar', 'cfv', '-', 'd'], ARCHIVE, 2],
+  [['tar', 'cbf', '20', '-', 'd'], ARCHIVE, 2],
+  [['tar', 'cbf', '20', 'a.tar', 'd'], LISTING, 2],
   [['tar', '-cf', '-', 'd'], ARCHIVE, 2],
   [['tar', 'cf', '-', 'd'], ARCHIVE, 2],
   [['tar', '--create', '--file=-', 'd'], ARCHIVE, 2],
@@ -41,12 +55,24 @@ it.each<[string[], string, number]>([
     1,
   ],
   [
+    ['bzip2', '-c', '--', '-payload'],
+    '\nbzip2: I/O or other error, bailing out.  Possible reason follows.\nbzip2: Broken pipe\n' +
+      '\tInput file = -payload, output file = (stdout)\n',
+    1,
+  ],
+  [
+    ['bzip2', '-c', 'cash$&'],
+    '\nbzip2: I/O or other error, bailing out.  Possible reason follows.\nbzip2: Broken pipe\n' +
+      '\tInput file = cash$&, output file = (stdout)\n',
+    1,
+  ],
+  [
     ['bunzip2', '-c'],
     '\nbunzip2: I/O or other error, bailing out.  Possible reason follows.\nbunzip2: Broken pipe\n' +
       '\tInput file = (stdin), output file = (stdout)\n',
     1,
   ],
 ])('names its failed write in its own words: %j', (words, said, status) => {
-  const [stderr, code] = brokenPipe(words)
+  const [stderr, code] = brokenPipe(words, new SessionState({ sessionId: 'test' }))
   expect([decodeText(stderr), code]).toEqual([said, status])
 })

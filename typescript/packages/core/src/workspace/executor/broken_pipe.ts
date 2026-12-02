@@ -12,7 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { parseShellOptions, SHELL_SPECS } from '../../commands/spec/shell.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import { PROGRAM_WRAPPERS, readWrapper } from '../lookup/constants.ts'
+import type { SessionState } from '../session/session.ts'
+import { envChild } from './builtins/env/env.ts'
 
 const WRITE_ERROR = '{name}: write error: Broken pipe\n'
 const BARE_WRITE_ERROR = '{name}: write error\n'
@@ -26,14 +30,9 @@ const TAR_ARCHIVE =
   'tar: -: Cannot write: Broken pipe\ntar: Error is not recoverable: exiting now\n'
 const TAR_LISTING = 'tar: stdout: write error\n'
 const GREP = 'grep: write error: Broken pipe\n'
-const ENV_OPTIONS_WITH_VALUES: ReadonlySet<string> = new Set([
-  '-u',
-  '-C',
-  '-S',
-  '--unset',
-  '--chdir',
-  '--split-string',
-])
+// The old-style letters of GNU tar that each take the next word as their
+// value, in the order the letters stand.
+const TAR_VALUED: ReadonlySet<string> = new Set('bfgCFHKLNTVX')
 
 /**
  * What a program says, and the status it ends with, when a write meets a
@@ -108,10 +107,16 @@ export const BROKEN_PIPE: Readonly<Record<string, [string, number]>> = {
   ],
 }
 
-/** The file bzip2 names as its input: its first operand, else stdin. */
+/**
+ * The file bzip2 names as its input: its first operand, else stdin; past
+ * `--`, a word that starts with a dash too.
+ */
 function bzip2Input(args: readonly string[]): string {
+  let ended = false
   for (const word of args) {
-    if (word === '-' || !word.startsWith('-')) return word === '-' ? '(stdin)' : word
+    if (word === '--' && !ended) ended = true
+    else if (ended || !word.startsWith('-')) return word
+    else if (word === '-') return '(stdin)'
   }
   return '(stdin)'
 }
@@ -125,6 +130,7 @@ function tarArchiveOut(args: readonly string[]): boolean {
   let archive = '-'
   for (let i = 0; i < args.length; i++) {
     const word = args[i] ?? ''
+    if (word === '--') break
     if (word === '--create' || word === '-c') {
       create = true
     } else if (word.startsWith('--file=')) {
@@ -132,11 +138,15 @@ function tarArchiveOut(args: readonly string[]): boolean {
     } else if (word === '--file' && i + 1 < args.length) {
       archive = args[i + 1] ?? ''
       i += 1
-    } else if (
-      (i === 0 && !word.startsWith('-')) ||
-      (word.startsWith('-') && !word.startsWith('--'))
-    ) {
-      const letters = word.replace(/^-+/, '')
+    } else if (i === 0 && !word.startsWith('-')) {
+      create = word.includes('c')
+      const valued: string[] = []
+      for (const letter of word) if (TAR_VALUED.has(letter)) valued.push(letter)
+      const at = valued.indexOf('f')
+      if (at >= 0 && i + 1 + at < args.length) archive = args[i + 1 + at] ?? ''
+      i += valued.length
+    } else if (word.startsWith('-') && !word.startsWith('--')) {
+      const letters = word.slice(1)
       create = create || letters.includes('c')
       const at = letters.indexOf('f')
       if (at >= 0) {
@@ -154,38 +164,65 @@ function tarArchiveOut(args: readonly string[]): boolean {
 }
 
 /**
- * The words of the program `env` execs, which is the one that writes; `words`
- * as they are for any other program.
+ * The words of the program that writes: the one `env`, `exec`, `command`,
+ * `timeout` or a wrapper that execs its program runs, as each reads its words;
+ * `words` as they are for any other program. Mirrors Python's writer_words.
  */
-function runByEnv(words: readonly string[]): readonly string[] {
-  const head = words[0] ?? ''
-  if (head.slice(head.lastIndexOf('/') + 1) !== 'env') return words
-  let i = 1
-  while (i < words.length && (words[i] ?? '').startsWith('-')) {
-    if (words[i] === '--') {
-      i += 1
-      break
+export function writerWords(given: readonly string[], session: SessionState): readonly string[] {
+  let words = given
+  while (words.length > 0) {
+    const head = words[0] ?? ''
+    const name = head.slice(head.lastIndexOf('/') + 1)
+    const args = words.slice(1)
+    if (name === 'env') {
+      const child = envChild([...args], session)
+      if (typeof child === 'string' || child[0].length === 0) return words
+      words = child[0]
+    } else if (name === 'exec' || name === 'command') {
+      let i = 0
+      while (i < args.length && (args[i] ?? '').startsWith('-') && args[i] !== '-') {
+        const option = args[i] ?? ''
+        if (option === '--') {
+          i += 1
+          break
+        }
+        if (name === 'command' && (option.includes('v') || option.includes('V'))) return words
+        i += option === '-a' ? 2 : 1
+      }
+      if (i >= args.length) return words
+      words = args.slice(i)
+    } else if (PROGRAM_WRAPPERS.has(name)) {
+      const [at] = readWrapper(name, args)
+      if (at === null || at >= args.length) return words
+      words = args.slice(at)
+    } else if (name === 'timeout') {
+      const { operands } = parseShellOptions(SHELL_SPECS.timeout, args)
+      if (operands.length < 2) return words
+      words = operands.slice(1)
+    } else {
+      return words
     }
-    i += ENV_OPTIONS_WITH_VALUES.has(words[i] ?? '') ? 2 : 1
   }
-  while (i < words.length && (words[i] ?? '').includes('=')) i += 1
-  return i < words.length ? runByEnv(words.slice(i)) : words
+  return words
 }
 
 /**
  * What a program a closed pipe refused a write says on its stderr, and the
- * status it ends with, when its shell ignores SIGPIPE; behind `env`, the
- * program it runs. Mirrors Python's broken_pipe.
+ * status it ends with, when its shell ignores SIGPIPE; behind `env`, `timeout`
+ * and the other wrappers, the program they run. Mirrors Python's broken_pipe.
  */
-export function brokenPipe(given: readonly string[]): [Uint8Array, number] {
-  const words = runByEnv(given)
+export function brokenPipe(given: readonly string[], session: SessionState): [Uint8Array, number] {
+  const words = writerWords(given, session)
   const head = words[0] ?? ''
   const name = head.slice(head.lastIndexOf('/') + 1)
   const args = words.slice(1)
-  const [found, status] = BROKEN_PIPE[name] ?? [WRITE_ERROR, 1]
+  const [found, status] = Object.hasOwn(BROKEN_PIPE, name)
+    ? (BROKEN_PIPE[name] ?? [WRITE_ERROR, 1])
+    : [WRITE_ERROR, 1]
   const message = name === 'tar' && tarArchiveOut(args) ? TAR_ARCHIVE : found
+  const input = bzip2Input(args)
   return [
-    encodeText(message.replaceAll('{name}', name).replaceAll('{input}', bzip2Input(args))),
+    encodeText(message.replaceAll('{name}', () => name).replaceAll('{input}', () => input)),
     status,
   ]
 }

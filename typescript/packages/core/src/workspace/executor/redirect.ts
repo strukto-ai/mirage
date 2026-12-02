@@ -89,7 +89,7 @@ import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, isUnwinding, takeStderr, takeStdout, type Unwinding } from './control.ts'
 import { createFile, openRead, soleStream, writeDescription } from './create.ts'
 import { drained, pump } from './background.ts'
-import { brokenPipe } from './broken_pipe.ts'
+import { brokenPipe, writerWords } from './broken_pipe.ts'
 import { builtinError } from './builtins/shared.ts'
 import { writeErrorLine } from './statement.ts'
 import { ignoredSignals } from './traps.ts'
@@ -1376,8 +1376,14 @@ async function runRedirects(
           io = new IOResult({ exitCode: SIGPIPE_STATUS })
         } else if (name !== '' && ignored) {
           const [stderr, status] = forked
-            ? brokenPipe([name, ...args])
-            : [builtinError(name, 'write error: Broken pipe'), 1]
+            ? brokenPipe([name, ...args], session)
+            : [
+                builtinError(
+                  writerWords([name, ...args], session)[0] ?? name,
+                  'write error: Broken pipe',
+                ),
+                1,
+              ]
           try {
             if (stderr.byteLength > 0) await recorder.emit(Channel.STDERR, stderr)
           } catch (failed) {

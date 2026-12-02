@@ -529,7 +529,7 @@ export async function handleTimeout(
     )
     if (!ran) {
       const [said, status] = ignoredSignals(session).has(SIGPIPE)
-        ? brokenPipe(command)
+        ? brokenPipe(command, session)
         : [new Uint8Array(), SIGPIPE_STATUS]
       io.exitCode = node.exitCode = status
       io.stderr = said.byteLength > 0 ? said : null

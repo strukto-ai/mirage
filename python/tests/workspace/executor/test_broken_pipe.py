@@ -15,12 +15,17 @@
 import pytest
 
 from mirage.workspace.executor.broken_pipe import broken_pipe
+from mirage.workspace.session import SessionState
 
 ARCHIVE = (
     b"tar: -: Cannot write: Broken pipe\n"
     b"tar: Error is not recoverable: exiting now\n"
 )
 LISTING = b"tar: stdout: write error\n"
+SORT = (
+    b"sort: write failed: 'standard output': Broken pipe\nsort: write error\n",
+    2,
+)
 
 
 @pytest.mark.parametrize(
@@ -38,6 +43,17 @@ LISTING = b"tar: stdout: write error\n"
             ["env", "--", "env", "yes"],
             (b"yes: standard output: Broken pipe\n", 1),
         ),
+        (["env", "-iu", "FOO", "sort", "/big"], SORT),
+        (["command", "sort", "/big"], SORT),
+        (["command", "-p", "--", "sort", "/big"], SORT),
+        (["exec", "-a", "x", "sort", "/big"], SORT),
+        (["timeout", "-s", "KILL", "5", "nice", "-n", "3", "sort"], SORT),
+        (["nohup", "stdbuf", "-o0", "setsid", "sort"], SORT),
+        (["constructor"], (b"constructor: write error: Broken pipe\n", 1)),
+        (["tar", "-cf", "-", "--", "-foo"], (ARCHIVE, 2)),
+        (["tar", "cfv", "-", "d"], (ARCHIVE, 2)),
+        (["tar", "cbf", "20", "-", "d"], (ARCHIVE, 2)),
+        (["tar", "cbf", "20", "a.tar", "d"], (LISTING, 2)),
         (["tar", "-cf", "-", "d"], (ARCHIVE, 2)),
         (["tar", "cf", "-", "d"], (ARCHIVE, 2)),
         (["tar", "--create", "--file=-", "d"], (ARCHIVE, 2)),
@@ -54,6 +70,24 @@ LISTING = b"tar: stdout: write error\n"
             ),
         ),
         (
+            ["bzip2", "-c", "--", "-payload"],
+            (
+                b"\nbzip2: I/O or other error, bailing out.  Possible reason"
+                b" follows.\nbzip2: Broken pipe\n"
+                b"\tInput file = -payload, output file = (stdout)\n",
+                1,
+            ),
+        ),
+        (
+            ["bzip2", "-c", "cash$&"],
+            (
+                b"\nbzip2: I/O or other error, bailing out.  Possible reason"
+                b" follows.\nbzip2: Broken pipe\n"
+                b"\tInput file = cash$&, output file = (stdout)\n",
+                1,
+            ),
+        ),
+        (
             ["bunzip2", "-c"],
             (
                 b"\nbunzip2: I/O or other error, bailing out.  Possible reason"
@@ -65,5 +99,6 @@ LISTING = b"tar: stdout: write error\n"
     ],
 )
 def test_a_program_names_its_failed_write_in_its_own_words(words, answer):
-    # The programs on debian:stable-slim under `trap '' PIPE`.
-    assert broken_pipe(words) == answer
+    # The programs on debian:stable-slim under `trap '' PIPE`; behind a
+    # prefix or wrapper, the program it runs is the one that writes.
+    assert broken_pipe(words, SessionState(session_id="test")) == answer

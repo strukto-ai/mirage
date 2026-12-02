@@ -102,7 +102,10 @@ from mirage.workspace.executor.background import (
     start_shell,
     tell,
 )
-from mirage.workspace.executor.broken_pipe import broken_pipe
+from mirage.workspace.executor.broken_pipe import (
+    broken_pipe,
+    writer_words,
+)
 from mirage.workspace.executor.builtins import handle_test, handle_unset
 from mirage.workspace.executor.builtins.alias import alias_mark, alias_view
 from mirage.workspace.executor.builtins.exec import install_exec_redirects
@@ -1509,11 +1512,12 @@ async def _execute_node_body(
                     ),
                 )
             stderr, status = (
-                broken_pipe(expanded.words)
+                broken_pipe(expanded.words, session)
                 if program
                 else (
                     builtin_error(
-                        expanded.words[0], "write error: Broken pipe"
+                        writer_words(expanded.words, session)[0],
+                        "write error: Broken pipe",
                     ),
                     1,
                 )

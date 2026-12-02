@@ -15,7 +15,11 @@
 import posixpath
 from collections.abc import Sequence
 
+from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
 from mirage.shell.bytes import encode_text
+from mirage.workspace.executor.builtins.env.env import env_child
+from mirage.workspace.lookup.constants import PROGRAM_WRAPPERS, read_wrapper
+from mirage.workspace.session import SessionState
 
 WRITE_ERROR = "{name}: write error: Broken pipe\n"
 BARE_WRITE_ERROR = "{name}: write error\n"
@@ -32,9 +36,9 @@ TAR_ARCHIVE = (
 )
 TAR_LISTING = "tar: stdout: write error\n"
 GREP = "grep: write error: Broken pipe\n"
-ENV_OPTIONS_WITH_VALUES = frozenset(
-    {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}
-)
+# The old-style letters of GNU tar that each take the next word as their
+# value, in the order the letters stand.
+TAR_VALUED = frozenset("bfgCFHKLNTVX")
 
 # What a program says, and the status it ends with, when a write meets a
 # pipe its reader has left while SIGPIPE is ignored (`trap '' PIPE`, which
@@ -128,14 +132,20 @@ BROKEN_PIPE: dict[str, tuple[str, int]] = {
 
 
 def _bzip2_input(args: Sequence[str]) -> str:
-    """The file bzip2 names as its input: its first operand, else stdin.
+    """The file bzip2 names as its input: its first operand, else stdin;
+    past ``--``, a word that starts with a dash too.
 
     Args:
         args (Sequence[str]): its words, argv[0] excluded.
     """
+    ended = False
     for word in args:
-        if word == "-" or not word.startswith("-"):
-            return "(stdin)" if word == "-" else word
+        if word == "--" and not ended:
+            ended = True
+        elif ended or not word.startswith("-"):
+            return word
+        elif word == "-":
+            return "(stdin)"
     return "(stdin)"
 
 
@@ -152,6 +162,8 @@ def _tar_archive_out(args: Sequence[str]) -> bool:
     i = 0
     while i < len(words):
         word = words[i]
+        if word == "--":
+            break
         if word in ("--create", "-c"):
             create = True
         elif word.startswith("--file="):
@@ -159,10 +171,14 @@ def _tar_archive_out(args: Sequence[str]) -> bool:
         elif word == "--file" and i + 1 < len(words):
             archive = words[i + 1]
             i += 1
-        elif (i == 0 and not word.startswith("-")) or (
-            word.startswith("-") and not word.startswith("--")
-        ):
-            letters = word.lstrip("-")
+        elif i == 0 and not word.startswith("-"):
+            create = "c" in word
+            valued = [letter for letter in word if letter in TAR_VALUED]
+            if "f" in valued and i + 1 + valued.index("f") < len(words):
+                archive = words[i + 1 + valued.index("f")]
+            i += len(valued)
+        elif word.startswith("-") and not word.startswith("--"):
+            letters = word[1:]
             create = create or "c" in letters
             at = letters.find("f")
             if at >= 0:
@@ -176,35 +192,65 @@ def _tar_archive_out(args: Sequence[str]) -> bool:
     return create and archive == "-"
 
 
-def _run_by_env(words: Sequence[str]) -> Sequence[str]:
-    """The words of the program ``env`` execs, which is the one that
-    writes; ``words`` as they are for any other program.
+def writer_words(words: Sequence[str], session: SessionState) -> Sequence[str]:
+    """The words of the program that writes: the one ``env``, ``exec``,
+    ``command``, ``timeout`` or a wrapper that execs its program runs, as
+    each reads its words; ``words`` as they are for any other program.
 
     Args:
-        words (Sequence[str]): the program's words, argv[0] first.
+        words (Sequence[str]): the command's words, argv[0] first.
+        session (SessionState): the session it runs in, which ``env``
+            reads its words against.
     """
-    if not words or posixpath.basename(words[0]) != "env":
-        return words
-    i = 1
-    while i < len(words) and words[i].startswith("-"):
-        if words[i] == "--":
-            i += 1
-            break
-        i += 2 if words[i] in ENV_OPTIONS_WITH_VALUES else 1
-    while i < len(words) and "=" in words[i]:
-        i += 1
-    return _run_by_env(words[i:]) if i < len(words) else words
+    while words:
+        name = posixpath.basename(words[0])
+        args = list(words[1:])
+        if name == "env":
+            child = env_child(args, session)
+            if isinstance(child, str) or not child[0]:
+                return words
+            words = child[0]
+        elif name in ("exec", "command"):
+            i = 0
+            while i < len(args) and args[i].startswith("-") and args[i] != "-":
+                if args[i] == "--":
+                    i += 1
+                    break
+                if name == "command" and set(args[i]) & {"v", "V"}:
+                    return words
+                i += 2 if args[i] == "-a" else 1
+            if i >= len(args):
+                return words
+            words = args[i:]
+        elif name in PROGRAM_WRAPPERS:
+            at, _ = read_wrapper(name, args)
+            if at is None or at >= len(args):
+                return words
+            words = args[at:]
+        elif name == "timeout":
+            operands = parse_shell_options(
+                SHELL_SPECS["timeout"], args
+            ).operands
+            if len(operands) < 2:
+                return words
+            words = operands[1:]
+        else:
+            return words
+    return words
 
 
-def broken_pipe(words: Sequence[str]) -> tuple[bytes, int]:
+def broken_pipe(
+    words: Sequence[str], session: SessionState
+) -> tuple[bytes, int]:
     """What a program a closed pipe refused a write says on its stderr,
     and the status it ends with, when its shell ignores SIGPIPE; behind
-    ``env``, the program it runs.
+    ``env``, ``timeout`` and the other wrappers, the program they run.
 
     Args:
-        words (Sequence[str]): its words, argv[0] first.
+        words (Sequence[str]): the command's words, argv[0] first.
+        session (SessionState): the session it runs in.
     """
-    words = _run_by_env(words)
+    words = writer_words(words, session)
     name = posixpath.basename(words[0]) if words else ""
     args = words[1:]
     message, status = BROKEN_PIPE.get(name, (WRITE_ERROR, 1))
