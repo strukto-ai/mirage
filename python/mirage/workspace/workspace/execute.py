@@ -395,6 +395,9 @@ async def recurse(
         session.job_output = capture.jobs
         session.job_waits = waits
         opts["job_table"] = jobs.child(jobs)
+        opts["job_table"].forget_ended(
+            session.session_id, session.last_bg_job_id
+        )
         if opts.get("sink") is not None:
             await capture.attach(opts["sink"])
         opts["sink"] = capture

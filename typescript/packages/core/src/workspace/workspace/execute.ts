@@ -711,6 +711,7 @@ function recurse(
       session.jobWaits = waits
       const caller = innerOpts.jobTable ?? env.jobTable
       innerOpts.jobTable = caller.child(caller)
+      innerOpts.jobTable.forgetEnded(session.sessionId, session.lastBgJobId)
       if (opts.sink !== undefined) await capture.attach(opts.sink)
       innerOpts.sink = capture
     }

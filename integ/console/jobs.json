@@ -644,6 +644,21 @@
         "stdout": "T\n137\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "console_a_substitution_forgets_ended_jobs",
+      "seq": 509064,
+      "targets": [
+        "ram",
+        "opfs",
+        "console-redis"
+      ],
+      "command": "false & sleep 0.1; sleep 5 & j=$(jobs; jobs -p | wc -l); echo \"$j\"; kill $!; wait; jobs >/dev/null",
+      "expect": {
+        "exit": 0,
+        "stdout": "[2]+  Running                 sleep 5 &\n1\n",
+        "stderr": ""
+      }
     }
   ]
 }
