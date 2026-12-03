@@ -18,7 +18,8 @@ class OpenAPISpecError(ValueError):
 
 
 class OpenAPIHTTPError(Exception):
-    """The service answered a call with an error status or a redirect.
+    """The service answered a call with an error status or a redirect;
+    an empty body reads ``HTTP <status>`` alone.
 
     Args:
         status (int): the HTTP status.
@@ -26,6 +27,8 @@ class OpenAPIHTTPError(Exception):
     """
 
     def __init__(self, status: int, body: str) -> None:
-        super().__init__(f"HTTP {status}: {body}")
+        super().__init__(
+            f"HTTP {status}: {body}" if body else f"HTTP {status}"
+        )
         self.status = status
         self.body = body

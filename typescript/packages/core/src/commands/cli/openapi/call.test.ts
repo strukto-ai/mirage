@@ -80,12 +80,11 @@ describe('an OpenAPI operation call', () => {
     expect(seen.body).toBe('id=x&metadata%5Bplan%5D=pro')
   })
 
-  it('exits 1 with the body for an error status', async () => {
-    expect(await run(`items replace-item '{"id__path": "missing"}'`)).toEqual([
-      1,
-      '',
-      'replace-item: HTTP 404: {"error":"no such item"}\n',
-    ])
+  it.each([
+    ['missing', 'replace-item: HTTP 404: {"error":"no such item"}\n'],
+    ['gone', 'replace-item: HTTP 404\n'],
+  ])('exits 1 with the body for an error status (%s)', async (name, err) => {
+    expect(await run(`items replace-item '{"id__path": "${name}"}'`)).toEqual([1, '', err])
   })
 
   it('exits 1 when the API cannot be reached', async () => {

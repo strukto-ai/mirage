@@ -20,13 +20,13 @@ export class OpenAPISpecError extends Error {
   }
 }
 
-/** The service answered a call with an error status or a redirect. */
+/** The service answered a call with an error status or a redirect; an empty body reads `HTTP <status>` alone. */
 export class OpenAPIHTTPError extends Error {
   readonly status: number
   readonly body: string
 
   constructor(status: number, body: string) {
-    super(`HTTP ${String(status)}: ${body}`)
+    super(body === '' ? `HTTP ${String(status)}` : `HTTP ${String(status)}: ${body}`)
     this.name = 'OpenAPIHTTPError'
     this.status = status
     this.body = body

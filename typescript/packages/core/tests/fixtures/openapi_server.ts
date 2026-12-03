@@ -92,7 +92,7 @@ export interface Seen {
   body: string
 }
 
-/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404. */
+/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body. */
 export interface FakeAPI {
   url: string
   specUrl: string
@@ -198,6 +198,10 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       if (path.endsWith('/missing')) {
         res.writeHead(404).end('{"error":"no such item"}')
+        return
+      }
+      if (path.endsWith('/gone')) {
+        res.writeHead(404).end()
         return
       }
       res.writeHead(200).end(JSON.stringify(seen))

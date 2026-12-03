@@ -251,7 +251,7 @@ A config's `network:` also holds fetching the spec.
 | Call | Result |
 | --- | --- |
 | `github licenses-get '{"license": "mit"}'` | the response body on stdout, exit 0 |
-| the API answers 400 or above | `licenses-get: HTTP <status>: <body>` on stderr, exit 1 |
+| the API answers 400 or above | `licenses-get: HTTP <status>: <body>` on stderr (`HTTP <status>` alone for an empty body), exit 1 |
 | the API cannot be reached | `licenses-get: request failed: <reason>`, exit 1 |
 | the API answers a redirect | `licenses-get: HTTP 302: redirect to <url> not followed`, exit 1 |
 | the operand is not one JSON object | `invalid JSON`, `JSON must be an object` or `takes one JSON object`, exit 2, nothing sent |
