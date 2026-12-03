@@ -167,6 +167,8 @@ pub struct Store {
     /// Whether `$SECONDS` was read: bash makes it an integer then, so a
     /// later `SECONDS+=n` adds rather than appends.
     seconds_read: Flag,
+    /// Whether what a call's frame sets was read (`frame_read`).
+    frame_read: Flag,
     /// `LINENO` and `BASHPID` once unset: ordinary names from then on.
     plain: Vec<String>,
     /// Whether `LINENO` or `BASHPID` was plain where a frame made it
@@ -216,6 +218,7 @@ impl Store {
             started_us: 0,
             seconds: None,
             seconds_read: Flag::default(),
+            frame_read: Flag::default(),
             plain: Vec::new(),
             local_plain: Vec::new(),
             voice: b"bash: ".to_vec(),
@@ -328,7 +331,10 @@ impl Store {
         }
         let now = self.now_us;
         let text = match name.as_str() {
-            LINENO => self.line.to_string(),
+            LINENO => {
+                self.set_frame_read(true);
+                self.line.to_string()
+            }
             BASHPID => self.bash_pid.to_string(),
             SECONDS => {
                 if read {
@@ -387,6 +393,16 @@ impl Store {
         self.seconds_read.0.store(read, Ordering::Relaxed);
     }
 
+    /// Whether `LINENO`, `FUNCNAME`, `BASH_LINENO` or `BASH_SOURCE` was
+    /// read, by whatever name, since `set_frame_read` put it off.
+    pub fn frame_read(&self) -> bool {
+        self.frame_read.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set_frame_read(&self, read: bool) {
+        self.frame_read.0.store(read, Ordering::Relaxed);
+    }
+
     /// Whether bash takes `SECONDS` as an integer: once it was read, or
     /// declared one, a value assigned to it is evaluated as arithmetic.
     pub fn seconds_integer(&self) -> bool {
@@ -407,6 +423,9 @@ impl Store {
     /// name, or a hidden one.
     pub fn special(&self, name: &str) -> Option<Indexed> {
         let name = self.target(name);
+        if matches!(name.as_str(), "FUNCNAME" | BASH_SOURCE | BASH_LINENO) {
+            self.set_frame_read(true);
+        }
         let array = match (name.as_str(), &self.function_names) {
             ("PIPESTATUS", _) if !self.plain.contains(&name) => Indexed::dense(
                 self.pipe_status

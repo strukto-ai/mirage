@@ -129,8 +129,9 @@ export class ExpandHost implements TaskHost {
   run(
     index: number,
     test: boolean,
+    _whole: boolean,
     _start: number,
-    _pending: number | null,
+    _pending: readonly [number, number | null] | null,
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
     _nodes: readonly ShellTreeNode[],

@@ -254,7 +254,7 @@ describe('drive', () => {
       const runs = step.mock.results
         .map((r) => r.value as Ask | null)
         .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
-        .map((ask) => [ask[4], ask[9]?.slice(0, 2)])
+        .map((ask) => [ask[5], ask[10]?.slice(0, 2)])
       expect(runs).toEqual([[2, ['f', ['q*', 'b']]]])
     } finally {
       await ws.close()

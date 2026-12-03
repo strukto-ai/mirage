@@ -844,24 +844,30 @@ impl<'a> Writer<'a> {
         })
     }
 
-    /// Evaluate `text` when all of it can land. None leaves the session
-    /// as it was, for the host to evaluate it and report what it finds: a
-    /// `$SECONDS` it read does not make `SECONDS` an integer then.
-    pub fn clean_arith(&mut self, text: &[u8]) -> Option<i64> {
+    /// Evaluate `text` when all of it can land, and, for an `inner`
+    /// statement, whose line and frame only the host knows, when it read
+    /// neither.
+    /// None leaves the session as it was, for the host to evaluate it and
+    /// report what it finds: a `$SECONDS` it read does not make `SECONDS`
+    /// an integer then.
+    pub fn clean_arith(&mut self, text: &[u8], inner: bool) -> Option<i64> {
         let read = self.store.seconds_read();
-        let value = self.clean_arith_landed(text);
+        let value = self.clean_arith_landed(text, inner);
         if value.is_none() {
             self.store.set_seconds_read(read);
         }
         value
     }
 
-    fn clean_arith_landed(&mut self, text: &[u8]) -> Option<i64> {
+    fn clean_arith_landed(&mut self, text: &[u8], inner: bool) -> Option<i64> {
         let mut draws = Draws::default();
         let outcome = self
             .store
             .arith(&mut draws, text, None, self.nounset, false);
         let value = outcome.value.ok()?;
+        if inner && self.store.frame_read() {
+            return None;
+        }
         let open = |write: &arith::Write| {
             let target = self.store.target(&write.name);
             !self.store.hidden(&target) && !self.store.is_readonly(&target, false)
@@ -1075,11 +1081,14 @@ mod tests {
         let mut store = Store::new(Arc::new(|| 1));
         store.set_clock(9_000_000, 1_000_000);
         store.set_seconds(10);
-        assert_eq!(writer(&mut store).clean_arith(b"SECONDS=20, 1/0"), None);
+        assert_eq!(
+            writer(&mut store).clean_arith(b"SECONDS=20, 1/0", false),
+            None
+        );
         assert!(!store.seconds_read());
         assert_eq!(store.dynamic(SECONDS), Some(b"10".to_vec()));
         assert_eq!(
-            writer(&mut store).clean_arith(b"SECONDS=20, SECONDS+1"),
+            writer(&mut store).clean_arith(b"SECONDS=20, SECONDS+1", false),
             Some(21)
         );
         assert_eq!(store.dynamic(SECONDS), Some(b"20".to_vec()));
@@ -1158,7 +1167,7 @@ mod tests {
         let room = store.held() + "x1".len() + "r1".len();
         let mut writer = writer(&mut store);
         writer.limit = Some(room);
-        assert_eq!(writer.clean_arith(b"x=1, r=1"), None);
+        assert_eq!(writer.clean_arith(b"x=1, r=1", false), None);
         assert_eq!(store.scalar("x"), None);
     }
 

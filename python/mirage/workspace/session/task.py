@@ -86,8 +86,9 @@ class TaskHost(Protocol):
         self,
         index: int,
         test: bool,
+        whole: bool,
         start: int,
-        pending: int | None,
+        pending: tuple[int, int | None] | None,
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
@@ -97,10 +98,14 @@ class TaskHost(Protocol):
 
         Args:
             index (int): which of the construct's lists.
-            test (bool): its status decides a branch.
+            test (bool): its status decides a branch, or it runs inside
+                a list whose status does.
+            whole (bool): what it leaves joins the construct's result
+                whole; of a loop's test only what it wrote does.
             start (int): the first statement, those before it having
                 run on the shell.
-            pending (int | None): what those left in ``$?``, to record.
+            pending (tuple[int, int | None] | None): what those left, to
+                record: ``$?``, and ``PIPESTATUS`` when they set it.
             framed (bool): the construct reads the session, so the host
                 frames the shell again once the list has run.
             said (list[str | bytes]): what the construct said since the
@@ -283,6 +288,7 @@ async def drive(
                         shell,
                         index,
                         test,
+                        whole,
                         start,
                         pending,
                         framed,
@@ -296,6 +302,7 @@ async def drive(
                             *await host.run(
                                 index,
                                 test,
+                                whole,
                                 start,
                                 pending,
                                 framed,

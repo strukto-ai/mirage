@@ -57,10 +57,13 @@ export interface TaskHost {
   /** Expand a subscript given as text, on the shell the task lent. */
   subscript(text: string): Promise<string>
   /**
-   * Run the list a compound command picked, `test` when it is a test, on the
-   * shell the task moved here, from statement `start`, those before it
-   * having run on the shell and left `pending` in `$?`; `framed` when the
-   * construct reads the session, so the shell is framed again after; `said`
+   * Run the list a compound command picked, `test` when it is a test or runs
+   * inside one, on the shell the task moved here, from statement `start`,
+   * those before it having run on the shell and left `pending` (`$?`, and
+   * `PIPESTATUS` when they set it); what it leaves joins the construct's
+   * result `whole`, or only what it wrote, as a loop's test's does; `framed`
+   * when the construct reads the session, so the shell is framed again after;
+   * `said`
    * what the construct said since the last list, which goes out first;
    * `nodes` the statements to run in place of list `index`'s, from the first
    * to run, when the list is one the construct found inside its own (a
@@ -72,8 +75,9 @@ export interface TaskHost {
   run(
     index: number,
     test: boolean,
+    whole: boolean,
     start: number,
-    pending: number | null,
+    pending: readonly [number, number | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
@@ -228,7 +232,17 @@ export async function drive(
           break
         }
         case 'run': {
-          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7], ask[8], ask[9])
+          const ran = await host.run(
+            ask[2],
+            ask[3],
+            ask[4],
+            ask[5],
+            ask[6],
+            ask[7],
+            ask[8],
+            ask[9],
+            ask[10],
+          )
           answer = () => {
             task.answerRan(ask[1], ...ran)
           }
