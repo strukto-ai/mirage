@@ -139,7 +139,8 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
   /**
    * Read the next line (without its newline) when all of it has arrived;
    * null, reading nothing, for a longer wait, a line too long to hand out at
-   * once, or one a backslash may carry on. Mirrors Python's ready_line.
+   * once, one a backslash may carry on, or one holding a NUL. Mirrors Python's
+   * ready_line.
    */
   readyLine(): Uint8Array | null {
     const end = this.buf.subarray(0, RELEASE).indexOf(0x0a)
@@ -147,6 +148,7 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     const room = memoryRoom()
     if (room !== null && end > room) return null
     const line = this.buf.subarray(0, end)
+    if (line.includes(0)) return null
     this.buf = this.buf.subarray(end + 1)
     this.trim()
     return line

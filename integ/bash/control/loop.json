@@ -1715,6 +1715,162 @@
         "stdout": "+ for i in 1 2\n+ x=1\n+ cat /nope\ncat: /nope: No such file or directory\n+ for i in 1 2\n+ x=2\n+ cat /nope\ncat: /nope: No such file or directory\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_substitution_expands_its_case_patterns_once",
+      "seq": 502854,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(for i in 1; do x=$(case a in $(echo ran >&2; echo a)) cat /nope;; esac); done; echo \"$?\") 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "ran\ncat: /nope: No such file or directory\n1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_substitution_that_fails_ends_alone",
+      "seq": 502855,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(for i in 1 2; do x=$(case a in $((1/0))) echo z;; esac); echo \"$? [$x]\"; done) 2>&1",
+      "expect": {
+        "exit": 0,
+        "stdout": "bash: line 1: 1/0: division by 0 (error token is \"0\")\n1 []\nbash: line 1: 1/0: division by 0 (error token is \"0\")\n1 []\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_substitution_calls_the_function_it_is_in",
+      "seq": 502856,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(f() { n=$((n+1)); x=$(if [ $n -lt 4 ]; then f; else echo \"deep $n\"; fi); echo \"$x\"; }; n=0; for i in 1 2; do x=$(f); echo \"$x $n\"; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "deep 4 0\ndeep 4 0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_read_drops_a_nul",
+      "seq": 502857,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(printf 'a\\nb\\0c\\nd\\n' | while read l; do echo \"<$l>\"; done)",
+      "expect": {
+        "exit": 0,
+        "stdout": "<a>\n<bc>\n<d>\n",
+        "stderr": ""
+      }
     }
   ]
 }
