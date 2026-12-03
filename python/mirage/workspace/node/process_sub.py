@@ -34,7 +34,11 @@ from mirage.shell.parse.program import retain_programs
 from mirage.shell.types import ProcessSubDirection, TSNodeLike
 from mirage.vfs.dev.dev import DevVFS
 from mirage.workspace.evaluation import EvaluationContext
-from mirage.workspace.executor.background import capture_hold, job_streams
+from mirage.workspace.executor.background import (
+    JobCopy,
+    capture_hold,
+    job_streams,
+)
 from mirage.workspace.executor.builtins.exec import ForkRoute
 from mirage.workspace.frame import ProcessSubLine
 from mirage.workspace.mount.registry import MountRegistry
@@ -115,7 +119,7 @@ class ProcessSubScope:
         # writes past its pipe goes where that shell's jobs write, into
         # the statement running then or, once that has ended, on out.
         jobs = ForkRoute(session.job_output or session.tty.jobs, session)
-        output = SubstitutionConsole(endpoint, jobs)
+        output = SubstitutionConsole(endpoint, JobCopy(jobs))
         writers = self.context.frame.writers
         begun: asyncio.Future[None] = (
             asyncio.get_running_loop().create_future()

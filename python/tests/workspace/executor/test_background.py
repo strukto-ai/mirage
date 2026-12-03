@@ -14,6 +14,7 @@
 
 import asyncio
 import sys
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -770,9 +771,16 @@ class _Reader(JobConsole):
     def __init__(self) -> None:
         super().__init__()
         self.closed: asyncio.Future[None] = asyncio.Future()
+        self.writing = asyncio.Event()
 
     async def emit(self, channel: Channel, data: bytes) -> None:
+        self.writing.set()
         await self.closed
+
+    async def until_writing(self) -> AsyncIterator[bytes]:
+        """Input that ends once a write is held."""
+        await self.writing.wait()
+        yield b""
 
 
 # A job's write the line's reader holds is the job's wait, not its shell's:
@@ -793,14 +801,44 @@ async def test_a_job_writes_on_past_the_line_whose_reader_held_it():
         await ws.close()
 
 
-# The pipe's reader has gone by the time the launch lands what the job
-# wrote: that ends the job alone, so the subshell still runs its EXIT action.
+# A process substitution the shell keeps open outlives its line as a job
+# does, so a line's end beneath its write ends neither it nor a job it starts.
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        "printf hello; echo on > /m/on",
+        "exec 2> /m/e; printf hello & echo on > /m/on; wait",
+    ],
+)
+async def test_a_kept_substitution_writes_on_past_its_line(body: str):
+    ws = _workspace()
+    reader = _Reader()
+    try:
+        async with asyncio.timeout(5):
+            io = await ws.shell(
+                f"exec 3> >({body}); cat",
+                stdin=reader.until_writing(),
+                sink=reader,
+            )
+            assert io.exit_code == 0
+            reader.closed.set_exception(PipeClosed(2))
+            io = await ws.shell("wait $!; cat /m/on")
+        assert await io.stdout_str() == "lloon\n"
+    finally:
+        await ws.close()
+
+
+# The pipe's reader has gone (a write to it fails) by the time the launch
+# lands what the job wrote: that ends the job alone, so the subshell still
+# runs its EXIT action.
 @pytest.mark.asyncio
 async def test_a_closed_pipe_under_a_launch_leaves_the_subshell_its_exit():
     ws = _workspace()
     try:
         await ws.shell(
-            "(trap 'echo bye > /m/c' EXIT; exec 2> /m/e; sleep 0.02; "
+            "(trap 'echo bye > /m/c' EXIT; "
+            "while (printf x); do sleep 0.001; done; exec 2> /m/e; "
             "printf x & echo on > /m/on; wait) | head -c 0"
         )
         io = await ws.shell("cat /m/on /m/c")
