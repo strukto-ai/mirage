@@ -289,7 +289,7 @@ export async function commandBuiltin(call: BuiltinCall): Promise<RedirectResult>
   const files =
     mode !== null || (standard && scan.operands.length > 0)
       ? await pathFiles(
-          scan.operands,
+          mode !== null ? scan.operands : scan.operands.slice(0, 1),
           call.context.session,
           call.registry,
           call.dispatch,

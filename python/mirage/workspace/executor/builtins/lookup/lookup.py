@@ -300,9 +300,17 @@ async def type_builtin(call: BuiltinCall) -> Result:
         answers = await asked_machines(
             call, scan, option, mode == "P" or every or "f" in scan.letters
         )
+        session = call.context.session
+        hidden = NameKind.FUNCTION if "f" in scan.letters else None
         files = await path_files(
-            scan.operands,
-            call.context.session,
+            [
+                name
+                for name in scan.operands
+                if every
+                or mode == "P"
+                or _reports_file(name, session, call.registry, hidden)
+            ],
+            session,
             call.registry,
             call.dispatch,
             call.namespace.session_links(call.context.session),
@@ -311,6 +319,26 @@ async def type_builtin(call: BuiltinCall) -> Result:
     return handle_type(
         args, call.context.session, call.registry, answers, files
     )
+
+
+def _reports_file(
+    name: str,
+    session: SessionState,
+    registry: MountRegistry,
+    hidden: NameKind | None,
+) -> bool:
+    """Whether ``type`` without ``-a`` or ``-P`` may report a file for
+    the name: its first layer is a file even when PATH holds one, so an
+    alias, keyword, function or builtin is reported without a search.
+
+    Args:
+        name (str): the operand word.
+        session (SessionState): shell session (function table).
+        registry (MountRegistry): mount registry.
+        hidden (NameKind | None): the layer ``-f`` hides.
+    """
+    kinds = locations(name, session, registry, False, hidden, True)
+    return not kinds or kinds[0] is NameKind.FILE
 
 
 async def which_builtin(call: BuiltinCall) -> Result:

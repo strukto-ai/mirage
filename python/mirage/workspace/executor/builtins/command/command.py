@@ -361,7 +361,7 @@ async def command_builtin(call: BuiltinCall) -> Result:
     )
     files = (
         await path_files(
-            scan.operands,
+            scan.operands if mode is not None else scan.operands[:1],
             call.context.session,
             call.registry,
             call.dispatch,
