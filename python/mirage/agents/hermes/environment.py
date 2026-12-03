@@ -22,7 +22,7 @@ from typing import TextIO
 
 from tools.environments.base import BaseEnvironment
 
-from mirage.agents.hermes.ask import APPROVED, HermesAsk
+from mirage.agents.hermes.ask import APPROVED, HermesAsk, standing
 from mirage.agents.hermes.constants import SESSION_PREFIX
 from mirage.agents.hermes.credentials import SCOPE
 from mirage.utils.abort import MirageAbortError
@@ -199,12 +199,12 @@ class MirageEnvironment(BaseEnvironment):
     ) -> LineProcess:
         stdin = stdin_data.encode() if stdin_data else None
         cancel = asyncio.Event()
-        approved = self._ask.take(self)
+        grant = self._ask.take(self)
         detached = self._ask.detached()
 
         async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
-            APPROVED.set(approved)
+            APPROVED.set(standing(grant, self._ws.list_sessions()))
             execution = await self._ws.shell(
                 cmd_string,
                 session_id=session_id,

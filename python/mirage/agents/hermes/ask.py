@@ -20,7 +20,7 @@ import re
 import shlex
 import threading
 import weakref
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextvars import ContextVar
 from typing import Protocol
 
@@ -43,6 +43,7 @@ from mirage.policy.types import (
 )
 from mirage.types import JsonValue
 from mirage.workspace.node.inner_lines import Word, inner_lines
+from mirage.workspace.session.session import SessionState
 from mirage.workspace.workspace import Workspace
 
 logger = logging.getLogger(__name__)
@@ -57,9 +58,11 @@ DEFINITION = re.compile(r"\s*(function\s+\S+|[^\s()]+\s*\(\s*\))")
 
 
 class Located(Protocol):
-    """An environment, as far as its working directory."""
+    """An environment, as far as its working directory and the script
+    Hermes wraps a command in."""
 
     cwd: str
+    _wrap_command: Callable[..., str]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -84,10 +87,13 @@ class Grant:
     Args:
         session_key (str): The Hermes session the call belongs to.
         rules (frozenset[CommandRule]): The Mirage rules it asks about.
+        words (frozenset[str]): Every command word the line runs, Hermes'
+            wrapper included.
     """
 
     session_key: str
     rules: frozenset[CommandRule]
+    words: frozenset[str]
 
 
 def commands(
@@ -132,6 +138,55 @@ def hidden(
     elif node.type == "command" and not defining:
         return True
     return any(hidden(child, defined, defining) for child in node.children)
+
+
+def armed(state: SessionState) -> bool:
+    """Whether a session holds a trap action, which runs inside whatever
+    later line sets it off, where that line's explanation cannot show it.
+
+    Args:
+        state (SessionState): The session.
+    """
+    return any(
+        (
+            state.exit_trap,
+            state.err_trap,
+            state.return_trap,
+            *state.signal_traps.values(),
+        )
+    )
+
+
+def unseen(sessions: Iterable[SessionState]) -> frozenset[str] | None:
+    """The functions and aliases the sessions hold, whose bodies no
+    explanation shows, or None while one holds a trap.
+
+    Args:
+        sessions (Iterable[SessionState]): The workspace's sessions.
+    """
+    states = list(sessions)
+    if any(armed(state) for state in states):
+        return None
+    return frozenset(
+        name for state in states for name in (*state.functions, *state.aliases)
+    )
+
+
+def standing(
+    grant: Grant | None, sessions: Iterable[SessionState]
+) -> frozenset[CommandRule]:
+    """The rules a grant still approves as its line starts: none once a
+    session holds a trap, or a function or alias named after a word the
+    line runs, that came after the card.
+
+    Args:
+        grant (Grant | None): The call's grant.
+        sessions (Iterable[SessionState]): The workspace's sessions.
+    """
+    defined = unseen(sessions)
+    if grant is None or defined is None or grant.words & defined:
+        return frozenset()
+    return grant.rules
 
 
 def asked_rules(
@@ -268,19 +323,26 @@ class HermesAsk:
         place = self._place(session_key)
         cwd = workdir or (place.cwd if place is not None else "")
         line = f"cd {shlex.quote(cwd)} && {command}" if cwd else command
+        wrapper = place or self._anywhere()
+        wrapped = (
+            wrapper._wrap_command(
+                command, cwd or wrapper.cwd, cwd_fallback=not workdir
+            )
+            if wrapper is not None
+            else line
+        )
         future = asyncio.run_coroutine_threadsafe(
-            self._explain(served, line), loop
+            self._explain(served, line, wrapped), loop
         )
         try:
-            explained, profile, defined = future.result(EXPLAIN_TIMEOUT)
+            rules, profile, words = future.result(EXPLAIN_TIMEOUT)
         except TimeoutError:
             future.cancel()
             raise
-        rules = asked_rules(explained, defined)
         if not rules:
             return None
         with self._lock:
-            self._pending[tool_call_id] = Grant(session_key, rules)
+            self._pending[tool_call_id] = Grant(session_key, rules, words)
         reasons = "; ".join(
             sorted({rule.reason for rule in rules if rule.reason})
         )
@@ -292,20 +354,29 @@ class HermesAsk:
         }
 
     async def _explain(
-        self, served: Served, line: str
-    ) -> tuple[ShellExplanation, str, frozenset[str]]:
+        self, served: Served, line: str, wrapped: str
+    ) -> tuple[frozenset[CommandRule], str, frozenset[str]]:
         workspace = served.workspace
         if workspace not in self._profiles:
             SCOPE.set(served.secrets)
             state = workspace.create_session(EXPLAIN_SESSION)
             self._profiles[workspace] = state.profile or ""
+        profile = self._profiles[workspace]
+        defined = unseen(workspace.list_sessions())
+        if defined is None:
+            logger.debug("mirage shows no card while a trap is set: %r", line)
+            return frozenset(), profile, frozenset()
         explained = await workspace.explain(line, session_id=EXPLAIN_SESSION)
-        defined = frozenset(
-            name
-            for state in workspace.list_sessions()
-            for name in (*state.functions, *state.aliases)
+        ran = (
+            explained
+            if wrapped == line
+            else await workspace.explain(wrapped, session_id=EXPLAIN_SESSION)
         )
-        return explained, self._profiles[workspace], defined
+        if hidden(ran.node, defined):
+            logger.debug("mirage cannot read hermes' wrapper: %r", line)
+            return frozenset(), profile, frozenset()
+        words = frozenset(node.command for node in commands(ran.node))
+        return asked_rules(explained, defined), profile, words
 
     def _place(self, session_key: str) -> Located | None:
         with self._lock:
@@ -350,8 +421,8 @@ class HermesAsk:
         with self._lock:
             self._pending.pop(tool_call_id, None)
 
-    def take(self, place: Located) -> frozenset[CommandRule]:
-        """The rules approved for the call whose line is about to run.
+    def take(self, place: Located) -> Grant | None:
+        """The grant for the call whose line is about to run.
 
         Called on Hermes' thread for the call, where its call id and
         session key are bound. Only that call's own grant matches, and
@@ -369,8 +440,8 @@ class HermesAsk:
             )
             grant = self._pending.get(call) if call else None
         if grant is None or grant.session_key != session_key:
-            return frozenset()
-        return grant.rules
+            return None
+        return grant
 
     def detached(self) -> bool:
         """Whether the line about to run belongs to a call that has
@@ -379,6 +450,17 @@ class HermesAsk:
         call = CALL.get()
         with self._lock:
             return bool(call) and call not in self._running
+
+    def _anywhere(self) -> Located | None:
+        with self._lock:
+            return next(
+                (
+                    p
+                    for ref in self._places.values()
+                    if (p := ref()) is not None
+                ),
+                None,
+            )
 
     def _forget(self, session_key: str) -> None:
         with self._lock:
