@@ -989,8 +989,8 @@ async def _mount_row(
     ``drwxr-xr-x`` under ``-l``, and offers it to ``-R`` as something to
     descend. GNU lists a file that happens to be a mountpoint as an
     ordinary file row (pinned on coreutils 9.7 over a ``mount --bind``
-    of one file onto another). Directory is the fallback for a caller
-    with no dispatcher, which is the only thing that absence can mean.
+    of one file onto another). A names-only listing or a caller with no
+    dispatcher uses a synthetic directory row.
 
     Args:
         directory (PathSpec): the directory being listed.
@@ -1004,20 +1004,22 @@ async def _mount_row(
     return FileStat(name=name, type=FileType.DIRECTORY)
 
 
-def _stat_failed_row(entry: str) -> FileStat:
-    """The row for an entry the listing named but its stat could not describe.
+def _entry_row(
+    name: str, *, directory: bool = False, stat_failed: bool = False
+) -> FileStat:
+    """Build a row using the name and optional slash from a listing.
 
-    GNU keeps it, since readdir is what named it, and ``?`` stands for
-    every fact only the stat knows; its type is a directory's when the
-    listing slash-marked it, and unknown otherwise.
+    If stat failed, GNU keeps the name and uses ``?`` for metadata.
 
     Args:
-        entry (str): the entry path from the backend readdir.
+        name (str): the entry's name.
+        directory (bool): readdir marked the entry with a trailing slash.
+        stat_failed (bool): stat was attempted and failed.
     """
     return FileStat(
-        name=entry.rstrip("/").rsplit("/", 1)[-1],
-        type=(FileType.DIRECTORY if entry.endswith("/") else FileType.FILE),
-        extra={formatting.STAT_FAILED_KEY: True},
+        name=name,
+        type=FileType.DIRECTORY if directory else FileType.FILE,
+        extra={formatting.STAT_FAILED_KEY: True} if stat_failed else {},
     )
 
 
@@ -1035,14 +1037,10 @@ async def _stat_entries(
     spell: Callable[[str], str] = str,
     ignore: Sequence[str] = (),
 ) -> tuple[list[FileStat], list[LsWarning]]:
-    """Stat every name in a directory, plus the mounts below it.
+    """Build a row for each visible name, including child mounts.
 
-    An entry whose stat fails keeps its row and never fails the whole
-    directory, whatever the error: a dropped connection on a mount
-    whose stat is a request costs that entry alone, as any failed stat
-    does in a GNU listing. It is reported, and the exit is 1, only
-    when the listing prints something the stat supplies
-    (``stat_needed``). One entry at a time, as GNU stats them.
+    Stat entries one at a time, as GNU does. An entry whose stat fails
+    keeps its row and yields a minor warning.
 
     Args:
         path (PathSpec): the directory being listed.
@@ -1066,8 +1064,7 @@ async def _stat_entries(
         stat_path (StatPath | None): dispatcher-backed stat, which is
             the only way to learn a child mount's real type. See
             ``_mount_row``.
-        stat_needed (bool): the listing prints something an entry's
-            stat supplies, so a failed one is reported. See
+        stat_needed (bool): the listing uses entry metadata. See
             ``stat_needed``.
         spell (Callable[[str], str]): an entry's path as the operand
             spelled it, for a diagnostic.
@@ -1080,7 +1077,13 @@ async def _stat_entries(
         followed_stat, stat, links if deref else None
     )
     for entry in names:
-        if ignore and ignored(ignore, entry.rstrip("/").rsplit("/", 1)[-1]):
+        trimmed = entry.rstrip("/")
+        name = trimmed.rsplit("/", 1)[-1]
+        if (not all_files and name.startswith(".")) or ignored(ignore, name):
+            continue
+        directory = entry.endswith("/")
+        if not stat_needed:
+            stats.append(_entry_row(name, directory=directory))
             continue
         entry_spec = PathSpec(
             virtual=entry,
@@ -1093,18 +1096,14 @@ async def _stat_entries(
         except Exception as exc:
             if not is_entry_error(exc):
                 raise
-            s = _stat_failed_row(entry)
-            if not all_files and s.name.startswith("."):
-                continue
-            stats.append(s)
-            if not stat_needed:
-                logger.debug("ls: stat %s: %r", entry, exc)
-                continue
+            stats.append(
+                _entry_row(name, directory=directory, stat_failed=True)
+            )
             # An entry below an operand is never a command-line arg, so
             # GNU treats it as a minor problem (exit 1).
             warnings.append(
                 LsWarning(
-                    f"ls: cannot access '{spell(entry.rstrip('/'))}': "
+                    f"ls: cannot access '{spell(trimmed)}': "
                     f"{strerror_of(exc)}",
                     False,
                 )
@@ -1112,13 +1111,13 @@ async def _stat_entries(
             continue
         if not all_files and s.name.startswith("."):
             continue
-        if deref and stat_needed and s.type is FileType.SYMLINK:
+        if deref and s.type is FileType.SYMLINK:
             # -L reports what each link leads to; one leading nowhere is
             # listed by name and reported, a minor problem (exit 1), where
             # the listing stats an entry at all.
             warnings.append(
                 LsWarning(
-                    f"ls: cannot access '{spell(entry.rstrip('/'))}': "
+                    f"ls: cannot access '{spell(trimmed)}': "
                     f"{posix_phrase(FsCondition.ENOENT)}",
                     False,
                 )
@@ -1133,7 +1132,9 @@ async def _stat_entries(
         if ignored(ignore, name):
             continue
         seen.add(name)
-        stats.append(await _mount_row(path, name, stat_path))
+        stats.append(
+            await _mount_row(path, name, stat_path if stat_needed else None)
+        )
     return stats, warnings
 
 
@@ -1183,7 +1184,7 @@ async def probe_operand(
             child-mount rows no backend can supply.
         time_kind (LsTimeKind): which timestamp ``-t`` compares.
         group_dirs_first (bool): ``--group-directories-first``.
-        stat_needed (bool): report an entry whose stat failed. See
+        stat_needed (bool): the listing uses entry metadata. See
             ``stat_needed``.
         quote (Quote | None): how a name prints, for
             ``--sort=width``; None for as it is.
@@ -1502,14 +1503,13 @@ def stat_needed(
     indicator: LsIndicator,
     group_dirs_first: bool,
 ) -> bool:
-    """Whether GNU's ls would stat a listed entry to print this listing.
+    """Stat entries only when the listing needs metadata.
 
-    That is when a failed stat reaches stderr: the long format, a time
-    or size sort, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read the stat,
-    and ``-R``, ``-F`` and ``--group-directories-first`` read the type,
-    which a mirage listing never carries, as a readdir without d_type
-    does not. A plain listing prints the names readdir gave and nothing
-    else. Mirrors TS ``statNeeded``.
+    A plain listing prints the names from readdir. The long format,
+    time and size sorts, ``-i``, ``-s``, ``-Z`` and ``--hyperlink`` read
+    metadata. ``-R``, indicators such as ``-F``, and
+    ``--group-directories-first`` need the actual entry type.
+    Mirrors TS ``statNeeded``.
 
     Args:
         long (bool): the long format (``-l``, ``-g``, ``-o``, ``-n``).
@@ -1961,7 +1961,7 @@ async def ls(
                         row = replace(found_row, name=name)
                 except (OSError, ValueError) as exc:
                     logger.debug("ls: stat %s: %r", target, exc)
-                    row = _stat_failed_row(name)
+                    row = _entry_row(name, stat_failed=True)
                     found.append(
                         LsWarning(
                             f"ls: cannot access '{name}': {_err_text(exc)}",

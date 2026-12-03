@@ -41,10 +41,42 @@ from mirage.types import (
     MountMode,
     PathSpec,
 )
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
 from tests.fixtures.fault_ram import FaultRAM
+from tests.fixtures.machine import ScriptedMachine
+from tests.fixtures.machine_files import FakeFiles, run
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("line", ["ls /", "ls / /workspace", "ls -l /"])
+async def test_ls_machine_mount_metadata(line):
+    machine = ScriptedMachine("box", FakeFiles().answer)
+    ws = Workspace(
+        {
+            "/": RAMVFS(),
+            "/workspace": RAMVFS(),
+            "/tmp": MachineVFS(MachineVFSConfig(root="/tmp")),
+            "/.dotmount": MachineVFS(MachineVFSConfig(root="/dev")),
+        },
+        machines={"box": machine},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        code, out, err = await run(ws, line)
+        assert (code, err) == (0, "")
+        assert any(row.split()[-1:] == ["tmp"] for row in out.splitlines())
+        assert ".dotmount" not in out
+        if line == "ls -l /":
+            assert machine.exec_calls > 0
+            assert all("/dev" not in line for line in machine.lines)
+        else:
+            assert machine.exec_calls == 0, machine.lines
+    finally:
+        await ws.close()
 
 
 def _spec(path: str) -> PathSpec:
@@ -197,7 +229,7 @@ def _failing_entry(exc: Exception):
     "exc, flags, row, stderr",
     [
         (FileNotFoundError("/dir/b.txt"), {}, "b.txt", b""),
-        (RuntimeError("upstream 502 Bad Gateway"), {}, "b.txt", b""),
+        (CommandTimeoutError("stat", 5), {}, "b.txt", b""),
         (
             FileNotFoundError("/dir/b.txt"),
             {"layout": LsFormat.VERBOSE},
@@ -264,7 +296,12 @@ async def test_ls_size_sort_counts_an_unstattable_directory_as_zero():
 async def test_ls_still_ends_on_a_timeout():
     readdir, stat = _failing_entry(CommandTimeoutError("stat", 5))
     with pytest.raises(CommandTimeoutError):
-        await ls([_spec("/dir")], readdir=readdir, stat=stat)
+        await ls(
+            [_spec("/dir")],
+            readdir=readdir,
+            stat=stat,
+            layout=LsFormat.VERBOSE,
+        )
 
 
 @pytest.mark.asyncio
