@@ -43,8 +43,6 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
   protected override readonly pauses = true
   protected readonly program = 'docker'
   protected readonly installHint = DOCKER_HINT
-  // Whether a look at the container found it paused since the last connect,
-  // so the next reach connects anew, which unpauses it.
   private seenPaused = false
 
   constructor(name: string, config?: DockerConfig) {
@@ -92,7 +90,10 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
       this.seenPaused = true
       return 'asleep'
     }
-    if (state === RUNNING_STATE) return 'awake'
+    if (state === RUNNING_STATE) {
+      this.seenPaused = false
+      return 'awake'
+    }
     return 'unknown'
   }
 

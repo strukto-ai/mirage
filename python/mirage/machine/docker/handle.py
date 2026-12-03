@@ -54,8 +54,6 @@ class DockerMachine(ProgramMachine):
     config: DockerConfig
     program = "docker"
     install_hint = DOCKER_HINT
-    # Whether a look at the container found it paused since the last
-    # connect, so the next reach connects anew, which unpauses it.
     _seen_paused = False
 
     @property
@@ -90,6 +88,7 @@ class DockerMachine(ProgramMachine):
             self._seen_paused = True
             return SleepState.ASLEEP
         if state == RUNNING_STATE:
+            self._seen_paused = False
             return SleepState.AWAKE
         return SleepState.UNKNOWN
 
