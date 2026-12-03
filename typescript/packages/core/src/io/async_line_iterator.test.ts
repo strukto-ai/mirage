@@ -65,6 +65,14 @@ describe('AsyncLineIterator', () => {
     expect(ready()).toBeNull()
   })
 
+  it('leaves a ready line holding a NUL', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\nb\\\0\nc\n')]))
+    await it.readline()
+    expect(it.readyLine()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('b\\\0')
+    expect(decode(it.readyLine() ?? new Uint8Array())).toBe('c')
+  })
+
   it('leaves a ready line past the memory left', async () => {
     const it = new AsyncLineIterator(fromChunks([encode('a\nabcdefgh\nb\n')]))
     await it.readline()

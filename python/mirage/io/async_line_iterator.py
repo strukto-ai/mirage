@@ -203,10 +203,13 @@ class AsyncLineIterator:
     def ready_line(self) -> bytes | None:
         """Read the next line (without its newline) when all of it has
         arrived; None, reading nothing, for a longer wait, a line too long
-        to hand out at once, or one a backslash may carry on."""
+        to hand out at once, one a backslash may carry on, or one holding a
+        NUL."""
         start = self._pos
         end = self._buf.find(b"\n", start, start + RELEASE)
         if end < 0 or self._buf.endswith(b"\\", start, end):
+            return None
+        if self._buf.find(b"\0", start, end) >= 0:
             return None
         room = memory_room()
         if room is not None and end - start > room:

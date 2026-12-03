@@ -200,6 +200,15 @@ async def test_ready_line_reads_only_a_line_that_has_arrived():
 
 
 @pytest.mark.asyncio
+async def test_ready_line_leaves_a_line_holding_a_nul():
+    it = AsyncLineIterator(_chunks([b"a\nb\\\0\nc\n"]))
+    assert await it.readline() == b"a"
+    assert it.ready_line() is None
+    assert await it.readline() == b"b\\\0"
+    assert it.ready_line() == b"c"
+
+
+@pytest.mark.asyncio
 async def test_ready_line_leaves_a_line_past_the_memory_left():
     it = AsyncLineIterator(_chunks([b"a\nabcdefgh\nb\n"]))
     assert await it.readline() == b"a"

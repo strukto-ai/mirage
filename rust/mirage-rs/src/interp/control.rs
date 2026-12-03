@@ -635,12 +635,24 @@ type Body = (Tree, Rc<[Quick]>);
 /// A function definition: its source, and its body when that can run here.
 type Definition = (Vec<u8>, Option<Rc<Body>>);
 
+/// Whether an `if` or a `case` stands among statements or in their command
+/// substitutions.
+fn branches(statements: &[Quick]) -> bool {
+    statements.iter().any(|statement| {
+        matches!(statement.action, Action::Construct(_))
+            || statement
+                .substitutions
+                .iter()
+                .any(|(_, statements)| branches(statements))
+    })
+}
+
 /// The body a function definition holds, as the statements of a walk on
 /// `line`: None unless it is a brace group whose statements all run here,
-/// none of them a compound command or a call, and none reads what a call
-/// frame sets. A call runs here only from a loop's own lists, so the host
-/// resuming one at a statement that cannot run here frames the whole call
-/// stack.
+/// none of them a compound command or a call, their substitutions' included,
+/// and none reads what a call frame sets. A call runs here only from a
+/// loop's own lists, so the host resuming one at a statement that cannot run
+/// here frames the whole call stack.
 fn function_body(source: &[u8], line: usize) -> Option<Body> {
     let tree = crate::shell::parse(source);
     let definitions: Vec<usize> = tree
@@ -668,13 +680,7 @@ fn function_body(source: &[u8], line: usize) -> Option<Body> {
         return None;
     }
     let quick = quick_list(&tree, &nodes, true, &[])?;
-    if quick
-        .iter()
-        .any(|statement| matches!(statement.action, Action::Construct(_)))
-    {
-        return None;
-    }
-    Some((tree, quick))
+    (!branches(&quick)).then_some((tree, quick))
 }
 
 /// An `if`'s or an `elif`'s statements split at its `then`: the test's,
@@ -849,10 +855,13 @@ impl<H: Host + Runs> Walk<'_, H> {
             let Some(stdout) = walk.captured else {
                 return Ok(false);
             };
-            status = ended?.status;
-            if !said.is_empty() {
-                return Ok(false);
-            }
+            // One that failed fails again on the host, which ends that shell
+            // alone.
+            status = match ended {
+                Ok(ended) if said.is_empty() => ended.status,
+                Err(fault @ Fault::Host(_)) => return Err(fault),
+                _ => return Ok(false),
+            };
             let ran = Substitution {
                 stdout,
                 stderr: Vec::new(),
@@ -894,7 +903,12 @@ impl<H: Host + Runs> Walk<'_, H> {
                 let Some(word) = tree.named_children(node).next() else {
                     return Ok(None);
                 };
-                if self.draws(&[word]) {
+                // A substitution the host may run again runs nothing on it.
+                let runs = |&node: &usize| !calm(tree, node) || substitutes(tree, node);
+                if self.draws(&[word])
+                    || self.captured.is_some()
+                        && arms.iter().flat_map(|arm| &arm.patterns).any(runs)
+                {
                     return Ok(None);
                 }
                 let said = self.diagnostics.len();
@@ -1154,10 +1168,9 @@ impl<H: Host + Runs> Walk<'_, H> {
         if !self.host.admit(self.shell, b"read", &texts, None).await? {
             return Ok(None);
         }
-        let Some(mut line) = self.host.read().await? else {
+        let Some(line) = self.host.read().await? else {
             return Ok(None);
         };
-        line.retain(|&byte| byte != 0);
         let mut values = if whole {
             vec![read_text(&line, raw)]
         } else {
@@ -1259,9 +1272,8 @@ impl<H: Host + Runs> Walk<'_, H> {
             .filter(|_| self.plain());
         // The host checks for a cancel, lets others run and keeps the clock
         // as the lists go by here; a trap waiting for it takes the list.
-        // A substitution is part of a statement of one of them.
         if let Some(statements) = statements
-            && (self.captured.is_some() || !self.host.turn(self.shell).await?)
+            && !self.host.turn(self.shell).await?
         {
             let mut status = 0;
             let mut stopped = None;
@@ -2356,7 +2368,7 @@ mod tests {
         let host = drive_reading(
             &mut shell,
             b"read a b; echo \"$a|$b|$_\"",
-            &[b" x  y z ", b"q\\ r s", b"w\0"],
+            &[b" x  y z ", b"q\\ r s", b"w"],
         );
         assert_eq!(wrote(&host), b"x|y z|b\nq r|s|b\nw||b\n");
         assert_eq!(host.ran, vec![(0, true)]);
@@ -2424,6 +2436,19 @@ mod tests {
     }
 
     #[test]
+    fn a_substitution_lets_others_run_as_its_lists_go_by() {
+        let (_, host) = drive_calling(
+            &mut shell(),
+            b"x=$(f; f)",
+            &[b"1"],
+            &[(b"f", b"f() { :; }")],
+            Vec::new(),
+        );
+        assert!(host.ran.is_empty());
+        assert_eq!(host.turns, 4);
+    }
+
+    #[test]
     fn a_statement_whose_substitution_needs_the_host_goes_to_it_whole() {
         for line in [
             &b"x=$(cat f)"[..],
@@ -2434,6 +2459,10 @@ mod tests {
             b"x=$(p=$BASHPID; echo $p)",
             b"x=${y:-$(echo a)}",
             b"x=$(echo a; g)",
+            b"x=$(case a in $(echo a)) echo b;; esac)",
+            b"x=$(case a in <(echo a)) echo b;; esac)",
+            b"x=$(case a in $((1/0))) echo b;; esac)",
+            b"x=$(h)",
         ] {
             let mut shell = shell();
             shell.status = 3;
@@ -2441,7 +2470,10 @@ mod tests {
                 &mut shell,
                 line,
                 &[b"1"],
-                &[(b"g", b"g() { echo b; cat f; }")],
+                &[
+                    (b"g", b"g() { echo b; cat f; }"),
+                    (b"h", b"h() { y=$(if true; then h; fi); }"),
+                ],
                 Vec::new(),
             );
             let text = String::from_utf8_lossy(line);
