@@ -4,11 +4,17 @@ icon: code
 description: Install an API an OpenAPI 3 spec describes as one CLI, with Python or TypeScript.
 ---
 
-An OpenAPI 3 spec's operations become one CLI: each operation is a
-subcommand that takes its parameters and body as one flat JSON object.
-An operation without a description, or one the CLI cannot send, is
-left out, and `--help` lists only what installed; a summary alone is not a
-description. `unsupported: refuse` refuses the whole spec instead.
+Point Mirage at an OpenAPI 3 spec and each API operation becomes a command
+the agent can run, passing its inputs as one JSON object.
+
+Mirage skips an operation it can't turn into a working command. For
+example, it skips one that has no description (a one-line summary is not
+enough), or one that uploads a file as a multipart form. The rest of the
+API still installs. To reject the whole spec instead, set
+`unsupported: refuse`. The
+[Python](/python/cli/openapi#what-is-skipped-what-is-refused) and
+[TypeScript](/typescript/cli/openapi#what-is-skipped-what-is-refused) pages
+list every reason an operation is skipped.
 
 This installs the `licenses` and `meta` parts of GitHub's published spec,
 which need no token:
