@@ -100,7 +100,8 @@ class OpenAPIAccessor(SessionAccessor):
     async def send(
         self, operation: OpenAPIOperation, request: OpenAPIRequest
     ) -> tuple[bytes, str]:
-        """Send one call and return the answer's body and content type.
+        """Send one call and return the answer's body and content type;
+        auth wins over a header or query param of the same name.
 
         Args:
             operation (OpenAPIOperation): the operation called.
@@ -117,13 +118,14 @@ class OpenAPIAccessor(SessionAccessor):
         if target.origin() != URL(self.config.base_url).origin():
             raise ValueError(f"{url} is outside base_url")
         headers, auth_query = self.auth()
+        auth_pairs = [
+            (percent_encoded(k), percent_encoded(v)) for k, v in auth_query
+        ]
+        taken = {name for name, _ in auth_pairs}
         query = _joined(
             [
-                *request.query,
-                *(
-                    (percent_encoded(k), percent_encoded(v))
-                    for k, v in auth_query
-                ),
+                *(pair for pair in request.query if pair[0] not in taken),
+                *auth_pairs,
             ]
         )
         json = request.has_body and not is_form(operation.body)

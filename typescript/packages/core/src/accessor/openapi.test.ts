@@ -78,6 +78,37 @@ describe('OpenAPIAccessor', () => {
     )
   })
 
+  it('lets the auth query param win over one of the same name', async () => {
+    const fake = await served()
+    const spec = {
+      openapi: '3.0.0',
+      paths: {
+        '/q': {
+          get: {
+            description: 'Search.',
+            parameters: [
+              { name: 'key', in: 'query' },
+              { name: 'Key', in: 'query' },
+            ],
+          },
+        },
+      },
+    }
+    const op = buildSource(spec).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    const accessor = new OpenAPIAccessor(
+      parseOpenAPIConfig({
+        spec: fake.specUrl,
+        base_url: fake.url,
+        auth: { type: 'query', name: 'key', token: 't' },
+      }),
+    )
+    const [body] = await accessor.send(op, requestOf(op, { key: 'mine', Key: 'other' }))
+    expect((JSON.parse(new TextDecoder().decode(body)) as { query: string }).query).toBe(
+      'Key=other&key=t',
+    )
+  })
+
   it.each([
     [{ body: null }, ['application/json', 'null']],
     [{}, [null, '']],

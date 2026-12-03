@@ -79,9 +79,10 @@ export class OpenAPIAccessor extends Accessor {
   }
 
   /**
-   * Send one call and return the answer's body and content type;
-   * OpenAPIHTTPError for an error status or a redirect, which is never
-   * followed: it could carry the credentials to another origin.
+   * Send one call and return the answer's body and content type, auth winning
+   * over a header or query param of the same name; OpenAPIHTTPError for an
+   * error status or a redirect, which is never followed: it could carry the
+   * credentials to another origin.
    */
   async send(
     operation: OpenAPIOperation,
@@ -93,10 +94,12 @@ export class OpenAPIAccessor extends Accessor {
     const url = new URL(raw)
     if (url.origin !== new URL(this.config.baseUrl).origin)
       throw new Error(`${raw} is outside base_url`)
-    url.search = joined([
-      ...request.query,
-      ...authQuery.map(([k, v]): [string, string] => [percentEncoded(k), percentEncoded(v)]),
+    const authPairs = authQuery.map(([k, v]): [string, string] => [
+      percentEncoded(k),
+      percentEncoded(v),
     ])
+    const taken = new Set(authPairs.map(([name]) => name))
+    url.search = joined([...request.query.filter(([name]) => !taken.has(name)), ...authPairs])
     const json = request.hasBody && !isForm(operation.body)
     const answer = (await apiRequest(operation.method, url.toString(), {
       errorOf,
