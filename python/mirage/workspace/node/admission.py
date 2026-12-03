@@ -1100,16 +1100,19 @@ async def loop_command_held(
     session: SessionState,
     registry: MountRegistry,
     routing: RouteDecision[RuntimeIdentity] | None,
+    consumer: Consumer = Consumer.SESSION,
 ) -> bool:
-    """Whether a command the shell runs itself inside a loop (a test, or
-    ``echo``, ``printf``, ``:``, ``true``, ``false``) takes the command
-    path whatever the gate says: the session holds an alias, which may
-    rewrite it, an ``exec`` bound its stdout, where a write goes through
-    the bound descriptor, a limit caps its output, which the command
-    path applies (``guard_io``), the shell ignores PIPE, where a write
-    to a closed pipe fails the command rather than the shell, the
-    builtin does not answer to the name where the line is placed, a
-    machine is named for it, or a post method watches a command's run.
+    """Whether a command the shell runs itself inside a loop (a test,
+    ``echo``, ``printf``, ``:``, ``true``, ``false``, or a call of a
+    function) takes the command path whatever the gate says: the session
+    holds an alias, which may rewrite it, an ``exec`` bound its stdout,
+    where a write goes through the bound descriptor, a limit caps its
+    output, which the command path applies (``guard_io``), the shell
+    ignores PIPE, where a write to a closed pipe fails the command rather
+    than the shell, the name does not resolve to ``consumer`` where the
+    line is placed, a machine is named for it, or a post method watches a
+    command's run. A call also takes it when a RETURN action would run as
+    it returns or ``FUNCNEST`` limits its nesting.
 
     Args:
         name (str): the command's name.
@@ -1117,7 +1120,13 @@ async def loop_command_held(
         registry (MountRegistry): registry holding the policies and the
             CLI installs.
         routing (RouteDecision | None): the line's placement.
+        consumer (Consumer): what the name must resolve to: the shell's
+            own builtin, or a function.
     """
+    if consumer is Consumer.FUNCTION and (
+        session.return_trap or session.env.get("FUNCNEST") is not None
+    ):
+        return True
     if session.aliases or session._alias_view or session._alias_marks:
         return True
     if session.exec_stdout is not None:
@@ -1136,7 +1145,7 @@ async def loop_command_held(
         return True
     if routing is not None and routing.machine is not None:
         return True
-    if lookup(name, session, registry, routing) is not Consumer.SESSION:
+    if lookup(name, session, registry, routing) is not consumer:
         return True
     policies = registry.policies
     sid = session.session_id

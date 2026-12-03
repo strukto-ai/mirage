@@ -21,6 +21,7 @@ import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import { NESTING_MAX } from '../../shell/constants.ts'
 import type { CallStack } from '../../shell/call_stack.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { Recorder } from '../../shell/descriptors.ts'
@@ -34,8 +35,10 @@ import { wordText } from '../../types.ts'
 import { concat } from '../../utils/bytes.ts'
 import type { EvaluationContext } from '../evaluation.ts'
 import { ExpandHost } from '../expand/node.ts'
+import { Consumer } from '../lookup/types.ts'
 import { diagnosticStderr } from '../node/diagnostics.ts'
 import type { ExecuteFn } from '../expand/types.ts'
+import { envLimit, framesBytes, outsideBytes } from '../session/budget.ts'
 import type { SessionState } from '../session/session.ts'
 import { frame, sessionView, visibleEnv } from '../session/state.ts'
 import { drive } from '../session/task.ts'
@@ -66,13 +69,27 @@ export type BodyRun = (
 
 /**
  * Whether a command a construct runs itself may run there, and whether a
- * policy watches it: its name, its expanded words and its statement.
+ * policy watches it: its name, its expanded words, its statement (null for
+ * one of a function body the construct runs) and what the name must resolve
+ * to.
  */
 export type CommandAdmit = (
   name: string,
   words: readonly string[],
-  node: TSNodeLike,
+  node: TSNodeLike | null,
+  consumer: Consumer,
 ) => Promise<[boolean, boolean]>
+
+/**
+ * Run on from statement `start` a call whose body a construct ran up to
+ * there: the function's name, the call's words and its statement.
+ */
+export type CallResume = (
+  name: string,
+  words: readonly string[],
+  node: TSNodeLike,
+  start: number,
+) => Promise<RedirectResult>
 
 export class LoopSignal extends Error {
   constructor(
@@ -397,6 +414,7 @@ class ConstructHost extends ExpandHost {
     word: TSNodeLike | null,
     private readonly wholeTests: boolean,
     private readonly admitCommand: CommandAdmit,
+    private readonly resumeCall: CallResume,
   ) {
     super(context, executeFn, callStack, word)
     this.bound = fd0Binding(context.session)
@@ -412,9 +430,43 @@ class ConstructHost extends ExpandHost {
   override admit(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode,
+    node: ShellTreeNode | null,
   ): Promise<[boolean, boolean]> {
-    return this.admitCommand(name, words, this.statement(node))
+    const statement = node === null ? null : this.statement(node)
+    return this.admitCommand(name, words, statement, Consumer.SESSION)
+  }
+
+  /**
+   * The definition a call the shell runs itself runs there, whether a policy
+   * watches the call, and the bytes the session holds beside its variables as
+   * a call counts them under max_env (functions, aliases and every frame's
+   * positional parameters), which the shell checks the call's words against:
+   * no definition when the call would nest past the shell's limit or its body
+   * was read under aliases, which the shell's own parse does not expand.
+   */
+  override async call(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode,
+  ): Promise<[string | null, boolean, number]> {
+    const session = this.session
+    const stack = this.callStack
+    const nesting = stack === null ? session.shellNesting : stack.nesting
+    if (nesting >= NESTING_MAX) return [null, true, 0]
+    const [admitted, watched] = await this.admitCommand(
+      name,
+      words,
+      this.statement(node),
+      Consumer.FUNCTION,
+    )
+    if (!admitted) return [null, watched, 0]
+    const source = session.functions[name]
+    if (source === undefined) return [null, true, 0]
+    const aliases = session.functionSite(name, source)?.aliases ?? null
+    if (aliases !== null && Object.keys(aliases).length > 0) return [null, true, 0]
+    if (envLimit() === null) return [source, watched, 0]
+    const held = stack === null ? 0 : framesBytes(stack)
+    return [source, watched, outsideBytes(session) + held]
   }
 
   /** A statement the shell names, read as the construct's own statements are, each read once. */
@@ -436,6 +488,43 @@ class ConstructHost extends ExpandHost {
     keep(this.allStdout, written)
   }
 
+  /**
+   * Run on from statement `start` a call whose body the shell ran up to
+   * there, as a list it hands over: `call` is the function's name, the call's
+   * words and its statement.
+   */
+  private async resume(
+    call: readonly [string, readonly string[], ShellTreeNode],
+    start: number,
+    framed: boolean,
+    said: readonly (string | Uint8Array)[],
+  ): Promise<[number, string, number, boolean]> {
+    const session = this.session
+    const [name, words, node] = call
+    this.context.frame.diagnostics.push(...said)
+    const leading = takeSaid(this.context)
+    if (leading.byteLength > 0) {
+      const [, io] = await this.body([], this.bound, leading)
+      this.mergedIo = await this.mergedIo.merge(
+        new IOResult({ stderr: io.stderr, exitCode: this.mergedIo.exitCode }),
+      )
+    }
+    let ran: RedirectResult
+    try {
+      ran = await this.resumeCall(name, words, this.statement(node), start)
+    } catch (sig) {
+      if (!isUnwinding(sig)) throw sig
+      this.left = sig
+      return [0, 'stop', 0, false]
+    }
+    const [stdout, io, last] = ran
+    this.lastExec = last
+    keep(this.allStdout, stdout)
+    this.mergedIo = await this.mergedIo.merge(io)
+    if (framed) frame(session, this.callStack)
+    return [io.exitCode, '', 0, session.errexitExiting || session.shellOptions.noexec === true]
+  }
+
   override async run(
     index: number,
     test: boolean,
@@ -444,9 +533,11 @@ class ConstructHost extends ExpandHost {
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
+    call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]> {
     const session = this.session
     if (pending !== null) recordStatus(session, pending)
+    if (call !== null) return this.resume(call, start, framed, said)
     const statements =
       nodes.length > 0
         ? nodes.map((node) => this.statement(node))
@@ -499,6 +590,7 @@ async function runConstruct(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
   word: TSNodeLike | null = null,
   wholeTests = false,
   framed = true,
@@ -514,6 +606,7 @@ async function runConstruct(
     word,
     wholeTests,
     admitCommand,
+    resumeCall,
   )
   let outcome: Item
   try {
@@ -575,6 +668,7 @@ export async function handleIf(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const lists: (readonly TSNodeLike[])[] = [elseBody ?? []]
   const pairs: [number, number][] = []
@@ -590,6 +684,7 @@ export async function handleIf(
     executeFn,
     callStack,
     admitCommand,
+    resumeCall,
     null,
     true,
     false,
@@ -608,6 +703,7 @@ export async function handleFor(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const words = values.map((value) => wordText(value))
   const host = await runConstruct(
@@ -618,6 +714,7 @@ export async function handleFor(
     executeFn,
     callStack,
     admitCommand,
+    resumeCall,
   )
   return looped(host, 'for')
 }
@@ -632,6 +729,7 @@ export async function handleWhile(
   callStack: CallStack | null,
   until: boolean,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const host = await runConstruct(
     (shell) => shell.runWhile(0, 1, until, statements(context.session, [test, body])),
@@ -641,6 +739,7 @@ export async function handleWhile(
     executeFn,
     callStack,
     admitCommand,
+    resumeCall,
   )
   return looped(host, until ? 'until' : 'while')
 }
@@ -685,6 +784,7 @@ export async function handleCfor(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const slots = exprs.map(slot)
   const word = exprs.find((expr) => expr.length > 0)?.[0] ?? null
@@ -696,6 +796,7 @@ export async function handleCfor(
     executeFn,
     callStack,
     admitCommand,
+    resumeCall,
     word,
   )
   return looped(host, 'for')
@@ -714,6 +815,7 @@ export async function handleCase(
   executeFn: ExecuteFn,
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
+  resumeCall: CallResume,
 ): Promise<RedirectResult> {
   const lists = items.map(([, body]) => body)
   const arms = items.map(
@@ -728,6 +830,7 @@ export async function handleCase(
     executeFn,
     callStack,
     admitCommand,
+    resumeCall,
     first,
   )
   return finished(host, 'case')

@@ -87,6 +87,7 @@ export function frame(session: SessionState, callStack: CallStack | null = null)
     bashPid: session.bashPid,
     voice: sessionVoice(session),
     errTrap: session.errTrap !== null && session.errTrap !== '',
+    functions: Object.keys(session.functions),
     clock: now,
     started: session.shellStartedUs,
   })

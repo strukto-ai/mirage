@@ -32,6 +32,7 @@ import { parse } from '../../shell/parse/parse.ts'
 import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
+import { Consumer } from '../lookup/types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { admit, Admitted, loopCommandGate, loopCommandHeld } from './admission.ts'
 import { admitLine } from './explain.ts'
@@ -1302,6 +1303,25 @@ describe("a loop's test", () => {
       plain.stderrText,
       plain.exitCode,
     ])
+  })
+
+  it('holds a call the shell cannot frame for the command path', async () => {
+    // A call runs in the loop only while its name is a function there and no
+    // RETURN action or FUNCNEST asks for the frame the command path builds.
+    const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    open.push(w)
+    const session = w.sessionManager.get(w.sessionManager.defaultId)
+    await w.shell('f() { :; }')
+    const held = (name: string): Promise<boolean> =>
+      loopCommandHeld(name, session, w.registry, undefined, Consumer.FUNCTION)
+    expect(await held('f')).toBe(false)
+    expect(await held('echo')).toBe(true)
+    await w.shell("trap 'x=1' RETURN")
+    expect(await held('f')).toBe(true)
+    await w.shell('trap - RETURN; FUNCNEST=5')
+    expect(await held('f')).toBe(true)
+    await w.shell('unset FUNCNEST')
+    expect(await held('f')).toBe(false)
   })
 
   it('is admitted on the answer a dry gate handed over', async () => {

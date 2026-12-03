@@ -801,14 +801,16 @@ export async function admitTest(
 }
 
 /**
- * Whether a command the shell runs itself inside a loop (a test, or `echo`,
- * `printf`, `:`, `true`, `false`) takes the command path whatever the gate
- * says: the session holds an alias, which may rewrite it, an `exec` bound its
- * stdout, where a write goes through the bound descriptor, a limit caps its
- * output, which the command path applies (`guardIO`), the shell ignores PIPE,
- * where a write to a closed pipe fails the command rather than the shell, the
- * builtin does not answer to the name where the line is placed, a machine is
- * named for it, or a post method watches a command's run. Mirrors Python's
+ * Whether a command the shell runs itself inside a loop (a test, `echo`,
+ * `printf`, `:`, `true`, `false`, or a call of a function) takes the command
+ * path whatever the gate says: the session holds an alias, which may rewrite
+ * it, an `exec` bound its stdout, where a write goes through the bound
+ * descriptor, a limit caps its output, which the command path applies
+ * (`guardIO`), the shell ignores PIPE, where a write to a closed pipe fails
+ * the command rather than the shell, the name does not resolve to `consumer`
+ * where the line is placed, a machine is named for it, or a post method
+ * watches a command's run. A call also takes it when a RETURN action would
+ * run as it returns or `FUNCNEST` limits its nesting. Mirrors Python's
  * loop_command_held.
  */
 export async function loopCommandHeld(
@@ -816,7 +818,15 @@ export async function loopCommandHeld(
   session: SessionState,
   registry: MountRegistry,
   routing: RouteDecision<Runtime> | undefined,
+  consumer: Consumer = Consumer.SESSION,
 ): Promise<boolean> {
+  if (
+    consumer === Consumer.FUNCTION &&
+    ((session.returnTrap !== null && session.returnTrap !== '') ||
+      session.env.FUNCNEST !== undefined)
+  ) {
+    return true
+  }
   if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
     return true
   if (session.execStdout !== null) return true
@@ -826,7 +836,7 @@ export async function loopCommandHeld(
   }
   if (ignoredSignals(session).has(SIGPIPE)) return true
   if ((routing?.machine ?? null) !== null) return true
-  if (lookup(name, session, registry, routing) !== Consumer.SESSION) return true
+  if (lookup(name, session, registry, routing) !== consumer) return true
   const policies = registry.policies
   const sessionId = session.sessionId
   return (

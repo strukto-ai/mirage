@@ -901,6 +901,7 @@ fn shell_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                 err_trap: args.flag()?,
                 clock: args.int()?,
                 started: args.int()?,
+                functions: words(args.list()?)?,
             };
             shell.shell_mut()?.apply(frame);
             Item::Nil
@@ -951,6 +952,13 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
             Item::list(run.nodes.into_iter().map(Item::int)),
+            Item::opt(run.call, |(name, words, node)| {
+                Item::list([
+                    Item::text(name),
+                    Item::list(words.into_iter().map(Item::text)),
+                    Item::int(node),
+                ])
+            }),
         ]),
         Ask::Admit {
             shell,
@@ -959,6 +967,18 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             node,
         } => Item::list([
             Item::text("admit"),
+            Item::int(engine.adopt(shell)),
+            Item::text(name),
+            Item::list(words.into_iter().map(Item::text)),
+            Item::opt(node, Item::int),
+        ]),
+        Ask::Call {
+            shell,
+            name,
+            words,
+            node,
+        } => Item::list([
+            Item::text("call"),
             Item::int(engine.adopt(shell)),
             Item::text(name),
             Item::list(words.into_iter().map(Item::text)),
@@ -1057,6 +1077,26 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
                     .map(|item| one(item, Args::flag))
                     .transpose()?,
                 watched: args.flag()?,
+            }
+        }
+        "answer_called" => {
+            let lent = args.handle()?;
+            let mut shell = engine
+                .shells
+                .remove(&lent)
+                .ok_or_else(|| format!("no shell {lent}"))?;
+            let inner = shell.0.take().ok_or_else(running)?;
+            let source = args
+                .maybe()?
+                .map(|item| one(item, Args::bytes))
+                .transpose()?;
+            let watched = args.flag()?;
+            let outside = size(args.int()?)?;
+            Answer::Called {
+                shell: Box::new(inner),
+                source: (!args.flag()?).then_some(source),
+                watched,
+                outside,
             }
         }
         "answer_resumed" => Answer::Resumed {

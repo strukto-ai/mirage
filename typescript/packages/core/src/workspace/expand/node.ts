@@ -134,6 +134,7 @@ export class ExpandHost implements TaskHost {
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
     _nodes: readonly ShellTreeNode[],
+    _call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]> {
     return Promise.reject(new Error(`no list ${String(index)} to run (test: ${String(test)})`))
   }
@@ -142,9 +143,18 @@ export class ExpandHost implements TaskHost {
   admit(
     _name: string,
     _words: readonly string[],
-    _node: ShellTreeNode,
+    _node: ShellTreeNode | null,
   ): Promise<[boolean, boolean]> {
     return Promise.resolve([false, true])
+  }
+
+  /** No construct runs here, so no call runs inside one. */
+  call(
+    _name: string,
+    _words: readonly string[],
+    _node: ShellTreeNode,
+  ): Promise<[string | null, boolean, number]> {
+    return Promise.resolve([null, true, 0])
   }
 
   /** No construct runs here, so nothing a construct wrote lands. */
