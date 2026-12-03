@@ -14,7 +14,13 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
-import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
+import {
+  MAX_OPERATIONS,
+  MAX_SCHEMA_DEPTH,
+  MAX_SCHEMA_NODES,
+  MAX_SPEC_NODES,
+  NODE_CHARS,
+} from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { requestOf } from './request.ts'
 import { buildSource, commandName, loadDocument, logger } from './spec.ts'
@@ -895,5 +901,99 @@ describe('loadDocument', () => {
 
   it('refuses a non-mapping', () => {
     expect(refusal(() => loadDocument('["a", "b"]'))).toBe('the spec is not a JSON or YAML mapping')
+  })
+
+  it('reads YAML aliases within the limit python shares, and refuses past it', async () => {
+    vi.resetModules()
+    const fresh = await import('./spec.ts')
+    fresh.readYamlWith(parse)
+    const aliased = (uses: number): string =>
+      `openapi: 3.0.0\na: &a x\nb: [${Array<string>(uses).fill('*a').join(', ')}]\n`
+    expect(fresh.loadDocument(aliased(99)).openapi).toBe('3.0.0')
+    expect(() => fresh.loadDocument(aliased(100))).toThrow('the spec is not a JSON or YAML mapping')
+  })
+})
+
+/** Operations whose bodies all refer to one schema that expands to 95,206 nodes: ten fit `MAX_SPEC_NODES`, eleven do not. */
+function fanOut(operations: number): Doc {
+  const schemas: Doc = { L0: { type: 'string' } }
+  for (let level = 1; level < 5; level++) {
+    const below = { $ref: `#/components/schemas/L${String(level - 1)}` }
+    schemas[`L${String(level)}`] = {
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: 13 }, (_, i) => [`p${String(i)}`, below]),
+      ),
+    }
+  }
+  const body = { $ref: '#/components/schemas/L4' }
+  const paths: Doc = {}
+  for (let i = 0; i < operations; i++) {
+    paths[`/op${String(i)}`] = {
+      post: {
+        description: 'd',
+        requestBody: { content: { 'application/json': { schema: body } } },
+      },
+    }
+  }
+  return { openapi: '3.0.0', paths, components: { schemas } }
+}
+
+describe('the spec budget', () => {
+  it('builds operations within it', () => {
+    expect(buildSource(fanOut(10)).operations).toHaveLength(10)
+  })
+
+  it('refuses operations past it together', () => {
+    expect(refusal(() => buildSource(fanOut(11)))).toBe(
+      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
+    )
+  })
+
+  it('counts operations skipped for size toward it', () => {
+    const doc = fanOut(10)
+    const schemas = at(doc, 'components', 'schemas')
+    schemas.S0 = { type: 'string' }
+    for (let level = 1; level < 30; level++) {
+      const below = { $ref: `#/components/schemas/S${String(level - 1)}` }
+      schemas[`S${String(level)}`] = { properties: { a: below, b: below } }
+    }
+    for (const item of Object.values(at(doc, 'paths'))) {
+      at(item as Doc, 'post', 'requestBody', 'content', 'application/json').schema = {
+        $ref: '#/components/schemas/S29',
+      }
+    }
+    expect(refusal(() => buildSource(doc))).toMatch(
+      `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes`,
+    )
+  })
+
+  it.each([
+    ['many values', 'example', Array.from({ length: MAX_SCHEMA_NODES }, (_, i) => i)],
+    ['long text', 'example', 'x'.repeat(NODE_CHARS * MAX_SCHEMA_NODES)],
+    ['extension', 'x-sample', Array.from({ length: MAX_SCHEMA_NODES }, (_, i) => i)],
+  ])('counts instance data: %s', (_, key, value) => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item', 'properties', 'name')[key] = value
+    expect(problems(doc, ['items'])).toBe(
+      `create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
+  })
+
+  it('counts text in code points, as python does', () => {
+    const doc = items()
+    const text = '\u{1F600}'.repeat((NODE_CHARS * MAX_SCHEMA_NODES * 3) / 4)
+    at(doc, 'components', 'schemas', 'Item', 'properties', 'name').example = text
+    expect(operation(doc, 'create-item').name).toBe('create-item')
+  })
+
+  it('counts property names', () => {
+    const doc = items()
+    at(doc, 'components', 'schemas', 'Item', 'properties')[
+      'p'.repeat(NODE_CHARS * MAX_SCHEMA_NODES)
+    ] = {}
+    expect(problems(doc, ['items'])).toBe(
+      `create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
   })
 })

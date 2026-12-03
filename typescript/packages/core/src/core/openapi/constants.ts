@@ -16,6 +16,10 @@
 export const MAX_OPERATIONS = 1024
 /** Schema nodes one operation's params and body may expand to. */
 export const MAX_SCHEMA_NODES = 100_000
+/** Schema nodes all selected operations together may expand to. */
+export const MAX_SPEC_NODES = 1_000_000
+/** Characters of a string that count as one more schema node. */
+export const NODE_CHARS = 64
 /** How deep an operation's schemas may nest, counting each $ref hop. */
 export const MAX_SCHEMA_DEPTH = 256
 /** Schema keys whose values are instance data, never references. */
