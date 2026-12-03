@@ -15,4 +15,4 @@ NAME = "openapi"
 # Characters of an operation's schema its --help shows before cutting it.
 HELP_LIMIT = 16384
 # Methods that change nothing on the service.
-READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})

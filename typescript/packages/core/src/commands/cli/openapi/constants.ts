@@ -16,4 +16,4 @@ export const NAME = 'openapi'
 /** Characters of an operation's schema its --help shows before cutting it. */
 export const HELP_LIMIT = 16384
 /** Methods that change nothing on the service. */
-export const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
+export const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
