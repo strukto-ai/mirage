@@ -14,13 +14,22 @@
 // Mirrors python/tests/commands/builtin/utils/test_links.py.
 
 import { describe, expect, it } from 'vitest'
-import { IOResult } from '../../../io/types.ts'
+import {
+  DeviceInput,
+  DirectoryInput,
+  IOResult,
+  SizedInput,
+  UnreadableInput,
+  type ByteSource,
+} from '../../../io/types.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
 import type { LinkView, NamespaceLinks } from '../../../view/types.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
 import {
   DEFAULT_VISIBILITY,
   FileStat,
   FileType,
+  LINK_TARGET_KEY,
   MountMode,
   PathSpec,
   type Visibility,
@@ -42,6 +51,8 @@ import {
   mountsOf,
   nameLocation,
   owedNames,
+  stdinLink,
+  stdinWalk,
   typedLink,
 } from './links.ts'
 
@@ -326,5 +337,93 @@ describe('mountsOf', () => {
       expect([crossesMounts(across), mountRoot(across)]).toEqual([true, ''])
       return Promise.resolve()
     })
+  })
+})
+
+describe('stdinLink', () => {
+  it("is root's link from /dev/stdin to the descriptor entry", () => {
+    const row = stdinLink(PathSpec.fromStrPath('/dev/stdin'), new UnreadableInput(true))
+    expect([row?.type, row?.mode, row?.size, row?.uid]).toEqual([
+      FileType.SYMLINK,
+      0o777,
+      '/proc/self/fd/0'.length,
+      0,
+    ])
+    expect(row?.extra[LINK_TARGET_KEY]).toBe('/proc/self/fd/0')
+  })
+
+  async function* pieces(): AsyncIterable<Uint8Array> {
+    await Promise.resolve()
+    yield new Uint8Array([120])
+  }
+  const neverStat = (): Promise<FileStat | null> => Promise.reject(new Error('stat'))
+
+  it.each([
+    [null, '/dev/null', 0o500],
+    [DeviceInput.opened(neverStat, '/dev/zero'), '/dev/zero', 0o500],
+    [new DeviceInput(), '/dev/null', 0o500],
+    [new DirectoryInput('/data/d'), '/data/d', 0o500],
+    [new SharedInput(new Uint8Array([120]), null, true, null, null, '/data/f'), '/data/f', 0o500],
+    [new SharedInput(new DirectoryInput('/data/d')), '/data/d', 0o500],
+    [new SharedInput(new Uint8Array([120])), 'pipe:[0]', 0o500],
+    [new SizedInput(pieces(), neverStat, '/data/f'), '/data/f', 0o500],
+    [new UnreadableInput(false), 'pipe:[0]', 0o300],
+  ] as [ByteSource | null, string, number][])(
+    'links the descriptor entry to what is open (%#)',
+    (stdin, target, mode) => {
+      const row = stdinLink(PathSpec.fromStrPath('/dev/fd/0'), stdin)
+      expect([row?.type, row?.mode, row?.size]).toEqual([FileType.SYMLINK, mode, 64])
+      expect(row?.extra[LINK_TARGET_KEY]).toBe(target)
+    },
+  )
+
+  it('is missing as the descriptor entry with no descriptor', () => {
+    expect(() => stdinLink(PathSpec.fromStrPath('/dev/fd/0'), new UnreadableInput(true))).toThrow(
+      expect.objectContaining({ code: 'ENOENT' }),
+    )
+  })
+
+  it('answers no other operand, nor a walked one', () => {
+    expect(stdinLink(PathSpec.fromStrPath('/data/f'), null)).toBeNull()
+    expect(
+      stdinLink(spec('/dev/fd/0', '/dev/fd/0', 'ENOENT'), new UnreadableInput(true)),
+    ).toBeNull()
+  })
+})
+
+describe('stdinWalk', () => {
+  it('hops through /proc to what is open', async () => {
+    const asked: string[] = []
+    const stat = (path: PathSpec): Promise<FileStat> => {
+      asked.push(path.virtual)
+      return Promise.resolve(new FileStat({ name: 'f', type: FileType.FILE }))
+    }
+    const table = new Map([['/data/l', '/data/f']])
+    const [hop, walked] = stdinWalk(
+      (path) => table.get(path) ?? null,
+      stat,
+      new SharedInput(new Uint8Array([120]), null, true, null, null, '/data/f'),
+      42,
+    )
+    expect(
+      ['/dev/stdin', '/dev/fd', '/proc/self', '/proc/42/fd/0', '/data/l', '/data/f'].map(hop),
+    ).toEqual(['/proc/self/fd/0', '/proc/self/fd', '42', '/data/f', '/data/f', null])
+    for (const folder of ['/proc', '/proc/42', '/proc/42/fd']) {
+      const found = await walked(PathSpec.fromStrPath(folder))
+      expect([found.name, found.type]).toEqual([folder.split('/').at(-1), FileType.DIRECTORY])
+    }
+    expect(asked).toEqual([])
+    await walked(PathSpec.fromStrPath('/proc/42/fd/0'))
+    expect(asked).toEqual(['/proc/42/fd/0'])
+  })
+
+  it('hops nowhere from a closed descriptor or without a table', () => {
+    const [hop] = stdinWalk(
+      null,
+      () => Promise.reject(new Error('stat')),
+      new UnreadableInput(true),
+      7,
+    )
+    expect([hop('/proc/7/fd/0'), hop('/data/l'), hop('/proc/8/fd/0')]).toEqual([null, null, null])
   })
 })

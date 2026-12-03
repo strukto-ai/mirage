@@ -16,7 +16,8 @@ import { shellVoice } from './voice.ts'
 import { ByteSpool } from '../io/spool.ts'
 import { chunks } from '../io/cooperative.ts'
 import { OutputStream } from '../io/stream.ts'
-import type { ByteSource } from '../io/types.ts'
+import { DeviceInput, DirectoryInput } from '../io/types.ts'
+import type { ByteSource, FstatFn, OpenedStat } from '../io/types.ts'
 import {
   DESCRIPTOR_FOLDER,
   DESCRIPTOR_PATHS,
@@ -28,7 +29,6 @@ import {
 import { SharedInput } from '../io/async_line_iterator.ts'
 import { type Channel, JobConsole, type OwnedStream, Terminal } from './console/index.ts'
 import { PathSpec } from '../types.ts'
-import { ebadf } from '../errors/fs.ts'
 import { Redirect, RedirectKind } from './types.ts'
 import { encodeText } from './bytes.ts'
 
@@ -128,20 +128,6 @@ export function badDescriptorLine(fd: number | string): Uint8Array {
 }
 
 /**
- * Standard input that fails on its first read with EBADF. bash opens a
- * command whose stdin is closed (`<&-`) or duplicated from a write-only
- * descriptor (`0<&1`) all the same; the descriptor exists, and only a
- * read of it fails. A command that never reads (`true 0<&1`) succeeds,
- * and one that does reports `<cmd>: -: Bad file descriptor` and exits 1,
- * which is what the chokepoint renders from the error this throws.
- */
-export function unreadableStdin(): AsyncIterable<Uint8Array> {
-  return {
-    [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(ebadf('-')) }),
-  }
-}
-
-/**
  * An open file description: the name it was opened by (`scope`), which its
  * errors name, and the file it writes. A streamed redirect's description is
  * bound (`landed`) to the file its open reached, links followed, as a
@@ -170,6 +156,27 @@ export class FileDescription {
 }
 
 /**
+ * The stats of the files among `inputs` a `<` opened: a file's, a device's,
+ * or a directory's, whether the input is the directory or reads from it;
+ * anything else among them is passed over. Mirrors Python's opened_stats.
+ */
+export function openedStats(inputs: Iterable<unknown>): OpenedStat[] {
+  const found: OpenedStat[] = []
+  for (const input of inputs) {
+    const source =
+      input instanceof SharedInput && input.directory !== null ? input.directory : input
+    if (
+      !(source instanceof SharedInput) &&
+      !(source instanceof DeviceInput) &&
+      !(source instanceof DirectoryInput)
+    )
+      continue
+    if (source.fstat !== null && 'keep' in source.fstat) found.push(source.fstat as OpenedStat)
+  }
+  return found
+}
+
+/**
  * The file a level's stdout writes as a command starts: a streamed
  * description's file wherever the line moved it, none once the line removed
  * it. Mirrors Python's output_target.
@@ -183,8 +190,10 @@ export class FileInput extends SharedInput {
   constructor(
     readonly description: FileDescription,
     data: ByteSource,
+    fstat: FstatFn,
+    path: string,
   ) {
-    super(data, null, true)
+    super(data, null, true, fstat, null, path)
   }
   override dup(): this {
     return this

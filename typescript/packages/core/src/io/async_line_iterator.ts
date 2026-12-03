@@ -18,7 +18,15 @@ import { YieldBudget } from './yield_budget.ts'
 import { chunks } from './cooperative.ts'
 import { MemoryExhausted } from './errors.ts'
 import { checkMemory, memoryRoom } from './memory.ts'
-import { type ByteSource, DeviceInput, type PipeEnd, PipeStream } from './types.ts'
+import {
+  type ByteSource,
+  DeviceInput,
+  DirectoryInput,
+  type FstatFn,
+  type PipeEnd,
+  PipeStream,
+  UnreadableInput,
+} from './types.ts'
 import type { PathSpec } from '../types.ts'
 
 // Read bytes past which a mostly read buffer keeps only what is left.
@@ -460,17 +468,32 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
    * (`f() { exec 3<"$1"; }; f <(cmd)`) and clears the name.
    */
   pipe: PathSpec | null
+  /**
+   * The directory the descriptor opened, which every read of it fails on and
+   * a command asks of what is attached as `fstat` answers.
+   */
+  readonly directory: DirectoryInput | null
 
   /** `source` is what the descriptor reads, or the line buffer of the
    * descriptor it duplicates, whose live pipe `pipe` names; one built over
-   * a `PipeStream` takes that stream's. */
+   * a `PipeStream` takes that stream's. `seekable` says it reads a file;
+   * `fstat` answers the stat of the file a redirect opened, asked only by a
+   * command that wants it (`wc < file` sizes its output by it, `stat -`
+   * reports it), as one asks `fstat`; `directory` is the directory it
+   * opened, which one built over a `DirectoryInput` takes; `path` is the
+   * file a redirect opened, its links resolved, which descriptor 0's own
+   * link names, null for anything else. */
   constructor(
     source: ByteSource | AsyncLineIterator,
     pipe: PathSpec | null = null,
     readonly seekable = false,
+    readonly fstat: FstatFn | null = null,
+    directory: DirectoryInput | null = null,
+    readonly path: string | null = null,
   ) {
     this.lines = source instanceof AsyncLineIterator ? source : new AsyncLineIterator(source)
     this.pipe = source instanceof PipeStream || source instanceof PipeInput ? source.path : pipe
+    this.directory = source instanceof DirectoryInput ? source : directory
   }
 
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
@@ -480,7 +503,14 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
   /** Another descriptor on the same open file, as `dup` makes: a read
    * through either moves the one offset. */
   dup(): SharedInput {
-    return new SharedInput(this.lines, this.pipe, this.seekable)
+    return new SharedInput(
+      this.lines,
+      this.pipe,
+      this.seekable,
+      this.fstat,
+      this.directory,
+      this.path,
+    )
   }
 
   async next(): Promise<IteratorResult<Uint8Array>> {
@@ -496,12 +526,20 @@ export class SharedInput implements AsyncIterableIterator<Uint8Array> {
 }
 
 /**
- * The one descriptor a construct hands every command it runs. `<
- * /dev/null` stays as it is: it reads nothing, so there is no position
- * to share, and its type tells a command no file is attached.
+ * The one descriptor a construct hands every command it runs. `< /dev/null`,
+ * `< dir` and `<&-` stay as they are: none reads a byte, so there is no
+ * position to share, and the type tells a command what is attached.
  */
 export function share(stdin: ByteSource | null): ByteSource | null {
-  if (stdin === null || stdin instanceof SharedInput || stdin instanceof DeviceInput) return stdin
+  if (
+    stdin === null ||
+    stdin instanceof SharedInput ||
+    stdin instanceof DeviceInput ||
+    stdin instanceof DirectoryInput ||
+    stdin instanceof UnreadableInput
+  ) {
+    return stdin
+  }
   return new SharedInput(stdin)
 }
 

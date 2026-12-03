@@ -34,7 +34,7 @@ import {
 import type { DispatchFn } from '../../../runtime/types.ts'
 import { isoTimestamp, isoToEpoch } from '../../../utils/dates.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
-import { fsStrerror, isFsError } from '../../../errors/fs.ts'
+import { enoent, fsStrerror, isFsError } from '../../../errors/fs.ts'
 import {
   DQ_BLOCKERS,
   LEADING_SPECIAL,
@@ -67,8 +67,9 @@ import {
 import { formatRecords } from '../utils/output.ts'
 import { missingOperandError, wordRefusalError } from '../../spec/usage.ts'
 import { byteChar, decodeText, encodeText } from '../../../shell/bytes.ts'
-import { linksOf, mountsOf, dispatchOf } from '../utils/links.ts'
+import { linksOf, mountsOf, dispatchOf, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
+import { isStdin, stdinFstat } from '../utils/stream.ts'
 
 const TYPE_LABELS: Partial<Record<FileType, string>> = {
   [FileType.DIRECTORY]: 'directory',
@@ -79,7 +80,8 @@ const TYPE_LABELS: Partial<Record<FileType, string>> = {
 }
 
 function typeLabel(s: FileStat): string {
-  return TYPE_LABELS[s.type] ?? 'regular file'
+  const label = TYPE_LABELS[s.type] ?? 'regular file'
+  return label === 'regular file' && s.size === 0 ? 'regular empty file' : label
 }
 
 function effectiveMode(s: FileStat): number {
@@ -752,10 +754,32 @@ export async function statGeneric(
   const links = parsed.deref ? null : (linksOf(ctx) ?? null)
   const identity = identityOf(ctx)
   for (const p of paths) {
+    // An operand `-` reports what standard input is attached to, as fstat
+    // answers it, and so does `/dev/stdin` (or `/dev/fd/0`) under -L, which
+    // follows the link to it.
+    if (p.rawPath === '-' || (parsed.deref && isStdin(p, false))) {
+      let attached: FileStat
+      try {
+        attached = await stdinFstat(ctx.stdin ?? null)
+      } catch (e) {
+        if (!isFsError(e)) throw e
+        const line =
+          p.rawPath === '-'
+            ? `stat: cannot stat standard input: ${String(fsStrerror(e))}\n`
+            : fsErrorLine('stat', p, enoent(p))
+        notes.push([lines.length, 0, line])
+        failed = true
+        continue
+      }
+      report(lines, notes, renderOne(attached, p.rawPath, fmt, identity, warnings), warnings)
+      continue
+    }
     // GNU stat lstats: a symlink operand reports the link itself, not
     // its target, unless -L asks to dereference. A link has no backend
     // inode, so the namespace is the only authority for it.
-    const linked = links?.statAt(p.virtual) ?? null
+    const linked = parsed.deref
+      ? null
+      : (stdinLink(p, ctx.stdin ?? null) ?? links?.statAt(p.virtual) ?? null)
     if (linked !== null) {
       report(lines, notes, renderOne(linked, p.rawPath, fmt, identity, warnings), warnings)
       continue

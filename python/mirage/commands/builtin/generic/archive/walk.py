@@ -338,9 +338,23 @@ async def scan_operand(
         else:
             entries.append(Entry(name_path=base, kind="dir", stamped=path))
             if recurse:
-                below, crossings, closed = await _subtree(
-                    path, base, base, walk, links, mounts
-                )
+                try:
+                    below, crossings, closed = await _subtree(
+                        path, base, base, walk, links, mounts
+                    )
+                except FS_ERRORS as exc:
+                    # The operand itself would not open: it is reported
+                    # as a directory below it would be.
+                    below, crossings, closed = [], [], []
+                    problems.append(
+                        Problem(
+                            path=base,
+                            reason=posix_phrase(
+                                classify(exc) or FsCondition.EACCES
+                            ),
+                            unreadable=True,
+                        )
+                    )
                 entries.extend(below)
                 problems.extend(_unreadable_problems(closed))
     if dereference and links is not None:
@@ -385,20 +399,20 @@ def link_time(links: LinkView | None, name: str) -> int | None:
 
 async def recorded_stamp(
     stat: StatFn, path: PathSpec | None
-) -> tuple[int | None, int | None]:
+) -> tuple[int | None, int | None, int | None]:
     """What an archive records of a file or a directory from its stat:
-    its modification time and permission bits, none where the backend
-    keeps neither.
+    its modification time, permission bits and size, none where the
+    backend keeps them not.
 
     Args:
         stat (StatFn): backend stat.
         path (PathSpec | None): the file or directory; None for a link.
     """
     if path is None:
-        return None, None
+        return None, None, None
     try:
         row = await stat(path)
     except FS_ERRORS as exc:
         logger.debug("no stamp for %s: %s", path.virtual, exc)
-        return None, None
-    return stat_epoch(row.modified), posix_mode(row) & 0o7777
+        return None, None, None
+    return stat_epoch(row.modified), posix_mode(row) & 0o7777, row.size

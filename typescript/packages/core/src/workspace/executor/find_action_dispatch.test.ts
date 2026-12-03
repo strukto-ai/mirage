@@ -17,6 +17,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { MountMode } from '../../types.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { SharedStdin } from '../../io/stream.ts'
+import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { dispatched } from '../../test-utils.ts'
 
 function shellWs(): Workspace {
@@ -446,5 +447,346 @@ describe('-exec streams its children output', () => {
         `printf '/d/a\\0/d/b\\0' | find -files0-from - -exec sh -c 'echo "$1" >> /ran; yes "$1"' sh {} \\; | head -n1; cat /ran`,
       ),
     ).toEqual(['/d/a\n/d/a\n', '', 0])
+  })
+})
+
+// findutils 4.10 asks before each -ok and -okdir run on stderr, the head word
+// as typed, '...' and the row as printed, with no newline; it reads the answer
+// off its own input, keeping a read's rest for the next question and giving
+// none back, runs on a line starting y or Y with the command's standard input
+// closed, takes anything else, the end of input or an input it cannot read as
+// no, never fails for it, and refuses a + terminator.
+describe('-ok asks before each run as find does', () => {
+  it.each([
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo hi {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? hi a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'n\\n' | find a/f -ok echo hi {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'yes\\n' | find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'Y\\n' | find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf ' y\\n' | find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf '\\n' | find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'yx\\n' | find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      'cd /d; mkdir a; printf x > a/f; find a/f -ok echo {} \\; < /dev/null 2>&1; echo rc=$?',
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      'cd /d; mkdir a; printf x > a/f; printf y | find a/f -ok echo {} \\; 2>&1; echo rc=$?',
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} \\; 2>/dev/null; echo rc=$?",
+      'a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} \\; -print 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\na/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'n\\n' | find a/f -ok echo {} \\; -print 2>&1; echo rc=$?",
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\nmore\\n' | find a/f -ok cat \\; 2>&1; echo rc=$?",
+      '< cat ... a/f > ? cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -okdir echo hi {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? hi ./f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -okdir pwd \\; 2>&1; echo rc=$?",
+      '< pwd ... a/f > ? /d/a\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a -okdir echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a > ? ./a\n< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\ny\\n' | find a -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a > ? a\n< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'n\\ny\\n' | find a -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a > ? < echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} + 2>&1; echo rc=$?",
+      "find: missing argument to `-ok'\nrc=1\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -okdir echo {} + 2>&1; echo rc=$?",
+      "find: missing argument to `-okdir'\nrc=1\n",
+      '',
+      0,
+    ],
+    ['cd /d; find . -ok 2>&1; echo rc=$?', "find: missing argument to `-ok'\nrc=1\n", '', 0],
+    ['cd /d; find . -okdir 2>&1; echo rc=$?', "find: missing argument to `-okdir'\nrc=1\n", '', 0],
+    [
+      'cd /d; find . -ok \\; 2>&1; echo rc=$?',
+      "find: invalid argument `;' to `-ok'\nrc=1\n",
+      '',
+      0,
+    ],
+    ['cd /d; find . -ok echo 2>&1; echo rc=$?', "find: missing argument to `-ok'\nrc=1\n", '', 0],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo x{}y {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? xa/fy a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok nosuchcmd {} \\; 2>&1; echo rc=$?",
+      "< nosuchcmd ... a/f > ? find: 'nosuchcmd': No such file or directory\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok sh -c 'echo \"$1\"; exit 3' sh {} \\; 2>&1; echo rc=$?",
+      '< sh ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo 'a b' {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a b a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -okdir echo {} \\; -okdir echo again {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? ./f\n< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\nn\\n' | find a/f -ok echo one \\; -ok echo two \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? one\n< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} \\; | od -c | head -3",
+      '0000000   a   /   f  \\n\n0000004\n',
+      '< echo ... a/f > ? ',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} \\; 2>&1 >/dev/null | od -c | head -3",
+      '0000000   <       e   c   h   o       .   .   .       a   /   f       >\n0000020       ?    \n0000023\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\nrest\\n' | { find a/f -ok echo {} \\; ; cat; } 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'n\\n' | find a/f -ok echo {} \\; 2>&1 | od -c | head -3",
+      '0000000   <       e   c   h   o       .   .   .       a   /   f       >\n0000020       ?    \n0000023\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > 'a/b c'; printf 'y\\n' | find a -type f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/b c > ? a/b c\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > \"a/it's\"; printf 'y\\n' | find a -type f -ok echo {} \\; 2>&1; echo rc=$?",
+      "< echo ... a/it's > ? a/it's\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf 'y\\n' | find . -maxdepth 0 -okdir echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... . > ? ./.\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\nfoo\\n' | find a/f -ok echo {} \\; -exec cat \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok 'my cmd' {} \\; 2>&1; echo rc=$?",
+      "< my cmd ... a/f > ? find: 'my cmd': No such file or directory\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok sh -c 'cat <&3' \\; 3<a/f 2>&1; echo rc=$?",
+      '< sh ... a/f > ? xrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok cat - \\; 2>&1; echo rc=$?",
+      '< cat ... a/f > ? cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok wc -c \\; 2>&1; echo rc=$?",
+      "< wc ... a/f > ? 0\nwc: 'standard input': Bad file descriptor\nwc: -: Bad file descriptor\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok cd {} \\; 2>&1; echo rc=$?",
+      "< cd ... a/f > ? find: 'cd': No such file or directory\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; f(){ echo fn; }; printf 'y\\n' | find a/f -ok f {} \\; 2>&1; echo rc=$?",
+      "< f ... a/f > ? find: 'f': No such file or directory\nrc=0\n",
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | LC_ALL=C.UTF-8 find a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'Yes please\\n' | find a/f -okdir echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? ./f\nrc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y' | find a/f -ok echo 1 \\; -ok echo 2 \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? 1\n< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f -ok echo {} \\; -fprint out 2>&1; echo rc=$?; cat out",
+      '< echo ... a/f > ? a/f\nrc=0\na/f\n',
+      '',
+      0,
+    ],
+    [
+      "cd /d; mkdir a; printf x > a/f; printf 'y\\n' | find a/f a/f -ok echo {} \\; 2>&1; echo rc=$?",
+      '< echo ... a/f > ? a/f\n< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      'cd /d; mkdir a; printf x > a/f; find a/f -ok echo {} \\; <&- 2>&1; echo rc=$?',
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+    [
+      'cd /d; mkdir a; printf x > a/f; find a/f -ok echo {} \\; -print <&- 2>&1; echo rc=$?',
+      '< echo ... a/f > ? rc=0\n',
+      '',
+      0,
+    ],
+  ])('%s', async (line, stdout, stderr, code) => {
+    const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
+    const io = await ws.shell(line)
+    await ws.close()
+    expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, code])
+  })
+})
+
+// A streaming caller that notes when a line's stderr has asked an -ok
+// question.
+class Asked extends JobConsole {
+  private ask: () => void = () => undefined
+  readonly asked = new Promise<void>((resolve) => (this.ask = resolve))
+
+  override async emit(channel: Channel, data: Uint8Array): Promise<void> {
+    await super.emit(channel, data)
+    if (channel === Channel.STDERR && new TextDecoder().decode(data).endsWith('> ? ')) this.ask()
+  }
+}
+
+describe('-ok asks before it reads the answer', () => {
+  // find puts its question out before it reads the answer, so whoever types
+  // the answer sees the question first: the answer here arrives only once
+  // the question has reached the caller, so a find that read first would
+  // wait on it for good.
+  it('answers once the question is out', async () => {
+    const ws = new Workspace({ '/d': new RAMVFS() }, { mode: MountMode.WRITE })
+    await ws.shell('mkdir /d/a; printf x > /d/a/f')
+    const caller = new Asked()
+    async function* typed(): AsyncGenerator<Uint8Array> {
+      await caller.asked
+      yield new TextEncoder().encode('y\n')
+    }
+    const io = await ws.shell('find /d/a/f -ok echo {} \\;', { stdin: typed(), sink: caller })
+    await ws.close()
+    const decode = (data: Uint8Array): string => new TextDecoder().decode(data)
+    expect(decode(await caller.snapshot(Channel.STDERR))).toBe('< echo ... /d/a/f > ? ')
+    expect(decode(await caller.snapshot(Channel.STDOUT))).toBe('/d/a/f\n')
+    expect(io.exitCode).toBe(0)
   })
 })

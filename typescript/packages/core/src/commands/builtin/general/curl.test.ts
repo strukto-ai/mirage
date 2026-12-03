@@ -12,10 +12,11 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { GENERAL_CURL, responseLines as renderResponseLines } from './curl.ts'
 import { enoent } from '../../../errors/fs.ts'
 import { Files } from '../../../workspace/files.ts'
@@ -866,5 +867,105 @@ describe('curl -b and -c', () => {
     serve([{}])
     const refused = await run({ cookie_jar: '/ro/jar' }, {}, true)
     expect([refused.exitCode, refused.err, refused.out]).toEqual([0, '', 'ok'])
+  })
+})
+
+// Twins of test_curl.py's workspace tests: each line runs in a workspace with
+// a RAM mount at /data, and the fetch answers every request alike.
+describe('curl in a workspace', () => {
+  const original = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = original
+  })
+
+  function answering(body: () => BodyInit = () => 'hello body'): RequestInit[] {
+    const sent: RequestInit[] = []
+    globalThis.fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      sent.push(init ?? {})
+      return Promise.resolve(new Response(body(), { status: 200, headers: RESPONSE_HEADERS }))
+    }) as typeof fetch
+    return sent
+  }
+
+  async function shell(line: string): Promise<[string, string, number]> {
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+    try {
+      await ws.shell('cd /data')
+      const io = await ws.shell(line)
+      return [DEC.decode(io.stdout), DEC.decode(io.stderr), io.exitCode]
+    } finally {
+      await ws.close()
+    }
+  }
+
+  const headersOf = (init: RequestInit | undefined): Headers => new Headers(init?.headers)
+  const bodyOf = (init: RequestInit | undefined): string =>
+    typeof init?.body === 'string' ? init.body : DEC.decode(init?.body as Uint8Array)
+
+  it('sends an empty header and joins a repeated name', async () => {
+    // `Name;` sends the header empty, a name given twice joins its values,
+    // and a line with no separator is dropped.
+    const sent = answering()
+    await shell("curl -s -H 'X-Empty;' -H 'X-A: 1' -H 'x-a: 2' -H 'no separator' http://x.test/")
+    const headers = headersOf(sent[0])
+    expect([headers.get('x-empty'), headers.get('x-a')]).toEqual(['', '1, 2'])
+  })
+
+  it.each([
+    ["printf 'a=1\\nb' | curl -s -d @- http://x.test/", 'a=1b'],
+    ["printf 'a=1\\nb' | curl -s --data-binary @- http://x.test/", 'a=1\nb'],
+    ['curl -s -d a -d b http://x.test/', 'a&b'],
+    ["curl -s -d '' -d b http://x.test/", 'b'],
+    ['curl -s --data-raw @x http://x.test/', '@x'],
+  ])('builds the body of %s', async (line, data) => {
+    // -d strips a file's newlines and --data-binary keeps them; pieces join
+    // with `&` once the body is not empty; --data-raw takes `@` as itself.
+    const sent = answering()
+    await shell(line)
+    expect(bodyOf(sent[0])).toBe(data)
+  })
+
+  it('asks a user without a password on stderr', async () => {
+    // curl reads the password from stdin, minus its last byte.
+    const sent = answering()
+    const [, err, status] = await shell("printf 'pw\\n' | curl -s -u user http://x.test/")
+    expect(headersOf(sent[0]).get('authorization')).toBe('Basic dXNlcjpwdw==')
+    expect([err, status]).toEqual(["Enter host password for user 'user':\n", 0])
+  })
+
+  it('reads a write-out template from a file', async () => {
+    answering()
+    const [out, , status] = await shell("echo '%{http_code}' > fmt; curl -s -w @fmt http://x.test/")
+    expect([out, status]).toEqual(['hello body200\n', 0])
+  })
+
+  it('takes cookies from stdin and skips a file it cannot read', async () => {
+    const sent = answering()
+    await shell("printf 'x.test\\tFALSE\\t/\\tFALSE\\t0\\tk\\tv\\n' | curl -s -b - http://x.test/")
+    const [, err, status] = await shell('curl -s -b nope http://x.test/')
+    expect(headersOf(sent[0]).get('cookie')).toBe('k=v')
+    expect([err, status]).toEqual(['', 0])
+  })
+
+  it.each([
+    [new DOMException('aborted', 'AbortError'), 28],
+    [new TypeError('terminated'), 7],
+  ])('keeps what came of a body that breaks off (%s)', async (failure, status) => {
+    // The transfer fails after the headers: what arrived is printed and the
+    // failure is curl's, a timeout counting the bytes that came.
+    // A pulled stream, since an errored one drops the chunks it still queues.
+    answering(() => {
+      let pulls = 0
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1
+          if (pulls === 1) controller.enqueue(ENC.encode('part'))
+          else controller.error(failure)
+        },
+      })
+    })
+    const [out, err, code] = await shell('curl -sS http://x.test/f')
+    expect([out, code]).toEqual(['part', status])
+    expect(err.startsWith(`curl: (${String(status)}) `)).toBe(true)
   })
 })

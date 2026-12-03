@@ -110,13 +110,13 @@ describe('S3 complex scenarios (mocked)', () => {
     const lines = decode(io.stdout).trim().split('\n')
     expect(lines).toEqual([
       '=== /s3/data/example.json ===',
-      '/s3/data/example.json: json',
+      '/s3/data/example.json: JSON text data',
       '',
       '=== /s3/data/example.jsonl ===',
-      '/s3/data/example.jsonl: json',
+      '/s3/data/example.jsonl: New Line Delimited JSON text data',
       '',
       '=== /s3/reports/summary.txt ===',
-      '/s3/reports/summary.txt: text',
+      '/s3/reports/summary.txt: ASCII text',
     ])
   })
 

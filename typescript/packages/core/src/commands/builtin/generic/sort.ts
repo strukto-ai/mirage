@@ -17,7 +17,7 @@ import { ByteSpool, IO_BUFFER_SIZE, MEMORY_LIMIT } from '../../../io/spool.ts'
 import { drain, OutputStream, rechunk } from '../../../io/stream.ts'
 import { listedNames } from '../utils/files0.ts'
 import { RandomSource, RandomSourceError } from '../utils/random_source.ts'
-import { isStdin, stdinStream } from '../utils/stream.ts'
+import { isStdin, stdinStream, stdinUnopened } from '../utils/stream.ts'
 import { recordSeparator } from '../utils/lines.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import { YieldBudget } from '../../../io/yield_budget.ts'
@@ -31,7 +31,7 @@ import {
 } from '../../../rs/stream.ts'
 import { LineFacts, PathSpec, type JsonValue } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { fsStrerror, isEisdir, isFsError } from '../../../errors/fs.ts'
+import { fsStrerror, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
 import { ZERO_LENGTH_NAME } from '../../../errors/render.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { stripSlash } from '../../../utils/slash.ts'
@@ -108,14 +108,17 @@ export enum InputStage {
 
 // Which step an input failure belongs to, told by its strerror.
 // euidaccess(R_OK) passes a directory, so GNU meets one only when the read
-// of it fails, and a mount's record cap refuses the same way. A closed
-// standard input fails the fstat plain sort takes of every input before
-// reading, but `-m` and `-c` never stat and fail on the read instead.
+// of it fails, and a mount's record cap refuses the same way. A standard
+// input that was never open fails the fstat plain sort takes of every input
+// before reading, but `-m` and `-c` never stat and fail on the read
+// instead, as one open for writing only always does (`unopened` false).
 // Classified by the strerror a renderer wrote, so the stream path, which
 // only holds a rendered line, sorts a failure into the same step as a
 // command holding the error. Mirrors input_stage in sort.py.
-export function inputStage(strerror: string, sorting: boolean): InputStage {
-  if (strerror === posixPhrase('EBADF')) return sorting ? InputStage.STAT : InputStage.READ
+export function inputStage(strerror: string, sorting: boolean, unopened = true): InputStage {
+  if (strerror === posixPhrase('EBADF')) {
+    return sorting && unopened ? InputStage.STAT : InputStage.READ
+  }
   for (const code of ['EISDIR', 'EFBIG'] as const) {
     if (strerror === posixPhrase(code)) return InputStage.READ
   }
@@ -526,10 +529,20 @@ async function externalRecords(
       stream.feed(new Uint8Array())
     }
   }
+  // With standard input never open, the first file read takes its
+  // descriptor and GNU keeps it open at its end, where a later `-` finds
+  // nothing.
+  let taken = false
   try {
     const inputs: (PathSpec | null)[] = paths.length > 0 ? paths : [null]
     for (const path of inputs) {
-      const source = path === null ? (stdin ?? new Uint8Array()) : stream(path)
+      const source =
+        taken && path !== null && isStdin(path)
+          ? new Uint8Array()
+          : path === null
+            ? (stdin ?? new Uint8Array())
+            : stream(path)
+      taken = taken || (path !== null && !isStdin(path) && stdinUnopened(stdin))
       let last = separator
       try {
         for await (const chunk of chunks(source, signal)) {
@@ -546,7 +559,7 @@ async function externalRecords(
       } catch (error) {
         if (!isFsError(error)) throw error
         const strerror = fsStrerror(error) ?? String(error)
-        const stage = inputStage(strerror, true)
+        const stage = inputStage(strerror, true, isUnopened(error))
         firstFailure = earliest(
           firstFailure,
           stage,

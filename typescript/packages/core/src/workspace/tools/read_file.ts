@@ -1,7 +1,6 @@
-import { detectFileType } from '../../commands/builtin/file_sniff.ts'
+import { describeFile } from '../../commands/builtin/file_sniff.ts'
 import type { Files } from '../files.ts'
-import { FileStat, FileType } from '../../types.ts'
-import type { ContentType } from '../../types.ts'
+import { ContentType, FileStat, FileType } from '../../types.ts'
 import {
   MIME_FOR_EXTENSION,
   MIME_FOR_FILE_TYPE,
@@ -48,15 +47,31 @@ function mimeForExtension(path: string): ReadFileMime | undefined {
   )
 }
 
-function mimeForDetectedType(type: ContentType): ReadFileMime {
-  return MIME_FOR_FILE_TYPE[type] ?? READ_FILE_MIME.BINARY
+/**
+ * The read MIME type of bytes whose name gives none: the mount's content hint,
+ * else what `file -i` says of them, where a text charset makes a type the
+ * read tool has no name for plain text. An empty file reads as empty text.
+ */
+function sniffedMime(bytes: Uint8Array, stat: FileStat): ReadFileMime {
+  if (stat.content !== null && stat.content !== ContentType.BINARY) {
+    return MIME_FOR_FILE_TYPE[stat.content] ?? READ_FILE_MIME.BINARY
+  }
+  if (bytes.byteLength === 0) return READ_FILE_MIME.PLAIN_TEXT
+  const said = describeFile(bytes, bytes.byteLength, null, true)
+  const at = said.indexOf('; charset=')
+  const type = at === -1 ? said : said.slice(0, at)
+  const known = Object.values(READ_FILE_MIME).find((mime) => mime === type)
+  if (known !== undefined) return known
+  return at === -1 || said.endsWith('; charset=binary')
+    ? READ_FILE_MIME.BINARY
+    : READ_FILE_MIME.PLAIN_TEXT
 }
 
 function mimeFor(path: string, bytes: Uint8Array, stat: FileStat): ReadFileMime {
   const extensionMime = mimeForExtension(path)
   if (extensionMime !== undefined) return extensionMime
   if (extOf(path) !== '') return READ_FILE_MIME.BINARY
-  return mimeForDetectedType(detectFileType(bytes, stat))
+  return sniffedMime(bytes, stat)
 }
 
 /**
@@ -69,9 +84,7 @@ export function mediaOf(path: string, data: Uint8Array): WorkspaceMediaRead | un
   const ext = extOf(path)
   const mimeType =
     ext === ''
-      ? mimeForDetectedType(
-          detectFileType(data, new FileStat({ name: filenameOf(path), type: FileType.FILE })),
-        )
+      ? sniffedMime(data, new FileStat({ name: filenameOf(path), type: FileType.FILE }))
       : MIME_FOR_EXTENSION[ext]
   if (mimeType === undefined) return undefined
   const base = { path, mimeType, bytes: data.byteLength }

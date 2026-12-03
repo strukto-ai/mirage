@@ -31,7 +31,7 @@
       "command": "file /data/a.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/data/a.txt: text\n",
+        "stdout": "/data/a.txt: ASCII text\n",
         "stderr": ""
       }
     },
@@ -66,7 +66,7 @@
       "command": "file /data/user.json",
       "expect": {
         "exit": 0,
-        "stdout": "/data/user.json: json\n",
+        "stdout": "/data/user.json: JSON text data\n",
         "stderr": ""
       }
     },
@@ -101,7 +101,42 @@
       "command": "file /data/a.txt /data/user.json",
       "expect": {
         "exit": 0,
-        "stdout": "/data/a.txt: text\n/data/user.json: json\n",
+        "stdout": "/data/a.txt:     ASCII text\n/data/user.json: JSON text data\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_names_what_it_cannot_open_and_goes_on",
+      "seq": 15800090,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data; file a.txt nope sub; echo rc=$?; file -E nope; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "a.txt: ASCII text\nnope:  cannot open `nope' (No such file or directory)\nsub:   directory\nrc=0\nnope: ERROR: cannot stat `nope' (No such file or directory)\nrc=1\n",
         "stderr": ""
       }
     },
@@ -136,7 +171,42 @@
       "command": "file /data/empty.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/data/empty.txt: text\n",
+        "stdout": "/data/empty.txt: empty\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_names_an_empty_file_empty_in_every_form",
+      "seq": 15800086,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "file -i /data/empty.txt; file -b /data/empty.txt; file -bi /data/empty.txt",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/empty.txt: inode/x-empty; charset=binary\nempty\ninode/x-empty; charset=binary\n",
         "stderr": ""
       }
     },
@@ -171,7 +241,7 @@
       "command": "file /data/binary.bin",
       "expect": {
         "exit": 0,
-        "stdout": "/data/binary.bin: binary\n",
+        "stdout": "/data/binary.bin: data\n",
         "stderr": ""
       }
     },
@@ -242,7 +312,7 @@
       "command": "file -i /data/user.json /data/a.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/data/user.json: application/json; charset=us-ascii\n/data/a.txt: text/plain; charset=us-ascii\n",
+        "stdout": "/data/user.json: application/json; charset=us-ascii\n/data/a.txt:     text/plain; charset=us-ascii\n",
         "stderr": ""
       },
       "flags": [
@@ -318,7 +388,7 @@
       "command": "printf 'hello\\n' > /data/fLh_f && ln -s /data/fLh_f /data/fLh_l && file -L -h /data/fLh_l; file -h -L /data/fLh_l; file -Lh /data/fLh_l; rm /data/fLh_l /data/fLh_f",
       "expect": {
         "exit": 0,
-        "stdout": "/data/fLh_l: symbolic link to /data/fLh_f\n/data/fLh_l: text\n/data/fLh_l: symbolic link to /data/fLh_f\n",
+        "stdout": "/data/fLh_l: symbolic link to /data/fLh_f\n/data/fLh_l: ASCII text\n/data/fLh_l: symbolic link to /data/fLh_f\n",
         "stderr": ""
       },
       "flags": [
@@ -358,6 +428,146 @@
       "expect": {
         "exit": 0,
         "stdout": "rc=1\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_says_what_text_is_by_its_bytes",
+      "seq": 30500010,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && printf 'h\\303\\251\\r\\n' > fc_u && printf 'a,b,c\\n1,2,3\\n' > fc_c && printf '#!/bin/sh\\necho\\n' > fc_s && printf '{\"a\":[1]}\\n' > fc_j && head -c 400 /dev/zero | tr '\\0' x > fc_l && file fc_u fc_c fc_s fc_j fc_l; rm fc_u fc_c fc_s fc_j fc_l",
+      "expect": {
+        "exit": 0,
+        "stdout": "fc_u: Unicode text, UTF-8 text, with CRLF line terminators\nfc_c: CSV ASCII text\nfc_s: POSIX shell script, ASCII text executable\nfc_j: JSON text data\nfc_l: ASCII text, with very long lines (400), with no line terminators\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_names_binary_formats_and_their_details",
+      "seq": 30500011,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && printf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\rIHDR\\000\\000\\000\\002\\000\\000\\000\\003\\010\\002\\000\\000\\000' > fb_p && printf hi | gzip -n > fb_z && printf '%%PDF-1.7\\n' > fb_d && file -b fb_p fb_z fb_d; file -i fb_p fb_z fb_d; rm fb_p fb_z fb_d",
+      "expect": {
+        "exit": 0,
+        "stdout": "PNG image data, 2 x 3, 8-bit/color RGB, non-interlaced\ngzip compressed data, from Unix, original size modulo 2^32 2\nPDF document, version 1.7\nfb_p: image/png; charset=binary\nfb_z: application/gzip; charset=binary\nfb_d: application/pdf; charset=us-ascii\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_reads_text_past_trailing_nuls_and_binary_scripts",
+      "seq": 30500012,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && printf 'ab\\000' > fn_a && printf 'abcdefghi\\000' > fn_b && printf '#!/bin/sh\\n\\001\\n' > fn_s && file fn_a fn_b fn_s; file --mime-encoding fn_a fn_s; rm fn_a fn_b fn_s",
+      "expect": {
+        "exit": 0,
+        "stdout": "fn_a: ASCII text, with no line terminators\nfn_b: data\nfn_s: POSIX shell script executable (binary data)\nfn_a: binary\nfn_s: binary\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "file_s_reads_devices_and_names_align",
+      "seq": 110000305,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf hello > /data/fspec; file -s /dev/null; file -Ls /dev/stdin < /data/fspec; printf hello | file -Ls /dev/stdin; echo rc=$?; file /dev/null /data/fspec; rm /data/fspec",
+      "expect": {
+        "exit": 0,
+        "stdout": "/dev/null: empty\n/dev/stdin: ASCII text, with no line terminators\n/dev/stdin: ERROR: (null)\nrc=1\n/dev/null:   character special (1/3)\n/data/fspec: ASCII text, with no line terminators\n",
         "stderr": ""
       }
     }

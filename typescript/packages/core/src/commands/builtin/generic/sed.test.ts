@@ -16,14 +16,17 @@ import { describe, expect, it, vi } from 'vitest'
 import * as stream from '../../../rs/stream.ts'
 import { yieldBytes } from '../../../io/stream.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { eisdir } from '../../../errors/fs.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 import type { FlagValue } from '../../spec/types.ts'
 import { facts, sedGeneric } from './sed.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { Files } from '../../../workspace/files.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 const ENC = new TextEncoder()
@@ -163,5 +166,158 @@ it('does not retain many empty scripts in the write cache', () => {
     expect(open).toHaveBeenCalledTimes(3)
   } finally {
     open.mockRestore()
+  }
+})
+
+// Outputs from GNU sed 4.9 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_sed.py.
+it.each([
+  ["printf 'a\\n' > f; sed --expression=s/a/b/ f", 'b\n', '', 0],
+  ["printf 'a\\n' > f; sed --expression s/a/b/ f", 'b\n', '', 0],
+  ["printf 'a\\n' > f; sed --expr=s/a/b/ f", 'b\n', '', 0],
+  ["printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed --file=s f", 'b\n', '', 0],
+  ["printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed --file s f", 'b\n', '', 0],
+  ["printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed -f s -e 's/b/c/' f", 'c\n', '', 0],
+  ["printf 'a\\n' > f; sed -n -e p -- f", 'a\n', '', 0],
+  [
+    "printf 'a\\n' > f; sed -f nope f; echo rc=$?",
+    'rc=4\n',
+    "sed: couldn't open file nope: No such file or directory\n",
+    0,
+  ],
+  ["mkdir d; printf 'a\\n' > f; sed -f d f; echo rc=$?", 'a\nrc=0\n', '', 0],
+  ["printf 'a\\n' > f; sed -i s/a/b/ f; cat f", 'b\n', '', 0],
+  ["printf 'a\\n' > f; printf 'a\\n' > g; sed -i s/a/b/ f g; cat f g", 'b\nb\n', '', 0],
+  ["printf 'a\\n' > f; sed -i.bak s/a/b/ f; cat f f.bak", 'b\na\n', '', 0],
+  ["printf 'a\\n' > f; sed --in-place=.orig s/a/b/ f; cat f.orig", 'a\n', '', 0],
+  [
+    "printf 'a\\n' > f; sed -i s/a/b/ nope; echo rc=$?",
+    'rc=2\n',
+    "sed: can't read nope: No such file or directory\n",
+    0,
+  ],
+  [
+    'mkdir d; sed -i s/a/b/ d; echo rc=$?',
+    'rc=4\n',
+    "sed: couldn't edit d: not a regular file\n",
+    0,
+  ],
+  ["printf 'a\\n' > f; sed -s -n '$=' f f", '1\n1\n', '', 0],
+  [
+    "printf 'a\\nb\\n' > f; sed -z s/a/x/ f | od -c | head -2",
+    '0000000   x  \\n   b  \\n\n0000004\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > f; sed -E 's/(a)/[\\1]/' f", '[a]\n', '', 0],
+  ["printf 'a\\n' > f; sed -r 's/(a)/[\\1]/' f", '[a]\n', '', 0],
+  ["printf 'a\\n' > f; sed --regexp-extended 's/(a)/[\\1]/' f", '[a]\n', '', 0],
+  ["printf 'a\\n' > f; sed --quiet p f", 'a\n', '', 0],
+  ["printf 'a\\n' > f; sed --posix p f", 'a\na\n', '', 0],
+  ["printf 'aaa\\n' > f; sed -l 2 l f", 'a\\\na\\\na$\naaa\n', '', 0],
+  [
+    "printf 'a\\n' > f; sed --debug p f | head -3",
+    "SED PROGRAM:\n  p\nINPUT:   'f' line 1\n",
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; sed --sandbox 'w x' f; echo rc=$?",
+    'rc=1\n',
+    'sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; sed --separate p f f", 'a\na\na\na\n', '', 0],
+  [
+    "printf 'a\\n' > f; sed --null-data p f | od -c | head -1",
+    '0000000   a  \\n  \\0   a  \\n\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > f; sed -u p f", 'a\na\n', '', 0],
+  [
+    "printf 'a\\n' > f; sed 's/a/b' f; echo rc=$?",
+    'rc=1\n',
+    "sed: -e expression #1, char 5: unterminated `s' command\n",
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; mkdir d; sed -i p d a; echo rc=$?; cat a",
+    'rc=4\na\n',
+    "sed: couldn't edit d: not a regular file\n",
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; mkdir d; sed -i p a d; echo rc=$?; cat a",
+    'rc=4\na\na\n',
+    "sed: couldn't edit d: not a regular file\n",
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; mkdir d; sed -n p d a; echo rc=$?",
+    'rc=4\n',
+    'sed: read error on d: Is a directory\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > a; ln -s a l; sed -i p l; echo rc=$?; ls -l l | cut -c1; cat a",
+    'rc=0\n-\na\n',
+    '',
+    0,
+  ],
+])('answers %s as GNU sed does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU sed 4.9 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_sed.py.
+it.each([
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; sed -i p f; echo rc=$?",
+    'rc=2\n',
+    "sed: can't read f: Permission denied\n",
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; sed -n p f g; echo rc=$?",
+    'rc=2\n',
+    "sed: can't read f: Permission denied\nsed: can't read g: No such file or directory\n",
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; printf 'b\\n' > g; sed -n p f g; echo rc=$?",
+    'b\nrc=2\n',
+    "sed: can't read f: Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
   }
 })

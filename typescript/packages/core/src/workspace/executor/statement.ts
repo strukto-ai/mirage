@@ -19,19 +19,13 @@ import { asyncChain, discardStreams } from '../../io/stream.ts'
 import type { ExecutionFrame } from '../frame.ts'
 import { readFailExitCode } from '../../commands/spec/usage.ts'
 import type { SharedInput } from '../../io/async_line_iterator.ts'
-import { type ByteSource, IOResult } from '../../io/types.ts'
+import { type ByteSource, IOResult, type UnreadableInput } from '../../io/types.ts'
 import { materialize } from '../../io/types.ts'
 import { PipeClosed } from '../../io/errors.ts'
 import { formatFsError } from '../../errors/render.ts'
 import type { ExecutionNode, StatusWriter } from '../types.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
-import {
-  Inherited,
-  Recorder,
-  type StreamOwner,
-  deliver,
-  unreadableStdin,
-} from '../../shell/descriptors.ts'
+import { Inherited, Recorder, type StreamOwner, deliver } from '../../shell/descriptors.ts'
 import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { concat, startsWith } from '../../utils/bytes.ts'
 import { pipelineTransparent } from '../../shell/node_kind.ts'
@@ -379,11 +373,13 @@ export async function failedRead(
  */
 /**
  * What the shell's fd 0 is bound to: the descriptor `exec <` opened, and
- * whether an `exec` left it unreadable (`exec <&-`). A construct takes
+ * the input an `exec` that left it unreadable gives (`exec <&-`). A construct takes
  * this as it starts, so `statementStdin` can tell an `exec` made inside
  * it from one made before it.
  */
-export function fd0Binding(session: SessionState): readonly [SharedInput | null, boolean] {
+export function fd0Binding(
+  session: SessionState,
+): readonly [SharedInput | null, UnreadableInput | null] {
   return [session.execStdin, session.execStdinUnreadable]
 }
 
@@ -400,7 +396,7 @@ export function fd0Binding(session: SessionState): readonly [SharedInput | null,
 export function statementStdin(
   session: SessionState,
   stdin: ByteSource | null,
-  bound: readonly [SharedInput | null, boolean],
+  bound: readonly [SharedInput | null, UnreadableInput | null],
 ): ByteSource | null {
   if (
     stdin !== null &&
@@ -409,7 +405,7 @@ export function statementStdin(
   ) {
     return stdin
   }
-  if (session.execStdinUnreadable) return unreadableStdin()
+  if (session.execStdinUnreadable !== null) return session.execStdinUnreadable
   return session.execStdin ?? stdin
 }
 

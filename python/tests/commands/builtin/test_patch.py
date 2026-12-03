@@ -59,9 +59,9 @@ async def test_patch_preserves_virtual_paths_for_mounted_io(prefix, source):
 
     input_path = PathSpec.from_str_path(prefix + "/fix.diff", "fix.diff")
     orig_path = PathSpec.from_str_path(prefix + "/hello.txt", "hello.txt")
-    flags = {"p": "1"}
+    flags = {"strip": "1"}
     if source == "input":
-        flags["i"] = input_path
+        flags["input"] = input_path
     # The patch's own names resolve against the working directory.
     rows = (
         [

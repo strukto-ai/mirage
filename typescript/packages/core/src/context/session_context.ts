@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { eacces, enoent, enotsup, erofs } from '../errors/fs.ts'
-import type { ByteSource, IOResult, OpReport } from '../io/types.ts'
+import type { ByteSource, IOResult, OpenedStat, OpReport } from '../io/types.ts'
 import type { OpRecord } from '../observe/record.ts'
 import type {
   CommandContext,
@@ -174,6 +174,10 @@ export interface Caller {
   // What preCommand judged the running command on, which a connection it
   // opens reports.
   readonly invocation: CommandContext | null
+  // The stats of the files the redirects around the call opened to read,
+  // each moved along a rename the call makes of its file and kept when the
+  // call removes it, so the file a descriptor holds keeps its own.
+  readonly reading: readonly OpenedStat[]
   // The descriptions the redirects around the call write as their commands
   // write, each with what an op that reaches its file runs first: it commits
   // what went in and keeps the rest for the command's end.
@@ -255,6 +259,7 @@ const UNBOUND: Caller = {
   process: null,
   traits: PLAIN_TRAITS,
   invocation: null,
+  reading: [],
   streamed: [],
   outputFile: null,
   machine: null,

@@ -22,7 +22,7 @@ from mirage.commands.builtin.utils.strtol import atoi
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, line_buffer
 from mirage.io.stream import async_chain
-from mirage.io.types import ByteSource, materialize
+from mirage.io.types import ByteSource, UnreadableInput, materialize
 from mirage.policy import PolicyDenied
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
@@ -99,7 +99,7 @@ async def execute_body(
     context: EvaluationContext,
     stdin: ByteSource | None,
     call_stack: CallStack | None,
-    bound: tuple[SharedInput | None, bool] | None = None,
+    bound: tuple[SharedInput | None, UnreadableInput | None] | None = None,
     leading: bytes = b"",
     wrote: bytes = b"",
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
@@ -123,10 +123,10 @@ async def execute_body(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input the statements read in turn.
         call_stack (CallStack | None): shell call stack.
-        bound (tuple[SharedInput | None, bool] | None): ``fd0_binding``
-            as the construct running the list started, so an ``exec
-            <&-`` in a loop body reaches the next test; None reads it
-            now.
+        bound (tuple[SharedInput | None, UnreadableInput | None] | None):
+            ``fd0_binding`` as the construct running the list started,
+            so an ``exec <&-`` in a loop body reaches the next test;
+            None reads it now.
         leading (bytes): stderr that goes out before the first
             statement.
         wrote (bytes): stdout its construct wrote on the shell, which

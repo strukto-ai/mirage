@@ -159,6 +159,7 @@ from mirage.workspace.executor.command.handler import (
     answered,
     call_leaf,
     cli_voice,
+    closed_stdin,
     mount_voice,
     run_handler,
 )
@@ -1604,7 +1605,10 @@ class MountEntry:
             typed (list[PathSpec]): the operands as the line typed them,
                 which a file error names.
         """
-        ctx = dataclasses.replace(ctx, spec=_named_spec(cmd, cmd_name))
+        stdin, closing = closed_stdin(ctx.stdin, cmd_name)
+        ctx = dataclasses.replace(
+            ctx, spec=_named_spec(cmd, cmd_name), stdin=stdin
+        )
         # The command's walks resolve their walk_limit with its own.
         token = bind_caller(current_caller().changed({"declared": cmd.limit}))
         try:
@@ -1630,6 +1634,7 @@ class MountEntry:
                     eager=not paths
                     and ctx.stdin is None
                     and cmd_name not in INTERPRETER_NAMES,
+                    closing=closing,
                 )
         finally:
             reset_caller(token)

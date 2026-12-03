@@ -82,11 +82,15 @@ FOLDER_FREE = frozenset(
 # overlay (node/command_dispatch), with spec-classified words like a
 # mount command's. No mount registers them, so lookup names them here
 # for `type`, `command -v` and the /usr/bin listing.
-ROUTED_COMMANDS = frozenset({"chgrp", "chmod", "chown", "df", "mount"})
+ROUTED_COMMANDS = frozenset(
+    {"chgrp", "chmod", "chown", "df", "mount", "touch"}
+)
 
 # The namespace and routed programs that change what they name. No mount
 # registers them, so no handler declares the write; policy reads it here.
-WRITING_PROGRAMS = frozenset({"chgrp", "chmod", "chown", "ln", "setfattr"})
+WRITING_PROGRAMS = frozenset(
+    {"chgrp", "chmod", "chown", "ln", "setfattr", "touch"}
+)
 
 # The programs Debian ships as a script that runs another one with an option
 # put first: egrep is `exec grep -E "$@"`, so grep is what parses the line
@@ -479,6 +483,8 @@ PROGRAM_LOOKUPS: dict[tuple[str, str], ProgramLookup] = {
     ("exec", ""): ProgramLookup.EXISTS,
     ("find", "-exec"): ProgramLookup.EXISTS,
     ("find", "-execdir"): ProgramLookup.EXISTS,
+    ("find", "-ok"): ProgramLookup.EXISTS,
+    ("find", "-okdir"): ProgramLookup.EXISTS,
     ("xargs", ""): ProgramLookup.EXISTS,
     ("timeout", ""): ProgramLookup.EXISTS,
     ("env", ""): ProgramLookup.EXISTS,

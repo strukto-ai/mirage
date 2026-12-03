@@ -284,7 +284,7 @@
       "command": "grep Help /usr/bin/ls; head -n 1 /usr/bin/ls; file /usr/bin/ls",
       "expect": {
         "exit": 0,
-        "stdout": "# ls is built into mirage. Help: ls --help\n#!/bin/sh\n/usr/bin/ls: text\n",
+        "stdout": "# ls is built into mirage. Help: ls --help\n#!/bin/sh\n/usr/bin/ls: POSIX shell script, ASCII text executable\n",
         "stderr": ""
       }
     }

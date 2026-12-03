@@ -13,8 +13,13 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { compileSpec } from '../../../commands/spec/compile.ts'
-import { flagKwargName } from '../../../commands/spec/constants.ts'
+import {
+  BZIP2_FAMILY,
+  STANDARD_SPELLINGS,
+  flagKwargName,
+} from '../../../commands/spec/constants.ts'
 import { parseCommand, parseToKwargs } from '../../../commands/spec/parser.ts'
+import { shortFirstFlag } from '../../../commands/spec/standard.ts'
 import {
   ambiguousOptionError,
   clapBuiltin,
@@ -88,6 +93,18 @@ function takeSpelling(
   const taken = spellings.get(rstripSlash(value) || '/')?.shift()
   if (taken !== undefined) return taken
   return scopeMap.get(value) ?? synthesizePathSpec(value, rawPath, cwd)
+}
+
+/** A BZIP2_FAMILY program's refusal, as its own flag scan finds it: the
+ * word that scan stops at, or none. Mirrors Python's `_short_first_refusal`. */
+function shortFirstRefusal(
+  spec: CommandSpec,
+  argv: readonly string[],
+  cmdName: string,
+): [string[], string[]] {
+  const stop = shortFirstFlag(spec, argv, STANDARD_SPELLINGS[cmdName] ?? {})
+  if (stop === null || stop[1]) return [[], []]
+  return [[stop[0]], ['invalid']]
 }
 
 export function parseFlags(
@@ -198,14 +215,18 @@ export function parseFlags(
         texts.push(value)
       }
     })
+    const [invalidOptions, optionErrorKinds] =
+      parsed.builtin && BZIP2_FAMILY.has(cmdName)
+        ? shortFirstRefusal(spec, argv, cmdName)
+        : [parsed.invalidOptions, parsed.optionErrorKinds]
     return {
       paths,
       texts,
       flagKwargs,
       warnings: parsed.warnings,
-      invalidOptions: parsed.invalidOptions,
+      invalidOptions,
       ambiguousOptions: parsed.ambiguousOptions,
-      optionErrorKinds: parsed.optionErrorKinds,
+      optionErrorKinds,
       needsValueOptions: parsed.needsValueOptions,
       invalidValueOptions: parsed.invalidValueOptions,
       ambiguousValueOptions: parsed.ambiguousValueOptions,

@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { IOResult } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
+import { concat } from '../../../utils/bytes.ts'
 import type { GzipDataError } from '../../../utils/compress.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { specOf } from '../../spec/builtins.ts'
@@ -24,10 +26,13 @@ import {
   HAS_SUFFIX,
   LINK,
   OPEN,
+  OPEN_TESTED,
   OUTPUT_EXISTS,
+  STDIN_NAME,
   UNKNOWN_SUFFIX,
   type CompressorFiles,
   type CompressorFlags,
+  type FailedInput,
   type Refused,
   type Tool,
   compressFiles,
@@ -46,8 +51,17 @@ const LEVELS: Readonly<Record<string, number>> = {
   8: 8,
   best: 9,
 }
+// What each name bzip2 answers to starts as: whether it decompresses, and
+// whether it writes to standard output.
+const NAMES: Readonly<Record<string, readonly [boolean, boolean]>> = {
+  bzip2: [false, false],
+  bunzip2: [true, false],
+  bzcat: [true, true],
+}
+const TEST_TO_STDOUT = '-c and -t cannot be used together.'
 const WORDS: Readonly<Record<string, readonly [string, number]>> = {
   [OPEN]: ["{p}: Can't open input file {name}: {why}.", 1],
+  [OPEN_TESTED]: ["{p}: Can't open input {name}: {why}.", 1],
   [DIRECTORY]: ['{p}: Input file {name} is a directory.', 1],
   [LINK]: ['{p}: Input file {name} is not a normal file.', 1],
   [HAS_SUFFIX]: ['{p}: Input file {name} already has {suffix} suffix.', 1],
@@ -67,20 +81,30 @@ const RECOVER_HINT =
   'data from undamaged sections of corrupted files.'
 const READS_NOT = 'is not a bzip2 file'
 const READS_ENDS = 'ends unexpectedly'
+const TRAILING = 'trailing garbage after EOF ignored'
+// The -v count from which libbzip2 gives its account of each block.
+const TRACED_FROM = 2
 const NOSUCH = 'No such file or directory'
 const TTY_WORDS = 'Inappropriate ioctl for device'
+const SUCCESS = 'Success'
+// What follows `BZh` and the block size in a stream of no data: the end of
+// stream marker and a combined CRC of zero.
+const EMPTY_STREAM_END = Uint8Array.of(0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0, 0, 0, 0)
+// What libbzip2 says, from -vv, as it writes a stream of no data.
+const EMPTY_STREAM_TRACE = '    final combined CRC = 0x00000000\n   '
 
 /** bzip2's options as `command` reads them; `-z`, `-d` and `-t` are a family
- * where the last typed wins. */
+ * where the last typed wins, and the name sets where each starts. */
 function parseFlags(fl: FlagView, command: string): CompressorFlags {
+  const [decompress, toStdout] = NAMES[command] ?? [false, false]
   const mode = lastTyped(fl, 'compress', 'decompress', 'test')
   const level = lastTyped(fl, ...Object.keys(LEVELS))
   return {
-    decompress: mode === 'decompress' || (mode === null && command === 'bunzip2'),
+    decompress: mode === 'decompress' || (mode === null && decompress),
     test: mode === 'test',
     keep: fl.asBool('keep'),
     force: fl.asBool('force'),
-    toStdout: fl.asBool('stdout'),
+    toStdout: fl.asBool('stdout') || toStdout,
     quiet: fl.asBool('quiet') ? 1 : 0,
     verbose: fl.asInt('verbose') ?? 0,
     level: level === null ? -1 : (LEVELS[level] ?? -1),
@@ -88,35 +112,105 @@ function parseFlags(fl: FlagView, command: string): CompressorFlags {
   }
 }
 
-/** bzip2's lines for an input that will not decode. `-t` names what was
- * wrong and goes on; `-d` stops at a broken stream, as it does at anything
- * but an input that is no bzip2 at all. */
-function decodeFailed(
-  error: GzipDataError,
-  program: string,
-  name: string,
-  out: string | null,
-  test: boolean,
-): Refused {
+/**
+ * bzip2's lines for an input that will not decode. `-t` names what was wrong
+ * and goes on; `-d` stops at a broken stream, as it does at anything but an
+ * input that is no bzip2 at all. `-v` has named the input already, so its
+ * line goes on from there; `-q` keeps a broken stream's first line and
+ * nothing of one that ended early. A stream that ended early gives the errno
+ * bzip2 holds then as its reason: a terminal check's on standard input, none
+ * for a file read to standard output, the removed output's for one
+ * decompressed in place, or a failed read's own.
+ */
+function decodeFailed(error: GzipDataError, failed: FailedInput): Refused {
+  const { program, name, out, flags } = failed
   const reason = error.reasons.join('')
+  if (reason.includes(TRAILING)) return trailing(failed)
   const notBzip2 = reason.includes(READS_NOT)
   const ends = reason.includes(READS_ENDS)
-  if (test) {
+  const lead = flags.verbose > 0 ? spaced(name, failed.longest) : ''
+  if (flags.test) {
     const said = notBzip2
       ? 'bad magic number (file not created by bzip2)'
       : ends
         ? 'file ends unexpectedly'
         : 'data integrity (CRC) error in data'
-    return { lines: `${program}: ${name}: ${said}\n${RECOVER_HINT}\n\n`, code: 2 }
+    const hint = flags.quiet > 0 ? '' : `\n${RECOVER_HINT}\n\n`
+    return { lines: `${lead === '' ? `${program}: ${name}: ` : lead}${said}${hint}`, code: 2 }
   }
-  if (notBzip2) return { lines: `${program}: ${name} is not a bzip2 file.`, code: 2 }
-  const named = reason.replaceAll('({})', name).replaceAll('bzip2:', `${program}:`)
-  if (out === null) return { lines: named, code: 2, fatal: true }
-  const text = named.replaceAll('(stdout)', out).replaceAll(TTY_WORDS, NOSUCH)
+  if (notBzip2) {
+    if (lead !== '') return { lines: `${lead}not a bzip2 file.`, code: 2 }
+    return { lines: `${program}: ${name} is not a bzip2 file.`, code: 2 }
+  }
+  let text = reason.replaceAll('({})', name).replaceAll('bzip2:', `${program}:`)
+  if (flags.quiet > 0) {
+    const first = ends ? '' : (text.split('\n\t')[0] ?? '')
+    return { lines: lead + first, code: 2, fatal: true }
+  }
+  const errnoWords =
+    failed.why ?? (name === STDIN_NAME ? TTY_WORDS : out === null ? SUCCESS : NOSUCH)
+  text = text.replaceAll(TTY_WORDS, errnoWords)
+  if (out === null) return { lines: `${lead}${text}\n`, code: 2, fatal: true }
+  text = text.replaceAll('(stdout)', out)
   return {
-    lines: `${text}\n${program}: Deleting output file ${out}, if it exists.`,
+    lines: `${lead}${text}\n${program}: Deleting output file ${out}, if it exists.`,
     code: 2,
     fatal: true,
+  }
+}
+
+/**
+ * bzip2's lines for bytes after a whole stream that start no stream, which
+ * it ignores and exits 0 over, its output kept. `-t` without `-v` names the
+ * input even under `-q`, which leaves the name for whatever comes next; `-d`
+ * warns on a line of its own. bzip2 leaves the input there, so its `-v` word
+ * follows the warning and its output waits in the buffer. Mirrors Python's
+ * _trailing.
+ */
+function trailing(failed: FailedInput): Refused {
+  const { program, name, flags } = failed
+  const lead = flags.verbose > 0 ? spaced(name, failed.longest) : ''
+  if (flags.test) {
+    const said = flags.quiet > 0 ? '' : `${TRAILING}\n`
+    const prefix = lead === '' ? `${program}: ${name}: ` : lead
+    return {
+      lines: `${prefix}${said}${lead === '' ? '' : 'ok'}`,
+      code: 0,
+      returnsEarly: true,
+      shownUnderQuiet: true,
+      opens: lead === '' && said === '',
+    }
+  }
+  const warning = flags.quiet > 0 ? '' : `\n${program}: ${name}: ${TRAILING}\n`
+  return {
+    lines: `${lead}${warning}${lead === '' ? '' : 'done'}`,
+    code: 0,
+    stands: true,
+    returnsEarly: true,
+    shownUnderQuiet: true,
+  }
+}
+
+/**
+ * bzip2 over standard input that opened and then failed to read. A decode
+ * goes on as over an empty input, whose failure names the read's error; a
+ * compress has written its empty stream by the time it bails out, and `-q`
+ * drops the names. Mirrors Python's read_failed.
+ */
+function readFailed(failed: FailedInput): Refused | null {
+  const { flags, program } = failed
+  if (flags.decompress || flags.test) return null
+  const lead = flags.verbose > 0 ? spaced(failed.name, failed.longest) : ''
+  const names = flags.quiet > 0 ? '' : `\n\tInput file = ${failed.name}, output file = (stdout)`
+  const level = flags.level < 0 ? 9 : flags.level
+  return {
+    lines:
+      `${lead}\n${program}: I/O or other error, bailing out.  ` +
+      `Possible reason follows.\n${program}: ${failed.why ?? ''}${names}`,
+    code: 1,
+    fatal: true,
+    output: concat([new TextEncoder().encode(`BZh${String(level)}`), EMPTY_STREAM_END]),
+    said: flags.verbose >= TRACED_FROM ? EMPTY_STREAM_TRACE : '',
   }
 }
 
@@ -136,12 +230,22 @@ function summary(name: string, readIn: number, written: number, longest: number)
   )
 }
 
-/** `bzip2 -v`'s line for an input tested or decompressed. */
-function decodedNote(name: string, longest: number, test: boolean): string {
+/** `bzip2 -v`'s line for an input tested or decompressed; bzip2 says
+ * neither byte count. */
+function decodedNote(
+  name: string,
+  _readIn: number,
+  _written: number,
+  longest: number,
+  test: boolean,
+): string {
   return `${spaced(name, longest)}${test ? 'ok' : 'done'}`
 }
 
-/** Run bzip2 or bunzip2 over resolved operands. Pinned against bzip2 1.0.8. */
+/** Run bzip2 under one of its names (`bzip2`, `bunzip2` or `bzcat`) over
+ * resolved operands. -t refuses a typed -c, and bzcat's own once a file is
+ * named, since its files would go to standard output. Pinned against bzip2
+ * 1.0.8. */
 export async function bzip2Generic(
   paths: PathSpec[],
   ctx: Context,
@@ -149,7 +253,16 @@ export async function bzip2Generic(
   resolver: LinkResolver | null,
   command: string,
 ): Promise<CommandFnResult> {
-  const parsed = parseFlags(new FlagView(ctx.flags, specOf(command)), command)
+  const fl = new FlagView(ctx.flags, specOf(command))
+  const parsed = parseFlags(fl, command)
+  if (
+    parsed.test &&
+    parsed.toStdout &&
+    (fl.asBool('stdout') || paths.some((p) => p.rawPath !== '-'))
+  ) {
+    const line = `${command}: ${TEST_TO_STDOUT}\n`
+    return [null, new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(line) })]
+  }
   const tool: Tool = {
     program: command,
     codec: 'bzip2',
@@ -157,10 +270,19 @@ export async function bzip2Generic(
     suffixes: SUFFIXES,
     firstErrorSticks: false,
     decodeFailed,
+    readFailed,
     silencedAt: { 0: 1 },
+    skipsDash: true,
     guessedEnding: GUESSED_ENDING,
     summary,
     decodedNote,
+    lead: spaced,
+    bareEnding: true,
+    checksSuffixToStdout: true,
+    tracedFrom: TRACED_FROM,
+    traceOpening: '\n',
+    traceClosing: '\n    ',
+    buffersOutput: true,
   }
   return compressFiles(paths, tool, parsed, files, ctx.stdin, resolver)
 }

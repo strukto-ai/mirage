@@ -352,14 +352,17 @@ fn commas(rows: &[&[u8]], widths: &[u64], width: Option<u64>, out: &mut Vec<u8>)
     }
 }
 
-/// `-C` (down each column) and `-x` (across each line): the most columns
-/// whose line, two columns between them and each column at least three
-/// wide, stays under the width; with no
-/// width, one line, two spaces between the rows. A count
-/// whose line cannot fit by a bound read from the widths alone is passed
-/// over unmeasured, and so is a count down the columns that leaves one
-/// empty, which lays out as the count it fills; so a wide line over many
-/// rows measures only the counts near the one it takes.
+/// `-C` (down each column) and `-x` (across each line): the most columns,
+/// up to one per three columns of the width with the last needing only
+/// one, whose line, two columns between them and each column at least
+/// three wide, stays under the width. A count no row widens past those
+/// three columns (one-column names, longer ones only in the last column)
+/// is taken as it stands, as coreutils 9.7 lays it out, though its line
+/// may reach the width. With no width, one line, two spaces between the
+/// rows. A count whose line cannot fit by a bound read from the widths
+/// alone is passed over unmeasured, and so is a count down the columns
+/// that leaves one empty, which lays out as the count it fills; so a wide
+/// line over many rows measures only the counts near the one it takes.
 fn grid(
     rows: &[&[u8]],
     widths: &[u64],
@@ -377,7 +380,7 @@ fn grid(
         out.push(b'\n');
         return;
     };
-    let most = usize::try_from(limit / 3)
+    let most = usize::try_from(limit.div_ceil(NARROWEST))
         .unwrap_or(usize::MAX)
         .clamp(1, count);
     let total: u64 = widths.iter().sum();
@@ -386,11 +389,22 @@ fn grid(
     let place = |at: usize, columns: usize, lines: usize| {
         if down { at / lines } else { at % columns }
     };
+    let wider: Vec<usize> = (0..count).filter(|&at| widths[at] > 1).collect();
+    let unwidened = |columns: usize, lines: usize| {
+        widest <= NARROWEST
+            && wider
+                .iter()
+                .all(|&at| place(at, columns, lines) + 1 == columns)
+    };
     let mut chosen = (1, count, vec![widest]);
     for columns in (2..=most).rev() {
         let lines = count.div_ceil(columns);
         if down && count.div_ceil(lines) < columns {
             continue;
+        }
+        if unwidened(columns, lines) {
+            chosen = (columns, lines, vec![NARROWEST; columns]);
+            break;
         }
         let gaps = 2 * (columns as u64 - 1);
         let floor = total
@@ -763,6 +777,39 @@ mod tests {
         ] {
             assert_eq!(laid_out("commas", Some(width), 8, &four), out, "{width}");
         }
+    }
+
+    // Each pinned on debian:stable-slim (coreutils 9.7): a row no column
+    // widens past three stands though it reaches the width.
+    #[test]
+    fn narrow_names_take_a_column_per_three_of_the_width() {
+        let five = ["a", "b", "c", "dd", "ee"];
+        assert_eq!(laid_out("vertical", Some(3), 0, &five), "a\nb\nc\ndd\nee\n");
+        assert_eq!(laid_out("vertical", Some(4), 0, &five), "a  dd\nb  ee\nc\n");
+        assert_eq!(
+            laid_out("vertical", Some(10), 0, &five),
+            "a  dd\nb  ee\nc\n"
+        );
+        assert_eq!(
+            laid_out("vertical", Some(11), 0, &five),
+            "a  c   ee\nb  dd\n"
+        );
+        assert_eq!(
+            laid_out("horizontal", Some(4), 0, &five),
+            "a\nb\nc\ndd\nee\n"
+        );
+        let ten = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        assert_eq!(
+            laid_out("vertical", Some(7), 0, &ten),
+            "a  e  i\nb  f  j\nc  g\nd  h\n"
+        );
+        assert_eq!(
+            laid_out("horizontal", Some(4), 0, &ten),
+            "a  b\nc  d\ne  f\ng  h\ni  j\n"
+        );
+        let three = ["a", "bb", "c"];
+        assert_eq!(laid_out("horizontal", Some(4), 0, &three), "a  bb\nc\n");
+        assert_eq!(laid_out("vertical", Some(4), 0, &three), "a\nbb\nc\n");
     }
 
     #[test]

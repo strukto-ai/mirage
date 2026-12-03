@@ -19,8 +19,10 @@ import {
   mergePatternList,
   NEVER_MATCH,
   patternWarnings,
+  resolvePattern,
 } from './grep_pattern.ts'
 import { RegexSyntax } from './types.ts'
+import { PathSpec } from '../../types.ts'
 import { byteView } from '../../shell/bytes.ts'
 import { UsageError } from '../errors.ts'
 import { specOf } from '../spec/builtins.ts'
@@ -184,5 +186,45 @@ describe('the other dialects', () => {
     expect(() => compilePattern('(', false, false, false, RegexSyntax.PERL)).toThrow(
       new UsageError('grep: missing closing parenthesis'),
     )
+  })
+})
+
+// A -f file that fails as it is read is named as it was typed, in the
+// command's words; an -f list of no patterns matches nothing.
+describe('resolvePattern', () => {
+  const view = (raw: Record<string, FlagValue>) => new FlagView(raw, specOf('grep'))
+  const failing = (thrown: unknown) =>
+    async function* (): AsyncIterable<Uint8Array> {
+      await Promise.resolve()
+      yield* []
+      throw thrown
+    }
+
+  it('names a pattern file that fails as it is read', async () => {
+    const typed = PathSpec.fromStrPath('pats', undefined, '/w')
+    const denied = failing(new Error('Permission denied'))
+    expect(await resolvePattern('grep', ['x'], view({ file: [typed] }), denied)).toEqual({
+      pattern: null,
+      neverMatch: false,
+      error: 'grep: pats: Permission denied\n',
+    })
+    const gone = failing('gone')
+    expect(await resolvePattern('zgrep', [], view({ file: ['/w/p'] }), gone)).toEqual({
+      pattern: null,
+      neverMatch: false,
+      error: 'zgrep: /w/p: gone\n',
+    })
+  })
+
+  it('matches nothing for an -f list of no patterns', async () => {
+    const empty = async function* (): AsyncIterable<Uint8Array> {
+      await Promise.resolve()
+      yield* []
+    }
+    expect(await resolvePattern('grep', [], view({ file: ['/w/empty'] }), empty)).toEqual({
+      pattern: NEVER_MATCH,
+      neverMatch: true,
+      error: null,
+    })
   })
 })

@@ -180,6 +180,41 @@
       "flags": [
         "n"
       ]
+    },
+    {
+      "id": "strings_dash_operand_means_all",
+      "seq": 31200030,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'abcdef\\n' > /data/st.f && strings - /data/st.f; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "abcdef\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

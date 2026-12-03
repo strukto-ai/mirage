@@ -269,6 +269,7 @@ describe('serveRequests', () => {
     const sizes: number[] = []
     const host = {
       errors: {
+        closed: false,
         append: (data: Uint8Array): Promise<void> => {
           sizes.push(data.byteLength)
           return Promise.resolve()

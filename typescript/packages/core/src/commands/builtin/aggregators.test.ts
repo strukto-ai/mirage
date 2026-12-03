@@ -58,11 +58,16 @@ describe('aggregators', () => {
     expect(decode(out)).toBe('/a:alpha\n/b:beta\n')
   })
 
-  it('prefix skips empty data', () => {
+  it('prefix skips empty data, and answers nothing for none', () => {
     const out = prefixAggregate([
       ['/a', encode('')],
       ['/b', encode('x\n')],
     ])
     expect(decode(out)).toBe('/b:x\n')
+    const none = prefixAggregate([
+      ['/a', encode('')],
+      ['/b', encode('')],
+    ])
+    expect(decode(none)).toBe('')
   })
 })

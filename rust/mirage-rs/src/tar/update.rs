@@ -188,10 +188,12 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     let latest = (config.mode == Mode::Update).then_some(&latest);
     let mut written = create::members(&mut out, config, latest).await;
-    written.notices.splice(0..0, notices);
+    written
+        .said
+        .splice(0..0, notices.into_iter().map(create::Said::Notice));
     if corrupt {
         written.status = FAILED;
     }
     out.finish().await;
-    create::report(host, config, &out, written, false)
+    create::report(host, config, &out, written, false).await
 }

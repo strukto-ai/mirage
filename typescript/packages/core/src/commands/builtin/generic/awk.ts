@@ -22,7 +22,7 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { AWK_USAGE } from '../constants.ts'
 import { type AwkFlags } from './awk_types.ts'
 import { closeStream, openStream, serveRequests, type OpenStream } from '../../../rs/stream.ts'
-import { StreamHost } from '../utils/stream_host.ts'
+import { StreamHost, tellErrors } from '../utils/stream_host.ts'
 
 import { fsStrerror, isEnotdir, isMissingPath } from '../../../errors/fs.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
@@ -74,19 +74,27 @@ export function servedHere(ctx: Context, path: PathSpec): boolean {
   return rstripSlash(mounts.rootOf(path.virtual)) === home
 }
 
-/** Run the program, yielding standard output as it settles. */
+/**
+ * Run the program, yielding standard output as it settles; what it says on
+ * stderr goes to a reader keeping errors among the output before the chunk
+ * that follows it. Mirrors Python's `_awk_stream`.
+ */
 async function* awkStream(
   stream: OpenStream,
   host: StreamHost,
   io: IOResult,
   signal?: AbortSignal,
 ): AsyncIterable<Uint8Array> {
+  let told = 0
   try {
-    yield* serveRequests(stream, host, signal)
+    for await (const chunk of serveRequests(stream, host, signal)) {
+      told = await tellErrors(host.errors, told, io)
+      yield chunk
+    }
     io.exitCode = stream.status()
   } finally {
     try {
-      io.stderr = await host.errors.output()
+      io.stderr = await host.errors.output(told)
     } finally {
       try {
         await host.close()
@@ -104,7 +112,17 @@ export async function awkGeneric(
   stream: ReadStreamFn,
 ): Promise<CommandFnResult> {
   const f = parseFlags(ctx)
-  const host = new StreamHost(paths, stream, ctx, true, '', (path) => servedHere(ctx, path))
+  const host = new StreamHost(
+    paths,
+    stream,
+    ctx,
+    true,
+    '',
+    (path) => servedHere(ctx, path),
+    false,
+    undefined,
+    true,
+  )
   let program: string
   if (f.programFiles.length > 0) {
     const pieces: string[] = []

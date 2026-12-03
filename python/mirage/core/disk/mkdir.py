@@ -17,7 +17,7 @@ import os
 from mirage.accessor.disk import DiskAccessor
 from mirage.concurrency.limiter import run_blocking
 from mirage.core.disk.dest import mkdir_component_error
-from mirage.core.disk.errors import disk_error, disk_errors
+from mirage.core.disk.errors import disk_errors, disk_walk_error
 from mirage.core.disk.utils import resolve_inside_sync
 from mirage.observe.context import record, start_op
 from mirage.types import PathSpec
@@ -29,12 +29,12 @@ async def mkdir(
 ) -> None:
     path = path_spec.mount_path
     root = accessor.root
-    resolved = False
+    host = ""
 
     def make() -> None:
-        nonlocal resolved
+        nonlocal host
         p = resolve_inside_sync(root, path_spec, path)
-        resolved = True
+        host = str(p)
         if parents:
             os.makedirs(p, exist_ok=True)
             return
@@ -48,22 +48,26 @@ async def mkdir(
         try:
             await run_blocking(make)
         except NotADirectoryError as exc:
-            if not resolved:
+            if not host:
                 raise
             # The kernel names the whole path; GNU names the component it
             # tripped on, so the chain is walked only now that it is known
             # to be broken. A failure the walk cannot explain keeps the
-            # operand, like every other disk error.
+            # path the kernel named.
             named = await mkdir_component_error(root, path_spec, norm(path))
-            raise (named or disk_error(exc, path_spec.virtual)) from exc
+            raise (
+                named or disk_walk_error(exc, host, path_spec.virtual)
+            ) from exc
         except OSError as exc:
-            if not resolved:
+            if not host:
                 raise
-            raise disk_error(exc, path_spec.virtual) from exc
+            # The kernel names the parent it could not make, which GNU
+            # quotes too (`cannot create directory 'd/e'`).
+            raise disk_walk_error(exc, host, path_spec.virtual) from exc
         finally:
             # Also when it raised: the chain may have made its first
             # directories before a later one failed.
-            if resolved:
+            if host:
                 record("mkdir", path_spec.virtual, "disk", 0, timer)
         return
     # An existing target is EEXIST, not success: only -p is idempotent.

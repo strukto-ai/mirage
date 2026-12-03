@@ -601,14 +601,35 @@ async function ignoreRulesOf(
   return new IgnoreRules(lines)
 }
 
+/**
+ * Whether fd could spawn the program named, as `command -v` finds it in the
+ * session, asked once a name: fd spawns it with no shell that would say
+ * `command not found` (fd 10.2). Mirrors Python's `_spawnable`.
+ */
+async function spawnable(
+  shell: ShellFn,
+  name: string,
+  known: Map<string, boolean>,
+): Promise<boolean> {
+  let found = known.get(name)
+  if (found === undefined) {
+    const io = await shell(`command -v -- ${shellJoin([name])} >/dev/null`, new Uint8Array())
+    found = io.exitCode === 0
+    known.set(name, found)
+  }
+  return found
+}
+
 async function run(
   shell: ShellFn | undefined,
   argv: readonly string[],
   out: Uint8Array[],
   err: Uint8Array[],
+  known: Map<string, boolean>,
 ): Promise<boolean> {
-  if (shell === undefined) {
-    err.push(encodeText(`[fd error]: Command not found: ${argv[0] ?? ''}\n`))
+  const name = argv[0] ?? ''
+  if (shell === undefined || !(await spawnable(shell, name, known))) {
+    err.push(encodeText(`[fd error]: Command not found: ${name}\n`))
     return false
   }
   const io = await shell(shellJoin([...argv]), new Uint8Array())
@@ -824,10 +845,11 @@ async function search(
   }
   const out: Uint8Array[] = []
   let ok = stopped.length === 0
+  const known = new Map<string, boolean>()
   if (f.execCommands !== null) {
     for (const result of listedResults) {
       for (const words of f.execCommands) {
-        const ran = await run(ctx.shell, execArgv(words, spelled(result)), out, err)
+        const ran = await run(ctx.shell, execArgv(words, spelled(result)), out, err, known)
         ok = ran && ok
       }
     }
@@ -836,7 +858,13 @@ async function search(
   if (f.batchCommands !== null) {
     if (listedResults.length > 0) {
       for (const words of f.batchCommands) {
-        const ran = await run(ctx.shell, batchArgv(words, listedResults.map(spelled)), out, err)
+        const ran = await run(
+          ctx.shell,
+          batchArgv(words, listedResults.map(spelled)),
+          out,
+          err,
+          known,
+        )
         ok = ran && ok
       }
     }

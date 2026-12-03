@@ -28,7 +28,7 @@ from mirage.io.async_line_iterator import (
 from mirage.io.cooperative import chunks
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
-from mirage.io.types import DeviceInput, materialize
+from mirage.io.types import DeviceInput, DirectoryInput, materialize
 
 
 async def _chunks(parts: list[bytes]):
@@ -220,6 +220,16 @@ async def test_a_dup_is_another_descriptor_on_the_same_offset():
     assert await shared.lines.readline() == b"a"
     assert await copy.lines.readline() == b"b"
     assert await materialize(shared) == b"c\n"
+
+
+def test_a_descriptor_on_a_directory_keeps_it_through_a_dup():
+    # `exec 3< d` then `<&3`: the copy still names the directory, so a
+    # command reading it reports EISDIR and knows which directory it is.
+    directory = DirectoryInput("/data/d")
+    shared = SharedInput(directory)
+    assert shared.directory is directory
+    assert shared.dup().directory is directory
+    assert SharedInput(b"x").dup().directory is None
 
 
 @pytest.mark.asyncio

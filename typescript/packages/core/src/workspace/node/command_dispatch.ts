@@ -345,7 +345,7 @@ async function runNamespaceProgram(
     case NamespaceProgram.LN:
       return handleLn(namespace, made, session, operands, linksElsewhere)
     case NamespaceProgram.READLINK:
-      return handleReadlink(namespace, made, session, operands)
+      return handleReadlink(namespace, made, session, operands, stdin)
 
     // Extended attributes: the dispatcher's node table and the backend's own
     // facts; they read -h themselves.

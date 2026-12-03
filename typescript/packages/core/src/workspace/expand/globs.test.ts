@@ -24,6 +24,7 @@ import type { NamespaceLinks } from '../../view/types.ts'
 import { MountRegistry } from '../mount/registry.ts'
 import { Workspace } from '../workspace/workspace.ts'
 import { resolveGlobs } from './globs.ts'
+import { FaultRAM } from '../../test-utils.ts'
 
 class PlainVFS extends BaseVFS {
   override readonly name = 'plain'
@@ -323,4 +324,34 @@ describe('a glob under a session that hides paths', () => {
       await ws.close()
     }
   })
+})
+
+// Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_globs.py.
+it.each([
+  [
+    [
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; echo d/*; echo rc=$?',
+    'd/*\nrc=0\n',
+    '',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

@@ -121,3 +121,90 @@ describe('programFileRefusal', () => {
     ])
   })
 })
+
+// Outputs from grep 3.11, ripgrep 14.1.1, gzip 1.13, awk and sed 4.9
+// (debian:stable-slim), each line in a fresh directory. Mirrors
+// test_program.py.
+it.each([
+  ["printf 'a\\n' > f; mkdir d; grep -f d f; echo rc=$?", 'rc=2\n', 'grep: d: Is a directory\n', 0],
+  [
+    "printf 'a\\n' > f; grep -f nope f; echo rc=$?",
+    'rc=2\n',
+    'grep: nope: No such file or directory\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; printf 'a\\n' > p; grep -f p f", 'a\n', '', 0],
+  ["printf 'a\\n' > f; printf '' > p; grep -f p f; echo rc=$?", 'rc=1\n', '', 0],
+  ["printf 'a\\n' > f; printf 'a\\n' | grep -f - f", 'a\n', '', 0],
+  ["printf 'a\\n' > f; printf 'a\\n' | grep -f - -; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'a\\nb\\n' > f; printf 'a\\n' > p; printf 'b\\n' > q; grep -f p -f q f",
+    'a\nb\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\nb\\n' > f; printf 'a\\n' > p; grep -f p -e b f", 'a\nb\n', '', 0],
+  [
+    "printf 'a\\n' > f; mkdir d; rg -f d f; echo rc=$?",
+    'rc=2\n',
+    'rg: d:Is a directory (os error 21)\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; rg -f nope f; echo rc=$?",
+    'rc=2\n',
+    'rg: nope: No such file or directory (os error 2)\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; printf 'a\\n' > p; rg -f p f", 'a\n', '', 0],
+  ["printf 'a\\n' > f; printf 'a\\n' | rg -f - f", 'a\n', '', 0],
+  [
+    "printf 'a\\n' > f; printf 'a\\n' | rg -f - -; echo rc=$?",
+    'rc=2\n',
+    'rg: error: attempted to read patterns from stdin while also searching stdin\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; gzip f; zgrep -f nope f.gz; echo rc=$?",
+    'rc=2\n',
+    'cat: nope: No such file or directory\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; gzip f; printf 'a\\n' > p; zgrep -f p f.gz", 'a\n', '', 0],
+  [
+    "printf 'a\\n' > f; awk -f nope f; echo rc=$?",
+    'rc=2\n',
+    'awk: cannot open "nope" (No such file or directory)\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; mkdir d; awk -f d f; echo rc=$?",
+    'rc=2\n',
+    'awk: read error (Is a directory)\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; printf '{print \"x\" $0}\\n' > p; awk -f p f", 'xa\n', '', 0],
+  ["printf 'a\\n' > f; printf '{print \"x\" $0}\\n' | awk -f - f", 'xa\n', '', 0],
+  ["printf 'a\\n' > f; printf 's/a/b/\\n' | sed -f - f", 'b\n', '', 0],
+  ["printf 'a\\n' > f; printf 's/a/b/\\n' | sed -f - -; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    'printf a > f; realpath; echo rc=$?',
+    'rc=1\n',
+    "realpath: missing operand\nTry 'realpath --help' for more information.\n",
+    0,
+  ],
+])('answers %s as the reference tools do', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})

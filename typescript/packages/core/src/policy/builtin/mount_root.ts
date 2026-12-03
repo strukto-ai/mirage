@@ -25,10 +25,11 @@ import { ebusy, eexist, einval, eisdir } from '../../errors/fs.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 
 /**
- * Spot ln's -s/--symbolic by raw token scan. Same reason as
- * hasParentsFlag: the policy fires before flag parsing, and GNU words
- * the refusal by link kind ("failed to create symbolic link" vs
- * "failed to create link").
+ * Spot ln's -s/--symbolic by raw token scan. The policy fires before flag
+ * parsing (its refusals must win over parse errors and stay consistent
+ * across the single-mount and cross-mount paths), and GNU words the refusal
+ * by link kind ("failed to create symbolic link" vs "failed to create
+ * link").
  */
 const LN_VALUED_SHORTS = 'tS'
 const LN_VALUED_LONGS: ReadonlySet<string> = new Set(['--target-directory', '--suffix'])
@@ -96,21 +97,6 @@ function hasNoTargetFlag(argv: readonly string[]): boolean {
 
 function hasSymlinkFlag(argv: readonly string[]): boolean {
   return lnFlagPresent(argv, 's', '--symbolic')
-}
-
-/**
- * Spot mkdir's -p/--parents by raw token scan. The policy fires before
- * flag parsing (its refusals must win over parse errors and stay
- * consistent across the single-mount and cross-mount paths), so the
- * shorthand cluster (-pv) is detected on the raw argv rather than
- * through the spec parser.
- */
-export function hasParentsFlag(argv: readonly string[]): boolean {
-  for (const tok of argv) {
-    if (tok === '-p' || tok === '--parents') return true
-    if (tok.startsWith('-') && !tok.startsWith('--') && tok.includes('p')) return true
-  }
-  return false
 }
 
 /**
@@ -235,7 +221,10 @@ function mvDestination(
  *
  * Two rules, one boundary. The first mirrors the kernel's refusal to unlink
  * or replace a mountpoint (EBUSY on Linux), with each command's own GNU
- * message: rm, rmdir, mv, mkdir, touch and ln.
+ * message: rm, mv and ln. rmdir, mkdir and touch answer each operand
+ * themselves, as GNU does and goes on to the next: the dispatcher refuses an
+ * rmdir of a mount root (EBUSY), a mount root is a directory that is already
+ * there (EEXIST), and its times are set as any directory's.
  *
  * The second is mirage's own, and is a deliberate divergence: an archiver or
  * a recursive copy pointed at a mount root would read an entire backend into
@@ -277,15 +266,6 @@ export class MountRootPolicy implements Policy, CommandScopedMixin {
       return rmRootRefusal(root, ...rmOptions(ctx.argv))
     }
 
-    if (cmd === 'rmdir') {
-      for (const p of ctx.paths) {
-        if (namesRoot(this.registry, p)) {
-          return deny(`failed to remove '${p.virtual}': Device or resource busy`, ebusy(p))
-        }
-      }
-      return null
-    }
-
     if (cmd === 'mv') {
       // Sources are read off the positionals: `mv f /mnt` and
       // `mv -t /mnt f` move INTO a mount root, which is ordinary.
@@ -299,27 +279,6 @@ export class MountRootPolicy implements Policy, CommandScopedMixin {
         `cannot move '${root.rawPath}' to '${mvDestination(operands, root, target)}': Device or resource busy`,
         ebusy(root),
       )
-    }
-
-    if (cmd === 'mkdir') {
-      // GNU mkdir -p makes "already exists" a no-op.
-      if (hasParentsFlag(ctx.argv)) return null
-      for (const p of ctx.paths) {
-        if (namesRoot(this.registry, p)) {
-          return deny(`cannot create directory '${p.virtual}': File exists`, eexist(p))
-        }
-      }
-      return null
-    }
-
-    if (cmd === 'touch') {
-      // Positionals only: `-r REF` is read, never touched.
-      for (const p of operands) {
-        if (namesRoot(this.registry, p)) {
-          return deny(`cannot touch '${p.virtual}': Is a directory`, eisdir(p))
-        }
-      }
-      return null
     }
 
     if (cmd === 'ln') {

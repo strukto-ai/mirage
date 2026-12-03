@@ -107,6 +107,7 @@ BARE_HERE = {
     "iconv -f utf-8 -t utf-8 {p}": (
         "iconv: error while reading the input: Is a directory\n"
     ),
+    "xxd {p}": "xxd: Is a directory\n",
 }
 
 

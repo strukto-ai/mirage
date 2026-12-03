@@ -13,6 +13,7 @@ from mirage.io.stream import materialize
 from mirage.types import FileStat, FileType, MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _spec(path: str) -> PathSpec:
@@ -386,3 +387,229 @@ def test_tee_a(env):
     env.run("tee -a /data/f.txt", stdin=b"second\n")
     result = env.run("cat /data/f.txt")
     assert "first" in result and "second" in result
+
+
+GNU_TEE = [
+    (
+        "printf a | tee f; cat f",
+        "aa",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b | tee -a f; cat f",
+        "bab",
+        "",
+        0,
+    ),
+    (
+        "printf a | tee f g; cat f g",
+        "aaa",
+        "",
+        0,
+    ),
+    (
+        "printf a | tee nope/x f; echo rc=$?; cat f",
+        "arc=1\na",
+        "tee: nope/x: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee f f; cat f",
+        "x\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee -a f f; cat f",
+        "x\nx\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee f g h > /dev/null; cat f g h",
+        "x\nx\nx\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' | tee d; echo rc=$?",
+        "x\nrc=1\n",
+        "tee: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee nope/f; echo rc=$?",
+        "x\nrc=1\n",
+        "tee: nope/f: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee -p f; cat f",
+        "x\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error=warn f; cat f",
+        "x\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error=exit f",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error=exit-nopipe f",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error=warn-nopipe f",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error=bogus f; echo rc=$?",
+        "rc=1\n",
+        "tee: invalid argument 'bogus' for '--output-error'\n"
+        "Valid arguments are:\n"
+        "  - 'warn'\n"
+        "  - 'warn-nopipe'\n"
+        "  - 'exit'\n"
+        "  - 'exit-nopipe'\n"
+        "Try 'tee --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --output-error f",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee -i f; cat f",
+        "x\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee --append f; "
+        "printf 'y\\n' | tee --append f; "
+        "cat f",
+        "x\ny\nx\ny\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee -",
+        "x\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee - f; cat f",
+        "x\nx\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' | tee f d g; echo rc=$?; cat f g",
+        "x\nrc=1\nx\nx\n",
+        "tee: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'x\\n' | tee f/g; echo rc=$?",
+        "x\nrc=1\n",
+        "tee: f/g: No such file or directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_TEE)
+async def test_tee_answers_as_gnu_coreutils_does(line, stdout, stderr, status):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_TEE_REFUSALS = [
+    (
+        [
+            ("write", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+        ],
+        "mkdir d; echo a | tee d/g; echo rc=$?",
+        "a\nrc=1\n",
+        "tee: d/g: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("write", "/d/o", "EACCES"),
+            ("create", "/d/o", "EACCES"),
+            ("append", "/d/o", "EACCES"),
+        ],
+        "mkdir d; echo a | tee -a d/o; echo rc=$?",
+        "a\nrc=1\n",
+        "tee: d/o: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("append", "/g", "EACCES"),
+            ("write", "/g", "EACCES"),
+        ],
+        "printf a > h; mv h g; echo b | tee -a g; echo rc=$?; cat g",
+        "b\nrc=1\na",
+        "tee: g: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TEE_REFUSALS
+)
+async def test_tee_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

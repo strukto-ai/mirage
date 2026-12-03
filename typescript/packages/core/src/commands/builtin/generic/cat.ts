@@ -133,7 +133,7 @@ export async function catGeneric(
         source = truncateStream(source, io, new Limit({ maxBytes: CHAR_DEVICE_MAX_BYTES }))
       }
       const out = writes(p) ? unlessOutput(ensureStream(source), io, p) : ensureStream(source)
-      return order.length === 1 ? out : reportedStream(out, io, p, 'cat')
+      return reportedStream(out, io, p, 'cat')
     })
     const only = outputs[0]
     const merged =

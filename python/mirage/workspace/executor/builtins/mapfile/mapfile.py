@@ -12,11 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
 
 from mirage.commands.spec.shell import SHELL_SPECS, parse_shell_options
+from mirage.errors.constants import READ_FAILURES
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import line_buffer
 from mirage.io.memory import check_memory
@@ -46,6 +48,8 @@ from mirage.workspace.session.state import (
     visible_assocs,
 )
 from mirage.workspace.types import ExecutionNode
+
+logger = logging.getLogger(__name__)
 
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _DEFAULT_QUANTUM = 5000
@@ -175,7 +179,13 @@ async def handle_mapfile(
     outputs: list[bytes] = []
     errors: list[bytes] = []
     while buffer is not None and (limit == 0 or stored < limit):
-        data, found = await buffer.read_until(delim)
+        try:
+            data, found = await buffer.read_until(delim)
+        except READ_FAILURES as exc:
+            # bash takes a failed read as the end of the input and says
+            # nothing (`mapfile x < dir`, `mapfile x <&-`).
+            logger.debug("%s: input ended on a failed read: %s", cmd, exc)
+            break
         if not found and not data:
             break
         seen += 1

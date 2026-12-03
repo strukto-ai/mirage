@@ -12,6 +12,11 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import pytest
+
+from mirage import MountMode, Workspace
+from tests.fixtures.fault_ram import FaultRAM
+
 
 def test_split_d(env):
     env.create_file("f.txt", b"a\nb\nc\nd\n")
@@ -47,3 +52,49 @@ def test_split_separator_and_additional_suffix(env):
     env.run("split -t, -l 2 --additional-suffix=.part /data/f.txt /data/p")
     assert env.run("cat /data/paa.part") == "a,b,"
     assert env.run("cat /data/pab.part") == "c,d,"
+
+
+GNU_SPLIT_REFUSALS = [
+    (
+        [
+            ("write", "/d/xaa", "EACCES"),
+            ("create", "/d/xaa", "EACCES"),
+        ],
+        "mkdir d; printf 'a\\nb\\n' > f; cd d; split -l1 ../f; echo rc=$?",
+        "rc=1\n",
+        "split: xaa: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; split f; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "split: cannot open 'f' for reading: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_SPLIT_REFUSALS
+)
+async def test_split_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

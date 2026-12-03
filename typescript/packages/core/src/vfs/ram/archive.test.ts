@@ -189,7 +189,7 @@ describe('tar', () => {
     vfs.store.files.set('/d/sub/b.txt', ENC.encode('beta'))
     const { exitCode, out } = await runCmd(RAM_TAR, vfs, [dirSpec('/d', 'd')], {
       create: true,
-      verbose: true,
+      verbose: 1,
       file: PathSpec.fromStrPath('/out.tar'),
     })
     expect(exitCode).toBe(0)
@@ -252,7 +252,7 @@ describe('tar', () => {
       ],
       [
         "tar: Removing leading `../' from member names",
-        'tar: nope: Cannot stat: No such file or directory',
+        "tar: Removing leading `../' from hard link targets",
       ],
     ],
   ])('names each dropped prefix in operand order: %j', async (operands, lines) => {
@@ -364,7 +364,7 @@ describe('tar', () => {
       RAM_TAR,
       vfs,
       [operand],
-      { create: true, verbose: true, file: PathSpec.fromStrPath('/tdir.tar') },
+      { create: true, verbose: 1, file: PathSpec.fromStrPath('/tdir.tar') },
       [],
       '/data',
     )
@@ -423,7 +423,9 @@ describe('zip / unzip', () => {
       ],
       { r: true, x: ['./sub/b.txt'] },
     )
-    expect(DEC.decode(out)).toBe('  adding: a.txt\n  adding: sub/./\n  adding: sub/./b.txt\n')
+    expect(DEC.decode(out)).toBe(
+      '  adding: a.txt (stored 0%)\n  adding: sub/./ (stored 0%)\n  adding: sub/./b.txt (stored 0%)\n',
+    )
   })
 
   it('stores one path named twice once', async () => {
@@ -442,7 +444,7 @@ describe('zip / unzip', () => {
       { r: true },
     )
     expect(exitCode).toBe(0)
-    expect(DEC.decode(out)).toBe('  adding: a.txt\n')
+    expect(DEC.decode(out)).toBe('  adding: a.txt (stored 0%)\n')
   })
 
   it('names -j as the cause of a repeated name, and -q keeps only the error', async () => {
@@ -563,7 +565,7 @@ describe('archive planner regressions', () => {
       RAM_TAR,
       vfs,
       [dirSpec('/d', 'd')],
-      { create: true, dereference: true, verbose: true, file: PathSpec.fromStrPath('/out.tar') },
+      { create: true, dereference: true, verbose: 1, file: PathSpec.fromStrPath('/out.tar') },
       [],
       '',
       links,
@@ -611,7 +613,7 @@ describe('archive planner regressions', () => {
     expect(writes['/out.tar']).toBeDefined()
     const { out } = await runCmd(RAM_TAR, vfs, [], {
       list: true,
-      verbose: true,
+      verbose: 1,
       file: PathSpec.fromStrPath('/out.tar'),
     })
     expect(DEC.decode(out)).toBe(
@@ -639,7 +641,7 @@ describe('archive planner regressions', () => {
     const { out } = await runCmd(RAM_TAR, vfs, [], {
       extract: true,
       to_stdout: true,
-      verbose: true,
+      verbose: 1,
       file: PathSpec.fromStrPath('/out.tar'),
     })
     expect(DEC.decode(out)).toBe('alpha')

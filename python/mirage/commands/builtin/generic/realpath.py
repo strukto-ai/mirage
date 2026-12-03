@@ -3,7 +3,7 @@ import posixpath
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from mirage.commands.builtin.utils.links import links_of
+from mirage.commands.builtin.utils.links import links_of, stdin_walk
 from mirage.commands.builtin.utils.paths import dispatch_stat, link_target
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
@@ -287,14 +287,20 @@ async def realpath_generic(
     ctx: Context,
     stat_fn: StatFn,
 ) -> tuple[ByteSource | None, IOResult]:
-    return await realpath(
-        paths,
-        stat=(
+    hop, stat = stdin_walk(
+        link_target(links_of(ctx)),
+        (
             functools.partial(dispatch_stat, ctx.vfs.dispatch)
             if ctx.vfs is not None
             else stat_fn
         ),
+        ctx.stdin,
+        ctx.processes.pid if ctx.processes is not None else 0,
+    )
+    return await realpath(
+        paths,
+        stat=stat,
         cwd=ctx.cwd.virtual,
-        readlink=link_target(links_of(ctx)),
+        readlink=hop,
         flags=parse_flags(ctx.flags),
     )

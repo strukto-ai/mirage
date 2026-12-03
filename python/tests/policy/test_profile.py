@@ -2212,15 +2212,16 @@ async def test_a_walk_below_the_operand_meets_the_rule_guard():
         assert code == 2
         assert err == (
             "tar: Removing leading `/' from member names\n"
-            "tar: /data/t/sealed: Cannot open: Permission denied\n"
             "tar: /data/t/locked/y: Cannot open: Permission "
             "denied\n"
+            "tar: /data/t/sealed: Cannot open: Permission denied\n"
             "tar: Exiting with failure status due to previous "
             "errors\n"
             "policy denied: frozen\n"
         )
         code, out, err = await _line(ws, "tar -tf /data/a.tar", "g")
-        assert "data/t/sealed/\n" in out and "locked/y" not in out
+        # GNU tar leaves a directory it cannot open out of the archive.
+        assert "data/t/sealed/" not in out and "locked/y" not in out
         assert "data/t/private/k\n" in out and "ghost" not in out
         code, out, err = await _line(ws, "tree /data/t", "g")
         assert code == 2 and err == "policy denied: sealed\n"

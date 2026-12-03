@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { MountMode } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -39,4 +40,86 @@ const ROWS: [string, string, [number, string, string]][] = [
 
 it.each(ROWS)('unzip option %s', async (_name, line, expected) => {
   expect(await shell(line)).toEqual(expected)
+})
+
+// Outputs from UnZip 6.00 (Info-ZIP) (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_unzip.py.
+it.each([
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; unzip f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; unzip -l f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; unzip -p f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f ]\n        Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; unzip -q f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\n',
+    0,
+  ],
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; unzip -t f; echo rc=$?",
+    'error:  cannot open zipfile [ f ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\nrc=9\n',
+    '',
+    0,
+  ],
+  [
+    [['read', '/f.zip', 'EACCES']],
+    "printf 'a\\n' > f.zip; unzip f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f.zip ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/f.zip', 'EACCES'],
+      ['read', '/f', 'EACCES'],
+    ],
+    "printf 'x\\n' > f; printf 'x\\n' > f.zip; unzip f; echo rc=$?",
+    'rc=9\n',
+    'error:  cannot open zipfile [ f ]\n        Permission denied\nerror:  cannot open zipfile [ f.zip ]\n        Permission denied\nunzip:  cannot find or open f, f.zip or f.ZIP.\n',
+    0,
+  ],
+  [
+    [
+      ['write', '/d/f', 'EACCES'],
+      ['create', '/d/f', 'EACCES'],
+    ],
+    'printf a > f; zip -q t.zip f; mkdir d; unzip -q t.zip -d d; echo rc=$?',
+    'rc=50\n',
+    'error:  cannot create d/f\n        Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

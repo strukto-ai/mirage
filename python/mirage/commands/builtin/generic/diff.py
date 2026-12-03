@@ -41,7 +41,12 @@ from mirage.errors.render import format_fs_error
 from mirage.errors.types import FsCondition
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly, ensure_stream
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import (
+    ByteSource,
+    DirectoryInput,
+    IOResult,
+    materialize,
+)
 from mirage.rs.diff_pool import DiffPool
 from mirage.rs.diff_types import (
     DiffComputer,
@@ -163,6 +168,25 @@ def _child_spec(parent: PathSpec, name: str) -> PathSpec:
 
 def _name(path: PathSpec) -> str:
     return path.raw_path or path.virtual
+
+
+def _stdin_directory(path: PathSpec, stdin: ByteSource | None) -> PathSpec:
+    """An operand naming standard input by its device path, as the
+    directory a ``< dir`` opened, which Linux's ``/dev/stdin`` leads to
+    by that spelling; ``-`` stays standard input.
+
+    Args:
+        path (PathSpec): the operand.
+        stdin (ByteSource | None): the command's input.
+    """
+    if (
+        not isinstance(stdin, DirectoryInput)
+        or stdin.path is None
+        or path.raw_path == "-"
+        or not is_stdin(path)
+    ):
+        return path
+    return replace(PathSpec.from_str_path(stdin.path), raw_path=path.raw_path)
 
 
 def quote_header_name(name: str) -> str:
@@ -349,6 +373,24 @@ async def _sizes_differ(
     return sizes[0] != sizes[1]
 
 
+def _same_file(walk: _Walk, path1: PathSpec, path2: PathSpec) -> bool:
+    """Whether two operands name one file, which GNU never reads.
+
+    It is equal to itself whatever it holds, a directory's listing too.
+
+    Args:
+        walk (_Walk): the comparison, for how a link resolves.
+        path1 (PathSpec): one operand.
+        path2 (PathSpec): the other.
+    """
+    if is_stdin(path1) or is_stdin(path2):
+        return False
+    one, two = path1.virtual, path2.virtual
+    if walk.real is not None:
+        one, two = walk.real(one), walk.real(two)
+    return (one.rstrip("/") or "/") == (two.rstrip("/") or "/")
+
+
 async def _diff_pair(
     path1: PathSpec,
     path2: PathSpec,
@@ -380,7 +422,10 @@ async def _diff_pair(
         old_header=headers[0],
         new_header=headers[1],
     )
-    if flags.options.brief and await _sizes_differ(
+    if not any(absent) and _same_file(walk, path1, path2):
+        # Two names for one file are one file, which GNU never reads.
+        result = PairResult("equal", (), 0, ())
+    elif flags.options.brief and await _sizes_differ(
         walk, (path1, path2), absent
     ):
         result = PairResult("different", (), 1, ())
@@ -550,9 +595,11 @@ async def _diff_dirs(
 ) -> bool:
     """Compare two directories, one of which -N may read as empty.
 
-    Where diff follows links, a pair whose every side is a directory
-    already open above it on that side is GNU's recursive directory
-    loop: named and left unread (exit 2).
+    Without -r only their own entries are compared: a directory on both
+    sides, or one -N reads as empty on the other, is named as common and
+    not opened, which is no difference. Where diff follows links, a pair
+    whose every side is a directory already open above it on that side
+    is GNU's recursive directory loop: named and left unread (exit 2).
 
     Args:
         dir_a (PathSpec): the first directory.
@@ -630,6 +677,12 @@ async def _diff_dirs(
         b_dir = kind_b == FileType.DIRECTORY
         gone = (not in_a, not in_b)
         if (a_dir or not in_a) and (b_dir or not in_b):
+            if not flags.recursive:
+                parts.append(
+                    f"Common subdirectories: {_name(child_a)} and "
+                    f"{_name(child_b)}\n".encode()
+                )
+                continue
             if real is not None and all(
                 side_gone or real(child.virtual) in side_open
                 for side_gone, child, side_open in zip(
@@ -847,6 +900,7 @@ async def _compare(
     if is_stdin(paths[0]) and is_stdin(paths[1]):
         # Both name the one stdin, which GNU sees as the same file.
         return None, IOResult()
+    paths = [_stdin_directory(path, stdin) for path in paths]
     stream = stdin_stream(stream, stdin)
     stat_fn = stdin_stat(stat_fn)
     dashes = [p.raw_path == "-" for p in paths]
@@ -887,7 +941,33 @@ async def _compare(
             )
         kinds = [None if row is None else row.type for row in rows]
         if any(dashes) and not all(dashes):
-            if kinds[1 if dashes[0] else 0] == FileType.DIRECTORY:
+            dash, other = (0, 1) if dashes[0] else (1, 0)
+            if isinstance(stdin, DirectoryInput):
+                # The directory itself beside it is the same file, equal
+                # unread.
+                if (
+                    kinds[other] == FileType.DIRECTORY
+                    and stdin.path is not None
+                    and _same_file(
+                        walk, PathSpec.from_str_path(stdin.path), paths[other]
+                    )
+                ):
+                    return None, IOResult()
+                # A directory on standard input is one named `-` to GNU,
+                # which opens it by that name: none stands beside a
+                # directory, and beside a file it holds no entry of the
+                # file's name; a missing operand is named first.
+                missing = (
+                    paths[other]
+                    if kinds[other] is None
+                    else paths[dash]
+                    if kinds[other] == FileType.DIRECTORY
+                    else _child_spec(
+                        paths[dash], gnu_basename(_name(paths[other]))
+                    )
+                )
+                return None, IOResult(exit_code=2, stderr=_no_such(missing))
+            if kinds[other] == FileType.DIRECTORY:
                 return None, IOResult(
                     exit_code=2,
                     stderr=b"diff: cannot compare '-' to a directory\n",
@@ -937,9 +1017,13 @@ async def _compare(
                     (_kind_name(row_a), _kind_name(row_b)),
                 )
                 return _output([said]), IOResult(exit_code=1)
-        if flags.recursive and all(dirs):
-            for path in paths:
-                await before_full_walk(dispatch, path, "diff")
+        if all(dirs) and _same_file(walk, paths[0], paths[1]):
+            # One directory under two names holds what it holds: GNU
+            # neither lists nor reads it.
+            return None, IOResult()
+        if all(dirs):
+            for path in paths if flags.recursive else ():
+                await before_full_walk(dispatch, path, "diff", exit_code=2)
             output: list[ByteSource] = []
             try:
                 differ = await _diff_dirs(paths[0], paths[1], walk, output)

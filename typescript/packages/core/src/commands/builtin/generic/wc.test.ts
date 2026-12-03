@@ -15,7 +15,9 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { materialize } from '../../../io/types.ts'
 import * as rs from '../../../rs/stream.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 import { formatWcLines, numberWidth, parseFlags, wcGeneric } from './wc.ts'
 
@@ -208,4 +210,88 @@ describe('wc takes bytes alone from the size', () => {
     )
     expect(new TextDecoder().decode(await materialize(result?.[0] ?? null))).toBe('5 /f\n')
   })
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_wc.py.
+it.each([
+  ["printf 'a b\\nc\\n' > f; wc f", '2 3 6 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -l f", '2 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -w f", '3 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -c f", '6 f\n', '', 0],
+  ["printf 'h\u00e9llo\\n' > f; LC_ALL=C.UTF-8 wc -m f", '6 f\n', '', 0],
+  ["printf 'ab\\nabcd\\n' > f; wc -L f", '4 f\n', '', 0],
+  ["printf 'a\\n' > f; printf 'b c\\n' > g; wc f g", '1 1 2 f\n1 2 4 g\n2 3 6 total\n', '', 0],
+  ["printf 'a\\n' > f; wc -lwc f < /dev/null", '1 1 2 f\n', '', 0],
+  ['wc nope; echo rc=$?', 'rc=1\n', 'wc: nope: No such file or directory\n', 0],
+  [
+    "printf 'a\\n' > f; wc f nope; echo rc=$?",
+    '1 1 2 f\n1 1 2 total\nrc=1\n',
+    'wc: nope: No such file or directory\n',
+    0,
+  ],
+  ["printf 'a\\n' > f; printf 'f\\0' > list; wc --files0-from=list", '1 1 2 f\n', '', 0],
+  ["printf 'a\\nb\\n' | wc -l", '2\n', '', 0],
+  ['mkdir d; wc d; echo rc=$?', '      0       0       0 d\nrc=1\n', 'wc: d: Is a directory\n', 0],
+  ["printf 'a\\n' > f; wc --total=always f", '1 1 2 f\n1 1 2 total\n', '', 0],
+  ["printf 'a\\n' > f; wc --total=never f f", '1 1 2 f\n1 1 2 f\n', '', 0],
+  ["printf 'a\\n' > f; wc --total=only f f", '2 2 4\n', '', 0],
+  [
+    "printf 'a\\n' > f; wc --total=bogus f; echo rc=$?",
+    'rc=1\n',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    0,
+  ],
+  ["printf '\\xff\\xfe\\n' > f; LC_ALL=C.UTF-8 wc -m f", '1 f\n', '', 0],
+  ["printf 'a\\tb\\n' > f; wc -L f", '9 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -w f", '3 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -L f", '3 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -lwc f", '2 3 6 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; printf 'x\\n' > g; wc f g", '2 3 6 f\n1 1 2 g\n3 4 8 total\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc --total=never f f", ' 2  3  6 f\n 2  3  6 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc --total=only f f", '4 6 12\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc --total=always f", '2 3 6 f\n2 3 6 total\n', '', 0],
+  [
+    "printf 'a b\\nc\\n' > f; wc --total=bogus f; echo rc=$?",
+    'rc=1\n',
+    "wc: invalid argument 'bogus' for '--total'\nValid arguments are:\n  - 'auto'\n  - 'always'\n  - 'only'\n  - 'never'\nTry 'wc --help' for more information.\n",
+    0,
+  ],
+  [
+    "printf 'a b\\nc\\n' > f; printf 'f\\0f\\0' > list; wc --files0-from=list",
+    ' 2  3  6 f\n 2  3  6 f\n 4  6 12 total\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a b\\nc\\n' > f; wc nope f; echo rc=$?",
+    '2 3 6 f\n2 3 6 total\nrc=1\n',
+    'wc: nope: No such file or directory\n',
+    0,
+  ],
+  ['mkdir d; wc d; echo rc=$?', '      0       0       0 d\nrc=1\n', 'wc: d: Is a directory\n', 0],
+  ["printf 'a b\\nc\\n' > f; wc -m f", '6 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc --bytes --lines f", '2 6 f\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc < f", '2 3 6\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -c < f", '6\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -l < f", '2\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc -lw < f", '2 3\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; cat f | wc", '      2       3       6\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc - < f", '2 3 6 -\n', '', 0],
+  ["printf 'a b\\nc\\n' > f; wc f - < f", ' 2  3  6 f\n 2  3  6 -\n 4  6 12 total\n', '', 0],
+  ['seq 100000 > f; wc < f', '100000 100000 588895\n', '', 0],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

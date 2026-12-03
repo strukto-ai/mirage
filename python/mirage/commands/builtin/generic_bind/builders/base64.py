@@ -23,30 +23,43 @@ from mirage.commands.builtin.generic_bind.files import (
     dir_aware_stat,
     resolve_or_empty,
 )
-from mirage.commands.config import Context
+from mirage.commands.config import CommandFn, Context
+from mirage.commands.spec.types import CommandName
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 
-async def base64(
-    accessor: Accessor,
-    paths: list[PathSpec],
-    texts: list[str],
-    ctx: Context,
-) -> tuple[ByteSource | None, IOResult]:
-    parsed = parse_flags(ctx.flags)
-    if isinstance(parsed, IOResult):
-        return None, parsed
-    files = command_files(ctx, paths)
-    resolved = await resolve_or_empty(files, paths)
-    return await base64_generic(
-        parsed,
-        resolved,
-        list(texts),
-        ctx,
-        files.read,
-        dir_aware_stat(files, ctx),
-    )
+def _base64(program: CommandName) -> CommandFn:
+    """GNU base64 or base32 as run by ``program``.
+
+    Args:
+        program (CommandName): ``base64`` or ``base32``.
+    """
+
+    async def base64(
+        accessor: Accessor,
+        paths: list[PathSpec],
+        texts: list[str],
+        ctx: Context,
+    ) -> tuple[ByteSource | None, IOResult]:
+        parsed = parse_flags(program, ctx.flags)
+        if isinstance(parsed, IOResult):
+            return None, parsed
+        files = command_files(ctx, paths)
+        resolved = await resolve_or_empty(files, paths)
+        return await base64_generic(
+            parsed,
+            resolved,
+            list(texts),
+            ctx,
+            files.read,
+            dir_aware_stat(files, ctx),
+        )
+
+    return base64
 
 
-BUILDER = GenericCommand("base64", base64, read=True, streams=True)
+BUILDERS = tuple(
+    GenericCommand(program, _base64(program), read=True, streams=True)
+    for program in (CommandName.BASE64, CommandName.BASE32)
+)

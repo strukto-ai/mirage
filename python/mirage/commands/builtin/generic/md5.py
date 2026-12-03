@@ -13,8 +13,8 @@ from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec, PolymorphicReadFn, StatFn
 
 
-def _md5_line(digest: str, label: str) -> bytes:
-    return f"{digest}  {label}\n".encode()
+def _md5_line(digest: bytes, label: str) -> bytes:
+    return digest + f"  {label}\n".encode()
 
 
 async def md5_generic(

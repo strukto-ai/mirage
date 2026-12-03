@@ -20,8 +20,8 @@ from mirage.core.generic.types import RowActionKind
 
 @dataclass(frozen=True, slots=True)
 class ExecAction:
-    """One ``-exec`` or ``-execdir`` action: the command words and how
-    it is run.
+    """One ``-exec``, ``-execdir``, ``-ok`` or ``-okdir`` action: the
+    command words and how it is run.
 
     Args:
         argv (tuple[str, ...]): the words between ``-exec`` and its
@@ -30,11 +30,15 @@ class ExecAction:
             ``;`` (one run per match).
         in_dir (bool): ``-execdir``: the command runs in the match's
             directory and ``{}`` is ``./`` and the match's name.
+        ask (bool): ``-ok`` and ``-okdir``: find asks on stderr before
+            each run and runs it only on an answer starting ``y`` or
+            ``Y``, with no standard input of its own.
     """
 
     argv: tuple[str, ...]
     batch: bool = False
     in_dir: bool = False
+    ask: bool = False
 
 
 @dataclass(frozen=True, slots=True)

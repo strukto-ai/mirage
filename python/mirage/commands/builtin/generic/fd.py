@@ -736,10 +736,32 @@ async def _ignore_rules_of(
     return IgnoreRules(lines)
 
 
-async def _run(
-    shell: ShellFn | None, argv: Sequence[str], out: bytearray, err: bytearray
+async def _spawnable(
+    shell: ShellFn, name: str, known: dict[str, bool]
 ) -> bool:
-    if shell is None:
+    """Whether fd could spawn the program named, as ``command -v`` finds it
+    in the session, asked once a name: fd spawns it with no shell that
+    would say ``command not found`` (fd 10.2).
+
+    Args:
+        shell (ShellFn): runs a line in the session.
+        name (str): the program.
+        known (dict[str, bool]): the answers so far, by name.
+    """
+    if name not in known:
+        io = await shell(f"command -v -- {shell_join([name])} >/dev/null", b"")
+        known[name] = io.exit_code == 0
+    return known[name]
+
+
+async def _run(
+    shell: ShellFn | None,
+    argv: Sequence[str],
+    out: bytearray,
+    err: bytearray,
+    known: dict[str, bool],
+) -> bool:
+    if shell is None or not await _spawnable(shell, argv[0], known):
         err.extend(encode_text(f"[fd error]: Command not found: {argv[0]}\n"))
         return False
     io = await shell(shell_join(list(argv)), b"")
@@ -989,11 +1011,16 @@ async def _search(
 
     out = bytearray()
     ok = not stopped
+    known: dict[str, bool] = {}
     if f.exec_commands is not None:
         for result in found:
             for words in f.exec_commands:
                 ran = await _run(
-                    ctx.shell, exec_argv(words, spelled(result)), out, err
+                    ctx.shell,
+                    exec_argv(words, spelled(result)),
+                    out,
+                    err,
+                    known,
                 )
                 ok = ran and ok
         return bytes(out), IOResult(
@@ -1007,6 +1034,7 @@ async def _search(
                     batch_argv(words, [spelled(r) for r in found]),
                     out,
                     err,
+                    known,
                 )
                 ok = ran and ok
         return bytes(out), IOResult(

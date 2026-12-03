@@ -99,7 +99,12 @@ from mirage.io import IOResult, OpReport
 from mirage.io.gateway import run_with_egress
 from mirage.io.memory import run_with_memory
 from mirage.io.stream import close_quietly, ensure_stream
-from mirage.io.types import ByteSource, PipeStream, materialize
+from mirage.io.types import (
+    ByteSource,
+    OpenedStat,
+    PipeStream,
+    materialize,
+)
 from mirage.io.yield_budget import task_turn
 from mirage.observe.context import (
     RecordingScope,
@@ -124,7 +129,7 @@ from mirage.policy.constants import METADATA_OPS
 from mirage.policy.errors import PolicyDenied, PolicyError
 from mirage.policy.types import EntryGate
 from mirage.shell.bytes import encode_text
-from mirage.shell.descriptors import FileDescription
+from mirage.shell.descriptors import FileDescription, opened_stats
 from mirage.types import (
     DEFAULT_READ_TTL,
     CacheFacts,
@@ -669,6 +674,79 @@ def _landing_location(mount: MountEntry) -> str:
     return mount.vfs.storage_location() or ""
 
 
+def _opened(caller: Caller) -> list[OpenedStat]:
+    """The stats of the files the caller's redirects and its session's
+    ``exec`` opened to read.
+
+    Args:
+        caller (Caller): who makes the op.
+    """
+    held = list(caller.reading)
+    if caller.session is not None:
+        held.extend(
+            opened_stats(
+                slot.source for slot in caller.session.descriptors.values()
+            )
+        )
+    return held
+
+
+async def _losing_name(
+    reading: list[OpenedStat], src: str, to: str | None
+) -> list[tuple[OpenedStat, FileStat | None]]:
+    """The opened files an op is about to take the name from, each with
+    the stat it has while the name still leads to it: one the op
+    removes, itself or through a directory above, and one another file
+    is renamed over.
+
+    Args:
+        reading (list[OpenedStat]): the caller's opened files.
+        src (str): what the op renames or removes.
+        to (str | None): where a rename puts it, None for a removal.
+    """
+    taken = []
+    for stat in reading:
+        at = stat.where.virtual
+        removed = to is None and owner_prefix((src,), at) is not None
+        replaced = (
+            to is not None
+            and owner_prefix((src,), at) is None
+            and owner_prefix((to,), at) is not None
+        )
+        if removed or replaced:
+            taken.append((stat, await stat()))
+    return taken
+
+
+def _carry_opened(
+    reading: list[OpenedStat],
+    taken: list[tuple[OpenedStat, FileStat | None]],
+    src: str,
+    to: str | None,
+) -> None:
+    """Once the op ran: each opened file it took the name from keeps the
+    stat it had, and each a rename moved, itself or through a directory
+    above, is asked at its new name, as a descriptor holds its file
+    wherever the name goes.
+    shortcut: only the line's own ops are seen, as ``_carry`` sees them.
+
+    Args:
+        reading (list[OpenedStat]): the caller's opened files.
+        taken (list[tuple[OpenedStat, FileStat | None]]): the files
+            that lost their name, each with the stat it had.
+        src (str): what the op renamed or removed.
+        to (str | None): where a rename put it, None for a removal.
+    """
+    for stat, found in taken:
+        stat.keep(found)
+    if to is None:
+        return
+    for stat in reading:
+        at = stat.where.virtual
+        if owner_prefix((src,), at) is not None:
+            stat.where = PathSpec.from_str_path(to + at[len(src) :])
+
+
 def _session_id(caller: Caller) -> str:
     """The id of the session a call acts as, empty for the unbound host
     view; the same session the hides and modes above read.
@@ -1193,16 +1271,17 @@ class Dispatcher:
         policies = self._namespace.registry.policies
         try:
             moved = None
+            reading = _opened(caller) if name in UNLINKING_OPS else []
+            taken: list[tuple[OpenedStat, FileStat | None]] = []
             if caller.streamed:
                 await self._hand_over(caller.streamed, name, path, kwargs)
-                if name in UNLINKING_OPS:
-                    dst = kwargs.get("dst")
-                    moved = (
-                        self._spelled(path, last=False),
-                        None
-                        if dst is None
-                        else self._spelled(dst, last=False),
-                    )
+            if name in UNLINKING_OPS and (caller.streamed or reading):
+                dst = kwargs.get("dst")
+                moved = (
+                    self._spelled(path, last=False),
+                    None if dst is None else self._spelled(dst, last=False),
+                )
+                taken = await _losing_name(reading, *moved)
             if self._admit_write is None or name not in POLICY_WRITE_OPS:
                 answer = await run_with_system_clock(
                     system_clock,
@@ -1240,6 +1319,7 @@ class Dispatcher:
                     )
             if moved is not None:
                 self._carry(caller.streamed, *moved)
+                _carry_opened(reading, taken, *moved)
             return answer
         finally:
             if name in POLICY_WRITE_OPS:

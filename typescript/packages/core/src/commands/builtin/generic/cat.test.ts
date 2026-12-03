@@ -15,7 +15,9 @@
 import { stripSlash } from '../../../utils/slash.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { ContentType, FileStat, FileType, PathSpec } from '../../../types.ts'
+import { ContentType, FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 import { efbig } from '../../../errors/fs.ts'
 import { catGeneric } from './cat.ts'
@@ -213,4 +215,21 @@ it('stats each operand once while retaining its stream', async () => {
   )) ?? [null]
   expect(DEC.decode(await materialize(stdout))).toBe('a1\na2\na3\nb1\nb2\n')
   expect(stat).toHaveBeenCalledTimes(2)
+})
+
+// GNU coreutils 9.7 (debian:stable-slim) names the failed read by the operand
+// as typed, `/dev/stdin` too, a lone operand as any other. Mirrors test_cat.py.
+it.each([
+  ['mkdir d; cat /dev/stdin < d; echo rc=$?', 'cat: /dev/stdin: Is a directory\n'],
+  ['mkdir d; cat - < d; echo rc=$?', 'cat: -: Is a directory\n'],
+])('names a directory on stdin as %s spells it', async (line, stderr) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr)]).toEqual(['rc=1\n', stderr])
+  } finally {
+    await ws.close()
+  }
 })

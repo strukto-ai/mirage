@@ -12,12 +12,13 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { fsStrerror, isEisdir, isFsError } from '../../../errors/fs.ts'
+import { fsStrerror, isEbadf, isEisdir, isFsError, isUnopened } from '../../../errors/fs.ts'
 import { fsErrorLine, ZERO_LENGTH_NAME } from '../../../errors/render.ts'
-import { IOResult, type ByteSource, type PathRecord } from '../../../io/types.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
+import { IOResult, SizedInput, type ByteSource, type PathRecord } from '../../../io/types.ts'
 import { openStreamSync, runStream } from '../../../rs/stream.ts'
 import { byteView, decodeText, encodeText } from '../../../shell/bytes.ts'
-import { PathSpec, type ReadStreamFn } from '../../../types.ts'
+import { FileType, PathSpec, type ReadStreamFn } from '../../../types.ts'
 import { concat } from '../../../utils/bytes.ts'
 import { shellQuote, shellQuoteAlways } from '../../../utils/quote.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
@@ -38,6 +39,10 @@ export interface WcRow {
   values: number[]
   label: string | null
 }
+
+// How wc names the standard input it reads for want of an operand. Mirrors
+// Python's _STDIN_NAME.
+const STDIN_NAME = 'standard input'
 
 interface WcCounts {
   lines: number
@@ -124,15 +129,24 @@ function selectedValues(counts: WcCounts, flags: WcFlags): number[] {
   return values
 }
 
+/** The size of the regular file standard input was redirected from, null for
+ * a pipe, a device or anything else. Mirrors Python's stdin_size. */
+export async function stdinSize(stdin: ByteSource | null): Promise<number | null> {
+  const fstat = stdin instanceof SizedInput || stdin instanceof SharedInput ? stdin.fstat : null
+  const found = fstat === null ? null : await fstat()
+  return found?.type === FileType.FILE ? found.size : null
+}
+
 /**
  * GNU wc's column width, which it takes from the operands.
  *
  * One operand, or stdin, shown with one count prints unpadded. Otherwise the
  * width is the digits of the regular files' total size, and at least 7 once
  * any operand is a stream or a directory, whose size GNU cannot know
- * (coreutils 9.7). A redirected file reaches mirage as a stream, so
- * `wc < file` pads to 7 where GNU pads to the file's size. `sizes` holds, per
- * operand that opened, a regular file's size or null for a stream or a
+ * (coreutils 9.7). Standard input redirected from a regular file counts by
+ * that file's size, as GNU reads it off `fstat`; one never open (`<&-`)
+ * fails that fstat and sizes nothing. `sizes` holds, per operand whose
+ * fstat answered, a regular file's size or null for a stream or a
  * directory; `operands` counts the operands given, 1 for stdin. Mirrors
  * Python's number_width.
  */
@@ -224,9 +238,10 @@ async function listed(
     names = await listedNames(source, stream)
   } catch (e) {
     if (!isFsError(e)) throw e
-    const line = isEisdir(e)
-      ? `wc: ${shellQuote(label)}: read error: ${fsStrerror(e) ?? ''}\n`
-      : `wc: cannot open ${shellQuoteAlways(label)} for reading: ${fsStrerror(e) ?? ''}\n`
+    const line =
+      isEisdir(e) || isEbadf(e)
+        ? `wc: ${shellQuote(label)}: read error: ${fsStrerror(e) ?? ''}\n`
+        : `wc: cannot open ${shellQuoteAlways(label)} for reading: ${fsStrerror(e) ?? ''}\n`
     return new IOResult({ exitCode: 1, stderr: encodeText(line) })
   }
   return names.map((name) => PathSpec.fromStrPath(name, undefined, cwd))
@@ -268,6 +283,7 @@ async function formatMulti(
       ? sizeOf
       : null
   let unsized = false
+  const stdinSized = paths.some((p) => isStdin(p)) ? await stdinSize(ctx.stdin) : null
   for (const [run, p] of paths.entries()) {
     if (listedFrom !== null) {
       const refusal = listedRefusal(listedFrom, p, run)
@@ -295,19 +311,20 @@ async function formatMulti(
     } catch (e) {
       if (!isFsError(e)) throw e
       // GNU opens a directory and fails only to read it, so it prints a row
-      // of zeros, then the error, and pads as for a stream.
-      if (isEisdir(e)) {
+      // of zeros, then the error, and pads as for a stream; a standard input
+      // never open fails its fstat too, so it sizes nothing.
+      if (isEisdir(e) || isEbadf(e)) {
         const zero = { lines: 0, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
         rows.push({ values: selectedValues(zero, parsed), label: p.rawPath })
         records.push({ path: p, run, values: selectedValues(zero, parsed) })
-        sizes.push(null)
+        if (!isUnopened(e)) sizes.push(null)
       }
       notes.push([rows.length, fsErrorLine('wc', p, e)])
       continue
     }
     rows.push({ values: selectedValues(counts, parsed), label: p.rawPath })
     records.push({ path: p, run, values: selectedValues(counts, parsed) })
-    sizes.push(isStdin(p) ? null : fromMount ? known : counts.bytes)
+    sizes.push(isStdin(p) ? stdinSized : fromMount ? known : counts.bytes)
     total.lines += counts.lines
     total.words += counts.words
     total.bytes += counts.bytes
@@ -376,13 +393,25 @@ export async function wcGeneric(
   if (paths.length > 0 || listedFrom !== null) {
     return formatMulti(paths, parsed, ctx, stream, listedFrom, lineCount, sizeOf, statSize)
   }
-  const counts = await wc(resolveSource(ctx.stdin), ctx, parsed)
+  let counts: WcCounts
+  let io = new IOResult()
+  let sizes = [await stdinSize(ctx.stdin)]
+  try {
+    counts = await wc(resolveSource(ctx.stdin), ctx, parsed)
+  } catch (e) {
+    if (!isEisdir(e) && !isEbadf(e)) throw e
+    if (isUnopened(e)) sizes = []
+    // GNU opens standard input and fails only to read it: a row of zeros,
+    // and the error naming it as standard input.
+    counts = { lines: 0, words: 0, bytes: 0, chars: 0, maxLineLength: 0 }
+    io = new IOResult({ exitCode: 1, stderr: encodeText(fsErrorLine('wc', STDIN_NAME, e)) })
+  }
   const values = selectedValues(counts, parsed)
   if (parsed.total === 'only') {
-    return [encodeText(`${values.join(' ')}\n`), new IOResult()]
+    return [encodeText(`${values.join(' ')}\n`), io]
   }
   const rows: WcRow[] = [{ values, label: null }]
   if (parsed.total === 'always') rows.push({ values, label: 'total' })
-  const width = numberWidth([null], 1, values.length)
-  return [formatRecords(formatWcLines(rows, width)), new IOResult()]
+  const width = numberWidth(sizes, 1, values.length)
+  return [formatRecords(formatWcLines(rows, width)), io]
 }

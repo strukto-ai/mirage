@@ -6,6 +6,7 @@ from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.script import handle_source
 from mirage.workspace.session.session import SessionState
+from tests.fixtures.fault_ram import FaultRAM
 
 
 @pytest.mark.asyncio
@@ -77,3 +78,39 @@ async def test_source_and_bash_read_a_script_from_dev_stdin():
         b"s=S1 1\nfd\npiped\nb\nfrom-scripts\nfrom-input\n",
         b"",
     )
+
+
+GNU_SOURCE_REFUSALS = [
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; source f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_SOURCE_REFUSALS
+)
+async def test_source_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

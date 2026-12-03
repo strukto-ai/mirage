@@ -13,16 +13,18 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import errno
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, asynccontextmanager
 from functools import partial
 
+from mirage.commands.builtin.utils.paths import followed_target
 from mirage.context import DEFAULT_UMASK
 from mirage.core.dev.constants import ZERO_CHUNK_SIZE
 from mirage.errors.constants import FS_ERRORS
+from mirage.errors.fs import is_aborting
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly, drain, slice_stream
-from mirage.io.types import ByteSource, OpReport
+from mirage.io.types import ByteSource, OpenedStat, OpReport
 from mirage.runtime.types import DispatchFn
 from mirage.shell.descriptors import FileDescription
 from mirage.types import FileStat, FileType, PathSpec
@@ -335,6 +337,47 @@ async def open_read(
             raise
         return _device_ranges(dispatch, scope), True
     return (b"" if data is None else data), False
+
+
+async def _stat_of(dispatch: DispatchFn, scope: PathSpec) -> FileStat | None:
+    """The stat of the file a redirect opened, as fstat answers it, None
+    when nothing answers there.
+
+    Args:
+        dispatch (DispatchFn): VFS op dispatcher.
+        scope (PathSpec): the redirect target.
+    """
+    try:
+        stat, _ = await dispatch("stat", scope)
+    except Exception as exc:
+        if is_aborting(exc):
+            raise
+        logger.debug(
+            "redirect fstat probe failed at %s: %s", scope.raw_path, exc
+        )
+        return None
+    return stat if isinstance(stat, FileStat) else None
+
+
+def opened_stat(
+    dispatch: DispatchFn,
+    scope: PathSpec,
+    follow: Callable[[str], str] | None,
+) -> OpenedStat:
+    """What fstat answers for the file a ``<`` or ``<>`` has just
+    opened: the file's own stat, wherever the line renames it and after
+    it removes it (``OpenedStat``).
+
+    Args:
+        dispatch (DispatchFn): VFS op dispatcher.
+        scope (PathSpec): the redirect target.
+        follow (Callable[[str], str] | None): resolves a path's links,
+            which name the file the open reached.
+    """
+    return OpenedStat(
+        partial(_stat_of, dispatch),
+        PathSpec.from_str_path(followed_target(scope, follow)),
+    )
 
 
 async def _is_device(dispatch: DispatchFn, scope: PathSpec) -> bool:

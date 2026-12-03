@@ -35,6 +35,9 @@ _GZIP_ARGUMENTS = (
     Argument("-S", "--suffix"),
     Argument("-t", "--test", action="store_true"),
     Argument("-v", "--verbose", action="store_true"),
+    Argument("-h", action="store_true"),
+    Argument("-L", "--license", action="store_true"),
+    Argument("-V", action="store_true"),
     Argument("--rsyncable", action="store_true"),
     Argument("--synchronous", action="store_true"),
     Argument("-1", "--fast", action="store_true"),
@@ -47,6 +50,7 @@ _XZ_ARGUMENTS = (
     Argument("-z", "--compress", action="store_true"),
     Argument("-d", "--decompress", "--uncompress", action="store_true"),
     Argument("-t", "--test", action="store_true"),
+    Argument("-l", "--list", action="store_true"),
     Argument("-k", "--keep", action="store_true"),
     Argument("-f", "--force", action="store_true"),
     Argument("-c", "--stdout", "--to-stdout", action="store_true"),
@@ -60,6 +64,13 @@ _XZ_ARGUMENTS = (
     Argument("-C", "--check"),
     Argument("-F", "--format"),
     Argument("-S", "--suffix"),
+    Argument("-Q", "--no-warn", action="store_true"),
+    Argument("--single-stream", action="store_true"),
+    Argument("--ignore-check", action="store_true"),
+    Argument("--robot", action="store_true"),
+    Argument("-h", action="store_true"),
+    Argument("-H", "--long-help", action="store_true"),
+    Argument("-V", action="store_true"),
     PATHS_OPERAND,
 )
 
@@ -79,6 +90,9 @@ _BZIP2_ARGUMENTS = (
     Argument("--repetitive-fast", action="store_true"),
     Argument("--repetitive-best", action="store_true"),
     Argument("--exponential", action="store_true"),
+    Argument("-h", action="store_true"),
+    Argument("-L", "--license", action="store_true"),
+    Argument("-V", action="store_true"),
     PATHS_OPERAND,
 )
 
@@ -103,7 +117,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-z", "--gzip", action="store_true"),
             Argument("-j", "--bzip2", action="store_true"),
             Argument("-J", "--xz", action="store_true"),
-            Argument("-v", "--verbose", action="store_true"),
+            Argument("-v", "--verbose", action="count"),
             # -h archives what a symlink points at instead of the link.
             Argument("-h", "--dereference", action="store_true"),
             Argument("-O", "--to-stdout", action="store_true"),
@@ -246,6 +260,21 @@ SPECS: dict[str, CommandSpec] = {
     "unxz": CommandSpec(
         description="Decompress .xz files.", arguments=_XZ_ARGUMENTS
     ),
+    "xzcat": CommandSpec(
+        description="Decompress .xz files to standard output.",
+        arguments=_XZ_ARGUMENTS,
+    ),
+    "lzma": CommandSpec(
+        description="Compress or decompress .lzma files.",
+        arguments=_XZ_ARGUMENTS,
+    ),
+    "unlzma": CommandSpec(
+        description="Decompress .lzma files.", arguments=_XZ_ARGUMENTS
+    ),
+    "lzcat": CommandSpec(
+        description="Decompress .lzma files to standard output.",
+        arguments=_XZ_ARGUMENTS,
+    ),
     "bzip2": CommandSpec(
         description="Compress or decompress .bz2 files.",
         arguments=_BZIP2_ARGUMENTS,
@@ -253,6 +282,11 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "bunzip2": CommandSpec(
         description="Decompress .bz2 files.",
+        arguments=_BZIP2_ARGUMENTS,
+        allow_abbrev=False,
+    ),
+    "bzcat": CommandSpec(
+        description="Decompress .bz2 files to standard output.",
         arguments=_BZIP2_ARGUMENTS,
         allow_abbrev=False,
     ),

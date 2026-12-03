@@ -142,6 +142,8 @@ const TESTS: &[&[u8]] = &[
 const OPERATORS: &[&[u8]] = &[b"-not", b"!", b"-o", b"-or", b"-a", b"-and", b"(", b")"];
 const EXEC: &[u8] = b"-exec";
 const EXECDIR: &[u8] = b"-execdir";
+const OK: &[u8] = b"-ok";
+const OKDIR: &[u8] = b"-okdir";
 const LINK_OPTIONS: &[&[u8]] = &[b"-P", b"-H", b"-L"];
 const ROW_ACTIONS: &[(&[u8], &str)] = &[
     (b"-print", "print"),
@@ -197,7 +199,7 @@ fn text(message: &str) -> Fail {
 }
 
 fn is_exec(word: &[u8]) -> bool {
-    word == EXEC || word == EXECDIR
+    [EXEC, EXECDIR, OK, OKDIR].contains(&word)
 }
 
 fn is_expression_token(word: &[u8]) -> bool {
@@ -227,11 +229,12 @@ fn exec_spans(argv: &[Vec<u8>]) -> Vec<(usize, usize)> {
             continue;
         }
         let start = at;
+        let ask = argv[start] == OK || argv[start] == OKDIR;
         at += 1;
         while at < argv.len() {
             let word = &argv[at];
             if word == b";"
-                || (word == b"+" && at > start + 1 && contains(&argv[at - 1], PLACEHOLDER))
+                || (word == b"+" && !ask && at > start + 1 && contains(&argv[at - 1], PLACEHOLDER))
             {
                 break;
             }
@@ -295,6 +298,7 @@ enum Action {
         argv: Vec<Vec<u8>>,
         batch: bool,
         dir: bool,
+        ask: bool,
     },
     Row {
         kind: &'static str,
@@ -310,8 +314,26 @@ enum Action {
 impl Action {
     fn word(&self) -> String {
         match self {
-            Action::Exec { dir: false, .. } => "-exec".to_owned(),
-            Action::Exec { dir: true, .. } => "-execdir".to_owned(),
+            Action::Exec {
+                dir: false,
+                ask: false,
+                ..
+            } => "-exec".to_owned(),
+            Action::Exec {
+                dir: true,
+                ask: false,
+                ..
+            } => "-execdir".to_owned(),
+            Action::Exec {
+                dir: false,
+                ask: true,
+                ..
+            } => "-ok".to_owned(),
+            Action::Exec {
+                dir: true,
+                ask: true,
+                ..
+            } => "-okdir".to_owned(),
             Action::Printf { file: None, .. } => "-printf".to_owned(),
             Action::Printf { file: Some(_), .. } => "-fprintf".to_owned(),
             Action::Row { kind, file: None } => format!("-{kind}"),
@@ -325,11 +347,17 @@ impl Action {
     fn json(&self) -> Json {
         let file = |file: &Option<Vec<u8>>| file.as_deref().map(byte_text);
         match self {
-            Action::Exec { argv, batch, dir } => json!({
+            Action::Exec {
+                argv,
+                batch,
+                dir,
+                ask,
+            } => json!({
                 "kind": "exec",
                 "argv": argv.iter().map(|w| byte_text(w)).collect::<Vec<_>>(),
                 "batch": batch,
                 "dir": dir,
+                "ask": ask,
             }),
             Action::Row { kind, file: path } => json!({"kind": kind, "file": file(path)}),
             Action::Printf {
@@ -1255,6 +1283,7 @@ impl<'a> Parser<'a> {
 
     fn exec(&mut self, word: &[u8]) -> Result<Action, Fail> {
         let missing = || say(&[b"find: missing argument to `", word, b"'"]);
+        let ask = word == OK || word == OKDIR;
         let mut argv: Vec<Vec<u8>> = Vec::new();
         let mut batch = false;
         loop {
@@ -1265,7 +1294,7 @@ impl<'a> Parser<'a> {
                 }
                 break;
             }
-            if tok == b"+" && argv.last().is_some_and(|last| contains(last, PLACEHOLDER)) {
+            if tok == b"+" && !ask && argv.last().is_some_and(|last| contains(last, PLACEHOLDER)) {
                 batch = true;
                 break;
             }
@@ -1294,7 +1323,8 @@ impl<'a> Parser<'a> {
         Ok(Action::Exec {
             argv,
             batch,
-            dir: word == EXECDIR,
+            dir: word == EXECDIR || word == OKDIR,
+            ask,
         })
     }
 
@@ -2121,7 +2151,6 @@ mod tests {
     #[test]
     fn a_word_the_grammar_lacks_is_refused_in_gnus_words() {
         assert_eq!(refuse(&["-bogus"]), "find: unknown predicate `-bogus'");
-        assert_eq!(refuse(&["-ok", "x"]), "find: unknown predicate `-ok'");
         assert_eq!(
             refuse(&["-name", "a", "b"]),
             "find: paths must precede expression: `b'"
@@ -2180,7 +2209,7 @@ mod tests {
         let read = parse(&["-name", "*.txt", "-exec", "echo", "got", "{}", ";"]);
         assert_eq!(
             read["actions"],
-            json!([{"kind": "exec", "argv": ["echo", "got", "{}"], "batch": false, "dir": false}])
+            json!([{"kind": "exec", "argv": ["echo", "got", "{}"], "batch": false, "dir": false, "ask": false}])
         );
         assert_eq!(
             read["tree"],
@@ -2697,7 +2726,7 @@ mod tests {
         let read = parse(&["-execdir", "echo", "{}", "+"]);
         assert_eq!(
             read["actions"],
-            json!([{"kind": "exec", "argv": ["echo", "{}"], "batch": true, "dir": true}])
+            json!([{"kind": "exec", "argv": ["echo", "{}"], "batch": true, "dir": true, "ask": false}])
         );
         for (tokens, shown) in [
             (vec!["-execdir"], "find: missing argument to `-execdir'"),
@@ -2722,6 +2751,40 @@ mod tests {
         )
         .expect("laid");
         assert_eq!(laid["spans"], json!([[1, 4]]));
+    }
+
+    #[test]
+    fn ok_asks_before_each_run_and_takes_no_batch() {
+        let read = parse(&["-ok", "echo", "{}", ";", "-okdir", "pwd", ";"]);
+        assert_eq!(
+            read["actions"],
+            json!([
+                {"kind": "exec", "argv": ["echo", "{}"], "batch": false, "dir": false, "ask": true},
+                {"kind": "exec", "argv": ["pwd"], "batch": false, "dir": true, "ask": true},
+            ])
+        );
+        for (tokens, shown) in [
+            (vec!["-ok"], "find: missing argument to `-ok'"),
+            (vec!["-okdir"], "find: missing argument to `-okdir'"),
+            (vec!["-ok", ";"], "find: invalid argument `;' to `-ok'"),
+            (vec!["-ok", "echo"], "find: missing argument to `-ok'"),
+            (
+                vec!["-ok", "echo", "{}", "+"],
+                "find: missing argument to `-ok'",
+            ),
+            (
+                vec!["-okdir", "echo", "{}", "+"],
+                "find: missing argument to `-okdir'",
+            ),
+        ] {
+            assert_eq!(refuse(&tokens), shown, "{tokens:?}");
+        }
+        let laid = run(
+            "find_layout",
+            &["d", "-ok", "echo", "{}", "+", "x", ";", "-print"],
+        )
+        .expect("laid");
+        assert_eq!(laid["spans"], json!([[1, 6]]));
     }
 
     #[test]

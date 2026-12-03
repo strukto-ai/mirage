@@ -3,6 +3,7 @@
 
 use flate2::{Crc, Decompress, FlushDecompress, Status};
 
+use crate::compress::bz2::RawStream;
 use crate::request::{Opening, Request, failed, failure_text};
 use crate::task::Host;
 
@@ -520,7 +521,7 @@ pub(crate) struct Decoder {
 pub(super) enum Method {
     Stored,
     Deflated(Box<Decompress>),
-    Bzip2(Box<bzip2::Decompress>),
+    Bzip2(Box<RawStream>),
 }
 
 impl Decoder {
@@ -529,7 +530,7 @@ impl Decoder {
         let method = match entry.method {
             0 => Method::Stored,
             8 => Method::Deflated(Box::new(Decompress::new(false))),
-            12 => Method::Bzip2(Box::new(bzip2::Decompress::new(false))),
+            12 => Method::Bzip2(Box::new(RawStream::new())),
             _ => return None,
         };
         Some(Decoder {
@@ -570,19 +571,16 @@ impl Decoder {
                     }
                 }
             }
-            Method::Bzip2(decoder) => {
-                let (was_in, was_out) = (decoder.total_in(), decoder.total_out());
-                match decoder.decompress(input, out) {
-                    Ok(status) => {
-                        self.ended = status == bzip2::Status::StreamEnd;
-                        (decoder.total_in() - was_in, decoder.total_out() - was_out)
-                    }
-                    Err(_) => {
-                        self.failed = Some("bunzip");
-                        (0, 0)
-                    }
+            Method::Bzip2(decoder) => match decoder.decompress(input, out) {
+                Some((made, ended)) => {
+                    self.ended = ended;
+                    (input.len() as u64, made as u64)
                 }
-            }
+                None => {
+                    self.failed = Some("bunzip");
+                    (0, 0)
+                }
+            },
         };
         let (used, made) = (used as usize, made as usize);
         out.truncate(made);

@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use super::header::{self, BLOCK, Kind, RECORD, Stamp, padding};
+use super::header::{self, BLOCK, Block, Kind, RECORD, Rows, Stamp, padding};
 use super::transform::Scope;
 use super::{
     Config, Entry, FAILED, FEED, Planned, READ, TRAILER, WINDOW, escaped, lines, open_failure,
@@ -125,14 +125,15 @@ enum Trouble {
 }
 
 /// One file member: its header, then its data as it is read, held to the
-/// size the walk saw (a read of unknown size spooled first to learn it).
+/// size the walk saw (a read of unknown size spooled first to learn it);
+/// the size its header records.
 async fn file(
     out: &mut Output<'_>,
     entry: &Entry,
     fd: u32,
     name: &[u8],
     stamp: &Stamp,
-) -> Option<Trouble> {
+) -> (u64, Option<Trouble>) {
     let host = out.host;
     let shown = if entry.spelled.is_empty() {
         &entry.name
@@ -159,7 +160,7 @@ async fn file(
         None => {
             let (reply, _) = host.ask(Request::Fill { spool: SPOOL, open }).await;
             if failed(&reply) {
-                return Some(Trouble::Left(cannot(b"open", &reply)));
+                return (0, Some(Trouble::Left(cannot(b"open", &reply))));
             }
             let spool = (Vec::new(), Opening::Spool { fd: SPOOL, skip: 0 });
             (reply.size, Some(spool), SPOOL)
@@ -169,7 +170,7 @@ async fn file(
     // out whole.
     let (mut data, mut end) = match read(host, fd, open.take()).await {
         Ok(read) => read,
-        Err(reply) => return Some(Trouble::Left(cannot(b"open", &reply))),
+        Err(reply) => return (0, Some(Trouble::Left(cannot(b"open", &reply)))),
     };
     out.put(&header::encode(name, Kind::File, size, b"", stamp))
         .await;
@@ -204,17 +205,17 @@ async fn file(
     }
     out.put(&vec![0; padding(size)]).await;
     if trouble.is_some() {
-        return trouble;
+        return (size, trouble);
     }
     let warning = if seen < size {
         format!("File shrank by {} bytes; padding with zeros", size - seen)
     } else if seen > size {
         "file changed as we read it".to_owned()
     } else {
-        return None;
+        return (size, None);
     };
     let line = [b"tar: ", &shown[..], b": ", warning.as_bytes()].concat();
-    Some(Trouble::Said(line, 1))
+    (size, Some(Trouble::Said(line, 1)))
 }
 
 /// What a header records for `entry`, the options laid over what the walk
@@ -235,11 +236,46 @@ fn stamp(config: &Config, entry: &Entry) -> Stamp {
     }
 }
 
+/// One line a run says once its members are written: a member's name,
+/// which `-v` lists, or a notice, in the order the walk and the writing
+/// met them.
+pub(super) enum Said {
+    Name(Vec<u8>),
+    Notice(Vec<u8>),
+}
+
 /// What writing the planned members came to.
 pub(super) struct Written {
-    pub(super) names: Vec<Vec<u8>>,
-    pub(super) notices: Vec<Vec<u8>>,
+    pub(super) said: Vec<Said>,
     pub(super) status: i32,
+}
+
+/// The walk's notices placed before member `upto`, from `heard` on.
+fn hear(config: &Config, heard: &mut usize, upto: usize, said: &mut Vec<Said>) {
+    while *heard < config.notices.len() && config.placed.get(*heard).copied().unwrap_or(0) <= upto {
+        said.push(Said::Notice(config.notices[*heard].clone()));
+        *heard += 1;
+    }
+}
+
+/// A member's name as `-v` lists it: as its operand spelled it, a
+/// directory's with its slash, and under `-vv` in a listing's long row.
+fn listed(config: &Config, rows: &mut Rows, entry: &Entry, head: &[u8]) -> Vec<u8> {
+    let mut shown = if entry.spelled.is_empty() {
+        entry.name.clone()
+    } else {
+        entry.spelled.clone()
+    };
+    if entry.kind == Planned::Dir && !shown.ends_with(b"/") {
+        shown.push(b'/');
+    }
+    match header::decode(head) {
+        Block::Head(mut member, _, _) if config.long => {
+            member.name = shown;
+            rows.row(&member)
+        }
+        _ => escaped(&shown),
+    }
 }
 
 /// Every planned member, a header then its data; with `latest`, `-u`'s
@@ -249,56 +285,63 @@ pub(super) async fn members(
     config: &Config,
     latest: Option<&HashMap<Vec<u8>, i64>>,
 ) -> Written {
-    let (mut notices, mut status) = (config.notices.clone(), config.status);
-    let mut names = Vec::new();
+    let (mut said, mut status, mut heard) = (Vec::new(), config.status, 0);
+    let mut rows = Rows {
+        numeric: config.numeric,
+        ..Rows::default()
+    };
     for (index, entry) in config.members.iter().enumerate() {
+        hear(config, &mut heard, index, &mut said);
         let stored = config.transformed(&entry.name, Scope::Regular);
         let current = latest.and_then(|latest| latest.get(trimmed(&stored)));
         if current.is_some_and(|&held| held >= entry.mtime.unwrap_or(0)) {
             continue;
         }
         let stamp = stamp(config, entry);
-        match entry.kind {
+        let (head, trouble) = match entry.kind {
             Planned::Dir => {
-                out.put(&header::encode(&stored, Kind::Dir, 0, b"", &stamp))
-                    .await
+                let head = header::encode(&stored, Kind::Dir, 0, b"", &stamp);
+                out.put(&head).await;
+                (head, None)
             }
             Planned::Link => {
                 let target = config.transformed(&entry.target, Scope::Symlink);
                 let head = header::encode(&stored, Kind::Link, 0, &target, &stamp);
                 out.put(&head).await;
+                (head, None)
             }
             Planned::File => {
                 let fd = 1000 + index as u32;
-                match file(out, entry, fd, &stored, &stamp).await {
-                    Some(Trouble::Left(line)) => {
-                        notices.push(line);
-                        status = FAILED;
-                        continue;
-                    }
-                    Some(Trouble::Said(line, code)) => {
-                        notices.push(line);
-                        status = status.max(code);
-                    }
-                    None => {}
-                }
+                let (size, trouble) = file(out, entry, fd, &stored, &stamp).await;
+                (
+                    header::encode(&stored, Kind::File, size, b"", &stamp),
+                    trouble,
+                )
             }
+        };
+        if let Some(Trouble::Left(line)) = trouble {
+            said.push(Said::Notice(line));
+            status = FAILED;
+            continue;
         }
         if out.failure.is_some() {
             break;
         }
-        names.push(escaped(&entry.name));
+        said.push(Said::Name(listed(config, &mut rows, entry, &head)));
+        if let Some(Trouble::Said(line, code)) = trouble {
+            said.push(Said::Notice(line));
+            status = status.max(code);
+        }
     }
-    Written {
-        names,
-        notices,
-        status,
-    }
+    hear(config, &mut heard, usize::MAX, &mut said);
+    Written { said, status }
 }
 
 /// The run's end, once the archive is written: its failure if it could not
-/// be, the names `-v` lists and what the walk and the members said.
-pub(super) fn report(
+/// be, else what the walk and the members said, the names `-v` lists among
+/// them, on standard output unless the archive is, each notice taken by the
+/// host before what follows it.
+pub(super) async fn report(
     host: &Host,
     config: &Config,
     out: &Output<'_>,
@@ -309,20 +352,21 @@ pub(super) fn report(
         host.warn(&open_failure(config, reply, false));
         return FAILED;
     }
-    let Written {
-        names,
-        mut notices,
-        status,
-    } = written;
+    let Written { mut said, status } = written;
     if status >= FAILED {
-        notices.push(TRAILER.into());
+        said.push(Said::Notice(TRAILER.into()));
     }
-    if config.verbose && stdout {
-        notices.extend(names.iter().cloned());
-    } else if config.verbose {
-        host.print(&lines(&names));
+    for line in said {
+        match line {
+            Said::Name(name) if config.verbose && stdout => host.warn(&lines(&[name])),
+            Said::Name(name) if config.verbose => host.print(&lines(&[name])),
+            Said::Name(_) => {}
+            Said::Notice(text) => {
+                host.warn(&lines(&[text]));
+                host.pause().await;
+            }
+        }
     }
-    host.warn(&lines(&notices));
     status
 }
 
@@ -367,5 +411,5 @@ pub(super) async fn run(host: &Host, config: &Config) -> i32 {
     }
     let written = members(&mut out, config, None).await;
     out.finish().await;
-    report(host, config, &out, written, stdout)
+    report(host, config, &out, written, stdout).await
 }

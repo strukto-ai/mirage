@@ -21,8 +21,9 @@ the file instead. The example extends `NotesVFS` from
 The stored hash of one file.
 
 **Commands:** `md5sum`, `md5`, `sha1sum`, `sha224sum`, `sha256sum`,
-`sha384sum`, `sha512sum` and `b2sum`. With `-c`, which checks the hashes
-listed in a file, they read the files without asking.
+`sha384sum`, `sha512sum`, `b2sum`, and `cksum -a` naming one of those
+hashes in hex. With `-c`, which checks the hashes listed in a file, they
+read the files without asking.
 
 <ParamField body="path" type="PathSpec" required>
 The file, on this mount.
@@ -40,6 +41,7 @@ The hash to return: `md5`, `sha1`, `sha224`, `sha256`, `sha384`, `sha512`, `blak
 | `sha256sum /notes/hello.txt` | `/notes/hello.txt` | `sha256` |
 | `b2sum /notes/hello.txt` | `/notes/hello.txt` | `blake2b` |
 | `b2sum -l 256 /notes/hello.txt` | `/notes/hello.txt` | `blake2b-256` |
+| `cksum -a sha1 /notes/hello.txt` | `/notes/hello.txt` | `sha1` |
 
 <ResponseField name="returns" type="str | None">
 

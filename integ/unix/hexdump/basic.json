@@ -209,6 +209,149 @@
         "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
         "stderr": "hexdump: invalid option -- 'Q'\nTry 'hexdump --help' for more information.\nhexdump: option requires an argument -- 'n'\nTry 'hexdump --help' for more information.\nhexdump: failed to parse length: 'x': Invalid argument\nhexdump: failed to parse offset: '-1': Invalid argument\nhexdump: option '--one' is ambiguous; possibilities: '--one-byte-octal' '--one-byte-hex' '--one-byte-char'\nTry 'hexdump --help' for more information.\nhexdump: unsupported color mode: 'bogus'\nhexdump: bad format {4/1\"%02x\"}\nhexdump: bad conversion character %y\nhexdump: bad byte count for conversion character x\nhexdump: byte count with multiple conversion characters\nhexdump: %s requires a precision or a byte count\nhexdump: can't read /data/hx_nofile: No such file or directory\nhexdump: bad conversion character %_L\nhexdump: can't read /data/hx_nofile: No such file or directory\nhexdump: can't read /data/hx_nofile: No such file or directory\n"
       }
+    },
+    {
+      "id": "hexdump_names_a_missing_operand_ahead_of_the_dump",
+      "seq": 30500009,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p hdord && printf 'a\\n' > hdord/a && cd hdord && hexdump -C missing a 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "hexdump: missing: No such file or directory\n00000000  61 0a                                             |a.|\n00000002\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "hd_shows_the_canonical_display_by_default",
+      "seq": 18900107,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'hello world, this is hd\\n' > /data/hd_a; printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > /data/hd_b; hd /data/hd_a; hd -n 4 -s 6 /data/hd_a; hd /data/hd_b; hd -v -n 32 /data/hd_b; printf 'abc' | hd; hd < /dev/null; rm /data/hd_a /data/hd_b)",
+      "expect": {
+        "exit": 0,
+        "stdout": "00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 2c 20 74 68 69  |hello world, thi|\n00000010  73 20 69 73 20 68 64 0a                           |s is hd.|\n00000018\n00000006  77 6f 72 6c                                       |worl|\n0000000a\n00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|\n*\n00000030\n00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|\n00000010  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|\n00000020\n00000000  61 62 63                                          |abc|\n00000003\n",
+        "stderr": ""
+      },
+      "note": "util-linux hd is hexdump whose default display is -C: operands, -n and -s, a squeezed repeat unless -v, a pipe and an empty input. Pinned on util-linux 2.41.5 (debian:stable-slim)."
+    },
+    {
+      "id": "hd_a_format_option_replaces_the_canonical_display",
+      "seq": 18900108,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'hello\\n' > /data/hd_a; hd -x /data/hd_a; hd -b /data/hd_a; hd -C /data/hd_a; hd -e '\"%_p\"' /data/hd_a; echo; rm /data/hd_a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "0000000    6568    6c6c    0a6f                                        \n0000006\n0000000 150 145 154 154 157 012                                        \n0000006\n00000000  68 65 6c 6c 6f 0a                                 |hello.|\n00000006\nhel*\no.\n",
+        "stderr": ""
+      },
+      "note": "Any display option or format string given to hd replaces its canonical default rather than adding to it. Pinned on util-linux 2.41.5 (debian:stable-slim)."
+    },
+    {
+      "id": "hd_names_itself_in_every_diagnostic",
+      "seq": 18900109,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'a' > /data/hd_a; hd /data/hd_a /data/hd_missing; echo rc=$?; hd /data/hd_missing; echo rc=$?; hd -Z /data/hd_a; echo rc=$?; hd -n; echo rc=$?; hd <&-; echo rc=$?; rm /data/hd_a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "00000000  61                                                |a|\n00000001\nrc=1\nrc=1\nrc=1\nrc=1\nrc=0\n",
+        "stderr": "hd: /data/hd_missing: No such file or directory\nhd: /data/hd_missing: No such file or directory\nhd: all input file arguments failed\nhd: invalid option -- 'Z'\nTry 'hd --help' for more information.\nhd: option requires an argument -- 'n'\nTry 'hd --help' for more information.\nhd: hd: Bad file descriptor\n"
+      },
+      "note": "hd's read failures, option refusals and a closed standard input all name hd. Pinned on util-linux 2.41.5 (debian:stable-slim)."
     }
   ]
 }

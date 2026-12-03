@@ -174,6 +174,41 @@
         "stdout": "É[bA] [Ba]\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "sed_inplace_refuses_a_directory_as_no_regular_file",
+      "seq": 962314,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/sidir/d && printf x > /data/sidir/d/x && printf 'a\\n' > /data/sidir/f && sed -i p /data/sidir/d /data/sidir/f; echo rc=$?; cat /data/sidir/f; rm -r /data/sidir",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=4\na\n",
+        "stderr": "sed: couldn't edit /data/sidir/d: not a regular file\n"
+      }
     }
   ]
 }

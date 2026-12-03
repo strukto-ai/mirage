@@ -21,7 +21,7 @@ from typing import Any, TypedDict
 from mirage.commands.cli.builtin.ast_grep.config import INITIAL, PAGE
 from mirage.commands.errors import UsageError
 from mirage.io.errors import MemoryExhausted
-from mirage.runtime.wasm.loader import wasmtime
+from mirage.runtime.wasm.loader import engine_config, wasmtime
 from mirage.types import JsonValue
 
 
@@ -29,7 +29,7 @@ from mirage.types import JsonValue
 def _module() -> tuple[Any, Any]:
     if wasmtime is None:
         raise ImportError("ast-grep requires mirage-ai[ast-grep]")
-    engine = wasmtime.Engine()
+    engine = wasmtime.Engine(engine_config())
     image = gzip.decompress(
         Path(__file__).with_name("engine.wasm.gz").read_bytes()
     )

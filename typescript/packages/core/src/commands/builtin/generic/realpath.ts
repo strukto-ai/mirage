@@ -23,7 +23,7 @@ import { fsErrorLine } from '../../../errors/render.ts'
 import { parent } from '../../../utils/path.ts'
 import { dispatchStat, linkTarget } from '../utils/paths.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { linksOf } from '../utils/links.ts'
+import { linksOf, stdinWalk } from '../utils/links.ts'
 
 const MODES: Record<string, string> = { canonicalize_existing: 'e', canonicalize_missing: 'm' }
 const LINKS: Record<string, string> = { logical: 'L', physical: 'P', strip: 's', no_symlinks: 's' }
@@ -249,5 +249,11 @@ export async function realpathGeneric(
     ctx.vfs !== undefined
       ? dispatchStat(ctx.vfs.dispatch)
       : async (path) => (await stat(path)) as FileStat
-  return realpath(paths, pathStat, ctx.cwd.virtual, linkTarget(linksOf(ctx)), parseFlags(ctx.flags))
+  const [hop, walkStat] = stdinWalk(
+    linkTarget(linksOf(ctx)),
+    pathStat,
+    ctx.stdin ?? null,
+    ctx.processes?.pid ?? 0,
+  )
+  return realpath(paths, walkStat, ctx.cwd.virtual, hop, parseFlags(ctx.flags))
 }

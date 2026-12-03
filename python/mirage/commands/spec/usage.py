@@ -25,6 +25,7 @@ from mirage.commands.spec.compile import (
 from mirage.commands.spec.constants import (
     BZIP2_FAMILY,
     COMPARE_PROGRAMS,
+    GZIP_WRAPPERS,
     IN_ORDER_OPERANDS,
     NOT_GETOPT_LONG,
     OLD_OPTION_EXIT,
@@ -35,6 +36,7 @@ from mirage.commands.spec.constants import (
     READ_FAIL_EXIT_ISDIR,
     RG_FLAG_NAMES,
     USAGE_EXIT,
+    USAGE_HINT_BACKQUOTE,
     USAGE_HINT_PREFIX,
     USAGE_LINE,
     USAGE_PAGE,
@@ -52,7 +54,11 @@ from mirage.commands.spec.synopsis import SYNOPSES
 from mirage.commands.spec.types import Argument, CommandName, UsageStyle
 from mirage.commands.spec.word_choice import WordChoices, WordRefusalKind
 from mirage.errors.fs import fs_strerror
-from mirage.errors.types import DotWalkLoop, FileTooLargeError
+from mirage.errors.types import (
+    BadDescriptorError,
+    DotWalkLoop,
+    FileTooLargeError,
+)
 from mirage.shell.bytes import decode_text, encode_text
 
 
@@ -88,10 +94,12 @@ def operand_exit_code(cmd_name: str) -> int:
 # PermissionError and is exit 1, not 4). EACCES on a genuine read is the
 # one case this leaves at 1 where GNU would answer the command's code;
 # that is the safe side to err on, and it is what the executor already
-# did before the tables existed.
+# did before the tables existed. A command that knows it was opening an
+# input asks ``input_fail_exit_code`` instead.
 _READ_FAIL_ERRORS = (
     FileNotFoundError,
     IsADirectoryError,
+    BadDescriptorError,
     NotADirectoryError,
     FileTooLargeError,
     DotWalkLoop,
@@ -125,6 +133,24 @@ def read_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
     if not isinstance(exc, _READ_FAIL_ERRORS):
         return 1
     return _read_fail_code(cmd_name, isinstance(exc, IsADirectoryError))
+
+
+def input_fail_exit_code(cmd_name: str, exc: BaseException) -> int:
+    """The exit code for a failure met opening or reading an input.
+
+    ``read_fail_exit_code`` leaves EACCES at 1, since at the executor's
+    chokepoints it is as often a write refusal; a command that was
+    opening its input knows it is a read, and answers the command's code
+    for it as GNU does (``xxd`` exits 2 on a file it may not read).
+    Mirrors ``inputFailExitCode`` in usage.ts.
+
+    Args:
+        cmd_name (str): the command reporting the failure.
+        exc (BaseException): the error it hit.
+    """
+    if isinstance(exc, PermissionError):
+        return _read_fail_code(cmd_name, False)
+    return read_fail_exit_code(cmd_name, exc)
 
 
 def _line_read_fail_code(cmd_name: str, line: str) -> int | None:
@@ -240,10 +266,16 @@ def unknown_option_error(
         return unknown_option_error("grep", token)
     if builtin and cmd_name in COMPARE_PROGRAMS:
         return unknown_option_error(COMPARE_PROGRAMS[cmd_name], token)
+    if builtin and cmd_name in GZIP_WRAPPERS:
+        return unknown_option_error(GZIP_WRAPPERS[cmd_name], token)
     if builtin and cmd_name in BZIP2_FAMILY:
         dashed = token if token.startswith("-") else f"-{token}"
         line = f"{cmd_name}: Bad flag `{dashed}'\n"
         return encode_text(line + usage_hint(cmd_name, builtin) + "\n"), 1
+    if builtin and cmd_name == "tree":
+        said = f"`{token}'" if token.startswith("-") else f"-`{token}'"
+        line = f"tree: Invalid argument {said}.\nusage: {SYNOPSES['tree']}\n"
+        return encode_text(line), 1
     if builtin and cmd_name in PYTHON_NAMES:
         # CPython names the whole typed token, long or short (pinned on
         # 3.14.7; 3.12 still spelled a long one `unknown option`).
@@ -378,6 +410,10 @@ def ambiguous_option_error(
             declaration order.
         builtin (bool): as in :func:`usage_exit_code`.
     """
+    if builtin and cmd_name in GZIP_WRAPPERS:
+        return ambiguous_option_error(
+            GZIP_WRAPPERS[cmd_name], token, candidates
+        )
     listed = " ".join(f"'{c}'" for c in candidates)
     line = (
         f"{cmd_name}: option '{token}' is ambiguous; possibilities: {listed}\n"
@@ -453,6 +489,8 @@ def missing_value_error(
         return curl_option_error(
             f"curl: option {dashed}: requires parameter\n"
         )
+    if builtin and cmd_name in GZIP_WRAPPERS:
+        return missing_value_error(GZIP_WRAPPERS[cmd_name], token)
     if token.startswith("--"):
         line = f"{cmd_name}: option '{token}' requires an argument\n"
     else:
@@ -656,6 +694,8 @@ def usage_hint(cmd_name: str, builtin: bool = True) -> str:
     )
     if builtin and cmd_name in USAGE_LINE:
         prefix = f"Usage: {SYNOPSES[cmd_name]}\n"
+    if builtin and cmd_name in USAGE_HINT_BACKQUOTE:
+        return f"{prefix}Try `{cmd_name} --help' for more information."
     return f"{prefix}Try '{cmd_name} --help' for more information."
 
 

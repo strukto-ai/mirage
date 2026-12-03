@@ -418,7 +418,7 @@
       "expect": {
         "exit": 0,
         "stdout": "data/rd/a.txt\ndata/rd/c.txt\nrc:2\n",
-        "stderr": "tar: Removing leading `/' from member names\ntar: /data/rd/b.txt: Cannot stat: Permission denied\ntar: Exiting with failure status due to previous errors\n"
+        "stderr": "tar: Removing leading `/' from member names\ntar: Removing leading `/' from hard link targets\ntar: /data/rd/b.txt: Cannot stat: Permission denied\ntar: Exiting with failure status due to previous errors\n"
       },
       "note": "GNU tar 1.35 names the refused member, archives the others and exits 2; it also prints `Removing leading `/' from hard link targets`, which mirage never has."
     },

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { MountMode } from '../../../types.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -78,4 +79,185 @@ it('keeps the root refusal for a d inside a temp path', async () => {
     'rc=1\n',
     "zip: cannot read '/m': Device or resource busy\n",
   ])
+})
+
+// Outputs from Info-ZIP Zip 3.0 and UnZip 6.00 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_zip.py.
+it.each([
+  [
+    [
+      ['read', '/f', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; zip a.zip f; test -e .arm; zip a.zip f; echo rc=$?; unzip -p a.zip',
+    '  adding: f (stored 0%)\nupdating: f\n\tzip warning: could not open for reading: f\n\tzip warning: will just copy entry over: f\nrc=18\na',
+    'f: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['read', '/h', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; printf c > h; test -e .arm; zip a.zip f g h; echo rc=$?; unzip -Z1 a.zip',
+    '  adding: f (stored 0%)\n  adding: g\n\tzip warning: could not open for reading: g\n  adding: h\n\tzip warning: could not open for reading: h\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  2 (2 bytes)\nrc=18\nf\n',
+    'zip warning: Permission denied\nzip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 100000 /dev/zero > f; head -c 5000 /dev/zero > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (97K bytes)  skipped:  1 (4.8K bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 1023 /dev/zero > f; head -c 1024 /dev/zero > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (0.9K bytes)  skipped:  1 (1.0K bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 10240 /dev/zero > f; head -c 1048576 /dev/zero > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (10K bytes)  skipped:  1 (1.0M bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 12345678 /dev/zero > f; : > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (11M bytes)  skipped:  1 (0 bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 2000000 /dev/zero > f; head -c 1500 /dev/zero > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (1.9M bytes)  skipped:  1 (1.4K bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'head -c 999 /dev/zero > f; head -c 1000 /dev/zero > g; test -e .arm; zip a.zip f g | tail -2; echo rc=$?',
+    'zip warning: Not all files were readable\n  files/entries read:  1 (999 bytes)  skipped:  1 (0.9K bytes)\nrc=0\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip -m a.zip f g; echo rc=$?; ls',
+    '  adding: f (stored 0%)\n  adding: g\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  1 (1 bytes)\nrc=18\na.zip\ng\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip -q a.zip f g; echo rc=$?; unzip -Z1 a.zip',
+    'rc=18\nf\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip -v a.zip f g; echo rc=$?',
+    '  adding: f\t(in=1) (out=1) (stored 0%)\n  adding: g\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  1 (1 bytes)\ntotal bytes=1, compressed=1 -> 0% savings\nrc=18\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip a.zip f g 2>&1; echo rc=$?',
+    '  adding: f (stored 0%)\n  adding: g\nzip warning: Permission denied\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  1 (1 bytes)\nrc=18\n',
+    '',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip a.zip f g; echo rc=$?; unzip -Z1 a.zip',
+    '  adding: f (stored 0%)\n  adding: g\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  1 (1 bytes)\nrc=18\nf\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; printf b > g; test -e .arm; zip a.zip g f; echo rc=$?; unzip -Z1 a.zip',
+    '  adding: g\n\tzip warning: could not open for reading: g\n  adding: f (stored 0%)\n\nzip warning: Not all files were readable\n  files/entries read:  1 (1 bytes)  skipped:  1 (1 bytes)\nrc=18\nf\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf a > f; zip a.zip f; printf b > g; test -e .arm; zip a.zip g; echo rc=$?; unzip -Z1 a.zip',
+    '  adding: f (stored 0%)\n  adding: g\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  0 (0 bytes)  skipped:  1 (1 bytes)\nrc=18\nf\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+  [
+    [
+      ['read', '/g', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'printf b > g; test -e .arm; zip a.zip g; echo rc=$?; ls',
+    '  adding: g\n\tzip warning: could not open for reading: g\n\nzip warning: Not all files were readable\n  files/entries read:  0 (0 bytes)  skipped:  1 (1 bytes)\n\tzip warning: zip file empty\nrc=18\na.zip\ng\n',
+    'zip warning: Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

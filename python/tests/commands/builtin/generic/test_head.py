@@ -15,7 +15,9 @@ from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import close_quietly
 from mirage.io.types import materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from tests.commands.builtin.conftest import TrackedSource as _Tracked
 
 
@@ -343,3 +345,53 @@ async def test_head_minus_counts_its_window_against_the_memory_budget(kwargs):
 async def _four_lines():
     for part in (b"ab\n", b"cd\n", b"ef\n", b"gh\n"):
         yield part
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"),
+    [
+        (
+            "printf 'first\\nsecond\\n' > a; { head -n 1 -; cat; } < a",
+            "first\nsecond\n",
+            "",
+            0,
+        ),
+        (
+            "printf 'first\\nsecond\\n' > a; exec 3< a; head -n 1 - <&3; cat <&3",
+            "first\nsecond\n",
+            "",
+            0,
+        ),
+        (
+            "mkdir d; exec 3< d; head -n 1 - <&3; echo rc=$?",
+            "rc=1\n",
+            "head: error reading 'standard input': Is a directory\n",
+            0,
+        ),
+        (
+            "mkdir d; exec 3< d; head -n 1 - a <&3; echo rc=$?",
+            "==> standard input <==\nrc=1\n",
+            "head: error reading 'standard input': Is a directory\n"
+            "head: cannot open 'a' for reading: No such file or directory\n",
+            0,
+        ),
+    ],
+)
+async def test_head_reads_shared_stdin_as_gnu_head_does(
+    line, stdout, stderr, status
+):
+    # GNU coreutils 9.7 (debian:stable-slim): `-` on a file leaves what
+    # head did not take for the next reader, and on a directory the
+    # failed read is reported after the header.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

@@ -17,7 +17,7 @@ import { IOResult, materialize } from '../../io/types.ts'
 import { ContentType, FileStat, FileType, PathSpec } from '../../types.ts'
 import type { Context } from '../config.ts'
 import type { FlagValue } from '../spec/types.ts'
-import { rgGeneric } from './generic/rg.ts'
+import { parseFlags, rgGeneric, walkFilter } from './generic/rg.ts'
 import { eacces, enoent } from '../../errors/fs.ts'
 import { decodeText } from '../../shell/bytes.ts'
 import {
@@ -26,7 +26,60 @@ import {
   openErrorLine,
   osErrorText,
   walkErrorLine,
+  type WalkFilter,
 } from './rg_scan.ts'
+import { FlagView } from '../spec/flag_view.ts'
+import { specOf } from '../spec/builtins.ts'
+
+function walkOf(flags: Record<string, FlagValue> = {}): WalkFilter {
+  return walkFilter(parseFlags(new FlagView(flags, specOf('rg'))))
+}
+
+// Which walked files rg searches: a dot file only on request or when a glob
+// or type keeps it, a negated glob outranking a type, nothing past
+// --max-filesize, and a binary extension only under -a, --binary or -uuu.
+// Mirrors test_rg_scan.py's TestWalkFilter.
+describe('WalkFilter', () => {
+  it('leaves a dot file out unless asked for it', () => {
+    expect(walkOf().admitsFile('.hidden', '.hidden', null)).toBe(false)
+    expect(walkOf({ hidden: true }).admitsFile('.hidden', '.hidden', null)).toBe(true)
+  })
+
+  it('keeps a file by its type or glob, a hidden one too', () => {
+    expect(walkOf({ type: ['py'] }).admitsFile('file.py', 'file.py', null)).toBe(true)
+    expect(walkOf({ type: ['py'] }).admitsFile('file.txt', 'file.txt', null)).toBe(false)
+    expect(walkOf({ glob: ['*.py'] }).admitsFile('file.py', 'file.py', null)).toBe(true)
+    expect(walkOf({ glob: ['*.py'] }).admitsFile('file.txt', 'file.txt', null)).toBe(false)
+    expect(walkOf({ type: ['txt'] }).admitsFile('.hid.txt', '.hid.txt', null)).toBe(true)
+    expect(walkOf({ glob: ['*.txt'] }).admitsFile('.hid.txt', '.hid.txt', null)).toBe(true)
+  })
+
+  it('lets a negated glob outrank a type', () => {
+    const walk = walkOf({ type: ['py'], glob: ['!b.py'] })
+    expect([walk.admitsFile('b.py', 'b.py', null), walk.admitsFile('a.py', 'a.py', null)]).toEqual([
+      false,
+      true,
+    ])
+  })
+
+  it('drops a file past --max-filesize', () => {
+    const walk = walkOf({ max_filesize: '10' })
+    const small = new FileStat({ name: 'a', size: 10, type: FileType.FILE })
+    const big = new FileStat({ name: 'b', size: 11, type: FileType.FILE })
+    expect([walk.admitsFile('a', 'a', small), walk.admitsFile('b', 'b', big)]).toEqual([
+      true,
+      false,
+    ])
+  })
+
+  it('walks a binary extension only on request', () => {
+    expect(walkOf().admitsFile('m.gguf', 'm.gguf', null)).toBe(false)
+    expect(walkOf({ text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
+    expect(walkOf({ binary: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
+    expect(walkOf({ unrestricted: 3 }).admitsFile('m.gguf', 'm.gguf', null)).toBe(true)
+    expect(walkOf({ text: true, no_text: true }).admitsFile('m.gguf', 'm.gguf', null)).toBe(false)
+  })
+})
 
 // The keywords the scan used to take, which these cases were written
 // against.

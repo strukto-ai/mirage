@@ -152,7 +152,7 @@
       "command": "file /lf/traces/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.json",
       "expect": {
         "exit": 0,
-        "stdout": "/lf/traces/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.json: json\n",
+        "stdout": "/lf/traces/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2.json: JSON text data\n",
         "stderr": ""
       }
     },

@@ -906,7 +906,7 @@
       "command": "file -L /data/symx/flink",
       "expect": {
         "exit": 0,
-        "stdout": "/data/symx/flink: text\n",
+        "stdout": "/data/symx/flink: ASCII text\n",
         "stderr": ""
       }
     },

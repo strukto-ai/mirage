@@ -37,7 +37,7 @@ from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
 from mirage.io.spool import spooled_pair
 from mirage.io.stream import async_chain, close_quietly, discard_streams
-from mirage.io.types import ByteSource, materialize
+from mirage.io.types import ByteSource, UnreadableInput, materialize
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole
@@ -47,7 +47,6 @@ from mirage.shell.descriptors import (
     Recorder,
     StreamOwner,
     deliver,
-    unreadable_stdin,
 )
 from mirage.shell.helpers import (
     get_negated_command,
@@ -479,9 +478,12 @@ async def failed_read(
     io.exit_code = read_fail_exit_code(cmd_name, exc)
 
 
-def fd0_binding(session: SessionState) -> tuple[SharedInput | None, bool]:
+def fd0_binding(
+    session: SessionState,
+) -> tuple[SharedInput | None, UnreadableInput | None]:
     """What the shell's fd 0 is bound to: the descriptor ``exec <``
-    opened, and whether an ``exec`` left it unreadable (``exec <&-``).
+    opened, and the input an ``exec`` that left it unreadable gives
+    (``exec <&-``).
 
     A construct takes this as it starts, so ``statement_stdin`` can tell
     an ``exec`` made inside it from one made before it.
@@ -495,7 +497,7 @@ def fd0_binding(session: SessionState) -> tuple[SharedInput | None, bool]:
 def statement_stdin(
     session: SessionState,
     stdin: ByteSource | None,
-    bound: tuple[SharedInput | None, bool],
+    bound: tuple[SharedInput | None, UnreadableInput | None],
 ) -> ByteSource | None:
     """The stdin one statement of a construct reads.
 
@@ -509,13 +511,13 @@ def statement_stdin(
     Args:
         session (SessionState): shell session.
         stdin (ByteSource | None): the construct's stdin.
-        bound (tuple[SharedInput | None, bool]): ``fd0_binding`` as the
-            construct started.
+        bound (tuple[SharedInput | None, UnreadableInput | None]):
+            ``fd0_binding`` as the construct started.
     """
     if stdin is not None and fd0_binding(session) == bound:
         return stdin
-    if session.exec_stdin_unreadable:
-        return unreadable_stdin()
+    if session.exec_stdin_unreadable is not None:
+        return session.exec_stdin_unreadable
     if session.exec_stdin is not None:
         return session.exec_stdin
     return stdin

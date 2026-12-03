@@ -18,6 +18,7 @@ import errno
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.cp import walk
 from mirage.commands.builtin.generic.rm_cmd import (
+    gone_entries,
     remove_tree,
     rm_without_operands,
 )
@@ -42,6 +43,7 @@ from mirage.commands.builtin.utils.verbose import removal_lines
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
+from mirage.errors.classify import classify
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import inner_suffix, strerror_of, with_inner
 from mirage.errors.posix import posix_phrase
@@ -126,14 +128,32 @@ async def rm(
                         and bool(mounts.descendants(p.virtual))
                         or not files.answers("rm_r")
                     )
+                    partial = False
                     if not declined:
                         try:
                             await files.rm_r(p)
                         except WalkDeclinedError:
                             declined = True
+                        except FS_ERRORS as exc:
+                            # One call that failed part-way took what it
+                            # could, which -v still names. A failure on an
+                            # entry inside goes on entry by entry, so each
+                            # entry it could not take is named and the rest
+                            # still go, as GNU's walk does; a refusal at
+                            # the operand is that operand's failure.
+                            if not inner_suffix(p, exc) or classify(
+                                exc
+                            ) not in (FsCondition.EACCES, FsCondition.EPERM):
+                                verbose_parts.extend(
+                                    removal_lines(
+                                        await gone_entries(listed, stat), p
+                                    )
+                                )
+                                raise
+                            declined = partial = True
                     failures: list[tuple[PathSpec, OSError]] = []
                     if declined:
-                        listed, failures = await remove_tree(
+                        removed, failures = await remove_tree(
                             p,
                             readdir=readdir,
                             stat=stat,
@@ -141,6 +161,11 @@ async def rm(
                             rmdir=files.rmdir,
                             mounts=mounts,
                             force=f,
+                        )
+                        listed = (
+                            await gone_entries(listed, stat)
+                            if partial
+                            else removed
                         )
                         errors.extend(
                             f"rm: cannot remove '{entry.raw_path}': "

@@ -7,6 +7,7 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from mirage.commands.builtin.utils.constants import STDIN_HEADER_NAME
 from mirage.commands.builtin.utils.links import dispatch_of
 from mirage.commands.builtin.utils.operands import (
     operand_lines,
@@ -164,6 +165,25 @@ def _counts_of(value: JsonValue) -> tuple[int | None, int | None]:
     return (None, count) if value["from_start"] else (count, None)
 
 
+def _read_ends(counts: TailCounts) -> bool:
+    """Whether a read that fails after its operand opened ends tail.
+
+    GNU tail reads what it prints in one pass under a byte count, from
+    either end, and under ``-n +1`` (or ``+0``), which skips nothing; a
+    read that fails in that pass exits 1 at once, so no later operand
+    opens and nothing is followed. A count of lines from the end, or of
+    lines to skip, reports the failure and goes on to the next operand.
+
+    Args:
+        counts (TailCounts): what tail prints.
+    """
+    return (
+        counts.byte_count is not None
+        or counts.from_byte is not None
+        or (counts.from_line is not None and counts.from_line <= 1)
+    )
+
+
 def parse_flags(flags: Mapping[str, FlagValue]) -> TailFlags | IOResult:
     """tail's options, the values read by mirage-rs before any operand is
     resolved.
@@ -287,6 +307,7 @@ async def tail_multi(
     unread: Mapping[str, bytes] | None = None,
     io: IOResult | None = None,
     selected: bool = False,
+    read_ends: bool = False,
 ) -> AsyncIterator[bytes]:
     """Run tail over multiple already-resolved paths.
 
@@ -305,6 +326,8 @@ async def tail_multi(
             not read (a directory): each prints its header, then its line.
         io (IOResult | None): the result a failed read is reported on,
             so the next operand still prints; None lets it raise.
+        read_ends (bool): a read that fails after its operand opened
+            ends tail there (``_read_ends``), the later operands unsaid.
     """
     unread = unread or {}
     lines = operand_lines(paths, unread)
@@ -363,6 +386,9 @@ async def tail_multi(
                 if pending and isinstance(exc, READ_FAILURES):
                     yield pending
                     pending = b""
+                if read_ends and isinstance(exc, READ_FAILURES):
+                    lines.clear()
+                    return
             else:
                 if pending:
                     yield pending
@@ -736,9 +762,10 @@ async def _catch_up(
 
 
 async def _follow(
-    paths: list[PathSpec],
+    order: list[PathSpec | bytes],
     pending: list[tuple[PathSpec, str]],
     *,
+    notes: Mapping[int, bytes],
     first: Callable[..., AsyncGenerator[bytes, None]],
     poll_read: Callable[..., Any],
     read_range: ReadStreamFn | None,
@@ -749,6 +776,7 @@ async def _follow(
     io: IOResult,
     unread: frozenset[str] = frozenset(),
     only_stdin: bool = False,
+    read_ends: bool = False,
     follow_lines: int | None = None,
     follow: Callable[
         [PathSpec, int, float], Awaitable[AsyncIterator[bytes] | None]
@@ -794,7 +822,11 @@ async def _follow(
     backend reads windows; the polls go on from where it ended. Its
     first bytes are the open: a read that fails before them is a failed
     open, and one that fails later is reported and the file dropped the
-    same way.
+    same way. A read error (``READ_FAILURES``) is not a failed open,
+    since the operand opened: its header prints, and under
+    ``_read_ends`` it ends tail there, exit 1, nothing followed. The
+    first print goes in operand order, each operand's stderr lines said
+    at its turn, as GNU's first pass says them.
 
     A poll reads only the bytes past where the last one ended where the
     backend reads windows. Elsewhere it reads the file whole, as a
@@ -818,12 +850,19 @@ async def _follow(
     Standard input is printed once and never followed: POSIX has tail
     ignore -f on a pipe, and GNU extends that to every ``-`` operand. A
     line that named nothing else has nothing left to wait for, so it
-    ends there, without ``no files remaining``.
+    ends there, without ``no files remaining``. A standard input whose
+    read fails (a directory) cannot be followed either, and GNU says so
+    (``cannot follow end of this type of file``), then ends with ``no
+    files remaining`` when nothing else is left.
 
     Args:
-        paths (list[PathSpec]): the operands that opened.
+        order (list[PathSpec | bytes]): every operand in command order,
+            each one that did not open as its stderr line.
         pending (list[tuple[PathSpec, str]]): the ones ``--retry`` waits
             for, each with the notice that announces it.
+        notes (Mapping[int, bytes]): the stderr lines of each operand
+            that did not open or does not read, by its index in
+            ``order``, said at its turn.
         first (Callable[..., AsyncGenerator[bytes, None]]): a file's
             first print, ``_tail_file`` asking no ``last_lines``, whose
             answer says nothing of where the polls go on from.
@@ -837,6 +876,7 @@ async def _follow(
         unread (frozenset[str]): operands that opened but do not read (a
             directory): each prints its header, and none is followed.
         only_stdin (bool): every operand is standard input.
+        read_ends (bool): a read error ends tail (``_read_ends``).
         follow_lines (int | None): the count of last lines ``follow`` is
             asked for; None when the count is not lines from the end, and
             the file is polled.
@@ -850,15 +890,39 @@ async def _follow(
     writer = flags.pid or None
     positions: dict[int, int] = {}
     added: AsyncIterator[bytes] | None = None
-    active = list(enumerate(paths))
-    waiting = [(len(paths) + i, p, how) for i, (p, how) in enumerate(pending)]
+    active = [(i, p) for i, p in enumerate(order) if isinstance(p, PathSpec)]
+    opened = len(active)
+    waiting = [(len(order) + i, p, how) for i, (p, how) in enumerate(pending)]
+    unsaid = dict(notes)
     last: int | None = None
+    gave_up = False
 
-    async def lost(slot: int, p: PathSpec, exc: Exception) -> None:
+    def tell(slot: int) -> None:
+        if (line := unsaid.pop(slot, None)) is not None:
+            io.add_stderr(line)
+
+    async def dropped(slot: int, p: PathSpec, exc: Exception) -> bool:
+        # A failed open is waited for under --retry; a read error ends
+        # tail under _read_ends, and a standard input that cannot be read
+        # cannot be followed. True when tail ends here.
+        nonlocal gave_up
         await report_fs_error(io, "tail", p, exc)
         active.remove((slot, p))
-        if flags.retry:
+        failed_read = isinstance(exc, READ_FAILURES)
+        if failed_read and read_ends:
+            unsaid.clear()
+            return True
+        if failed_read and is_stdin(p):
+            gave_up = True
+            _note(
+                io,
+                f"tail: {shell_quote(STDIN_HEADER_NAME)}: "
+                "cannot follow end of this type of file"
+                + ("\n" if flags.retry else "; giving up on this name\n"),
+            )
+        elif flags.retry:
             waiting.append((slot, p, APPEARED))
+        return False
 
     def vanished(slot: int, p: PathSpec, exc: Exception) -> None:
         # A path that went away, whether its stat failed or the read right
@@ -882,21 +946,26 @@ async def _follow(
     # The stream follow opened holds the mount busy, so it closes however
     # the print ends, a reader that stops early included.
     try:
-        for slot, p in list(active):
+        for slot, p in enumerate(order):
+            if isinstance(p, bytes):
+                tell(slot)
+                continue
             if p.raw_path in unread:
                 if show_headers:
                     yield operand_header(p, last is not None)
                 last = slot
                 active.remove((slot, p))
+                tell(slot)
                 continue
             box = [0]
             printed: AsyncGenerator[bytes, None] | None = None
             head: bytes | None = None
+            failure: Exception | None = None
             try:
                 if (
                     follow is not None
                     and follow_lines is not None
-                    and len(paths) == 1
+                    and opened == 1
                     and not pending
                     and not flags.follow_name
                     and writer is None
@@ -913,18 +982,29 @@ async def _follow(
                     added = None
                 if printed is not None:
                     await printed.aclose()
+                failure = exc
+            if failure is not None and not isinstance(failure, READ_FAILURES):
                 # There is no handle to hold, so this first read is the
                 # open: one that fails after the operand's stat passed is
                 # GNU's failed open, reported the way the stat's failure
                 # would have been, and under --retry waited for like a
                 # file that was never there (this is the initial open that
                 # a descriptor follow's --retry covers).
-                await lost(slot, p, exc)
+                await dropped(slot, p, failure)
                 continue
             header = (
                 operand_header(p, last is not None) if show_headers else b""
             )
             last = slot
+            if failure is not None:
+                # A read error: the operand opened, so its header prints,
+                # after the report, as a reader may stop at the header.
+                ends = await dropped(slot, p, failure)
+                if header:
+                    yield header
+                if ends:
+                    return
+                continue
             if printed is None:
                 if header:
                     yield header
@@ -940,7 +1020,8 @@ async def _follow(
                     async for chunk in printed:
                         yield chunk
                 except FS_ERRORS as exc:
-                    await lost(slot, p, exc)
+                    if await dropped(slot, p, exc):
+                        return
                     continue
             positions[slot] = box[0]
         if added is not None:
@@ -952,8 +1033,12 @@ async def _follow(
     finally:
         if added is not None:
             await close_quietly(added)
+        # A reader that stopped early still gets the lines it did not
+        # reach, as tail_multi says them.
+        if unsaid:
+            io.add_stderr(b"".join(unsaid.values()))
     active = [(slot, p) for slot, p in active if not is_stdin(p)]
-    if only_stdin:
+    if only_stdin and not gave_up:
         return
     gone = False
     idle = True
@@ -1056,8 +1141,7 @@ async def _unfollowable(
     readable: list[PathSpec],
     stat: StatFn,
     flags: TailFlags,
-    io: IOResult,
-) -> list[tuple[PathSpec, str]]:
+) -> tuple[list[tuple[PathSpec, str]], dict[str, bytes]]:
     """Sort the operands that did not open into the ones ``--retry``
     waits for and the ones tail gives up on, wording the latter.
 
@@ -1072,10 +1156,15 @@ async def _unfollowable(
         readable (list[PathSpec]): the ones that opened.
         stat (StatFn): bound stat.
         flags (TailFlags): the parsed flags.
-        io (IOResult): the result the notices are appended to.
+
+    Returns:
+        tuple[list[tuple[PathSpec, str]], dict[str, bytes]]: the
+        operands ``--retry`` waits for, each with its notice; and the
+        line each given-up operand adds after its own, by its spelling.
     """
     opened = {p.virtual for p in readable}
     pending: list[tuple[PathSpec, str]] = []
+    refusals: dict[str, bytes] = {}
     for p in paths:
         if p.virtual in opened:
             continue
@@ -1089,14 +1178,19 @@ async def _unfollowable(
             continue
         if not is_dir:
             continue
-        line = f"tail: {p.raw_path}: cannot follow end of this type of file"
+        line = (
+            f"tail: {shell_quote(p.raw_path)}: "
+            "cannot follow end of this type of file"
+        )
         if not flags.retry:
-            _note(io, line + "; giving up on this name\n")
+            refusals[p.raw_path] = encode_text(
+                line + "; giving up on this name\n"
+            )
             continue
-        _note(io, line + "\n")
+        refusals[p.raw_path] = encode_text(line + "\n")
         if flags.follow_name:
             pending.append((p, ACCESSIBLE))
-    return pending
+    return pending, refusals
 
 
 async def tail_generic(
@@ -1178,28 +1272,55 @@ async def tail_generic(
         and (n if counts.byte_count is None else counts.byte_count) == 0
     ):
         return None, IOResult(stderr=warnings or None)
+    if parsed.follow and not paths:
+        # A follow of the input nobody named is one of `-`: a directory
+        # there is given up on as a named one is.
+        paths = [PathSpec.from_str_path("-")]
     if paths:
         show_headers = shows_headers(parsed.verbose, parsed.quiet, len(paths))
         order, unread = await split_opened(paths, stat, "tail")
-        opened = [p for p in order if isinstance(p, PathSpec)]
-        io = operands_io(
-            b"".join(operand_lines(order, unread).values())
-            if parsed.follow or not opened
-            else b""
+        following = parsed.follow
+        stop = next(
+            (
+                i
+                for i, p in enumerate(order)
+                if isinstance(p, PathSpec) and p.raw_path in unread
+            ),
+            None,
         )
-        if not parsed.follow and (len(opened) < len(order) or unread):
-            io.exit_code = 1
+        if stop is not None and _read_ends(counts):
+            order = order[: stop + 1]
+            following = False
+        opened = [p for p in order if isinstance(p, PathSpec)]
+        readable = [p for p in opened if p.raw_path not in unread]
+        notes = operand_lines(order, unread)
+        pending: list[tuple[PathSpec, str]] = []
+        if following:
+            pending, refusals = await _unfollowable(
+                paths, readable, stat, parsed
+            )
+            for i, p in enumerate(order):
+                if isinstance(p, PathSpec) and p.raw_path in refusals:
+                    notes[i] = notes.get(i, b"") + refusals[p.raw_path]
+        stalled = (
+            following
+            and not readable
+            and not pending
+            and not (show_headers and opened)
+        )
+        io = operands_io(
+            b"".join(notes.values()) if stalled or not opened else b""
+        )
+        io.exit_code = 1 if notes else 0
         if warnings:
             io.stderr = warnings + (
                 io.stderr if isinstance(io.stderr, bytes) else b""
             )
-        if parsed.follow:
-            readable = [p for p in opened if p.raw_path not in unread]
-            pending = await _unfollowable(paths, readable, stat, parsed, io)
-            if not readable and not pending and not (show_headers and opened):
-                _note(io, "tail: no files remaining\n")
-                io.exit_code = 1
-                return None, io
+        if stalled:
+            _note(io, "tail: no files remaining\n")
+            io.exit_code = 1
+            return None, io
+        if following:
             # The first print reads like any other tail; the polls ask
             # the dispatcher for what the backend holds now, past the file
             # cache and past the stat the command's freshness probe kept:
@@ -1216,8 +1337,9 @@ async def tail_generic(
                     else functools.partial(_polled_window, dispatch)
                 )
             followed = _follow(
-                opened,
+                order,
                 pending,
+                notes=notes,
                 first=functools.partial(
                     _tail_file,
                     read=stream,
@@ -1235,6 +1357,7 @@ async def tail_generic(
                 io=io,
                 unread=frozenset(unread),
                 only_stdin=all(is_stdin(p) for p in paths),
+                read_ends=_read_ends(counts),
                 follow_lines=n if from_end else None,
                 follow=follow,
                 processes=ctx.processes,
@@ -1261,6 +1384,7 @@ async def tail_generic(
             show_headers=show_headers,
             unread=unread,
             io=io,
+            read_ends=_read_ends(counts),
         ), io
     source = resolve_source(ctx.stdin)
     body: AsyncIterator[bytes] = tail(

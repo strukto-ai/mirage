@@ -227,11 +227,15 @@ describe('mount-root protection — mkdir', () => {
 })
 
 describe('mount-root protection — touch', () => {
-  it('touch refuses a mount root', async () => {
+  it('touch sets the times of a mount root', async () => {
+    // A mount root is a directory that is already there, and GNU touch sets
+    // a directory's times as any file's.
     const ws = twoMountWs()
-    const r = await ws.shell('touch /r2')
-    expect(r.exitCode).toBe(1)
-    expect(r.stderrText).toMatch(/Is a directory/)
+    const r = await ws.shell('touch -d 2001-02-03 /r2')
+    expect(r.exitCode).toBe(0)
+    expect(r.stderrText).toBe('')
+    const listed = await ws.shell('ls -ld --time-style=+%F /r2')
+    expect(listed.stdoutText).toContain(' 2001-02-03 /r2')
     await ws.close()
   })
 

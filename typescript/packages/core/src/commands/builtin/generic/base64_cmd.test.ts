@@ -6,6 +6,7 @@ import { concat } from '../../../utils/bytes.ts'
 import { encodeBase64 } from '../../../utils/base64.ts'
 import { base64Generic, parseFlags } from './base64_cmd.ts'
 import type { Context } from '../../config.ts'
+import { CommandName } from '../../spec/types.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -14,7 +15,7 @@ function unused(): never {
 }
 
 async function run(stdin: ByteSource, flags: Context['flags'] = {}) {
-  const parsed = parseFlags(flags)
+  const parsed = parseFlags(CommandName.BASE64, flags)
   if (parsed instanceof IOResult) throw new Error('base64 refused its flags')
   const result = await base64Generic(
     parsed,

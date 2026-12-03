@@ -7,7 +7,9 @@ use super::compile::{
     RSTART, SUBSEP, Var,
 };
 use super::format::{Formatter, NumberText, Output, Print};
-use super::io::{Io, Next, Ordered, OutFile, OutPipe, Reader, Retired, STDERR_NAME, STDOUT_NAMES};
+use super::io::{
+    Io, Next, Ordered, OutFile, OutPipe, Reader, Retired, STDERR_NAME, STDIN_NAMES, STDOUT_NAMES,
+};
 use super::parser::{Cmp, GetlineKind, RedirKind};
 use super::text::no_memory;
 use super::text::{
@@ -400,6 +402,24 @@ fn special(globals: &[Slot], index: u32) -> Cow<'_, [u8]> {
 
 fn num(truth: bool) -> Value {
     Value::Num(if truth { 1.0 } else { 0.0 })
+}
+
+/// The fatal line for an input that failed: mawk 1.3.4 names a file operand
+/// it could not open, but standard input, typed `-` or not (or read by
+/// `getline <` under one of `STDIN_NAMES`), opened already, so only its read
+/// failed.
+fn input_failure(name: &[u8], detail: &[u8]) -> Vec<u8> {
+    if name == b"-" {
+        return [b"awk: read error (".as_slice(), detail, b")"].concat();
+    }
+    [
+        b"awk: cannot open \"".as_slice(),
+        name,
+        b"\" (",
+        detail,
+        b")",
+    ]
+    .concat()
 }
 
 type Step = Result<(), Vec<u8>>;
@@ -2390,19 +2410,12 @@ impl Machine {
                     }
                     Next::End => self.io.main = None,
                     Next::Failed(detail) => {
-                        return Err([
-                            b"awk: cannot open \"".as_slice(),
-                            &self.main_name,
-                            b"\" (",
-                            &detail,
-                            b")",
-                        ]
-                        .concat());
+                        return Err(input_failure(&self.main_name, &detail));
                     }
                     Next::Busy => return Ok(None),
                     Next::Pending => {
-                        let request = main.read();
-                        self.io.read(request);
+                        let (request, waits) = (main.read(), main.descriptor);
+                        self.io.read(request, waits);
                         return Ok(None);
                     }
                 }
@@ -2435,7 +2448,8 @@ impl Machine {
 
     /// A plain getline reads the main input and counts NR and FNR; a file
     /// or a command does not, as in mawk 1.3.4. A file that cannot be read
-    /// answers -1 without a message.
+    /// answers -1 without a message, but standard input is open already, so
+    /// a read of it that fails ends the run, as mawk's does.
     fn getline(&mut self, kind: GetlineKind, target: bool, work: &mut u64) -> Step {
         match kind {
             GetlineKind::Plain => match self.next_main_record(work)? {
@@ -2457,11 +2471,16 @@ impl Machine {
                 match reader.next(&rs, &mut self.regexes, work)? {
                     Next::Busy => self.wait(0),
                     Next::Pending => {
-                        let request = reader.read();
-                        self.io.read(request);
+                        let (request, waits) = (reader.read(), reader.descriptor);
+                        self.io.read(request, waits);
                         self.wait(0)
                     }
                     next => {
+                        if let Next::Failed(detail) = &next
+                            && STDIN_NAMES.contains(&name.as_slice())
+                        {
+                            return Err(input_failure(b"-", detail));
+                        }
                         let failed = matches!(next, Next::Failed(_));
                         let record = match next {
                             Next::Record(text) => Some(text),
@@ -2503,8 +2522,8 @@ impl Machine {
                 match reader.next(&rs, &mut self.regexes, work)? {
                     Next::Busy => self.wait(0),
                     Next::Pending => {
-                        let request = reader.read();
-                        self.io.read(request);
+                        let (request, waits) = (reader.read(), reader.descriptor);
+                        self.io.read(request, waits);
                         self.wait(0)
                     }
                     next => {
@@ -2770,7 +2789,7 @@ impl Machine {
                     self.io.push(Request::Flush { path: None });
                 }
             } else if STDOUT_NAMES.contains(&name.as_slice()) {
-                self.io.release();
+                self.io.flush_stdout();
             } else if self.io.files_out.contains(&name) {
                 self.io.send_file(&name);
                 self.io.push(Request::Flush {
@@ -2824,7 +2843,7 @@ impl Machine {
         if !self.io.files_out.is_empty() {
             self.io.push(Request::Flush { path: None });
         }
-        self.io.release();
+        self.io.flush_stdout();
         self.done = true;
         Ok(())
     }

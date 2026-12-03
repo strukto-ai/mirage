@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest'
 import { closeQuietly, ensureStream } from '../../../io/stream.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { gzip } from '../../../utils/compress.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { zgrepGeneric } from './zgrep.ts'
 
 const ENC = new TextEncoder()
@@ -68,4 +70,28 @@ it('keeps a trailer failure and its diagnostic on early close', async () => {
   }
   expect(io.exitCode).toBe(2)
   expect(await io.stderrStr()).toContain('crc error')
+})
+
+// Outputs from gzip 1.13 and grep 3.11 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_zgrep.py.
+it.each([
+  ["printf 'a\\nb\\n' > f; gzip f; zgrep b f.gz", 'b\n', '', 0],
+  ["printf 'a\\nb\\n' > f; gzip f; zgrep -c '' f.gz", '2\n', '', 0],
+  ["printf 'a\\nb\\n' > f; gzip -k f; zgrep -H b f.gz f", 'f.gz:b\nf:b\n', '', 0],
+  ["printf 'a\\nb\\n' > f; gzip f; zgrep nope f.gz; echo rc=$?", 'rc=1\n', '', 0],
+  ['zgrep a nope.gz; echo rc=$?', 'rc=2\n', 'gzip: nope.gz: No such file or directory\n', 0],
+])('answers %s as gzip does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

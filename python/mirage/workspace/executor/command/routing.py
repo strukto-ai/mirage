@@ -13,11 +13,14 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import dataclasses
-from collections.abc import Sequence
+import functools
+from collections.abc import Callable, Sequence
 
 from mirage.commands.builtin.generic.awk import is_assignment
 from mirage.commands.builtin.generic.grep import recurses
 from mirage.commands.builtin.generic.program import FILE_KEYS
+from mirage.commands.builtin.utils.paths import dot_refusal
+from mirage.commands.builtin.utils.stream import attached_stat, stdin_target
 from mirage.commands.cli.types import CLI
 from mirage.commands.spec import SPECS, parse_command, parse_to_kwargs
 from mirage.commands.spec.builtins import is_builtin_grammar
@@ -29,11 +32,24 @@ from mirage.commands.spec.constants import (
 )
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandSpec, WordKind
-from mirage.io.types import ByteSource, DeviceInput
+from mirage.errors.classify import classify
+from mirage.errors.types import FsCondition
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    UnreadableInput,
+)
 from mirage.rs.find import find_layout
-from mirage.types import PathSpec
+from mirage.shell.constants import STDIN_ENTRY, STDIN_PATHS
+from mirage.types import Follow, PathSpec, StatFn
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.mount import MountRegistry
+
+# The commands that follow an operand naming standard input to what it has
+# open, where their options follow a link; any other reads it as its input.
+STDIN_FOLLOWERS = frozenset({"ls", "dir", "vdir", "find", "du"})
 
 # Commands a bare invocation points at the working directory, mapped to
 # the typed spelling their synthetic operand carries. GNU find/tree/du/
@@ -131,20 +147,128 @@ def default_cwd_operand(
     elif (
         cmd_name == "rg"
         and stdin is not None
-        and not isinstance(stdin, DeviceInput)
+        and not isinstance(stdin, (DeviceInput, DirectoryInput))
+        and not (isinstance(stdin, UnreadableInput) and stdin.closed)
     ):
         fl = FlagView(parse_to_kwargs(parsed), spec=spec)
         # `-f -` reads the attached stdin for patterns first, and --files
         # lists rather than searches, and either leaves ripgrep nothing to
         # do with stdin but walk the cwd instead. A stdin that is no file,
-        # FIFO or socket (`< /dev/null`) is not searched either
-        # (grep_cli::is_readable_stdin, ripgrep 14.1.1).
+        # FIFO or socket (`< /dev/null`, `< dir`), or no descriptor at all
+        # (`<&-`), is not searched either (grep_cli::is_readable_stdin,
+        # ripgrep 14.1.1).
         if "-" not in fl.as_list("file") and not fl.as_bool("files"):
             return None
     operand = classify_bare_path(".", registry, cwd)
     if not isinstance(operand, PathSpec):
         return None
     return dataclasses.replace(operand, raw_path=CWD_DEFAULT_RAW[cmd_name])
+
+
+async def walked_stdin(
+    parts: list[str | PathSpec],
+    stdin: ByteSource | None,
+    stat: StatFn,
+    follow: Callable[[str], str],
+) -> list[str | PathSpec]:
+    """A command's words with each operand whose dots lead to standard
+    input (``nope/../dev/stdin``) walked, and one the walk refuses marked
+    so: no dispatched read of the descriptor would walk it.
+
+    Args:
+        parts (list[str | PathSpec]): the classified words.
+        stdin (ByteSource | None): the command's standard input.
+        stat (StatFn): stats a path through the workspace.
+        follow (Callable[[str], str]): the namespace's link resolution.
+    """
+    words = list(parts)
+    for at, word in enumerate(parts):
+        if (
+            not isinstance(word, PathSpec)
+            or word.virtual not in STDIN_PATHS
+            or word.dotted is None
+        ):
+            continue
+        refusal = await dot_refusal(
+            functools.partial(attached_stat, stat, stdin), word, follow
+        )
+        if refusal is None:
+            continue
+        why = classify(refusal)
+        words[at] = dataclasses.replace(
+            word,
+            walk_error="ENOTDIR"
+            if why is FsCondition.ENOTDIR
+            else "ELOOP"
+            if why is FsCondition.ELOOP
+            else "ENOENT",
+        )
+    return words
+
+
+def followed_stdin(
+    parts: list[str | PathSpec],
+    stdin: ByteSource | None,
+    follows: Follow,
+) -> list[str | PathSpec]:
+    """A command's words with each operand naming standard input resolved
+    as Linux resolves its link to the descriptor. The descriptor's own
+    entry (``/dev/fd/0``) is not there with no descriptor open (``<&-``).
+    A slash after the name lands on the directory a redirect opened
+    (``< dir``), and is a walk that fails anywhere else: ENOTDIR on what
+    is open, ENOENT on none. A command that follows the link
+    (``follows``) lands on what the descriptor has open, a file, device
+    or directory, or on a directory alone where it follows only to one
+    (ls); an operand that lands keeps the name typed, and one neither
+    resolves stands as the link itself.
+
+    Args:
+        parts (list[str | PathSpec]): the classified words.
+        stdin (ByteSource | None): the command's standard input.
+        follows (Follow): how the command resolves an operand's last
+            component.
+    """
+    directory = (
+        stdin
+        if isinstance(stdin, DirectoryInput)
+        else stdin.directory
+        if isinstance(stdin, SharedInput)
+        else None
+    )
+    folder = directory.path if directory is not None else None
+    target = stdin_target(stdin)
+    words: list[str | PathSpec] = []
+    for word in parts:
+        if (
+            not isinstance(word, PathSpec)
+            or word.virtual not in STDIN_PATHS
+            or word.walk_error is not None
+        ):
+            words.append(word)
+            continue
+        slash = word.raw_path.endswith("/")
+        lands = (
+            folder
+            if slash or follows is Follow.DIRECTORY
+            else target
+            if follows is Follow.LAST and target and target.startswith("/")
+            else None
+        )
+        if lands is not None:
+            words.append(
+                dataclasses.replace(
+                    PathSpec.from_str_path(lands), raw_path=word.raw_path
+                )
+            )
+        elif target is None and (
+            slash or follows is Follow.LAST or word.virtual == STDIN_ENTRY
+        ):
+            words.append(dataclasses.replace(word, walk_error="ENOENT"))
+        elif slash:
+            words.append(dataclasses.replace(word, walk_error="ENOTDIR"))
+        else:
+            words.append(word)
+    return words
 
 
 def path_flag_scopes(

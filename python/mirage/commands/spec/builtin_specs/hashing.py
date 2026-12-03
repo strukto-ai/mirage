@@ -39,6 +39,28 @@ B2SUM = CommandSpec(
     arguments=(Argument("-l", "--length"), *CHECKSUM.arguments)
 )
 
+# cksum reads each -a and -l itself, in the order typed, so its refusal of
+# one comes where coreutils 9.7 gives it.
+CKSUM = CommandSpec(
+    arguments=(
+        Argument("-a", "--algorithm"),
+        Argument("-l", "--length"),
+        Argument("--base64", action="store_true"),
+        Argument("--raw", action="store_true"),
+        Argument("--untagged", action="store_true"),
+        Argument("--debug", action="store_true"),
+        *CHECKSUM.arguments,
+    )
+)
+
+SUM = CommandSpec(
+    arguments=(
+        Argument("-r", action="store_true"),
+        Argument("-s", "--sysv", action="store_true"),
+        PATHS_OPERAND,
+    )
+)
+
 SPECS: dict[str, CommandSpec] = {
     "md5": CommandSpec(arguments=(PATHS_OPERAND,)),
     "diff": CommandSpec(
@@ -97,8 +119,18 @@ SPECS: dict[str, CommandSpec] = {
             PATH_OPERAND,
         )
     ),
+    "base32": CommandSpec(
+        arguments=(
+            Argument("-d", "--decode", action="store_true"),
+            Argument("-w", "--wrap"),
+            Argument("-i", "--ignore-garbage", action="store_true"),
+            PATH_OPERAND,
+        )
+    ),
     "md5sum": CHECKSUM,
     "b2sum": B2SUM,
+    "cksum": CKSUM,
+    "sum": SUM,
     "sha1sum": CHECKSUM,
     "sha224sum": CHECKSUM,
     "sha256sum": CHECKSUM,
@@ -131,10 +163,10 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "patch": CommandSpec(
         arguments=(
-            Argument("-p"),
-            Argument("-R", action="store_true"),
-            Argument("-i", type="path"),
-            Argument("-N", action="store_true"),
+            Argument("-p", "--strip"),
+            Argument("-R", "--reverse", action="store_true"),
+            Argument("-i", "--input", type="path"),
+            Argument("-N", "--forward", action="store_true"),
             # Each -d changes directory from where the one before left it,
             # before anything is read, the operands and -i included.
             Argument("-d", "--directory", action="append"),

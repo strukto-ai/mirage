@@ -107,6 +107,7 @@ OPERAND_CONDITIONS: frozenset[FsCondition] = frozenset(
         FsCondition.EDQUOT,
         FsCondition.EPIPE,
         FsCondition.ENXIO,
+        FsCondition.EBUSY,
         FsCondition.STALE_WRITE,
     }
 )

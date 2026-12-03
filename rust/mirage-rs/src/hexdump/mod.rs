@@ -37,6 +37,39 @@ struct Config {
     options: Vec<(String, Json)>,
     #[serde(deserialize_with = "crate::latin1_list")]
     operands: Vec<Vec<u8>>,
+    /// What a failed read of standard input, read for want of operands,
+    /// names: util-linux names the last word of its command line, or
+    /// itself when it has none.
+    #[serde(deserialize_with = "crate::latin1")]
+    stdin_name: Vec<u8>,
+    /// The name it was run by: as `hd` it shows the canonical display
+    /// when no format is given, and every diagnostic names `hd`.
+    #[serde(default = "hexdump_name")]
+    program: String,
+}
+
+fn hexdump_name() -> String {
+    "hexdump".into()
+}
+
+/// A diagnostic in the name the program was run by: each line comes out
+/// of the stream as `hexdump: ...`.
+fn renamed(program: &str, text: &[u8]) -> Vec<u8> {
+    if program == "hexdump" {
+        return text.to_vec();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for line in text.split_inclusive(|byte| *byte == b'\n') {
+        match line.strip_prefix(b"hexdump:") {
+            Some(rest) => {
+                out.extend_from_slice(program.as_bytes());
+                out.push(b':');
+                out.extend_from_slice(rest);
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    out
 }
 
 /// A size as util-linux reads one: blanks, at most one `+`, digits in C's
@@ -578,6 +611,8 @@ struct Hexdump {
     loading: Option<Loading>,
     files: VecDeque<(Vec<u8>, Opening)>,
     named: bool,
+    stdin_name: Vec<u8>,
+    program: String,
     input: Option<Input>,
     chunk: Vec<u8>,
     /// The chunk in hand came from standard input.
@@ -593,9 +628,13 @@ struct Hexdump {
 
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     let config: Config = parse_config(config)?;
+    let program = config.program.clone();
     Ok(match plan(config) {
         Ok(hexdump) => Box::new(hexdump),
-        Err(stderr) => Box::new(Refused::new(StreamError::refusal(&bytes(&stderr), 1))),
+        Err(stderr) => Box::new(Refused::new(StreamError::refusal(
+            &renamed(&program, &bytes(&stderr)),
+            1,
+        ))),
     })
 }
 
@@ -618,6 +657,8 @@ fn plan(config: Config) -> Result<Hexdump, String> {
         loading: None,
         files,
         named,
+        stdin_name: config.stdin_name,
+        program: config.program,
         input: None,
         chunk: Vec::new(),
         on_stdin: false,
@@ -658,7 +699,12 @@ impl Hexdump {
         }
         // A format file of comments alone adds none.
         if self.settings.formats.is_empty() {
-            self.settings.formats.extend(presets(format::DEFAULT));
+            let default = if self.program == "hd" {
+                format::CANONICAL
+            } else {
+                format::DEFAULT
+            };
+            self.settings.formats.extend(presets(default));
         }
         let mut formats = std::mem::take(&mut self.settings.formats);
         format::prepare(&mut formats)?;
@@ -719,8 +765,8 @@ impl Hexdump {
                 return self.end();
             };
             // The hosts read these operands from standard input too.
-            let stdin = matches!(opening, Opening::Name)
-                || matches!(&name[..], b"/dev/stdin" | b"/dev/fd/0");
+            let implicit = matches!(opening, Opening::Name);
+            let stdin = implicit || matches!(&name[..], b"/dev/stdin" | b"/dev/fd/0");
             let opening = match opening {
                 Opening::Operand(operand) if self.stage == Stage::Skip && self.skip >= SEEK => {
                     Opening::Range(operand, self.skip, self.left)
@@ -730,7 +776,11 @@ impl Hexdump {
             self.input = Some(Input {
                 fd: self.io.fd(),
                 open: Some((name.clone(), opening)),
-                name,
+                name: if implicit {
+                    self.stdin_name.clone()
+                } else {
+                    name
+                },
                 stdin,
                 begun: false,
             });
@@ -902,7 +952,7 @@ impl Stream for Hexdump {
     }
 
     fn take_stderr(&mut self, err: &mut Vec<u8>) {
-        err.append(&mut self.stderr);
+        err.extend(renamed(&self.program, &std::mem::take(&mut self.stderr)));
     }
 
     fn request(&mut self, data: &mut Vec<u8>) -> Option<Vec<u8>> {
@@ -933,9 +983,9 @@ impl Stream for Hexdump {
         };
         if reply.error.is_some() {
             // An input that opened and then fails to read, as a directory
-            // does, reports it and fails nothing; one that cannot open
-            // fails the run.
-            if input.begun || reply.names(&["EISDIR"]) {
+            // or an unusable standard input does, reports it and fails
+            // nothing; one that cannot open fails the run.
+            if input.begun || reply.read_after_open() {
                 self.opened = true;
             } else {
                 self.status = 1;

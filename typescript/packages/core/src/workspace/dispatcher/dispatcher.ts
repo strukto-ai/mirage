@@ -83,7 +83,7 @@ import { ResponseTooLargeError } from '../../core/api/errors.ts'
 import { runWithMemory } from '../../io/memory.ts'
 import { closeQuietly, ensureStream } from '../../io/stream.ts'
 import { type ByteSource, materialize } from '../../io/types.ts'
-import { IOResult, type OpReport, PipeStream } from '../../io/types.ts'
+import { IOResult, type OpenedStat, type OpReport, PipeStream } from '../../io/types.ts'
 import {
   activeRecords,
   adopt,
@@ -107,6 +107,7 @@ import { Policies, PolicyDenied } from '../../policy/index.ts'
 import type { DryRun, EntryGate, VfsExplanation } from '../../policy/types.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { encodeText } from '../../shell/bytes.ts'
+import { openedStats } from '../../shell/descriptors.ts'
 import type { Visibility } from '../../types.ts'
 import {
   type CacheFacts,
@@ -403,6 +404,60 @@ async function collected(data: unknown, limit: number, path: PathSpec): Promise<
 
 // The id of the session this dispatcher serves, empty for the unbound host
 // view; the same binding the hides and modes above read.
+/** The stats of the files the caller's redirects and its session's `exec`
+ * opened to read. Mirrors Python's _opened. */
+function opened(caller: Caller): OpenedStat[] {
+  const held = [...caller.reading]
+  if (caller.session !== null)
+    held.push(...openedStats([...caller.session.descriptors.values()].map((slot) => slot.source)))
+  return held
+}
+
+/**
+ * The opened files an op is about to take the name from, each with the stat
+ * it has while the name still leads to it: one the op removes, itself or
+ * through a directory above, and one another file is renamed over. `src` is
+ * what the op renames or removes, `to` where a rename puts it. Mirrors
+ * Python's _losing_name.
+ */
+async function losingName(
+  reading: readonly OpenedStat[],
+  src: string,
+  to: string | null,
+): Promise<[OpenedStat, FileStat | null][]> {
+  const taken: [OpenedStat, FileStat | null][] = []
+  for (const stat of reading) {
+    const at = stat.where.virtual
+    const removed = to === null && ownerPrefix([src], at) !== null
+    const replaced =
+      to !== null && ownerPrefix([src], at) === null && ownerPrefix([to], at) !== null
+    if (removed || replaced) taken.push([stat, await stat()])
+  }
+  return taken
+}
+
+/**
+ * Once the op ran: each opened file it took the name from keeps the stat it
+ * had, and each a rename moved, itself or through a directory above, is asked
+ * at its new name, as a descriptor holds its file wherever the name goes.
+ * shortcut: only the line's own ops are seen, as `carry` sees them.
+ * Mirrors Python's _carry_opened.
+ */
+function carryOpened(
+  reading: readonly OpenedStat[],
+  taken: readonly [OpenedStat, FileStat | null][],
+  src: string,
+  to: string | null,
+): void {
+  for (const [stat, found] of taken) stat.keep(found)
+  if (to === null) return
+  for (const stat of reading) {
+    const at = stat.where.virtual
+    if (ownerPrefix([src], at) !== null)
+      stat.where = PathSpec.fromStrPath(to + at.slice(src.length))
+  }
+}
+
 function sessionId(): string {
   return getCurrentSession()?.sessionId ?? ''
 }
@@ -922,7 +977,8 @@ export class Dispatcher {
     try {
       const held = whilePaused(caller ?? this.caller ?? undefined)
       if (held !== null) await held
-      const streamed = (caller ?? this.caller ?? currentCaller()).streamed
+      const making = caller ?? this.caller ?? currentCaller()
+      const streamed = making.streamed
       if (streamed.length > 0) await this.handOver(streamed, name, path, args, kwargs)
       if (caller !== undefined && caller !== this.caller) {
         const view = this.forCaller(caller)
@@ -974,15 +1030,20 @@ export class Dispatcher {
           true,
         )
       const dst = args?.[0] instanceof PathSpec ? args[0] : null
+      const reading = UNLINKING_OPS.has(name) ? opened(making) : []
       const moved =
-        streamed.length > 0 && UNLINKING_OPS.has(name)
+        (streamed.length > 0 || reading.length > 0) && UNLINKING_OPS.has(name)
           ? ([this.spelled(path, false), dst === null ? null : this.spelled(dst, false)] as const)
           : null
+      const taken = moved === null ? [] : await losingName(reading, ...moved)
       const answer =
         this.admitWrite === null || !POLICY_WRITE_OPS.has(name)
           ? await run()
           : await this.admitWrite(run)
-      if (moved !== null) this.carry(streamed, ...moved)
+      if (moved !== null) {
+        this.carry(streamed, ...moved)
+        carryOpened(reading, taken, ...moved)
+      }
       return answer
     } catch (error) {
       if (error instanceof ResponseTooLargeError) {

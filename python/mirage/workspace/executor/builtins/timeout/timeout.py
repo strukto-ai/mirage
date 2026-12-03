@@ -62,7 +62,6 @@ from mirage.shell.console.pipe import PipeConsole
 from mirage.shell.constants import (
     CANNOT_EXECUTE_STATUS,
     CONTINUE_SIGNALS,
-    NESTED_SHELLS,
     NOT_FOUND_STATUS,
     SHELL_IGNORED_SIGNALS,
     SIGCHLD,
@@ -101,7 +100,7 @@ from mirage.workspace.executor.statement import (
     reported_command,
 )
 from mirage.workspace.executor.traps import ignored_signals, own_action
-from mirage.workspace.lookup.lookup import execs, path_program
+from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
@@ -402,35 +401,11 @@ async def handle_timeout(
         parse.flags,
         command[0],
         processes if processes is not None else ProcessTable(),
-        _nested_shell(command[0], session, registry, links),
+        shell_program(command[0], session, registry, links),
         broken_pipe(command, session)
         if SIGPIPE in ignored_signals(session)
         else (b"", SIGPIPE_STATUS),
     )
-
-
-def _nested_shell(
-    word: str,
-    session: SessionState,
-    registry: MountRegistry | None,
-    links: NamespaceReader | None,
-) -> bool:
-    """Whether timeout's command is a nested shell, which runs as the
-    process timeout starts, as timeout execs it: ``bash``, or a path to
-    it (``/bin/bash``).
-
-    Args:
-        word (str): the command word.
-        session (SessionState): the session it runs in.
-        registry (MountRegistry | None): where a path-spelled word finds
-            its program; None takes the word as typed.
-        links (NamespaceReader | None): the session's links.
-    """
-    if word in NESTED_SHELLS:
-        return True
-    if registry is None:
-        return False
-    return path_program(word, session, registry, links) in NESTED_SHELLS
 
 
 async def _supervise(
@@ -463,7 +438,7 @@ async def _supervise(
         flags (dict[str, str | bool]): the parsed options.
         name (str): the command word, which -v names.
         processes (ProcessTable): where the command's process starts.
-        nested (bool): the command is a nested shell (``_nested_shell``).
+        nested (bool): the command is a nested shell (``shell_program``).
         broken (tuple[bytes, int]): the stderr and status the command
             ends with when its reader leaves before it does.
     """

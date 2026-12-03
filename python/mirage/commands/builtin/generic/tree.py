@@ -84,10 +84,11 @@ RECURSIVE_MARK = "  [recursive, not followed]"
 UNKNOWN_INODE = "?"
 # The escapes a name's control characters take in the C locale.
 _C_ESCAPES = {7: "a", 8: "b", 9: "t", 10: "n", 11: "v", 12: "f", 13: "r"}
+_IEC_UNITS = "KMGTPE"
 _SI_UNITS = "kMGTPE"
 _UNCLOSED = -1
 _UTF8_NAMES = frozenset({"utf-8", "utf8"})
-# Where --si stops writing a tenth, pinned on tree 2.2.1.
+# Where -h and --si stop writing a tenth, pinned on tree 2.2.1.
 _SI_TENTHS_BELOW = 9.948
 # The lines a drawing holds before it writes them, whatever comes next.
 _HELD_LINES = 1024
@@ -142,6 +143,7 @@ class TreeFlags:
     group: bool = False
     change_time: bool = False
     si: bool = False
+    human: bool = False
     time_format: str | None = None
     files_first: bool = False
     ignore_case: bool = False
@@ -371,7 +373,7 @@ def _bytewise(text: str) -> str:
     return encode_text(text).decode("latin-1")
 
 
-def _fits(name: str, pattern: str) -> bool:
+def _fits(name: str, pattern: str, unclosed: bool = True) -> bool:
     """Whether a name fits one ``-P`` or ``-I`` alternative, byte by byte.
 
     ``*``, ``?``, ``\\`` and brackets, and a bracket no ``]`` ends fits
@@ -381,6 +383,9 @@ def _fits(name: str, pattern: str) -> bool:
     Args:
         name (str): the entry's name.
         pattern (str): the alternative.
+        unclosed (bool): whether a bracket no ``]`` ends fits the rest of
+            the name, as ``-P`` and ``-I`` read it; a ``.gitignore``
+            pattern holding one fits nothing.
     """
     text = _bytewise(name)
     rule = _bytewise(pattern)
@@ -399,7 +404,7 @@ def _fits(name: str, pattern: str) -> bool:
         if token == "[":
             ahead = _bracket(rule, want, char)
             if ahead == _UNCLOSED:
-                return True
+                return unclosed
         elif token == "\\":
             if char and rule[want + 1 : want + 2] == char:
                 ahead = want + 2
@@ -487,14 +492,29 @@ def _lets_files_through(flags: TreeFlags, root: str, directory: str) -> bool:
     )
 
 
+def _ignore_fits(name: str, pattern: str) -> bool:
+    """Whether one path segment fits one of a ``.gitignore`` pattern's.
+
+    Args:
+        name (str): the segment.
+        pattern (str): the pattern's segment.
+    """
+    return _fits(name, pattern, unclosed=False)
+
+
 def _name_matcher(rules: Sequence[_Ignore]) -> AnyTailMatcher | None:
     """One matcher over the patterns a name alone decides, so an entry
-    none of them matches costs one call however many there are.
+    none of them matches costs one call however many there are. A
+    pattern with a bracket stays out, since tree reads one its own way.
 
     Args:
         rules (Sequence[_Ignore]): the patterns in force.
     """
-    patterns = tuple(rule.pattern for rule in rules if not rule.anchored)
+    patterns = tuple(
+        rule.pattern
+        for rule in rules
+        if not rule.anchored and "[" not in rule.pattern
+    )
     return any_tail_matcher(patterns) if patterns else None
 
 
@@ -506,6 +526,15 @@ def _ignored(
 ) -> bool:
     """Whether the last .gitignore pattern that matches an entry leaves it
     out.
+
+    tree 2.2.1 reads a pattern as it reads ``-I``, but a bracket no ``]``
+    ends fits nothing: a ``]`` closes even as the first member, only
+    ``^`` negates (``[!a]`` is ``!`` or ``a``), and a backslash takes the
+    next byte as itself. Deliberate divergence: tree reads past the end
+    of a bracket whose last member is a range ending at its ``]`` (``[a-]``,
+    ``a[b-]``) or that holds a backslash pair, and then hides names the
+    pattern never spells, such as ``-``; here such a bracket is unclosed
+    and fits nothing, or holds the backslash as a member.
 
     Args:
         rules (Sequence[_Ignore]): the patterns in force, outermost first.
@@ -522,12 +551,14 @@ def _ignored(
         if rule.directory and not is_dir:
             continue
         if not rule.anchored:
-            hit = named and fnmatch(name, rule.pattern)
+            hit = (named or "[" in rule.pattern) and _fits(
+                name, rule.pattern, unclosed=False
+            )
         else:
             if rule.base != base:
                 base = rule.base
                 parts = posixpath.relpath(virtual, base).split("/")
-            hit = _segments_match(parts, rule.pattern.split("/"))
+            hit = _segments_match(parts, rule.pattern.split("/"), _ignore_fits)
         if hit:
             out = not rule.negated
     return out
@@ -894,21 +925,24 @@ def _size(flags: TreeFlags, node: _TreeNode) -> int:
     return node.du if flags.du else content_size(node.stat)
 
 
-def _si_text(size: int) -> str:
-    """A size as ``--si`` writes it, in powers of 1000.
+def _scaled_text(size: int, si: bool) -> str:
+    """A size as ``-h`` writes it, in powers of 1024, or as ``--si``
+    does, in powers of 1000, which wins over ``-h``.
 
     Args:
         size (int): the bytes.
+        si (bool): whether ``--si`` is given.
     """
-    if size < 1000:
+    step, units = (1000, _SI_UNITS) if si else (1024, _IEC_UNITS)
+    if size < step:
         return f"{size:>4}"
     value = float(size)
     unit = -1
-    while value >= 1000 and unit < len(_SI_UNITS) - 1:
-        value /= 1000
+    while value >= step and unit < len(units) - 1:
+        value /= step
         unit += 1
     digits = 1 if value < _SI_TENTHS_BELOW else 0
-    return f"{value:.{digits}f}{_SI_UNITS[unit]}".rjust(4)
+    return f"{value:.{digits}f}{units[unit]}".rjust(4)
 
 
 def _time_text(flags: TreeFlags, node: _TreeNode) -> str:
@@ -945,8 +979,8 @@ def _meta(flags: TreeFlags, node: _TreeNode) -> str:
         fields.append(owner_label(node.stat.uid, flags.identity).ljust(8))
     if flags.group:
         fields.append(group_label(node.stat.gid, flags.identity).ljust(8))
-    if flags.si:
-        fields.append(_si_text(_size(flags, node)))
+    if flags.si or flags.human:
+        fields.append(_scaled_text(_size(flags, node), flags.si))
     elif flags.sizes or flags.du:
         fields.append(f"{_size(flags, node):>11}")
     if flags.dates:
@@ -1183,7 +1217,10 @@ def _json_entry(
         text += f',"user":"{owner_label(node.stat.uid, flags.identity)}"'
     if flags.group:
         text += f',"group":"{group_label(node.stat.gid, flags.identity)}"'
-    if flags.sizes or flags.du or flags.si:
+    if flags.si or flags.human:
+        scaled = _scaled_text(_size(flags, node), flags.si).strip()
+        text += f',"size":"{scaled}"'
+    elif flags.sizes or flags.du:
         text += f',"size":{_size(flags, node)}'
     if flags.dates:
         text += f',"time":"{_time_text(flags, node)}"'
@@ -1330,7 +1367,12 @@ async def _rendered(
         # stderr; what differs is the count and the status. A
         # non-directory exists, so it is counted and the exit stays 0; a
         # path that is not there is not counted and exits 2.
-        start = await stat_path(path) if stat_path is not None else None
+        try:
+            start = await stat_path(path) if stat_path is not None else None
+        except FS_ERRORS as exc:
+            # A path tree cannot stat is drawn as one not there.
+            logger.debug("tree: %s not statted: %s", path.virtual, exc)
+            start = None
         row = start or FileStat(
             name=posixpath.basename(root_label), type=FileType.DIRECTORY
         )
@@ -1390,10 +1432,15 @@ async def _rendered(
             root.du += sum(child.du for child in root.children)
         # With stat_path wired the two clear cases are already answered
         # above, so this covers a directory that exists but could not be
-        # read (a permission error). A root that lists entries none of
-        # which stat draws plainly and exits 0, as tree 2.2.1 does.
+        # read (a permission error): tree 2.2.1 counts it as a file, as
+        # it does a non-directory, and exits 0; unstatted, it reads as
+        # missing. A root that lists entries none of which stat draws
+        # plainly and exits 0 too.
         if root.unopened and root.children is None:
-            failed = True
+            if start is None:
+                failed = True
+            else:
+                total_files += 1
             continue
         # tree counts the root as a directory once it has any listed
         # entry (an empty root reports 0), or a note in place of them.
@@ -1439,8 +1486,8 @@ async def _rendered(
             summary = _summary(total_dirs, total_files, flags.dirs_only)
             if flags.du:
                 summary = (
-                    f" {_si_text(du)} used in {summary}"
-                    if flags.si
+                    f" {_scaled_text(du, flags.si)} used in {summary}"
+                    if flags.si or flags.human
                     else f" {du:>11} bytes used in {summary}"
                 )
             lines += ["", summary]
@@ -1604,6 +1651,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TreeFlags | IOResult:
         group=fl.as_bool("g"),
         change_time=fl.as_bool("c"),
         si=fl.as_bool("si"),
+        human=fl.as_bool("h"),
         time_format=time_format,
         ignore_case=fl.as_bool("ignore_case"),
         match_dirs=fl.as_bool("matchdirs"),

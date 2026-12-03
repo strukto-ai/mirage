@@ -188,6 +188,9 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-d', '--date'], {
         help: 'Display the time described by the given date string.',
       }),
+      new Argument(['-s', '--set'], {
+        help: 'Set the time described by the given date string.',
+      }),
       new Argument(['-I', '--iso-8601'], {
         nargs: '?',
         attachedOnly: true,

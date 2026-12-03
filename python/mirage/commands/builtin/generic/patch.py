@@ -61,14 +61,16 @@ async def _load_patch_data(
         stdin (ByteSource | None): standard input.
         read_bytes (Callable): bound reader.
     """
-    if source is None:
-        data = await read_stdin_async(stdin)
-        return b"" if data is None else data
     try:
+        if source is None:
+            data = await read_stdin_async(stdin)
+            return b"" if data is None else data
         return await read_bytes(source)
     except READ_FAILURES as exc:
         return f"patch: **** read error : {fs_strerror(exc)}\n"
     except FS_ERRORS as exc:
+        if source is None:
+            return f"patch: **** read error : {fs_strerror(exc)}\n"
         label = shell_quote(source.raw_path or source.virtual)
         return (
             f"patch: **** Can't open patch file {label} : {fs_strerror(exc)}\n"
@@ -302,8 +304,8 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> PatchFlags | IOResult:
         PatchFlags | IOResult: the flags, or patch's fatal -p line, exit 2.
     """
     fl = FlagView(flags, spec=SPECS["patch"])
-    input_flag = fl.raw("i")
-    strip = fl.as_text("p")
+    input_flag = fl.raw("input")
+    strip = fl.as_text("strip")
     fuzz = fl.as_text("fuzz")
     version = fl.as_text("version_control")
     try:
@@ -319,9 +321,9 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> PatchFlags | IOResult:
         return refused(refusal)
     return PatchFlags(
         strip=strip,
-        reverse=fl.as_bool("R"),
+        reverse=fl.as_bool("reverse"),
         input_path=input_flag if isinstance(input_flag, PathSpec) else None,
-        forward=fl.as_bool("N"),
+        forward=fl.as_bool("forward"),
         directories=tuple(fl.as_list("directory")),
         dry_run=fl.as_bool("dry_run"),
         backup=fl.as_bool("backup"),

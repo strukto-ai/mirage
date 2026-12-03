@@ -26,17 +26,25 @@ import type { Identity } from '../../commands/builtin/utils/identity.ts'
 import { linkView } from '../../commands/builtin/utils/links.ts'
 import {
   currentCaller,
+  getCurrentEvaluation,
   getCurrentSession,
   setProgramInvocation,
   withCaller,
 } from '../../context/session_context.ts'
 import { depthFirstOrder, modifiedTs } from '../../core/generic/find.ts'
 import { printfKind, treeHas, treeHasTime } from '../../core/generic/find_eval.ts'
-import { ebusy, enoent, enotempty, isFsError, strerrorOf } from '../../errors/fs.ts'
+import { ebusy, enoent, enotempty, isEbadf, isFsError, strerrorOf } from '../../errors/fs.ts'
 import { posixPhrase } from '../../errors/posix.ts'
+import type { ProcessTable } from '../../execution/process/table.ts'
 import { CHUNK_SIZE } from '../../io/cooperative.ts'
 import { closeQuietly, ensureStream, OutputStream, SharedStdin } from '../../io/stream.ts'
-import { type ByteSource, IOResult, materialize, OutputState } from '../../io/types.ts'
+import {
+  type ByteSource,
+  IOResult,
+  materialize,
+  OutputState,
+  UnreadableInput,
+} from '../../io/types.ts'
 import { PolicyDenied } from '../../policy/errors.ts'
 import type { FindExpr } from '../../rs/find.ts'
 import type { OpenStream } from '../../rs/stream.ts'
@@ -53,8 +61,10 @@ import { quoteArg, shellQuoteAlways } from '../../utils/quote.ts'
 import { rstripSlash } from '../../utils/slash.ts'
 import { blockCount, contentSize, linkCount } from '../../utils/stat_view.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
+import type { EvaluationContext } from '../evaluation.ts'
 import type { ExecuteFn } from '../expand/types.ts'
 import { type Files, readerOf } from '../files.ts'
+import { forkCommand } from './fork.ts'
 import { SHELL_ONLY_BUILTINS } from '../lookup/constants.ts'
 import { lookupAll } from '../lookup/lookup.ts'
 import { onPath } from '../lookup/search.ts'
@@ -183,6 +193,40 @@ export function execDir(path: string): [string, string] {
   return [trimmed.slice(0, at) || '/', `./${trimmed.slice(at + 1)}`]
 }
 
+/** What `-ok` and `-okdir` ask on stderr before a run: the head word as
+ * typed, `...`, and the row as find printed it, both unquoted and with no
+ * newline, so `-okdir` names `d/a.txt` too. Mirrors Python's ok_prompt. */
+export function okPrompt(action: ExecAction, path: string): Uint8Array {
+  return encodeText(`< ${action.argv[0] ?? ''} ... ${path} > ? `)
+}
+
+/** Read one answer to an `-ok` question off find's own input, as GNU's
+ * find reads it: a line from its buffered reader, which keeps what a read
+ * brought past the line for the next question (`kept`) and gives none of
+ * it back, so nothing after find reads it. A line starting `y` or `Y`
+ * agrees; any other line, the end of the input or an input find cannot
+ * read (`<&-`) declines. `stdin` is null for none. Mirrors Python's
+ * ok_answer. */
+export async function okAnswer(stdin: SharedStdin | null, kept: Uint8Array[]): Promise<boolean> {
+  let held = concat(kept)
+  while (!held.includes(0x0a) && stdin !== null) {
+    let step: IteratorResult<Uint8Array>
+    try {
+      step = await stdin.next()
+    } catch (err) {
+      if (!isEbadf(err)) throw err
+      console.debug(`find -ok cannot read its input: ${String(err)}`)
+      break
+    }
+    if (step.done === true) break
+    held = concat([held, step.value])
+  }
+  const end = held.indexOf(0x0a)
+  kept.splice(0, kept.length, ...(end < 0 ? [] : [held.subarray(end + 1)]))
+  const line = end < 0 ? held : held.subarray(0, end)
+  return line[0] === 0x79 || line[0] === 0x59
+}
+
 /**
  * Start one `-exec` invocation, its output passed on as the child writes it
  * (`lineOutput`). A command that cannot be found is GNU's `find: 'cmd': No
@@ -192,8 +236,9 @@ export function execDir(path: string): [string, string] {
  * a program that exists and exits 127 keeps its own stderr and is just a
  * failed run. The run's status, read once its stdout has ended, is the
  * action's truth value. `stdin` is find's own input, one cursor shared by
- * every child, and `where` is `-execdir`'s directory as printed, which the
- * run enters first; null runs where find does.
+ * every child, or none at all for an `-ok` run, and `where` is
+ * `-execdir`'s directory as printed, which the run enters first; null runs
+ * where find does.
  */
 async function runExec(
   executeFn: ExecuteFn,
@@ -204,13 +249,16 @@ async function runExec(
   links: NamespaceLinks | null,
   action: ExecAction,
   paths: readonly string[],
-  stdin: SharedStdin | null,
+  stdin: ByteSource | null,
   where: string | null,
   signal: AbortSignal | undefined,
   // Whether the line runs under a UTF-8 locale.
   utf8 = false,
   // Where find's statement writes, which the run's stderr goes to in order.
   sink?: JobConsole,
+  // The workspace's processes, which the run joins as a child of find's;
+  // null runs the line as find's own.
+  processes: ProcessTable | null = null,
 ): Promise<IOResult> {
   // GNU substitutes the matches into the words and only then hands them
   // to execvp, so the head looked up is the substituted one: `-exec {}
@@ -233,20 +281,73 @@ async function runExec(
   // answers as the program (`printf -v` is a format).
   const joined = (answer.shadowed ? 'command ' : '') + shellJoin(ran)
   const line = where === null ? joined : `cd -- ${shellJoin([where])} && ${joined}`
-  // find stays its process and forks each program as a child of it.
-  const process = currentCaller().process
-  if (process != null) process.oneCommand = false
+  // The run is a process find forks, a child of find's own (`forkCommand`),
+  // and one a signal ends is GNU's `find: 'cmd' terminated by signal N`, a
+  // failed run too. Without the workspace's processes there is none to fork
+  // from, and find runs the line as its own.
+  const context = getCurrentEvaluation()
+  const forks =
+    processes !== null && session !== null && context !== null && context.session === session
+  if (!forks) {
+    const process = currentCaller().process
+    if (process != null) process.oneCommand = false
+  }
   const [stdout, io] = lineOutput(
-    (relay, stop) => {
+    async (relay, stop) => {
       const merged = mergeSignals(signal, stop)
-      const run = (): Promise<IOResult> =>
-        executeFn(`( ${line} )`, {
-          sessionId: session?.sessionId ?? '',
-          stdin,
-          sink: relay,
-          ...(merged !== undefined ? { signal: merged } : {}),
-        })
-      return session === null ? run() : setProgramInvocation(session, run)
+      if (!forks) {
+        const run = (): Promise<IOResult> =>
+          executeFn(`( ${line} )`, {
+            sessionId: session?.sessionId ?? '',
+            stdin,
+            sink: relay,
+            ...(merged !== undefined ? { signal: merged } : {}),
+          })
+        return session === null ? run() : setProgramInvocation(session, run)
+      }
+      const held: IOResult[] = []
+      const command = async (
+        evaluation: EvaluationContext,
+        ended: AbortSignal,
+      ): Promise<number> => {
+        const child = evaluation.session
+        const ran = await setProgramInvocation(child, () =>
+          executeFn(`( ${line} )`, {
+            sessionId: child.sessionId,
+            context: evaluation,
+            session: child,
+            stdin,
+            sink: relay,
+            signal: ended,
+          }),
+        )
+        held.push(ran)
+        return ran.exitCode
+      }
+      let code: number
+      let signaled: number | null
+      try {
+        ;[code, signaled] = await forkCommand(
+          context,
+          processes,
+          line,
+          command,
+          true,
+          merged ?? null,
+        )
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== 'EAGAIN') throw error
+        return new IOResult({ exitCode: 1, stderr: encodeText(CANNOT_FORK) })
+      }
+      const ran = held[0] ?? new IOResult()
+      ran.exitCode = code
+      if (signaled !== null) {
+        ran.stderr = concat([
+          await materialize(ran.stderr),
+          encodeText(`find: ${quoteArg(head, utf8)} terminated by signal ${String(signaled)}\n`),
+        ])
+      }
+      return ran
     },
     0,
     sink,
@@ -419,6 +520,7 @@ function hasActions(expr: FindExpr): boolean {
 }
 
 // The files -fprint names that are find's own streams, not files.
+const CANNOT_FORK = 'find: cannot fork: Resource temporarily unavailable\n'
 const STDOUT = '/dev/stdout'
 const STDERR = '/dev/stderr'
 const NULL = '/dev/null'
@@ -607,7 +709,10 @@ function refuse(io: IOResult, line: Uint8Array): void {
  * `-exec` accepted (`-exec grep -q x {} ";" -print`), and `-exec echo {}
  * ";" -print -exec echo again {} ";"` alternates the three per match. A
  * batched `-exec ... {} +` collects the match at its position and runs
- * once after the walk; a failing batch is find's exit 1, as is a row it
+ * once after the walk; an `-ok` or `-okdir` asks on stderr before each
+ * run (`okPrompt`), reads the answer off find's own input (`okAnswer`)
+ * and runs only on a yes, with no standard input of its own, a no being
+ * false as a failing run is; a failing batch is find's exit 1, as is a row it
  * could not delete, list or stat for a `-printf`, and either ends that
  * row's chain; a failing per-match run is not, and neither is a command
  * that cannot be found, which GNU reports per match and carries on from
@@ -670,13 +775,16 @@ export async function applyFindActions(
     identity?: Identity | null
     // find's own input, which its `-exec` children share as one cursor, as
     // GNU's do (a pipe feeds one reader, and a child that never reads leaves
-    // it for the next).
+    // it for the next), and which `-ok` reads its answers from.
     stdin?: ByteSource | null
     /** The start operands, whose rows GNU statted when it opened the
      * walk; empty means the working directory. */
     readonly starts?: readonly PathSpec[]
     // Where find's statement writes, which each run's stderr goes to in order.
     sink?: JobConsole
+    // The workspace's processes, which each `-exec` run joins as a child of
+    // find's.
+    processes?: ProcessTable | null
   } = {},
 ): Promise<ByteSource | null> {
   const warned = concat(expr.warnings.map((line) => encodeText(`${line}\n`)))
@@ -715,6 +823,7 @@ export async function applyFindActions(
   const signal = options.signal
   const once =
     options.stdin === undefined || options.stdin === null ? null : new SharedStdin(options.stdin)
+  const kept: Uint8Array[] = []
   // The rows arrive in operand order, each naming the start point it was
   // found under, whose spelling it carries.
   const matches = (
@@ -823,6 +932,11 @@ export async function applyFindActions(
             continue
           }
           if (executeFn === undefined) break
+          if (action.ask === true) {
+            put(Channel.STDERR, okPrompt(action, path))
+            yield* flushed()
+            if (!(await okAnswer(once, kept))) break
+          }
           const run = await runExec(
             executeFn,
             session,
@@ -832,11 +946,12 @@ export async function applyFindActions(
             links,
             action,
             [arg],
-            once,
+            action.ask === true ? new UnreadableInput(true) : once,
             where,
             signal,
             expr.utf8,
             options.sink,
+            options.processes ?? null,
           )
           yield* ran(run)
           if (run.exitCode !== 0) break
@@ -896,6 +1011,7 @@ export async function applyFindActions(
           signal,
           expr.utf8,
           options.sink,
+          options.processes ?? null,
         )
         try {
           yield* ran(run)

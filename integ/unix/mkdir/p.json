@@ -293,6 +293,41 @@
       "flags": [
         "p"
       ]
+    },
+    {
+      "id": "mkdir_p_refuses_a_dangling_link_in_its_way",
+      "seq": 601089,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/pmkdangle && ln -s gone /data/pmkdangle/dl && mkdir -p /data/pmkdangle/dl/x; echo rc=$?; ls /data/pmkdangle; rm /data/pmkdangle/dl && rmdir /data/pmkdangle",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\ndl\n",
+        "stderr": "mkdir: cannot create directory '/data/pmkdangle/dl': File exists\n"
+      },
+      "flags": [
+        "p"
+      ]
     }
   ]
 }

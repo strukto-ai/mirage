@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { ByteSpool } from '../../../io/spool.ts'
 import { asyncChain, closeQuietly, primeStream } from '../../../io/stream.ts'
 
 import { respelled } from '../../../utils/key_prefix.ts'
@@ -30,6 +31,7 @@ import {
   type PrimitiveCopy,
   type PrimitiveMove,
   type ReaddirFn,
+  type ReadStreamFn,
   type StatFn,
 } from '../../../types.ts'
 import { UsageError } from '../../errors.ts'
@@ -54,6 +56,7 @@ import {
   fsStrerror,
   isDotWalkError,
   isEacces,
+  isEnoent,
   isRefusal,
   isAborting,
   isEnotdir,
@@ -61,7 +64,8 @@ import {
   isMissingPath,
   strerrorOf,
 } from '../../../errors/fs.ts'
-import { nameLocation, typedLink } from '../utils/links.ts'
+import { nameLocation, stdinLink, typedLink } from '../utils/links.ts'
+import { attachedStat, isStdin, resolveSource, stdinByName } from '../utils/stream.ts'
 import { followedStat } from '../../../view/namespace_view.ts'
 import {
   absentDestError,
@@ -127,6 +131,9 @@ export interface CpFlags {
   noTargetDir: boolean
   dereference: CopyDeref
   preserve: ReadonlySet<string>
+  // A --no-preserve took the mode away: a new copy is made with the default
+  // mode under the umask, not its source's.
+  defaultMode: boolean
   parents: boolean
   link: 'hard' | 'symbolic' | null
   removeDestination: boolean
@@ -179,6 +186,7 @@ export function cpFlags(init: Partial<CpFlags> = {}): CpFlags {
     noTargetDir: init.noTargetDir ?? false,
     dereference: init.dereference ?? 'always',
     preserve: init.preserve ?? new Set(),
+    defaultMode: init.defaultMode ?? false,
     parents: init.parents ?? false,
     link: init.link ?? null,
     removeDestination: init.removeDestination ?? false,
@@ -189,7 +197,9 @@ export function cpFlags(init: Partial<CpFlags> = {}): CpFlags {
 
 // Per-entry overwrite policy shared by cp and mv: the command name for
 // error prefixes, -n, the --update mode, the canonical backup control, the
-// simple-backup suffix and -i's question for one target.
+// simple-backup suffix, -i's question for one target, and what renames a file
+// aside on its own mount for its backup, as GNU's cp does, so the backup keeps
+// its times and mode and the copy makes a new file (none copies it).
 export interface TransferPolicy {
   cmdName: string
   noClobber: boolean
@@ -197,6 +207,7 @@ export interface TransferPolicy {
   backup: string | null
   suffix: string
   ask?: ((target: PathSpec) => Promise<boolean>) | null
+  rename?: ((src: PathSpec, dst: PathSpec) => Promise<void>) | null
 }
 
 /**
@@ -227,12 +238,14 @@ export class Keeper {
   // `keep`: mode, ownership, timestamps and xattr, those asked for; `stat`,
   // the sources' stat; `dispatch`, which sets the attributes; `umask`, the
   // creation mask a new copy's mode is under, null to leave every new copy
-  // as its store makes it.
+  // as its store makes it; `defaultMode`, a new copy is owed the default mode
+  // under the umask, not its source's (--no-preserve=mode).
   constructor(
     readonly keep: ReadonlySet<string>,
     readonly stat: StatFn,
     readonly dispatch: DispatchFn,
     readonly umask: number | null = null,
+    readonly defaultMode = false,
   ) {}
 
   /**
@@ -252,9 +265,13 @@ export class Keeper {
     let mode: number
     try {
       const info = await this.stat(src)
-      if (info.mode === null) return
-      mode = info.mode & 0o777 & ~this.umask
-      const shown = info.type === FileType.DIRECTORY ? DEFAULT_DIR_MODE : DEFAULT_FILE_MODE
+      const isDir = info.type === FileType.DIRECTORY
+      let bits: number
+      if (this.defaultMode) bits = isDir ? 0o777 : 0o666
+      else if (info.mode === null) return
+      else bits = info.mode
+      mode = bits & 0o777 & ~this.umask
+      const shown = isDir ? DEFAULT_DIR_MODE : DEFAULT_FILE_MODE
       if (mode === shown || (!made && (await pathExists(this.stat, dst)))) return
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -438,8 +455,11 @@ export async function madeParents(
     )
     const { exists, isDir } = await entryKind(stat, made)
     if (isDir || strategy.mkdir === undefined) continue
+    if (exists) {
+      errors.push(`cp: '${named}' exists but is not a directory`)
+      return false
+    }
     try {
-      if (exists) throw Object.assign(new Error('File exists'), { code: 'EEXIST' })
       await strategy.mkdir(made)
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -469,7 +489,10 @@ export function relativeLinkError(src: PathSpec, target: PathSpec): string | nul
  * typed. The link goes at the destination's own name, a link standing there
  * included, once the overwrite gates, a backup and --remove-destination have
  * run; a file still at the name stays, with `File exists`, unless -f replaces
- * it. Mirrors Python's `symlinked`.
+ * it. -v names the link before it is made, so a refused one is named too, and
+ * a relative source is refused only into a directory that exists: into a
+ * missing one the link itself fails (coreutils 9.7). Mirrors Python's
+ * `symlinked`.
  */
 export async function symlinked(
   dispatch: DispatchFn,
@@ -483,7 +506,8 @@ export async function symlinked(
   lines: string[] | undefined,
 ): Promise<void> {
   const refusal = relativeLinkError(src, target)
-  if (refusal !== null) {
+  if (refusal !== null && (await isDirectory(stat, PathSpec.fromStrPath(target.directory)))) {
+    lines?.push(transferLine(src, target, null))
     errors.push(refusal)
     return
   }
@@ -510,6 +534,7 @@ export async function symlinked(
   ) {
     return
   }
+  lines?.push(transferLine(src, target, backup))
   try {
     if (await pathExists(stat, name)) {
       if (!flags.force) throw Object.assign(new Error('File exists'), { code: 'EEXIST' })
@@ -521,9 +546,7 @@ export async function symlinked(
     errors.push(
       `cp: cannot create symbolic link '${target.rawPath}' to '${src.rawPath}': ${String(fsStrerror(err))}`,
     )
-    return
   }
-  lines?.push(transferLine(src, target, backup))
 }
 
 /**
@@ -620,24 +643,50 @@ export async function removedFirst(
 }
 
 /**
- * Refuse a -l copy whose hard link would leave its source's mount, as link(2)
- * does with EXDEV; false for one that stays. GNU's order, pinned on coreutils
- * 9.7 over a tmpfs: -n and --update have skipped already,
+ * Refuse a -l copy that link(2) would refuse; false for one that goes ahead.
+ *
+ * A link that would leave its source's mount is EXDEV. GNU's order, pinned on
+ * coreutils 9.7 over a tmpfs: -n and --update have skipped already,
  * --remove-destination removes the name first, an occupied name is `File
  * exists` unless -f, -i or -b got past it (none of them touches it), and -v
- * names the copy before the refusal. Mirrors Python's `hard_link_refused`.
+ * names the copy before the refusal.
+ *
+ * On one mount a taken name, a link standing there included, is `File
+ * exists`, unless -i, -b or --remove-destination deal with it, or -f, which
+ * removes it first, a link itself rather than what it leads to (coreutils
+ * 9.7). Mirage keeps no hard links, so a name an earlier -l copy made is
+ * taken too, where GNU finds the source's own inode there and says nothing.
+ * Mirrors Python's `hard_link_refused`.
  */
 export async function hardLinkRefused(
   flags: CpFlags,
-  deviceOf: (path: string) => string,
+  deviceOf: ((path: string) => string) | null,
   stat: StatFn,
   unlink: ((path: PathSpec) => Promise<void>) | null,
+  free: ((path: PathSpec) => Promise<void>) | null,
   errors: string[],
   lines: string[] | undefined,
   src: PathSpec,
   dst: PathSpec,
 ): Promise<boolean> {
-  if (flags.link !== 'hard' || deviceOf(src.virtual) === deviceOf(dst.virtual)) return false
+  if (flags.link !== 'hard') return false
+  if (deviceOf === null || deviceOf(src.virtual) === deviceOf(dst.virtual)) {
+    if (
+      unlink !== null ||
+      flags.interactive ||
+      backupDisplaces(flags.backup) ||
+      !(await pathExists(stat, dst))
+    ) {
+      return false
+    }
+    if (flags.force && free !== null)
+      return !(await removedFirst(free, stat, dst, errors, undefined))
+    lines?.push(transferLine(src, dst, null))
+    errors.push(
+      `cp: cannot create hard link '${dst.rawPath}' to '${src.rawPath}': ${posixPhrase('EEXIST')}`,
+    )
+    return true
+  }
   let why: FsCondition = 'EXDEV'
   if (unlink !== null) {
     if (!(await removedFirst(unlink, stat, dst, errors, lines))) return true
@@ -788,6 +837,19 @@ export function preserved(fl: FlagView): ReadonlySet<string> {
   return kept
 }
 
+/**
+ * Whether a --no-preserve named the mode, so a new copy takes the default mode
+ * under the umask rather than its source's (GNU). Mirrors Python's
+ * `mode_dropped`.
+ */
+export function modeDropped(fl: FlagView): boolean {
+  return fl
+    .occurrences('no_preserve')
+    .some(
+      ([, value]) => typeof value === 'string' && attrWords('--no-preserve', value)[0].has('mode'),
+    )
+}
+
 export function parseFlags(fl: FlagView): CpFlags {
   if (fl.asBool('link') && fl.asBool('symbolic_link')) {
     throw new UsageError(`cp: cannot make both hard and symbolic links\n${usageHint('cp')}`, 1)
@@ -824,6 +886,7 @@ export function parseFlags(fl: FlagView): CpFlags {
     noTargetDir,
     dereference,
     preserve: preserved(fl),
+    defaultMode: !preserved(fl).has('mode') && modeDropped(fl),
     parents: fl.asBool('parents'),
     link: fl.asBool('symbolic_link') ? 'symbolic' : fl.asBool('link') ? 'hard' : null,
     removeDestination: fl.asBool('remove_destination'),
@@ -896,6 +959,48 @@ export function linkName(copies: TransferLinks, target: PathSpec): PathSpec | nu
   })
 }
 
+/**
+ * What backs up a link standing at a tree entry's destination: a rename of the
+ * link itself, as GNU's backup moves the name aside (coreutils 9.7); null
+ * where no link stands there. Mirrors Python's `link_mover`.
+ */
+export function linkMover(copies: TransferLinks | undefined, path: PathSpec): NativeMove | null {
+  if (copies?.links.statAt(path.virtual) == null) return null
+  return { rename: (a: PathSpec, b: PathSpec) => renameLink(copies, a, b) }
+}
+
+/**
+ * GNU's refusal of a tree entry whose destination holds a link the copy would
+ * write through: one leading back to the entry is the same file, and one
+ * leading nowhere is not written through, -v naming the copy first; null where
+ * the copy goes ahead (coreutils 9.7). A copy that meets the name rather than
+ * writing through it, a -l link, a backup or --remove-destination, deals with
+ * the link itself and is never refused here. Mirrors Python's
+ * `link_in_the_way`.
+ */
+export async function linkInTheWay(
+  copies: TransferLinks | undefined,
+  entry: PathSpec,
+  entryDst: PathSpec,
+  meetsName: boolean,
+  lines: string[] | undefined,
+): Promise<string | null> {
+  if (meetsName || copies?.links.statAt(entryDst.virtual) == null) return null
+  if (copies.links.resolve(entryDst.virtual) === copies.links.resolve(entry.virtual)) {
+    return sameFileError('cp', entry, entryDst)
+  }
+  try {
+    if ((await copies.links.targetStat(entryDst.virtual)) !== null) return null
+  } catch (err) {
+    // A target it may not stat leads somewhere: the copy's own gates meet the
+    // refusal and name it.
+    if (!isFsError(err)) throw err
+    return null
+  }
+  lines?.push(transferLine(entry, entryDst, null))
+  return `cp: not writing through dangling symlink '${entryDst.rawPath}'`
+}
+
 /** Copy a symlink through the shared overwrite and backup policy. */
 export async function makeLink(
   copies: TransferLinks,
@@ -913,8 +1018,12 @@ export async function makeLink(
   const targetLink = copies.links.statAt(target.virtual)
   const there = targetLink ?? (await entryAt(copies.dispatch, target))
   if (there?.type === FileType.DIRECTORY) {
+    // A backup moves no directory aside, so the link's own create meets it
+    // (coreutils 9.7).
     errors.push(
-      `${policy.cmdName}: cannot overwrite directory '${target.rawPath}' with non-directory`,
+      backupDisplaces(policy.backup)
+        ? `${policy.cmdName}: cannot create symbolic link '${target.rawPath}': ${posixPhrase('EEXIST')}`
+        : typeMismatchError(policy.cmdName, src, target, false),
     )
     return false
   }
@@ -1030,7 +1139,12 @@ export async function copyTreeLinks(
       continue
     }
     const inside = rstripSlash(resolved) || '/'
-    if ([...seen, base].some((d) => d === inside || d.startsWith(`${rstripSlash(inside)}/`))) {
+    // A link into a directory it stands below, or into one being copied above
+    // this tree, leads back into the copy.
+    if (
+      virtual.startsWith(`${rstripSlash(inside)}/`) ||
+      [...seen, base].some((d) => d === inside || d.startsWith(`${rstripSlash(inside)}/`))
+    ) {
       errors.push(`cp: cannot copy cyclic symbolic link '${shown}'`)
       continue
     }
@@ -1420,12 +1534,22 @@ async function duplicateForBackup(
   backup: PathSpec,
   errors: string[],
   cmdName: string,
+  rename: ((src: PathSpec, dst: PathSpec) => Promise<void>) | null = null,
 ): Promise<boolean> {
   if ('rename' in strategy) {
     await strategy.rename(target, backup)
     return true
   }
   const targetIsDir = await isDirectory(stat, target)
+  if (rename !== null && !targetIsDir) {
+    try {
+      await rename(target, backup)
+      return true
+    } catch (err) {
+      const why = classify(err)
+      if (why !== 'ENOTSUP' && why !== 'EXDEV') throw err
+    }
+  }
   if ('read' in strategy) {
     if (!targetIsDir) {
       const data = await primeStream(strategy.read(target))
@@ -1487,7 +1611,11 @@ export async function makeBackup(
   src?: PathSpec,
 ): Promise<{ backup: PathSpec | null; ok: boolean }> {
   if (policy.backup === null) return { backup: null, ok: true }
-  if (!(await pathExists(stat, target))) return { backup: null, ok: true }
+  // A link standing at the name is backed up too, one leading nowhere
+  // included, which a stat that follows links misses.
+  if (!(await pathExists(stat, target)) && copies?.links.statAt(target.virtual) == null) {
+    return { backup: null, ok: true }
+  }
   let backup: PathSpec | null
   try {
     // A failed version scan must not degrade to `.~1~`/the simple suffix:
@@ -1520,7 +1648,15 @@ export async function makeBackup(
       await copies.dispatch('unlink', backup)
       removedLink = true
     }
-    made = await duplicateForBackup(strategy, stat, target, backup, errors, policy.cmdName)
+    made = await duplicateForBackup(
+      strategy,
+      stat,
+      target,
+      backup,
+      errors,
+      policy.cmdName,
+      policy.rename ?? null,
+    )
   } catch (err) {
     if (!isFsError(err)) throw err
     errors.push(`${policy.cmdName}: cannot backup '${target.rawPath}': ${String(fsStrerror(err))}`)
@@ -1561,7 +1697,7 @@ async function debugLine(
   return [`copy offload: ${offload}, reflink: unsupported, sparse detection: no`]
 }
 
-function transferLine(
+export function transferLine(
   src: PathSpec,
   target: PathSpec,
   backup: PathSpec | null,
@@ -1834,6 +1970,9 @@ export async function copyEntries(
     // Under --remove-destination, what removes a file standing at an entry's
     // destination first.
     removeFirst?: ((path: PathSpec) => Promise<void>) | null
+    // Under -f, what removes a file at an entry's destination the copy may
+    // not open (transferFile).
+    removeRefused?: ((path: PathSpec) => Promise<void>) | null
     // Under --attributes-only, what moves a destination aside for its backup.
     aside?: NativeMove | null
     // What follows each copied file's verbose line, --debug's report.
@@ -1915,6 +2054,24 @@ export async function copyEntries(
       if (errors.length > errorCount) copiedAll = false
       continue
     }
+    const frees =
+      (opts.removeFirst ?? null) !== null ||
+      (opts.policy !== undefined && backupDisplaces(opts.policy.backup))
+    const standing =
+      cmdName === 'cp'
+        ? await linkInTheWay(
+            opts.copies,
+            entrySpec,
+            entryDstSpec,
+            opts.refuseLink != null || frees,
+            opts.lines,
+          )
+        : null
+    if (standing !== null) {
+      errors.push(standing)
+      copiedAll = false
+      continue
+    }
     const errorCount = errors.length
     if (
       opts.policy !== undefined &&
@@ -1954,7 +2111,7 @@ export async function copyEntries(
     if (opts.policy !== undefined) {
       const made = await makeBackup(
         opts.policy,
-        opts.aside ?? strategy,
+        (cmdName === 'cp' ? linkMover(opts.copies, entryDstSpec) : null) ?? opts.aside ?? strategy,
         stat,
         strategy.readdir,
         entryDstSpec,
@@ -1978,7 +2135,16 @@ export async function copyEntries(
     }
     opts.lines?.push(transferLine(entrySpec, entryDstSpec, backup, cmdName))
     await opts.keeper?.prepare(entrySpec, entryDstSpec)
-    if (!(await transferFile(strategy, entrySpec, entryDstSpec, cmdName, errors))) {
+    if (
+      !(await transferFile(
+        strategy,
+        entrySpec,
+        entryDstSpec,
+        cmdName,
+        errors,
+        opts.removeRefused ?? null,
+      ))
+    ) {
       copiedAll = false
       continue
     }
@@ -2002,13 +2168,10 @@ function copyFailed(cmdName: string, src: PathSpec, dst: PathSpec, err: unknown)
 
 /**
  * Copy one file between the strategy's mounts, reporting a failure in GNU's
- * words; false when it failed. A store-to-store copy goes first where the
- * strategy has one: the destination's store copies from the source's without
- * the bytes passing through mirage. EXDEV from it says the stores cannot, as
- * ENOTSUP does from a store with no copy of its own, and a declined walk says
- * a hide or rule wants the copy made by parts; either way
- * the bytes move through a read and a write, the file materialized in
- * between. Mirrors Python's transfer_file.
+ * words; false when it failed. Under -f a file at `dst` the copy may not open
+ * is removed (`removeRefused`) and the copy tried once more, as GNU does; a file it
+ * cannot remove is named so, and with nothing there the refusal stands.
+ * Mirrors Python's transfer_file.
  */
 export async function transferFile(
   strategy: PrimitiveCopy | PrimitiveMove,
@@ -2016,21 +2179,104 @@ export async function transferFile(
   dst: PathSpec,
   cmdName: string,
   errors: string[],
+  removeRefused: ((path: PathSpec) => Promise<void>) | null = null,
 ): Promise<boolean> {
+  // Standard input reads once, so the second try is given again what the
+  // first took of it and reads on from there.
+  const spool = removeRefused !== null && isStdin(src, false) ? new ByteSpool() : null
+  const live = spool === null ? null : strategy.read(src)[Symbol.asyncIterator]()
+  const tried =
+    spool === null || live === null ? strategy : { ...strategy, read: () => held(spool, live) }
+  const said: string[] = []
+  try {
+    const [landed, refused] = await transferOnce(tried, src, dst, cmdName, said)
+    if (landed) return true
+    if (!(await removedForRetry(removeRefused, dst, refused, cmdName, errors, said))) return false
+    return await transferFile(tried, src, dst, cmdName, errors)
+  } finally {
+    await live?.return?.()
+    await spool?.close()
+  }
+}
+
+/** What an earlier read took of `live`, then `live` from where that read
+ * left it. Each piece is kept in `spool` as it is handed on, so the source is
+ * read as it arrives, and once: a read that stops leaves `live` open for the
+ * next, which a `for await` over it would close. Mirrors Python's _held. */
+async function* held(
+  spool: ByteSpool,
+  live: AsyncIterator<Uint8Array>,
+): AsyncGenerator<Uint8Array> {
+  yield* spool.stream()
+  for (;;) {
+    const next = await live.next()
+    if (next.done === true) return
+    await spool.append(next.value)
+    yield next.value
+  }
+}
+
+/**
+ * Whether -f removed a file at `dst` the copy was refused, so the copy goes
+ * again; otherwise the failure is reported: the copy's own lines, or GNU's
+ * `cannot remove` when the file stays. Mirrors Python's _removed_for_retry.
+ */
+async function removedForRetry(
+  removeRefused: ((path: PathSpec) => Promise<void>) | null,
+  dst: PathSpec,
+  refused: unknown,
+  cmdName: string,
+  errors: string[],
+  said: readonly string[],
+): Promise<boolean> {
+  const why = refused === null ? null : classify(refused)
+  if (removeRefused === null || (why !== 'EACCES' && why !== 'EPERM')) {
+    errors.push(...said)
+    return false
+  }
+  try {
+    await removeRefused(dst)
+  } catch (err) {
+    if (!isFsError(err)) throw err
+    if (isEnoent(err)) errors.push(...said)
+    else errors.push(`${cmdName}: cannot remove '${dst.rawPath}': ${String(fsStrerror(err))}`)
+    return false
+  }
+  return true
+}
+
+/**
+ * One try at copying a file between the strategy's mounts: whether it landed,
+ * and the refusal of the destination when that is why not. A store-to-store
+ * copy goes first where the strategy has one: the destination's store copies
+ * from the source's without the bytes passing through mirage. EXDEV from it
+ * says the stores cannot, as ENOTSUP does from a store with no copy of its
+ * own, and a declined walk says a hide or rule wants the copy made by parts;
+ * either way the bytes move through a read and a write, the file
+ * materialized in between. Mirrors Python's _transfer_once.
+ */
+async function transferOnce(
+  strategy: PrimitiveCopy | PrimitiveMove,
+  src: PathSpec,
+  dst: PathSpec,
+  cmdName: string,
+  errors: string[],
+): Promise<[boolean, unknown]> {
   if (strategy.copy !== undefined) {
     try {
       await strategy.copy(src, dst)
-      return true
+      return [true, null]
     } catch (err) {
       const cannot = classify(err) === 'EXDEV' || classify(err) === 'ENOTSUP'
       if ((err as Partial<WalkDeclinedError>).declined !== true && !cannot) {
         if (!isFsError(err)) throw err
         errors.push(copyFailed(cmdName, src, dst, err))
-        return false
+        const theirs = (err as { virtualPath?: string }).virtualPath === src.virtual
+        return [false, theirs ? null : err]
       }
     }
   }
-  return copying(async () => {
+  return copying(async (): Promise<[boolean, unknown]> => {
     let data: ByteSource
     const reading = { failed: false }
     try {
@@ -2042,7 +2288,7 @@ export async function transferFile(
       errors.push(
         `${cmdName}: cannot open '${src.rawPath}' for reading: ${String(fsStrerror(err))}`,
       )
-      return false
+      return [false, null]
     }
     try {
       await strategy.write(dst, data)
@@ -2053,12 +2299,25 @@ export async function transferFile(
           ? `${cmdName}: error reading '${src.rawPath}': ${String(fsStrerror(err))}`
           : `${cmdName}: cannot create regular file '${dst.rawPath}': ${String(fsStrerror(err))}`,
       )
-      return false
+      return [false, reading.failed ? null : err]
     } finally {
       await closeQuietly(data)
     }
-    return true
+    return [true, null]
   })
+}
+
+/**
+ * A source's bytes, standard input's for one naming it, as open(2) of its
+ * link opens what the descriptor has open. Mirrors Python's _attached_read.
+ */
+function attachedRead(
+  read: ReadStreamFn,
+  stdin: ByteSource | null,
+  path: PathSpec,
+): AsyncIterable<Uint8Array> {
+  if (!isStdin(path, false)) return read(path)
+  return stdinByName(stdin, path) ?? resolveSource(stdin)
 }
 
 // Copy sources to a destination, fanning out into a directory. NativeCopy
@@ -2098,6 +2357,23 @@ export async function cpGeneric(
 ): Promise<[ByteSource | null, IOResult]> {
   const keyOf = backendKey ?? backendKeyDefault
   const [sources, dst] = splitOperands('cp', paths, flags.targetDir, flags.noTargetDir)
+  if (
+    isPrimitiveCopy(strategy) &&
+    flags.dereference !== 'never' &&
+    sources.some((src) => isStdin(src, false))
+  ) {
+    // A source naming standard input copies what the descriptor has open,
+    // its bytes read off the descriptor, never store to store.
+    const attached = stdin ?? null
+    const backendRead = strategy.read
+    stat = attachedStat(stat, attached)
+    strategy = {
+      write: strategy.write,
+      mkdir: strategy.mkdir,
+      readdir: strategy.readdir,
+      read: (path) => attachedRead(backendRead, attached, path),
+    }
+  }
   const toDest = destStat(stat, copies)
   let dstIsDir: boolean
   let dstExists: boolean
@@ -2139,7 +2415,9 @@ export async function cpGeneric(
     ),
   )
   const keeper =
-    dispatch !== undefined ? new Keeper(kept, stat, dispatch, umask ?? sessionUmask()) : null
+    dispatch !== undefined
+      ? new Keeper(kept, stat, dispatch, umask ?? sessionUmask(), flags.defaultMode)
+      : null
   if (flags.attributesOnly && dispatch !== undefined) {
     strategy = attributesOnly(strategy, stat, dispatch)
     // What the relay copies where a link leads off the copy's mount moves no
@@ -2162,6 +2440,8 @@ export async function cpGeneric(
     flags.removeDestination && dispatch !== undefined
       ? (path: PathSpec) => unlinked(dispatch, path)
       : null
+  const removeRefused =
+    flags.force && dispatch !== undefined ? (path: PathSpec) => unlinked(dispatch, path) : null
   const errors: string[] = []
   const accepted: string[] = []
   const policy: TransferPolicy = {
@@ -2171,6 +2451,7 @@ export async function cpGeneric(
     backup: flags.backup,
     suffix: flags.suffix,
     ask: flags.interactive ? prompter('cp', stdin ?? null, errors, accepted) : null,
+    rename: dispatch !== undefined ? (src, dst) => renamed(dispatch, src, dst) : null,
   }
   const perEntryNative =
     flags.noClobber ||
@@ -2181,13 +2462,14 @@ export async function cpGeneric(
     unlink !== null
   const lines: string[] = []
   const refuseLink =
-    deviceOf !== undefined && flags.link === 'hard'
+    flags.link === 'hard'
       ? (src: PathSpec, dst: PathSpec): Promise<boolean> =>
           hardLinkRefused(
             flags,
-            deviceOf,
+            deviceOf ?? null,
             stat,
             unlink,
+            dispatch !== undefined ? (path: PathSpec) => unlinked(dispatch, path) : null,
             errors,
             flags.verbose ? lines : undefined,
             src,
@@ -2209,9 +2491,11 @@ export async function cpGeneric(
     : copyTargets(sources, dst, dstIsDir, dstExists, dstErr, '.')
   for (const [src, dest] of pairs) {
     let target = dest
+    // /dev/stdin is Linux's link to the descriptor, which no store holds, so
+    // the policy copies it as it does a namespace link.
     const link =
       copies !== undefined && flags.dereference === 'never'
-        ? typedLink(copies.links, src, copies.cwd)
+        ? (typedLink(copies.links, src, copies.cwd) ?? stdinLink(src, stdin ?? null))
         : null
     if (copies !== undefined && link !== null) {
       // The router followed the operand, but the policy copies the link
@@ -2283,6 +2567,11 @@ export async function cpGeneric(
       errors.push(typeMismatchError('cp', src, target, false))
       continue
     }
+    if (flags.link !== null && copies !== undefined && !srcIsDir) {
+      // A link or a hard link is made at the name, so a link standing there
+      // is a taken name rather than what it leads to.
+      target = linkName(copies, target) ?? target
+    }
     if (
       keyOf(src) === keyOf(target) &&
       !(
@@ -2294,8 +2583,35 @@ export async function cpGeneric(
       // A file is already its own hard link (coreutils 9.7: `cp -l f f` says
       // nothing). A link to the source standing at the name is no such file
       // where a backup moves it aside or --remove-destination removes it: the
-      // copy then lands there.
-      if (flags.link !== 'hard' || srcIsDir) errors.push(sameFileError('cp', src, target))
+      // copy then lands there. -n and --update=none skip the name before it
+      // is compared, and --update=none-fail refuses it.
+      if (flags.noClobber || flags.update === 'none' || flags.update === 'none-fail') {
+        await overwriteGate(policy, stat, src, target, errors)
+      } else if (
+        flags.force &&
+        backupDisplaces(flags.backup) &&
+        flags.link === null &&
+        srcKind === FileType.FILE &&
+        src.rawPath === target.rawPath
+      ) {
+        // The manual's special case: with --force and --backup, a regular file
+        // named as its own destination is backed up, a copy, since the file
+        // stays where it is.
+        const made = await makeBackup(
+          { ...policy, rename: null },
+          strategy,
+          stat,
+          versionReaddir,
+          src,
+          errors,
+          copies,
+        )
+        if (made.ok && made.backup !== null && flags.verbose) {
+          lines.push(transferLine(src, made.backup, null))
+        }
+      } else if (flags.link !== 'hard' || srcIsDir) {
+        errors.push(sameFileError('cp', src, target))
+      }
       continue
     }
     // GNU copies a directory into its own subtree too: everything but the
@@ -2375,10 +2691,16 @@ export async function cpGeneric(
       // A backup moves, and --remove-destination removes, a dangling link
       // itself, and the copy then lands at its name.
       target = displaced
-    } else if (!targetExists && linkAt !== undefined && linkAt(target) !== null) {
+    } else if (
+      !targetExists &&
+      flags.link !== 'hard' &&
+      linkAt !== undefined &&
+      linkAt(target) !== null
+    ) {
       // A dangling link: the stat followed it to nothing, but the name is
       // taken. The reference will not create the file it points at (POSIX
-      // would), and the link is a non-directory to a tree.
+      // would), and the link is a non-directory to a tree. A hard link meets
+      // the taken name instead.
       if (srcIsDir) {
         errors.push(typeMismatchError('cp', src, target, true))
         continue
@@ -2444,6 +2766,7 @@ export async function cpGeneric(
           aside,
           copiedLines: await debugLine(flags, strategy, stat, src),
           refuseLink,
+          removeRefused,
         })
         if (copies !== undefined) {
           await copyTreeLinks(
@@ -2540,6 +2863,17 @@ export async function cpGeneric(
         const dstMount = dstBase + entryMount.slice(srcBase.length)
         const entry = spelledFrom(PathSpec.fromStrPath(entryMount), src)
         const entryDst = spelledFrom(PathSpec.fromStrPath(dstMount), target)
+        const standing = await linkInTheWay(
+          copies,
+          entry,
+          entryDst,
+          refuseLink !== null || unlink !== null || backupDisplaces(flags.backup),
+          flags.verbose ? lines : undefined,
+        )
+        if (standing !== null) {
+          errors.push(standing)
+          continue
+        }
         if (!(await overwriteGate(policy, stat, entry, entryDst, errors, copies))) continue
         if (
           mirrored.made !== null &&
@@ -2549,9 +2883,10 @@ export async function cpGeneric(
           errors.push(ontoDirectory('cp', entry, entryDst, flags.backup))
           continue
         }
+        if (refuseLink !== null && (await refuseLink(entry, entryDst))) continue
         const made = await makeBackup(
           policy,
-          aside ?? strategy,
+          linkMover(copies, entryDst) ?? aside ?? strategy,
           stat,
           versionReaddir,
           entryDst,
@@ -2639,14 +2974,25 @@ export async function cpGeneric(
     if (flags.verbose) lines.push(transferLine(src, target, made.backup))
     await keeper?.prepare(src, target)
     if (isPrimitiveCopy(copier)) {
-      if (!(await transferFile(copier, src, target, 'cp', errors))) continue
+      if (!(await transferFile(copier, src, target, 'cp', errors, removeRefused))) continue
     } else {
       try {
         await copyEntry(copier, copies, src, target)
       } catch (err) {
         if (!isFsError(err)) throw err
-        errors.push(copyFailed('cp', src, target, err))
-        continue
+        const theirs = (err as { virtualPath?: string }).virtualPath === src.virtual
+        const said = [copyFailed('cp', src, target, err)]
+        if (
+          !(await removedForRetry(removeRefused, target, theirs ? null : err, 'cp', errors, said))
+        )
+          continue
+        try {
+          await copyEntry(copier, copies, src, target)
+        } catch (again) {
+          if (!isFsError(again)) throw again
+          errors.push(copyFailed('cp', src, target, again))
+          continue
+        }
       }
     }
     lines.push(...(await debugLine(flags, copier, stat, src)))

@@ -22,6 +22,7 @@ import { BaseVFS } from '../../../../vfs/base.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 import { parseGroup, parseOwner, parseTouchStamp, walkOwned } from './metadata.ts'
+import { FaultRAM } from '../../../../test-utils.ts'
 
 describe('parseOwner', () => {
   it('parses owner and group forms against the user database', () => {
@@ -829,4 +830,56 @@ it('keeps every link below a root it was refused to list', async () => {
   )
   expect(owned).toEqual([])
   expect(walked[0]?.[2]).not.toBeNull()
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_touch.py.
+it.each([
+  [
+    [
+      ['write', '/d/g', 'EACCES'],
+      ['create', '/d/g', 'EACCES'],
+    ],
+    'mkdir d; touch d/g; echo rc=$?',
+    'rc=1\n',
+    "touch: cannot touch 'd/g': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['create', '/d/n', 'EACCES'],
+      ['write', '/d/n', 'EACCES'],
+    ],
+    'mkdir d; touch -c d/n; echo rc=$?',
+    'rc=0\n',
+    '',
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; touch d/e; echo rc=$?',
+    'rc=1\n',
+    "touch: cannot touch 'd/e': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

@@ -20,13 +20,15 @@ from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint, word_refusal_error
 from mirage.commands.spec.word_choice import WordMatch, match_word
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import fs_strerror
+from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME, fs_error_line
-from mirage.io.types import ByteSource, IOResult, PathRecord
+from mirage.errors.types import BadDescriptorError
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.types import ByteSource, IOResult, PathRecord, SizedInput
 from mirage.rs import run_stream
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view, decode_text, encode_text
-from mirage.types import JsonValue, PathSpec, PolymorphicReadFn
+from mirage.types import FileType, JsonValue, PathSpec, PolymorphicReadFn
 from mirage.utils.quote import shell_quote, shell_quote_always
 
 # The --total words in GNU's order, which is both the accepted set and
@@ -88,6 +90,9 @@ class WCCounts:
 
 
 WCRow: TypeAlias = tuple[WCCounts, str | None]
+
+# How wc names the standard input it reads for want of an operand.
+_STDIN_NAME = "standard input"
 
 
 async def wc(
@@ -154,18 +159,35 @@ def _selected_values(
     return values
 
 
+async def stdin_size(stdin: ByteSource | None) -> int | None:
+    """The size of the regular file standard input was redirected from,
+    None for a pipe, a device or anything else.
+
+    Args:
+        stdin (ByteSource | None): the command's standard input.
+    """
+    fstat = (
+        stdin.fstat if isinstance(stdin, (SizedInput, SharedInput)) else None
+    )
+    found = None if fstat is None else await fstat()
+    if found is None or found.type is not FileType.FILE:
+        return None
+    return found.size
+
+
 def number_width(sizes: list[int | None], operands: int, counts: int) -> int:
     """GNU wc's column width, which it takes from the operands.
 
     One operand, or stdin, shown with one count prints unpadded. Otherwise
     the width is the digits of the regular files' total size, and at least
     7 once any operand is a stream or a directory, whose size GNU cannot
-    know (coreutils 9.7). A redirected file reaches mirage as a stream, so
-    ``wc < file`` pads to 7 where GNU pads to the file's size.
+    know (coreutils 9.7). Standard input redirected from a regular file
+    counts by that file's size, as GNU reads it off ``fstat``; one never
+    open (``<&-``) fails that fstat and sizes nothing.
 
     Args:
-        sizes (list[int | None]): per operand that opened, a regular
-            file's size, or None for a stream or a directory.
+        sizes (list[int | None]): per operand whose fstat answered, a
+            regular file's size, or None for a stream or a directory.
         operands (int): the operands given, 1 for stdin.
         counts (int): the columns each row shows.
     """
@@ -302,6 +324,7 @@ async def format_multi(
     size_of: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     stat_size: Callable[[PathSpec], Awaitable[int | None]] | None = None,
     listed_from: str | None = None,
+    stdin_size: int | None = None,
 ) -> tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]:
     """Format wc output for multiple already-resolved paths.
 
@@ -338,6 +361,9 @@ async def format_multi(
         listed_from (str | None): the ``--files0-from`` list the paths
             were read from, as typed (``-`` for stdin), which names an
             empty entry by its number and pads nothing when it is stdin.
+        stdin_size (int | None): the size of the regular file standard
+            input was redirected from, which sizes a ``-`` row as a named
+            file's size does; None for a stream.
 
     Returns:
         tuple[bytes, list[tuple[int, bytes]], list[PathRecord]]: Encoded
@@ -404,12 +430,15 @@ async def format_multi(
                 if inspect.isawaitable(source):
                     source = await source
                 counts = await wc(source, flags=flags)
-        except IsADirectoryError as exc:
+        except (IsADirectoryError, BadDescriptorError) as exc:
             # GNU opens a directory and fails only to read it, so it prints
-            # a row of zeros, then the error, and pads as for a stream.
+            # a row of zeros, then the error, and pads as for a stream; a
+            # standard input never open fails its fstat too, so it sizes
+            # nothing.
             rows.append((WCCounts(), path.raw_path))
             named.append((path, run))
-            sizes.append(None)
+            if not is_unopened(exc):
+                sizes.append(None)
             notes.append(
                 (len(rows), encode_text(fs_error_line("wc", path, exc)))
             )
@@ -422,7 +451,7 @@ async def format_multi(
         rows.append((counts, path.raw_path))
         named.append((path, run))
         sizes.append(
-            None
+            stdin_size
             if is_stdin(path)
             else known
             if found is not None
@@ -497,7 +526,7 @@ async def _listed(
     label = source.raw_path if source.raw_path is not None else source.virtual
     try:
         names = await listed_names(source, stream)
-    except IsADirectoryError as exc:
+    except (IsADirectoryError, BadDescriptorError) as exc:
         line = f"wc: {shell_quote(label)}: read error: {fs_strerror(exc)}\n"
         return IOResult(exit_code=1, stderr=encode_text(line))
     except FS_ERRORS as exc:
@@ -586,12 +615,30 @@ async def wc_generic(
             size_of=size_of,
             stat_size=stat_size,
             listed_from=listed_from,
+            stdin_size=(
+                await stdin_size(ctx.stdin)
+                if any(is_stdin(path) for path in paths)
+                else None
+            ),
         )
         io = IOResult(exit_code=1 if notes else 0)
         io.records = records
         return at_offsets(body, notes, io), io
     source = resolve_source(ctx.stdin)
-    counts = await wc(source, flags=parsed)
+    io = IOResult()
+    sizes = [await stdin_size(ctx.stdin)]
+    try:
+        counts = await wc(source, flags=parsed)
+    except (IsADirectoryError, BadDescriptorError) as exc:
+        if is_unopened(exc):
+            sizes = []
+        # GNU opens standard input and fails only to read it: a row of
+        # zeros, and the error naming it as standard input.
+        counts = WCCounts()
+        io = IOResult(
+            exit_code=1,
+            stderr=encode_text(fs_error_line("wc", _STDIN_NAME, exc)),
+        )
     if parsed.total == "only":
         values = _selected_values(
             counts,
@@ -602,7 +649,7 @@ async def wc_generic(
             max_line_length=parsed.max_line_length,
         )
         line = " ".join(str(value) for value in values) + "\n"
-        return encode_text(line), IOResult()
+        return encode_text(line), io
     rows: list[WCRow] = [(counts, None)]
     if parsed.total == "always":
         rows.append((counts, "total"))
@@ -613,6 +660,6 @@ async def wc_generic(
         bytes_=parsed.bytes_,
         chars=parsed.chars,
         max_line_length=parsed.max_line_length,
-        width=number_width([None], 1, shown_counts(parsed)),
+        width=number_width(sizes, 1, shown_counts(parsed)),
     )
-    return format_records(rendered), IOResult()
+    return format_records(rendered), io

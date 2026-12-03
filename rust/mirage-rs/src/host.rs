@@ -49,6 +49,9 @@ pub(crate) struct Host {
     writers: HashMap<String, Writer>,
     pub(crate) out: Vec<u8>,
     pub(crate) err: Vec<u8>,
+    /// `out` and `err` as one place shows them written: what a step says on
+    /// stderr after the output it wrote, as a host hands both on.
+    pub(crate) merged: Vec<u8>,
     /// How many `drain` calls the stream took.
     pub(crate) drains: usize,
 }
@@ -496,25 +499,57 @@ impl Host {
         }
     }
 
+    /// What a step wrote past `start`, then what it said on stderr, onto
+    /// `merged`.
+    fn said(&mut self, stream: &mut dyn Stream, start: usize) {
+        self.merged.extend_from_slice(&self.out[start..]);
+        let at = self.err.len();
+        stream.take_stderr(&mut self.err);
+        self.merged.extend_from_slice(&self.err[at..]);
+    }
+
+    /// What a stream has written by the time it asks for its second request.
+    pub(crate) fn written_by_second(&mut self, stream: &mut dyn Stream) -> String {
+        let mut out = Vec::new();
+        for second in [false, true] {
+            while stream.busy() {
+                stream.drain(&mut out).expect("drains");
+            }
+            if !second {
+                let mut data = Vec::new();
+                let header = stream.request(&mut data).expect("a request");
+                let (reply, data) = self.serve(&header, data);
+                stream
+                    .respond(reply.to_string().as_bytes(), &data, &mut out)
+                    .expect("answers");
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
     /// Run a stream to its end, serving every request; its status.
     pub(crate) fn drive(&mut self, stream: &mut dyn Stream) -> i32 {
         loop {
             while stream.busy() {
+                let start = self.out.len();
                 stream.drain(&mut self.out).expect("drains");
                 self.drains += 1;
+                self.said(stream, start);
             }
-            stream.take_stderr(&mut self.err);
             let mut data = Vec::new();
             let Some(header) = stream.request(&mut data) else {
                 break;
             };
             let (reply, data) = self.serve(&header, data);
+            let start = self.out.len();
             stream
                 .respond(reply.to_string().as_bytes(), &data, &mut self.out)
                 .expect("answers");
+            self.said(stream, start);
         }
+        let start = self.out.len();
         stream.finish(&mut self.out).expect("finishes");
-        stream.take_stderr(&mut self.err);
+        self.said(stream, start);
         if let Some((held, _)) = self.stdin_fd.take().and_then(|fd| self.inputs.remove(&fd)) {
             self.stdin = held;
         }

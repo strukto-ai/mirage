@@ -1298,6 +1298,7 @@ export class Workspace {
     return Object.freeze({
       ...processes,
       depth: session.processDepth,
+      pid: session.bashPid,
       spawn: (request: SpawnRequest) => {
         processes.checkSpawn()
         const child = session.fork()

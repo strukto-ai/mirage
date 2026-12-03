@@ -103,14 +103,27 @@ def enoent(path: str | PathSpec) -> FileNotFoundError:
     return _stamped(FileNotFoundError, FsCondition.ENOENT, path)
 
 
-def ebadf(path: str | PathSpec) -> BadDescriptorError:
+def ebadf(path: str | PathSpec, unopened: bool = False) -> BadDescriptorError:
     """EBADF: a read from a descriptor that is closed or write-only.
 
     Args:
         path (str | PathSpec): the operand the reader names, ``-`` for
             standard input.
+        unopened (bool): no descriptor was open at all (``<&-``).
     """
-    return _stamped(BadDescriptorError, FsCondition.EBADF, path)
+    exc = _stamped(BadDescriptorError, FsCondition.EBADF, path)
+    exc.unopened = unopened
+    return exc
+
+
+def is_unopened(exc: BaseException) -> bool:
+    """Whether a failure is a read of a descriptor that was never open
+    (``<&-``), whose fstat failed before the read could.
+
+    Args:
+        exc (BaseException): the failure.
+    """
+    return isinstance(exc, BadDescriptorError) and exc.unopened
 
 
 def dot_walk_error(
@@ -140,6 +153,8 @@ def walk_refusal(path: PathSpec) -> DotWalkError:
     """
     if path.walk_error == "ELOOP":
         return dot_walk_error(path.raw_path, FsCondition.ELOOP)
+    if path.walk_error == "ENOTDIR":
+        return dot_walk_error(path.raw_path, FsCondition.ENOTDIR)
     return dot_walk_error(path.raw_path, FsCondition.ENOENT)
 
 

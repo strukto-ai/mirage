@@ -972,7 +972,7 @@ PolicyDecisionKind = Literal["deny", "pending", "failed"]
 
 # What the kernel walk answers for a path it cannot resolve at all: the
 # empty name (POSIX never resolves a null pathname) or a symlink loop.
-WalkErrno = Literal["ENOENT", "ELOOP"]
+WalkErrno = Literal["ENOENT", "ELOOP", "ENOTDIR"]
 
 
 @dataclass(frozen=True, slots=True)

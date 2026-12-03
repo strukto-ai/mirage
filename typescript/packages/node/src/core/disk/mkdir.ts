@@ -20,7 +20,7 @@ import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
 import { norm } from '@struktoai/mirage-core/utils/path'
 import { mkdirComponentError } from './dest.ts'
-import { diskError } from './errors.ts'
+import { diskError, diskWalkError } from './errors.ts'
 import { resolveInside } from './utils.ts'
 
 export async function mkdir(
@@ -35,13 +35,15 @@ export async function mkdir(
     try {
       await fsMkdir(full, { recursive: true })
     } catch (err) {
-      // The kernel names the whole path; GNU names the component it tripped
-      // on, so the chain is walked only now that it is known to be broken.
+      // The kernel names the whole path for ENOTDIR; GNU names the component
+      // it tripped on, so the chain is walked only now that it is known to be
+      // broken. Any other failure names the parent it could not make, which
+      // GNU quotes too (`cannot create directory 'd/e'`).
       const named =
         (err as NodeJS.ErrnoException).code === 'ENOTDIR'
           ? await mkdirComponentError(root, path, norm(path.mountPath))
           : null
-      throw named ?? diskError(err, path)
+      throw named ?? diskWalkError(err, full, path)
     } finally {
       // Also when it threw: the chain may have made its first directories
       // before a later one failed.

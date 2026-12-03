@@ -10,7 +10,10 @@ from mirage.commands.builtin.generic.decompress import (
     suffix_refusal,
 )
 from mirage.io.types import materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 HELLO = gzip.compress(b"hello", mtime=0)
 
@@ -255,3 +258,785 @@ async def test_name_restores_the_stored_name_and_time():
     assert io.stderr.startswith(b"/d/x.gz:\t") and io.stderr.endswith(
         b"-- replaced with /d/orig.txt\n"
     )
+
+
+GNU_DECOMPRESS = [
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "gunzip -v f.gz 2>&1 | sed 's/[0-9.]*%/N%/'; "
+        "cat f",
+        "f.gz:\t-N% -- replaced with f\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "gunzip -l f.gz | tail -1 | awk '{print $1, $2, $4}'",
+        "28 6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -t f.gz; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'not gzip\\n' > f.gz; gunzip f.gz; echo rc=$?",
+        "rc=1\n",
+        "\ngzip: f.gz: not in gzip format\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gunzip f; echo rc=$?",
+        "rc=2\n",
+        "gzip: f: unknown suffix -- ignored\n",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/x; gzip d/x; gunzip d; echo rc=$?",
+        "rc=2\n",
+        "gzip: d is a directory -- ignored\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; printf a > d/e/x; gzip -r d; gunzip -r d; ls -R d",
+        "d:\ne\n\nd/e:\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -c f.gz; ls",
+        "hello\nf.gz\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -k f; gunzip f.gz; echo rc=$?",
+        "rc=2\n",
+        "gzip: f already exists;\tnot overwritten\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -k f; gunzip -f f.gz; echo rc=$?; cat f",
+        "rc=0\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -S .x f; gunzip -S .x f.x; cat f",
+        "hello\n",
+        "",
+        0,
+    ),
+    (
+        "gunzip nope.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: nope.gz: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; zcat f.gz",
+        "hello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -k f; gunzip -k f.gz 2>&1; ls",
+        "gzip: f already exists;\tnot overwritten\nf\nf.gz\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "printf 'x' >> f.gz; "
+        "gunzip f.gz; "
+        "echo rc=$?",
+        "rc=1\n",
+        "\ngzip: f.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f.tgz; gunzip f.tgz; ls",
+        "f.tar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -q -t f.gz; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; bzip2 f; bunzip2 -v f.bz2 2>&1; cat f",
+        "  f.bz2:   done\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; bzip2 f; bunzip2 -t f.bz2; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'nope' > f.bz2; bunzip2 f.bz2; echo rc=$?",
+        "rc=2\n",
+        "bunzip2: f.bz2 is not a bzip2 file.\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; bzip2 -k f; bunzip2 f.bz2; echo rc=$?",
+        "rc=1\n",
+        "bunzip2: Output file f already exists.\n",
+        0,
+    ),
+    (
+        "printf 'nope' > f.xz; unxz f.xz; echo rc=$?",
+        "rc=1\n",
+        "unxz: f.xz: File format not recognized\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; xz -k f; unxz f.xz; echo rc=$?",
+        "rc=1\n",
+        "unxz: f: File exists\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -N f.gz; ls",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; ln -s f l.gz; gunzip l.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: l.gz: Too many levels of symbolic links\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -tv f.gz; echo rc=$?",
+        "rc=0\n",
+        "f.gz:\t OK\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -tv < f.gz; echo rc=$?",
+        "rc=0\n",
+        " OK\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "gunzip -v f.gz 2>&1 | sed 's/[0-9.-]*%/N%/'",
+        "f.gz:\tN% -- replaced with f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -N f; mv f.gz g.gz; gunzip -N g.gz; ls",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "gzip -N f; "
+        "gunzip -N f.gz; "
+        "TZ=UTC ls -l --time-style=+%F f | awk '{print $6, $7}'",
+        "2000-01-02 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip -n f; mv f.gz g.gz; gunzip -N g.gz; ls",
+        "g\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "mv f.gz f.zz; "
+        "gunzip -v f.zz; "
+        "echo rc=$?",
+        "rc=2\n",
+        "gzip: f.zz: unknown suffix -- ignored\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f; gunzip f; echo rc=$?; ls",
+        "rc=2\nf\n",
+        "gzip: f: unknown suffix -- ignored\n",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "printf a > d/e/x; "
+        "gzip -r d; "
+        "chmod 000 d/e 2>/dev/null; "
+        "gunzip -r d; "
+        "echo rc=$?; "
+        "ls -R d",
+        "rc=0\nd:\ne\n\nd/e:\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -lq f.gz | wc -l",
+        "1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "printf 'garbage' >> f.gz; "
+        "gunzip -t f.gz; "
+        "echo rc=$?",
+        "rc=2\n",
+        "\ngzip: f.gz: decompression OK, trailing garbage ignored\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "printf 'garbage' >> f.gz; "
+        "gunzip -c f.gz; "
+        "echo rc=$?",
+        "hello\nrc=2\n",
+        "\ngzip: f.gz: decompression OK, trailing garbage ignored\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "head -c 20 f.gz > cut.gz; "
+        "gunzip -c cut.gz; "
+        "echo rc=$?",
+        "hello\nrc=1\n",
+        "\ngzip: cut.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "head -c 20 f.gz > cut.gz; "
+        "gunzip cut.gz; "
+        "echo rc=$?; "
+        "ls",
+        "rc=1\ncut.gz\nf.gz\n",
+        "\ngzip: cut.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "head -c 20 f.gz > cut.gz; "
+        "gunzip -t cut.gz; "
+        "echo rc=$?",
+        "rc=1\n",
+        "\ngzip: cut.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip -c f > a.gz; "
+        "gzip -c f >> a.gz; "
+        "gunzip -c a.gz",
+        "hello\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip -c f > a.gz; "
+        "gzip -c f >> a.gz; "
+        "gunzip -l a.gz | awk 'NR==2{print $2}'",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -c f.gz - < f.gz",
+        "hello\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -f -c f.gz",
+        "hello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; cp f.gz g.gz; gunzip f.gz g.gz; ls",
+        "f\ng\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "printf 'x' > f; "
+        "gunzip f.gz < /dev/null; "
+        "echo rc=$?; "
+        "cat f",
+        "rc=2\nx",
+        "gzip: f already exists;\tnot overwritten\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "printf 'x' > f; "
+        "gunzip -f f.gz; "
+        "echo rc=$?; "
+        "cat f",
+        "rc=0\nhello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "ln -s f.gz l.gz; "
+        "gunzip -f l.gz; "
+        "echo rc=$?; "
+        "ls",
+        "rc=0\nf.gz\nl\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -S .gz -c f.gz",
+        "hello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip --suffix=gz -c f.gz",
+        "hello\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; gunzip -q f.gz.bogus; echo rc=$?",
+        "rc=1\n",
+        "gzip: f.gz.bogus.gz: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f.tgz; gunzip f.tgz; echo rc=$?",
+        "rc=1\n",
+        "\ngzip: f.tgz: not in gzip format\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "gzip f; "
+        "mv f.gz f.tgz; "
+        "gunzip -v f.tgz 2>&1 | sed 's/[0-9.-]*%/N%/'; "
+        "ls",
+        "f.tgz:\tN% -- replaced with f.tar\nf.tar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f.taz; gunzip f.taz; ls",
+        "f.tar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f.z; gunzip f.z; ls",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f-gz; gunzip f-gz; ls",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; gzip f; mv f.gz f_z; gunzip f_z; ls",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; bzip2 f; bunzip2 -tv f.bz2; echo rc=$?",
+        "rc=0\n",
+        "  f.bz2:   ok\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "bzip2 f; "
+        "bunzip2 -c f.bz2 nope.bz2; "
+        "echo rc=$?",
+        "hello\nrc=1\n",
+        "bunzip2: Can't open input file nope.bz2: No such file or directory.\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; bzip2 f; mv f.bz2 f.tbz2; bunzip2 f.tbz2; ls",
+        "f.tar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "bzip2 f; "
+        "mv f.bz2 f.bogus; "
+        "bunzip2 f.bogus; "
+        "echo rc=$?; "
+        "ls",
+        "rc=0\nf.bogus.out\n",
+        "bunzip2: Can't guess original name for f.bogus -- using f.bogus.out\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "bzip2 f; "
+        "head -c 20 f.bz2 > cut.bz2; "
+        "bunzip2 -t cut.bz2; "
+        "echo rc=$?",
+        "rc=2\n",
+        "bunzip2: cut.bz2: file ends unexpectedly\n"
+        "\n"
+        "You can use the `bzip2recover' program to attempt to recover\n"
+        "data from undamaged sections of corrupted files.\n"
+        "\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; xz f; unxz -t f.xz; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; xz f; mv f.xz f.txz; unxz f.txz; ls",
+        "f.tar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "xz f; "
+        "mv f.xz f.bogus; "
+        "unxz f.bogus; "
+        "echo rc=$?",
+        "rc=2\n",
+        "unxz: f.bogus: Filename has an unknown suffix, skipping\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; "
+        "xz f; "
+        "head -c 20 f.xz > cut.xz; "
+        "unxz -t cut.xz; "
+        "echo rc=$?",
+        "rc=1\n",
+        "unxz: cut.xz: Unexpected end of input\n",
+        0,
+    ),
+    (
+        "printf 'hello\\n' > f; xz f; unxz -c f.xz nope.xz; echo rc=$?",
+        "hello\nrc=1\n",
+        "unxz: nope.xz: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > x; gunzip -v x; echo rc=$?",
+        "rc=2\n",
+        "gzip: x: unknown suffix -- ignored\n",
+        0,
+    ),
+    (
+        "printf a > x; gunzip x; echo rc=$?",
+        "rc=2\n",
+        "gzip: x: unknown suffix -- ignored\n",
+        0,
+    ),
+    (
+        "printf a > f; gzip f; mv f.gz g.gz; gunzip -N g.gz; echo rc=$?; ls",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; gzip f; mv f.gz g.gz; gunzip -n g.gz; echo rc=$?; ls",
+        "rc=0\ng\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "touch -d 2001-02-03 f; "
+        "gzip f; "
+        "gunzip -N f.gz; "
+        "echo rc=$?; "
+        "ls -l --time-style=+%F f | cut -d' ' -f6-",
+        "rc=0\n2001-02-03 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "touch -d 2001-02-03 f; "
+        "gzip f; "
+        "touch -d 2005-01-01 f.gz; "
+        "gunzip -n f.gz; "
+        "echo rc=$?; "
+        "ls -l --time-style=+%F f | cut -d' ' -f6-",
+        "rc=0\n2005-01-01 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "head -c 10 f.gz > g.gz; "
+        "gunzip -c g.gz; "
+        "echo rc=$?",
+        "rc=1\n",
+        "\ngzip: g.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "head -c 10 f.gz > g.gz; "
+        "gunzip g.gz; "
+        "echo rc=$?; "
+        "ls",
+        "rc=1\nf.gz\ng.gz\n",
+        "\ngzip: g.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "head -c 10 f.gz > g.gz; "
+        "gunzip -t g.gz; "
+        "echo rc=$?",
+        "rc=1\n",
+        "\ngzip: g.gz: unexpected end of file\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "printf junk >> f.gz; "
+        "gunzip -c f.gz; "
+        "echo rc=$?",
+        "arc=2\n",
+        "\ngzip: f.gz: decompression OK, trailing garbage ignored\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "printf junk >> f.gz; "
+        "gunzip -tv f.gz; "
+        "echo rc=$?",
+        "rc=2\n",
+        "f.gz:\t\n"
+        "gzip: f.gz: decompression OK, trailing garbage ignored\n"
+        " OK\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "gunzip -lv f.gz | sed 's/  *[0-9a-f]\\{8\\} .*:[0-9][0-9]  */ X /'; "
+        "echo rc=$?",
+        "method  crc     date  time           compressed        uncompressed  ratio "
+        "uncompressed_name\n"
+        "defla X 23                   1 -200.0% f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "gzip -r d; "
+        "gunzip -rv d 2>&1 | sed 's/[0-9.]*%/N%/'; "
+        "echo rc=$?; "
+        "ls d",
+        "d/f.gz:\t-N% -- replaced with d/f\nrc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "gzip f; "
+        "gunzip -S .gz -v f.gz 2>&1 | sed 's/[0-9.]*%/N%/'; "
+        "echo rc=$?",
+        "f.gz:\t-N% -- replaced with f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; gzip -S .z f; gunzip -S .z f.z; echo rc=$?; ls",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; gzip f; gunzip -S '' f.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: invalid suffix ''\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_DECOMPRESS
+)
+async def test_decompress_answers_as_gzip_bzip2_and_xz_do(
+    line, stdout, stderr, status
+):
+    # Outputs from gzip 1.13, bzip2 1.0.8 and xz 5.8.1 (debian:stable-slim),
+    # each line in a fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_GUNZIP_REFUSALS = [
+    (
+        [
+            ("write", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a | gzip > d/f.gz; gunzip d/f.gz; echo rc=$?; ls d",
+        "rc=1\nf.gz\n",
+        "\ngzip: d/f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("stat", "/d/f.gz", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d; "
+        "printf a > d/f; "
+        "gzip d/f; "
+        "test -e .arm; "
+        "gunzip -r d; "
+        "echo rc=$?",
+        "rc=1\n",
+        "gzip: d: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+            ("read_tree", "/d/e", "EACCES"),
+            ("stat", "/d/e/g.gz", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir -p d/e; "
+        "printf a > d/f; "
+        "printf b > d/e/g; "
+        "gzip d/f d/e/g; "
+        "test -e .arm; "
+        "gunzip -r d; "
+        "echo rc=$?; "
+        "ls d",
+        "rc=1\ne\nf\n",
+        "gzip: d/e: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f.gz", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; gzip f; test -e .arm; gunzip -l f.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: f.gz: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f.gz", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; gzip f; test -e .arm; gunzip -t f.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: f.gz: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f.gz", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; gzip f; test -e .arm; gunzip -c f.gz; echo rc=$?",
+        "rc=1\n",
+        "gzip: f.gz: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("unlink", "/f.gz", "EACCES"),
+            ("create", "/f", "EACCES"),
+            ("write", "/f", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; gzip f; test -e .arm; gunzip f.gz; echo rc=$?; ls",
+        "rc=1\nf.gz\n",
+        "\ngzip: f: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_GUNZIP_REFUSALS
+)
+async def test_gunzip_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from gzip 1.13 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

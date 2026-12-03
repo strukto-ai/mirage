@@ -244,13 +244,6 @@ def test_empty_expression_is_true():
     assert parse_find_expression([]).tree == TrueNode()
 
 
-def test_unknown_predicate_raises():
-    with pytest.raises(UsageError):
-        parse_find_expression(["-bogus"])
-    with pytest.raises(UsageError):
-        parse_find_expression(["-ok", "echo", ";"])
-
-
 def test_unbalanced_paren_raises():
     with pytest.raises(UsageError):
         parse_find_expression(["(", "-name", "a"])
@@ -283,8 +276,6 @@ def _ent(name="a", kind="f"):
     "tokens",
     [
         ["-boguspredicate"],
-        ["-ok", "echo", ";"],
-        ["-okdir", "echo", ";"],
         ["-nam", "*.txt"],
     ],
 )

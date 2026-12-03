@@ -591,6 +591,41 @@
         "c",
         "t"
       ]
+    },
+    {
+      "id": "gunzip_and_zcat_refuse_a_bad_option_as_gzip",
+      "seq": 562500,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "gunzip --bogus /data/a.txt; echo rc=$?; zcat -Y; echo rc=$?; gzip -S; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\n",
+        "stderr": "gzip: unrecognized option '--bogus'\nTry `gzip --help' for more information.\ngzip: invalid option -- 'Y'\nTry `gzip --help' for more information.\ngzip: option requires an argument -- 'S'\nTry `gzip --help' for more information.\n"
+      }
     }
   ]
 }

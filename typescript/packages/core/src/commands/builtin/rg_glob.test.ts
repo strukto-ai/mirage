@@ -272,6 +272,38 @@ describe('IgnoreStack', () => {
     expect(byPath.verdict('/r/w/z', true)).toBe(Verdict.IGNORE)
     expect(byPath.verdict('/r/w/x/z', true)).toBe(Verdict.NONE)
   })
+
+  // The repository's exclude file ranks last: it decides only where no
+  // .gitignore line does.
+  it('reads the exclude file after the git files', () => {
+    const stack = new IgnoreStack(sources()).within(
+      rules('/r', true, { git: ['!keep.log'], exclude: ['*.log'] }),
+    )
+    expect(stack.verdict('/r/a.log', false)).toBe(Verdict.IGNORE)
+    expect(stack.verdict('/r/keep.log', false)).toBe(Verdict.WHITELIST)
+  })
+})
+
+// Inside braces an escaped comma is a literal and a class is one choice,
+// where a bare comma would split the alternatives (globset as ripgrep 14.1.1
+// builds it); answers from Python's compile_glob alike.
+it.each([
+  ['{a\\,b,c}', ['a,b', 'c'], ['a']],
+  ['{[ab],c}x', ['ax', 'bx', 'cx'], ['dx']],
+])('reads %s with an escape or class in its braces', (glob, matched, missed) => {
+  const re = compileGlob(glob)
+  expect(matched.map((s) => re.test(s))).toEqual(matched.map(() => true))
+  expect(missed.map((s) => re.test(s))).toEqual(missed.map(() => false))
+})
+
+// An escaped slash before a line's trailing `/` still makes it a directory
+// rule, for the name with the escape dropped.
+it('reads an escaped slash before a trailing slash as a directory rule', () => {
+  const rules = new IgnoreRules(['foo\\/'])
+  expect([rules.verdict('foo', true), rules.verdict('foo', false)]).toEqual([
+    Verdict.IGNORE,
+    Verdict.NONE,
+  ])
 })
 
 describe('IgnoreRules with a line that does not compile', () => {

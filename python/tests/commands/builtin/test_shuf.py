@@ -31,11 +31,13 @@ UINTMAX = 2**64 - 1
 
 
 def test_shuf_e():
+    # -e echoes its operands as typed, words rather than files
+    # (coreutils 9.7).
     ws, _ = _ws()
     stdout, _ = _run_raw(ws, "shuf -e a b c", cwd="/data")
     lines = _bytes(stdout).strip().decode().split("\n")
     assert len(lines) == 3
-    assert sorted(lines) == sorted(["/a", "/b", "/c"])
+    assert sorted(lines) == ["a", "b", "c"]
 
 
 def test_shuf_n():

@@ -73,6 +73,10 @@ export interface FsError extends Error {
   // the helper reads .virtual, so a stripped path or real fs path can never
   // be stamped here by accident.
   virtualPath: string
+  // EBADF only: no descriptor was open at all (`<&-`), so the fstat a
+  // command takes of it before reading failed first. Mirrors Python's
+  // BadDescriptorError.unopened.
+  unopened?: boolean
 }
 
 /**

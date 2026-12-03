@@ -256,6 +256,42 @@ fn an_input_that_does_not_open_is_reported_and_read_past() {
 }
 
 #[test]
+fn a_file_that_does_not_open_is_named_ahead_of_held_output() {
+    // GNU sed 4.9 `sed p a missing b 2>&1`: its standard output waits for
+    // a whole block, so the error goes first; -u writes each line at once.
+    let files = [("/a", "a\n"), ("/b", "b\n")];
+    let err = "sed: can't read /nope: No such file or directory\n";
+    for (extra, merged) in [
+        (json!({}), format!("{err}a\na\nb\nb\n")),
+        (json!({"unbuffered": true}), format!("a\na\n{err}b\nb\n")),
+    ] {
+        let mut config = json!({"pieces": expressions(&["p"]), "inputs": ["/a", "/nope", "/b"]});
+        for (key, value) in extra.as_object().expect("an object") {
+            config[key] = value.clone();
+        }
+        let mut host = Host::with(&files, "");
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        assert_eq!(host.drive(stream.as_mut()), 2);
+        assert_eq!(String::from_utf8_lossy(&host.merged), merged, "{extra}");
+    }
+}
+
+#[test]
+fn held_output_goes_out_before_a_descriptor_is_read_on() {
+    let files = [("/a", "x\n"), ("/dev/fd/63", "x\n")];
+    for (inputs, written) in [
+        (json!([]), "x\nx\n"),
+        (json!(["/dev/fd/63"]), "x\nx\n"),
+        (json!(["/a"]), ""),
+    ] {
+        let config = json!({"pieces": expressions(&["p"]), "inputs": inputs});
+        let mut host = Host::with(&files, "x\n");
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        assert_eq!(host.written_by_second(stream.as_mut()), written, "{inputs}");
+    }
+}
+
+#[test]
 fn the_append_queue_and_files() {
     let files = [("/r", "R1\n"), ("/in", "a\nb\nc\n")];
     let run = files_run("1r /r\n1a X\n2r/r", &["/in"], &files, json!({}));
@@ -678,7 +714,7 @@ fn in_place_edits_each_file_whole() {
     let run = run_host(config, host);
     assert_eq!(
         (run.err.as_str(), run.status),
-        ("sed: read error on /d: Is a directory\n", 4)
+        ("sed: couldn't edit /d: not a regular file\n", 4)
     );
     assert_eq!(run.files["/a"], b"a\n");
     let run = in_place("L", &["/a"], &[("/a", "a\n")]);
@@ -720,7 +756,9 @@ fn a_long_loop_yields_between_steps() {
 
 #[test]
 fn early_close_keeps_what_was_written() {
-    let config = json!({"pieces": expressions(&["w /saved\nq7"])});
+    // -u, so the line is out to close on before the run ends; without it
+    // the output waits for a whole block.
+    let config = json!({"pieces": expressions(&["w /saved\nq7"]), "unbuffered": true});
     let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
     let mut host = Host::with(&[], "x\ny\n");
     let mut out = Vec::new();
@@ -924,6 +962,31 @@ fn a_later_spelling_waits_in_a_host_spool() {
     let mut want = b"0\n".to_vec();
     want.extend_from_slice(&lines.as_bytes()[2..]);
     assert_eq!(run.files["/o"], want);
+}
+
+#[test]
+fn an_edit_whose_read_is_refused_exits_2_as_a_plain_read_does() {
+    let mut host = Host::with(&[("/f", "a\n"), ("/g", "b\n")], "");
+    host.faults.insert(
+        "/f".into(),
+        Fault {
+            after: 0,
+            errno: "EACCES",
+            text: "Permission denied",
+        },
+    );
+    let config = json!({
+        "pieces": expressions(&["p"]),
+        "inputs": ["/f", "/g"],
+        "paths": ["/f", "/g"],
+        "in_place": true,
+    });
+    let run = run_host(config, host);
+    assert_eq!(
+        (run.err.as_str(), run.status),
+        ("sed: can't read /f: Permission denied\n", 2)
+    );
+    assert_eq!(run.files["/g"], b"b\nb\n");
 }
 
 #[test]

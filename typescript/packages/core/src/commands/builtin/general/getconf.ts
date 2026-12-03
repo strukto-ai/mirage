@@ -414,6 +414,20 @@ const PATH_VARIABLES: ReadonlySet<string> = new Set([
   'SOCK_MAXBUF',
 ])
 
+// The pathconf variables glibc answers without looking at the PATH, so a
+// missing one still has its value (pinned on glibc 2.41).
+const PATHLESS_VARIABLES: ReadonlySet<string> = new Set([
+  'MAX_CANON',
+  'MAX_INPUT',
+  'PATH_MAX',
+  'PIPE_BUF',
+  'POSIX_REC_INCR_XFER_SIZE',
+  'POSIX_REC_MAX_XFER_SIZE',
+  'SYMLINK_MAX',
+  '_POSIX_NO_TRUNC',
+  '_POSIX_VDISABLE',
+])
+
 /**
  * The table row a name selects: its own, or else the `_POSIX_` one it
  * abbreviates (`getconf VERSION` is `_POSIX_VERSION`). Where a name has both,
@@ -463,7 +477,9 @@ async function getconf(
     const lines = GETCONF_VARIABLES.map(
       ([name, value]) =>
         name.padEnd(35) +
-        (found || !PATH_VARIABLES.has(name) ? (liveValue(name, value) ?? '') : '') +
+        (found || !PATH_VARIABLES.has(name) || PATHLESS_VARIABLES.has(name)
+          ? (liveValue(name, value) ?? '')
+          : '') +
         '\n',
     )
     return [ENC.encode(lines.join('')), new IOResult()]
@@ -479,7 +495,7 @@ async function getconf(
   const value = liveValue(...row)
   const path = texts[1]
   if (PATH_VARIABLES.has(name) !== (path !== undefined)) return usage
-  if (path !== undefined && !(await pathExists(ctx, path))) {
+  if (path !== undefined && !PATHLESS_VARIABLES.has(name) && !(await pathExists(ctx, path))) {
     const err = `getconf: pathconf: ${path}: No such file or directory\n`
     return [null, new IOResult({ exitCode: 3, stderr: ENC.encode(err) })]
   }

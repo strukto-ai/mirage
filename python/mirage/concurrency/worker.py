@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, TypeVar, cast
 
+from mirage.bridge.sync import soon
 from mirage.concurrency.limiter import settle
 
 T = TypeVar("T")
@@ -13,11 +14,16 @@ HEADER = struct.Struct("!I")
 logger = logging.getLogger(__name__)
 
 
+async def _reap(process: asyncio.subprocess.Process) -> None:
+    await process.communicate()
+
+
 class Worker:
     """Own a process for synchronous computation; cancellation kills and joins it."""
 
     def __init__(self) -> None:
         self._process: asyncio.subprocess.Process | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._unread = 0
         self._lock = asyncio.Lock()
         self._starting: asyncio.Task[asyncio.subprocess.Process] | None = None
@@ -69,6 +75,7 @@ class Worker:
                     )
                 )
                 self._starting = starting
+                self._loop = asyncio.get_running_loop()
                 try:
                     self._process = await asyncio.shield(starting)
                 except asyncio.CancelledError:
@@ -130,7 +137,14 @@ class Worker:
                 process.kill()
             except ProcessLookupError:
                 logger.debug("computation worker already exited")
-        await process.communicate()
+        owner = self._loop
+        if owner is not None and owner is not asyncio.get_running_loop():
+            # Its pipes answer only on the loop that spawned it, which a
+            # sync `with` may be exiting inside: killed, it is reaped there
+            # once that loop runs again.
+            soon(owner, _reap(process))
+        else:
+            await process.communicate()
         if self._process is process:
             self._process = None
             self._unread = 0

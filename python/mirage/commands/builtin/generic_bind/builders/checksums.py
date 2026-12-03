@@ -12,10 +12,16 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import Callable, Mapping
+from functools import partial
+
 from mirage.accessor.base import Accessor
 from mirage.commands.builtin.generic.checksum import (
+    ChecksumFlags,
     checksum_generic,
+    parse_cksum,
     parse_flags,
+    parse_sum,
 )
 from mirage.commands.builtin.generic_bind.adapter import GenericCommand
 from mirage.commands.builtin.generic_bind.files import (
@@ -25,28 +31,43 @@ from mirage.commands.builtin.generic_bind.files import (
     resolve_or_empty,
 )
 from mirage.commands.config import CommandFn, Context
+from mirage.commands.spec.types import FlagValue
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
 
 NAMES = (
     "b2sum",
+    "cksum",
     "md5sum",
     "sha1sum",
     "sha224sum",
     "sha256sum",
     "sha384sum",
     "sha512sum",
+    "sum",
 )
 
 
+def _parser(
+    command: str,
+) -> Callable[[Mapping[str, FlagValue]], ChecksumFlags | IOResult]:
+    if command == "cksum":
+        return parse_cksum
+    if command == "sum":
+        return parse_sum
+    return partial(parse_flags, name=command)
+
+
 def _checksum(command: str) -> CommandFn:
+    parse = _parser(command)
+
     async def checksum(
         accessor: Accessor,
         paths: list[PathSpec],
         texts: list[str],
         ctx: Context,
     ) -> tuple[ByteSource | None, IOResult]:
-        parsed = parse_flags(ctx.flags, command)
+        parsed = parse(ctx.flags)
         if isinstance(parsed, IOResult):
             return None, parsed
         files = command_files(ctx, paths)
@@ -58,7 +79,6 @@ def _checksum(command: str) -> CommandFn:
             ctx,
             dir_aware_stat(files, ctx),
             dir_aware_stream(files, ctx),
-            name=command,
             stored=(files.checksum if files.answers("checksum") else None),
         )
 

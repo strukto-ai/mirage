@@ -14,6 +14,7 @@
 
 import { canonicalize } from '../../../../commands/builtin/generic/realpath.ts'
 import { dispatchStat, dotRefusal } from '../../../../commands/builtin/utils/paths.ts'
+import { stdinLink, stdinWalk } from '../../../../commands/builtin/utils/links.ts'
 import { missingOperandError } from '../../../../commands/spec/usage.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
 import { fsStrerror, walkRefusal } from '../../../../errors/fs.ts'
@@ -22,7 +23,8 @@ import { fsErrorLine } from '../../../../errors/render.ts'
 import { PolicyDenied } from '../../../../policy/index.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { PathSpec } from '../../../../types.ts'
+import { LINK_TARGET_KEY, PathSpec } from '../../../../types.ts'
+import type { ByteSource } from '../../../../io/types.ts'
 import type { Namespace } from '../../../mount/namespace/namespace.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { scopePath } from '../scope.ts'
@@ -58,12 +60,15 @@ export function operandWords(args: readonly (string | PathSpec)[]): (string | Pa
 // path has to exist: -m requires nothing, -f requires every component
 // but the last, and -e requires all of it. A path that falls short
 // prints nothing and exits 1, and says why under -v (the last of -q, -s
-// and -v wins).
+// and -v wins). A name for standard input reads as the link it is on Linux
+// (`stdinLink`), and the walk goes through the descriptor's links
+// (`stdinWalk`).
 export async function handleReadlink(
   namespace: Namespace,
   dispatch: DispatchFn,
   session: SessionState,
   args: (string | PathSpec)[],
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const [, fl, refused] = parseLine('readlink', args, session.cwd)
   if (refused !== null) return refused
@@ -85,7 +90,12 @@ export async function handleReadlink(
   }
   const links = namespace.sessionLinks(session)
   const follow = (v: string): string => links.follow(v)
-  const readlink = (v: string): string | null => links.readlink(v)
+  const [hop, walkStat] = stdinWalk(
+    (v: string): string | null => links.readlink(v),
+    dispatchStat(dispatch),
+    stdin,
+    session.bashPid,
+  )
   const lines: string[] = []
   let exitCode = 0
   for (const op of operands) {
@@ -99,16 +109,12 @@ export async function handleReadlink(
     try {
       if (mode !== null) {
         if (links.isLink(absOp)) await dispatch('readlink', PathSpec.fromStrPath(absOp))
-        lines.push(
-          await canonicalize(
-            spec.rawPath,
-            session.cwd,
-            mode,
-            false,
-            readlink,
-            dispatchStat(dispatch),
-          ),
-        )
+        lines.push(await canonicalize(spec.rawPath, session.cwd, mode, false, hop, walkStat))
+        continue
+      }
+      const standing = spec.rawPath.endsWith('/') ? null : stdinLink(spec, stdin)
+      if (standing !== null) {
+        lines.push(String(standing.extra[LINK_TARGET_KEY]))
         continue
       }
       const refusal =

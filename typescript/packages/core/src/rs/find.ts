@@ -287,6 +287,7 @@ function action(raw: Obj): FindAction {
       argv: array(raw.argv).map((w) => textView(str(w))),
       batch: flag(raw.batch),
       ...(flag(raw.dir) ? { inDir: true } : {}),
+      ...(flag(raw.ask) ? { ask: true } : {}),
     }
   }
   const file = optText(raw.file)

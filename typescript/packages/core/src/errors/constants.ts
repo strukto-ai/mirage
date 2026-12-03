@@ -67,6 +67,7 @@ export const OPERAND_CONDITIONS: ReadonlySet<FsCondition> = new Set<FsCondition>
   'EDQUOT',
   'EPIPE',
   'ENXIO',
+  'EBUSY',
   'STALE_WRITE',
 ])
 

@@ -28,15 +28,17 @@ from mirage.core.api.errors import ApiError
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.stream import OutputStream
 from mirage.io.types import IOResult, materialize
+from mirage.policy.builtin.output_cap import ALL_COMMANDS
 from mirage.rs.diff_pool import DiffPool
 from mirage.rs.diff_types import DiffOptions, PairResult
-from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.types import FileStat, FileType, Limit, MountMode, PathSpec
 from mirage.utils.timezone import resolve_tz
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.executor.command.flags import (
     parse_flags as parse_line_flags,
 )
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _operand(raw: str, virtual: str) -> PathSpec:
@@ -772,3 +774,983 @@ def test_diff_r_identical_tree(env):
     env.create_file("s2/a.txt", b"x\n")
     env.create_file("s2/sub/b.txt", b"y\n")
     assert env.run("diff -r /data/s1 /data/s2") == ""
+
+
+GNU_DIFF = [
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff f g; "
+        "echo rc=$?",
+        "2c2\n< b\n---\n> x\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -u f g | tail -n +3",
+        "@@ -1,3 +1,3 @@\n a\n-b\n+x\n c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\nc\\n' > f; "
+        "printf 'a\\nx\\nc\\n' > g; "
+        "diff -c f g | tail -n +3",
+        "***************\n"
+        "*** 1,3 ****\n"
+        "  a\n"
+        "! b\n"
+        "  c\n"
+        "--- 1,3 ----\n"
+        "  a\n"
+        "! x\n"
+        "  c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nb\\n' > g; diff f g; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'A\\nb\\n' > g; "
+        "diff -i f g; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\n' > f; printf 'a  b\\n' > g; diff -b f g; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\n' > f; printf 'ab\\n' > g; diff -w f g; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n\\nb\\n' > f; "
+        "printf 'a\\nb\\n' > g; "
+        "diff -B f g; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -q f g; "
+        "echo rc=$?",
+        "Files f and g differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nb\\n' > g; diff -s f g",
+        "Files f and g are identical\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff -y -W 20 f g",
+        "a\ta\nb     |\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff -e f g",
+        "2c\nc\n.\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff -n f g",
+        "d2 1\na2 1\nc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --normal f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a' > g; diff f g; echo rc=$?",
+        "1c1\n< a\n---\n> a\n\\ No newline at end of file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "diff nope f; echo rc=$?",
+        "rc=2\n",
+        "diff: nope: No such file or directory\n"
+        "diff: f: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d e; printf 1 > d/x; printf 2 > e/x; diff -r d e | head -5",
+        "diff -r d/x e/x\n1c1\n< 1\n\\ No newline at end of file\n---\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/s e; printf 1 > d/s/x; diff -rq d e; echo rc=$?",
+        "Only in d: s\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -U0 f g | tail -n +3",
+        "@@ -2 +2 @@\n-b\n+c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --label L1 --label L2 -u f g",
+        "--- L1\n+++ L2\n@@ -1,2 +1,2 @@\n a\n-b\n+c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\0b\\n' > f; printf 'a\\0c\\n' > g; diff f g; echo rc=$?",
+        "Binary files f and g differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\0b\\n' > f; "
+        "printf 'a\\0c\\n' > g; "
+        "diff -a f g; "
+        "echo rc=$?",
+        "1c1\n< a\u0000b\n---\n> a\u0000c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; diff f -; echo rc=$?",
+        "1,2d0\n< a\n< b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --suppress-common-lines -y -W 20 f g",
+        "b     |\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'x\\n' > f; diff -I x f /dev/null; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --strip-trailing-cr f g | head -2",
+        "2c2\n< b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff -t -T f g",
+        "2c2\n<\tb\n---\n>\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --bogus f g; "
+        "echo rc=$?",
+        "rc=2\n",
+        "diff: unrecognized option '--bogus'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "printf 'a\\n' > h; "
+        "diff --from-file=f g h; "
+        "echo rc=$?",
+        "1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "printf 'b\\n' > g; "
+        "printf 'a\\n' > h; "
+        "diff --to-file=f g h; "
+        "echo rc=$?",
+        "1c1\n< b\n---\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff -N f nope; echo rc=$?",
+        "1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff -N nope f; echo rc=$?",
+        "0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff --unidirectional-new-file nope f; echo rc=$?",
+        "0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff --unidirectional-new-file f nope; echo rc=$?",
+        "rc=2\n",
+        "diff: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d e; printf 'a\\n' > d/x; diff -rN d e; echo rc=$?",
+        "diff -rN d/x e/x\n1d0\n< a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > e/x; "
+        "diff -r --unidirectional-new-file d e; "
+        "echo rc=$?",
+        "diff -r --unidirectional-new-file d/x e/x\n0a1\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "ln -s f l1; "
+        "ln -s g l2; "
+        "diff --no-dereference l1 l2; "
+        "echo rc=$?",
+        "Symbolic links l1 and l2 differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "ln -s f l1; "
+        "ln -s f l2; "
+        "diff --no-dereference l1 l2; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "ln -s f l1; "
+        "ln -s f l2; "
+        "diff -s --no-dereference l1 l2; "
+        "echo rc=$?",
+        "Files l1 and l2 are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; "
+        "ln -s f l1; "
+        "diff --no-dereference l1 f; "
+        "echo rc=$?",
+        "File l1 is a symbolic link while file f is a regular file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > f; "
+        "ln -s ../f d/l; "
+        "ln -s ../g e/l; "
+        "diff -r --no-dereference d e; "
+        "echo rc=$?",
+        "Symbolic links d/l and e/l differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > f; "
+        "ln -s ../f d/l; "
+        "printf 'a\\n' > e/l; "
+        "diff -r --no-dereference d e; "
+        "echo rc=$?",
+        "File d/l is a symbolic link while file e/l is a regular file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; ln -s ../f d/l; diff -r --no-dereference d e; echo rc=$?",
+        "Only in d: l\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/x e; printf 'a\\n' > e/x; diff -r d e; echo rc=$?",
+        "File d/x is a directory while file e/x is a regular file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d e/x; printf 'a\\n' > d/x; diff -r d e; echo rc=$?",
+        "File d/x is a regular file while file e/x is a directory\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf 'a\\n' > d/f; "
+        "printf 'b\\n' > f; "
+        "diff d f; "
+        "echo rc=$?",
+        "1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf 'a\\n' > d/f; "
+        "printf 'b\\n' > f; "
+        "diff f d; "
+        "echo rc=$?",
+        "1c1\n< b\n---\n> a\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf 'a\\n' > f; diff f d; echo rc=$?",
+        "rc=2\n",
+        "diff: d/f: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p d/f; printf 'a\\n' > f; diff f d; echo rc=$?",
+        "File f is a regular file while file d/f is a directory\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf 'a\\n' > d/f; diff - d < /dev/null; echo rc=$?",
+        "rc=2\n",
+        "diff: cannot compare '-' to a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff f; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'f'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff f f f; echo rc=$?",
+        "rc=2\n",
+        "diff: extra operand 'f'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff; echo rc=$?",
+        "rc=2\n",
+        "diff: missing operand after 'diff'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -U x f g; "
+        "echo rc=$?",
+        "rc=2\n",
+        "diff: invalid context length 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -C 1 f g | tail -n +3",
+        "***************\n*** 1,2 ****\n  a\n! b\n--- 1,2 ----\n  a\n! c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff -y f g",
+        "a\t\t\t\t\t\t\t\ta\nb\t\t\t\t\t\t\t      |\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --left-column -y -W 20 f g",
+        "a     (\nb     |\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\tb\\n' > f; "
+        "printf 'a\\tc\\n' > g; "
+        "diff -E f g; "
+        "echo rc=$?",
+        "1c1\n< a\tb\n---\n> a\tc\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a \\n' > f; printf 'a\\n' > g; diff -Z f g; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\r\\n' > f; "
+        "printf 'a\\n' > g; "
+        "diff --strip-trailing-cr f g; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --speed-large-files f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --horizon-lines=1 f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --color=never f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'int f()\\n{\\na\\n}\\n' > f; "
+        "printf 'int f()\\n{\\nb\\n}\\n' > g; "
+        "diff -p -u f g | tail -n +3",
+        "@@ -1,4 +1,4 @@\n int f()\n {\n-a\n+b\n }\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'int f()\\n{\\na\\n}\\n' > f; "
+        "printf 'int f()\\n{\\nb\\n}\\n' > g; "
+        "diff -F '^int' -u f g | tail -n +3",
+        "@@ -1,4 +1,4 @@\n int f()\n {\n-a\n+b\n }\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > d/x; "
+        "printf 'b\\n' > e/x; "
+        "printf 'a\\n' > d/y; "
+        "printf 'b\\n' > e/y; "
+        "diff -r -x y d e; "
+        "echo rc=$?",
+        "diff -r -x y d/x e/x\n1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > d/x; "
+        "printf 'b\\n' > e/x; "
+        "printf 'a\\n' > d/y; "
+        "printf 'b\\n' > e/y; "
+        "printf 'y\\n' > ex; "
+        "diff -r -X ex d e; "
+        "echo rc=$?",
+        "diff -r -X ex d/x e/x\n1c1\n< a\n---\n> b\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf 'a\\n' > d/x; "
+        "printf 'a\\n' > e/x; "
+        "diff -rs d e; "
+        "echo rc=$?",
+        "Files d/x and e/x are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/s e/s; "
+        "printf 'a\\n' > d/s/x; "
+        "printf 'b\\n' > e/s/x; "
+        "diff -ru d e | sed -n '1p;4,$p'",
+        "diff -ru d/s/x e/s/x\n@@ -1 +1 @@\n-a\n+b\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; ln -s .. d/up; mkdir e/up; diff -r d e; echo rc=$?",
+        "Only in d/up: d\nOnly in d/up: e\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "ln -s . d/self; "
+        "mkdir e; "
+        "ln -s . e/self; "
+        "diff -r d e; "
+        "echo rc=$?",
+        "rc=2\n",
+        "diff: d/self: recursive directory loop\n",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -q --brief f g; "
+        "echo rc=$?",
+        "Files f and g differ\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --report-identical-files f f; "
+        "echo rc=$?",
+        "Files f and f are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --initial-tab f g",
+        "2c2\n<\tb\n---\n>\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --expand-tabs f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\nc\\nd\\ne\\nf\\ng\\n' > f; "
+        "printf 'a\\nb\\nc\\nX\\ne\\nf\\ng\\n' > g; "
+        "diff -U1 f g | tail -n +3",
+        "@@ -3,3 +3,3 @@\n c\n-d\n+X\n e\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; diff -u f /dev/null | tail -n +3; echo rc=$?",
+        "@@ -1,2 +0,0 @@\n-a\n-b\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; diff -u /dev/null f | tail -n +3",
+        "@@ -0,0 +1 @@\n+a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --text f g",
+        "2c2\n< b\n---\n> c\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --ignore-tab-expansion f g; "
+        "echo rc=$?",
+        "2c2\n< b\n---\n> c\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --ignore-matching-lines=b --ignore-matching-lines=c f g; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --side-by-side --width=30 f g",
+        "a\t\ta\nb\t      |\tc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --context=0 f g | tail -n +3",
+        "***************\n*** 2 ****\n! b\n--- 2 ----\n! c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff --unified=1 f g | tail -n +3",
+        "@@ -1,2 +1,2 @@\n a\n-b\n+c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --ed f g",
+        "2c\nc\n.\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\nc\\n' > g; diff --rcs f g",
+        "d2 1\na2 1\nc\n",
+        "",
+        1,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\nc\\n' > g; "
+        "diff -W x -y f g; "
+        "echo rc=$?",
+        "rc=2\n",
+        "diff: invalid width 'x'\n"
+        "diff: Try 'diff --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; diff - d < d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; diff /dev/stdin d < d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d l; diff - l < d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d l; diff - d < l; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; exec < d; diff - d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d l; exec < l; diff - d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; exec 3< d; diff - d <&3; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; diff - e < d; echo rc=$?",
+        "rc=2\n",
+        "diff: -: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir a b; printf 'y\\n' > a/f; printf 'x\\n' > b/f; touch b/g; "
+        "diff /dev/stdin b < a; "
+        "echo rc=$?",
+        "diff /dev/stdin/f b/f\n1c1\n< y\n---\n> x\nOnly in b: g\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf 'x\\n' > d.f; diff /dev/stdin d.f < d; echo rc=$?",
+        "rc=2\n",
+        "diff: /dev/stdin/d.f: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir -p a/s b/s; printf 'x\\n' > a/f; printf 'y\\n' > b/f; touch b/o; "
+        "diff a b; "
+        "echo rc=$?",
+        "diff a/f b/f\n1c1\n< x\n---\n> y\n"
+        "Only in b: o\n"
+        "Common subdirectories: a/s and b/s\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/s b; touch a/s/f; diff -N a b; echo rc=$?",
+        "Common subdirectories: a/s and b/s\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a b/s; diff --unidirectional-new-file a b; echo rc=$?",
+        "Common subdirectories: a/s and b/s\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/s b; diff --unidirectional-new-file a b; echo rc=$?",
+        "Only in a: s\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/s b; touch b/s; diff a b; echo rc=$?",
+        "File a/s is a directory while file b/s is a regular empty file\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/s b/s; diff -q a b; echo rc=$?",
+        "Common subdirectories: a/s and b/s\nrc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_DIFF)
+async def test_diff_answers_as_gnu_diffutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU diffutils 3.10 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_DIFF_SAME_FILE = [
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -r f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -s f f; echo rc=$?",
+        "Files f and f are identical\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -u f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff f ./f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; diff -q f f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf 'a\\n' > d/f; diff -rs d d; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/e/f", "EACCES"),
+            ("readdir", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; printf 'a\\n' > d/e/f; diff -r d ./d/; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_DIFF_SAME_FILE
+)
+async def test_diff_never_reads_one_file_named_twice(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU diffutils 3.10 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_DIFF_REFUSALS = [
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; printf b > d/g; diff -r d d2; echo rc=$?",
+        "rc=2\n",
+        "diff: d2: No such file or directory\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d e; printf a > d/f; printf a > e/f; diff -r d e; echo rc=$?",
+        "rc=2\n",
+        "diff: d/f: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_DIFF_REFUSALS
+)
+async def test_diff_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU diffutils 3.10 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_only_a_recursive_diff_asks_to_walk_the_whole_tree():
+    # Without -r diff lists the two top levels and reads nothing below, so a
+    # mount that refuses a walk past one file still compares them; -r walks
+    # every file under both and is refused as trouble, status 2, since 1
+    # would say the trees differ.
+    limits = {ALL_COMMANDS: Limit(walk_limit=1)}
+    ws = Workspace({"/data": (RAMVFS(), MountMode.WRITE, limits)})
+    try:
+        await ws.shell("cd /data")
+        await ws.shell("mkdir -p a/s b/s; echo x > a/f; echo y > b/f")
+        await ws.shell("echo z > a/s/g; echo z > b/s/g")
+        flat = await ws.shell("diff a b")
+        deep = await ws.shell("diff -r a b")
+        assert (
+            await flat.stdout_str(),
+            await flat.stderr_str(),
+            flat.exit_code,
+        ) == (
+            "diff a/f b/f\n1c1\n< x\n---\n> y\n"
+            "Common subdirectories: a/s and b/s\n",
+            "",
+            1,
+        )
+        assert (
+            await deep.stdout_str(),
+            await deep.stderr_str(),
+            deep.exit_code,
+        ) == (
+            "",
+            "diff: more than 1 files in scope (walk_limit); narrow the path\n",
+            2,
+        )
+    finally:
+        await ws.close()

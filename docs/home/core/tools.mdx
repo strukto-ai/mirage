@@ -153,7 +153,7 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="tree">
   Show a directory tree.
-  <Expandable title="43 flags">
+  <Expandable title="44 flags">
     <ResponseField name="-a" />
     <ResponseField name="-L <text>" />
     <ResponseField name="-I <text>" />
@@ -163,6 +163,7 @@ promise every option of the original program.
     <ResponseField name="-f" />
     <ResponseField name="-i" />
     <ResponseField name="-s" />
+    <ResponseField name="-h" />
     <ResponseField name="-D" />
     <ResponseField name="-p" />
     <ResponseField name="-F" />
@@ -288,11 +289,18 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="file">
   Identify content type.
-  <Expandable title="4 flags">
-    <ResponseField name="-b" />
-    <ResponseField name="-i" />
-    <ResponseField name="-L" />
-    <ResponseField name="-h" />
+  <Expandable title="11 flags">
+    <ResponseField name="-b, --brief" />
+    <ResponseField name="-i, --mime" />
+    <ResponseField name="--mime-type" />
+    <ResponseField name="--mime-encoding" />
+    <ResponseField name="-L, --dereference" />
+    <ResponseField name="-h, --no-dereference" />
+    <ResponseField name="-E" />
+    <ResponseField name="-F, --separator <text>" />
+    <ResponseField name="-N, --no-pad" />
+    <ResponseField name="-0, --print0" />
+    <ResponseField name="-s, --special-files" />
   </Expandable>
 </ResponseField>
 <ResponseField name="mkdir">
@@ -604,7 +612,7 @@ promise every option of the original program.
 {/* BEGIN GENERATED COMMANDS: Search and compare */}
 <ResponseField name="find">
   Select paths and run actions.
-  <Expandable title="77 flags">
+  <Expandable title="79 flags">
     <ResponseField name="-name <text>" />
     <ResponseField name="-type <text>" />
     <ResponseField name="-maxdepth <text>" />
@@ -689,6 +697,12 @@ promise every option of the original program.
     </ResponseField>
     <ResponseField name="-execdir <command> {} +">
       Run a command once per directory.
+    </ResponseField>
+    <ResponseField name="-ok <command> ;">
+      Ask on stderr before each run of `-exec`.
+    </ResponseField>
+    <ResponseField name="-okdir <command> ;">
+      Ask on stderr before each run of `-execdir`.
     </ResponseField>
   </Expandable>
 </ResponseField>
@@ -1004,10 +1018,10 @@ promise every option of the original program.
 <ResponseField name="patch">
   Apply a patch.
   <Expandable title="20 flags">
-    <ResponseField name="-p <text>" />
-    <ResponseField name="-R" />
-    <ResponseField name="-i <path>" />
-    <ResponseField name="-N" />
+    <ResponseField name="-p, --strip <text>" />
+    <ResponseField name="-R, --reverse" />
+    <ResponseField name="-i, --input <path>" />
+    <ResponseField name="-N, --forward" />
     <ResponseField name="-d, --directory <text>" />
     <ResponseField name="--dry-run" />
     <ResponseField name="-b, --backup" />
@@ -1625,9 +1639,12 @@ promise every option of the original program.
 </ResponseField>
 <ResponseField name="date">
   Format a date or time.
-  <Expandable title="9 flags">
+  <Expandable title="10 flags">
     <ResponseField name="-d, --date <text>">
       Display the time described by the given date string.
+    </ResponseField>
+    <ResponseField name="-s, --set <text>">
+      Set the time described by the given date string.
     </ResponseField>
     <ResponseField name="-I[<text>], --iso-8601[=<text>]">
       Output date/time in ISO 8601 format, to the given precision (default date).
@@ -1843,7 +1860,7 @@ through a [runtime](/home/setup/runtime/overview) or a program installed there.
 - File operations depend on the backend; a read-only mount cannot accept writes. Permission and owner metadata may live in Mirage's overlay rather than the remote service.
 - Mount roots are protected from removal, renaming, and use as copy sources. `mount` lists configured mounts; it does not attach new backends.
 - `ln -s` creates a virtual symlink. Without `-s`, a regular file is copied; there is no shared hard-link inode.
-- `find` supports `-a`, `-o`, `!`, parentheses, and both `-exec ... \;` and `-exec ... {} +`. Tests must precede actions in each AND chain, and OR branches must use the same action. `-newer` and `-newermt` must be in a top-level AND chain. `-ok` and `-okdir` are unsupported.
+- `find` supports `-a`, `-o`, `!`, parentheses, both `-exec ... \;` and `-exec ... {} +`, and `-ok ... \;`, which asks on stderr and reads the answer from standard input. Tests must precede actions in each AND chain, and OR branches must use the same action. `-newer` and `-newermt` must be in a top-level AND chain.
 - `rg` cannot sort by creation time. `ls --color` and `grep --color` are accepted without colored output.
 - Under a UTF-8 locale (`LANG=C.UTF-8`), `find` names a file or a value between `‘` and `’`, as Linux's does. Other commands keep straight quotes in their messages.
 - Under a UTF-8 locale, `sed`, `grep`, `expr`, `nl`, `[[ =~ ]]` and `git`'s filters match whole characters. A pattern byte that is only part of one, such as `\xa9` against `é` (bytes `C3 A9`), matches nothing there, where Linux's `sed` can match it inside the character.

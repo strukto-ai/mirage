@@ -44,6 +44,7 @@ from mirage.types import (
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import MountView
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _spec(path: str) -> PathSpec:
@@ -1280,3 +1281,1705 @@ def test_ls_d(env):
         pytest.skip("not supported on S3")
     result = env.run("ls -d /data")
     assert len(result.strip()) > 0
+
+
+GNU_LS = [
+    (
+        "mkdir d; touch b a .h; ls",
+        "a\nb\nd\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -a",
+        ".\n..\n.h\na\nb\nd\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -A",
+        ".h\na\nb\nd\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -F",
+        "a\nb\nd/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -p",
+        "a\nb\nd/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -r",
+        "d\nb\na\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -1",
+        "a\nb\nd\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -m",
+        "a, b, d\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -Q",
+        '"a"\n"b"\n"d"\n',
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch b a .h; ls -d d",
+        "d\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f; ls -R d",
+        "d:\ne\nf\n\nd/e:\n",
+        "",
+        0,
+    ),
+    (
+        "printf 123 > b; printf 1 > a; ls -S",
+        "b\na\n",
+        "",
+        0,
+    ),
+    (
+        "touch a.z b.y c.x; ls -X",
+        "c.x\nb.y\na.z\n",
+        "",
+        0,
+    ),
+    (
+        "touch f10 f9 f1; ls -v",
+        "f1\nf9\nf10\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b~ c; ls -B",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls -I b",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls --hide=b",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch a; ls --group-directories-first",
+        "d\na\n",
+        "",
+        0,
+    ),
+    (
+        "ls nope; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "touch a; ls a nope; echo rc=$?",
+        "a\nrc=2\n",
+        "ls: cannot access 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 12 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=long-iso f",
+        "-rw-r--r-- 1 root root 2 2000-01-02 03:04 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -lgo --time-style=long-iso f",
+        "-rw-r--r-- 1 2 2000-01-02 03:04 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -ln --time-style=long-iso f",
+        "-rw-r--r-- 1 0 0 2 2000-01-02 03:04 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=+%Y f",
+        "-rw-r--r-- 1 root root 2 2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/a d/b; ls -x d",
+        "a  b\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; ln -s a l; ls -F l",
+        "l@\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; ln -s a l; ls -l --time-style=+X l | cut -d' ' -f1,8-",
+        "lrwxrwxrwx -> a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; ln -s gone l; ls -L l; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'l': No such file or directory\n",
+        0,
+    ),
+    (
+        "touch 'a b'; ls --quoting-style=shell",
+        "'a b'\n",
+        "",
+        0,
+    ),
+    (
+        "touch 'a b'; ls -b",
+        "a\\ b\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; ls --format=commas",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls -w 1",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a; ls --bogus; echo rc=$?",
+        "rc=2\n",
+        "ls: unrecognized option '--bogus'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls -lF --time-style=+X d | sed -E '1d; "
+        "s/^(\\S+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+X /\\1 /'",
+        "lrwxrwxrwx dang -> nowhere\n"
+        "-rw-r--r-- f\n"
+        "lrwxrwxrwx ld -> sub/\n"
+        "lrwxrwxrwx lf -> f\n"
+        "drwxr-xr-x sub/\n"
+        "-rwxr-xr-x x*\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls -l --indicator-style=file-type --time-style=+X d | sed -E '1d; "
+        "s/^(\\S+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+X /\\1 /'",
+        "lrwxrwxrwx dang -> nowhere\n"
+        "-rw-r--r-- f\n"
+        "lrwxrwxrwx ld -> sub/\n"
+        "lrwxrwxrwx lf -> f\n"
+        "drwxr-xr-x sub/\n"
+        "-rwxr-xr-x x\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls -lp --time-style=+X d | sed -E '1d; "
+        "s/^(\\S+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+X /\\1 /'",
+        "lrwxrwxrwx dang -> nowhere\n"
+        "-rw-r--r-- f\n"
+        "lrwxrwxrwx ld -> sub\n"
+        "lrwxrwxrwx lf -> f\n"
+        "drwxr-xr-x sub/\n"
+        "-rwxr-xr-x x\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls -F d",
+        "dang@\nf\nld@\nlf@\nsub/\nx*\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls --indicator-style=classify -1 d",
+        "dang@\nf\nld@\nlf@\nsub/\nx*\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; "
+        "touch d/f; "
+        "printf x > d/x; "
+        "chmod +x d/x; "
+        "ln -s sub d/ld; "
+        "ln -s nowhere d/dang; "
+        "ln -s f d/lf; "
+        "ls -1 --file-type d",
+        "dang@\nf\nld@\nlf@\nsub/\nx\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; touch d/f; ln -s sub d/ld; ls -dF d/ld d/ld/",
+        "d/ld@\nd/ld//\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; touch d/f; ln -s sub d/ld; ls -LF d",
+        "f\nld/\nsub/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; touch d/f; ln -s sub d/ld; ls -H d/ld",
+        "",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; touch d/f; ln -s sub d/ld; ls d/ld",
+        "",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/sub; touch d/f d/sub/z; ls -R --indicator-style=slash d",
+        "d:\nf\nsub/\n\nd/sub:\nz\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a b; touch a/1 b/2; ls a b",
+        "a:\n1\n\nb:\n2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a; touch f a/1; ls f a",
+        "f\n\na:\n1\n",
+        "",
+        0,
+    ),
+    (
+        "touch f; "
+        "ls -l --time-style=+X f nope 2>&1 | sed -E "
+        "'s/^(\\S+)\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+X /\\1 /'",
+        "ls: cannot access 'nope': No such file or directory\n-rw-r--r-- f\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a c; ls -U | sort",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a c; ls --sort=none | sort",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch bb a ccc; ls --sort=width",
+        "a\nbb\nccc\n",
+        "",
+        0,
+    ),
+    (
+        "touch bb a ccc; ls --sort=width -r",
+        "ccc\nbb\na\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a; ls --sort=bogus; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--sort'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'size'\n"
+        "  - 'time'\n"
+        "  - 'version'\n"
+        "  - 'extension'\n"
+        "  - 'name'\n"
+        "  - 'width'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "touch a.z b.a c; ls -X",
+        "c\nb.a\na.z\n",
+        "",
+        0,
+    ),
+    (
+        "touch a.z b.a c; ls --sort=extension -r",
+        "a.z\nb.a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "printf 333 > b; printf 1 > a; printf 22 > c; ls -S",
+        "b\nc\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 333 > b; printf 1 > a; printf 22 > c; ls -Sr",
+        "a\nc\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d 2000-01-01 b; "
+        "touch -d 2001-01-01 a; "
+        "touch -d 1999-01-01 c; "
+        "ls -t",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch -d 2000-01-01 b; "
+        "touch -d 2001-01-01 a; "
+        "touch -d 1999-01-01 c; "
+        "ls -tr",
+        "c\nb\na\n",
+        "",
+        0,
+    ),
+    (
+        "touch f10 f9 f1; ls -v",
+        "f1\nf9\nf10\n",
+        "",
+        0,
+    ),
+    (
+        "touch f10 f9 f1; ls --sort=version -r",
+        "f10\nf9\nf1\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --zero | od -c | head -1",
+        "0000000   a  \\0   b  \\0\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --dired --zero; echo rc=$?",
+        "rc=2\n",
+        "ls: --dired and --zero are incompatible\n",
+        0,
+    ),
+    (
+        "touch a b; ls -l --dired | tail -2",
+        "//DIRED// 50 51 92 93\n//DIRED-OPTIONS// --quoting-style=literal\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b~ .h; ls -B",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b~ .h; ls -A",
+        ".h\na\nb~\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b .h; ls -a",
+        ".\n..\n.h\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls --hide=b",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls -I b",
+        "a\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls -a --hide=b",
+        ".\n..\na\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c; ls -m",
+        "a, b, c\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaaa bbbb cccc dddd; ls -C -w 12",
+        "aaaa  cccc\nbbbb  dddd\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaaa bbbb cccc dddd; ls -C -w 12 -T 1",
+        "aaaa\t cccc\nbbbb\t dddd\n",
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls -Q",
+        '"a b"\n"c\\"d"\n',
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=shell",
+        "'a b'\n'c\"d'\n",
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=shell-always",
+        "'a b'\n'c\"d'\n",
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=c",
+        '"a b"\n"c\\"d"\n',
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=escape",
+        'a\\ b\nc"d\n',
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=literal",
+        'a b\nc"d\n',
+        "",
+        0,
+    ),
+    (
+        "touch 'a b' 'c\"d'; ls --quoting-style=bogus; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--quoting-style'\n"
+        "Valid arguments are:\n"
+        "  - 'literal'\n"
+        "  - 'shell'\n"
+        "  - 'shell-always'\n"
+        "  - 'shell-escape'\n"
+        "  - 'shell-escape-always'\n"
+        "  - 'c'\n"
+        "  - 'c-maybe'\n"
+        "  - 'escape'\n"
+        "  - 'locale'\n"
+        "  - 'clocale'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "touch \"$(printf 'a\\tb')\"; ls -b",
+        "a\\tb\n",
+        "",
+        0,
+    ),
+    (
+        "touch \"$(printf 'a\\tb')\"; ls -N | od -c | head -1",
+        "0000000   a  \\t   b  \\n\n",
+        "",
+        0,
+    ),
+    (
+        "touch \"$(printf 'a\\tb')\"; ls -q",
+        "a?b\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; chmod +x f; ln -s f l; ls -F",
+        "d/\nf*\nl@\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; chmod +x f; ln -s f l; ls --indicator-style=slash",
+        "d/\nf\nl\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "touch f; "
+        "chmod +x f; "
+        "ln -s f l; "
+        "ls --indicator-style=file-type",
+        "d/\nf\nl@\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "touch f; "
+        "chmod +x f; "
+        "ln -s f l; "
+        "ls --indicator-style=classify",
+        "d/\nf*\nl@\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls --indicator-style=bogus; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--indicator-style'\n"
+        "Valid arguments are:\n"
+        "  - 'none'\n"
+        "  - 'slash'\n"
+        "  - 'file-type'\n"
+        "  - 'classify'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls -p",
+        "d/\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls --classify=always",
+        "d/\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls --classify=never",
+        "d\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls --file-type",
+        "d/\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch f; ls --group-directories-first",
+        "d\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; touch a f; ls --group-directories-first -r",
+        "e\nd\nf\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -n f",
+        "-rw-r--r-- 1 0 0 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -g f",
+        "-rw-r--r-- 1 root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -o f",
+        "-rw-r--r-- 1 root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "TZ=UTC ls --full-time f",
+        "-rw-r--r-- 1 root root 5 2000-01-02 03:04:05.000000000 +0000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=+%Y f",
+        "-rw-r--r-- 1 root root 5 2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=iso f",
+        "-rw-r--r-- 1 root root 5 2000-01-02  f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=long-iso f",
+        "-rw-r--r-- 1 root root 5 2000-01-02 03:04 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --time-style=locale f",
+        "-rw-r--r-- 1 root root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; ls -l --time-style=bogus f; echo rc=$?",
+        "rc=2\n",
+        "ls: invalid argument 'bogus' for 'time style'\n"
+        "Valid arguments are:\n"
+        "  - [posix-]full-iso\n"
+        "  - [posix-]long-iso\n"
+        "  - [posix-]iso\n"
+        "  - [posix-]locale\n"
+        "  - +FORMAT (e.g., +%H:%M) for a 'date'-style format\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -lh f",
+        "-rw-r--r-- 1 root root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -l --si f",
+        "-rw-r--r-- 1 root root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; "
+        "touch -d '2000-01-02 03:04' f; "
+        "ls -l --block-size=K f",
+        "-rw-r--r-- 1 root root 1K Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 12345 > f; ls -s --block-size=1 --apparent-size f; echo rc=$?",
+        "rc=2\n",
+        "ls: unrecognized option '--apparent-size'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 12345 > f; ls -l --block-size=x f; echo rc=$?",
+        "rc=2\n",
+        "ls: invalid --block-size argument 'x'\n",
+        0,
+    ),
+    (
+        "printf 12345 > f; touch -d '2000-01-02 03:04' f; ls -l --author f",
+        "-rw-r--r-- 1 root root root 5 Jan  2  2000 f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f d/e/g; ls -R d",
+        "d:\ne\nf\n\nd/e:\ng\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f d/e/g; ls -R1 d",
+        "d:\ne\nf\n\nd/e:\ng\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f d/e/g; ls -d d d/e",
+        "d\nd/e\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f d/e/g; ls -d */",
+        "d/\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f; ln -s d l; ls -L l",
+        "e\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f; ln -s d l; ls -H l",
+        "e\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f; ln -s d l; ls l",
+        "e\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; touch d/f; ln -s d l; ls -l l | cut -c1,45-",
+        "l\n",
+        "",
+        0,
+    ),
+    (
+        "ls nope; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls nope d; echo rc=$?",
+        "d:\nf\nrc=2\n",
+        "ls: cannot access 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "touch f; ls f nope; echo rc=$?",
+        "f\nrc=2\n",
+        "ls: cannot access 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --format=commas d",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --format=single-column d",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --format=across d",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --format=bogus d; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--format'\n"
+        "Valid arguments are:\n"
+        "  - 'verbose', 'long'\n"
+        "  - 'commas'\n"
+        "  - 'horizontal', 'across'\n"
+        "  - 'vertical'\n"
+        "  - 'single-column'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --color=never d",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --color=bogus d; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--color'\n"
+        "Valid arguments are:\n"
+        "  - 'always', 'yes', 'force'\n"
+        "  - 'never', 'no', 'none'\n"
+        "  - 'auto', 'tty', 'if-tty'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls -Z d",
+        "? f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls -k -s d | head -1",
+        "total 0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --width=x d; echo rc=$?",
+        "rc=2\n",
+        "ls: invalid line width: 'x'\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls --tabsize=x d; echo rc=$?",
+        "rc=2\n",
+        "ls: invalid tab size: 'x'\n",
+        0,
+    ),
+    (
+        "mkdir d; touch d/f; ls -w 0 d",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls -1 a b",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --literal",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --escape",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --directory .",
+        ".\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --ignore-backups",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --reverse",
+        "b\na\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --almost-all",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --dereference-command-line-symlink-to-dir",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --time=atime --sort=time | sort",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls --time=bogus; echo rc=$?",
+        "rc=1\n",
+        "ls: invalid argument 'bogus' for '--time'\n"
+        "Valid arguments are:\n"
+        "  - 'atime', 'access', 'use'\n"
+        "  - 'ctime', 'status'\n"
+        "  - 'mtime', 'modification'\n"
+        "  - 'birth', 'creation'\n"
+        "Try 'ls --help' for more information.\n",
+        0,
+    ),
+    (
+        "touch a b; ls -c | sort",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b; ls -u | sort",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ls --hyperlink=always f | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/f\u0007f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ls -1 --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/f\u0007f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "ls --hyperlink=always d | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/d/f\u0007f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > 'a b'; "
+        "ls --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/a%20b\u0007a b\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > 'a b'; "
+        "ls -Q --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        '\u001b]8;;file:///data/a%20b\u0007"a b"\u001b]8;;\u0007\n',
+        "",
+        0,
+    ),
+    (
+        "printf a > 'a b'; "
+        "ls --quoting-style=shell --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/a%20b\u0007'a b'\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > '\u00e9#%'; "
+        "ls --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/%c3%a9%23%25\u0007\u00e9#%\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "ls -R --hyperlink=always | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data\u0007.\u001b]8;;\u0007:\n"
+        "\u001b]8;;file:///data/d\u0007d\u001b]8;;\u0007\n"
+        "\n"
+        "\u001b]8;;file:///data/d\u0007./d\u001b]8;;\u0007:\n"
+        "\u001b]8;;file:///data/d/f\u0007f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ls -F --hyperlink=always | sed 's|file://[^/]*/|file:///|'",
+        "\u001b]8;;file:///data/f\u0007f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaa b cc; ls --sort=width",
+        "b\ncc\naaa\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaa b cc; ls --sort=width -r",
+        "aaa\ncc\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch aaa b cc dd; ls --sort=width -1",
+        "b\ncc\ndd\naaa\n",
+        "",
+        0,
+    ),
+    (
+        "touch a.x b.x c.y a b.y; ls -X",
+        "a\na.x\nb.x\nb.y\nc.y\n",
+        "",
+        0,
+    ),
+    (
+        "touch a.x b.x c.y a b.y; ls -X -r",
+        "c.y\nb.y\nb.x\na.x\na\n",
+        "",
+        0,
+    ),
+    (
+        "ln -s l l; ls -L l; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'l': Too many levels of symbolic links\n",
+        0,
+    ),
+    (
+        "ln -s l l; ls -lL l; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'l': Too many levels of symbolic links\n",
+        0,
+    ),
+    (
+        "mkdir d; ln -s .. d/up; ls -LR d 2>&1 | head -5; echo rc=$?",
+        "d:\nup\n\nd/up:\nd\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; ln -s .. d/e/up; ls -LR d; echo rc=$?",
+        "d:\ne\n\nd/e:\nup\nrc=2\n",
+        "ls: d/e/up: not listing already-listed directory\n",
+        0,
+    ),
+    (
+        "touch b a; ls -U | sort",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a; ls -f | sort",
+        ".\n..\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a .h; ls -A",
+        ".h\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a .h; ls -a",
+        ".\n..\n.h\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a .h; ls -aA",
+        ".h\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "touch b a .h; ls -Aa",
+        ".\n..\n.h\na\nb\n",
+        "",
+        0,
+    ),
+    (
+        "ln -s nowhere l; "
+        "ls -l --hyperlink=always l | sed 's|file://[^/]*/|file:///|g; "
+        "s/^.*[0-9]:[0-9][0-9] //'",
+        "\u001b]8;;file:///data/nowhere\u0007l\u001b]8;;\u0007 -> \u001b]8;;file:///data/nowhere\u0007nowhere\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "ln -s d l; "
+        "ls -l --hyperlink=always l | sed 's|file://[^/]*/|file:///|g; "
+        "s/^.*[0-9]:[0-9][0-9] //'",
+        "\u001b]8;;file:///data/d\u0007l\u001b]8;;\u0007 -> \u001b]8;;file:///data/d\u0007d\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ln -s f l; "
+        "ls --hyperlink=always l | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data/f\u0007l\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ln -s f l; "
+        "ls -L --hyperlink=always l | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data/f\u0007l\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; "
+        "printf a > d/f; "
+        "ls --hyperlink=always d e | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data/d\u0007d\u001b]8;;\u0007:\n"
+        "\u001b]8;;file:///data/d/f\u0007f\u001b]8;;\u0007\n"
+        "\n"
+        "\u001b]8;;file:///data/e\u0007e\u001b]8;;\u0007:\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "ls -R --hyperlink=always d | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data/d\u0007d\u001b]8;;\u0007:\n"
+        "\u001b]8;;file:///data/d/e\u0007e\u001b]8;;\u0007\n"
+        "\n"
+        "\u001b]8;;file:///data/d/e\u0007d/e\u001b]8;;\u0007:\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "ln -s d l; "
+        "ls --hyperlink=always l/ | sed 's|file://[^/]*/|file:///|g'",
+        "\u001b]8;;file:///data/d/e\u0007e\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ln -s ../data/f l; "
+        "ls -l --hyperlink=always l | sed 's|file://[^/]*/|file:///|g; "
+        "s/^.*[0-9]:[0-9][0-9] //'",
+        "\u001b]8;;file:///data/f\u0007l\u001b]8;;\u0007 -> \u001b]8;;file:///data/f\u0007../data/f\u001b]8;;\u0007\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 3",
+        "a\nb\nc\ndd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 3",
+        "a\nb\nc\ndd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 4",
+        "a  dd\nb  ee\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 4",
+        "a\nb\nc\ndd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 6",
+        "a  dd\nb  ee\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 6",
+        "a\nb\nc\ndd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 7",
+        "a  dd\nb  ee\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 7",
+        "a\nb\nc\ndd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 8",
+        "a  dd\nb  ee\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 8",
+        "a   b\nc   dd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 10",
+        "a  dd\nb  ee\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 10",
+        "a   b\nc   dd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -C -w 11",
+        "a  c   ee\nb  dd\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c dd ee; ls -x -w 11",
+        "a   b\nc   dd\nee\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 3",
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 3",
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 4",
+        "a  f\nb  g\nc  h\nd  i\ne  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 4",
+        "a  b\nc  d\ne  f\ng  h\ni  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 6",
+        "a  f\nb  g\nc  h\nd  i\ne  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 6",
+        "a  b\nc  d\ne  f\ng  h\ni  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 7",
+        "a  e  i\nb  f  j\nc  g\nd  h\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 7",
+        "a  b  c\nd  e  f\ng  h  i\nj\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 8",
+        "a  e  i\nb  f  j\nc  g\nd  h\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 8",
+        "a  b  c\nd  e  f\ng  h  i\nj\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 10",
+        "a  d  g  j\nb  e  h\nc  f  i\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 10",
+        "a  b  c  d\ne  f  g  h\ni  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -C -w 11",
+        "a  d  g  j\nb  e  h\nc  f  i\n",
+        "",
+        0,
+    ),
+    (
+        "touch a b c d e f g h i j; ls -x -w 11",
+        "a  b  c  d\ne  f  g  h\ni  j\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 3",
+        "a\nbb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 3",
+        "a\nbb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 4",
+        "a\nbb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 4",
+        "a  bb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 6",
+        "a\nbb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 6",
+        "a  bb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 7",
+        "a\nbb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 7",
+        "a  bb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 8",
+        "a   c\nbb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 8",
+        "a  bb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 10",
+        "a   c\nbb\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 10",
+        "a  bb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -C -w 11",
+        "a  bb  c\n",
+        "",
+        0,
+    ),
+    (
+        "touch a bb c; ls -x -w 11",
+        "a  bb  c\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_LS)
+async def test_ls_answers_as_gnu_coreutils_does(line, stdout, stderr, status):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_LS_REFUSALS = [
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; ls d; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot open directory 'd': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; ls -R; echo rc=$?",
+        ".:\nd\nrc=1\n",
+        "ls: cannot open directory './d': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; printf a > d/e/f; ls -R d; echo rc=$?",
+        "d:\ne\nrc=1\n",
+        "ls: cannot open directory 'd/e': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; printf a > d/e/f; ls -R /data/d; echo rc=$?",
+        "/data/d:\ne\nrc=1\n",
+        "ls: cannot open directory '/data/d/e': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; printf a > d/e/f; ls -R ./d/; echo rc=$?",
+        "./d/:\ne\nrc=1\n",
+        "ls: cannot open directory './d/e': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/f", "EACCES"),
+            ("read", "/d/f", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; ls d/f; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/f", "EACCES"),
+            ("read", "/d/f", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; ls -l d; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot open directory 'd': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; ls -a d; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot open directory 'd': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+            ("read_tree", "/d/e", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir -p d/e; printf a > d/f; test -e .arm; ls -R1 d; echo rc=$?",
+        "d:\ne\nf\nrc=1\n",
+        "ls: cannot open directory 'd/e': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; ls -d d/e; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access 'd/e': Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_LS_REFUSALS
+)
+async def test_ls_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_STDIN_LINKS = [
+    (
+        "ls -l /dev/stdin | cut -c1-10; ls -l /dev/stdin | sed 's/.* \\/dev/\\/dev/'",
+        "lrwxrwxrwx\n/dev/stdin -> /proc/self/fd/0\n",
+        "",
+        0,
+    ),
+    (
+        "ls -l /dev/fd/0 < /dev/null | cut -c1-10; "
+        "ls -l /dev/fd/0 < /dev/null | sed 's/.* \\/dev/\\/dev/'",
+        "lr-x------\n/dev/null\n",
+        "",
+        0,
+    ),
+    (
+        "echo hi > f; ls -l /dev/fd/0 < f | sed 's/.* \\/dev/\\/dev/'",
+        "/dev/fd/0 -> /data/f\n",
+        "",
+        0,
+    ),
+    (
+        "ls -lL /dev/fd/0 < /dev/null | cut -c1-10",
+        "crw-rw-rw-\n",
+        "",
+        0,
+    ),
+    (
+        "ls /dev/fd/0 <&-; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access '/dev/fd/0': No such file or directory\n",
+        0,
+    ),
+    (
+        "ls -l /dev/fd/0 <&-; echo rc=$?",
+        "rc=2\n",
+        "ls: cannot access '/dev/fd/0': No such file or directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_STDIN_LINKS
+)
+async def test_ls_sees_the_stdin_names_as_linux_links(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory: /dev/stdin is root's link to /proc/self/fd/0, and
+    # /dev/fd/0 the owner's link to what the descriptor has open, gone
+    # with none open.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

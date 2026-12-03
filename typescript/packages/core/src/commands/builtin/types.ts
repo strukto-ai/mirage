@@ -14,7 +14,8 @@
 
 import type { RowActionKind } from '../../core/generic/types.ts'
 
-/** One `-exec` action: the words between `-exec` and its terminator, `{}`
+/** One `-exec`, `-execdir`, `-ok` or `-okdir` action: the words between
+ * the action and its terminator, `{}`
  * still in place, and whether it is `{} +` (one run over every match)
  * rather than `;` (one run per match). */
 export interface ExecAction {
@@ -24,6 +25,9 @@ export interface ExecAction {
   // -execdir: the command runs in the match's directory and `{}` is `./`
   // and the match's name.
   readonly inDir?: boolean
+  // -ok and -okdir: find asks on stderr before each run and runs it only
+  // on an answer starting `y` or `Y`, with no standard input of its own.
+  readonly ask?: boolean
 }
 
 /** One of find's row actions, in the position it was written. `file` is

@@ -44,7 +44,6 @@ import { PipeConsole } from '../../../../shell/console/pipe.ts'
 import {
   CANNOT_EXECUTE_STATUS,
   CONTINUE_SIGNALS,
-  NESTED_SHELLS,
   NOT_FOUND_STATUS,
   SHELL_IGNORED_SIGNALS,
   SIGCHLD,
@@ -68,7 +67,7 @@ import { abortable, atDeadline, runCancellable, SignalStop } from '../../../../u
 import { PathSpec } from '../../../../types.ts'
 import { concat } from '../../../../utils/bytes.ts'
 import { childContext, type EvaluationContext } from '../../../evaluation.ts'
-import { execs, pathProgram } from '../../../lookup/lookup.ts'
+import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, statBy } from '../../../lookup/search.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
@@ -405,7 +404,7 @@ export async function handleTimeout(
     return refuse(encodeText(`${timeoutFailure(name)}: ${failure}\n`), CANNOT_EXECUTE_STATUS)
   }
 
-  const nested = nestedShell(name, session, registry, links)
+  const nested = shellProgram(name, session, registry, links)
   const sink = new PipeConsole()
   // The inner result lands here as soon as it exists.
   const held: IOResult[] = []
@@ -839,21 +838,4 @@ export async function timeoutBuiltin(call: BuiltinCall): Promise<RedirectResult>
     call.namespace.sessionLinks(call.context.session),
     statBy(call.dispatch),
   )
-}
-
-/**
- * Whether timeout's command is a nested shell, which runs as the process
- * timeout starts, as timeout execs it: `bash`, or a path to it (`/bin/bash`)
- * found through `registry` and the session's `links`. Mirrors Python's
- * `_nested_shell`.
- */
-function nestedShell(
-  word: string,
-  session: SessionState,
-  registry: MountRegistry | null,
-  links: NamespaceLinks | null,
-): boolean {
-  if (NESTED_SHELLS.has(word)) return true
-  if (registry === null) return false
-  return NESTED_SHELLS.has(pathProgram(word, session, registry, links) ?? '')
 }

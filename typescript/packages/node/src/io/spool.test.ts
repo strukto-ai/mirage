@@ -175,7 +175,6 @@ it('streams a checksum list larger than the default memory budget', async () => 
       [PathSpec.fromStrPath('/sums')],
       { flags: { check: true }, stdin: null, cwd: PathSpec.fromStrPath('/') } as Context,
       read,
-      'sha256sum',
     )
     if (result === null) throw new Error('missing command result')
     const [out, io] = result

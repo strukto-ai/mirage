@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Union
 
+from mirage.io.types import ByteSource
 from mirage.policy.types import EntryGate
 from mirage.runtime.types import DispatchFn
 from mirage.view.types import LinkView
@@ -150,3 +151,6 @@ class CondContext:
     # Expands a ``-v`` operand's subscript given as text, as ``test``
     # does and ``[[`` does not; None keeps it as typed.
     subscripts: SubscriptFn | None = None
+    # Standard input, which a test of ``/dev/stdin`` (or ``/dev/fd/0``)
+    # asks what it is attached to, as bash fstats the descriptor.
+    stdin: ByteSource | None = None

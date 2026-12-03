@@ -12,17 +12,41 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { checksumGeneric, parseFlags } from '../../generic/checksum.ts'
+import {
+  checksumGeneric,
+  parseCksum,
+  parseFlags,
+  parseSum,
+  type ChecksumFlags,
+} from '../../generic/checksum.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../files.ts'
 
-const NAMES = ['b2sum', 'md5sum', 'sha1sum', 'sha224sum', 'sha256sum', 'sha384sum', 'sha512sum']
+import type { FlagValue } from '../../../spec/types.ts'
+
+const NAMES = [
+  'b2sum',
+  'cksum',
+  'md5sum',
+  'sha1sum',
+  'sha224sum',
+  'sha256sum',
+  'sha384sum',
+  'sha512sum',
+  'sum',
+]
+
+function parser(command: string): (bag: Record<string, FlagValue>) => ChecksumFlags | IOResult {
+  if (command === 'cksum') return parseCksum
+  if (command === 'sum') return parseSum
+  return (bag) => parseFlags(bag, command)
+}
 
 function checksum(command: string): CommandFn {
   return async (_accessor, paths, _texts, ctx) => {
-    const parsed = parseFlags(ctx.flags, command)
+    const parsed = parser(command)(ctx.flags)
     if (parsed instanceof IOResult) return [null, parsed]
     const files = commandFiles(ctx, paths)
     const resolved = await resolveOrEmpty(files, paths)
@@ -31,7 +55,6 @@ function checksum(command: string): CommandFn {
       resolved,
       ctx,
       dirAwareStream(files, ctx),
-      command,
       dirAwareStat(files, ctx),
       files.answers('checksum') ? files.checksum : undefined,
     )

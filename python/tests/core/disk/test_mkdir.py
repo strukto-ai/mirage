@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import os
 import threading
 
 import pytest
@@ -120,3 +121,23 @@ async def test_mkdir_missing_parent_reports_the_virtual_path(tmp_path):
     with pytest.raises(FileNotFoundError) as excinfo:
         await mkdir(accessor, spec("/nodir/sub"))
     assert str(tmp_path) not in str(excinfo.value)
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0, reason="root ignores the permission bits under test"
+)
+@pytest.mark.asyncio
+async def test_mkdir_p_names_the_parent_it_could_not_make(tmp_path):
+    # GNU mkdir -p quotes the component it could not create, not the
+    # operand: `cannot create directory 'd/e'`.
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d").chmod(0o555)
+    operand = PathSpec(
+        vfs_path="d/e/f", virtual="/data/d/e/f", directory="/data/d/e"
+    )
+    try:
+        with pytest.raises(PermissionError) as caught:
+            await mkdir(DiskAccessor(tmp_path), operand, parents=True)
+    finally:
+        (tmp_path / "d").chmod(0o755)
+    assert caught.value.filename == "/data/d/e"

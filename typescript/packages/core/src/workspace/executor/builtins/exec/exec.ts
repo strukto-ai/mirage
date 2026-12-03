@@ -15,12 +15,19 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import type { RedirectGuard, RedirectResult } from '../../../../context/session_context.ts'
 import { callerSignal, pinHead, setProgramInvocation } from '../../../../context/session_context.ts'
-import { enoent, isAborting, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
+import { enoent, isAborting, isEisdir, isMissingPath, strerrorOf } from '../../../../errors/fs.ts'
 import { PipeInput, share, SharedInput } from '../../../../io/async_line_iterator.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { asyncChain, discardStreams } from '../../../../io/stream.ts'
+import { followedTarget } from '../../../../commands/builtin/utils/paths.ts'
 import type { ByteSource } from '../../../../io/types.ts'
-import { IOResult, materialize, PipeStream } from '../../../../io/types.ts'
+import {
+  DirectoryInput,
+  IOResult,
+  materialize,
+  PipeStream,
+  UnreadableInput,
+} from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import {
@@ -64,7 +71,7 @@ import type { ExecuteFn } from '../../../expand/types.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
-import { createFile, openRead, writeDescription } from '../../create.ts'
+import { createFile, openedStat, openRead, writeDescription } from '../../create.ts'
 import { programHead, ranFile } from '../../find_action_dispatch.ts'
 import { statBy } from '../../../lookup/search.ts'
 import type { NamespaceLinks, StatPath } from '../../../../view/types.ts'
@@ -360,7 +367,8 @@ function bind(
   if (fd === FD_STDIN) {
     session.execStdin = input
     session.execStdinIdentity = id === TO_STDIN ? null : id
-    session.execStdinUnreadable = input === null && id !== TO_STDIN
+    session.execStdinUnreadable =
+      input === null && id !== TO_STDIN ? new UnreadableInput(id === CLOSED) : null
   } else if (fd === FD_STDERR) {
     session.execStderr = id === TO_STDERR ? null : id
     session.execStderrAppend = append
@@ -467,6 +475,8 @@ export async function installExecRedirects(
   // Admits each file target before it opens; a refusal rolls back as a
   // failed open does, its decision kept on the result.
   guard?: RedirectGuard,
+  // Resolves a path's links, which name the directory an `exec <` opened.
+  follow: ((path: string) => string) | null = null,
 ): Promise<RedirectResult> {
   const badFd = unsupportedDescriptor(redirects)
   if (badFd !== null) return execFailure(badDescriptorLine(badFd))
@@ -486,7 +496,7 @@ export async function installExecRedirects(
   }
   let err: Uint8Array | RedirectResult | null
   try {
-    err = await install(owned, dispatch, session, redirects, stdin, expand, guard)
+    err = await install(owned, dispatch, session, redirects, stdin, follow, expand, guard)
   } catch (error) {
     Object.assign(session, saved)
     await session.releaseInputs(owned)
@@ -518,6 +528,7 @@ async function install(
   session: SessionState,
   redirects: readonly Redirect[],
   stdin: ByteSource | null,
+  follow: ((path: string) => string) | null,
   expand?: (redirect: Redirect) => Promise<Redirect>,
   guard?: RedirectGuard,
 ): Promise<Uint8Array | RedirectResult | null> {
@@ -543,7 +554,7 @@ async function install(
       if (refused !== null) return refused
     }
     for (const operation of named ?? redirectOperations(redirect)) {
-      const error = await installDescriptor(owned, dispatch, session, operation, stdin)
+      const error = await installDescriptor(owned, dispatch, session, operation, stdin, follow)
       if (error !== null) return error
     }
   }
@@ -556,6 +567,7 @@ async function installDescriptor(
   session: SessionState,
   redirect: Redirect,
   stdin: ByteSource | null,
+  follow: ((path: string) => string) | null,
 ): Promise<Uint8Array | null> {
   const { fd, target } = redirect
   if (redirect.kind === RedirectKind.UNEXPANDED && target instanceof ExitSignal)
@@ -591,16 +603,24 @@ async function installDescriptor(
     if (redirect.kind === RedirectKind.STDIN || redirect.kind === RedirectKind.READWRITE) {
       let data: ByteSource
       let endless = false
+      let directory = false
+      const fstat = openedStat(dispatch, scope, follow)
       try {
         ;[data, endless] = await openRead(dispatch, scope)
       } catch (error) {
-        if (redirect.kind !== RedirectKind.READWRITE || !isMissingPath(error)) throw error
-        data = new Uint8Array()
+        if (redirect.kind !== RedirectKind.READWRITE && isEisdir(error)) {
+          data = new DirectoryInput(followedTarget(scope, follow), fstat)
+          directory = true
+        } else if (redirect.kind !== RedirectKind.READWRITE || !isMissingPath(error)) {
+          throw error
+        } else {
+          data = new Uint8Array()
+        }
       }
       if (redirect.kind === RedirectKind.READWRITE) {
         const file = new FileDescription(scope)
         file.opened = true
-        file.source = new FileInput(file, data)
+        file.source = new FileInput(file, data, fstat, followedTarget(scope, follow))
         owned.push(file.source)
         await createFile(dispatch, session, scope, new Uint8Array(), true)
         bind(session, fd, OPEN_FOR_READ_WRITE + scope.virtual, false, file.source)
@@ -611,7 +631,14 @@ async function installDescriptor(
           await data.close()
           reading = new PipeInput(data.path, data.end, callerSignal)
         }
-        const source = new SharedInput(reading, null, !(endless || data instanceof PipeStream))
+        const source = new SharedInput(
+          reading,
+          null,
+          !(endless || directory || data instanceof PipeStream),
+          data instanceof PipeStream ? null : fstat,
+          null,
+          data instanceof PipeStream ? null : followedTarget(scope, follow),
+        )
         if (!(data instanceof PipeStream)) owned.push(source)
         bind(session, fd, OPEN_FOR_READING + scope.virtual, false, source)
       }

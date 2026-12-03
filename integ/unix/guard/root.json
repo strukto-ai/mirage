@@ -115,7 +115,7 @@
       }
     },
     {
-      "id": "guard_root_touch_is_a_directory",
+      "id": "guard_root_touch_sets_its_times",
       "seq": 611045,
       "targets": [
         "ram",
@@ -123,11 +123,11 @@
         "disk",
         "redis"
       ],
-      "command": "touch /data",
+      "command": "touch -c /data; echo rc=$?",
       "expect": {
-        "exit": 1,
-        "stdout": "",
-        "stderr": "touch: cannot touch '/data': Is a directory\n"
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
       }
     },
     {
@@ -160,6 +160,22 @@
         "exit": 0,
         "stdout": "keep\nk.txt\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "guard_root_rmdir_and_mkdir_name_each_operand_as_typed",
+      "seq": 611050,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk",
+        "redis"
+      ],
+      "command": "(cd / && rmdir data/ ./data); echo rc=$?; (cd /data && rmdir guardroot/..); echo rc=$?; (cd /data && mkdir ../data guardroot/m); echo rc=$?; rmdir /data/guardroot/m; ls /data/guardroot",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nk.txt\n",
+        "stderr": "rmdir: failed to remove 'data/': Device or resource busy\nrmdir: failed to remove './data': Device or resource busy\nrmdir: failed to remove 'guardroot/..': Directory not empty\nmkdir: cannot create directory '../data': File exists\n"
       }
     }
   ]

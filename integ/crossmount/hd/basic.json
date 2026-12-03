@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "xm_hd_across_mounts",
+      "seq": 18900402,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf ab > /data/xm_rt_hd; printf c > /data2/xm_rt_hd; hd /data/xm_rt_hd /data2/xm_rt_hd; echo rc=$?; rm /data/xm_rt_hd /data2/xm_rt_hd",
+      "expect": {
+        "exit": 0,
+        "stdout": "00000000  61 62 63                                          |abc|\n00000003\nrc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

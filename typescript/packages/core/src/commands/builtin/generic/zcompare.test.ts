@@ -65,3 +65,55 @@ describe('zcmp and zdiff', () => {
     expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([stdout, stderr, code])
   })
 })
+
+// Outputs from gzip 1.13 and diffutils 3.10 (debian:stable-slim), each line in
+// a fresh directory. Mirrors test_zcompare.py.
+it.each([
+  [
+    "printf 'a\\n' > f; printf 'b\\n' > g; gzip -k f g; zcmp f.gz g.gz; echo rc=$?",
+    '/dev/fd/5 - differ: char 1, line 1\nrc=1\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > f; gzip -k f; zcmp f.gz f; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'a\\n' > f; printf 'b\\n' > g; gzip -k f g; zdiff f.gz g.gz; echo rc=$?",
+    '1c1\n< a\n---\n> b\nrc=1\n',
+    '',
+    0,
+  ],
+  ["printf 'a\\n' > f; gzip -k f; zdiff f.gz f; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'a\\n' > f; gzip -k f; zdiff -u f.gz f; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'a\\n' > f; printf 'b\\n' > g; gzip -k f g; zdiff f.gz g.gz | head -1; zcmp -s f.gz g.gz; echo rc=$?",
+    '1c1\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; gzip f; zcmp f.gz; echo rc=$?",
+    'rc=2\n',
+    'cmp: f: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; zdiff f nope.gz; echo rc=$?",
+    'rc=2\n',
+    '/usr/bin/zdiff: 96: cannot open nope.gz: No such file\n',
+    0,
+  ],
+])('answers %s as gzip does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})

@@ -151,10 +151,6 @@ export async function handleTouch(
       )
       continue
     }
-    if (links.isMount(target.virtual)) {
-      errors.push(`touch: cannot touch '${target.rawPath}': Is a directory\n`)
-      continue
-    }
     // `x/` is `x/.`, so touch never creates through a trailing slash: it
     // sets times on a directory that has to be there already, and GNU
     // words that refusal ("setting times of") differently from its

@@ -30,13 +30,23 @@ from mirage.commands.builtin.utils.copy import (
     path_exists,
     typed_name,
 )
-from mirage.commands.builtin.utils.links import name_location, typed_link
+from mirage.commands.builtin.utils.links import (
+    name_location,
+    stdin_link,
+    typed_link,
+)
 from mirage.commands.builtin.utils.paths import (
     absent_dest_error,
     descendant_path,
     entry_kind,
     nearest_ancestor,
     spelled_from,
+)
+from mirage.commands.builtin.utils.stream import (
+    attached_stat,
+    is_stdin,
+    resolve_source,
+    stdin_by_name,
 )
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.commands.errors import UsageError
@@ -62,6 +72,7 @@ from mirage.errors.types import (
     WalkDeclinedError,
 )
 from mirage.io.async_line_iterator import AsyncLineIterator
+from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly, prime_stream
 from mirage.io.types import ByteSource, IOResult
 from mirage.runtime.types import DispatchFn
@@ -78,6 +89,7 @@ from mirage.types import (
     PrimitiveCopy,
     PrimitiveMove,
     ReaddirFn,
+    ReadStreamFn,
     StatFn,
 )
 from mirage.utils.dates import iso_timestamp
@@ -123,6 +135,9 @@ class CpFlags:
     Args:
         preserve (frozenset[str]): the attributes ``-p``, ``-a``,
             ``--preserve`` and ``--no-preserve`` keep, in the order typed.
+        default_mode (bool): a ``--no-preserve`` took the mode away: a
+            new copy is made with the default mode under the umask, not
+            its source's.
         parents (bool): ``--parents``; each source lands under the
             destination at the name it was typed as.
         link (str | None): ``hard`` for ``-l``, ``symbolic`` for ``-s``.
@@ -146,6 +161,7 @@ class CpFlags:
     no_target_dir: bool = False
     dereference: CopyDeref = CopyDeref.ALWAYS
     preserve: frozenset[str] = frozenset()
+    default_mode: bool = False
     parents: bool = False
     link: str | None = None
     remove_destination: bool = False
@@ -206,6 +222,10 @@ class TransferPolicy:
         suffix (str): Simple-backup suffix.
         ask (Callable | None): ``-i``'s question for one target, None
             when the command does not ask.
+        rename (Callable | None): renames a file aside on its own mount
+            for its backup, as GNU's cp does, so the backup keeps its
+            times and mode and the copy makes a new file; None copies
+            it.
     """
 
     cmd_name: str
@@ -214,6 +234,7 @@ class TransferPolicy:
     backup: str | None = None
     suffix: str = DEFAULT_BACKUP_SUFFIX
     ask: Callable[[PathSpec], Awaitable[bool]] | None = None
+    rename: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None
 
 
 @dataclass(slots=True)
@@ -242,6 +263,8 @@ class Keeper:
         dispatch (DispatchFn): sets the attributes.
         umask (int | None): the creation mask a new copy's mode is
             under; None leaves every new copy as its store makes it.
+        default_mode (bool): a new copy is owed the default mode under
+            the umask, not its source's (``--no-preserve=mode``).
         dirs (list[tuple[PathSpec, PathSpec]]): each directory made or
             merged into and its source, in the order met.
         fresh (dict[str, int]): the mode each new copy is owed, by its
@@ -252,6 +275,7 @@ class Keeper:
     stat: StatFn
     dispatch: DispatchFn
     umask: int | None = None
+    default_mode: bool = False
     dirs: list[tuple[PathSpec, PathSpec]] = field(default_factory=list)
     fresh: dict[str, int] = field(default_factory=dict)
 
@@ -280,14 +304,15 @@ class Keeper:
             return
         try:
             info = await self.stat(src)
-            if info.mode is None:
+            is_dir = info.type == FileType.DIRECTORY
+            if self.default_mode:
+                bits = 0o777 if is_dir else 0o666
+            elif info.mode is None:
                 return
-            mode = info.mode & 0o777 & ~self.umask
-            shown = (
-                DEFAULT_DIR_MODE
-                if info.type == FileType.DIRECTORY
-                else DEFAULT_FILE_MODE
-            )
+            else:
+                bits = info.mode
+            mode = bits & 0o777 & ~self.umask
+            shown = DEFAULT_DIR_MODE if is_dir else DEFAULT_FILE_MODE
             if mode == shown or (
                 not made and await path_exists(self.stat, dst)
             ):
@@ -657,6 +682,20 @@ def preserved(fl: FlagView) -> frozenset[str]:
     return frozenset(kept)
 
 
+def mode_dropped(fl: FlagView) -> bool:
+    """Whether a ``--no-preserve`` named the mode, so a new copy takes
+    the default mode under the umask rather than its source's (GNU).
+
+    Args:
+        fl (FlagView): Flag view constructed with the cp spec.
+    """
+    return any(
+        "mode" in _attr_words("--no-preserve", str(value))[0]
+        for _, value in fl.occurrences("no_preserve")
+        if isinstance(value, str)
+    )
+
+
 def parse_flags(fl: FlagView) -> CpFlags:
     """Parse the cp flag bag once into a frozen struct.
 
@@ -715,6 +754,7 @@ def parse_flags(fl: FlagView) -> CpFlags:
         no_target_dir=no_target,
         dereference=dereference,
         preserve=preserved(fl),
+        default_mode="mode" not in preserved(fl) and mode_dropped(fl),
         parents=fl.as_bool("parents"),
         link=(
             "symbolic"
@@ -818,6 +858,71 @@ def link_name(copies: TransferLinks, target: PathSpec) -> PathSpec | None:
     )
 
 
+def link_mover(
+    copies: TransferLinks | None, path: PathSpec
+) -> NativeMove | None:
+    """What backs up a link standing at a tree entry's destination: a
+    rename of the link itself, as GNU's backup moves the name aside
+    (coreutils 9.7); None where no link stands there.
+
+    Args:
+        copies (TransferLinks | None): Namespace facts and transfer calls.
+        path (PathSpec): the entry's destination, as the walk spells it.
+    """
+    if copies is None or copies.links.stat_at(path.virtual) is None:
+        return None
+    return NativeMove(rename=partial(rename_link, copies))
+
+
+async def link_in_the_way(
+    copies: TransferLinks | None,
+    entry: PathSpec,
+    entry_dst: PathSpec,
+    meets_name: bool,
+    lines: list[str] | None,
+) -> str | None:
+    """GNU's refusal of a tree entry whose destination holds a link the
+    copy would write through: one leading back to the entry is the same
+    file, and one leading nowhere is not written through, ``-v`` naming
+    the copy first; None where the copy goes ahead (coreutils 9.7).
+
+    A copy that meets the name rather than writing through it, a ``-l``
+    link, a backup or ``--remove-destination``, deals with the link
+    itself and is never refused here.
+
+    Args:
+        copies (TransferLinks | None): Namespace facts and transfer calls.
+        entry (PathSpec): the file being copied.
+        entry_dst (PathSpec): its destination, as the walk spells it.
+        meets_name (bool): whether the copy deals with the name itself.
+        lines (list[str] | None): verbose output.
+    """
+    if (
+        meets_name
+        or copies is None
+        or copies.links.stat_at(entry_dst.virtual) is None
+    ):
+        return None
+    if copies.links.resolve(entry_dst.virtual) == copies.links.resolve(
+        entry.virtual
+    ):
+        return same_file_error("cp", entry, entry_dst)
+    try:
+        led = await copies.links.target_stat(entry_dst.virtual)
+    except FS_ERRORS as exc:
+        # A target it may not stat leads somewhere: the copy's own gates
+        # meet the refusal and name it.
+        _logger.debug(
+            "cp: link at %s not followed: %s", entry_dst.virtual, exc
+        )
+        return None
+    if led is not None:
+        return None
+    if lines is not None:
+        lines.append(transfer_line(entry, entry_dst, None))
+    return f"cp: not writing through dangling symlink '{entry_dst.raw_path}'"
+
+
 async def make_link(
     copies: TransferLinks,
     src: PathSpec,
@@ -849,9 +954,13 @@ async def make_link(
     target_link = copies.links.stat_at(target.virtual)
     there = target_link or await _entry_at(copies.dispatch, target)
     if there is not None and there.type == FileType.DIRECTORY:
+        # A backup moves no directory aside, so the link's own create
+        # meets it (coreutils 9.7).
         errors.append(
-            f"{policy.cmd_name}: cannot overwrite directory "
-            f"'{target.raw_path}' with non-directory"
+            f"{policy.cmd_name}: cannot create symbolic link "
+            f"'{target.raw_path}': {posix_phrase(FsCondition.EEXIST)}"
+            if backup_displaces(policy.backup)
+            else type_mismatch_error(policy.cmd_name, src, target, False)
         )
         return False
     if not await overwrite_gate(policy, stat, src, target, errors):
@@ -1000,7 +1109,9 @@ async def copy_tree_links(
             )
             continue
         inside = resolved.rstrip("/") or "/"
-        if any(
+        # A link into a directory it stands below, or into one being
+        # copied above this tree, leads back into the copy.
+        if virtual.startswith(inside.rstrip("/") + "/") or any(
             inside == d or d.startswith(inside.rstrip("/") + "/")
             for d in (*seen, base)
         ):
@@ -1529,8 +1640,10 @@ async def _duplicate_for_backup(
     backup: PathSpec,
     errors: list[str],
     cmd_name: str,
+    rename: Callable[[PathSpec, PathSpec], Awaitable[None]] | None = None,
 ) -> bool:
-    """Materialize the backup: mv renames the target away, cp copies it.
+    """Materialize the backup: mv renames the target away, and so does cp
+    for a file where its mount can rename; otherwise cp copies it.
 
     A directory target needs a tree transfer, not a byte copy: the
     primitive (cross-mount) strategies walk it entry by entry and a native
@@ -1544,6 +1657,8 @@ async def _duplicate_for_backup(
         backup (PathSpec): The backup destination.
         errors (list[str]): Collected stderr lines, appended in place.
         cmd_name (str): Command name for error prefixes.
+        rename (Callable | None): renames a file aside on its own mount
+            (``TransferPolicy.rename``).
 
     Returns:
         bool: True when the backup landed in full.
@@ -1552,6 +1667,14 @@ async def _duplicate_for_backup(
         await strategy.rename(target, backup)
         return True
     target_is_dir = await is_directory(stat, target)
+    if rename is not None and not target_is_dir:
+        try:
+            await rename(target, backup)
+            return True
+        except OSError as exc:
+            if classify(exc) not in (FsCondition.ENOTSUP, FsCondition.EXDEV):
+                raise
+            _logger.debug("backup of %s copied: %s", target.virtual, exc)
     if isinstance(strategy, (PrimitiveCopy, PrimitiveMove)):
         if not target_is_dir:
             data = await prime_stream(strategy.read(target))
@@ -1638,7 +1761,11 @@ async def make_backup(
     """
     if policy.backup is None:
         return None, True
-    if not await path_exists(stat, target):
+    # A link standing at the name is backed up too, one leading nowhere
+    # included, which a stat that follows links misses.
+    if not await path_exists(stat, target) and (
+        copies is None or copies.links.stat_at(target.virtual) is None
+    ):
         return None, True
     try:
         # A failed version scan must not degrade to ".~1~"/the simple
@@ -1678,7 +1805,13 @@ async def make_backup(
             await copies.dispatch("unlink", backup)
             removed_link = True
         made = await _duplicate_for_backup(
-            strategy, stat, target, backup, errors, policy.cmd_name
+            strategy,
+            stat,
+            target,
+            backup,
+            errors,
+            policy.cmd_name,
+            policy.rename,
         )
     except FS_ERRORS as exc:
         errors.append(
@@ -1993,9 +2126,10 @@ async def made_parents(
             continue
         if strategy.mkdir is None:
             continue
+        if exists:
+            errors.append(f"cp: '{named}' exists but is not a directory")
+            return False
         try:
-            if exists:
-                raise FileExistsError(errno.EEXIST, "File exists", named)
             await strategy.mkdir(made)
         except FS_ERRORS as exc:
             errors.append(
@@ -2047,7 +2181,10 @@ async def symlinked(
     source as typed. The link goes at the destination's own name, a link
     standing there included, once the overwrite gates, a backup and
     ``--remove-destination`` have run; a file still at the name stays,
-    with ``File exists``, unless ``-f`` replaces it.
+    with ``File exists``, unless ``-f`` replaces it. ``-v`` names the
+    link before it is made, so a refused one is named too, and a
+    relative source is refused only into a directory that exists: into
+    a missing one the link itself fails (coreutils 9.7).
 
     Args:
         dispatch (DispatchFn): makes the link.
@@ -2061,7 +2198,11 @@ async def symlinked(
         lines (list[str] | None): verbose output.
     """
     refusal = relative_link_error(src, target)
-    if refusal is not None:
+    if refusal is not None and await is_directory(
+        stat, PathSpec.from_str_path(target.directory)
+    ):
+        if lines is not None:
+            lines.append(transfer_line(src, target, None))
         errors.append(refusal)
         return
     name = (None if copies is None else link_name(copies, target)) or target
@@ -2086,6 +2227,8 @@ async def symlinked(
         partial(unlinked, dispatch), stat, name, errors, lines
     ):
         return
+    if lines is not None:
+        lines.append(transfer_line(src, target, backup))
     try:
         if await path_exists(stat, name):
             if not flags.force:
@@ -2099,9 +2242,6 @@ async def symlinked(
             f"cp: cannot create symbolic link '{target.raw_path}' to "
             f"'{src.raw_path}': {fs_strerror(exc)}"
         )
-        return
-    if lines is not None:
-        lines.append(transfer_line(src, target, backup))
 
 
 async def symlinked_tree(
@@ -2242,37 +2382,64 @@ async def removed_first(
 
 async def hard_link_refused(
     flags: CpFlags,
-    device_of: Callable[[str], str],
+    device_of: Callable[[str], str] | None,
     stat: StatFn,
     unlink: Callable[[PathSpec], Awaitable[None]] | None,
+    free: Callable[[PathSpec], Awaitable[None]] | None,
     errors: list[str],
     lines: list[str] | None,
     src: PathSpec,
     dst: PathSpec,
 ) -> bool:
-    """Refuse a ``-l`` copy whose hard link would leave its source's
-    mount, as link(2) does with EXDEV; False for one that stays.
+    """Refuse a ``-l`` copy that link(2) would refuse; False for one
+    that goes ahead.
 
-    GNU's order, pinned on coreutils 9.7 over a tmpfs: ``-n`` and
-    ``--update`` have skipped already, ``--remove-destination`` removes
-    the name first, an occupied name is ``File exists`` unless ``-f``,
-    ``-i`` or ``-b`` got past it (none of them touches it), and ``-v``
-    names the copy before the refusal.
+    A link that would leave its source's mount is EXDEV. GNU's order,
+    pinned on coreutils 9.7 over a tmpfs: ``-n`` and ``--update`` have
+    skipped already, ``--remove-destination`` removes the name first,
+    an occupied name is ``File exists`` unless ``-f``, ``-i`` or ``-b``
+    got past it (none of them touches it), and ``-v`` names the copy
+    before the refusal.
+
+    On one mount a taken name, a link standing there included, is
+    ``File exists``, unless ``-i``, ``-b`` or ``--remove-destination``
+    deal with it, or ``-f``, which removes it first, a link itself
+    rather than what it leads to (coreutils 9.7). Mirage keeps no hard
+    links, so a name an earlier ``-l`` copy made is taken too, where GNU
+    finds the source's own inode there and says nothing.
 
     Args:
         flags (CpFlags): the parsed flags.
-        device_of (Callable[[str], str]): the mount a path lives on.
-        stat (StatFn): stats the destination.
+        device_of (Callable[[str], str] | None): the mount a path lives
+            on; None where one mount holds every path.
+        stat (StatFn): stats the destination, a link's own row for a
+            link.
         unlink (Callable | None): ``--remove-destination``'s removal.
+        free (Callable | None): what removes a taken name under ``-f``.
         errors (list[str]): collects the error line.
         lines (list[str] | None): verbose output.
         src (PathSpec): the file.
         dst (PathSpec): where its link would go.
     """
-    if flags.link != "hard" or device_of(src.virtual) == device_of(
-        dst.virtual
-    ):
+    if flags.link != "hard":
         return False
+    if device_of is None or device_of(src.virtual) == device_of(dst.virtual):
+        if (
+            unlink is not None
+            or flags.interactive
+            or backup_displaces(flags.backup)
+            or not await path_exists(stat, dst)
+        ):
+            return False
+        if flags.force and free is not None:
+            return not await removed_first(free, stat, dst, errors, None)
+        if lines is not None:
+            lines.append(transfer_line(src, dst, None))
+        errors.append(
+            f"cp: cannot create hard link '{dst.raw_path}' to "
+            f"'{src.raw_path}': {posix_phrase(FsCondition.EEXIST)}"
+        )
+        return True
     why = FsCondition.EXDEV
     if unlink is not None:
         if not await removed_first(unlink, stat, dst, errors, lines):
@@ -2299,9 +2466,122 @@ async def transfer_file(
     dst: PathSpec,
     cmd_name: str,
     errors: list[str],
+    remove_refused: Callable[[PathSpec], Awaitable[None]] | None = None,
 ) -> bool:
     """Copy one file between the strategy's mounts, reporting a failure
     in GNU's words; False when it failed.
+
+    Under ``-f`` a file at ``dst`` the copy may not open is removed and
+    the copy tried once more, as GNU does; a file it cannot remove is
+    named so, and with nothing there the refusal stands.
+
+    Args:
+        strategy (PrimitiveCopy | PrimitiveMove): the transfer
+            primitives.
+        src (PathSpec): the file.
+        dst (PathSpec): where it goes.
+        cmd_name (str): ``cp`` or ``mv``, for the error lines.
+        errors (list[str]): collects the error lines.
+        remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
+            under ``-f``, what removes a file standing at ``dst``.
+    """
+    held: ByteSpool | None = None
+    live: AsyncIterator[bytes] | None = None
+    if remove_refused is not None and is_stdin(src, dash=False):
+        # Standard input reads once, so the second try is given again
+        # what the first took of it and reads on from there.
+        held, live = ByteSpool(), strategy.read(src)
+        strategy = replace(strategy, read=partial(_held, held, live))
+    said: list[str] = []
+    try:
+        landed, refused = await _transfer_once(
+            strategy, src, dst, cmd_name, said
+        )
+        if landed:
+            return True
+        if not await _removed_for_retry(
+            remove_refused, dst, refused, cmd_name, errors, said
+        ):
+            return False
+        return await transfer_file(strategy, src, dst, cmd_name, errors)
+    finally:
+        if held is not None:
+            await close_quietly(live)
+            await held.close()
+
+
+async def _held(
+    spool: ByteSpool, live: AsyncIterator[bytes], path: PathSpec
+) -> AsyncIterator[bytes]:
+    """What an earlier read took of ``live``, then ``live`` from where
+    that read left it. Each piece is kept in ``spool`` as it is handed
+    on, so the source is read as it arrives, and once: a read that stops
+    leaves ``live`` open for the next.
+
+    Args:
+        spool (ByteSpool): what earlier reads took.
+        live (AsyncIterator[bytes]): the source's one reader.
+        path (PathSpec): the source.
+    """
+    async for chunk in spool.stream():
+        yield chunk
+    async for chunk in live:
+        await spool.append(chunk)
+        yield chunk
+
+
+async def _removed_for_retry(
+    remove_refused: Callable[[PathSpec], Awaitable[None]] | None,
+    dst: PathSpec,
+    refused: OSError | None,
+    cmd_name: str,
+    errors: list[str],
+    said: list[str],
+) -> bool:
+    """Whether ``-f`` removed a file at ``dst`` the copy was refused, so
+    the copy goes again; otherwise the failure is reported: the copy's
+    own lines, or GNU's ``cannot remove`` when the file stays.
+
+    Args:
+        remove_refused (Callable | None): under ``-f``, removes the file
+            standing at ``dst``.
+        dst (PathSpec): where the copy was going.
+        refused (OSError | None): the destination's refusal, None when
+            the copy failed for another reason.
+        cmd_name (str): ``cp`` or ``mv``, for the error lines.
+        errors (list[str]): collects the error lines.
+        said (list[str]): the copy's own failure lines.
+    """
+    why = None if refused is None else classify(refused)
+    if (
+        remove_refused is None
+        or why is None
+        or why not in (FsCondition.EACCES, FsCondition.EPERM)
+    ):
+        errors.extend(said)
+        return False
+    try:
+        await remove_refused(dst)
+    except FileNotFoundError:
+        errors.extend(said)
+        return False
+    except FS_ERRORS as exc:
+        errors.append(
+            f"{cmd_name}: cannot remove '{dst.raw_path}': {fs_strerror(exc)}"
+        )
+        return False
+    return True
+
+
+async def _transfer_once(
+    strategy: PrimitiveCopy | PrimitiveMove,
+    src: PathSpec,
+    dst: PathSpec,
+    cmd_name: str,
+    errors: list[str],
+) -> tuple[bool, OSError | None]:
+    """One try at copying a file between the strategy's mounts: whether
+    it landed, and the refusal of the destination when that is why not.
 
     A store-to-store copy goes first where the strategy has one: the
     destination's store copies from the source's without the bytes
@@ -2322,7 +2602,7 @@ async def transfer_file(
     if strategy.copy is not None:
         try:
             await strategy.copy(src, dst)
-            return True
+            return True, None
         except OSError as exc:
             if isinstance(exc, WalkDeclinedError):
                 _logger.debug("copy %s declined: %s", src.virtual, exc)
@@ -2330,7 +2610,8 @@ async def transfer_file(
                 if not isinstance(exc, FS_ERRORS):
                     raise
                 errors.append(copy_failed(cmd_name, src, dst, exc))
-                return False
+                theirs = getattr(exc, "filename", None) == src.virtual
+                return False, None if theirs else exc
     read_failed = False
 
     def failed(exc: Exception) -> None:
@@ -2346,7 +2627,7 @@ async def transfer_file(
                 f"{cmd_name}: cannot open '{src.raw_path}' "
                 f"for reading: {fs_strerror(exc)}"
             )
-            return False
+            return False, None
         try:
             await strategy.write(dst, data=data)
         except FS_ERRORS as exc:
@@ -2359,10 +2640,10 @@ async def transfer_file(
                     f"'{dst.raw_path}': {fs_strerror(exc)}"
                 )
             )
-            return False
+            return False, None if read_failed else exc
         finally:
             await close_quietly(data)
-        return True
+        return True, None
     finally:
         reset_caller(token)
 
@@ -2571,6 +2852,7 @@ async def copy_entries(
     aside: NativeMove | None = None,
     copied_lines: Sequence[str] = (),
     refuse_link: Callable[[PathSpec, PathSpec], Awaitable[bool]] | None = None,
+    remove_refused: Callable[[PathSpec], Awaitable[None]] | None = None,
 ) -> bool:
     """Copy a walked source tree entry by entry with GNU per-entry errors.
 
@@ -2615,6 +2897,9 @@ async def copy_entries(
             verbose line, ``--debug``'s report.
         refuse_link (Callable | None): refuses a file whose ``-l`` link would
             leave its mount, True when it did (``hard_link_refused``).
+        remove_refused (Callable[[PathSpec], Awaitable[None]] | None):
+            under ``-f``, what removes a file at an entry's destination
+            the copy may not open (``transfer_file``).
 
     Returns:
         bool: Whether every entry landed.
@@ -2691,6 +2976,24 @@ async def copy_entries(
             if len(errors) > error_count:
                 copied_all = False
             continue
+        frees = remove_first is not None or (
+            policy is not None and backup_displaces(policy.backup)
+        )
+        standing = (
+            await link_in_the_way(
+                copies,
+                entry,
+                entry_dst,
+                refuse_link is not None or frees,
+                lines,
+            )
+            if cmd_name == "cp"
+            else None
+        )
+        if standing is not None:
+            errors.append(standing)
+            copied_all = False
+            continue
         error_count = len(errors)
         if policy is not None and not await overwrite_gate(
             policy,
@@ -2728,7 +3031,9 @@ async def copy_entries(
         if policy is not None:
             backup, ok = await make_backup(
                 policy,
-                aside or strategy,
+                (link_mover(copies, entry_dst) if cmd_name == "cp" else None)
+                or aside
+                or strategy,
                 stat,
                 strategy.readdir,
                 entry_dst,
@@ -2749,7 +3054,7 @@ async def copy_entries(
         if keeper is not None:
             await keeper.prepare(entry, entry_dst)
         if not await transfer_file(
-            strategy, entry, entry_dst, cmd_name, errors
+            strategy, entry, entry_dst, cmd_name, errors, remove_refused
         ):
             copied_all = False
             continue
@@ -2758,6 +3063,27 @@ async def copy_entries(
         if keeper is not None:
             await keeper.copied(entry, entry_dst)
     return copied_all
+
+
+def _attached_read(
+    read: ReadStreamFn,
+    stdin: ByteSource | None,
+    path: PathSpec,
+    **kwargs: Any,
+) -> AsyncIterator[bytes]:
+    """A source's bytes, standard input's for one naming it, as open(2)
+    of its link opens what the descriptor has open.
+
+    Args:
+        read (ReadStreamFn): the backend reader.
+        stdin (ByteSource | None): standard input.
+        path (PathSpec): the source.
+        **kwargs: forwarded to ``read``.
+    """
+    if not is_stdin(path, dash=False):
+        return read(path, **kwargs)
+    named = stdin_by_name(stdin, path)
+    return named if named is not None else resolve_source(stdin)
 
 
 async def cp_generic(
@@ -2825,6 +3151,19 @@ async def cp_generic(
     sources, dst = split_operands(
         "cp", paths, flags.target_dir, flags.no_target_dir
     )
+    if (
+        isinstance(strategy, PrimitiveCopy)
+        and flags.dereference is not CopyDeref.NEVER
+        and any(is_stdin(src, dash=False) for src in sources)
+    ):
+        # A source naming standard input copies what the descriptor has
+        # open, its bytes read off the descriptor, never store to store.
+        stat = partial(attached_stat, stat, stdin)
+        strategy = replace(
+            strategy,
+            read=partial(_attached_read, strategy.read, stdin),
+            copy=None,
+        )
     to_dest = partial(dest_stat, stat, copies)
     if flags.target_dir is not None:
         err = await target_dir_error("cp", to_dest, dst)
@@ -2852,7 +3191,11 @@ async def cp_generic(
     kept = flags.preserve & {"mode", "ownership", "timestamps", "xattr"}
     keeper = (
         Keeper(
-            kept, stat, dispatch, session_umask() if umask is None else umask
+            kept,
+            stat,
+            dispatch,
+            session_umask() if umask is None else umask,
+            flags.default_mode,
         )
         if dispatch is not None
         else None
@@ -2881,6 +3224,11 @@ async def cp_generic(
         if flags.remove_destination and dispatch is not None
         else None
     )
+    remove_refused = (
+        partial(unlinked, dispatch)
+        if flags.force and dispatch is not None
+        else None
+    )
     errors: list[str] = []
     accepted: list[str] = []
     policy = TransferPolicy(
@@ -2894,6 +3242,7 @@ async def cp_generic(
             if flags.interactive
             else None
         ),
+        rename=partial(renamed, dispatch) if dispatch is not None else None,
     )
     per_entry_native = (
         flags.no_clobber
@@ -2911,10 +3260,11 @@ async def cp_generic(
             device_of,
             stat,
             unlink,
+            partial(unlinked, dispatch) if dispatch is not None else None,
             errors,
             lines if flags.verbose else None,
         )
-        if device_of is not None and flags.link == "hard"
+        if flags.link == "hard"
         else None
     )
     warned = 0
@@ -2935,8 +3285,13 @@ async def cp_generic(
         )
     )
     for src, target in pairs:
+        # /dev/stdin is Linux's link to the descriptor, which no store
+        # holds, so the policy copies it as it does a namespace link.
         link = (
-            typed_link(copies.links, src, copies.cwd)
+            (
+                typed_link(copies.links, src, copies.cwd)
+                or stdin_link(src, stdin)
+            )
             if copies is not None and flags.dereference is CopyDeref.NEVER
             else None
         )
@@ -3013,6 +3368,10 @@ async def cp_generic(
             # name as the working directory is what `walk_error` is for.
             errors.append(type_mismatch_error("cp", src, target, False))
             continue
+        if flags.link is not None and copies is not None and not src_is_dir:
+            # A link or a hard link is made at the name, so a link standing
+            # there is a taken name rather than what it leads to.
+            target = link_name(copies, target) or target
         if key_of(src) == key_of(target) and not (
             copies is not None
             and (backup_displaces(flags.backup) or unlink is not None)
@@ -3022,7 +3381,32 @@ async def cp_generic(
             # f f` says nothing). A link to the source standing at the
             # name is no such file where a backup moves it aside or
             # --remove-destination removes it: the copy then lands there.
-            if flags.link != "hard" or src_is_dir:
+            # -n and --update=none skip the name before it is compared,
+            # and --update=none-fail refuses it.
+            if flags.no_clobber or flags.update in ("none", "none-fail"):
+                await overwrite_gate(policy, stat, src, target, errors)
+            elif (
+                flags.force
+                and backup_displaces(flags.backup)
+                and flags.link is None
+                and src_kind == FileType.FILE
+                and src.raw_path == target.raw_path
+            ):
+                # The manual's special case: with --force and --backup, a
+                # regular file named as its own destination is backed up,
+                # a copy, since the file stays where it is.
+                backup, ok = await make_backup(
+                    replace(policy, rename=None),
+                    strategy,
+                    stat,
+                    readdir,
+                    src,
+                    errors,
+                    copies,
+                )
+                if ok and backup is not None and flags.verbose:
+                    lines.append(transfer_line(src, backup, None))
+            elif flags.link != "hard" or src_is_dir:
                 errors.append(same_file_error("cp", src, target))
             continue
         # GNU copies a directory into its own subtree too: everything but
@@ -3127,13 +3511,14 @@ async def cp_generic(
             target = displaced
         elif (
             not target_exists
+            and flags.link != "hard"
             and link_at is not None
             and link_at(target) is not None
         ):
             # A dangling link: the stat followed it to nothing, but the
             # name is taken. The reference will not create the file it
             # points at (POSIX would), and the link is a non-directory
-            # to a tree.
+            # to a tree. A hard link meets the taken name instead.
             if src_is_dir:
                 errors.append(type_mismatch_error("cp", src, target, True))
                 continue
@@ -3221,6 +3606,7 @@ async def cp_generic(
                     remove_first=unlink,
                     copied_lines=await _debug_line(flags, strategy, stat, src),
                     refuse_link=refuse_link,
+                    remove_refused=remove_refused,
                 )
                 if copies is not None:
                     await copy_tree_links(
@@ -3320,6 +3706,18 @@ async def cp_generic(
                 entry_dst = spelled_from(
                     PathSpec.from_str_path(dst_mount), target
                 )
+                standing = await link_in_the_way(
+                    copies,
+                    entry,
+                    entry_dst,
+                    refuse_link is not None
+                    or unlink is not None
+                    or backup_displaces(flags.backup),
+                    lines if flags.verbose else None,
+                )
+                if standing is not None:
+                    errors.append(standing)
+                    continue
                 if not await overwrite_gate(
                     policy, stat, entry, entry_dst, errors, copies
                 ):
@@ -3333,9 +3731,13 @@ async def cp_generic(
                         _onto_directory("cp", entry, entry_dst, flags.backup)
                     )
                     continue
+                if refuse_link is not None and await refuse_link(
+                    entry, entry_dst
+                ):
+                    continue
                 backup, ok = await make_backup(
                     policy,
-                    aside or strategy,
+                    link_mover(copies, entry_dst) or aside or strategy,
                     stat,
                     readdir,
                     entry_dst,
@@ -3433,14 +3835,29 @@ async def cp_generic(
         if keeper is not None:
             await keeper.prepare(src, target)
         if isinstance(copier, PrimitiveCopy):
-            if not await transfer_file(copier, src, target, "cp", errors):
+            if not await transfer_file(
+                copier, src, target, "cp", errors, remove_refused
+            ):
                 continue
         else:
             try:
                 await _copy_entry(copier, copies, src, target)
             except FS_ERRORS as exc:
-                errors.append(copy_failed("cp", src, target, exc))
-                continue
+                theirs = getattr(exc, "filename", None) == src.virtual
+                if not await _removed_for_retry(
+                    remove_refused,
+                    target,
+                    None if theirs else exc,
+                    "cp",
+                    errors,
+                    [copy_failed("cp", src, target, exc)],
+                ):
+                    continue
+                try:
+                    await _copy_entry(copier, copies, src, target)
+                except FS_ERRORS as again:
+                    errors.append(copy_failed("cp", src, target, again))
+                    continue
         lines += await _debug_line(flags, copier, stat, src)
         if keeper is not None:
             await keeper.copied(src, target)

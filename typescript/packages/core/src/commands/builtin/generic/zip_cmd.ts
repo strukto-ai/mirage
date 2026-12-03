@@ -196,9 +196,9 @@ export async function zipGeneric(
       const read = entry.read ?? null
       // Info-ZIP never stores the archive it is writing.
       if (read !== null && read.virtual === archive.virtual) continue
-      const [mtime, mode] =
+      const [mtime, mode, size] =
         entry.kind === 'link'
-          ? [linkTime(links, entry.namePath), null]
+          ? [linkTime(links, entry.namePath), null, null]
           : await recordedStamp(deps.stat, read ?? entry.stamped ?? null)
       const item: Record<string, util.JSONType> = {
         spelled: byteView(respellOne(entry.namePath, base, spelling)),
@@ -207,6 +207,7 @@ export async function zipGeneric(
         mtime: mtime === null ? null : localSeconds(mtime, zone),
         utc: mtime,
         mode,
+        size,
         source: byteView(entry.namePath),
       }
       if (read !== null) {

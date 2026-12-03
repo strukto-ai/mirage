@@ -310,3 +310,177 @@ describe('fdGeneric', () => {
     }
   })
 })
+
+// Outputs from fd 10.2.0 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_fd.py.
+it.each([
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt d/e/c.py; fd txt d | sort',
+    'd/a.txt\nd/e/b.txt\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt d/e/c.py; fd -e py . d', 'd/e/c.py\n', '', 0],
+  [
+    'mkdir -p d/e d/empty; touch d/a.txt d/e/b.txt; fd -t e . d | sort',
+    'd/a.txt\nd/e/b.txt\nd/empty/\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt d/x; chmod +x d/x; fd -t x . d', 'd/x\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -t d . d', 'd/e/\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; ln -s a.txt d/l; fd -t l . d', 'd/l\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -t f . d | sort', 'd/a.txt\nd/e/b.txt\n', '', 0],
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -t bogus . d; echo rc=$?',
+    'rc=2\n',
+    "error: invalid value 'bogus' for '--type <filetype>'\n  [possible values: file, directory, symlink, block-device, char-device, executable, empty, socket, pipe]\n\nFor more information, try '--help'.\n",
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd --max-results=1 txt d | wc -l', '1\n', '', 0],
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt; fd --max-results=0 txt d | sort',
+    'd/a.txt\nd/e/b.txt\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -1 txt d | wc -l', '1\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -d 1 txt d', 'd/a.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd --min-depth 2 txt d', 'd/e/b.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd --exact-depth 2 txt d', 'd/e/b.txt\n', '', 0],
+  ["mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -p 'd/e' d", 'd/e/\nd/e/b.txt\n', '', 0],
+  ["mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -g '*.txt' d | sort", 'd/a.txt\nd/e/b.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -F . d | sort', 'd/a.txt\nd/e/b.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -s A d; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; touch d/A.txt; fd -i a d', 'd/A.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/A.txt; fd a d', 'd/A.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/A.txt; fd A d', 'd/A.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/.h; fd . d | sort', 'd/a.txt\nd/e/\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/.h; fd -H . d | sort', 'd/.h\nd/a.txt\nd/e/\n', '', 0],
+  [
+    "mkdir -p d/e; touch d/a.txt d/b.txt; printf 'b.txt\\n' > d/.ignore; fd . d | sort",
+    'd/a.txt\nd/e/\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; touch d/a.txt d/b.txt; printf 'b.txt\\n' > d/.ignore; fd -I . d | sort",
+    'd/a.txt\nd/b.txt\nd/e/\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; touch d/a.txt d/b.txt; printf 'b.txt\\n' > d/.fdignore; fd . d | sort",
+    'd/a.txt\nd/e/\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; touch d/a.txt d/b.txt; printf 'b.txt\\n' > ign; fd --ignore-file ign . d | sort",
+    'd/a.txt\nd/e/\n',
+    '',
+    0,
+  ],
+  ["mkdir -p d/e; touch d/a.txt d/b.txt; fd -E 'b*' . d | sort", 'd/a.txt\nd/e/\n', '', 0],
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt; fd -x echo X {} \\; txt d 2>&1 | sort',
+    'X d/a.txt\nX d/e/b.txt\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -x echo X {} | sort',
+    'X d/a.txt\nX d/e/b.txt\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -X echo X | tr ' ' '\\n' | sort",
+    'X\nd/a.txt\nd/e/b.txt\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; touch d/a.txt; fd txt d -x nope-cmd; echo rc=$?',
+    'rc=1\n',
+    '[fd error]: Command not found: nope-cmd\n',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -x echo {/} | sort', 'a.txt\nb.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -x echo {//} | sort', 'd\nd/e\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -x echo {.} | sort', 'd/a\nd/e/b\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt d/e/b.txt; fd txt d -x echo {/.} | sort', 'a\nb\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; fd -a txt d', '/data/d/a.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; cd d; fd txt', 'a.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; cd d; fd txt ./e; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; touch d/e/a.txt; cd d; fd txt ./e', './e/a.txt\n', '', 0],
+  [
+    'mkdir -p d/e; touch d/a.txt; fd -0 txt d | od -c | head -1',
+    '0000000   d   /   a   .   t   x   t  \\0\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; touch d/a.txt; fd '[' d; echo rc=$?",
+    'rc=1\n',
+    "[fd error]: regex parse error:\n    [\n    ^\nerror: unclosed character class\n\nNote: You can use the '--fixed-strings' option to search for a literal string instead of a regular expression. Alternatively, you can also use the '--glob' option to match on a glob pattern.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; touch d/a.txt; fd txt nope; echo rc=$?',
+    'rc=1\n',
+    "[fd error]: Search path 'nope' is not a directory.\n[fd error]: No valid search paths given.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; touch d/a.txt; fd --bogus txt d; echo rc=$?',
+    'rc=2\n',
+    "error: unexpected argument '--bogus' found\n\n  tip: to pass '--bogus' as a value, use '-- --bogus'\n\nUsage: fd [OPTIONS] [pattern] [path]...\n\nFor more information, try '--help'.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; touch d/a.txt; ln -s e d/le; touch d/e/z; fd -L z d | sort',
+    'd/e/z\nd/le/z\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt; ln -s e d/le; touch d/e/z; fd z d | sort', 'd/e/z\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; fd -c never txt d', 'd/a.txt\n', '', 0],
+  [
+    'mkdir -p d/e; touch d/a.txt d/e/b.txt; fd --strip-cwd-prefix txt | sort',
+    'd/a.txt\nd/e/b.txt\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; touch d/a.txt; fd -u txt d', 'd/a.txt\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; fd -q txt d; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir -p d/e; touch d/a.txt; fd -q nope d; echo rc=$?', 'rc=1\n', '', 0],
+  [
+    'mkdir d; touch d/a.txt d/b.txt; fd txt d -x nope-cmd; echo rc=$?',
+    'rc=1\n',
+    '[fd error]: Command not found: nope-cmd\n[fd error]: Command not found: nope-cmd\n',
+    0,
+  ],
+  [
+    'mkdir d; touch d/a.txt d/b.txt; fd txt d -X nope-cmd; echo rc=$?',
+    'rc=1\n',
+    '[fd error]: Command not found: nope-cmd\n',
+    0,
+  ],
+  ["mkdir d; touch d/a.txt; fd txt d -x sh -c 'exit 127'; echo rc=$?", 'rc=1\n', '', 0],
+  ['mkdir d; touch d/a.txt; fd txt d -x false; echo rc=$?', 'rc=1\n', '', 0],
+])('answers %s as fd does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})

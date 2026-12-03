@@ -26,11 +26,13 @@ class SessionProcesses:
     sees, raising PermissionError (EPERM) for one it sees but may not
     stop; ``check_spawn`` refuses once the session this was made for is
     closed or re-profiled; ``spawn`` starts a child and ``depth`` is how
-    many spawned processes deep the session runs. It carries no reference
-    to mutable tasks.
+    many spawned processes deep the session runs. ``pid`` is the process
+    running the command, ``$BASHPID``, the one ``/proc/self`` names. It
+    carries no reference to mutable tasks.
     """
 
     check_spawn: Callable[[], None]
     probe: Callable[[int], bool]
     depth: int = 0
+    pid: int = 0
     spawn: Callable[[SpawnRequest], ChildProcess] | None = None

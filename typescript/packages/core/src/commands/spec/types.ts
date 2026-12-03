@@ -21,6 +21,7 @@ import { ImmutableSet } from '../../utils/immutable_set.ts'
 // values, so the raw string the executor passes still matches. Mirrors
 // the Python CommandName StrEnum and the crossmount Cmd pattern.
 export enum CommandName {
+  BASE32 = 'base32',
   BASE64 = 'base64',
   CMP = 'cmp',
   COMM = 'comm',

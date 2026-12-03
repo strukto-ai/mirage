@@ -1,4 +1,13 @@
-import { eloop, enoent, isDotWalkError, isEisdir, isEnoent, isFsError } from '../../../errors/fs.ts'
+import {
+  eloop,
+  enoent,
+  fsStrerror,
+  isDotWalkError,
+  isEisdir,
+  isEnoent,
+  isFsError,
+  isUnopened,
+} from '../../../errors/fs.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
 import { ByteSpool, spooled } from '../../../io/spool.ts'
 import { closeQuietly } from '../../../io/stream.ts'
@@ -268,6 +277,16 @@ export async function removeInput(
 ): Promise<void> {
   if (link === null || resolver === null) await unlink(path)
   else await resolver.unlink(link)
+}
+
+/**
+ * gzip's line for a standard input that was never open (`<&-`): the fstat
+ * it takes before reading fails, which it words plainly, naming `standard
+ * input`; null for any other failure. Mirrors Python's unopened_stdin_line.
+ */
+export function unopenedStdinLine(err: unknown): string | null {
+  if (!isUnopened(err)) return null
+  return `gzip: standard input: ${String(fsStrerror(err))}\n`
 }
 
 /** gzip's refusal to replace an output already standing at its name. */
@@ -551,15 +570,19 @@ export async function decompressInputs(
           if (err instanceof GzipDataError) failure = err
           else {
             if (!isFsError(err)) throw err
-            report('\n' + fsErrorLine('gzip', shown, err), 1)
+            report(unopenedStdinLine(err) ?? '\n' + fsErrorLine('gzip', shown, err), 1)
             return
           }
         }
         const stored = facts[0] ?? null
         if (output === null) {
           if (failure !== null) {
-            fail(failure, shown)
+            // -tv frames the warning of an archive whose data still decoded
+            // in its own line, which ends OK.
+            const framed = verbose && testOnly && failure.keepsOutput && !onStdin
+            fail(failure, shown, framed ? `${shown}:\t` : '')
             if (failure.fatal || (onStdin && failure.firstHeader)) return
+            if (framed) note(' OK\n')
           } else if (verbose && testOnly) {
             note(onStdin ? ' OK\n' : `${shown}:\t OK\n`)
           } else if (verbose && stored !== null && !onStdin) {
@@ -697,7 +720,7 @@ export async function listInputs(
         continue
       }
       if (!isFsError(err)) throw err
-      report('\n' + fsErrorLine('gzip', shown, err), 1)
+      report(unopenedStdinLine(err) ?? '\n' + fsErrorLine('gzip', shown, err), 1)
       continue
     }
     header = facts.header

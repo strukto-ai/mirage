@@ -23,7 +23,7 @@ import {
 import { chunks } from './cooperative.ts'
 import { MemoryExhausted } from './errors.ts'
 import { MemoryBudget, runWithMemory } from './memory.ts'
-import { DeviceInput, materialize } from './types.ts'
+import { DeviceInput, DirectoryInput, materialize } from './types.ts'
 
 async function* fromChunks(chunks: Uint8Array[]): AsyncIterable<Uint8Array> {
   await Promise.resolve()
@@ -233,6 +233,16 @@ describe('SharedInput', () => {
     expect(decode((await shared.lines.readline()) ?? new Uint8Array())).toBe('a')
     expect(decode((await copy.lines.readline()) ?? new Uint8Array())).toBe('b')
     expect(decode(await materialize(shared))).toBe('c\n')
+  })
+
+  // `exec 3< d` then `<&3`: the copy still names the directory, so a command
+  // reading it reports EISDIR and knows which directory it is.
+  it('keeps the directory of a descriptor through a dup', () => {
+    const directory = new DirectoryInput('/data/d')
+    const shared = new SharedInput(directory)
+    expect(shared.directory).toBe(directory)
+    expect(shared.dup().directory).toBe(directory)
+    expect(new SharedInput(encode('x')).dup().directory).toBeNull()
   })
 
   it('leaves the rest when a reader stops early', async () => {

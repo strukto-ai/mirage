@@ -22,6 +22,7 @@ from mirage.commands.builtin.utils.links import (
     links_of,
     mounts_of,
     owed_names,
+    stdin_link,
 )
 from mirage.commands.builtin.utils.operands import at_offsets, say
 from mirage.commands.builtin.utils.output import (
@@ -936,14 +937,21 @@ def _as_operand(s: FileStat, path: PathSpec) -> FileStat:
     return replace(s, name=path.raw_path)
 
 
-def _link_row(path: PathSpec, links: LinkView | None) -> FileStat | None:
+def _link_row(
+    path: PathSpec, links: LinkView | None, stdin: ByteSource | None
+) -> FileStat | None:
     """The row for an operand that is itself a symlink, else None, named
     with the operand's own spelling like every other ls row.
 
     Args:
         path (PathSpec): the operand being listed.
         links (LinkView | None): the namespace's symlink facts.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
+    standing = stdin_link(path, stdin)
+    if standing is not None:
+        return standing
     if links is None:
         return None
     row = links.stat_at(path.virtual)
@@ -1150,6 +1158,7 @@ async def probe_operand(
     spell: Callable[[str], str] | None = None,
     budget: WalkBudget | None = None,
     ignore: Sequence[str] = (),
+    stdin: ByteSource | None = None,
 ) -> tuple[Operand, list[LsWarning]]:
     """List one directory and report whether it turned out to be one.
 
@@ -1185,7 +1194,12 @@ async def probe_operand(
             but not opened.
         ignore (Sequence[str]): the patterns a listed name is left out
             by.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
+    # The operand is quoted as typed; a directory below it as the operand
+    # spelled it.
+    shown = path.raw_path if spell is None else spell(path.virtual)
     if spell is None:
         spell = functools.partial(
             respell_one, original=path.virtual, raw=path.raw_path
@@ -1197,7 +1211,7 @@ async def probe_operand(
         # The table's readdir opens what a link leads to, as opendir(3)
         # does, so a link the line left unresolved is asked first: the
         # router already resolved every one this ls follows.
-        link_row = _link_row(path, links)
+        link_row = _link_row(path, links, stdin)
         if link_row is not None:
             return Operand(path, link_row, []), warnings
     limit = None if budget is None else budget.listing_limit(path.virtual)
@@ -1217,11 +1231,11 @@ async def probe_operand(
                 and command_line_arg
                 and not follow_args
             ):
-                link_row = _link_row(path, links)
+                link_row = _link_row(path, links, stdin)
                 if link_row is not None:
                     return Operand(path, link_row, []), warnings
             refusal = LsWarning(
-                f"ls: cannot access '{path.raw_path}': {fs_strerror(exc)}",
+                f"ls: cannot access '{shown}': {fs_strerror(exc)}",
                 command_line_arg,
             )
             if command_line_arg:
@@ -1254,7 +1268,8 @@ async def probe_operand(
                 else "cannot access"
             )
             refusal = LsWarning(
-                f"ls: {verb} '{path.raw_path}': {reason}", command_line_arg
+                f"ls: {verb} '{shown}': {reason}",
+                command_line_arg,
             )
             if command_line_arg and verb == "cannot access":
                 warnings.append(refusal)
@@ -1314,6 +1329,7 @@ async def _operand_row(
     stat: StatFn,
     links: LinkView | None,
     child_mounts: ChildMounts | None,
+    stdin: ByteSource | None = None,
 ) -> FileStat | LsWarning:
     """The row ``ls -d`` prints for one operand, or why it cannot.
 
@@ -1323,8 +1339,10 @@ async def _operand_row(
         links (LinkView | None): the namespace's symlink facts.
         child_mounts (ChildMounts | None): session-filtered child-mount
             names, which make a path no backend serves a directory.
+        stdin (ByteSource | None): standard input, which the links
+            naming it lead to.
     """
-    link_row = _link_row(path, links)
+    link_row = _link_row(path, links, stdin)
     if link_row is not None:
         return link_row
     try:
@@ -1384,6 +1402,17 @@ async def _sort_operands(
             keys, sort_by, reverse, time_kind=time_kind, quote=quote
         )
     ]
+
+
+def _canonical(links: LinkView | None, virtual: str) -> str:
+    """The path GNU's ``--hyperlink`` points an entry at: its own with
+    every link on the way resolved, a missing target included.
+
+    Args:
+        links (LinkView | None): the namespace's symlink facts.
+        virtual (str): the entry's absolute virtual path.
+    """
+    return links.resolve(virtual) if links is not None else virtual
 
 
 def _hyperlinked(name: str, virtual: str) -> str:
@@ -1455,7 +1484,10 @@ def _decorated_names(
             name = " " + name
         target = e.extra.get(LINK_TARGET_KEY)
         if long and e.type is FileType.SYMLINK and isinstance(target, str):
-            name += " -> " + (target if quote is None else quote(target))
+            shown = target if quote is None else quote(target)
+            if hrefs is not None:
+                shown = _hyperlinked(shown, hrefs[i])
+            name += " -> " + shown
         out.append(name)
     return out
 
@@ -1706,6 +1738,7 @@ async def ls(
     program: str = "ls",
     zero: bool = False,
     dired: bool = False,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource, IOResult]:
     results: list[str] = []
     warnings: list[LsWarning] = []
@@ -1737,7 +1770,7 @@ async def ls(
         rows: list[FileStat] = []
         row_hrefs: list[str] = []
         for p in paths:
-            row = await _operand_row(p, stat, links, child_mounts)
+            row = await _operand_row(p, stat, links, child_mounts, stdin)
             if isinstance(row, LsWarning):
                 warnings.append(row)
                 continue
@@ -1756,7 +1789,11 @@ async def ls(
             row_hrefs = [row_hrefs[i] for i in order]
         render(
             rows,
-            hrefs=row_hrefs if hyperlink else None,
+            hrefs=(
+                [_canonical(links, p) for p in row_hrefs]
+                if hyperlink
+                else None
+            ),
             targets=await link_targets(
                 rows, row_hrefs, links, long, indicator
             ),
@@ -1794,6 +1831,7 @@ async def ls(
         stat_needed=needed,
         quote=quote,
         ignore=ignore,
+        stdin=stdin,
     )
     operands: list[Operand] = []
     budgets: dict[int, WalkBudget] = {}
@@ -1950,7 +1988,11 @@ async def ls(
         row_paths = [o.path.virtual for o in operands if o.row is not None]
         render(
             rows,
-            hrefs=row_paths if hyperlink else None,
+            hrefs=(
+                [_canonical(links, p) for p in row_paths]
+                if hyperlink
+                else None
+            ),
             targets=await link_targets(
                 rows, row_paths, links, long, indicator
             ),
@@ -1978,9 +2020,12 @@ async def ls(
                         operand.path.raw_path,
                     )
                     lines.headers.add(len(results))
-                    results.append(
-                        f"{header if quote is None else quote(header)}:"
-                    )
+                    shown = header if quote is None else quote(header)
+                    if hyperlink:
+                        shown = _hyperlinked(
+                            shown, _canonical(links, dir_spec.virtual)
+                        )
+                    results.append(f"{shown}:")
                 if long or columns.blocks:
                     results.append(
                         formatting.ls_total(entries, columns, human)
@@ -1990,7 +2035,11 @@ async def ls(
                 ]
                 render(
                     entries,
-                    hrefs=entry_paths if hyperlink else None,
+                    hrefs=(
+                        [_canonical(links, p) for p in entry_paths]
+                        if hyperlink
+                        else None
+                    ),
                     targets=await link_targets(
                         entries, entry_paths, links, long, indicator
                     ),
@@ -2113,6 +2162,7 @@ async def ls_generic(
         stat_path=vfs_stat_path(ctx.vfs),
         identity=identity_of(ctx),
         program=program,
+        stdin=ctx.stdin,
         **(ls_options(ctx.flags, ctx.env) if options is None else options),
     )
 

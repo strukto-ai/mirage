@@ -198,6 +198,22 @@
         "stdout": "0\n1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "tree_h_writes_powers_of_1024_and_json_sizes_as_text",
+      "seq": 16300013,
+      "targets": [
+        "ram",
+        "disk",
+        "s3",
+        "ssh"
+      ],
+      "command": "mkdir -p /data/ez_trh/e; printf x > /data/ez_trh/a; printf yy > /data/ez_trh/B; printf f > /data/ez_trh/e/f; truncate -s 1023 /data/ez_trh/e/f; truncate -s 1500 /data/ez_trh/a; truncate -s 12345 /data/ez_trh/B; tree -h --noreport -L 1 /data/ez_trh/e; tree -s -h --noreport /data/ez_trh/a /data/ez_trh/B; tree -h --du --noreport -L 1 /data/ez_trh/e; tree -J --si -L 1 /data/ez_trh/e; rm -r /data/ez_trh",
+      "expect": {
+        "exit": 0,
+        "stdout": "[4.0K]  /data/ez_trh/e\n`-- [1023]  f\n[1.5K]  /data/ez_trh/a  [error opening dir]\n[ 12K]  /data/ez_trh/B  [error opening dir]\n[5.0K]  /data/ez_trh/e\n`-- [1023]  f\n[\n  {\"type\":\"directory\",\"name\":\"/data/ez_trh/e\",\"size\":\"4.1k\",\"contents\":[\n    {\"type\":\"file\",\"name\":\"f\",\"size\":\"1.0k\"}\n  ]}\n,\n  {\"type\":\"report\",\"directories\":1,\"files\":1}\n]\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -1,0 +1,49 @@
+{
+  "cases": [
+    {
+      "id": "xargs_stdin_dir_fails_its_close",
+      "seq": 31200037,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/xasd && xargs echo hi < /data/xasd; echo rc=$?; rm -rf /data/xasd",
+      "expect": {
+        "exit": 0,
+        "stdout": "hi\nrc=1\n",
+        "stderr": "xargs: error closing file\n"
+      }
+    },
+    {
+      "id": "xargs_stdin_dir_and_a_signal",
+      "seq": 31200038,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/xasd && xargs sh -c 'kill -9 $$' < /data/xasd; echo rc=$?; rm -rf /data/xasd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "xargs: sh: terminated by signal 9\nxargs: error closing file\n"
+      }
+    },
+    {
+      "id": "xargs_arg_file_dir_reads_as_empty",
+      "seq": 31200039,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/xasd && xargs -a /data/xasd echo hi; echo rc=$?; rm -rf /data/xasd",
+      "expect": {
+        "exit": 0,
+        "stdout": "hi\nrc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

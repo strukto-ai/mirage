@@ -327,13 +327,7 @@ describe('parseFindExpression', () => {
   })
 
   it('throws on unsupported predicates', () => {
-    for (const toks of [
-      ['-ok', 'echo', ';'],
-      ['-okdir', 'echo', ';'],
-      ['-nam', 'x'],
-    ]) {
-      expect(() => parseFindExpression(toks)).toThrow('unknown predicate')
-    }
+    expect(() => parseFindExpression(['-nam', 'x'])).toThrow('unknown predicate')
   })
 
   it('accepts valid -type letters and rejects invalid ones', () => {

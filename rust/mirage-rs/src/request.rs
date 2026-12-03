@@ -593,6 +593,12 @@ impl Reply {
             .as_deref()
             .is_some_and(|errno| conditions.contains(&errno))
     }
+
+    /// Whether the input opened and only its read failed: a directory,
+    /// or a standard input no read can use (`<&-`, `0<&1`).
+    pub(crate) fn read_after_open(&self) -> bool {
+        self.names(&["EISDIR", "EBADF"])
+    }
 }
 
 /// The requests a run waits on, in the order it asks.

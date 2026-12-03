@@ -14,29 +14,27 @@
 
 from mirage.rs.stream import open_stream
 from mirage.shell.bytes import byte_view, decode_text
-from mirage.types import ContentType, FileStat, FileType
+from mirage.types import FileType
 
 
 def format_file_result(
     path: str,
-    result: ContentType | FileType | str,
+    result: FileType | str,
     brief: bool,
     mime: bool,
 ) -> str:
-    """Render one ``file`` output line.
+    """Render one ``file`` output line for an answer known without
+    reading the file.
 
     Args:
         path (str): operand as typed, omitted under -b.
-        result (ContentType | FileType | str): detected type, or a ready
-            description.
+        result (FileType | str): a directory, ``empty``, or a ready
+            description such as a link's.
         brief (bool): -b, drop the filename column.
-        mime (bool): -i, map the type to its MIME spelling.
+        mime (bool): -i, the MIME spelling a directory and an empty file
+            have; any other answer is said the same either way.
     """
-    key = (
-        result.value
-        if isinstance(result, (ContentType, FileType))
-        else str(result)
-    )
+    key = result.value if isinstance(result, FileType) else str(result)
     desc = (
         decode_text(
             open_stream(
@@ -51,9 +49,26 @@ def format_file_result(
     return f"{path}: {desc}"
 
 
-def detect_file_type(header: bytes, s: FileStat) -> ContentType | str:
-    if s.content is not None and s.content != ContentType.BINARY:
-        return s.content
-    stream = open_stream("file", {})
+def describe_file(
+    header: bytes, size: int | None, tail: bytes | None, mime: bool
+) -> str:
+    """What ``file`` says of a regular file from its first bytes.
+
+    Args:
+        header (bytes): the file's first bytes, as many as
+            ``FILE_HEADER_BYTES``.
+        size (int | None): the file's length, when known.
+        tail (bytes | None): its last bytes, for a file longer than
+            ``header``.
+        mime (bool): -i, the MIME type and charset instead.
+    """
+    stream = open_stream(
+        "file",
+        {
+            "mime": mime,
+            "size": size,
+            "tail": None if tail is None else byte_view(tail),
+        },
+    )
     stream.feed(header)
-    return ContentType(stream.finish().decode())
+    return decode_text(stream.finish())

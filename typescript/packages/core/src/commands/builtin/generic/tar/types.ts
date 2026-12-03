@@ -36,9 +36,19 @@ export interface Member {
 
 // What one `tar -c` pass decided, before anything is written. Notices
 // each carry their own `tar: ` prefix and no trailing newline.
+/**
+ * A line the create pass said, and where among the members it goes: `before`
+ * is how many members the pass had planned when it said it, and the writer
+ * says it before that member's name. Mirrors Python's Notice.
+ */
+export interface Notice {
+  line: string
+  before: number
+}
+
 export interface CreateResult {
   members: Member[]
-  notices: string[]
+  notices: Notice[]
   exitCode: number
   // Whether to write an archive at all. False for the two refusals GNU
   // makes before reading anything (no operands, and a `-C` it cannot

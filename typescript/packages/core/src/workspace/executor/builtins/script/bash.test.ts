@@ -23,6 +23,7 @@ import { Workspace } from '../../../workspace/workspace.ts'
 import { parseBashArgs } from './bash.ts'
 import { runInput } from './script.ts'
 import type { BashArgs } from './types.ts'
+import { FaultRAM } from '../../../../test-utils.ts'
 
 describe('parseBashArgs', () => {
   it('ends option parsing at a script file operand', () => {
@@ -346,4 +347,31 @@ describe('runInput', () => {
     const io = await runInput(execute, session, source)
     expect([ran, io.exitCode, io.decision]).toEqual([['rm x\n', 'echo ok\n'], 0, refusal])
   })
+})
+
+// Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_bash.py.
+it.each([
+  [
+    [['read', '/f', 'EACCES']],
+    "printf 'a\\n' > f; bash f; echo rc=$?",
+    'rc=126\n',
+    'bash: f: Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

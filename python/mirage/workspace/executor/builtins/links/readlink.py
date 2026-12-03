@@ -15,14 +15,16 @@
 from functools import partial
 
 from mirage.commands.builtin.generic.realpath import canonicalize
+from mirage.commands.builtin.utils.links import stdin_link, stdin_walk
 from mirage.commands.builtin.utils.paths import dispatch_stat, dot_refusal
 from mirage.commands.spec.usage import missing_operand_error
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.render import fs_error_line
 from mirage.io import IOResult
+from mirage.io.types import ByteSource
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
-from mirage.types import PathSpec
+from mirage.types import LINK_TARGET_KEY, PathSpec
 from mirage.workspace.executor.builtins.links.ln import operand_abs
 from mirage.workspace.executor.builtins.scope import _scope_path
 from mirage.workspace.executor.builtins.shared import (
@@ -66,6 +68,7 @@ async def handle_readlink(
     dispatch: DispatchFn,
     session: SessionState,
     args: list[str | PathSpec],
+    stdin: ByteSource | None = None,
 ) -> Result:
     """Print a symlink's target, GNU readlink semantics.
 
@@ -73,13 +76,16 @@ async def handle_readlink(
     resolved path has to exist: ``-m`` requires nothing, ``-f`` requires
     every component but the last, and ``-e`` requires all of it. A path
     that falls short prints nothing and exits 1, and says why under
-    ``-v`` (the last of -q, -s and -v wins).
+    ``-v`` (the last of -q, -s and -v wins). A name for standard input
+    reads as the link it is on Linux (``stdin_link``), and the walk goes
+    through the descriptor's links (``stdin_walk``).
 
     Args:
         namespace (Namespace): addressing authority holding the links.
         dispatch (DispatchFn): op dispatcher, used for the existence check.
         session (SessionState): current session, for the working directory.
         args (list[str | PathSpec]): the command's words after the name.
+        stdin (ByteSource | None): the command's standard input.
     """
     _parsed, fl, refused = parse_line("readlink", args, session.cwd)
     if refused is not None:
@@ -104,6 +110,12 @@ async def handle_readlink(
     lines: list[str] = []
     exit_code = 0
     links = namespace.session_links(session)
+    hop, walk_stat = stdin_walk(
+        links.readlink,
+        partial(dispatch_stat, dispatch),
+        stdin,
+        session.bash_pid,
+    )
     for op in operands:
         abs_op = operand_abs(links, op, session.cwd)
         spec = PathSpec.from_str_path(op, cwd=session.cwd)
@@ -118,14 +130,17 @@ async def handle_readlink(
                     await dispatch("readlink", PathSpec.from_str_path(abs_op))
                 lines.append(
                     await canonicalize(
-                        spec.raw_path,
-                        session.cwd,
-                        mode,
-                        False,
-                        links.readlink,
-                        partial(dispatch_stat, dispatch),
+                        spec.raw_path, session.cwd, mode, False, hop, walk_stat
                     )
                 )
+                continue
+            standing = (
+                None
+                if spec.raw_path.endswith("/")
+                else stdin_link(spec, stdin)
+            )
+            if standing is not None:
+                lines.append(str(standing.extra[LINK_TARGET_KEY]))
                 continue
             refusal = (
                 walk_refusal(spec)

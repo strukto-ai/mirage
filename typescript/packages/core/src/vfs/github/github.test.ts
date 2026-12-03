@@ -373,8 +373,8 @@ describe('grep and rg over code search', () => {
 
   // Twin of test_a_tree_diff_past_the_scope_cap_is_refused.
   it('refuses a tree diff past the scope cap', async () => {
-    const got = await onGithub('diff -r /gh /gh', { walkLimit: 4 })
-    expect(got).toEqual(['', `diff: ${REFUSED_AT_4}`, 1])
+    const got = await onGithub('diff -r /gh /gh/src', { walkLimit: 4 })
+    expect(got).toEqual(['', `diff: ${REFUSED_AT_4}`, 2])
     expect(await repo.count('blob')).toBe(0)
   })
 
@@ -406,7 +406,9 @@ describe('grep and rg over code search', () => {
       await ws.registry.mountFor(prefix).index.invalidate()
       await repo.run.recordRequests()
       const target = `${prefix}${sub}`
-      const result = await ws.shell(`diff -r ${target} ${target}`)
+      // Two trees, the refetched one first: one tree named twice is never
+      // walked.
+      const result = await ws.shell(`diff -r ${target} ${prefix}/new`)
       expect(DEC.decode(result.stderr)).toBe(
         `diff: more than ${String(count - 1)} files in scope (walk_limit); narrow the path\n`,
       )

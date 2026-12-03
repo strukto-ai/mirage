@@ -19,6 +19,11 @@ import { closeStream, openStream, streamOutputChunks, type OpenStream } from '..
 import type { JsonValue } from '../types.ts'
 import { materialize } from '../io/types.ts'
 
+/** Why a decoder refused one input, in its program's words; `progress`
+ * holds, for each reason, the input an xz decoder had taken and the output
+ * it had made when it said it, which `xz -v` frames the line with, null
+ * for a line xz says bare, and stays empty from the other codecs. Mirrors
+ * Python's `GzipDataError`. */
 export class GzipDataError extends Error {
   readonly reasons: readonly string[]
   readonly fatal: boolean
@@ -29,6 +34,7 @@ export class GzipDataError extends Error {
     readonly exitCode = 1,
     readonly keepsOutput = false,
     readonly firstHeader = false,
+    readonly progress: readonly (readonly [number, number] | null)[] = [],
   ) {
     super(reasons.join('\n'))
     this.name = 'GzipDataError'
@@ -49,17 +55,35 @@ const gzipFailure = z
     exit_code: z.number().int(),
     keeps_output: z.boolean(),
     first_header: z.boolean(),
+    progress: z.array(z.tuple([z.number().int(), z.number().int()]).nullable()),
   })
   .strict()
 
+const codecReport = z
+  .object({
+    failure: gzipFailure.optional(),
+    writes: z.array(z.tuple([z.number().int(), z.number().int()])).default([]),
+    said: z.array(z.tuple([z.number().int(), z.string()])).default([]),
+  })
+  .strict()
+
+/** What a codec's program has written since it was last asked: its
+ * output's writes in order, each run of one size as the size and how many,
+ * and on standard error bzip2 -vv's account of its blocks, each piece with
+ * the bytes of output written before it. Mirrors Python's `CodecNotes`. */
+export interface CodecNotes {
+  readonly writes: readonly (readonly [number, number])[]
+  readonly said: readonly (readonly [number, string])[]
+}
+
 const gzipFacts = z
   .object({
-    name: z.string().nullable(),
-    mtime: z.number().int(),
-    header: z.number().int(),
-    compressed: z.number().int(),
-    crc: z.number().int(),
-    size: z.number().int(),
+    name: z.string().nullable().default(null),
+    mtime: z.number().int().default(0),
+    header: z.number().int().default(0),
+    compressed: z.number().int().default(0),
+    crc: z.number().int().default(0),
+    size: z.number().int().default(0),
   })
   .strict()
 
@@ -70,15 +94,23 @@ const gzipFacts = z
  * input's last eight bytes claim. Mirrors Python's `GzipFacts`. */
 export type GzipFacts = z.infer<typeof gzipFacts>
 
-function failure(stream: OpenStream): GzipDataError | null {
-  if (stream.status() === 0) return null
-  const record = gzipFailure.parse(JSON.parse(new TextDecoder().decode(stream.takeStderr())))
+// The codec's failure not yet thrown, its notes told first. Mirrors Python's
+// `_failure`.
+function failure(stream: OpenStream, onNotes?: (notes: CodecNotes) => void): GzipDataError | null {
+  const said = stream.takeStderr()
+  if (said.byteLength === 0) return null
+  const report = codecReport.parse(JSON.parse(new TextDecoder().decode(said)))
+  if (onNotes !== undefined && (report.writes.length > 0 || report.said.length > 0))
+    onNotes({ writes: report.writes, said: report.said })
+  const record = report.failure
+  if (record === undefined) return null
   return new GzipDataError(
     record.reasons,
     record.fatal,
     record.exit_code,
     record.keeps_output,
     record.first_header,
+    record.progress,
   )
 }
 
@@ -102,8 +134,9 @@ function* output(
   stream: OpenStream,
   data: Uint8Array,
   onFacts?: (facts: GzipFacts) => void,
+  onNotes?: (notes: CodecNotes) => void,
 ): Generator<Uint8Array> {
-  const error = failure(stream)
+  const error = failure(stream, onNotes)
   if (data.byteLength > 0) yield data
   if (error !== null) throw raised(stream, error, onFacts)
 }
@@ -112,13 +145,14 @@ async function* codecStream(
   source: AsyncIterable<Uint8Array>,
   config: Readonly<Record<string, JsonValue>>,
   onFacts?: (facts: GzipFacts) => void,
+  onNotes?: (notes: CodecNotes) => void,
 ): AsyncGenerator<Uint8Array, void> {
   const stream = await openStream('compress', config)
   try {
     for await (const data of streamOutputChunks(stream, source, undefined, false)) {
-      yield* output(stream, data, onFacts)
+      yield* output(stream, data, onFacts, onNotes)
     }
-    const error = failure(stream)
+    const error = failure(stream, onNotes)
     if (error !== null) throw raised(stream, error, onFacts)
     facts(stream, onFacts)
   } catch (error) {
@@ -171,22 +205,64 @@ export function gunzipStream(
   return codecStream(source, { operation: 'decode', format: 'gzip', test, passthrough }, onFacts)
 }
 
-/** Compress with `xz` or `bzip2`; a level of -1 is the format's default. */
+/** Compress with `xz` or `bzip2`; a level of -1 is the format's default,
+ * `options` the format's other settings, such as xz's check, -e and thread
+ * count, and `onNotes` hears, before the output they cover, the writes
+ * bzip2 makes and what it says of its blocks. */
 export function encodeStream(
   source: AsyncIterable<Uint8Array>,
   codec: string,
   level: number,
+  options: Readonly<Record<string, JsonValue>> = {},
+  onNotes?: (notes: CodecNotes) => void,
 ): AsyncGenerator<Uint8Array, void> {
-  return codecStream(source, { operation: 'encode', format: codec, level })
+  return codecStream(
+    source,
+    { operation: 'encode', format: codec, level, ...options },
+    undefined,
+    onNotes,
+  )
 }
 
-/** Decompress `xz` or `bzip2`; `test` only checks the input. */
+/** What `xz -vv` says of its encoder before it reads any input: the
+ * filter chain, the threads a threaded encoder may use, and the memory the
+ * encoder and a decoder of its output need. `codec` is the format written
+ * (`xz`, `lzma` or `raw`), `level` the preset (-1 for the default),
+ * `threads` the threads a threaded encoder may use, and `options` hold
+ * `extreme` (-e) and `threaded`. Mirrors Python's describe_encoder. */
+export async function describeEncoder(
+  codec: string,
+  level: number,
+  threads: number,
+  options: Readonly<Record<string, JsonValue>> = {},
+): Promise<string[]> {
+  const config = { operation: 'describe', format: codec, level, threads, ...options }
+  const text = new TextDecoder().decode(
+    await materialize(codecStream(yieldBytes(new Uint8Array(0)), config)),
+  )
+  return text.replace(/\n$/, '').split('\n')
+}
+
+/** Decompress `xz` or `bzip2`; `test` only checks the input, `options`
+ * are the format's other settings, such as xz's -dcf passthrough,
+ * `onFacts` hears, once the input is decoded or its output stands, the
+ * input xz's decoder took as `compressed` (bzip2 tells nothing), and
+ * `onNotes` hears, before the output they cover, the writes bzip2 makes
+ * and what it says of its blocks. */
 export function decodeStream(
   source: AsyncIterable<Uint8Array>,
   codec: string,
   test = false,
+  options: Readonly<Record<string, JsonValue>> = {},
+  onFacts?: (facts: GzipFacts) => void,
+  onNotes?: (notes: CodecNotes) => void,
 ): AsyncGenerator<Uint8Array, void> {
-  return codecStream(source, { operation: 'decode', format: codec, test })
+  return codecStream(
+    source,
+    { operation: 'decode', format: codec, test, ...options },
+    onFacts,
+    onNotes,
+  )
 }
 
 /** An input's facts read the way `gzip -l` reads them: checked whole, as

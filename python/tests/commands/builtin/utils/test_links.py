@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -26,13 +27,24 @@ from mirage.commands.builtin.utils.links import (
     mounts_of,
     name_location,
     owed_names,
+    stdin_link,
+    stdin_walk,
     typed_link,
 )
 from mirage.commands.config import Context
 from mirage.context import reset_caller, set_mount_gate
 from mirage.errors.types import DotWalkLoop
-from mirage.io.types import IOResult
+from mirage.io.async_line_iterator import SharedInput
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    IOResult,
+    SizedInput,
+    UnreadableInput,
+)
 from mirage.types import (
+    LINK_TARGET_KEY,
     FileStat,
     FileType,
     HiddenPaths,
@@ -351,3 +363,104 @@ def test_a_command_in_a_mount_scope_walks_and_answers_as_that_mount():
     assert bound.answers("/data/x", "read_tree")
     assert not bound.answers("/data/x", "first_lines")
     assert (crosses_mounts(Context()), mount_root(Context())) == (False, "")
+
+
+def test_dev_stdin_is_roots_link_to_the_descriptor_entry():
+    row = stdin_link(
+        PathSpec.from_str_path("/dev/stdin"), UnreadableInput(True)
+    )
+    assert row is not None
+    assert (row.type, row.mode, row.size, row.uid) == (
+        FileType.SYMLINK,
+        0o777,
+        len("/proc/self/fd/0"),
+        0,
+    )
+    assert row.extra[LINK_TARGET_KEY] == "/proc/self/fd/0"
+
+
+async def _pieces() -> AsyncIterator[bytes]:
+    yield b"x"
+
+
+@pytest.mark.parametrize(
+    ("stdin", "target", "mode"),
+    [
+        (None, "/dev/null", 0o500),
+        (DeviceInput(None, "/dev/zero"), "/dev/zero", 0o500),
+        (DeviceInput(), "/dev/null", 0o500),
+        (DirectoryInput("/data/d"), "/data/d", 0o500),
+        (SharedInput(b"x", path="/data/f"), "/data/f", 0o500),
+        (SharedInput(DirectoryInput("/data/d")), "/data/d", 0o500),
+        (SharedInput(b"x"), "pipe:[0]", 0o500),
+        (UnreadableInput(False), "pipe:[0]", 0o300),
+    ],
+)
+def test_the_descriptor_entry_links_to_what_is_open(
+    stdin: ByteSource | None, target: str, mode: int
+):
+    row = stdin_link(PathSpec.from_str_path("/dev/fd/0"), stdin)
+    assert row is not None
+    assert (row.type, row.mode, row.size) == (FileType.SYMLINK, mode, 64)
+    assert row.extra[LINK_TARGET_KEY] == target
+
+
+async def _never_stat(path: PathSpec) -> FileStat:
+    raise AssertionError(path)
+
+
+def test_a_sized_read_names_its_file():
+    sized = SizedInput(_pieces(), _never_stat, "/data/f")
+    row = stdin_link(PathSpec.from_str_path("/dev/fd/0"), sized)
+    assert row is not None and row.extra[LINK_TARGET_KEY] == "/data/f"
+
+
+def test_the_descriptor_entry_is_missing_with_no_descriptor():
+    with pytest.raises(FileNotFoundError):
+        stdin_link(PathSpec.from_str_path("/dev/fd/0"), UnreadableInput(True))
+
+
+def test_other_and_walked_operands_are_no_stdin_link():
+    assert stdin_link(PathSpec.from_str_path("/data/f"), None) is None
+    walked = _spec("/dev/fd/0", "/dev/fd/0", walk_error="ENOENT")
+    assert stdin_link(walked, UnreadableInput(True)) is None
+
+
+@pytest.mark.asyncio
+async def test_the_walk_hops_through_proc_to_what_is_open():
+    asked: list[str] = []
+
+    async def stat(path: PathSpec) -> FileStat:
+        asked.append(path.virtual)
+        return FileStat(name="f", type=FileType.FILE)
+
+    hop, walked = stdin_walk(
+        {"/data/l": "/data/f"}.get, stat, SharedInput(b"x", path="/data/f"), 42
+    )
+    assert [
+        hop(p)
+        for p in (
+            "/dev/stdin",
+            "/dev/fd",
+            "/proc/self",
+            "/proc/42/fd/0",
+            "/data/l",
+            "/data/f",
+        )
+    ] == ["/proc/self/fd/0", "/proc/self/fd", "42", "/data/f", "/data/f", None]
+    for folder in ("/proc", "/proc/42", "/proc/42/fd"):
+        found = await walked(PathSpec.from_str_path(folder))
+        assert (found.name, found.type) == (
+            folder.rsplit("/", 1)[1],
+            FileType.DIRECTORY,
+        )
+    assert asked == []
+    await walked(PathSpec.from_str_path("/proc/42/fd/0"))
+    assert asked == ["/proc/42/fd/0"]
+
+
+def test_a_closed_descriptor_hops_nowhere_and_no_table_reads_none():
+    hop, _ = stdin_walk(None, _never_stat, UnreadableInput(True), 7)
+    assert hop("/proc/7/fd/0") is None
+    assert hop("/data/l") is None
+    assert hop("/proc/8/fd/0") is None

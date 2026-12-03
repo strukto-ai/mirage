@@ -22,7 +22,9 @@ from mirage.commands.spec import (
     parse_to_kwargs,
 )
 from mirage.commands.spec.compile import compile_spec
+from mirage.commands.spec.constants import BZIP2_FAMILY, STANDARD_SPELLINGS
 from mirage.commands.spec.flag_view import FlagBag
+from mirage.commands.spec.standard import short_first_flag
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import (
     ambiguous_option_error,
@@ -254,14 +256,18 @@ def parse_flags(
                 )
             else:
                 texts.append(value)
+        refused = parsed.invalid_options
+        refused_kinds = parsed.option_error_kinds
+        if parsed.builtin and cmd_name in BZIP2_FAMILY:
+            refused, refused_kinds = _short_first_refusal(spec, argv, cmd_name)
         return ParsedCommand(
             paths,
             texts,
             flag_kwargs,
             parsed.warnings,
-            parsed.invalid_options,
+            refused,
             parsed.ambiguous_options,
-            parsed.option_error_kinds,
+            refused_kinds,
             parsed.needs_value_options,
             parsed.invalid_value_options,
             parsed.ambiguous_value_options,
@@ -281,6 +287,23 @@ def parse_flags(
     return ParsedCommand(
         paths, texts, {}, [], [], [], [], [], [], [], [], [], []
     )
+
+
+def _short_first_refusal(
+    spec: CommandSpec, argv: list[str], cmd_name: str
+) -> tuple[list[str], list[str]]:
+    """A BZIP2_FAMILY program's refusal, as its own flag scan finds it:
+    the word that scan stops at, or none.
+
+    Args:
+        spec (CommandSpec): the registered spec.
+        argv (list[str]): the words after the command name.
+        cmd_name (str): the program.
+    """
+    stop = short_first_flag(spec, argv, STANDARD_SPELLINGS.get(cmd_name, {}))
+    if stop is None or stop[1]:
+        return [], []
+    return [stop[0]], ["invalid"]
 
 
 def option_error(

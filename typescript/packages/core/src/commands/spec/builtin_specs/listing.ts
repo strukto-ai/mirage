@@ -110,10 +110,17 @@ export const SPECS: Record<string, CommandSpec> = {
   }),
   file: new CommandSpec({
     arguments: [
-      new Argument('-b', { action: 'store_true' }),
-      new Argument('-i', { action: 'store_true' }),
-      new Argument('-L', { action: 'store_true' }),
-      new Argument('-h', { action: 'store_true' }),
+      new Argument(['-b', '--brief'], { action: 'store_true' }),
+      new Argument(['-i', '--mime'], { action: 'store_true' }),
+      new Argument('--mime-type', { action: 'store_true' }),
+      new Argument('--mime-encoding', { action: 'store_true' }),
+      new Argument(['-L', '--dereference'], { action: 'store_true' }),
+      new Argument(['-h', '--no-dereference'], { action: 'store_true' }),
+      new Argument('-E', { action: 'store_true' }),
+      new Argument(['-F', '--separator']),
+      new Argument(['-N', '--no-pad'], { action: 'store_true' }),
+      new Argument(['-0', '--print0'], { action: 'store_true' }),
+      new Argument(['-s', '--special-files'], { action: 'store_true' }),
       PATHS_OPERAND,
     ],
   }),
@@ -288,6 +295,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('-f', { action: 'store_true' }),
       new Argument('-i', { action: 'store_true' }),
       new Argument('-s', { action: 'store_true' }),
+      new Argument('-h', { action: 'store_true' }),
       new Argument('-D', { action: 'store_true' }),
       new Argument('-p', { action: 'store_true' }),
       new Argument('-F', { action: 'store_true' }),
@@ -325,6 +333,7 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument('--nolinks', { action: 'store_true' }),
       PATHS_OPERAND,
     ],
+    allowAbbrev: false,
   }),
 }
 

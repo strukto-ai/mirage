@@ -28,7 +28,7 @@ from mirage.commands.builtin.utils.paths import (
 from mirage.commands.builtin.utils.stream import stdin_stream
 from mirage.commands.builtin.utils.tree import before_full_walk
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import eloop, enoent
+from mirage.errors.fs import eloop, enoent, fs_strerror, is_unopened
 from mirage.errors.render import fs_error_line
 from mirage.errors.types import DotWalkMissing
 from mirage.io.spool import ByteSpool, spooled
@@ -680,15 +680,29 @@ async def decompress_inputs(
                 except GzipDataError as exc:
                     failure = exc
                 except FS_ERRORS as exc:
-                    report("\n" + fs_error_line("gzip", shown, exc), 1)
+                    report(
+                        unopened_stdin_line(exc)
+                        or "\n" + fs_error_line("gzip", shown, exc),
+                        1,
+                    )
                     return
                 if output is None:
                     if failure is not None:
-                        fail(failure, shown)
+                        # -tv frames the warning of an archive whose data
+                        # still decoded in its own line, which ends OK.
+                        framed = (
+                            verbose
+                            and test_only
+                            and failure.keeps_output
+                            and not on_stdin
+                        )
+                        fail(failure, shown, f"{shown}:\t" if framed else "")
                         if failure.fatal or (
                             on_stdin and failure.first_header
                         ):
                             return
+                        if framed:
+                            note(" OK\n")
                     elif verbose and test_only:
                         note(" OK\n" if on_stdin else f"{shown}:\t OK\n")
                     elif verbose and facts and not on_stdin:
@@ -863,7 +877,11 @@ async def list_inputs(
             continue
         except FS_ERRORS as exc:
             header = 0
-            report("\n" + fs_error_line("gzip", shown, exc), 1)
+            report(
+                unopened_stdin_line(exc)
+                or "\n" + fs_error_line("gzip", shown, exc),
+                1,
+            )
             continue
         header = facts.header
         totals[0] += facts.compressed
@@ -952,6 +970,19 @@ async def remove_input(
         await unlink(path)
     else:
         await resolver.unlink(link)
+
+
+def unopened_stdin_line(exc: OSError) -> str | None:
+    """gzip's line for a standard input that was never open (``<&-``):
+    the fstat it takes before reading fails, which it words plainly,
+    naming ``standard input``; None for any other failure.
+
+    Args:
+        exc (OSError): what the read raised.
+    """
+    if not is_unopened(exc):
+        return None
+    return f"gzip: standard input: {fs_strerror(exc)}\n"
 
 
 def exists_line(name: str) -> str:

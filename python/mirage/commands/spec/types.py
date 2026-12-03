@@ -78,6 +78,7 @@ class CommandName(StrEnum):
     ``Cmd`` pattern.
     """
 
+    BASE32 = "base32"
     BASE64 = "base64"
     CMP = "cmp"
     COMM = "comm"

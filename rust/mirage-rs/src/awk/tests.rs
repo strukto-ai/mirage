@@ -7,6 +7,8 @@ use crate::host::Host;
 struct Run {
     out: String,
     err: String,
+    /// Both, as one place shows them written.
+    merged: String,
     status: i32,
     files: HashMap<String, Vec<u8>>,
 }
@@ -20,6 +22,7 @@ fn run_with(program: &str, operands: &[&str], stdin: &str, files: &[(&str, &str)
     Run {
         out: String::from_utf8_lossy(&host.out).into_owned(),
         err: String::from_utf8_lossy(&host.err).into_owned(),
+        merged: String::from_utf8_lossy(&host.merged).into_owned(),
         status,
         files: host.files,
     }
@@ -687,7 +690,11 @@ fn formatted_output_yields_and_commits_each_argument_once() {
     while stream.busy() {
         let before = out.len();
         stream.drain(&mut out).unwrap();
-        assert!(out.len() - before <= crate::constants::DRAIN_STEPS + 16);
+        // Standard output goes a block at a time, so a drain hands on at
+        // most one more block than its own bounded steps wrote.
+        assert!(
+            out.len() - before <= crate::stream::STDIO_BLOCK + crate::constants::DRAIN_STEPS + 16
+        );
         turns += 1;
         assert!(turns < 1000);
     }
@@ -725,10 +732,80 @@ fn field_views_keep_their_value_after_record_and_array_changes() {
 }
 
 #[test]
+fn a_file_that_does_not_open_is_named_ahead_of_held_output() {
+    // mawk 1.3.4 `awk '{print}' f missing f 2>&1`: standard output waits
+    // for a whole block, so the error goes first; fflush lets it out.
+    let files = [("/f", "a\n")];
+    let err = "awk: cannot open \"/nope\" (No such file or directory)\n";
+    for (program, merged) in [
+        ("{print}", format!("{err}a\n")),
+        ("{print; fflush()}", format!("a\n{err}")),
+    ] {
+        let run = run_with(program, &["/f", "/nope", "/f"], "", &files);
+        assert_eq!((run.merged, run.status), (merged, 2), "{program}");
+    }
+}
+
+#[test]
+fn held_output_goes_out_before_a_descriptor_is_read_on() {
+    let files = [("/a", "x\n"), ("/dev/fd/63", "x\n")];
+    let getline = r#"BEGIN{while ((getline l < "-") > 0) print l}"#;
+    for (program, operands, written) in [
+        ("{print}", json!([]), "x\n"),
+        ("{print}", json!(["/dev/fd/63"]), "x\n"),
+        (getline, json!([]), "x\n"),
+        ("{print}", json!(["/a"]), ""),
+    ] {
+        let config = json!({"program": program, "operands": operands});
+        let mut host = Host::with(&files, "x\n");
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let found = host.written_by_second(stream.as_mut());
+        assert_eq!(found, written, "{program} {operands}");
+    }
+}
+
+#[test]
+fn a_failed_read_of_standard_input_by_getline_ends_the_run() {
+    // mawk 1.3.4 `awk '...' < dir`: standard input is open already, so a
+    // `getline <` of it whose read fails is fatal, while a file that will
+    // not read (here the same directory by another name) answers -1.
+    for (program, out, err, status) in [
+        (
+            r#"BEGIN{print "a"; r = (getline l < "-"); print r} END{print "e"}"#,
+            "a\n",
+            "awk: read error (Is a directory)\n",
+            2,
+        ),
+        (
+            r#"BEGIN{r = (getline < "/dev/stdin"); print r}"#,
+            "",
+            "awk: read error (Is a directory)\n",
+            2,
+        ),
+        (r#"BEGIN{r = (getline l < "/d"); print r}"#, "-1\n", "", 0),
+    ] {
+        let config = json!({"program": program, "operands": []});
+        let mut stream = super::open(config.to_string().as_bytes()).expect("opens");
+        let mut host = Host::with(&[], "");
+        host.directories
+            .extend(["-", "/dev/stdin", "/d"].map(String::from));
+        let ran = host.drive(stream.as_mut());
+        let run = (
+            String::from_utf8_lossy(&host.out).into_owned(),
+            String::from_utf8_lossy(&host.err).into_owned(),
+            ran,
+        );
+        assert_eq!(run, (out.into(), err.into(), status), "{program}");
+    }
+}
+
+#[test]
 fn cancellation_retires_arrays_and_pending_formats_without_more_effects() {
+    // Each flushes "ready", as standard output otherwise waits for a whole
+    // block, so the reader has it before cancelling.
     for config in [
-        json!({"program": r#"BEGIN { for (i=0;i<100000;i++) a[i]=i; print "ready"; while(1){} }"#}),
-        json!({"program": r#"BEGIN { print "ready"; s=sprintf(fmt); print "after" }"#, "assignments": [format!("fmt={}", "%z".repeat(100000))]}),
+        json!({"program": r#"BEGIN { for (i=0;i<100000;i++) a[i]=i; print "ready"; fflush(); while(1){} }"#}),
+        json!({"program": r#"BEGIN { print "ready"; fflush(); s=sprintf(fmt); print "after" }"#, "assignments": [format!("fmt={}", "%z".repeat(100000))]}),
     ] {
         let mut stream = super::open(config.to_string().as_bytes()).unwrap();
         let mut out = Vec::new();
@@ -1020,6 +1097,8 @@ fn malformed_large_format_retires_plans_and_emits_diagnostic_in_windows() {
         turns += 1;
         assert!(turns < 1000);
     }
+    // What standard output held goes once the run ends, after the error.
+    stream.finish(&mut out).unwrap();
     assert_eq!(out, b"before\n");
     assert_eq!(stream.status(), 2);
     assert_eq!(

@@ -26,13 +26,19 @@ import {
   usageHint,
 } from '../../../../commands/spec/usage.ts'
 import { boundedMapStream } from '../../../../concurrency/limiter.ts'
-import { ENOENT_REASON, type RedirectResult } from '../../../../context/session_context.ts'
 import {
-  currentCaller,
+  ENOENT_REASON,
   setProgramInvocation,
-  setCurrentEvaluation,
+  type RedirectResult,
 } from '../../../../context/session_context.ts'
-import { enoent, fsStrerror, isMissingPath } from '../../../../errors/fs.ts'
+import {
+  enoent,
+  fsStrerror,
+  isMissingPath,
+  isReadFailure,
+  isUnopened,
+} from '../../../../errors/fs.ts'
+import { ProcessTable } from '../../../../execution/process/table.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { PipeClosed } from '../../../../io/errors.ts'
 import { OutputStream, SharedStdin, yieldBytes } from '../../../../io/stream.ts'
@@ -54,18 +60,21 @@ import { concat, findBytes } from '../../../../utils/bytes.ts'
 import { shellQuote } from '../../../../utils/quote.ts'
 import { FileType, PathSpec } from '../../../../types.ts'
 import type { EvaluationContext } from '../../../evaluation.ts'
-import { execs } from '../../../lookup/lookup.ts'
+import { execs, shellProgram } from '../../../lookup/lookup.ts'
 import { execFailure, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { VarAttr } from '../../../../shell/variable.ts'
 import { envSnapshot } from '../../../session/state.ts'
 import { ExecutionNode } from '../../../types.ts'
+import type { NamespaceLinks } from '../../../../view/types.ts'
 import { pump } from '../../background.ts'
+import { forkCommand } from '../../fork.ts'
 import { readScriptBytes } from '../script/script.ts'
 import { absPath } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
-import type { NamespaceLinks } from '../../../../view/types.ts'
+
+export const logger: { debug?: (message: string) => void } = {}
 
 // The sizes GNU findutils 4.10 reports with --show-limits on Linux with an
 // 8 MiB stack: exec takes 2 MiB of arguments and environment, 2 KiB of
@@ -114,6 +123,8 @@ const LINE_TOO_LONG = 'xargs: argument line too long\n'
 const LIST_TOO_LONG = 'xargs: argument list too long\n'
 const NO_ROOM = 'xargs: cannot fit single argument within argument list size limit\n'
 const TEMPLATE_TOO_LONG = 'xargs: command too long\n'
+const CANNOT_FORK = 'xargs: cannot fork: Resource temporarily unavailable\n'
+const SIGNALED_STATUS = 125
 const CROWDED = 'xargs: environment is too large for exec\n'
 // What a previous -I, -L or -n is called when a later one cancels it.
 const CANCELLED: Readonly<Record<Grouping, string>> = Object.freeze({
@@ -1004,15 +1015,16 @@ async function drainChild(
  * Run the builder's command lines as they arrive, at most `procs` at a time.
  *
  * Messages keep their place among the runs. A command nobody provides stops
- * xargs with GNU's 127 before it runs, and one exiting 255 stops it with 124
- * once it has run, each after GNU's diagnostic; the commands already running
- * finish. Parallel mode, and a slot variable, give every command a fork of
- * the session, even a single command, so one cannot see another's
- * variables, and each drains inside its fork, since a stream can still read
- * the ambient session. Where the async context cannot keep concurrent forks
- * apart (a browser without AsyncLocalStorage) the lines run one at a time,
- * each in its own fork. The results come back in input order, which is the
- * order their output is written in.
+ * xargs with GNU's 127 before it runs, one exiting 255 stops it with 124 once
+ * it has run, and one a signal ends stops it with 125, each after GNU's
+ * diagnostic; the commands already running finish. Each command is a process
+ * xargs forks, a child of xargs's own, which its program then is (a nested
+ * shell's `$$`), on a fork of the session, so one cannot see another's
+ * variables; each drains inside its fork, since a stream can still read the
+ * ambient session. Where the async context cannot keep concurrent forks apart
+ * (a browser without AsyncLocalStorage) the lines run one at a time. The
+ * results come back in input order, which is the order their output is
+ * written in, with the stop status so far.
  */
 async function* runLines(
   executeFn: ExecuteFn,
@@ -1025,9 +1037,11 @@ async function* runLines(
     registry?: MountRegistry | null
     /** Stats a command named by a path. */
     dispatch?: DispatchFn | null
-    /** The session's links, which PATH's entries are followed through. */
-    links?: NamespaceLinks | null
     stdin?: ByteSource | null
+    /** The workspace's processes, which each command joins; absent starts a table of its own. */
+    processes?: ProcessTable | null
+    /** The session's links, which PATH's entries and a path-spelled command word are followed through. */
+    links?: NamespaceLinks | null
     /** Filled at teardown with the runs still going, for the caller to record. */
     torn: IOResult[]
   },
@@ -1035,69 +1049,71 @@ async function* runLines(
   const session = context.session
   const slotVar = opts.slotVar ?? null
   const registry = opts.registry ?? null
+  const table = opts.processes ?? new ProcessTable()
   let stop: number | null = null
   const stopping = new AbortController()
   // Read through a call: another command may stop the run during an await.
   const stopped = (): boolean => stop !== null
-  const forked = procs !== 1 || slotVar !== null
   const taken = new Set<number>()
   const stdin = opts.stdin == null ? new DeviceInput() : new SharedStdin(opts.stdin)
   // xargs execs its command, so a builtin that is also a program answers
   // as the program, and one it cannot run is reported in xargs's words.
   const active = new Map<Promise<unknown>, [IOResult, PipeConsole]>()
+  // The signal that ended the command, null for one that exited (or that
+  // xargs could not fork, which stops it).
   const run = async (
     words: string[],
     output: IOResult,
     pipe: PipeConsole,
     signal: AbortSignal,
-  ): Promise<void> => {
+  ): Promise<number | null> => {
     const line = shellJoin(words)
-    // xargs stays its process and forks each program as a child of it.
-    const process = currentCaller().process
-    if (process != null) process.oneCommand = false
     const failure = `xargs: ${words[0] ?? ''}`
-    if (!forked) {
+    let slot = 0
+    while (taken.has(slot)) slot += 1
+    taken.add(slot)
+    const command = async (evaluation: EvaluationContext, stop: AbortSignal): Promise<number> => {
+      const child = evaluation.session
+      if (slotVar !== null) {
+        child.vars.set(slotVar, { value: String(slot), attrs: new Set([VarAttr.Export]) })
+      }
       await setProgramInvocation(
-        session,
+        child,
         () =>
           drainChild(
-            executeFn(line, { sessionId: session.sessionId, context, stdin, signal, sink: pipe }),
+            executeFn(line, {
+              sessionId: child.sessionId,
+              context: evaluation,
+              session: child,
+              stdin,
+              signal: stop,
+              sink: pipe,
+            }),
             output,
             pipe,
           ),
         failure,
       )
-      return
-    }
-    let slot = 0
-    while (taken.has(slot)) slot += 1
-    taken.add(slot)
-    const childEvaluation = context.fork()
-    const child = childEvaluation.session
-    if (slotVar !== null) {
-      child.vars.set(slotVar, { value: String(slot), attrs: new Set([VarAttr.Export]) })
+      return output.exitCode
     }
     try {
-      await setCurrentEvaluation(childEvaluation, () =>
-        setProgramInvocation(
-          child,
-          () =>
-            drainChild(
-              executeFn(line, {
-                sessionId: child.sessionId,
-                context: childEvaluation,
-                session: child,
-                stdin,
-                signal,
-                sink: pipe,
-              }),
-              output,
-              pipe,
-            ),
-          failure,
-        ),
+      const [code, signaled] = await forkCommand(
+        context,
+        table,
+        line,
+        command,
+        shellProgram(words[0] ?? '', session, registry, opts.links ?? null),
+        signal,
       )
-      return
+      output.exitCode = code
+      return signaled
+    } catch (error) {
+      if ((error as { code?: unknown }).code !== 'EAGAIN') throw error
+      output.stderr = encodeText(CANNOT_FORK)
+      output.exitCode = 1
+      stop ??= 1
+      stopping.abort()
+      return null
     } finally {
       taken.delete(slot)
     }
@@ -1128,21 +1144,21 @@ async function* runLines(
     slot.push(io)
     const task = (async (): Promise<unknown> => {
       try {
-        await run(words, io, pipe, signal)
+        const signaled = await run(words, io, pipe, signal)
         const said = await io.materializeStderr()
         if (!stopped() && notRun(name, io.exitCode, said)) {
           stop = NOT_FOUND_STATUS
           stopping.abort()
         }
-        if (io.exitCode === 255 && !stopped()) {
-          io.stderr = (
-            await io.merge(
-              new IOResult({
-                stderr: encodeText('xargs: ' + name + ': exited with status 255; aborting\n'),
-              }),
-            )
-          ).stderr
-          stop = 124
+        const reported =
+          signaled !== null
+            ? `xargs: ${name}: terminated by signal ${String(signaled)}\n`
+            : io.exitCode === 255
+              ? `xargs: ${name}: exited with status 255; aborting\n`
+              : null
+        if (reported !== null && !stopped()) {
+          io.stderr = (await io.merge(new IOResult({ stderr: encodeText(reported) }))).stderr
+          stop = signaled === null ? 124 : SIGNALED_STATUS
           stopping.abort()
         }
       } catch (error) {
@@ -1185,6 +1201,9 @@ async function* runLines(
         active.delete(job.task)
       }
     }
+    // The stop a command settled once it ended (a signal's) comes after its
+    // results.
+    yield [[], stop]
   } finally {
     for (const [, pipe] of active.values()) pipe.closeReader()
     for (const error of await Promise.all(active.keys())) {
@@ -1225,7 +1244,9 @@ export async function handleXargs(
     dispatch?: DispatchFn | null
     /** Where command names are looked up; absent runs every name. */
     registry?: MountRegistry | null
-    /** The session's links, which PATH's entries are followed through. */
+    /** The workspace's processes, which each command joins; absent starts a table of its own. */
+    processes?: ProcessTable | null
+    /** The session's links, which PATH's entries and a path-spelled command word are followed through. */
     links?: NamespaceLinks | null
   } = {},
 ): Promise<RedirectResult> {
@@ -1281,9 +1302,15 @@ export async function handleXargs(
     } catch (err) {
       const strerror = fsStrerror(err)
       if (strerror === null) throw err
-      return refusal(
-        `${plan.notes}xargs: Cannot open input file '${quoteText(plan.source)}': ${strerror}\n`,
-      )
+      if (!isReadFailure(err)) {
+        return refusal(
+          `${plan.notes}xargs: Cannot open input file '${quoteText(plan.source)}': ${strerror}\n`,
+        )
+      }
+      // The file opened and its read failed (a directory), which GNU xargs
+      // takes for the end of its input.
+      logger.debug?.(`xargs: -a input ends at ${String(err)}`)
+      data = new Uint8Array()
     }
     childStdin = stdin
   }
@@ -1295,12 +1322,23 @@ export async function handleXargs(
     command.map((word) => encodeText(word)),
     room,
   )
+  const unclosed: unknown[] = []
   async function* events(signal: AbortSignal): AsyncGenerator<XargsEvent> {
     const source = chunks(data, signal)
     try {
       sink.begin()
       while (!sink.halted()) {
-        const part = await source.next()
+        let part: IteratorResult<Uint8Array>
+        try {
+          part = await source.next()
+        } catch (err) {
+          if (!isReadFailure(err)) throw err
+          // Standard input whose read fails (a directory) ends there, and GNU
+          // says so only on its way out.
+          logger.debug?.(`xargs: standard input ends at ${String(err)}`)
+          unclosed.push(err)
+          part = { done: true, value: undefined }
+        }
         // Each command goes to the runner as soon as it is built, before the
         // rest of the chunk is read.
         if (part.done === true) {
@@ -1354,6 +1392,7 @@ export async function handleXargs(
         dispatch: options.dispatch ?? null,
         links: options.links ?? null,
         stdin: childStdin,
+        processes: options.processes ?? null,
         torn,
       })) {
         stopped = stop
@@ -1376,6 +1415,15 @@ export async function handleXargs(
         // 123 on `X1 'c` when X1 fails.
         merged.exitCode = failed ? 123 : code
       } else merged.exitCode = failed ? 123 : 0
+      // A standard input that failed to read fails its close as GNU exits,
+      // after all else, and exits 1; GNU leaves the 123 of a command that
+      // failed as it is. Only a descriptor never open (`<&-`) has a reason
+      // of its own: the close itself fails.
+      if (unclosed.length > 0 && merged.exitCode !== 123) {
+        const reason = isUnopened(unclosed[0]) ? `: ${String(fsStrerror(unclosed[0]))}` : ''
+        pending.push(encodeText(`xargs: error closing file${reason}\n`))
+        merged.exitCode = 1
+      }
       publish()
       node.exitCode = merged.exitCode
     }
@@ -1395,6 +1443,7 @@ export async function xargsBuiltin(call: BuiltinCall): Promise<RedirectResult> {
   return handleXargs(call.executeFn, [...call.argv.args], call.context, call.stdin, {
     dispatch: call.dispatch,
     registry: call.registry,
+    processes: call.jobTable?.processes ?? null,
     links: call.namespace.sessionLinks(call.context.session),
   })
 }

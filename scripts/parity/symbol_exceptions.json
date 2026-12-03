@@ -236,7 +236,8 @@
   },
   "concurrency/worker": {
    "python_only": {
-    "HEADER": "Python frames pickle requests over process pipes; Web Workers use structured messages."
+    "HEADER": "Python frames pickle requests over process pipes; Web Workers use structured messages.",
+    "_reap": "A sync `with` can close the worker on another event loop than the one that spawned its subprocess, whose pipes answer only there, so the drain is handed back to that loop; a TypeScript worker lives on its host's one event loop."
    },
    "typescript_only": {
     "Port": "Browser and Node worker transports share this private typed interface.",
@@ -1002,7 +1003,9 @@
    "typescript_only": {
     "isStaleWrite": "TypeScript errors are FsError objects tagged by code, so a stale write is read through a type guard, as isEfbig reads EFBIG; Python catches StaleWriteError by class.",
     "isLandedMove": "TypeScript errors are FsError objects tagged by field, so a landed move is read through a type guard, as isDotWalkError reads dotWalk; Python reads StaleWriteError.landed off the class.",
-    "unnamedFsError": "TypeScript tags a code onto an Error that names no path (S3's DeleteObjects refusal names a key, not a path); Python raises the built-in PermissionError without a filename."
+    "unnamedFsError": "TypeScript tags a code onto an Error that names no path (S3's DeleteObjects refusal names a key, not a path); Python raises the built-in PermissionError without a filename.",
+    "isReadFailure": "TypeScript errors are FsError objects tagged by code, so a read that failed after the open is told by its code in READ_FAILURES; Python's READ_FAILURES is a tuple of OSError classes a caller tests with isinstance.",
+    "isEbadf": "TypeScript errors are FsError objects tagged by code, so a read from a closed or write-only descriptor is read through a type guard, as isEfbig reads EFBIG; Python catches BadDescriptorError by class."
    },
    "python_only": {
     "numbered": "pathlib reads an OSError's errno to tell a missing path from a broken one, so the Python file adapter renumbers an error a third-party mount raised without one; a TypeScript error carries its code, which is what node callers read."
@@ -1319,6 +1322,7 @@
     "Func": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "FuncType": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "ValType": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
+    "engine_config": "The trap setting every wasmtime engine in the process must share; a JS host has no wasmtime.",
     "wasmtime": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "wasmtime_func": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import.",
     "wasmtime_slab": "The wasmtime names Python imports to run a module; a JS host runs it with WebAssembly, which needs no import."

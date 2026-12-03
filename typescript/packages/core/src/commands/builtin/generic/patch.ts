@@ -23,9 +23,15 @@ import type { CommandFnResult, Context } from '../../config.ts'
 import { readStdinAsync } from '../utils/stream.ts'
 import { extraOperandError } from '../../spec/usage.ts'
 import { CommandName, type FlagValue } from '../../spec/types.ts'
-import { READ_FAILURES } from '../../../errors/constants.ts'
 import { classify } from '../../../errors/classify.ts'
-import { fsStrerror, isEisdir, isEnoent, isFsError, strerrorOf } from '../../../errors/fs.ts'
+import {
+  fsStrerror,
+  isEisdir,
+  isEnoent,
+  isFsError,
+  isReadFailure,
+  strerrorOf,
+} from '../../../errors/fs.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused } from '../../../rs/scan.ts'
@@ -51,13 +57,12 @@ async function loadPatchData(
   stdin: ByteSource | null,
   read: (p: PathSpec) => Promise<Uint8Array>,
 ): Promise<Uint8Array | string> {
-  if (source === null) return (await readStdinAsync(stdin)) ?? new Uint8Array()
   try {
+    if (source === null) return (await readStdinAsync(stdin)) ?? new Uint8Array()
     return await read(source)
   } catch (err) {
     if (!isFsError(err)) throw err
-    const code = (err as { code?: string }).code
-    if (code !== undefined && READ_FAILURES.has(code)) {
+    if (isReadFailure(err) || source === null) {
       return `patch: **** read error : ${String(fsStrerror(err))}\n`
     }
     return `patch: **** Can't open patch file ${shellQuote(source.rawPath)} : ${String(fsStrerror(err))}\n`
@@ -243,8 +248,8 @@ function view(text: string | null): string | null {
 // or patch's fatal -p line, exit 2. Mirrors Python's `parse_flags`.
 function parseFlags(bag: Record<string, FlagValue>): PatchFlags | IOResult {
   const fl = new FlagView(bag, specOf('patch'))
-  const input = fl.raw('i')
-  const strip = fl.asText('p') ?? null
+  const input = fl.raw('input')
+  const strip = fl.asText('strip') ?? null
   const fuzz = fl.asText('fuzz') ?? null
   const version = fl.asText('version_control') ?? null
   try {
@@ -259,9 +264,9 @@ function parseFlags(bag: Record<string, FlagValue>): PatchFlags | IOResult {
   }
   return {
     strip,
-    reverse: fl.asBool('R'),
-    inputPath: input instanceof PathSpec ? input : (fl.asStr('i') ?? null),
-    forward: fl.asBool('N'),
+    reverse: fl.asBool('reverse'),
+    inputPath: input instanceof PathSpec ? input : (fl.asStr('input') ?? null),
+    forward: fl.asBool('forward'),
     directories: fl.asList('directory'),
     dryRun: fl.asBool('dry_run'),
     backup: fl.asBool('backup'),

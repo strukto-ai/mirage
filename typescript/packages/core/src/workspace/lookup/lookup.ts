@@ -17,6 +17,7 @@ import { isProgramInvocation } from '../../context/session_context.ts'
 import type { Runtime } from '../../runtime/base.ts'
 import { EXTERNAL_COMMANDS } from '../../runtime/constants.ts'
 import { LanguageRuntime } from '../../runtime/language.ts'
+import { NESTED_SHELLS } from '../../shell/constants.ts'
 import { isLineExecutor, isProcessExecutor } from '../../runtime/mixin.ts'
 import type { RouteDecision } from '../../runtime/types.ts'
 import type { NamespaceLinks } from '../../view/types.ts'
@@ -93,6 +94,23 @@ export function pathProgram(
   if (mount === null || !(mount.vfs instanceof BinViewVFS)) return null
   const name = stripSlash(registry.resolve(target)[1].mountPath)
   return program(name, session, registry) === null ? null : name
+}
+
+/**
+ * Whether the program a command execs (timeout's, xargs's) is a nested
+ * shell, which then runs as the process it was started in: `bash`, or a
+ * path to it (`/bin/bash`) found through `registry` and the session's
+ * `links`. Mirrors Python's `shell_program`.
+ */
+export function shellProgram(
+  word: string,
+  session: SessionState,
+  registry: MountRegistry | null,
+  links: NamespaceLinks | null,
+): boolean {
+  if (NESTED_SHELLS.has(word)) return true
+  if (registry === null) return false
+  return NESTED_SHELLS.has(pathProgram(word, session, registry, links) ?? '')
 }
 
 /**

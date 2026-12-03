@@ -1,6 +1,7 @@
 use std::task::Poll;
 
 use crate::constants::{KEPT, MAX_HELD, MAX_LINKS};
+use crate::descriptor;
 pub(super) use crate::request::Io;
 use crate::request::{Opening, Reply, Request, bytes};
 
@@ -420,6 +421,12 @@ impl Feed {
     pub(super) fn on_stdin(&self) -> bool {
         self.index
             .is_some_and(|index| self.inputs[index].name == b"-")
+    }
+
+    /// Whether the input read now is a descriptor.
+    pub(super) fn on_descriptor(&self) -> bool {
+        self.index
+            .is_some_and(|index| descriptor(&self.inputs[index].name))
     }
 
     /// Move to the next input, which `open` opens.

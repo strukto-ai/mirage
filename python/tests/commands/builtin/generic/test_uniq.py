@@ -2,6 +2,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from mirage import MountMode, Workspace
 from mirage.commands.builtin.generic.uniq import (
     UniqFlags,
     parse_flags,
@@ -13,6 +14,7 @@ from mirage.commands.spec.types import FlagValue
 from mirage.io.memory import MemoryBudget, run_with_memory
 from mirage.io.types import ByteSource, IOResult
 from mirage.types import PathSpec
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _unused_read_stream(_accessor, _path):
@@ -247,3 +249,40 @@ async def test_output_operand_spills_past_the_default_memory_budget():
 def test_uniq_w(env):
     data = b"abc\nabd\nxyz\n"
     assert env.run("uniq -w 2", stdin=data) == "abc\nxyz\n"
+
+
+GNU_UNIQ_REFUSALS = [
+    (
+        [
+            ("write", "/d/o", "EACCES"),
+            ("create", "/d/o", "EACCES"),
+        ],
+        "mkdir d; printf 'b\\na\\n' > f; uniq f d/o; echo rc=$?",
+        "rc=1\n",
+        "uniq: d/o: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_UNIQ_REFUSALS
+)
+async def test_uniq_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

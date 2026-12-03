@@ -253,6 +253,7 @@ export async function sedGeneric(
     null_data: parsed.nullData,
     follow_symlinks: parsed.followSymlinks,
     debug: parsed.debug,
+    unbuffered: parsed.unbuffered,
     line_length: parsed.lineLength === null ? null : byteView(parsed.lineLength),
     inputs: names.map((name) => byteView(name)),
     paths: paths.map((p) => byteView(p.virtual)),

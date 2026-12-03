@@ -22,7 +22,6 @@ office-catalog = []
 blake2 = { version = "0.11", default-features = false }
 brotli = { version = "9.1.3", optional = true }
 byteorder = "1.5"
-bzip2 = "0.6.1"
 encoding_rs = "0.8.35"
 fancy-regex = { version = "0.20.0", default-features = false, features = ["std", "unicode", "perf", "variable-lookbehinds"] }
 flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
@@ -31,7 +30,6 @@ grep-regex.workspace = true
 imara-diff.workspace = true
 jiff-tzdb = "0.1.9"
 libm = "0.2.16"
-lzma-rust2 = { version = "0.23.0", default-features = false, features = ["std", "encoder", "xz"] }
 md5.workspace = true
 mail-parser = { version = "=0.11.9", features = ["full_encoding", "serde"] }
 memchr.workspace = true
@@ -48,6 +46,7 @@ serde_json.workspace = true
 similar = { version = "3.2.0", default-features = false, features = ["std", "text"] }
 
 [dev-dependencies]
+bzip2 = "0.6.1"
 grep-matcher.workspace = true
 
 [[bench]]

@@ -40,14 +40,13 @@ from mirage.commands.spec.usage import (
 )
 from mirage.concurrency.limiter import bounded_map_stream
 from mirage.context import (
-    current_caller,
     reset_caller,
-    set_current_evaluation,
     set_program_invocation,
 )
 from mirage.context.session_context import ENOENT_REASON
-from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import enoent, fs_strerror
+from mirage.errors.constants import FS_ERRORS, READ_FAILURES
+from mirage.errors.fs import enoent, fs_strerror, is_unopened
+from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.cooperative import chunks
 from mirage.io.errors import PipeClosed
@@ -77,7 +76,8 @@ from mirage.workspace.executor.background import pump
 from mirage.workspace.executor.builtins.script.script import read_script_bytes
 from mirage.workspace.executor.builtins.shared import abs_path
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
-from mirage.workspace.lookup.lookup import execs
+from mirage.workspace.executor.fork import fork_command
+from mirage.workspace.lookup.lookup import execs, shell_program
 from mirage.workspace.lookup.search import exec_failure, stat_by
 from mirage.workspace.mount.registry import MountRegistry
 from mirage.workspace.session import SessionState
@@ -137,6 +137,8 @@ _NO_ROOM = (
     "xargs: cannot fit single argument within argument list size limit\n"
 )
 _TEMPLATE_TOO_LONG = "xargs: command too long\n"
+_CANNOT_FORK = "xargs: cannot fork: Resource temporarily unavailable\n"
+_SIGNALED_STATUS = 125
 _CROWDED = "xargs: environment is too large for exec\n"
 _Grouping = Literal["template", "lines", "group"]
 # What a previous -I, -L or -n is called when a later one cancels it.
@@ -1028,20 +1030,22 @@ async def _run_lines(
     dispatch: DispatchFn | None = None,
     links: NamespaceReader | None = None,
     stdin: ByteSource | None = None,
+    processes: ProcessTable | None = None,
     torn: list[IOResult],
 ) -> AsyncGenerator[tuple[list[IOResult], int | None], None]:
     """Run the builder's command lines as they arrive, at most ``procs`` at
     a time.
 
     Messages keep their place among the runs. A command nobody provides
-    stops xargs with GNU's 127 before it runs, and one exiting 255 stops
-    it with 124 once it has run, each after GNU's diagnostic; the
-    commands already running finish. Parallel mode, and a slot variable,
-    give every command a fork of the session, so one cannot see
-    another's variables, and each drains inside its fork, since a stream
-    can still read the ambient session. Each event's results come back
-    in input order, which is the order their output is written in, with
-    the stop status so far.
+    stops xargs with GNU's 127 before it runs, one exiting 255 stops it
+    with 124 once it has run, and one a signal ends stops it with 125,
+    each after GNU's diagnostic; the commands already running finish.
+    Each command is a process xargs forks, a child of xargs's own, which
+    its program then is (a nested shell's ``$$``), on a fork of the
+    session, so one cannot see another's variables; each drains inside
+    its fork, since a stream can still read the ambient session. Each
+    event's results come back in input order, which is the order their
+    output is written in, with the stop status so far.
 
     Args:
         execute_fn (Callable): shell evaluator for each line.
@@ -1055,16 +1059,19 @@ async def _run_lines(
         registry (MountRegistry | None): where a command name is looked
             up; None runs every name.
         dispatch (DispatchFn | None): stats a command named by a path.
-        links (NamespaceReader | None): the session's links.
         stdin (ByteSource | None): input shared by all commands (-a);
             without it each reads /dev/null, as GNU's does.
+        processes (ProcessTable | None): the workspace's processes, which
+            each command joins; None starts a table of its own.
+        links (NamespaceReader | None): the session's links, which PATH's
+            entries and a path-spelled command word are followed through.
         torn (list[IOResult]): filled at teardown with the runs still
             going, for the caller to record.
     """
     session = context.session
+    table = processes if processes is not None else ProcessTable()
     stop: int | None = None
     stopping = asyncio.Event()
-    forked = procs != 1 or slot_var is not None
     taken: set[int] = set()
     feed = SharedStdin(stdin) if stdin is not None else DeviceInput()
 
@@ -1072,40 +1079,50 @@ async def _run_lines(
 
     async def run(
         words: list[str], output: IOResult, pipe: PipeConsole
-    ) -> None:
+    ) -> int | None:
+        # The signal that ended the command, None for one that exited
+        # (or that xargs could not fork, which stops it).
+        nonlocal stop
         line = shell_join(words)
         extra = {"session_id": session.session_id, "stdin": feed, "sink": pipe}
-        # xargs stays its process and forks each program as a child of it.
-        process = current_caller().process
-        if process is not None:
-            process.one_command = False
         # xargs execs its command, so a builtin that is also a program
         # answers as the program, and one it cannot run is reported in
         # xargs's words.
         failure = f"xargs: {words[0]}"
-        if not forked:
-            marked = set_program_invocation(session, failure)
+        slot = next(n for n in range(len(taken) + 1) if n not in taken)
+        taken.add(slot)
+
+        async def command(evaluation: EvaluationContext) -> int:
+            child = evaluation.session
+            if slot_var is not None:
+                child.vars[slot_var] = ShellVar(
+                    str(slot), frozenset({VarAttr.EXPORT})
+                )
+            marked = set_program_invocation(child, failure)
             try:
                 await _drain_child(execute_fn(line, **extra), output, pipe)
             finally:
                 reset_caller(marked)
-            return
-        slot = next(n for n in range(len(taken) + 1) if n not in taken)
-        taken.add(slot)
-        child_evaluation = context.fork()
-        child = child_evaluation.session
-        if slot_var is not None:
-            child.vars[slot_var] = ShellVar(
-                str(slot), frozenset({VarAttr.EXPORT})
-            )
-        token = set_current_evaluation(child_evaluation)
-        marked = set_program_invocation(child, failure)
+            return output.exit_code
+
         try:
-            await _drain_child(execute_fn(line, **extra), output, pipe)
+            output.exit_code, signaled = await fork_command(
+                context,
+                table,
+                line,
+                command,
+                in_place=shell_program(words[0], session, registry, links),
+            )
+        except BlockingIOError:
+            output.stderr = encode_text(_CANNOT_FORK)
+            output.exit_code = 1
+            if stop is None:
+                stop = 1
+                stopping.set()
+            return None
         finally:
-            reset_caller(marked)
-            reset_caller(token)
             taken.discard(slot)
+        return signaled
 
     async def invoke(
         event: str | list[bytes],
@@ -1134,20 +1151,26 @@ async def _run_lines(
         async def produce() -> None:
             nonlocal stop
             try:
-                await run(words, io, pipe)
+                signaled = await run(words, io, pipe)
                 io.stderr = await materialize(io.stderr)
                 if stop is None and _not_run(
                     words[0], io.exit_code, io.stderr
                 ):
                     stop = NOT_FOUND_STATUS
                     stopping.set()
-                if io.exit_code == 255 and stop is None:
-                    aborted = f"xargs: {words[0]}: exited with status 255; aborting\n"
+                said = (
+                    f"xargs: {words[0]}: terminated by signal {signaled}\n"
+                    if signaled is not None
+                    else f"xargs: {words[0]}: exited with status 255; aborting\n"
+                    if io.exit_code == 255
+                    else None
+                )
+                if said is not None and stop is None:
                     combined = await io.merge(
-                        IOResult(stderr=encode_text(aborted))
+                        IOResult(stderr=encode_text(said))
                     )
                     io.stderr = combined.stderr
-                    stop = 124
+                    stop = 124 if signaled is None else _SIGNALED_STATUS
                     stopping.set()
             except BaseException as exc:
                 stop = 1 if stop is None else stop
@@ -1192,6 +1215,9 @@ async def _run_lines(
             if task is not None:
                 await task
                 del active[task]
+        # The stop a command settled once it ended (a signal's) comes
+        # after its results.
+        yield [], stop
     finally:
         await mapped.aclose()
         for _, pipe in active.values():
@@ -1215,6 +1241,7 @@ async def handle_xargs(
     *,
     dispatch: DispatchFn | None = None,
     registry: MountRegistry | None = None,
+    processes: ProcessTable | None = None,
     links: NamespaceReader | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a command with words read from stdin (GNU xargs).
@@ -1245,8 +1272,10 @@ async def handle_xargs(
         dispatch (DispatchFn | None): op dispatcher, which reads -a.
         registry (MountRegistry | None): where command names are looked
             up; None runs every name.
+        processes (ProcessTable | None): the workspace's processes, which
+            each command joins; None starts a table of its own.
         links (NamespaceReader | None): the session's links, which PATH's
-            entries are followed through.
+            entries and a path-spelled command word are followed through.
     """
     session = context.session
     parse = parse_shell_options(SHELL_SPECS["xargs"], args or [])
@@ -1294,6 +1323,11 @@ async def handle_xargs(
             if dispatch is None:
                 raise enoent(plan.source)
             data = await read_script_bytes(dispatch, plan.source, session.cwd)
+        except READ_FAILURES as exc:
+            # The file opened and its read failed (a directory), which GNU
+            # xargs takes for the end of its input.
+            logger.debug("xargs: -a input ends at %r", exc)
+            data = b""
         except FS_ERRORS as exc:
             return _refusal(
                 plan.notes + "xargs: Cannot open input file "
@@ -1305,13 +1339,21 @@ async def handle_xargs(
 
     base = [encode_text(word) for word in parse.operands or ["echo"]]
     sink, reader = _assemble(plan, base, room)
+    unclosed: list[OSError] = []
 
     async def events() -> AsyncGenerator[str | list[bytes], None]:
         source = chunks(data)
         try:
             sink.begin()
             while not sink.halted():
-                chunk = await anext(source, None)
+                try:
+                    chunk = await anext(source, None)
+                except READ_FAILURES as exc:
+                    # Standard input whose read fails (a directory) ends
+                    # there, and GNU says so only on its way out.
+                    logger.debug("xargs: standard input ends at %r", exc)
+                    unclosed.append(exc)
+                    chunk = None
                 # Each command goes to the runner as soon as it is built,
                 # before the rest of the chunk is read.
                 if chunk is None:
@@ -1372,6 +1414,7 @@ async def handle_xargs(
             dispatch=dispatch,
             links=links,
             stdin=child_stdin,
+            processes=processes,
             torn=torn,
         )
         try:
@@ -1397,6 +1440,20 @@ async def handle_xargs(
                 merged.exit_code = 123 if failed else code
             else:
                 merged.exit_code = 123 if failed else 0
+            # A standard input that failed to read fails its close as GNU
+            # exits, after all else, and exits 1; GNU leaves the 123 of a
+            # command that failed as it is. Only a descriptor never open
+            # (`<&-`) has a reason of its own: the close itself fails.
+            if unclosed and merged.exit_code != 123:
+                reason = (
+                    f": {fs_strerror(unclosed[0])}"
+                    if is_unopened(unclosed[0])
+                    else ""
+                )
+                pending.append(
+                    encode_text(f"xargs: error closing file{reason}\n")
+                )
+                merged.exit_code = 1
             publish()
             node.exit_code = merged.exit_code
 
@@ -1422,5 +1479,8 @@ async def xargs_builtin(call: BuiltinCall) -> Result:
         call.stdin,
         dispatch=call.dispatch,
         registry=call.registry,
+        processes=(
+            call.job_table.processes if call.job_table is not None else None
+        ),
         links=call.namespace.session_links(call.context.session),
     )

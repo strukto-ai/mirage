@@ -2222,6 +2222,26 @@ it.each([
   expect(parsed.optionErrorKinds).toEqual([])
 })
 
+// A fixed-width option the line runs out on before its last value is refused
+// as one missing its argument, typed alone, with a value attached, or at the
+// end of a cluster.
+it.each([
+  { words: ['-p', '4', '5'], needs: ['p'] },
+  { words: ['--point', '4'], needs: ['--point'] },
+  { words: ['-p4', '5'], needs: ['p'] },
+  { words: ['-vp', '4', '5'], needs: ['p'] },
+  { words: ['-vp4'], needs: ['p'] },
+])('refuses a fixed-width option short of its values: $words', ({ words, needs }) => {
+  const spec = new CommandSpec({
+    arguments: [
+      new Argument(['-p', '--point'], { nargs: 3 }),
+      new Argument('-v', { action: 'store_true' }),
+    ],
+  })
+  const parsed = parseCommand(spec, words, '/')
+  expect([parsed.optionErrorKinds, parsed.needsValueOptions]).toEqual([['needs_value'], needs])
+})
+
 it('stores and extends fixed-width values with per-word path classification', () => {
   const spec = new CommandSpec({
     arguments: [new Argument('--files', { nargs: 2, action: 'extend', type: 'path' })],

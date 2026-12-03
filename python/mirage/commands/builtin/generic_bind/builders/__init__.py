@@ -69,7 +69,6 @@ from mirage.commands.builtin.generic_bind.builders import tac
 from mirage.commands.builtin.generic_bind.builders import tail
 from mirage.commands.builtin.generic_bind.builders import tar
 from mirage.commands.builtin.generic_bind.builders import tee
-from mirage.commands.builtin.generic_bind.builders import touch
 from mirage.commands.builtin.generic_bind.builders import truncate
 from mirage.commands.builtin.generic_bind.builders import tr
 from mirage.commands.builtin.generic_bind.builders import tree
@@ -87,7 +86,7 @@ from mirage.commands.builtin.generic_bind.builders import zip_cmd
 
 BUILDERS = (
     awk.BUILDER,
-    base64.BUILDER,
+    *base64.BUILDERS,
     basename.BUILDER,
     cat.BUILDER,
     cmp.BUILDER,
@@ -109,7 +108,7 @@ BUILDERS = (
     gunzip.BUILDER,
     gzip.BUILDER,
     head.BUILDER,
-    hexdump.BUILDER,
+    *hexdump.BUILDERS,
     iconv.BUILDER,
     join.BUILDER,
     jq.BUILDER,
@@ -142,7 +141,6 @@ BUILDERS = (
     tail.BUILDER,
     tar.BUILDER,
     tee.BUILDER,
-    touch.BUILDER,
     truncate.BUILDER,
     tr.BUILDER,
     tree.BUILDER,

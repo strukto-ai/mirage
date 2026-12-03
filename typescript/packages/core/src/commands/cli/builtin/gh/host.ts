@@ -113,6 +113,7 @@ function pairs(value: unknown): Record<string, string> | undefined {
 export class GhHost {
   readonly stderr: Uint8Array[] = []
   readonly errors = {
+    closed: false,
     append: (data: Uint8Array): Promise<void> => {
       if (data.byteLength > 0) this.stderr.push(data)
       return Promise.resolve()
