@@ -3,18 +3,18 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use super::builtin::{echo, printf};
-use super::declare::denied;
-use super::expand::{Expander, Field, Host};
+use super::builtin::{echo, printf, read_fields, read_text};
+use super::declare::{denied, is_name};
+use super::expand::{Expander, Field, Host, Substitution};
 use super::parameter::scan_parameter;
 use super::pattern::{self, Pattern};
-use super::shell::Shell;
+use super::shell::{IFS_DEFAULT, Shell};
 use super::write::{Fault, Writer};
 use super::{Diagnostic, Signal, arith_line, voiced};
 use crate::arith;
 use crate::constants::FLUSH;
 use crate::shell::Tree;
-use crate::vars::Value;
+use crate::vars::{EXPORT, Value};
 
 /// How a list of statements the host ran left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -188,14 +188,19 @@ pub trait Runs {
     /// Whether the statement `node` may run here as a call of the
     /// function `name` on its expanded `words`, and the definition it
     /// runs when it may: None sends the statement to the host, as when
-    /// the words would pass `max_env`.
+    /// the words would pass `max_env`. A call in a substitution has no
+    /// node.
     fn call(
         &mut self,
         shell: &mut Shell,
         name: &[u8],
         words: &[Vec<u8>],
-        node: usize,
+        node: Option<usize>,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, Fault>>;
+
+    /// The next line of the construct's input, read off it, when all of it
+    /// has arrived: None for `read` to wait for it on the host.
+    fn read(&mut self) -> impl Future<Output = Result<Option<Vec<u8>>, Fault>>;
 
     /// The host's turn as the lists run here go by: it lets others run and
     /// sets the shell's clock. True when something waits for it to run the
@@ -216,6 +221,9 @@ struct Quick {
     at: usize,
     line: usize,
     action: Action,
+    /// The command substitutions its words hold, in order, by node, each
+    /// with its statements.
+    substitutions: Rc<[(usize, Rc<[Quick]>)]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -230,6 +238,25 @@ enum Action {
     /// A call of a function the session holds: the statement, its name
     /// and its words.
     Call(usize, Vec<u8>, Vec<usize>),
+    /// `read`: the value of an `IFS=` before it, None for an empty one,
+    /// and its words.
+    Read(Option<Option<usize>>, Vec<usize>),
+}
+
+impl Action {
+    /// The nodes it expands.
+    fn words(&self, tree: &Tree) -> Vec<usize> {
+        match self {
+            Action::Arith(node) => vec![*node],
+            Action::Assign(_, value) => value.iter().copied().collect(),
+            Action::Command(_, _, words) | Action::Call(_, _, words) => words.clone(),
+            Action::Read(ifs, words) => ifs.iter().flatten().chain(words).copied().collect(),
+            Action::Construct(node) if tree.kind(*node) == "case_statement" => {
+                tree.named_children(*node).take(1).collect()
+            }
+            Action::Construct(_) => Vec::new(),
+        }
+    }
 }
 
 /// The variables a call frame sets, which a function body run here reads
@@ -267,11 +294,13 @@ const READING_OPS: [&str; 16] = [
     ":-", "-", ":+", "+", "#", "##", "%", "%%", "/", "//", "/#", "/%", "^", "^^", ",", ",,",
 ];
 
-/// Whether a node expands with nothing happening but reads.
+/// Whether a node expands with nothing happening but reads, its command
+/// substitutions aside, which run ahead of it (`Quick::substitutions`).
 fn calm(tree: &Tree, node: usize) -> bool {
     match tree.kind(node) {
-        "command_substitution" | "process_substitution" => return false,
-        "expansion" if !reading(tree, node) => return false,
+        "command_substitution" => return true,
+        "process_substitution" => return false,
+        "expansion" if !reading(tree, node) || substitutes(tree, node) => return false,
         "regex" | "word" if !plain_text(tree.text(node)) => return false,
         _ => {}
     }
@@ -292,6 +321,12 @@ fn reading(tree: &Tree, node: usize) -> bool {
     }
 }
 
+/// Whether a command substitution stands in a node.
+fn substitutes(tree: &Tree, node: usize) -> bool {
+    tree.kind(node) == "command_substitution"
+        || tree.children(node).any(|child| substitutes(tree, child))
+}
+
 /// Whether text the parser left whole, a pattern or a word inside
 /// `${...}`, holds no substitution: no backquote, and every `$` starts a
 /// parameter's name.
@@ -306,7 +341,7 @@ fn plain_text(text: &[u8]) -> bool {
 /// Whether an assignment's value is one of the words that expand quietly.
 fn plain_word(tree: &Tree, node: usize) -> bool {
     let reading = match tree.kind(node) {
-        "arithmetic_expansion" => true,
+        "arithmetic_expansion" | "ansi_c_string" | "command_substitution" => true,
         "word" | "number" | "raw_string" | "string" | "simple_expansion" | "expansion"
         | "concatenation" => tree
             .named_children(node)
@@ -315,6 +350,45 @@ fn plain_word(tree: &Tree, node: usize) -> bool {
         _ => false,
     };
     reading && calm(tree, node)
+}
+
+/// The value an `IFS=` before a command gives it, None for an empty one;
+/// None outright for any other assignment.
+fn ifs_value(tree: &Tree, node: usize) -> Option<Option<usize>> {
+    let children: Vec<usize> = tree.children(node).collect();
+    let [name, operator, rest @ ..] = children.as_slice() else {
+        return None;
+    };
+    let value = rest.first().copied();
+    let plain = tree.text(*name) == b"IFS"
+        && tree.kind(*operator) == "="
+        && rest.len() < 2
+        && value.is_none_or(|value| quick_word(tree, value));
+    plain.then_some(value)
+}
+
+/// The command substitutions in a node, each with its statements, added
+/// to `found`: None when a statement of one cannot run here.
+fn substitutions(
+    tree: &Tree,
+    node: usize,
+    line: usize,
+    functions: &[Vec<u8>],
+    found: &mut Vec<(usize, Rc<[Quick]>)>,
+) -> Option<()> {
+    if tree.kind(node) != "command_substitution" {
+        return tree
+            .named_children(node)
+            .try_for_each(|child| substitutions(tree, child, line, functions, found));
+    }
+    // A backtick's text is read anew when it runs.
+    if tree.kind(tree.children(node).next()?) != "$(" {
+        return None;
+    }
+    let statements: Vec<(usize, usize)> =
+        tree.named_children(node).map(|node| (node, line)).collect();
+    found.push((node, quick_list(tree, &statements, true, functions)?));
+    Some(())
 }
 
 fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Action> {
@@ -345,6 +419,12 @@ fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Actio
             plain.then(|| Action::Assign(spelled.to_owned(), value))
         }
         "command" => {
+            let (ifs, children) = match children.split_first()? {
+                (first, rest) if tree.kind(*first) == "variable_assignment" => {
+                    (Some(ifs_value(tree, *first)?), rest)
+                }
+                _ => (None, children.as_slice()),
+            };
             let (head, words) = children.split_first()?;
             if tree.kind(*head) != "command_name" {
                 return None;
@@ -355,6 +435,12 @@ fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Actio
             };
             let name = tree.text(*spelled);
             if tree.kind(*spelled) != "word" || !words.iter().all(|&word| quick_word(tree, word)) {
+                return None;
+            }
+            if name == b"read" {
+                return Some(Action::Read(ifs, words.to_vec()));
+            }
+            if ifs.is_some() {
                 return None;
             }
             if QUICK_COMMANDS.contains(&name) {
@@ -374,10 +460,11 @@ fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Actio
     }
 }
 
-/// Whether a command's word expands with nothing happening but reads: no
-/// substitution and no arithmetic, which may assign.
+/// Whether a command's word expands with nothing happening but reads, its
+/// command substitutions aside: no arithmetic, which may assign.
 fn quick_word(tree: &Tree, node: usize) -> bool {
     let reading = match tree.kind(node) {
+        "ansi_c_string" | "command_substitution" => true,
         "word" | "number" | "raw_string" | "string" | "simple_expansion" | "expansion"
         | "concatenation" => tree
             .named_children(node)
@@ -527,7 +614,16 @@ fn quick_list(
                 }
             }
             let action = quick_action(tree, node, functions)?;
-            Some(Quick { at, line, action })
+            let mut found = Vec::new();
+            for word in action.words(tree) {
+                substitutions(tree, word, line, functions, &mut found)?;
+            }
+            Some(Quick {
+                at,
+                line,
+                action,
+                substitutions: found.into(),
+            })
         })
         .collect::<Option<Vec<_>>>()?;
     (!statements.is_empty()).then(|| Rc::from(statements))
@@ -592,6 +688,15 @@ fn test_and_body(tree: &Tree, node: usize) -> (Vec<usize>, Vec<usize>) {
         .partition(|&child| tree.nodes[child].start < cut)
 }
 
+/// A statement that ran here and unwinds nothing.
+fn finished(status: i32) -> Ran {
+    Ran {
+        status,
+        unwound: Unwound::None,
+        exiting: false,
+    }
+}
+
 /// Where a loop goes after a list: on, out, or up past the loop.
 enum Turn {
     On,
@@ -635,8 +740,16 @@ struct Walk<'a, H> {
     /// what it leaves joins the construct's result whole (`ListRun`).
     test: bool,
     whole: bool,
-    /// Whether the statement running came from a list found in another or
-    /// from a function's body, whose line and frame only the host knows.
+    /// What the statements of the command substitution this walk runs
+    /// wrote, None once one of them has to run on the host, which then runs
+    /// the whole substitution, and for a walk of the construct's own lists.
+    captured: Option<Vec<u8>>,
+    /// The command substitutions the statement running holds, run ahead of
+    /// its expansion, by node.
+    ran: Vec<(usize, Substitution)>,
+    /// Whether the statement running came from a list found in another,
+    /// from a function's body or from a substitution, whose line and frame
+    /// only the host knows.
     inner: bool,
     framed: bool,
     pending: Option<(i32, Option<i32>)>,
@@ -668,6 +781,21 @@ impl<H: Host + Runs> Walk<'_, H> {
     async fn quick(&mut self, statement: &Quick) -> Result<Option<Ran>, Fault> {
         self.shell.vars.set_line(statement.line);
         self.shell.vars.set_frame_read(false);
+        let status = self.shell.status;
+        let ran = if self.substitute(&statement.substitutions).await? {
+            self.act(statement).await?
+        } else {
+            None
+        };
+        if ran.is_none() {
+            self.shell.status = status;
+        }
+        Ok(ran)
+    }
+
+    /// Run a statement whose command substitutions ran.
+    async fn act(&mut self, statement: &Quick) -> Result<Option<Ran>, Fault> {
+        let said = self.diagnostics.len();
         let status = match &statement.action {
             Action::Construct(node) => {
                 return Box::pin(self.nested(*node, statement.line)).await;
@@ -675,21 +803,72 @@ impl<H: Host + Runs> Walk<'_, H> {
             Action::Call(node, name, words) => {
                 return Box::pin(self.called(*node, name, words, statement.line)).await;
             }
-            Action::Command(node, name, words) => {
-                let said = self.diagnostics.len();
-                let status = self.command(*node, name, words).await?;
-                if status.is_none() {
-                    self.diagnostics.truncate(said);
-                }
-                status
-            }
-            action => self.write(action).await,
+            Action::Command(node, name, words) => self.command(*node, name, words).await?,
+            Action::Read(ifs, words) => self.read(*ifs, words).await?,
+            action => return Ok(self.write(action).await.map(finished)),
         };
-        Ok(status.map(|status| Ran {
-            status,
-            unwound: Unwound::None,
-            exiting: false,
-        }))
+        if status.is_none() {
+            self.diagnostics.truncate(said);
+        }
+        Ok(status.map(finished))
+    }
+
+    /// Run command substitutions here, each in a child shell of its own,
+    /// for the expansion of the statement that holds them: false, having
+    /// changed nothing, when the host has to run one. The statement's status
+    /// and `$?` read what the last left.
+    async fn substitute(&mut self, substitutions: &[(usize, Rc<[Quick]>)]) -> Result<bool, Fault> {
+        self.ran.clear();
+        let mut status = self.shell.status;
+        for (node, statements) in substitutions {
+            let mut child = self.shell.subshell();
+            child.status = status;
+            let mut said = Vec::new();
+            let mut walk = Walk {
+                shell: &mut child,
+                host: &mut *self.host,
+                tree: self.tree,
+                diagnostics: &mut said,
+                statements: vec![None],
+                held: 1,
+                quick: vec![Some(Rc::clone(statements))],
+                found: HashMap::new(),
+                bodies: std::mem::take(&mut self.bodies),
+                call: None,
+                test: false,
+                whole: true,
+                captured: Some(Vec::new()),
+                ran: Vec::new(),
+                inner: true,
+                framed: false,
+                pending: None,
+                status: None,
+            };
+            let ended = Box::pin(walk.list(0)).await;
+            self.bodies = std::mem::take(&mut walk.bodies);
+            let Some(stdout) = walk.captured else {
+                return Ok(false);
+            };
+            status = ended?.status;
+            if !said.is_empty() {
+                return Ok(false);
+            }
+            let ran = Substitution {
+                stdout,
+                stderr: Vec::new(),
+                status,
+            };
+            self.ran.push((*node, ran));
+        }
+        Ok(true)
+    }
+
+    /// Keep for the host what the substitutions of the statement running
+    /// left in `$?`, which what it runs next reads.
+    fn left(&mut self) {
+        if let Some((_, ran)) = self.ran.last() {
+            self.pending = Some((ran.status, self.pending.and_then(|(_, piped)| piped)));
+        }
     }
 
     /// Run here the `if` or `case` a list holds at `node`, its statement's
@@ -724,6 +903,7 @@ impl<H: Host + Runs> Walk<'_, H> {
                     self.diagnostics.truncate(said);
                     return Ok(None);
                 };
+                self.left();
                 self.case(word, arms).await.map(Some)
             }
             _ => Ok(None),
@@ -748,7 +928,8 @@ impl<H: Host + Runs> Walk<'_, H> {
         let Some(texts) = self.expanded(words).await else {
             return Ok(None);
         };
-        let Some(source) = self.host.call(self.shell, name, &texts, node).await? else {
+        let named = self.captured.is_none().then_some(node);
+        let Some(source) = self.host.call(self.shell, name, &texts, named).await? else {
             return Ok(None);
         };
         let body = match self.bodies.get(name) {
@@ -762,6 +943,7 @@ impl<H: Host + Runs> Walk<'_, H> {
         let Some(body) = body else {
             return Ok(None);
         };
+        self.left();
         let calls = Arc::clone(&self.shell.calls);
         Arc::make_mut(&mut self.shell.calls).push(texts.clone());
         let last = texts.last().map_or_else(|| name.to_vec(), Vec::clone);
@@ -779,6 +961,8 @@ impl<H: Host + Runs> Walk<'_, H> {
             call: Some((name.to_vec(), texts, node)),
             test: self.test,
             whole: self.whole,
+            captured: self.captured.take(),
+            ran: Vec::new(),
             inner: true,
             framed: self.framed,
             pending: self.pending.take(),
@@ -786,6 +970,8 @@ impl<H: Host + Runs> Walk<'_, H> {
         };
         let ran = walk.list(0).await;
         let (pending, bodies) = (walk.pending, std::mem::take(&mut walk.bodies));
+        let captured = walk.captured.take();
+        self.captured = captured;
         self.pending = pending;
         self.bodies = bodies;
         self.shell.calls = calls;
@@ -864,23 +1050,21 @@ impl<H: Host + Runs> Walk<'_, H> {
         let expanded = match action {
             Action::Arith(node) => self.expander().arith(*node).await,
             Action::Assign(_, Some(node)) => self.expander().assignment(*node).await,
-            Action::Assign(_, None)
-            | Action::Command(..)
-            | Action::Construct(_)
-            | Action::Call(..) => Ok(Vec::new()),
+            _ => Ok(Vec::new()),
         };
         self.shell.attempting = false;
         let expanded = expanded.ok().filter(|_| !self.framed_read())?;
         let inner = self.inner;
+        let substituted = self.ran.last().map_or(0, |(_, ran)| ran.status);
         let mut writer = Writer::of(self.shell, Some(&mut *self.diagnostics));
         match action {
             Action::Arith(_) => Some(i32::from(writer.clean_arith(&expanded, inner)? == 0)),
             Action::Assign(name, _) => {
                 writer.clean_scalar(name, &expanded)?;
                 self.shell.vars.seed("_", Value::Scalar(Vec::new()));
-                Some(0)
+                Some(substituted)
             }
-            Action::Command(..) | Action::Construct(_) | Action::Call(..) => None,
+            _ => None,
         }
     }
 
@@ -907,16 +1091,101 @@ impl<H: Host + Runs> Walk<'_, H> {
         if !wrote.is_empty() && !self.diagnostics.is_empty() {
             return Ok(None);
         }
-        let named = self.call.is_none().then_some(node);
+        let held = self.captured.as_ref().map_or(0, Vec::len);
+        if self.captured.is_some() && held + wrote.len() > FLUSH {
+            return Ok(None);
+        }
+        let named = (self.call.is_none() && self.captured.is_none()).then_some(node);
         if !self.host.admit(self.shell, name, &texts, named).await? {
             return Ok(None);
         }
         let last = texts.last().map_or_else(|| name.to_vec(), Vec::clone);
         self.shell.vars.seed("_", Value::Scalar(last));
-        if !wrote.is_empty() {
-            self.host.write(self.shell, wrote).await?;
+        match &mut self.captured {
+            Some(captured) => captured.extend(wrote),
+            None if wrote.is_empty() => {}
+            None => self.host.write(self.shell, wrote).await?,
         }
         Ok(Some(status))
+    }
+
+    /// Run `read` here on the next line of the construct's input, once all
+    /// of it has arrived: with no option but `-r`, into plain variables. A
+    /// policy that watches `read` has the host run it, and so does a
+    /// substitution, whose child shell reads the same input. None reads
+    /// nothing, for the host to run it.
+    async fn read(
+        &mut self,
+        ifs: Option<Option<usize>>,
+        words: &[usize],
+    ) -> Result<Option<i32>, Fault> {
+        if self.captured.is_some() {
+            return Ok(None);
+        }
+        let Some(texts) = self.expanded(words).await else {
+            return Ok(None);
+        };
+        let raw = texts.first().is_some_and(|word| word == b"-r");
+        let mut names = texts[usize::from(raw)..].to_vec();
+        let whole = names.is_empty();
+        if whole {
+            names.push(b"REPLY".to_vec());
+        }
+        let names: Option<Vec<&str>> = names
+            .iter()
+            .map(|name| std::str::from_utf8(name).ok())
+            .map(|name| name.filter(|name| self.takes(name)))
+            .collect();
+        let Some(names) = names else {
+            return Ok(None);
+        };
+        if !self.takes("IFS") || ifs.is_some() && names.contains(&"IFS") {
+            return Ok(None);
+        }
+        let ifs = match ifs {
+            None => self.shell.ifs().unwrap_or(IFS_DEFAULT).to_vec(),
+            Some(None) => Vec::new(),
+            Some(Some(value)) if self.draws(&[value]) => return Ok(None),
+            Some(Some(value)) => match self.expander().assignment(value).await {
+                Ok(value) if !self.framed_read() => value,
+                _ => return Ok(None),
+            },
+        };
+        if !self.host.admit(self.shell, b"read", &texts, None).await? {
+            return Ok(None);
+        }
+        let Some(mut line) = self.host.read().await? else {
+            return Ok(None);
+        };
+        line.retain(|&byte| byte != 0);
+        let mut values = if whole {
+            vec![read_text(&line, raw)]
+        } else {
+            read_fields(&line, &ifs, names.len(), raw)
+        }
+        .into_iter();
+        for name in names {
+            let value = Value::Scalar(values.next().unwrap_or_default());
+            Writer::of(self.shell, Some(&mut *self.diagnostics))
+                .set(name, value, true, None, None)?;
+        }
+        let last = texts.last().map_or_else(|| b"read".to_vec(), Vec::clone);
+        self.shell.vars.seed("_", Value::Scalar(last));
+        Ok(Some(0))
+    }
+
+    /// Whether `read` stores into `name` as it is: a variable no attribute
+    /// shapes and the shell keeps nothing of its own in.
+    fn takes(&self, name: &str) -> bool {
+        let plain = self.shell.vars.record(name).is_none_or(|var| {
+            var.attrs & !EXPORT == 0 && matches!(var.value, None | Some(Value::Scalar(_)))
+        });
+        plain
+            && is_name(name.as_bytes())
+            && !self.shell.vars.hidden(name)
+            && !DRAWN.contains(&name)
+            && !FRAMED.contains(&name)
+            && !["OPTIND", "PIPESTATUS"].contains(&name)
     }
 
     /// Whether the statement running read what only the host knows of it,
@@ -990,8 +1259,9 @@ impl<H: Host + Runs> Walk<'_, H> {
             .filter(|_| self.plain());
         // The host checks for a cancel, lets others run and keeps the clock
         // as the lists go by here; a trap waiting for it takes the list.
+        // A substitution is part of a statement of one of them.
         if let Some(statements) = statements
-            && !self.host.turn(self.shell).await?
+            && (self.captured.is_some() || !self.host.turn(self.shell).await?)
         {
             let mut status = 0;
             let mut stopped = None;
@@ -1003,7 +1273,7 @@ impl<H: Host + Runs> Walk<'_, H> {
                     stopped = Some(statement.at);
                     break;
                 }
-                self.inner = found || self.call.is_some();
+                self.inner = found || self.call.is_some() || self.captured.is_some();
                 let Some(ended) = self.quick(statement).await? else {
                     stopped = Some(statement.at);
                     break;
@@ -1036,6 +1306,9 @@ impl<H: Host + Runs> Walk<'_, H> {
                     exiting: false,
                 });
             }
+        }
+        if self.captured.take().is_some() {
+            return Err(Fault::Host("the host runs the substitution"));
         }
         let nodes = if found {
             self.statements[list]
@@ -1073,6 +1346,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             tree: self.tree,
             diagnostics: &mut *self.diagnostics,
             room,
+            ran: &self.ran,
         }
     }
 
@@ -1349,6 +1623,8 @@ pub async fn run_construct<H: Host + Runs>(
         call: None,
         test: false,
         whole: true,
+        captured: None,
+        ran: Vec::new(),
         inner: false,
         framed,
         pending: None,
@@ -1394,7 +1670,7 @@ mod tests {
     use super::super::expand::Field;
     use super::super::expand::Substitution;
     use super::*;
-    use crate::vars::Store;
+    use crate::vars::{INTEGER, READONLY, Store};
 
     thread_local! {
         /// What the last line driven said with its lists.
@@ -1436,6 +1712,8 @@ mod tests {
         resumed: Resumed,
         /// The options each list the host runs turns on.
         sets: Vec<&'static str>,
+        /// The lines of the construct's input that have arrived.
+        lines: VecDeque<Vec<u8>>,
     }
 
     impl Script {
@@ -1458,6 +1736,7 @@ mod tests {
                 called: Vec::new(),
                 resumed: Vec::new(),
                 sets: Vec::new(),
+                lines: VecDeque::new(),
             }
         }
     }
@@ -1517,13 +1796,17 @@ mod tests {
             _shell: &mut Shell,
             name: &[u8],
             words: &[Vec<u8>],
-            _node: usize,
+            _node: Option<usize>,
         ) -> Result<Option<Vec<u8>>, Fault> {
             self.called.push((name.to_vec(), words.to_vec()));
             Ok(self
                 .definitions
                 .iter()
                 .find_map(|(held, source)| (held == name).then(|| source.clone())))
+        }
+
+        async fn read(&mut self) -> Result<Option<Vec<u8>>, Fault> {
+            Ok(self.lines.pop_front())
         }
 
         async fn turn(&mut self, _shell: &mut Shell) -> Result<bool, Fault> {
@@ -2056,6 +2339,148 @@ mod tests {
         assert_eq!(shell.vars.scalar("_"), Some(&b"z"[..]));
         assert!(shell.calls.is_empty());
         assert_eq!(control.status, Some(0));
+    }
+
+    /// A `while` of a line's two statements on the lines that arrived,
+    /// and what the host saw.
+    fn drive_reading(shell: &mut Shell, line: &[u8], lines: &[&[u8]]) -> Script {
+        let mut host = Script::new(vec![ran(1)], true);
+        host.lines = lines.iter().map(|line| line.to_vec()).collect();
+        drive_host(shell, line, &mut host).unwrap();
+        host
+    }
+
+    #[test]
+    fn read_takes_each_line_that_arrived_and_waits_for_the_next_on_the_host() {
+        let mut shell = shell();
+        let host = drive_reading(
+            &mut shell,
+            b"read a b; echo \"$a|$b|$_\"",
+            &[b" x  y z ", b"q\\ r s", b"w\0"],
+        );
+        assert_eq!(wrote(&host), b"x|y z|b\nq r|s|b\nw||b\n");
+        assert_eq!(host.ran, vec![(0, true)]);
+        assert_eq!(
+            host.asked
+                .iter()
+                .filter(|(name, _)| name == b"read")
+                .count(),
+            4
+        );
+    }
+
+    #[test]
+    fn read_splits_on_the_ifs_before_it_and_keeps_a_raw_line() {
+        let mut shell = shell();
+        shell.vars.seed("d", Value::Scalar(b",".to_vec()));
+        let host = drive_reading(&mut shell, b"IFS= read -r a; echo \"$a\"", &[b" x\\y "]);
+        assert_eq!(wrote(&host), b" x\\y \n");
+        let host = drive_reading(&mut shell, b"IFS=$d read a b; echo \"$a|$b\"", &[b"x y,z"]);
+        assert_eq!(wrote(&host), b"x y|z\n");
+        assert!(shell.vars.record("IFS").is_none());
+        let host = drive_reading(&mut shell, b"read; echo \"$REPLY\"", &[b" x  y "]);
+        assert_eq!(wrote(&host), b" x  y \n");
+    }
+
+    #[test]
+    fn a_read_that_may_refuse_takes_no_line_here() {
+        for line in [
+            &b"read -n 1 a; :"[..],
+            b"read 'a[1]'; :",
+            b"read 1a; :",
+            b"read R; :",
+            b"read N; :",
+            b"read OPTIND; :",
+            b"IFS=, read IFS; :",
+            b"LC_ALL=C read a; :",
+            b"IFS=, echo; :",
+        ] {
+            let mut shell = shell();
+            shell.vars.seed("R", Value::Scalar(Vec::new()));
+            shell.vars.set_attr("R", Some(READONLY), true);
+            shell.vars.seed("N", Value::Scalar(Vec::new()));
+            shell.vars.set_attr("N", Some(INTEGER), true);
+            let host = drive_reading(&mut shell, line, &[b"x"]);
+            let text = String::from_utf8_lossy(line);
+            assert_eq!(host.ran, vec![(0, true)], "{text}");
+            assert_eq!(host.lines.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_substitution_runs_here_in_a_shell_of_its_own() {
+        let mut shell = shell();
+        let (control, host) = drive_calling(
+            &mut shell,
+            b"x=$(x=in; f $v; echo \"$x\")$(false); echo \"$? $x $(echo a b) \"; y=$(false)",
+            &[b"1", b"2"],
+            &[(b"f", b"f() { printf '%s-' $1; }")],
+            Vec::new(),
+        );
+        assert!(host.ran.is_empty());
+        assert_eq!(wrote(&host), b"1 1-in a b \n1 2-in a b \n");
+        assert_eq!(control.status, Some(1));
+        assert_eq!(control.pending, Some(1));
+    }
+
+    #[test]
+    fn a_statement_whose_substitution_needs_the_host_goes_to_it_whole() {
+        for line in [
+            &b"x=$(cat f)"[..],
+            b"x=`echo a`",
+            b"x=$(echo a; read b)",
+            b"x=$(echo *)",
+            b"x=$(echo $LINENO)",
+            b"x=$(p=$BASHPID; echo $p)",
+            b"x=${y:-$(echo a)}",
+            b"x=$(echo a; g)",
+        ] {
+            let mut shell = shell();
+            shell.status = 3;
+            let (_, host) = drive_calling(
+                &mut shell,
+                line,
+                &[b"1"],
+                &[(b"g", b"g() { echo b; cat f; }")],
+                Vec::new(),
+            );
+            let text = String::from_utf8_lossy(line);
+            assert_eq!(host.starts, vec![0], "{text}");
+            assert_eq!(host.pending, vec![None], "{text}");
+            assert_eq!(host.resumed, vec![None], "{text}");
+            assert!(host.wrote.is_empty(), "{text}");
+            assert_eq!(shell.status, 3, "{text}");
+            assert!(shell.vars.record("x").is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_a_statement_runs_next_reads_its_substitutions_status() {
+        for (line, wrote_here, pending) in [
+            (
+                &b"case $(false) in '') cat f;; esac"[..],
+                &b""[..],
+                (1, None),
+            ),
+            (b"f $(false)", b"", (1, None)),
+            (b"g $(false)", b"1\n", (0, Some(0))),
+        ] {
+            let mut shell = shell();
+            shell.vars.seed("x", Value::Scalar(b"*".to_vec()));
+            let (_, host) = drive_calling(
+                &mut shell,
+                line,
+                &[b"1"],
+                &[
+                    (b"f", b"f() { echo $x; }"),
+                    (b"g", b"g() { echo $?; echo $x; }"),
+                ],
+                Vec::new(),
+            );
+            let text = String::from_utf8_lossy(line);
+            assert_eq!(host.pending, vec![Some(pending)], "{text}");
+            assert_eq!(wrote(&host), wrote_here, "{text}");
+        }
     }
 
     #[test]

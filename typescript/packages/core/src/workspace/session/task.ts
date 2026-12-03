@@ -89,7 +89,7 @@ export interface TaskHost {
    * its statement, null for one of a function body the construct runs; false
    * runs the statement on the host. And whether a policy watches it: an
    * admitted command none watches lets every command of its name run unasked
-   * until the host next answers anything.
+   * until the host runs something.
    */
   admit(
     name: string,
@@ -101,15 +101,21 @@ export interface TaskHost {
    * the task lent: `name` is the function's name, `words` the call's words
    * expanded and `node` its statement; null runs the statement on the host.
    * Whether a policy watches it: a definition none watches runs every call
-   * of its name unasked until the host next answers anything. And the bytes
+   * of its name unasked until the host runs something. And the bytes
    * the session holds beside its variables as a call counts them under
-   * max_env, which the shell checks the call's words against.
+   * max_env, which the shell checks the call's words against. A call in a
+   * substitution the construct runs has no statement.
    */
   call(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode,
+    node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]>
+  /**
+   * Read the next line of the construct's input when all of it has arrived,
+   * running nothing; null for a `read` that waits for it.
+   */
+  read(): Uint8Array | null
   /**
    * Land `stdout`, what the commands the construct ran itself wrote, where
    * its statements write, after what they wrote before.
@@ -177,6 +183,10 @@ export async function drive(
   const records = host.session.vars
   const shown = host.session.visibility
   for (let ask = task.step(); ask !== null; ask = task.step()) {
+    if (ask[0] === 'read') {
+      task.answerRead(host.read())
+      continue
+    }
     const held = records.shell
     const moved =
       ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' || ask[0] === 'call'

@@ -192,6 +192,22 @@ class AsyncLineIterator:
         data, found = await self.read_until(eol)
         return data if found or data else None
 
+    def ready_line(self) -> bytes | None:
+        """Read the next line (without its newline) when all of it has
+        arrived; None, reading nothing, for a longer wait, a line too long
+        to hand out at once, or one a backslash may carry on."""
+        start = self._pos
+        end = self._buf.find(b"\n", start, start + RELEASE)
+        if end < 0 or self._buf.endswith(b"\\", start, end):
+            return None
+        room = memory_room()
+        if room is not None and end - start > room:
+            return None
+        line = bytes(memoryview(self._buf)[start:end])
+        self._pos = end + 1
+        self._trim()
+        return line
+
     async def read_until(self, delim: bytes) -> tuple[bytes, bool]:
         """Read up to (not including) ``delim``, or to EOF.
 

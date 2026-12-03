@@ -130,8 +130,8 @@ class TaskHost(Protocol):
         """Whether a command the construct runs itself may run there, on
         the shell the task lent: false runs the statement on the host; and
         whether a policy watches it: an admitted command none watches lets
-        every command of its name run unasked until the host next answers
-        anything.
+        every command of its name run unasked until the host runs
+        something.
 
         Args:
             name (str): the command's name.
@@ -142,12 +142,12 @@ class TaskHost(Protocol):
         ...
 
     async def call(
-        self, name: str, words: list[str], node: ShellNode
+        self, name: str, words: list[str], node: ShellNode | None
     ) -> tuple[str | None, bool, int]:
         """The definition a call the construct runs itself runs there, on
         the shell the task lent: None runs the statement on the host;
         whether a policy watches it: a definition none watches runs every
-        call of its name unasked until the host next answers anything;
+        call of its name unasked until the host runs something;
         and the bytes the session holds beside its variables as a call
         counts them under max_env, which the shell checks the call's
         words against.
@@ -155,8 +155,14 @@ class TaskHost(Protocol):
         Args:
             name (str): the function's name.
             words (list[str]): the call's words, expanded.
-            node (ShellNode): its statement.
+            node (ShellNode | None): its statement, None for one in a
+                substitution the construct runs.
         """
+        ...
+
+    def read(self) -> bytes | None:
+        """Read the next line of the construct's input when all of it has
+        arrived, running nothing; None for a ``read`` that waits for it."""
         ...
 
     async def land(self, stdout: bytes) -> None:
@@ -228,6 +234,9 @@ async def drive(
         records = host.session.vars
         shown = host.session.visibility
         while (ask := task.step()) is not None:
+            if ask[0] == "read":
+                task.answer_read(host.read())
+                continue
             held = records.shell
             match ask[0]:
                 case "pause" | "land" | "subscript" | "run" | "admit" | "call":

@@ -50,7 +50,7 @@ from mirage.policy import Claimant, HandOff, PolicyDenied
 from mirage.shell.barrier import BarrierPolicy, apply_barrier
 from mirage.shell.bytes import encode_text
 from mirage.shell.call_stack import CallStack
-from mirage.shell.console import JobConsole
+from mirage.shell.console import Channel, JobConsole
 from mirage.shell.constants import (
     SIGPIPE,
     SIGPIPE_STATUS,
@@ -895,7 +895,10 @@ async def execute_node(
                 stdout, io, exec_node = await shallow(run())
                 if context.frame.diagnostics:
                     err = diagnostic_stderr(node, context)
-                    io.stderr = err + await io.materialize_stderr()
+                    if sink is None:
+                        io.stderr = err + await io.materialize_stderr()
+                    else:
+                        await sink.emit(Channel.STDERR, err)
                     exec_node.stderr = err + (exec_node.stderr or b"")
                 # A child it reaped is told of after its stderr, with the
                 # jobs a signal ended meanwhile, as bash tells once it
@@ -1335,6 +1338,7 @@ async def _run_for(
             cs,
             admit_command=partial(_loop_command_admitted, deps, context, {}),
             resume_call=resume_call,
+            stdin=stdin,
         )
 
 
@@ -1733,6 +1737,7 @@ async def _execute_node_body(
                     cs,
                     admit_command=admit_loop_command,
                     resume_call=resume_loop_call,
+                    stdin=stdin,
                 )
 
         if kind in (NodeKind.FOR, NodeKind.SELECT):
@@ -1758,6 +1763,7 @@ async def _execute_node_body(
                 until=kind == NodeKind.UNTIL,
                 admit_command=admit_loop_command,
                 resume_call=resume_loop_call,
+                stdin=stdin,
             )
 
     if kind == NodeKind.CASE:

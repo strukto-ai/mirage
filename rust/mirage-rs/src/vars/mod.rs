@@ -167,7 +167,7 @@ pub struct Store {
     /// Whether `$SECONDS` was read: bash makes it an integer then, so a
     /// later `SECONDS+=n` adds rather than appends.
     seconds_read: Flag,
-    /// Whether what a call's frame sets was read (`frame_read`).
+    /// Whether what a call's frame or its shell sets was read (`frame_read`).
     frame_read: Flag,
     /// `LINENO` and `BASHPID` once unset: ordinary names from then on.
     plain: Vec<String>,
@@ -335,7 +335,10 @@ impl Store {
                 self.set_frame_read(true);
                 self.line.to_string()
             }
-            BASHPID => self.bash_pid.to_string(),
+            BASHPID => {
+                self.set_frame_read(true);
+                self.bash_pid.to_string()
+            }
             SECONDS => {
                 if read {
                     self.seconds_read.0.store(true, Ordering::Relaxed);
@@ -393,8 +396,9 @@ impl Store {
         self.seconds_read.0.store(read, Ordering::Relaxed);
     }
 
-    /// Whether `LINENO`, `FUNCNAME`, `BASH_LINENO` or `BASH_SOURCE` was
-    /// read, by whatever name, since `set_frame_read` put it off.
+    /// Whether `LINENO`, `FUNCNAME`, `BASH_LINENO`, `BASH_SOURCE` or
+    /// `BASHPID` was read, by whatever name, since `set_frame_read` put it
+    /// off.
     pub fn frame_read(&self) -> bool {
         self.frame_read.0.load(Ordering::Relaxed)
     }

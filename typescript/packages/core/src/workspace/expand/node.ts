@@ -153,9 +153,14 @@ export class ExpandHost implements TaskHost {
   call(
     _name: string,
     _words: readonly string[],
-    _node: ShellTreeNode,
+    _node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]> {
     return Promise.resolve([null, true, 0])
+  }
+
+  /** No construct runs here, so none reads a line. */
+  read(): Uint8Array | null {
+    return null
   }
 
   /** No construct runs here, so nothing a construct wrote lands. */

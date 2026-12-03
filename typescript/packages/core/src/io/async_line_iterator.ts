@@ -136,6 +136,22 @@ export class AsyncLineIterator implements AsyncIterableIterator<Uint8Array> {
     return found || line.byteLength > 0 ? line : null
   }
 
+  /**
+   * Read the next line (without its newline) when all of it has arrived;
+   * null, reading nothing, for a longer wait, a line too long to hand out at
+   * once, or one a backslash may carry on. Mirrors Python's ready_line.
+   */
+  readyLine(): Uint8Array | null {
+    const end = this.buf.subarray(0, RELEASE).indexOf(0x0a)
+    if (end < 0 || this.buf[end - 1] === 0x5c) return null
+    const room = memoryRoom()
+    if (room !== null && end > room) return null
+    const line = this.buf.subarray(0, end)
+    this.buf = this.buf.subarray(end + 1)
+    this.trim()
+    return line
+  }
+
   // The stdin buffer survives individual builtins; cancellation belongs to each read.
   /** Close the source and drop what it buffered, for input a failed line abandoned. */
   discard(): Promise<void> {

@@ -38,7 +38,7 @@ import type { ProcessTable } from '../../execution/process/table.ts'
 import { applyBarrier, BarrierPolicy } from '../../shell/barrier.ts'
 import { encodeText } from '../../shell/bytes.ts'
 import { CallStack } from '../../shell/call_stack.ts'
-import type { JobConsole } from '../../shell/console/index.ts'
+import { Channel, type JobConsole } from '../../shell/console/index.ts'
 import { SIGPIPE, SIGPIPE_STATUS } from '../../shell/constants.ts'
 import { ArithError, ExitSignal, PipeClosed, ReadonlyVariableError } from '../../shell/errors.ts'
 import {
@@ -762,12 +762,9 @@ export async function executeNode(
       }
       if (context.frame.diagnostics.length > 0) {
         const err = diagnosticStderr(node, context)
-        const existing = await io.materializeStderr()
-        const merged = new Uint8Array(err.length + existing.length)
-        merged.set(err)
-        merged.set(existing, err.length)
-        io.stderr = merged
-        execNode.stderr = merged
+        if (deps.sink === undefined) io.stderr = concat([err, await io.materializeStderr()])
+        else await deps.sink.emit(Channel.STDERR, err)
+        execNode.stderr = concat([err, execNode.stderr])
       }
       // A child it reaped is told of after its stderr, with the jobs a signal
       // ended meanwhile, as bash tells once it reaped one.
@@ -1144,7 +1141,19 @@ async function runFor(
   const admit: CommandAdmit = (name, words, statement, consumer) =>
     loopCommandAdmitted(deps, context, claimants, name, words, statement, consumer)
   return callStack.loop(() =>
-    handleFor(run, variable, resolved, head, body, context, executeFn, callStack, admit, resume),
+    handleFor(
+      run,
+      variable,
+      resolved,
+      head,
+      body,
+      context,
+      executeFn,
+      callStack,
+      admit,
+      resume,
+      stdin,
+    ),
   )
 }
 
@@ -1506,7 +1515,7 @@ async function executeNodeBody(
     if (kind === NodeKind.CFOR) {
       const [exprs, body] = getCforParts(node)
       return callStack.loop(() =>
-        handleCfor(run, exprs, body, context, executeFn, callStack, admit, resume),
+        handleCfor(run, exprs, body, context, executeFn, callStack, admit, resume, stdin),
       )
     }
     if (kind === NodeKind.FOR || kind === NodeKind.SELECT) {
@@ -1524,6 +1533,7 @@ async function executeNodeBody(
         kind === NodeKind.UNTIL,
         admit,
         resume,
+        stdin,
       ),
     )
   }

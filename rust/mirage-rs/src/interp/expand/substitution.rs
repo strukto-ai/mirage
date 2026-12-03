@@ -14,6 +14,9 @@ impl<H: Host> Expander<'_, H> {
         node: usize,
         fold: usize,
     ) -> Result<Vec<u8>, Fault> {
+        if let Some((_, ran)) = self.ran.iter().find(|(held, _)| *held == node) {
+            return Ok(self.output(ran.stdout.clone(), ran.status));
+        }
         let inlined = self.tree.inlined(node);
         let source = if inlined.is_empty() {
             self.tree.source_text(node).into_owned()
@@ -93,8 +96,13 @@ impl<H: Host> Expander<'_, H> {
             .substitute(self.shell, body, node, span, read)
             .await?;
         self.diagnostics.push(Diagnostic::Bytes(ran.stderr));
-        self.shell.status = ran.status;
-        let mut out = ran.stdout;
+        Ok(self.output(ran.stdout, ran.status))
+    }
+
+    /// A finished substitution's text: its output without trailing
+    /// newlines, its status `$?` from here.
+    fn output(&mut self, mut out: Vec<u8>, status: i32) -> Vec<u8> {
+        self.shell.status = status;
         if out.contains(&0) {
             out.retain(|&byte| byte != 0);
             self.diagnostics
@@ -106,7 +114,7 @@ impl<H: Host> Expander<'_, H> {
         while out.last() == Some(&b'\n') {
             out.pop();
         }
-        Ok(out)
+        out
     }
 }
 

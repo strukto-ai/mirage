@@ -284,6 +284,7 @@ impl<H: Host> Expander<'_, H> {
             tree,
             diagnostics: &mut *self.diagnostics,
             room: self.room,
+            ran: &[],
         }
     }
 
