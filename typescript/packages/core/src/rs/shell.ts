@@ -790,6 +790,7 @@ export type Ask =
       number | null,
       boolean,
       readonly (string | Uint8Array)[],
+      readonly ShellTreeNode[],
     ]
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode]
   | readonly ['land', Shell, Uint8Array]
@@ -1575,6 +1576,7 @@ export class ShellTask {
           (asked[5] ?? null) as number | null,
           asked[6] as boolean,
           asked[7] as readonly (string | Uint8Array)[],
+          (asked[8] as readonly number[]).map((index) => this.node(index)),
         ]
       case 'admit':
         return [

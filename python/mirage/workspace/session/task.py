@@ -90,6 +90,7 @@ class TaskHost(Protocol):
         pending: int | None,
         framed: bool,
         said: list[str | bytes],
+        nodes: list[ShellNode],
     ) -> tuple[int, str, int, bool]:
         """Run a list of statements on the shell the task lent.
 
@@ -103,6 +104,9 @@ class TaskHost(Protocol):
                 frames the shell again once the list has run.
             said (list[str | bytes]): what the construct said since the
                 last list, which goes out first.
+            nodes (list[ShellNode]): the statements to run in place of
+                list ``index``'s, from the first to run, when the list is
+                one the construct found inside its own (a ``case`` arm's).
 
         Returns:
             Its status, the tag and levels of what unwinds, and whether
@@ -255,12 +259,13 @@ async def drive(
                         pending,
                         framed,
                         said,
+                        nodes,
                     ):
                         answer = partial(
                             task.answer_ran,
                             shell,
                             *await host.run(
-                                index, test, start, pending, framed, said
+                                index, test, start, pending, framed, said, nodes
                             ),
                         )
                     case ("admit", shell, name, words, node):

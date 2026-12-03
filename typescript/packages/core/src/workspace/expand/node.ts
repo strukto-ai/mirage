@@ -133,6 +133,7 @@ export class ExpandHost implements TaskHost {
     _pending: number | null,
     _framed: boolean,
     _said: readonly (string | Uint8Array)[],
+    _nodes: readonly ShellTreeNode[],
   ): Promise<[number, string, number, boolean]> {
     return Promise.reject(new Error(`no list ${String(index)} to run (test: ${String(test)})`))
   }

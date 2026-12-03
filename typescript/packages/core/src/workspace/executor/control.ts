@@ -414,12 +414,17 @@ class ConstructHost extends ExpandHost {
     words: readonly string[],
     node: ShellTreeNode,
   ): Promise<[boolean, boolean]> {
+    return this.admitCommand(name, words, this.statement(node))
+  }
+
+  /** A statement the shell names, read as the construct's own statements are, each read once. */
+  private statement(node: ShellTreeNode): TSNodeLike {
     let statement = this.commands.get(node.id)
     if (statement === undefined) {
       statement = this.held === null ? node : this.held.wrap(node)
       this.commands.set(node.id, statement)
     }
-    return this.admitCommand(name, words, statement)
+    return statement
   }
 
   /**
@@ -438,11 +443,16 @@ class ConstructHost extends ExpandHost {
     pending: number | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
+    nodes: readonly ShellTreeNode[],
   ): Promise<[number, string, number, boolean]> {
     const session = this.session
     if (pending !== null) recordStatus(session, pending)
     const statements =
-      start > 0 ? (this.lists[index] ?? []).slice(start) : (this.lists[index] ?? [])
+      nodes.length > 0
+        ? nodes.map((node) => this.statement(node))
+        : start > 0
+          ? (this.lists[index] ?? []).slice(start)
+          : (this.lists[index] ?? [])
     this.context.frame.diagnostics.push(...said)
     const leading = takeSaid(this.context)
     try {

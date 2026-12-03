@@ -1211,6 +1211,10 @@ impl ShellTask {
                 run.pending,
                 run.framed,
                 py_of(py, &host::diagnostics_out(&run.said))?,
+                run.nodes
+                    .iter()
+                    .map(|&index| self.node(index))
+                    .collect::<Vec<_>>(),
             )
                 .into_pyobject(py)?
                 .into_any(),

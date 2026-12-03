@@ -486,6 +486,19 @@ class _ConstructHost(ExpandHost):
         # so an `exec < f` in one reaches the rest.
         self.bound = fd0_binding(context.session)
 
+    def statement(self, node: ShellNode) -> TSNodeLike:
+        """A statement the shell names, read as the construct's own
+        statements are, each read once.
+
+        Args:
+            node (ShellNode): the statement.
+        """
+        statement = self.commands.get(node.id)
+        if statement is None:
+            statement = node if self.held is None else self.held.wrap(node)
+            self.commands[node.id] = statement
+        return statement
+
     async def admit(
         self, name: str, words: list[str], node: ShellNode
     ) -> tuple[bool, bool]:
@@ -498,11 +511,7 @@ class _ConstructHost(ExpandHost):
             words (list[str]): its words, expanded.
             node (ShellNode): its statement.
         """
-        statement = self.commands.get(node.id)
-        if statement is None:
-            statement = node if self.held is None else self.held.wrap(node)
-            self.commands[node.id] = statement
-        return await self.admit_command(name, words, statement)
+        return await self.admit_command(name, words, self.statement(node))
 
     async def land(self, stdout: bytes) -> None:
         """Land what the commands the shell ran itself wrote, where the
@@ -522,13 +531,17 @@ class _ConstructHost(ExpandHost):
         pending: int | None,
         framed: bool,
         said: list[str | bytes],
+        nodes: list[ShellNode],
     ) -> tuple[int, str, int, bool]:
         session = self.session
         if pending is not None:
             record_status(session, pending)
-        statements = self.lists[index]
-        if start:
-            statements = statements[start:]
+        if nodes:
+            statements = [self.statement(node) for node in nodes]
+        else:
+            statements = self.lists[index]
+            if start:
+                statements = statements[start:]
         self.context.frame.diagnostics.extend(said)
         leading = _take_said(self.context)
         try:
