@@ -95,6 +95,23 @@ runs:
         path: ~/.cache/node-gyp
         key: node-gyp-${{ runner.os }}-${{ runner.arch }}-${{ steps.node.outputs.node-version }}
 
+    # Prisma ships its two engines outside its packages and fetches them on
+    # first use, and pnpm runs no install script that would, so every job
+    # that generated the integ clients downloaded both. That fetch has no
+    # deadline: on 2026-12-03 one stalled for sixteen minutes and ended a
+    # unit-test leg on ECONNRESET, as others did on 2026-11-16 and
+    # 2026-12-02. Prisma takes an engine from its own cache, checked by its
+    # hash, before it asks the network. The entry moves with the lockfile and
+    # starts from the newest, so only a new Prisma version is fetched; a job
+    # that runs no prisma leaves the directory absent and saves nothing.
+    - name: Cache Prisma's engines
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/prisma
+        key: prisma-engines-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('typescript/pnpm-lock.yaml') }}
+        restore-keys: |
+          prisma-engines-${{ runner.os }}-${{ runner.arch }}-
+
     # Compiling the three wasm modules was four and a half of the five minutes
     # a full `pnpm install` took, in each of some twenty jobs a run. Rust
     # sources, core build scripts and the pinned Binaryen version determine
