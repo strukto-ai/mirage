@@ -93,7 +93,9 @@ export class StatementRecorder extends Recorder {
  * Launch a job as the statement it is: what jobs write meanwhile, the job
  * itself as it runs first (`handleBackground`) included, goes into a recorder
  * of the launch's own and lands among what the shell's statements write, as
- * any statement's does (`recordJobs`), behind what they wrote before it.
+ * any statement's does (`recordJobs`), behind what they wrote before it. A
+ * shell that cannot fork the job gives the signal that ends it in place of the
+ * launch's result.
  */
 export async function recordedLaunch(
   session: SessionState,
@@ -102,12 +104,15 @@ export async function recordedLaunch(
   allStdout: (ByteSource | null)[],
   mergedIo: IOResult,
   launch: () => Promise<RedirectResult>,
-): Promise<[RedirectResult, IOResult]> {
+): Promise<[RedirectResult | ExitSignal, IOResult]> {
   const recorder = new StatementRecorder(session, sink)
   recorder.outputFile = divertedFile(session, sink)
   const leave = recordJobs(session, recorder)
   try {
-    const launched = await launch()
+    const launched = await launch().catch((err: unknown) => {
+      if (err instanceof ExitSignal) return err
+      throw err
+    })
     return [launched, await landLate(recorder, leave, own, sink, allStdout, mergedIo)]
   } finally {
     leave()
@@ -300,34 +305,32 @@ async function runProgram(
 
     lastRow = endRow
     if (!reread && isBackgrounded(child)) {
-      let launched: RedirectResult
-      try {
-        ;[launched, mergedIo] = await recordedLaunch(session, sink, own, allStdout, mergedIo, () =>
-          handleBackground(
-            recurse,
-            child,
-            null,
-            context,
-            jobTable,
-            stdin,
-            callStack,
-            handed,
-            decisions,
-          ),
-        )
-      } catch (err) {
-        if (!(err instanceof ExitSignal)) throw err
+      const [launched, landed] = await recordedLaunch(session, sink, own, allStdout, mergedIo, () =>
+        handleBackground(
+          recurse,
+          child,
+          null,
+          context,
+          jobTable,
+          stdin,
+          callStack,
+          handed,
+          decisions,
+        ),
+      )
+      mergedIo = landed
+      if (launched instanceof ExitSignal) {
         // A job the shell cannot fork ends the line, as a failed fork(2)
         // ends bash's.
         mergedIo = await mergedIo.merge(
-          new IOResult({ exitCode: err.exitCode, stderr: err.stderr }),
+          new IOResult({ exitCode: launched.exitCode, stderr: launched.stderr }),
         )
-        mergedIo.exitCode = err.exitCode
-        recordStatus(session, err.exitCode)
+        mergedIo.exitCode = launched.exitCode
+        recordStatus(session, launched.exitCode)
         lastExec = new ExecutionNode({
           command: child.text,
-          exitCode: err.exitCode,
-          stderr: err.stderr,
+          exitCode: launched.exitCode,
+          stderr: launched.stderr,
         })
         ran.push(lastExec)
         break

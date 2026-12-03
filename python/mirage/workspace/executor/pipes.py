@@ -715,43 +715,43 @@ async def handle_subshell(
         is_bg = is_backgrounded(child)
         armed = err_trap_armed(session)
         if is_bg:
-            try:
-                (stdout, io, last_exec), merged_io = await recorded_launch(
-                    session,
-                    sink,
-                    session.terminal,
-                    all_stdout,
-                    merged_io,
-                    partial(
-                        handle_background,
-                        execute_node,
-                        child,
-                        None,
-                        context,
-                        job_table,
-                        stdin,
-                        call_stack,
-                        handed,
-                        decisions,
-                    ),
-                )
-            except ExitSignal as sig:
+            launched, merged_io = await recorded_launch(
+                session,
+                sink,
+                session.terminal,
+                all_stdout,
+                merged_io,
+                partial(
+                    handle_background,
+                    execute_node,
+                    child,
+                    None,
+                    context,
+                    job_table,
+                    stdin,
+                    call_stack,
+                    handed,
+                    decisions,
+                ),
+            )
+            if isinstance(launched, ExitSignal):
                 # A job the subshell cannot fork ends the subshell
                 # only, its status the subshell's.
                 merged_io = await merged_io.merge(
                     IOResult(
-                        exit_code=sig.contained_code,
-                        stderr=sig.stderr or None,
+                        exit_code=launched.contained_code,
+                        stderr=launched.stderr or None,
                     )
                 )
-                merged_io.exit_code = sig.contained_code
-                record_status(session, sig.contained_code)
+                merged_io.exit_code = launched.contained_code
+                record_status(session, launched.contained_code)
                 last_exec = ExecutionNode(
                     command="()",
-                    exit_code=sig.contained_code,
-                    stderr=sig.stderr,
+                    exit_code=launched.contained_code,
+                    stderr=launched.stderr,
                 )
                 break
+            stdout, io, last_exec = launched
             merged_io = await merged_io.merge(io)
             # Seed $? for later body commands (mirrors program loop).
             record_status(session, io.exit_code)

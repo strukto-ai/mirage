@@ -19,6 +19,7 @@ import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { WorkspaceHeldError } from '../../execution/errors.ts'
 import { JobTable } from '../../execution/job/index.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
+import { Channel } from '../../shell/console/index.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { EvaluationContext } from '../evaluation.ts'
@@ -363,6 +364,28 @@ describe('job builtins honor the process profile', () => {
       await ws.processTable.drain()
       expect(await run('(echo sub)')).toEqual(['sub\n', '', 0])
     } finally {
+      await ws.close()
+    }
+  })
+
+  // A fork refused once another job wrote: the launch lands what it
+  // recorded, as a statement that leaves does.
+  it('a refused fork keeps what other jobs wrote', async () => {
+    const ws = buildWs()
+    const { jobs } = ws.getSession(ws.defaultSessionId).tty
+    const submit = vi.spyOn(ws.jobTable, 'submit').mockImplementation(async () => {
+      await jobs.emit(Channel.STDOUT, new TextEncoder().encode('other\n'))
+      throw Object.assign(new Error('refused'), { code: 'EAGAIN' })
+    })
+    try {
+      const io = await ws.shell('exec 2> /m/err; echo first; echo hi & echo no')
+      expect([io.stdoutText, io.stderrText, io.exitCode]).toEqual([
+        'first\nother\n',
+        'bash: fork: Resource temporarily unavailable\n',
+        254,
+      ])
+    } finally {
+      submit.mockRestore()
       await ws.close()
     }
   })
@@ -734,16 +757,14 @@ describe('a job as bash runs it', () => {
     }
   })
 
-  // The pipeline outlasts the slice a job runs first (`runFirst`), so the
-  // stop finds it still running.
   it('moves no bytes while its pipeline is stopped', async () => {
     const ws = build()
     try {
       const said = await ws.shell(
-        'seq 1 3000000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; kill -CONT %1; wait %1; echo $?; wc -l < /m/out',
+        'seq 1 300000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; kill -CONT %1; wait %1; echo $?; wc -l < /m/out',
       )
       expect(stdoutStr(said)).toBe(
-        '[1]+  Running                 seq 1 3000000 | cat > /m/out &\n0\n3000000\n',
+        '[1]+  Running                 seq 1 300000 | cat > /m/out &\n0\n300000\n',
       )
     } finally {
       await ws.close()

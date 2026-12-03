@@ -763,6 +763,35 @@ async def test_a_session_at_its_process_cap_cannot_fork():
         await ws.close()
 
 
+# A fork refused once another job wrote: the launch lands what it
+# recorded, as a statement that leaves does.
+@pytest.mark.asyncio
+async def test_a_refused_fork_keeps_what_other_jobs_wrote(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    ws = _workspace()
+    jobs = ws.get_session(ws.default_session_id).tty.jobs
+
+    async def refuse(**_: Any) -> None:
+        await jobs.emit(Channel.STDOUT, b"other\n")
+        raise BlockingIOError
+
+    monkeypatch.setattr(ws.job_table, "submit", refuse)
+    try:
+        io = await ws.shell("exec 2> /m/err; echo first; echo hi & echo no")
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (
+            "first\nother\n",
+            "bash: fork: Resource temporarily unavailable\n",
+            254,
+        )
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_runaway_loop_stops_at_the_process_cap():
     ws = _workspace()
@@ -1201,19 +1230,17 @@ async def test_a_stopped_job_holds_a_term_until_it_goes_on():
         await ws.close()
 
 
-# The pipeline outlasts the slice a job runs first (``run_first``), so the
-# stop finds it still running.
 @pytest.mark.asyncio
 async def test_a_stopped_pipeline_moves_no_bytes():
     ws = _workspace()
     try:
         said = await ws.shell(
-            "seq 1 3000000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; "
+            "seq 1 300000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; "
             "kill -CONT %1; wait %1; echo $?; wc -l < /m/out"
         )
         assert said.stdout == (
-            b"[1]+  Running                 seq 1 3000000 | cat > /m/out &\n"
-            b"0\n3000000\n"
+            b"[1]+  Running                 seq 1 300000 | cat > /m/out &\n"
+            b"0\n300000\n"
         )
     finally:
         await ws.close()

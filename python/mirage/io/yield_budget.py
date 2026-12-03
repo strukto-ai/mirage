@@ -18,24 +18,17 @@ from weakref import WeakKeyDictionary
 
 YIELD_SWITCHES = 2
 YIELD_CALLS = 4096
+FIRST_CALLS = 16
 
-# How many callers on each loop wait for what they started to run first,
-# and the runs every budget on it has made since the first of them began to
-# wait.
+# How many callers on each loop wait for what they started to run first.
 _first_runs: "WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = (
-    WeakKeyDictionary()
-)
-_first_run_calls: "WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = (
     WeakKeyDictionary()
 )
 
 
 async def turn() -> None:
-    """Take one turn of the loop.
-
-    A positive delay lets due timers run before the task resumes, and
-    every callback ready by then, those the callbacks schedule included,
-    runs first.
+    """Take one turn of the loop: a positive delay lets due timers run
+    before the task resumes.
     """
     await asyncio.sleep(0.000001)
 
@@ -45,15 +38,15 @@ async def run_first() -> None:
 
     A forked child runs before its parent goes on, up to its first wait.
     The caller takes one turn of the loop, one that waits for no timer,
-    so a loop that keeps virtual time takes it too. Until it is back
-    every budget on that loop yields on one shared count, after
-    ``YIELD_CALLS`` runs between them, and never for time: a yield for
-    time would hand the turn back to the caller as soon as a slow host
-    or another line had used the interval up, and a bound of each
-    budget's own would let work spread over many of them, a pipeline's
-    or a loop's, keep the caller waiting to its end. A started job runs
-    first so (``handle_background``): its redirect lands before what
-    its line runs next, the next line included, reads the file.
+    so a loop that keeps virtual time takes it too. Until it is back a
+    budget's first ``FIRST_CALLS`` runs on that loop do not yield: a
+    yield for time would hand the turn back to the caller as soon as a
+    slow host or another line had used the interval up. Work that goes
+    on past them yields as ever. The bound is each budget's own, as
+    short work spends a few runs of many budgets and long work many runs
+    of one. A started job runs first so (``handle_background``): its
+    redirect lands before what its line runs next, the next line
+    included, reads the file.
     """
     loop = asyncio.get_running_loop()
     _first_runs[loop] = _first_runs.get(loop, 0) + 1
@@ -65,7 +58,6 @@ async def run_first() -> None:
             _first_runs[loop] = left
         else:
             del _first_runs[loop]
-            _first_run_calls.pop(loop, None)
 
 
 class YieldBudget:
@@ -90,8 +82,7 @@ class YieldBudget:
     bounds fall at the same points on every run, whatever the host's
     speed. On the system clock a run is rarely cheap enough for the
     call bound to come first. While something started runs first
-    (``run_first``) budgets share one call bound and none yields for
-    time.
+    (``run_first``) a budget's first runs do not yield.
     """
 
     def __init__(self) -> None:
@@ -102,16 +93,12 @@ class YieldBudget:
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
         self._calls += 1
-        next_yield = self._next_yield
-        if next_yield is None:
+        if self._next_yield is None:
             self._next_yield = loop.time() + self._interval
-        if loop in _first_runs:
-            calls = _first_run_calls[loop] = _first_run_calls.get(loop, 0) + 1
-            if calls < YIELD_CALLS:
-                return
-        elif next_yield is None or (
-            loop.time() < next_yield and self._calls < YIELD_CALLS
-        ):
+            return
+        if self._calls <= FIRST_CALLS and loop in _first_runs:
+            return
+        if loop.time() < self._next_yield and self._calls < YIELD_CALLS:
             return
         await turn()
         self._calls = 0

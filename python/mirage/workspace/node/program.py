@@ -119,14 +119,17 @@ async def recorded_launch(
     launch: Callable[
         [], Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
     ],
-) -> tuple[tuple[ByteSource | None, IOResult, ExecutionNode], IOResult]:
+) -> tuple[
+    tuple[ByteSource | None, IOResult, ExecutionNode] | ExitSignal, IOResult
+]:
     """Launch a job as the statement it is.
 
     What jobs write meanwhile, the job itself as it runs first
     (``handle_background``) included, goes into a recorder of the
     launch's own and lands among what the shell's statements write, as
     any statement's does (``record_jobs``), behind what they wrote
-    before it.
+    before it. A shell that cannot fork the job gives the signal that
+    ends it in place of the launch's result.
 
     Args:
         session (SessionState): the shell launching the job.
@@ -141,8 +144,12 @@ async def recorded_launch(
     recorder = StatementRecorder(session, sink)
     recorder.output_file = diverted_file(session, sink)
     leave = record_jobs(session, recorder)
+    launched: tuple[ByteSource | None, IOResult, ExecutionNode] | ExitSignal
     try:
-        launched = await launch()
+        try:
+            launched = await launch()
+        except ExitSignal as sig:
+            launched = sig
         return launched, await land_late(
             recorder, leave, own, sink, all_stdout, merged_io
         )
@@ -370,43 +377,44 @@ async def _run_program(
 
         last_row = child.end_point[0]
         if not reread and is_backgrounded(child):
-            try:
-                (stdout, io, last_exec), merged_io = await recorded_launch(
-                    session,
-                    sink,
-                    own,
-                    all_stdout,
-                    merged_io,
-                    partial(
-                        handle_background,
-                        recurse,
-                        child,
-                        None,
-                        context,
-                        job_table,
-                        stdin,
-                        call_stack,
-                        handed,
-                        decisions,
-                    ),
-                )
-            except ExitSignal as sig:
+            launched, merged_io = await recorded_launch(
+                session,
+                sink,
+                own,
+                all_stdout,
+                merged_io,
+                partial(
+                    handle_background,
+                    recurse,
+                    child,
+                    None,
+                    context,
+                    job_table,
+                    stdin,
+                    call_stack,
+                    handed,
+                    decisions,
+                ),
+            )
+            if isinstance(launched, ExitSignal):
                 # A job the shell cannot fork ends the line, as a failed
                 # fork(2) ends bash's.
                 merged_io = await merged_io.merge(
                     IOResult(
-                        exit_code=sig.exit_code, stderr=sig.stderr or None
+                        exit_code=launched.exit_code,
+                        stderr=launched.stderr or None,
                     )
                 )
-                merged_io.exit_code = sig.exit_code
-                record_status(session, sig.exit_code)
+                merged_io.exit_code = launched.exit_code
+                record_status(session, launched.exit_code)
                 last_exec = ExecutionNode(
                     command=get_text(child),
-                    exit_code=sig.exit_code,
-                    stderr=sig.stderr,
+                    exit_code=launched.exit_code,
+                    stderr=launched.stderr,
                 )
                 ran.append(last_exec)
                 break
+            stdout, io, last_exec = launched
             ran.append(last_exec)
             # Launching a job is itself a statement: bash sets $? to 0
             # (the launch status), so `false; cmd & echo $?` prints 0.

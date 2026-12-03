@@ -13,11 +13,10 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 export const YIELD_INTERVAL = 2
 export const YIELD_CALLS = 4096
+export const FIRST_CALLS = 16
 
-// How many callers wait for what they started to run first, and the runs
-// every budget has made since the first of them began to wait.
+// How many callers wait for what they started to run first.
 let firstRuns = 0
-let firstRunCalls = 0
 
 /**
  * One turn of the loop, not Promise.resolve()'s microtask continuation: the
@@ -46,14 +45,14 @@ function turn(): Promise<void> {
 /**
  * Let what the caller just started run first, up to its first wait or for
  * one slice, as a forked child runs before its parent goes on. The caller
- * takes one turn of the loop. Until it is back every budget yields on one
- * shared count, after `YIELD_CALLS` runs between them, and never for time: a
- * yield for time would hand the turn back to the caller as soon as a slow
- * host or another line had used the interval up, and a bound of each
- * budget's own would let work spread over many of them, a pipeline's or a
- * loop's, keep the caller waiting to its end. A started job runs first so
- * (`handleBackground`): its redirect lands before what its line runs next,
- * the next line included, reads the file.
+ * takes one turn of the loop. Until it is back a budget's first
+ * `FIRST_CALLS` runs do not yield: a yield for time would hand the turn back
+ * to the caller as soon as a slow host or another line had used the interval
+ * up. Work that goes on past them yields as ever. The bound is each budget's
+ * own, as short work spends a few runs of many budgets and long work many
+ * runs of one. A started job runs first so (`handleBackground`): its redirect
+ * lands before what its line runs next, the next line included, reads the
+ * file.
  */
 export async function runFirst(): Promise<void> {
   firstRuns += 1
@@ -61,7 +60,6 @@ export async function runFirst(): Promise<void> {
     await turn()
   } finally {
     firstRuns -= 1
-    if (firstRuns === 0) firstRunCalls = 0
   }
 }
 
@@ -77,8 +75,8 @@ export async function runFirst(): Promise<void> {
  * The interval is read on `performance.now()`, the clock fake timers replace
  * along with the timer its yield waits on; where that clock stands still while
  * a task computes, the call bound is what lets a busy line be cancelled.
- * While something started runs first (`runFirst`) budgets share one call
- * bound and none yields for time.
+ * While something started runs first (`runFirst`) a budget's first runs do
+ * not yield.
  */
 export class YieldBudget {
   private nextYield: number | null = null
@@ -93,14 +91,12 @@ export class YieldBudget {
     this.signal?.throwIfAborted()
     this.check?.()
     this.calls += 1
-    const nextYield = this.nextYield
-    if (nextYield === null) this.nextYield = performance.now() + YIELD_INTERVAL
-    if (firstRuns > 0) {
-      firstRunCalls += 1
-      return firstRunCalls < YIELD_CALLS ? undefined : this.yield()
+    if (this.nextYield === null) {
+      this.nextYield = performance.now() + YIELD_INTERVAL
+      return
     }
-    if (nextYield === null) return
-    if (performance.now() < nextYield && this.calls < YIELD_CALLS) return
+    if (firstRuns > 0 && this.calls <= FIRST_CALLS) return
+    if (performance.now() < this.nextYield && this.calls < YIELD_CALLS) return
     return this.yield()
   }
 
