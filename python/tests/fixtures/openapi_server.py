@@ -145,7 +145,7 @@ class FakeAPI:
 @asynccontextmanager
 async def served_openapi() -> AsyncIterator[FakeAPI]:
     """A fake API on a free local port, its spec at ``/openapi.json``; a
-    path ending in ``/missing`` answers 404."""
+    path ending in ``/missing`` answers 404, ``/gone`` 404 with no body."""
     fake = FakeAPI(url="")
 
     async def spec(request: web.Request) -> web.Response:
@@ -220,6 +220,8 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
             raise web.HTTPFound(MOVED_TO)
         if seen["path"].endswith("/missing"):
             return web.Response(status=404, text='{"error":"no such item"}')
+        if seen["path"].endswith("/gone"):
+            return web.Response(status=404)
         return web.Response(text=json.dumps(seen, separators=(",", ":")))
 
     app = web.Application()

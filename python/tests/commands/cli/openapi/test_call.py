@@ -90,13 +90,19 @@ async def test_a_form_body_and_an_encoded_path_value():
     assert seen["body"] == "id=x&metadata%5Bplan%5D=pro"
 
 
+@pytest.mark.parametrize(
+    "name, err",
+    [
+        ("missing", 'replace-item: HTTP 404: {"error":"no such item"}\n'),
+        ("gone", "replace-item: HTTP 404\n"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_an_error_status_exits_1_with_the_body():
-    code, out, err = await _run(
-        """items replace-item '{"id__path": "missing"}'"""
+async def test_an_error_status_exits_1_with_the_body(name, err):
+    code, out, got = await _run(
+        f"""items replace-item '{{"id__path": "{name}"}}'"""
     )
-    assert (code, out) == (1, "")
-    assert err == 'replace-item: HTTP 404: {"error":"no such item"}\n'
+    assert (code, out, got) == (1, "", err)
 
 
 @pytest.mark.asyncio
