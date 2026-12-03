@@ -184,10 +184,6 @@ describe('requestOf', () => {
     )
   })
 
-  it('sends a JSON body even when empty', () => {
-    expect(requestOf(operation('create-item'), {}).jsonBody).toEqual({})
-  })
-
   it('sends a whole body as given', () => {
     const request = requestOf(operation('post-items-id-tags'), { id: 'i1', body: ['a', 'b'] })
     expect([request.path, request.jsonBody]).toEqual(['/items/i1/tags', ['a', 'b']])
@@ -229,6 +225,101 @@ describe('requestOf', () => {
     expect(requestOf(operation('list-items'), { 'X-Trace': value }).headers).toEqual({
       'X-Trace': value,
     })
+  })
+
+  const required = {
+    openapi: '3.0.0',
+    paths: {
+      '/r/{id}': {
+        parameters: [{ name: 'id', in: 'path', required: true }],
+        post: {
+          description: 's',
+          parameters: [
+            { name: 'q', in: 'query', required: true },
+            { name: 'X-H', in: 'header', required: true },
+            { name: 'opt', in: 'query' },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['name'], properties: { name: {}, note: {} } },
+              },
+            },
+          },
+        },
+        put: {
+          description: 's',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['name'], properties: { name: {} } },
+              },
+            },
+          },
+        },
+      },
+    },
+  }
+  const requiredOp = (name: string): OpenAPIOperation => {
+    const op = buildSource(required).operations.find((candidate) => candidate.name === name)
+    if (op === undefined) throw new Error(`no operation ${name}`)
+    return op
+  }
+  const given = { id: '1', q: 'x', 'X-H': 'h', name: 'n' }
+  const without = (key: string): Record<string, string> =>
+    Object.fromEntries(Object.entries(given).filter(([k]) => k !== key))
+
+  it.each([
+    [without('q'), 'q'],
+    [without('X-H'), 'X-H'],
+    [without('name'), 'name'],
+    [{ ...given, q: null }, 'q'],
+    [{ ...given, 'X-H': null }, 'X-H'],
+    [{ ...given, id: null }, 'id'],
+    [{ ...given, q: null, id: '..' }, 'q'],
+  ])('refuses %j: a required key missing, or null outside the body', (args, key) => {
+    expect(() => requestOf(requiredOp('post-r-id'), args)).toThrow(new Error(`missing '${key}'`))
+  })
+
+  it('checks unknown keys before required ones', () => {
+    expect(() => requestOf(requiredOp('post-r-id'), { nope: 1 })).toThrow(
+      new Error("unknown argument 'nope'"),
+    )
+  })
+
+  it('counts a null body property as given and sends it', () => {
+    expect(requestOf(requiredOp('post-r-id'), { ...given, name: null }).jsonBody).toEqual({
+      name: null,
+    })
+  })
+
+  it('counts a null form field as missing, since a form leaves it out', () => {
+    const op = buildSource({
+      openapi: '3.0.0',
+      paths: {
+        '/f': {
+          post: {
+            description: 's',
+            requestBody: {
+              required: true,
+              content: {
+                'application/x-www-form-urlencoded': {
+                  schema: { type: 'object', required: ['a'], properties: { a: {} } },
+                },
+              },
+            },
+          },
+        },
+      },
+    }).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    expect(() => requestOf(op, { a: null })).toThrow(new Error("missing 'a'"))
+  })
+
+  it('does not require a property of an optional body, and sends it empty', () => {
+    const request = requestOf(requiredOp('put-r-id'), { id: '1' })
+    expect([request.jsonBody, request.hasBody]).toEqual([{}, true])
   })
 
   it('writes each param in its style', () => {

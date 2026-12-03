@@ -29,8 +29,9 @@ def request_of(
 ) -> OpenAPIRequest:
     """Split a command's JSON object into the request it describes.
 
-    A null query or header value is left out, a null body property or
-    whole body is sent as null; each param, and each form field, is written in its
+    A required key must be given, and outside a JSON body not as null; an
+    optional null query or header value is left out, a null body property
+    or whole body is sent as null; each param, and each form field, is written in its
     style (a list repeats a ``form`` key, joins with commas in the path
     or a header); a path value is percent-encoded whole and may not be
     empty, ``.`` or ``..``, so it cannot leave its segment; the query and
@@ -43,14 +44,26 @@ def request_of(
         arguments (Mapping[str, JsonValue]): the command's object.
 
     Raises:
-        ValueError: a key no binding takes, a path value missing, empty,
-            ``.`` or ``..``, a header value holding a line break or NUL,
+        ValueError: a key no binding takes, a required key missing, a path
+            value empty, ``.`` or ``..``, a header value holding a line break or NUL,
             or a form body that is not an object.
     """
     keys = {binding.key for binding in operation.bindings}
     for key in arguments:
         if key not in keys:
             raise ValueError(f"unknown argument {key!r}")
+    bodies = {
+        binding.key
+        for binding in operation.bindings
+        if binding.location in ("body", "body_whole")
+        and not is_form(operation.body)
+    }
+    required = operation.input_schema.get("required")
+    for name in map(str, required) if isinstance(required, list) else ():
+        if name not in arguments or (
+            arguments[name] is None and name not in bodies
+        ):
+            raise ValueError(f"missing {name!r}")
     path = operation.path
     query: list[tuple[str, str]] = []
     headers: dict[str, str] = {}
@@ -66,8 +79,6 @@ def request_of(
             whole_given = binding.key in arguments
             whole = value
         elif binding.location == "path":
-            if value is None:
-                raise ValueError(f"missing {binding.key!r}")
             segment = _flat(value, ",", binding.explode)
             if segment in ("", ".", ".."):
                 raise ValueError(f"{binding.key!r} cannot be {segment!r}")
