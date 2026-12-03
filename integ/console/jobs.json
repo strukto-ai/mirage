@@ -68,7 +68,7 @@
         "opfs",
         "console-redis"
       ],
-      "command": "sleep 5 & p=$!; j=$(jobs -p); test \"$p\" = \"$j\" && echo pid-ok; kill \"$p\"; wait \"$p\" 2>/dev/null || :",
+      "command": "sleep 5 & p=$!; j=$(jobs -p); test \"$p\" = \"$j\" && echo pid-ok || echo \"p=$p j=$j\"; kill \"$p\"; wait \"$p\" 2>/dev/null || :",
       "expect": {
         "exit": 0,
         "stdout": "pid-ok\n",
