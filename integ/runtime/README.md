@@ -97,8 +97,8 @@ because the runners run one case at a time. No CLI reaches a process's own
   machine's own bash. Plain bash runs each such step in a shell of its own,
   so it carries nothing from the steps before it.
 - `pause_box` pauses the docker machine with `docker pause`, from outside
-  Mirage, so the next lines find it asleep. A case that pauses it ends on a
-  line that wakes it, so the cases after it find it running.
+  Mirage, so the next lines find it asleep. The runner unpauses it once the
+  case ends, so the cases after it find it running.
 - `profile` gives the default session a profile from that step on. A
   world's `profiles` apply before its files are seeded, so a case that
   hides a seeded file sets it as a step.

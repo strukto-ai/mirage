@@ -341,6 +341,23 @@ describe('DockerMachine pause', () => {
     await ws.close()
     expect(new Set(runtime.calls.map(([args]) => args[0]))).toEqual(new Set(['inspect']))
   })
+  // A container paused after Mirage connected, as its user may pause it, is
+  // connected to anew once a look finds it paused: the next reach unpauses it.
+  it('unpauses a container found paused on the next reach', async () => {
+    const runtime = makeRuntime({ container: 'c-1' })
+    await runtime.ensureConnected()
+    runtime.state = 'paused'
+    await runtime.ensureConnected()
+    expect(runtime.calls.map(([args]) => args)).not.toContainEqual(['unpause', 'c-1'])
+    expect(await runtime.sleepState()).toBe('asleep')
+    await runtime.ensureConnected()
+    expect(runtime.calls.at(-1)?.[0]).toEqual(['unpause', 'c-1'])
+    runtime.state = 'running'
+    const calls = runtime.calls.length
+    await runtime.ensureConnected()
+    expect(runtime.calls.length).toBe(calls)
+  })
+
   it.each([
     ['running', 'awake'],
     ['exited', 'unknown'],

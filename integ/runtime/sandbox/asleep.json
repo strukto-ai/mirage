@@ -39,6 +39,59 @@
           }
         }
       ]
+    },
+    {
+      "id": "ps_keeps_an_asleep_boxs_rows",
+      "runtimes": [
+        "docker"
+      ],
+      "entry": {
+        "captures": [
+          "@python",
+          "perl"
+        ]
+      },
+      "world": {
+        "mounts": {
+          "/ram": {
+            "vfs": "ram"
+          }
+        }
+      },
+      "steps": [
+        {
+          "command": "perl -e 'if (fork) { exit } else { close STDOUT; close STDERR; sleep 300 }'",
+          "expect": {
+            "exit": 0,
+            "stdout": ""
+          }
+        },
+        {
+          "command": "ps -o machine=,args= | awk '$1 == \"docker:docker\" {print $2, $3, $4}'",
+          "expect": {
+            "exit": 0,
+            "stdout": "perl -e if\n"
+          }
+        },
+        {
+          "pause_box": true
+        },
+        {
+          "command": "ps -o machine=,args= | awk '$1 == \"docker:docker\" {print $2, $3, $4}'; ps --machine docker -o args= | awk '{print $1, $2, $3}'",
+          "expect": {
+            "exit": 0,
+            "stdout": "perl -e if\nperl -e if\n",
+            "stderr": "ps: docker:docker: asleep, rows as last scanned (ps --machine docker scans it)\n"
+          }
+        },
+        {
+          "command": "pkill -f 'sleep 300'; echo $?",
+          "expect": {
+            "exit": 0,
+            "stdout": "0\n"
+          }
+        }
+      ]
     }
   ]
 }

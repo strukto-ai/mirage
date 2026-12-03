@@ -43,6 +43,9 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
   protected override readonly pauses = true
   protected readonly program = 'docker'
   protected readonly installHint = DOCKER_HINT
+  // Whether a look at the container found it paused since the last connect,
+  // so the next reach connects anew, which unpauses it.
+  private seenPaused = false
 
   constructor(name: string, config?: DockerConfig) {
     super(name, config, DockerMachine.configFields)
@@ -73,7 +76,9 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
   /**
    * A paused container is asleep, since the next connect unpauses it, and a
    * running one awake; any other, or one docker cannot inspect, is unknown, so
-   * a call reaches it and says why. Mirrors Python's `DockerMachine.sleep_state`.
+   * a call reaches it and says why. One found paused, as by someone pausing
+   * it after Mirage connected, is connected to anew by the next call that
+   * reaches it (`resumes`). Mirrors Python's `DockerMachine.sleep_state`.
    */
   override async sleepState(): Promise<SleepState> {
     let state: string
@@ -83,9 +88,22 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
       logger.debug?.(`${this.machine.toString()}: state unread: ${String(error)}`)
       return 'unknown'
     }
-    if (state === PAUSED_STATE) return 'asleep'
+    if (state === PAUSED_STATE) {
+      this.seenPaused = true
+      return 'asleep'
+    }
     if (state === RUNNING_STATE) return 'awake'
     return 'unknown'
+  }
+
+  protected override resumes(): boolean {
+    return this.seenPaused
+  }
+
+  protected override stale(): boolean {
+    const seen = this.seenPaused
+    this.seenPaused = false
+    return seen
   }
 
   async connect(): Promise<void> {

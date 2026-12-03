@@ -114,6 +114,24 @@ async def test_a_paused_container_is_asleep_and_stays_paused():
     assert {args[0] for args, _ in runtime.calls} == {"inspect"}
 
 
+# A container paused after Mirage connected, as its user may pause it, is
+# connected to anew once a look finds it paused: the next reach unpauses it.
+@pytest.mark.asyncio
+async def test_a_container_found_paused_is_unpaused_by_the_next_reach():
+    runtime = FakeDockerMachine(config={"container": "c-1"})
+    await runtime.ensure_connected()
+    runtime.state = "paused"
+    await runtime.ensure_connected()
+    assert ["unpause", "c-1"] not in [args for args, _ in runtime.calls]
+    assert await runtime.sleep_state() is SleepState.ASLEEP
+    await runtime.ensure_connected()
+    assert runtime.calls[-1] == (["unpause", "c-1"], None)
+    runtime.state = "running"
+    calls = len(runtime.calls)
+    await runtime.ensure_connected()
+    assert len(runtime.calls) == calls
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("state", "sleep"),

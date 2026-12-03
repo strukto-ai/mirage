@@ -1236,20 +1236,22 @@ async function runParallel(
 }
 
 /**
- * Pause the docker machine from outside Mirage, as its idle timer or its user
- * would, so the case's next lines find it asleep. Mirrors run.py's
- * `_pause_box`.
+ * Pause or unpause the docker machine from outside Mirage, as its idle timer
+ * or its user would: `pause_box` pauses it, so the case's next lines find it
+ * asleep, and the case's end unpauses it again, so a failed step leaves the
+ * next cases a running box. `missingOk` takes a box already in that state.
+ * Mirrors run.py's `_docker_box`.
  */
-function pauseBox(): Promise<void> {
+function dockerBox(action: 'pause' | 'unpause', missingOk = false): Promise<void> {
   const container = process.env.MIRAGE_INTEG_DOCKER_CONTAINER ?? ''
   return new Promise((resolve, reject) => {
-    const child = spawn('docker', ['pause', container], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const child = spawn('docker', [action, container], { stdio: ['ignore', 'ignore', 'pipe'] })
     const err: Buffer[] = []
     child.stderr?.on('data', (chunk: Buffer) => err.push(chunk))
     child.on('error', reject)
     child.on('close', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`docker pause ${container}: ${Buffer.concat(err).toString()}`))
+      if (code === 0 || missingOk) resolve()
+      else reject(new Error(`docker ${action} ${container}: ${Buffer.concat(err).toString()}`))
     })
   })
 }
@@ -1487,7 +1489,7 @@ async function performStep(
     return []
   }
   if (step.pause_box === true) {
-    await pauseBox()
+    await dockerBox('pause')
     return []
   }
   if (step.profile !== undefined) {
@@ -2085,7 +2087,12 @@ async function runCase(suite: string, testCase: Case): Promise<string[]> {
       try {
         await removeRoots(ws)
       } finally {
-        await ws.close()
+        try {
+          await ws.close()
+        } finally {
+          if ((testCase.steps ?? []).some((step) => step.pause_box === true))
+            await dockerBox('unpause', true)
+        }
       }
     }
   }

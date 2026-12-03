@@ -54,6 +54,9 @@ class DockerMachine(ProgramMachine):
     config: DockerConfig
     program = "docker"
     install_hint = DOCKER_HINT
+    # Whether a look at the container found it paused since the last
+    # connect, so the next reach connects anew, which unpauses it.
+    _seen_paused = False
 
     @property
     def instance(self) -> str:
@@ -74,17 +77,29 @@ class DockerMachine(ProgramMachine):
     async def sleep_state(self) -> SleepState:
         """A paused container is asleep, since the next connect unpauses
         it, and a running one awake; any other, or one docker cannot
-        inspect, is unknown, so a call reaches it and says why."""
+        inspect, is unknown, so a call reaches it and says why. One found
+        paused, as by someone pausing it after Mirage connected, is
+        connected to anew by the next call that reaches it
+        (``_resumes``)."""
         try:
             state = await self._state()
         except Exception:
             logger.debug("%s: state unread", self.machine, exc_info=True)
             return SleepState.UNKNOWN
         if state == PAUSED_STATE:
+            self._seen_paused = True
             return SleepState.ASLEEP
         if state == RUNNING_STATE:
             return SleepState.AWAKE
         return SleepState.UNKNOWN
+
+    def _resumes(self) -> bool:
+        return self._seen_paused
+
+    def _stale(self) -> bool:
+        seen = self._seen_paused
+        self._seen_paused = False
+        return seen
 
     async def connect(self) -> None:
         container = self.config.container

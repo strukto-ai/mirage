@@ -1285,20 +1285,27 @@ async def _run_parallel(
     return [problem for problems in results for problem in problems]
 
 
-async def _pause_box() -> None:
-    """Pause the docker machine from outside Mirage, as its idle timer or
-    its user would, so the case's next lines find it asleep."""
+async def _docker_box(action: str, missing_ok: bool = False) -> None:
+    """Pause or unpause the docker machine from outside Mirage, as its
+    idle timer or its user would: ``pause_box`` pauses it, so the case's
+    next lines find it asleep, and the case's end unpauses it again, so a
+    failed step leaves the next cases a running box.
+
+    Args:
+        action (str): ``pause`` or ``unpause``.
+        missing_ok (bool): a box already in that state is fine.
+    """
     container = os.environ["MIRAGE_INTEG_DOCKER_CONTAINER"]
     proc = await asyncio.create_subprocess_exec(
         "docker",
-        "pause",
+        action,
         container,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
     )
     _, err = await proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(f"docker pause {container}: {err.decode()}")
+    if proc.returncode != 0 and not missing_ok:
+        raise RuntimeError(f"docker {action} {container}: {err.decode()}")
 
 
 async def _bash_answer(command: str, stdin: str | None) -> dict[str, Any]:
@@ -1553,7 +1560,7 @@ async def _perform_step(
         await ws.job_table.wait(step["wait_job"], ws.default_session_id)
         return []
     if step.get("pause_box") is True:
-        await _pause_box()
+        await _docker_box("pause")
         return []
     if "profile" in step:
         # The default session's profile from here on: a world's own
@@ -2172,7 +2179,14 @@ async def _run_case(suite: str, case: dict[str, Any]) -> list[str]:
             try:
                 await _remove_roots(ws)
             finally:
-                await ws.close()
+                try:
+                    await ws.close()
+                finally:
+                    if any(
+                        s.get("pause_box") is True
+                        for s in case.get("steps", [])
+                    ):
+                        await _docker_box("unpause", missing_ok=True)
     return problems
 
 
