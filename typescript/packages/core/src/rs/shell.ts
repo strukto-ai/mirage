@@ -1683,8 +1683,9 @@ export class ShellTask {
   ): void {
     const handle = shell.handle
     shell.flush()
+    const answered = this.call('answer_called', handle, source, watched, outside, failed)
     shell.forget()
-    this.land(this.call('answer_called', handle, source, watched, outside, failed))
+    this.land(answered)
   }
 
   /**
