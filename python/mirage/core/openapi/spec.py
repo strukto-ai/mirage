@@ -29,7 +29,9 @@ from mirage.core.openapi.constants import (
     MAX_OPERATIONS,
     MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
+    MAX_SPEC_NODES,
     METHODS,
+    NODE_CHARS,
     RESERVED_HEADERS,
     STYLES,
 )
@@ -121,8 +123,9 @@ def build_source(
         OpenAPISpecError: not an OpenAPI 3 document, a selection that is
             empty, unknown or too large, a ``$ref`` outside the document
             or to nothing, an operation named in ``operations`` that
-            cannot become a command, any that cannot under ``refuse``, or
-            no selected operation that can.
+            cannot become a command, any that cannot under ``refuse``,
+            no selected operation that can, or selected operations whose
+            schemas together expand past ``MAX_SPEC_NODES``.
     """
     version = document.get("openapi")
     if not isinstance(version, str) or not version.startswith("3."):
@@ -142,9 +145,19 @@ def build_source(
     wanted = set(operations or ())
     built: list[OpenAPIOperation] = []
     skipped: list[tuple[str, str]] = []
+    spent = 0
     for path, method, item, op in selected:
         name = command_name(op.get("operationId"), method, path)
-        made = _command_of(document, base_url, name, path, method, item, op)
+        budget = [MAX_SCHEMA_NODES]
+        made = _command_of(
+            document, base_url, name, path, method, item, op, budget
+        )
+        spent += MAX_SCHEMA_NODES - budget[0]
+        if spent > MAX_SPEC_NODES:
+            raise OpenAPISpecError(
+                f"the selected operations' schemas expand past "
+                f"{MAX_SPEC_NODES} nodes; narrow them with tags or operations"
+            )
         if isinstance(made, OpenAPIOperation):
             built.append(made)
             continue
@@ -178,8 +191,10 @@ def _command_of(
     method: str,
     item: Mapping[str, Any],
     op: Mapping[str, Any],
+    budget: list[int],
 ) -> OpenAPIOperation | str:
-    """The command an operation becomes, or why it cannot become one."""
+    """The command an operation becomes, or why it cannot become one;
+    expanding its schemas spends ``budget``."""
     text = "\n".join(
         part
         for part in (
@@ -192,7 +207,6 @@ def _command_of(
         return "no description"
     if _own_servers(document, item, op, base_url):
         return "names its own servers"
-    budget = [MAX_SCHEMA_NODES]
     try:
         params = _params_of(document, item, op, budget)
         body = _expand(document, op.get("requestBody") or {}, (), budget)
@@ -562,6 +576,47 @@ class _TooLarge(Exception):
     past ``MAX_SCHEMA_DEPTH``; its text says which."""
 
 
+def _spend(budget: list[int], node: Any) -> None:
+    """Charge one node, and one more per ``NODE_CHARS`` of a string or of
+    a mapping's keys: every operation keeps its own expansion.
+
+    Args:
+        budget (list[int]): the nodes the operation has left.
+        node (Any): the value expanded or kept.
+
+    Raises:
+        _TooLarge: the budget is spent.
+    """
+    if isinstance(node, str):
+        budget[0] -= 1 + len(node) // NODE_CHARS
+    elif isinstance(node, dict):
+        budget[0] -= 1 + sum(len(str(key)) for key in node) // NODE_CHARS
+    else:
+        budget[0] -= 1
+    if budget[0] < 0:
+        raise _TooLarge(f"its schemas expand past {MAX_SCHEMA_NODES} nodes")
+
+
+def _spend_all(budget: list[int], value: Any) -> None:
+    """Charge every node of instance data kept as written.
+
+    Args:
+        budget (list[int]): the nodes the operation has left.
+        value (Any): the instance data.
+
+    Raises:
+        _TooLarge: the budget is spent.
+    """
+    stack = [value]
+    while stack:
+        node = stack.pop()
+        _spend(budget, node)
+        if isinstance(node, dict):
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+
+
 def _expand(
     document: Mapping[str, Any],
     node: Any,
@@ -572,11 +627,9 @@ def _expand(
     """``node`` with every local ``$ref`` replaced by what it points at; a
     ref already being expanded (a cycle) keeps only its sibling keys.
     Instance data (``example``, ``default``, ...) is kept as written, and a
-    property map's names are names, never references.
+    property map's names are names, never references; both are charged.
     """
-    budget[0] -= 1
-    if budget[0] < 0:
-        raise _TooLarge(f"its schemas expand past {MAX_SCHEMA_NODES} nodes")
+    _spend(budget, node)
     if depth > MAX_SCHEMA_DEPTH:
         raise _TooLarge(f"its schemas nest past {MAX_SCHEMA_DEPTH} levels")
     if isinstance(node, list):
@@ -612,8 +665,10 @@ def _child(
     depth: int,
 ) -> Any:
     if key in LITERAL_KEYS or key.startswith("x-"):
+        _spend_all(budget, value)
         return value
     if key in MAP_KEYS and isinstance(value, dict):
+        _spend(budget, value)
         return {
             name: _expand(document, schema, stack, budget, depth + 1)
             for name, schema in value.items()

@@ -169,9 +169,10 @@ operation can become a command
 
 `openapi_cli` also raises `OpenAPISpecError` when the spec cannot be read,
 is not OpenAPI 3 (convert a Swagger 2.0 spec first), names a tag or an
-operation it doesn't have, selects no operation or more than 1024, has a
-path item or operation that is not a mapping, or has two operations that
-become one command. A `$ref` outside the document or to nothing refuses it too: on a path
+operation it doesn't have, selects no operation or more than 1024, selects
+operations whose schemas together expand past 1,000,000 nodes (a string
+counts one more per 64 characters), has a path item or operation that is
+not a mapping, or has two operations that become one command. A `$ref` outside the document or to nothing refuses it too: on a path
 item always, since path items are read before the selection; in an
 operation's parameters or request body when the operation has a description
 and is not skipped for its servers. Narrow the selection with `tags` or

@@ -21,6 +21,8 @@ from mirage.core.openapi.constants import (
     MAX_OPERATIONS,
     MAX_SCHEMA_DEPTH,
     MAX_SCHEMA_NODES,
+    MAX_SPEC_NODES,
+    NODE_CHARS,
 )
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.request import request_of
@@ -850,3 +852,95 @@ def test_a_composed_body_goes_under_body(items):
     schema["allOf"] = [{"required": ["age"], "properties": {"age": {}}}]
     op = _operation(items, "create-item")
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
+
+
+def _fan_out(operations: int) -> dict[str, Any]:
+    """Operations whose bodies all refer to one schema that expands to
+    95,206 nodes: ten fit ``MAX_SPEC_NODES``, eleven do not."""
+    schemas: dict[str, Any] = {"L0": {"type": "string"}}
+    for level in range(1, 5):
+        below = {"$ref": f"#/components/schemas/L{level - 1}"}
+        schemas[f"L{level}"] = {
+            "type": "object",
+            "properties": {f"p{i}": below for i in range(13)},
+        }
+    body = {"$ref": "#/components/schemas/L4"}
+    paths = {
+        f"/op{i}": {
+            "post": {
+                "description": "d",
+                "requestBody": {
+                    "content": {"application/json": {"schema": body}}
+                },
+            }
+        }
+        for i in range(operations)
+    }
+    return {
+        "openapi": "3.0.0",
+        "paths": paths,
+        "components": {"schemas": schemas},
+    }
+
+
+def test_operations_within_the_spec_budget_build():
+    assert len(build_source(_fan_out(10)).operations) == 10
+
+
+def test_operations_past_the_spec_budget_together_are_refused():
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(_fan_out(11))
+    assert str(caught.value) == (
+        f"the selected operations' schemas expand past {MAX_SPEC_NODES} "
+        "nodes; narrow them with tags or operations"
+    )
+
+
+def test_operations_skipped_for_size_count_toward_the_spec_budget():
+    document = _fan_out(10)
+    doubling = {f"S{level}": {} for level in range(30)}
+    doubling["S0"] = {"type": "string"}
+    for level in range(1, 30):
+        below = {"$ref": f"#/components/schemas/S{level - 1}"}
+        doubling[f"S{level}"] = {"properties": {"a": below, "b": below}}
+    document["components"]["schemas"].update(doubling)
+    for item in document["paths"].values():
+        body = item["post"]["requestBody"]["content"]["application/json"]
+        body["schema"] = {"$ref": "#/components/schemas/S29"}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document)
+    assert str(caught.value).startswith(
+        f"the selected operations' schemas expand past {MAX_SPEC_NODES} nodes"
+    )
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("example", list(range(MAX_SCHEMA_NODES))),
+        ("example", "x" * (NODE_CHARS * MAX_SCHEMA_NODES)),
+        ("x-sample", list(range(MAX_SCHEMA_NODES))),
+    ],
+    ids=["many values", "long text", "extension"],
+)
+def test_instance_data_counts_toward_the_budget(items, key, value):
+    items["components"]["schemas"]["Item"]["properties"]["name"][key] = value
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )
+
+
+def test_text_counts_in_code_points(items):
+    text = "\U0001f600" * (NODE_CHARS * MAX_SCHEMA_NODES * 3 // 4)
+    items["components"]["schemas"]["Item"]["properties"]["name"]["example"] = (
+        text
+    )
+    assert _operation(items, "create-item").name == "create-item"
+
+
+def test_property_names_count_toward_the_budget(items):
+    name = "p" * (NODE_CHARS * MAX_SCHEMA_NODES)
+    items["components"]["schemas"]["Item"]["properties"][name] = {}
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    )

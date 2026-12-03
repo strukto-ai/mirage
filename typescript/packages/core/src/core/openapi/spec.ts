@@ -22,7 +22,9 @@ import {
   MAX_SCHEMA_DEPTH,
   MAX_SCHEMA_NODES,
   MAX_OPERATIONS,
+  MAX_SPEC_NODES,
   METHODS,
+  NODE_CHARS,
   RESERVED_HEADERS,
   STYLES,
 } from './constants.ts'
@@ -123,7 +125,8 @@ export function commandName(
  * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
  * empty, unknown or too large, a `$ref` outside the document or to nothing,
  * an operation named in `operations` that cannot become a command, any that
- * cannot under `'refuse'`, or no selected operation that can.
+ * cannot under `'refuse'`, no selected operation that can, or selected
+ * operations whose schemas together expand past `MAX_SPEC_NODES`.
  */
 export function buildSource(
   document: Doc,
@@ -149,9 +152,17 @@ export function buildSource(
   const wanted = new Set(operations ?? [])
   const built: OpenAPIOperation[] = []
   const skipped: [string, string][] = []
+  let spent = 0
   for (const [path, method, item, op] of selected) {
     const name = commandName(operationIdOf(op), method, path)
-    const made = commandOf(document, baseUrl, name, path, method, item, op)
+    const budget = { left: MAX_SCHEMA_NODES }
+    const made = commandOf(document, baseUrl, name, path, method, item, op, budget)
+    spent += MAX_SCHEMA_NODES - budget.left
+    if (spent > MAX_SPEC_NODES) {
+      throw new OpenAPISpecError(
+        `the selected operations' schemas expand past ${String(MAX_SPEC_NODES)} nodes; narrow them with tags or operations`,
+      )
+    }
     if (typeof made !== 'string') {
       built.push(made)
       continue
@@ -172,7 +183,7 @@ export function buildSource(
   return { title: textOf(docOf(document.info).title), operations: built }
 }
 
-/** The command an operation becomes, or why it cannot become one. */
+/** The command an operation becomes, or why it cannot become one; expanding its schemas spends `budget`. */
 function commandOf(
   document: Doc,
   baseUrl: string | null,
@@ -181,13 +192,13 @@ function commandOf(
   method: string,
   item: Doc,
   op: Doc,
+  budget: { left: number },
 ): OpenAPIOperation | string {
   const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
     .filter((part) => part !== '')
     .join('\n')
   if (textOf(op.description).trim() === '') return 'no description'
   if (ownServers(document, item, op, baseUrl)) return 'names its own servers'
-  const budget = { left: MAX_SCHEMA_NODES }
   let params: Doc[]
   let body: Doc
   try {
@@ -492,10 +503,54 @@ function operation(
 class TooLarge extends Error {}
 
 /**
+ * Charge one node, and one more per `NODE_CHARS` of a string or of a
+ * mapping's keys: every operation keeps its own expansion. Throws TooLarge
+ * once the budget is spent.
+ */
+function spend(budget: { left: number }, node: unknown): void {
+  if (typeof node === 'string') budget.left -= 1 + Math.floor(codePoints(node) / NODE_CHARS)
+  else if (isDoc(node)) {
+    const chars = Object.keys(node).reduce((sum, key) => sum + codePoints(key), 0)
+    budget.left -= 1 + Math.floor(chars / NODE_CHARS)
+  } else budget.left -= 1
+  if (budget.left < 0)
+    throw new TooLarge(`its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`)
+}
+
+/** A string's length in code points, as python measures it; a lone surrogate counts one. */
+function codePoints(text: string): number {
+  let count = text.length
+  for (let i = 0; i < text.length - 1; i++) {
+    const unit = text.charCodeAt(i)
+    const next = text.charCodeAt(i + 1)
+    if (unit >= 0xd800 && unit <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      count -= 1
+      i += 1
+    }
+  }
+  return count
+}
+
+/** Charge every node of instance data kept as written. Throws TooLarge once the budget is spent. */
+function spendAll(budget: { left: number }, value: unknown): void {
+  const stack = [value]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    spend(budget, node)
+    const children = Array.isArray(node)
+      ? (node as unknown[])
+      : isDoc(node)
+        ? Object.values(node)
+        : []
+    for (const item of children) stack.push(item)
+  }
+}
+
+/**
  * `node` with every local `$ref` replaced by what it points at; a ref already
  * being expanded (a cycle) keeps only its sibling keys. Instance data
  * (`example`, `default`, ...) is kept as written, and a property map's names
- * are names, never references.
+ * are names, never references; both are charged.
  */
 function expand(
   document: Doc,
@@ -504,9 +559,7 @@ function expand(
   budget: { left: number },
   depth = 0,
 ): unknown {
-  budget.left -= 1
-  if (budget.left < 0)
-    throw new TooLarge(`its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`)
+  spend(budget, node)
   if (depth > MAX_SCHEMA_DEPTH) {
     throw new TooLarge(`its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`)
   }
@@ -536,8 +589,12 @@ function child(
   budget: { left: number },
   depth: number,
 ): unknown {
-  if (LITERAL_KEYS.has(key) || key.startsWith('x-')) return value
+  if (LITERAL_KEYS.has(key) || key.startsWith('x-')) {
+    spendAll(budget, value)
+    return value
+  }
   if (MAP_KEYS.has(key) && isDoc(value)) {
+    spend(budget, value)
     return Object.fromEntries(
       Object.entries(value).map(([name, schema]) => [
         name,
