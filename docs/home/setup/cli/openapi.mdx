@@ -6,9 +6,8 @@ description: Install an API an OpenAPI 3 spec describes as one CLI, with Python 
 
 An OpenAPI 3 spec's operations become one CLI: each operation is a
 subcommand that takes its parameters and body as one flat JSON object.
-Every selected operation needs a description; a summary alone is not
-enough, and a spec with an operation that has no description is refused
-whole.
+An operation without a description, or one the CLI cannot send, is
+skipped and listed in `--help`; a summary alone is not a description.
 
 This installs the `licenses` and `meta` parts of GitHub's published spec,
 which need no token:
@@ -79,9 +78,9 @@ schema type becomes a flag.
 
 <CardGroup cols={2}>
   <Card title="Python" icon="/images/python-logo.svg" href="/python/cli/openapi">
-    Spec options, how operations become commands, and what a spec must hold.
+    Spec options, how operations become commands, and what is skipped or refused.
   </Card>
   <Card title="TypeScript" icon="/images/typescript-logo.svg" href="/typescript/cli/openapi">
-    Spec options, how operations become commands, and what a spec must hold.
+    Spec options, how operations become commands, and what is skipped or refused.
   </Card>
 </CardGroup>

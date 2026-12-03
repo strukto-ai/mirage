@@ -153,6 +153,16 @@ describe('openapiCli', () => {
     ])
   })
 
+  it('passes base_url to the servers check', async () => {
+    const url = 'https://api.open-meteo.com/v1'
+    const get = { operationId: 'getForecast', description: 's', servers: [{ url }] }
+    const cli = await openapiCli(
+      { spec: './m.json', base_url: url },
+      { openapi: '3.0.0', paths: { '/forecast': { get } } },
+    )
+    expect(cli.spec.subcommands.map((leaf) => leaf.name)).toEqual(['get-forecast'])
+  })
+
   it('uses a given document as is', async () => {
     const cli = await openapiCli(
       { spec: './items.yaml', base_url: 'http://x', operations: ['listItems'] },

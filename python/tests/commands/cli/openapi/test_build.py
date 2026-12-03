@@ -160,6 +160,16 @@ async def test_a_given_document_is_used_as_is():
 
 
 @pytest.mark.asyncio
+async def test_openapi_cli_passes_base_url_to_the_servers_check():
+    url = "https://api.open-meteo.com/v1"
+    get = {"operationId": "getForecast", "description": "s"}
+    get["servers"] = [{"url": url}]
+    document = {"openapi": "3.0.0", "paths": {"/forecast": {"get": get}}}
+    cli = await openapi_cli({"spec": "./m.json", "base_url": url}, document)
+    assert [leaf.name for leaf in cli.spec.subcommands] == ["get-forecast"]
+
+
+@pytest.mark.asyncio
 async def test_a_path_without_its_document_is_refused():
     with pytest.raises(OpenAPISpecError) as caught:
         await openapi_cli({"spec": "./items.yaml", "base_url": "http://x"})

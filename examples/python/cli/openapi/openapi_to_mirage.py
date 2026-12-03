@@ -25,8 +25,8 @@ from mirage.types import JsonValue
 
 # Writes a Mirage CLI module from an OpenAPI spec: the operations it selects,
 # frozen as an OpenAPISource, so the module builds its CLI without the spec.
-# Every check (a description on each operation, local $ref only,
-# no two operations becoming one command) is the built-in `cli: openapi`'s.
+# What it skips and refuses is the built-in `cli: openapi`'s; the generated
+# CLI's --help lists the operations it left out.
 #
 #   python openapi_to_mirage.py --name github --out github_cli.py --tag licenses \
 #       --spec https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json
@@ -76,7 +76,8 @@ async def generate(
     if document is None and not spec.startswith(("http://", "https://")):
         async with aiofiles.open(spec, encoding="utf-8") as file:
             document = load_document(await file.read())
-    # Only the operations are kept; base_url comes from the install config.
+    # Only the operations are kept; base_url comes from the install config,
+    # so an operation on servers of its own is always skipped here.
     config = {
         "spec": spec,
         "base_url": "http://localhost",

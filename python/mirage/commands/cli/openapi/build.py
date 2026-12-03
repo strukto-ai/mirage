@@ -126,7 +126,7 @@ def build_cli(source: OpenAPISource) -> CLI:
 
 def _not_installed(skipped: tuple[tuple[str, str], ...]) -> str | None:
     """The root help's list of operations left out and why, the first
-    ``SKIPPED_SHOWN`` by name; None when none was."""
+    ``SKIPPED_SHOWN`` in the spec's order; None when none was."""
     if not skipped:
         return None
     shown = skipped[:SKIPPED_SHOWN]
@@ -172,5 +172,10 @@ async def openapi_cli(
                 f"cannot read the spec: {reason}"
             ) from error
         document = load_document(text)
-    source = build_source(document, validated.tags, validated.operations)
+    source = build_source(
+        document,
+        validated.tags,
+        validated.operations,
+        validated.base_url,
+    )
     return build_cli(replace(source, flags=validated.flags))
