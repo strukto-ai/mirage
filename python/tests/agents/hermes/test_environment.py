@@ -100,15 +100,32 @@ def test_a_job_poll_leaves_the_agent_its_session(ws):
 
 
 def test_a_delegated_task_keeps_its_own_exports(env):
-    parent = "export A=parent B=shared; f() { echo fn; }"
+    parent = "export A=parent B=shared; f() { echo fn; }; alias g='echo al'"
     assert env.execute(parent)["returncode"] == 0
     with shell_state_scope(("child",)):
         assert env.execute("export A=child")["returncode"] == 0
     assert env.execute("echo $A-$B")["output"].strip() == "parent-shared"
     with shell_state_scope(("child",)):
-        assert env.execute("echo $A-$B-$(f)")["output"].strip() == (
-            "child-shared-fn"
-        )
+        result = env.execute("echo $A-$B-$(f); g")
+        assert result["output"].split() == ["child-shared-fn", "al"]
+
+
+def test_an_alias_carries_to_the_next_command(env):
+    assert env.execute("alias greet='echo hi'")["returncode"] == 0
+    assert env.execute("greet")["output"].strip() == "hi"
+
+
+def test_a_command_beside_a_running_one_sees_the_task_exports(env):
+    for line, value in (("export A=1", "1"), ("A=2", "2"), ("unset A", "")):
+        assert env.execute(line)["returncode"] == 0
+        busy = env._run_bash("echo ready; until [ -e /tmp/free ]; do :; done")
+        assert busy.stdout.readline().strip() == "ready"
+        try:
+            assert env.execute("echo $A")["output"].strip() == value
+        finally:
+            env.execute("touch /tmp/free")
+            busy.wait(10)
+            env.execute("rm /tmp/free")
 
 
 def test_exit_code_is_returncode(env):

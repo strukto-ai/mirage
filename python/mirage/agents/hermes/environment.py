@@ -92,29 +92,33 @@ class LineProcess:
         self._cancel()
 
 
-async def inherit(child: SessionState, parent: SessionState) -> None:
-    """Start a delegated task's session from its parent's shell state,
-    as Hermes seeds a child's snapshot from its parent's: exports,
-    functions and aliases.
+async def mirror(target: SessionState, source: SessionState) -> None:
+    """Bring a session's exports, functions and aliases to another's,
+    as Hermes' per-task snapshot did before each command.
 
     Args:
-        child (SessionState): The task's new session.
-        parent (SessionState): The nearest ancestor task's session.
+        target (SessionState): The session about to run a line.
+        source (SessionState): The session holding the task's state.
     """
-    view = session_view(child)
-    held = env_snapshot(child)
-    for name, value in env_snapshot(parent).items():
+    view = session_view(target)
+    held = env_snapshot(target)
+    wanted = env_snapshot(source)
+    stale = [(name, None) for name in held.keys() - wanted.keys()]
+    for name, value in [*stale, *wanted.items()]:
         if held.get(name) == value:
             continue
         try:
-            await view.set(name, value)
-            await view.mark(name, VarAttr.EXPORT, True)
+            if value is None:
+                await view.unset(name)
+            else:
+                await view.set(name, value)
+                await view.mark(name, VarAttr.EXPORT, True)
         except ReadonlyVariableError as exc:
-            logger.debug("%s keeps the workspace's value: %r", name, exc)
-    child.functions.update(parent.functions)
-    child.readonly_functions |= parent.readonly_functions
-    child.exported_functions |= parent.exported_functions
-    child.aliases.update(parent.aliases)
+            logger.debug("%s keeps its value: %r", name, exc)
+    target.functions = dict(source.functions)
+    target.readonly_functions = set(source.readonly_functions)
+    target.exported_functions = set(source.exported_functions)
+    target.aliases = dict(source.aliases)
 
 
 class MirageEnvironment(BaseEnvironment):
@@ -128,7 +132,8 @@ class MirageEnvironment(BaseEnvironment):
     lives as long as the task, and ``processes: workspace`` lets a poll
     in one session see a job started in another. A ``delegate_task``
     child shares the environment but keeps sessions of its own, started
-    from its parent's.
+    from its parent's. A task's first session holds its shell state; a
+    command that runs beside a busy one gets that state copied in first.
 
     Args:
         workspace (Workspace): The workspace the sessions live in.
@@ -167,7 +172,7 @@ class MirageEnvironment(BaseEnvironment):
         self._scopes: dict[str, list[str]] = {}
         self._idle: list[str] = []
         self._closed = False
-        processes = self._open_session([self._snapshot_path]).processes
+        processes = self._open_session(self._snapshot_path).processes
         if processes.kill != "workspace":
             self.cleanup()
             raise ValueError(
@@ -182,47 +187,42 @@ class MirageEnvironment(BaseEnvironment):
         functions, and a snapshot file an earlier line could edit would
         run, unseen by the approval card, at the start of every line."""
 
-    async def _create_session(
-        self, session_id: str, source: str | None
-    ) -> SessionState:
+    async def _create_session(self, session_id: str) -> SessionState:
         SCOPE.set(self._secrets)
         state = self._ws.create_session(session_id)
-        if source is not None:
-            parent = next(
-                held
-                for held in self._ws.list_sessions()
-                if held.session_id == source
-            )
-            await inherit(state, parent)
+        state.shopts["expand_aliases"] = True
         return state
 
-    def _open_session(self, scopes: list[str]) -> SessionState:
-        own = self._scopes.setdefault(scopes[0], [])
-        source = None
-        if not own:
-            source = next(
-                (
-                    self._scopes[s][0]
-                    for s in scopes[1:]
-                    if self._scopes.get(s)
-                ),
-                None,
-            )
+    def _open_session(self, scope: str) -> SessionState:
         session_id = f"{self._prefix}{len(self._sessions)}"
         state = self._ws._run_sync(
-            partial(self._create_session, session_id, source),
-            "create_session",
+            partial(self._create_session, session_id), "create_session"
         )
         self._sessions.append(session_id)
-        own.append(session_id)
+        self._scopes.setdefault(scope, []).append(session_id)
         self._idle.append(session_id)
         return state
 
-    def _acquire(self, scopes: list[str], detached: bool) -> str:
+    def _acquire(
+        self, scopes: list[str], detached: bool
+    ) -> tuple[str, str | None]:
         with self._lock:
             if self._closed:
                 raise RuntimeError("the mirage environment is closed")
             own = self._scopes.get(scopes[0], [])
+            if not own:
+                source = next(
+                    (
+                        self._scopes[s][0]
+                        for s in scopes[1:]
+                        if s in self._scopes
+                    ),
+                    None,
+                )
+                self._open_session(scopes[0])
+                session_id = self._scopes[scopes[0]][0]
+                self._idle.remove(session_id)
+                return session_id, source
             idle = [
                 session_id
                 for session_id in self._idle
@@ -230,12 +230,19 @@ class MirageEnvironment(BaseEnvironment):
                 and not (detached and session_id == own[0])
             ]
             if not idle:
-                self._open_session(scopes)
-                own = self._scopes[scopes[0]]
+                self._open_session(scopes[0])
                 idle = [own[-1]]
             session_id = min(idle, key=own.index)
             self._idle.remove(session_id)
-            return session_id
+            synced = not detached and session_id != own[0]
+            return session_id, own[0] if synced else None
+
+    def _state(self, session_id: str) -> SessionState:
+        return next(
+            state
+            for state in self._ws.list_sessions()
+            if state.session_id == session_id
+        )
 
     def _release(self, session_id: str) -> None:
         with self._lock:
@@ -260,8 +267,12 @@ class MirageEnvironment(BaseEnvironment):
         detached = self._ask.detached()
         scopes = self._shell_state_paths()
 
-        async def run(session_id: str, process: LineProcess) -> int:
+        async def run(
+            session_id: str, source: str | None, process: LineProcess
+        ) -> int:
             SCOPE.set(self._secrets)
+            if source is not None:
+                await mirror(self._state(session_id), self._state(source))
             APPROVED.set(standing(grant, self._ws.list_sessions()))
             execution = await self._ws.shell(
                 cmd_string,
@@ -284,10 +295,10 @@ class MirageEnvironment(BaseEnvironment):
 
         def execute(process: LineProcess) -> int:
             try:
-                session_id = self._acquire(scopes, detached)
+                session_id, source = self._acquire(scopes, detached)
                 try:
                     return self._ws._run_sync(
-                        partial(run, session_id, process), "shell"
+                        partial(run, session_id, source, process), "shell"
                     )
                 finally:
                     self._release(session_id)
