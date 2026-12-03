@@ -1285,6 +1285,22 @@ async def _run_parallel(
     return [problem for problems in results for problem in problems]
 
 
+async def _pause_box() -> None:
+    """Pause the docker machine from outside Mirage, as its idle timer or
+    its user would, so the case's next lines find it asleep."""
+    container = os.environ["MIRAGE_INTEG_DOCKER_CONTAINER"]
+    proc = await asyncio.create_subprocess_exec(
+        "docker",
+        "pause",
+        container,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _, err = await proc.communicate()
+    if proc.returncode != 0:
+        raise RuntimeError(f"docker pause {container}: {err.decode()}")
+
+
 async def _bash_answer(command: str, stdin: str | None) -> dict[str, Any]:
     """What plain bash on the docker machine answers ``command``, reading
     the step's stdin: a ``same_as_bash`` step expects exactly this, so it
@@ -1535,6 +1551,9 @@ async def _perform_step(
         return []
     if "wait_job" in step:
         await ws.job_table.wait(step["wait_job"], ws.default_session_id)
+        return []
+    if step.get("pause_box") is True:
+        await _pause_box()
         return []
     if "profile" in step:
         # The default session's profile from here on: a world's own

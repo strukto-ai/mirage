@@ -153,6 +153,7 @@ interface Step {
   stdin?: string
   add_machine?: Record<string, Record<string, unknown>>
   wait_job?: number
+  pause_box?: boolean
   add_policies?: PolicySpec[]
   // The default session's profile from this step on.
   profile?: Record<string, unknown>
@@ -1235,6 +1236,25 @@ async function runParallel(
 }
 
 /**
+ * Pause the docker machine from outside Mirage, as its idle timer or its user
+ * would, so the case's next lines find it asleep. Mirrors run.py's
+ * `_pause_box`.
+ */
+function pauseBox(): Promise<void> {
+  const container = process.env.MIRAGE_INTEG_DOCKER_CONTAINER ?? ''
+  return new Promise((resolve, reject) => {
+    const child = spawn('docker', ['pause', container], { stdio: ['ignore', 'ignore', 'pipe'] })
+    const err: Buffer[] = []
+    child.stderr?.on('data', (chunk: Buffer) => err.push(chunk))
+    child.on('error', reject)
+    child.on('close', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(`docker pause ${container}: ${Buffer.concat(err).toString()}`))
+    })
+  })
+}
+
+/**
  * What plain bash on the docker machine answers `command`, reading the step's
  * stdin: a `same_as_bash` step expects exactly this, so it fails on any
  * difference between Mirage and the machine's own bash. A stream that is not
@@ -1464,6 +1484,10 @@ async function performStep(
   }
   if (step.wait_job !== undefined) {
     await ws.jobTable.wait(step.wait_job, ws.defaultSessionId)
+    return []
+  }
+  if (step.pause_box === true) {
+    await pauseBox()
     return []
   }
   if (step.profile !== undefined) {

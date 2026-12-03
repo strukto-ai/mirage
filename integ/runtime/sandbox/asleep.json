@@ -1,0 +1,44 @@
+{
+  "cases": [
+    {
+      "id": "an_asleep_box_is_read_only_when_named",
+      "runtimes": [
+        "docker"
+      ],
+      "entry": {
+        "captures": [
+          "@python",
+          "perl"
+        ]
+      },
+      "world": {
+        "mounts": {
+          "/ram": {
+            "vfs": "ram"
+          }
+        }
+      },
+      "steps": [
+        {
+          "pause_box": true
+        },
+        {
+          "command": "free | awk '/^Mem:/{print $2, $7}'; uptime; df | awk '$NF == \"/tmp\" {print $2, $5}'; free --machine docker | grep -c '^Mem:'",
+          "expect": {
+            "exit": 0,
+            "stdout": "- -\n-\n- -\n1\n",
+            "stderr": "free: docker:docker: asleep (free --machine docker reads it)\nuptime: docker:docker: asleep (uptime --machine docker reads it)\ndf: docker:docker: asleep (df /dev/shm reads it)\ndf: docker:docker: asleep (df /tmp reads it)\n"
+          }
+        },
+        {
+          "command": "uptime | grep -c 'load average:'",
+          "expect": {
+            "exit": 0,
+            "stdout": "1\n",
+            "stderr": ""
+          }
+        }
+      ]
+    }
+  ]
+}

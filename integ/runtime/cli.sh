@@ -9,7 +9,7 @@
 # argument.
 #
 # Cases whose steps need the SDK surface (add_machine, rename, s3_put,
-# read_op, profile, wait_job, facade — the last calls ws.vfs directly) or a runner-local
+# read_op, profile, wait_job, pause_box, facade — the last calls ws.vfs directly) or a runner-local
 # test runtime (echobox, named as a string or a mapping, or registered
 # through world.register_runtimes), generated file catalogs, runner-local
 # code policies (world.policies), or non-ram mounts are skipped as sdk-only,
@@ -183,7 +183,7 @@ cli_expressible() {
     and (((.world.policies // []) | length) == 0)
     and (((.world.machines // {}) | to_entries | map(select(.value.runtime == "echobox")) | length) == 0)
     and (((.world.register_runtimes // {}) | length) == 0)
-    and (([(.steps // [])[] | ., (.parallel // [])[]] | map(select(has("add_machine") or has("add_policies") or has("rename") or has("s3_put") or has("read_op") or has("facade") or has("profile") or has("wait_job") or has("handle"))) | length) == 0)
+    and (([(.steps // [])[] | ., (.parallel // [])[]] | map(select(has("add_machine") or has("add_policies") or has("rename") or has("s3_put") or has("read_op") or has("facade") or has("profile") or has("wait_job") or has("pause_box") or has("handle"))) | length) == 0)
   ' >/dev/null <<<"$case_json"
 }
 
