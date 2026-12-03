@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { ScriptedMachine } from '../../../tests/fixtures/machine.ts'
+import { captured, on, ScriptedMachine } from '../../../tests/fixtures/machine.ts'
 import { FakeFiles } from '../../../tests/fixtures/machine_files.ts'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -368,12 +368,20 @@ const NO_CAT_OR_PYTEST = {
 }
 
 /** A workspace whose root is a machine holding its own grep and pytest in
- * /usr/local/bin, with a store at /workspace the machine never saw. */
-async function onMachine(refuse = false): Promise<[Workspace, Spy]> {
-  const dev = new Spy(new FakeFiles({ '/usr/local/bin/grep': 'x', '/usr/local/bin/pytest': 'x' }))
+ * /usr/local/bin, and `files`, with a store at /workspace the machine never
+ * saw. */
+async function onMachine(
+  refuse = false,
+  files: Record<string, string> = {},
+  captures: readonly string[] | null = null,
+): Promise<[Workspace, Spy]> {
+  const held = new Spy(
+    new FakeFiles({ '/usr/local/bin/grep': 'x', '/usr/local/bin/pytest': 'x', ...files }),
+  )
+  const dev = captures === null ? held : captured(held, captures)
   const ws = new Workspace(
     { '/': new MachineVFS({ root: '/' }), '/workspace': new RAMVFS() },
-    { mode: MountMode.WRITE, machines: { dev } },
+    { mode: MountMode.WRITE, ...on(dev) },
   )
   if (refuse) ws.policies.add(NO_CAT_OR_PYTEST)
   await ws.shell(
@@ -470,6 +478,38 @@ describe('command search beside a machine', () => {
     await runIn(ws, 'mkdir off && echo x > off/pytest')
     expect(await runIn(ws, 'PATH=/workspace/off:$PATH pytest -q')).toEqual(['ran\n', '', 0])
     expect(dev.argvs.at(-1)?.slice(-2)).toEqual(['pytest', '-q'])
+    await ws.close()
+  })
+
+  // A name a machine takes by name is the machine's to search for on its own
+  // PATH: a PATH without /usr/bin, where Mirage's python3 is not, still runs
+  // it there.
+  it('leaves a name a machine takes to its own PATH search', async () => {
+    const [ws, dev] = await onMachine(false, { '/tmp/venv/bin/python3': 'x' }, [
+      '@python',
+      '@external',
+    ])
+    expect(await runIn(ws, 'PATH=/tmp/venv/bin python3 -V')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-2)).toEqual(['python3', '-V'])
+    expect(dev.argvs.filter((argv) => argv.join(' ').includes('-maxdepth 0'))).toEqual([])
+    await ws.close()
+  })
+
+  // A folder under /usr/bin that the view leaves to the machine's disk is the
+  // machine's own: it is not searched, and Mirage's grep runs.
+  it('never wakes the machine for its folder under /usr/bin', async () => {
+    const [ws, dev] = await onMachine(false, { '/usr/bin/vendor/grep': 'x' })
+    expect(await runIn(ws, 'PATH=/usr/bin/vendor:/usr/bin grep foo file')).toEqual(['foo\n', '', 0])
+    expect([dev.connects, dev.argvs]).toEqual([0, []])
+    await ws.close()
+  })
+
+  // A relative file the user puts in the shell's table is read where it lies,
+  // on a machine too.
+  it('keeps a relative file hash names on a machine', async () => {
+    const [ws] = await onMachine(false, { '/tmp/d/tool': 'x' })
+    const io = await ws.shell('hash -p ./tool t; hash -t t; t', { cwd: '/tmp/d' })
+    expect([stdoutStr(io), io.exitCode]).toEqual(['./tool\nran\n', 0])
     await ws.close()
   })
 })

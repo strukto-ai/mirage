@@ -24,7 +24,7 @@ from mirage.vfs.machine.config import MachineVFSConfig
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
-from tests.fixtures.machine import ScriptedMachine
+from tests.fixtures.machine import ScriptedMachine, on
 from tests.fixtures.machine_files import FakeFiles
 
 # A script that may run in /data/bin, and one without an execute bit in
@@ -470,18 +470,28 @@ class NoCatOrPytest(Policy):
         return None
 
 
-async def _on_machine(policies=()) -> tuple[Workspace, Spy]:
+async def _on_machine(
+    policies=(), files=None, captures=None
+) -> tuple[Workspace, Spy]:
     """A workspace whose root is a machine holding its own grep and
-    pytest in /usr/local/bin, with a store at /workspace the machine
-    never saw."""
+    pytest in /usr/local/bin, and ``files``, with a store at /workspace
+    the machine never saw."""
     dev = Spy(
-        FakeFiles({"/usr/local/bin/grep": b"x", "/usr/local/bin/pytest": b"x"})
+        FakeFiles(
+            {
+                "/usr/local/bin/grep": b"x",
+                "/usr/local/bin/pytest": b"x",
+                **(files or {}),
+            }
+        )
     )
+    if captures is not None:
+        dev.captures = captures
     ws = Workspace(
         {"/": MachineVFS(MachineVFSConfig(root="/")), "/workspace": RAMVFS()},
         mode=MountMode.WRITE,
-        machines={"dev": dev},
         policies=list(policies),
+        **on(dev),
     )
     await ws.shell(
         "cd /workspace && echo hi > setup.py && echo foo > file"
@@ -597,4 +607,49 @@ async def test_a_file_that_may_not_run_leaves_the_name_to_the_machine():
         0,
     )
     assert dev.argvs[-1][-2:] == ("pytest", "-q")
+    await ws.close()
+
+
+# A name a machine takes by name is the machine's to search for on its
+# own PATH: a PATH without /usr/bin, where Mirage's python3 is not, still
+# runs it there.
+@pytest.mark.asyncio
+async def test_a_name_a_machine_takes_is_its_own_to_find_on_path():
+    ws, dev = await _on_machine(
+        files={"/tmp/venv/bin/python3": b"x"},
+        captures=["@python", "@external"],
+    )
+    assert await _run_in(ws, "PATH=/tmp/venv/bin python3 -V") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-2:] == ("python3", "-V")
+    assert _stats(dev) == []
+    await ws.close()
+
+
+# A folder under /usr/bin that the view leaves to the machine's disk is
+# the machine's own: it is not searched, and Mirage's grep runs.
+@pytest.mark.asyncio
+async def test_a_machine_folder_under_usr_bin_never_wakes_the_machine():
+    ws, dev = await _on_machine(files={"/usr/bin/vendor/grep": b"x"})
+    assert await _run_in(
+        ws, "PATH=/usr/bin/vendor:/usr/bin grep foo file"
+    ) == (
+        "foo\n",
+        "",
+        0,
+    )
+    assert (dev.connects, dev.argvs) == (0, [])
+    await ws.close()
+
+
+# A relative file the user puts in the shell's table is read where it
+# lies, on a machine too.
+@pytest.mark.asyncio
+async def test_a_relative_file_hash_names_on_a_machine_is_kept():
+    ws, dev = await _on_machine(files={"/tmp/d/tool": b"x"})
+    io = await ws.shell("hash -p ./tool t; hash -t t; t", cwd="/tmp/d")
+    assert (await io.stdout_str(), io.exit_code) == ("./tool\nran\n", 0)
     await ws.close()

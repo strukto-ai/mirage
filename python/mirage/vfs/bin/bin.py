@@ -84,7 +84,14 @@ class BinViewVFS(BaseVFS):
             self._leaves is not None and "/" not in name and self._leaves(name)
         )
 
-    def _below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
+    def below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
+        """The mount beneath the view that answers ``path``, and the path
+        on it: for a name the view leaves to it and all under such a name
+        (``/usr/bin/vendor/grep``); None where the view answers itself.
+
+        Args:
+            path (PathSpec): a path on the view.
+        """
         key = path.mount_path.strip("/")
         if self._beneath is None or (
             key and not self.leaves(key.split("/")[0])
@@ -93,7 +100,7 @@ class BinViewVFS(BaseVFS):
         return self._beneath(path.virtual)
 
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        below = self._below(path)
+        below = self.below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:
@@ -124,7 +131,7 @@ class BinViewVFS(BaseVFS):
         return DirListing(rows, partial=listed.partial, window=listed.window)
 
     async def read(self, path: PathSpec) -> ByteSource:
-        below = self._below(path)
+        below = self.below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:
@@ -139,7 +146,7 @@ class BinViewVFS(BaseVFS):
         return await _read(self.accessor, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        below = self._below(path)
+        below = self.below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:

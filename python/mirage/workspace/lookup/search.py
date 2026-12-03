@@ -31,6 +31,7 @@ from mirage.shell.constants import (
 )
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError, resolve_path
+from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -40,8 +41,9 @@ from mirage.workspace.lookup.lookup import (
     lookup,
     program,
 )
+from mirage.workspace.lookup.machine.mounts import path_on_mount
 from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
-from mirage.workspace.mount import MountRegistry
+from mirage.workspace.mount import MountEntry, MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.session import HashedCommand
 from mirage.workspace.session.state import env_snapshot, visible_env
@@ -195,15 +197,19 @@ async def _file_at(
     registry: MountRegistry,
     stat: StatPath,
     links: NamespaceReader | None,
+    pinned: bool = False,
 ) -> FoundFile | None:
     """The file one PATH entry holds under the name, None for none.
 
     A file runs when it carries an execute bit. One whose mount keeps no
     mode reads as ``ls -l`` and ``test -x`` read it, 644, so it runs
-    from PATH once ``chmod +x`` gives it a mode. An entry on a machine's
-    mount holds nothing here: the machine searches its own PATH for the
-    programs it runs, and asking it would wake it for a name Mirage
-    answers from ``/usr/bin``.
+    from PATH once ``chmod +x`` gives it a mode. An entry a machine
+    answers for holds nothing here, its own mount or one the
+    ``/usr/bin`` view shows (``/usr/bin/vendor``): the machine searches
+    its own PATH for the programs it runs, and asking it would wake it
+    for a name Mirage answers from ``/usr/bin``. A file the shell's
+    table names (``hash -p ./tool t``) is the user's own pick, and is
+    read wherever it lies.
 
     Args:
         spelled (str): the entry and the name, as the search spells it.
@@ -211,6 +217,8 @@ async def _file_at(
         registry (MountRegistry): mount registry (the ``/usr/bin`` view).
         stat (StatPath): stats the file as the session sees it.
         links (NamespaceReader | None): the session's links.
+        pinned (bool): a file the shell's table names, read on a
+            machine too.
     """
     target = resolve_path(spelled, session.cwd)
     held = _followed(target, links)
@@ -224,7 +232,7 @@ async def _file_at(
             return None
         return FoundFile(spelled, program=name)
     mount = registry.try_mount_for(held)
-    if mount is None or isinstance(mount.vfs, MachineVFS):
+    if mount is None or (not pinned and _machine_answers(mount, held)):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
@@ -233,6 +241,22 @@ async def _file_at(
         spelled,
         executable=found.mode is not None and bool(found.mode & EXECUTE_BITS),
     )
+
+
+def _machine_answers(mount: MountEntry, held: str) -> bool:
+    """Whether a machine answers for a file: one on a machine's mount,
+    or one the ``/usr/bin`` view leaves to a machine's mount beneath it.
+
+    Args:
+        mount (MountEntry): the mount showing the file.
+        held (str): the file's absolute path, links followed.
+    """
+    vfs = mount.vfs
+    if isinstance(vfs, BinViewVFS):
+        below = vfs.below(path_on_mount(mount, held))
+        if below is not None:
+            vfs = below[0]
+    return isinstance(vfs, MachineVFS)
 
 
 def _followed(target: str, links: NamespaceReader | None) -> str | None:
@@ -285,7 +309,7 @@ async def remembered(
     session.command_hash[name] = replace(hashed, hits=hashed.hits + 1)
     path = hashed.path
     if path.startswith("./") and "/" not in path[2:]:
-        file = await _file_at(path, session, registry, stat, links)
+        file = await _file_at(path, session, registry, stat, links, True)
         return file if file is not None and file.executable else None
     here: str | None = None
     if not posixpath.isabs(path):
@@ -293,7 +317,8 @@ async def remembered(
     elif hashed.past_dot:
         here = f"./{name}"
     if here is not None:
-        file = await _file_at(here, session, registry, stat, links)
+        pinned = not posixpath.isabs(path)
+        file = await _file_at(here, session, registry, stat, links, pinned)
         if file is not None and file.executable:
             return file
     return FoundFile(path, program=_program_at(path, session, registry, links))
@@ -340,8 +365,11 @@ async def on_path(
     program of that name found where PATH reaches ``/usr/bin``, a head
     a run already chose (``pin_head``), or a name nothing on PATH holds
     that a machine may still run, or holds only a file that may not run
-    while a machine takes the name. A file that is Mirage's program under
-    another name (``hash -p /usr/bin/printf p``) runs by its path.
+    while a machine takes the name. A name a machine takes by name
+    (``@python`` takes ``python3``) is the machine's to search for on
+    its own PATH, so a PATH without ``/usr/bin`` leaves it to the
+    machine. A file that is Mirage's program under another name
+    (``hash -p /usr/bin/printf p``) runs by its path.
 
     The shell remembers where it found a name (``hash``, while hashing
     is on) and runs it from there again (``remembered``). A command
@@ -390,11 +418,18 @@ async def on_path(
         path = visible_env(session).get("PATH")
     found = await search_path(name, session, registry, stat, links, path)
     if not found:
+        bindings = (
+            registry.runtime_bindings if routing is None else routing.bindings
+        )
+        if name in bindings and (
+            lookup(name, session, registry, routing) is Consumer.EXTERNAL
+        ):
+            return None
         if program(name, session, registry) is not None:
             return OffPath.MISSING
         return None
     file = found[0]
-    if not file.executable and lookup(name, session, registry) is (
+    if not file.executable and lookup(name, session, registry, routing) is (
         Consumer.EXTERNAL
     ):
         return None

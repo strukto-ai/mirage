@@ -76,7 +76,14 @@ export class BinViewVFS extends BaseVFS {
     return this.leavesName !== null && !name.includes('/') && this.leavesName(name)
   }
 
-  private below(path: PathSpec): readonly [BaseVFS, PathSpec] | null {
+  /**
+   * The mount beneath the view that answers `path`, and the path on it: for
+   * a name the view leaves to it and all under such a name
+   * (`/usr/bin/vendor/grep`); null where the view answers itself.
+   *
+   * @param path a path on the view.
+   */
+  below(path: PathSpec): readonly [BaseVFS, PathSpec] | null {
     const key = stripSlash(path.mountPath)
     if (this.beneath === null || (key !== '' && !this.leaves(key.split('/')[0] ?? ''))) {
       return null

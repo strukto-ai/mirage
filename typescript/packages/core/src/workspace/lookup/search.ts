@@ -24,13 +24,16 @@ import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/cons
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
+import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot, visibleEnv } from '../session/state.ts'
 import { BASH_BUILTINS, KEYWORDS } from './constants.ts'
 import { execs, logger, lookup, program } from './lookup.ts'
+import { pathOnMount } from './machine/mounts.ts'
 import { Consumer, OffPath, type FoundFile } from './types.ts'
 
 const EXECUTE_BITS = 0o111
@@ -139,9 +142,12 @@ function spelled(entry: string, name: string): string {
  * The file one PATH entry holds under the name, null for none. A file runs
  * when it carries an execute bit. One whose mount keeps no mode reads as
  * `ls -l` and `test -x` read it, 644, so it runs from PATH once `chmod +x`
- * gives it a mode. An entry on a machine's mount holds nothing here: the
- * machine searches its own PATH for the programs it runs, and asking it would
- * wake it for a name Mirage answers from `/usr/bin`.
+ * gives it a mode. An entry a machine answers for holds nothing here, its own
+ * mount or one the `/usr/bin` view shows (`/usr/bin/vendor`): the machine
+ * searches its own PATH for the programs it runs, and asking it would wake it
+ * for a name Mirage answers from `/usr/bin`. A file the shell's table names
+ * (`hash -p ./tool t`) is the user's own pick, and is read wherever it lies
+ * (`pinned`). Mirrors Python's `_file_at`.
  */
 async function fileAt(
   spelledAs: string,
@@ -149,6 +155,7 @@ async function fileAt(
   registry: MountRegistry,
   stat: StatPath,
   links: NamespaceLinks | null,
+  pinned = false,
 ): Promise<FoundFile | null> {
   const target = resolvePath(spelledAs, session.cwd)
   const held = followed(target, links)
@@ -161,11 +168,22 @@ async function fileAt(
     return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
   const mount = registry.tryMountFor(held)
-  if (mount === null || mount.vfs instanceof MachineVFS) return null
+  if (mount === null || (!pinned && machineAnswers(mount, held))) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0
   return { path: spelledAs, executable, program: null, pastDot: false }
+}
+
+/**
+ * Whether a machine answers for a file: one on a machine's mount, or one the
+ * `/usr/bin` view leaves to a machine's mount beneath it. Mirrors Python's
+ * `_machine_answers`.
+ */
+function machineAnswers(mount: MountEntry, held: string): boolean {
+  const vfs = mount.vfs
+  const below = vfs instanceof BinViewVFS ? vfs.below(pathOnMount(mount, held)) : null
+  return (below?.[0] ?? vfs) instanceof MachineVFS
 }
 
 /** A path with the session's links followed, null for a link loop. */
@@ -207,14 +225,14 @@ export async function remembered(
   session.commandHash.set(name, { ...hashed, hits: hashed.hits + 1 })
   const path = hashed.path
   if (path.startsWith('./') && !path.slice(2).includes('/')) {
-    const file = await fileAt(path, session, registry, stat, links)
+    const file = await fileAt(path, session, registry, stat, links, true)
     return file?.executable === true ? file : null
   }
   let here: string | null = null
   if (!path.startsWith('/')) here = path.startsWith('./') ? null : `./${path}`
   else if (hashed.pastDot) here = `./${name}`
   if (here !== null) {
-    const file = await fileAt(here, session, registry, stat, links)
+    const file = await fileAt(here, session, registry, stat, links, !path.startsWith('/'))
     if (file?.executable === true) return file
   }
   return {
@@ -269,8 +287,11 @@ export interface OnPathOptions {
  * builtin, Mirage's own program of that name found where PATH reaches
  * `/usr/bin`, a head a run already chose (`pinHead`), or a name nothing on
  * PATH holds that a machine may still run, or holds only a file that may not
- * run while a machine takes the name. A file that is Mirage's program
- * under another name (`hash -p /usr/bin/printf p`) runs by its path.
+ * run while a machine takes the name. A name a machine takes by name
+ * (`@python` takes `python3`) is the machine's to search for on its own PATH,
+ * so a PATH without `/usr/bin` leaves it to the machine. A file that is
+ * Mirage's program under another name (`hash -p /usr/bin/printf p`) runs by
+ * its path.
  *
  * The shell remembers where it found a name (`hash`, while hashing is on)
  * and runs it from there again (`remembered`). A command whose prefix sets
@@ -308,9 +329,18 @@ export async function onPath(
   const found = await searchPath(name, session, registry, stat, links, path)
   const file = found[0]
   if (file === undefined) {
+    const bindings = options.routing?.bindings ?? registry.runtimeBindings
+    if (
+      Object.hasOwn(bindings, name) &&
+      lookup(name, session, registry, options.routing) === Consumer.EXTERNAL
+    ) {
+      return null
+    }
     return program(name, session, registry) !== null ? OffPath.MISSING : null
   }
-  if (!file.executable && lookup(name, session, registry) === Consumer.EXTERNAL) return null
+  if (!file.executable && lookup(name, session, registry, options.routing) === Consumer.EXTERNAL) {
+    return null
+  }
   if (remember && path !== null && path !== '' && file.executable && hashing(session)) {
     session.commandHash.set(name, { path: file.path, hits: 1, pastDot: file.pastDot })
   }
