@@ -137,7 +137,9 @@ describe('openStream', () => {
       stream.close()
     }
     expect(refused).toBeInstanceOf(StreamRefusal)
-    expect((refused as StreamRefusal).output).toEqual(data)
+    // toEqual walks a typed array one element at a time, past the 5 s timeout
+    // for these bytes on a loaded runner.
+    expect(Buffer.compare((refused as StreamRefusal).output, data)).toBe(0)
   })
 
   it('moves matchers off an instance a large search grew', async () => {
