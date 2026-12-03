@@ -21,7 +21,7 @@ import { CommandSpec } from '../../spec/types.ts'
 import { commandClash, flagLeaf, inputsNote, jsonLeaf } from '../source.ts'
 import { CLI, CLIHandler, type CLIVerbFn, type FlagInput } from '../types.ts'
 import { callOperation } from './call.ts'
-import { HELP_LIMIT, NAME, READ_METHODS, SKIPPED_SHOWN } from './constants.ts'
+import { HELP_LIMIT, NAME, READ_METHODS } from './constants.ts'
 
 /**
  * One operation's subcommand, taking one JSON object, or with `flags` one
@@ -51,35 +51,14 @@ export function leaf(
   }
 }
 
-/** The root help's list of operations left out and why, the first `SKIPPED_SHOWN` in the spec's order; null when none was. */
-function notInstalled(skipped: readonly (readonly [string, string])[]): string | null {
-  if (skipped.length === 0) return null
-  const shown = skipped.slice(0, SKIPPED_SHOWN)
-  const width = Math.max(...shown.map(([name]) => name.length))
-  const lines = [
-    'not installed:',
-    ...shown.map(([name, reason]) => `  ${name.padEnd(width)}  ${reason}`),
-  ]
-  if (skipped.length > SKIPPED_SHOWN)
-    lines.push(`  and ${String(skipped.length - SKIPPED_SHOWN)} more`)
-  return lines.join('\n')
-}
-
 /**
  * The CLI a spec's operations become, one subcommand an operation. Throws
- * OpenAPISpecError when two become one subcommand, an argument has no usable
- * option name, or a skipped operation would read as an installed one.
+ * OpenAPISpecError when two become one subcommand, or an argument has no
+ * usable option name.
  */
 export function buildCli(source: OpenAPISource): CLI {
-  const skipped = source.skipped ?? []
-  const names = new Set(source.operations.map((op) => op.name))
   const clash = commandClash(
-    [
-      ...source.operations.map(
-        (op) => [op.operationId ?? `${op.method} ${op.path}`, op.name] as const,
-      ),
-      ...skipped.filter(([name]) => names.has(name)).map(([name]) => [name, name] as const),
-    ],
+    source.operations.map((op) => [op.operationId ?? `${op.method} ${op.path}`, op.name] as const),
     'operation',
   )
   if (clash !== null) throw new OpenAPISpecError(clash)
@@ -88,9 +67,7 @@ export function buildCli(source: OpenAPISource): CLI {
     spec: new CommandSpec({
       name: NAME,
       description: source.title,
-      epilog: [inputsNote(source.flags === true), notInstalled(skipped)]
-        .filter((part) => part !== null)
-        .join('\n\n'),
+      epilog: inputsNote(source.flags === true),
       subcommands: leaves.map(([spec]) => spec),
     }),
     handlers: Object.fromEntries(
@@ -141,6 +118,7 @@ export async function openapiCli(
     validated.tags ?? null,
     validated.operations ?? null,
     validated.baseUrl,
+    validated.unsupported,
   )
   return buildCli({ ...source, flags: validated.flags })
 }

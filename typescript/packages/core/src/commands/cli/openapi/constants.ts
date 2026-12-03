@@ -17,5 +17,3 @@ export const NAME = 'openapi'
 export const HELP_LIMIT = 16384
 /** Methods that change nothing on the service. */
 export const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
-/** Skipped operations the root --help names before "and N more". */
-export const SKIPPED_SHOWN = 20

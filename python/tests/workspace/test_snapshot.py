@@ -13,7 +13,6 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
-import copy
 import importlib.metadata
 import io
 import json
@@ -48,7 +47,6 @@ from mirage.workspace.snapshot import to_state_dict
 from mirage.workspace.snapshot.keys import CLIKey, ScriptKey, StateKey
 from mirage.workspace.snapshot.utils import FORMAT_VERSION
 from tests.fixtures.mcp_server import API_KEY, TITLE, TOKEN, served_mcp
-from tests.fixtures.openapi_server import SPEC as OPENAPI_SPEC
 from tests.fixtures.openapi_server import TITLE as OPENAPI_TITLE
 from tests.fixtures.openapi_server import served_openapi
 
@@ -986,31 +984,6 @@ async def test_copy_rebuilds_a_registered_runtime_by_the_key_it_names():
 
 
 @pytest.mark.asyncio
-async def test_an_openapi_snapshot_keeps_every_skipped_operation(tmp_path):
-    path = tmp_path / "snap.tar"
-    document = copy.deepcopy(OPENAPI_SPEC)
-    for i in range(1, 22):
-        document["paths"][f"/h{i:02}"] = {"get": {}}
-    config = {"spec": "./items.json", "base_url": "http://127.0.0.1:1"}
-    ws = Workspace({"/data": RAMVFS()})
-    ws.register_cli("items", await openapi_cli(config, document), config)
-    await ws.snapshot(str(path))
-    await ws.close()
-    with tarfile.open(path) as tf:
-        entry = json.loads(tf.extractfile("manifest.json").read())[
-            StateKey.CLIS
-        ][0]
-    # The snapshot keeps all 21, though help shows only 20.
-    assert len(entry[CLIKey.OPENAPI]["skipped"]) == 21
-    restored = await Workspace.load(str(path), clis={"items": config})
-    try:
-        helped = await restored.shell("items --help")
-    finally:
-        await restored.close()
-    assert helped.stdout.decode().endswith("  and 1 more\n")
-
-
-@pytest.mark.asyncio
 async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
     path = tmp_path / "snap.tar"
     async with served_openapi() as fake:
@@ -1032,9 +1005,6 @@ async def test_an_openapi_cli_loads_offline_with_its_token_redacted(tmp_path):
             ][0]
         assert entry[CLIKey.CONFIG]["auth"]["token"] == REDACTED_SECRET
         saved = entry[CLIKey.OPENAPI]
-        # Nothing skipped writes no key, so the load below reads a snapshot
-        # without one.
-        assert "skipped" not in saved
         assert saved["title"] == OPENAPI_TITLE
         assert [op["name"] for op in saved["operations"]] == [
             "list-items",

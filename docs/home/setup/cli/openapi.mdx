@@ -7,7 +7,8 @@ description: Install an API an OpenAPI 3 spec describes as one CLI, with Python 
 An OpenAPI 3 spec's operations become one CLI: each operation is a
 subcommand that takes its parameters and body as one flat JSON object.
 An operation without a description, or one the CLI cannot send, is
-skipped and listed in `--help`; a summary alone is not a description.
+left out, and `--help` lists only what installed; a summary alone is not a
+description. `unsupported: refuse` refuses the whole spec instead.
 
 This installs the `licenses` and `meta` parts of GitHub's published spec,
 which need no token:

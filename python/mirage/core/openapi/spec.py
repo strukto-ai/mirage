@@ -16,7 +16,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import unquote
 
 import yaml
@@ -97,6 +97,7 @@ def build_source(
     tags: Sequence[str] | None = None,
     operations: Sequence[str] | None = None,
     base_url: str | None = None,
+    unsupported: Literal["skip", "refuse"] = "skip",
 ) -> OpenAPISource:
     """The operations of an OpenAPI 3 document as commands.
 
@@ -111,16 +112,17 @@ def build_source(
             operationId or command name.
         base_url (str | None): where every call goes; an operation whose
             own servers include it is not left out for naming them.
-
-    An operation that cannot become a command (no description, servers
-    of its own, a body or parameter the CLI cannot send) is left out and
-    listed in ``skipped`` with why.
+        unsupported (Literal["skip", "refuse"]): ``skip`` leaves out an
+            operation that cannot become a command (no description,
+            servers of its own, a body or parameter the CLI cannot send)
+            and logs why; ``refuse`` refuses the spec over it.
 
     Raises:
         OpenAPISpecError: not an OpenAPI 3 document, a selection that is
             empty, unknown or too large, a ``$ref`` outside the document
             or to nothing, an operation named in ``operations`` that
-            cannot become a command, or no selected operation that can.
+            cannot become a command, any that cannot under ``refuse``, or
+            no selected operation that can.
     """
     version = document.get("openapi")
     if not isinstance(version, str) or not version.startswith("3."):
@@ -151,15 +153,20 @@ def build_source(
                 f"operation {name!r} cannot become a command: {made}"
             )
         skipped.append((name, made))
+    problems = ", ".join(f"{name} ({reason})" for name, reason in skipped)
     if not built:
         raise OpenAPISpecError(
-            "no selected operation can become a command: "
-            + ", ".join(f"{name} ({reason})" for name, reason in skipped)
+            "no selected operation can become a command: " + problems
         )
+    if skipped and unsupported == "refuse":
+        raise OpenAPISpecError(
+            "operations that cannot become commands: " + problems
+        )
+    for name, reason in skipped:
+        logger.debug("skipping operation %r: %s", name, reason)
     return OpenAPISource(
         title=str((document.get("info") or {}).get("title") or ""),
         operations=tuple(built),
-        skipped=tuple(skipped),
     )
 
 

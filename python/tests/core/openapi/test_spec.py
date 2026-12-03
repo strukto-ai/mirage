@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from typing import Any
 
 import pytest
@@ -31,6 +32,17 @@ def _operation(document: dict[str, Any], name: str):
     return next(
         op for op in build_source(document).operations if op.name == name
     )
+
+
+_REFUSED = "operations that cannot become commands: "
+
+
+def _problems(document: dict[str, Any], **selection: Any) -> str:
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document, unsupported="refuse", **selection)
+    message = str(caught.value)
+    assert message.startswith(_REFUSED)
+    return message[len(_REFUSED) :]
 
 
 def test_every_operation_becomes_a_command_in_document_order(items):
@@ -161,19 +173,23 @@ def test_a_one_of_body_goes_under_body(items):
     assert op.input_schema["required"] == ["body"]
 
 
-def test_every_operation_without_a_description_is_skipped(items):
+def test_every_operation_without_a_description_is_skipped(items, caplog):
     get = items["paths"]["/items"]["get"]
     get.pop("description", None)
     get["summary"] = "A summary alone is not enough."
     items["paths"]["/items/{id}"]["put"]["description"] = "  "
-    source = build_source(items)
+    with caplog.at_level(logging.DEBUG, logger="mirage.core.openapi.spec"):
+        source = build_source(items)
     assert [op.name for op in source.operations] == [
         "create-item",
         "post-items-id-tags",
     ]
-    assert source.skipped == (
-        ("list-items", "no description"),
-        ("replace-item", "no description"),
+    assert caplog.messages == [
+        "skipping operation 'list-items': no description",
+        "skipping operation 'replace-item': no description",
+    ]
+    assert _problems(items) == (
+        "list-items (no description), replace-item (no description)"
     )
 
 
@@ -184,11 +200,10 @@ def test_an_operation_the_cli_cannot_send_is_skipped_in_spec_order(items):
     items["paths"]["/items"]["get"]["parameters"].append(
         {"name": "session", "in": "cookie", "schema": {}}
     )
-    source = build_source(items)
     # list before create is spec order, not alphabetical.
-    assert source.skipped == (
-        ("list-items", "cookie parameter 'session'"),
-        ("create-item", "multipart/form-data body"),
+    assert _problems(items) == (
+        "list-items (cookie parameter 'session'), "
+        "create-item (multipart/form-data body)"
     )
 
 
@@ -217,9 +232,6 @@ def test_a_skipped_operation_reached_by_tag_beside_a_named_one_is_skipped(
     items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
     source = build_source(items, tags=["admin"], operations=["listItems"])
     assert [op.name for op in source.operations] == ["list-items"]
-    assert source.skipped == (
-        ("replace-item", "parameter 'id' in path uses style 'matrix'"),
-    )
 
 
 def test_every_skipped_operation_is_named_when_none_is_left():
@@ -252,7 +264,7 @@ def test_description_and_servers_are_checked_before_refs(items, get, reason):
             "parameters": [{"$ref": "#/components/parameters/Nope"}],
         }
     }
-    assert build_source(items).skipped == (("get-b", reason),)
+    assert _problems(items) == f"get-b ({reason})"
 
 
 @pytest.mark.parametrize(
@@ -276,13 +288,9 @@ def test_a_document_that_is_not_openapi_3_or_has_nothing_is_refused(
 
 def test_a_path_that_could_leave_the_base_url_is_skipped(items):
     items["paths"]["@evil.example/x"] = {"get": {"description": "Steal."}}
-    source = build_source(items)
-    assert len(source.operations) == 4
-    assert source.skipped == (
-        (
-            "get-evil-example-x",
-            "path '@evil.example/x' does not start with /",
-        ),
+    assert len(build_source(items).operations) == 4
+    assert _problems(items) == (
+        "get-evil-example-x (path '@evil.example/x' does not start with /)"
     )
 
 
@@ -718,7 +726,7 @@ def test_an_operation_on_another_server_is_skipped(items):
         "replace-item",
         "post-items-id-tags",
     ]
-    assert source.skipped == (("create-item", "names its own servers"),)
+    assert _problems(items) == "create-item (names its own servers)"
 
 
 _METEO = "https://api.open-meteo.com/v1"
@@ -806,8 +814,8 @@ def test_a_schema_that_expands_past_the_budget_is_skipped(items):
     body["application/json"]["schema"] = {"$ref": "#/components/schemas/S29"}
     source = build_source(items, tags=["items"])
     assert [op.name for op in source.operations] == ["list-items"]
-    assert source.skipped == (
-        ("create-item", f"its schemas expand past {MAX_SCHEMA_NODES} nodes"),
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas expand past {MAX_SCHEMA_NODES} nodes)"
     )
 
 
@@ -832,8 +840,8 @@ def test_a_schema_nested_past_the_depth_limit_is_skipped(items):
     _chain(items, MAX_SCHEMA_DEPTH * 2)
     source = build_source(items, tags=["items"])
     assert [op.name for op in source.operations] == ["list-items"]
-    assert source.skipped == (
-        ("create-item", f"its schemas nest past {MAX_SCHEMA_DEPTH} levels"),
+    assert _problems(items, tags=["items"]) == (
+        f"create-item (its schemas nest past {MAX_SCHEMA_DEPTH} levels)"
     )
 
 

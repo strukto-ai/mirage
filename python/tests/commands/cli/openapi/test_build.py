@@ -13,15 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import copy
-from dataclasses import replace
 
 import pytest
 
 from mirage.commands.cli.openapi import build_cli, openapi_cli
-from mirage.commands.cli.source import inputs_note
 from mirage.core.openapi.errors import OpenAPISpecError
 from mirage.core.openapi.spec import build_source
-from mirage.core.openapi.types import OpenAPISource
 from tests.fixtures.openapi_server import SPEC, TITLE, served_openapi
 
 
@@ -68,70 +65,6 @@ def test_operations_without_an_id_are_named_by_method_and_path():
     )
 
 
-@pytest.mark.parametrize(
-    "skipped, epilog",
-    [
-        ((), None),
-        (
-            (
-                ("post-a-very-long-name", "names its own servers"),
-                ("get-health", "no description"),
-            ),
-            "not installed:\n"
-            "  post-a-very-long-name  names its own servers\n"
-            "  get-health             no description",
-        ),
-        (
-            tuple((f"op-{i:02}", "r") for i in range(1, 21))
-            + (("op-21-is-the-longest-name", "r"),),
-            "not installed:\n"
-            + "".join(f"  op-{i:02}  r\n" for i in range(1, 21))
-            + "  and 1 more",
-        ),
-    ],
-)
-def test_skipped_operations_are_listed_after_the_commands(skipped, epilog):
-    cli = build_cli(replace(build_source(SPEC), skipped=skipped))
-    # The table follows the line on how subcommands take their arguments.
-    assert cli.spec.epilog == "\n\n".join(
-        part for part in (inputs_note(False), epilog) if part
-    )
-
-
-def test_a_source_frozen_before_skipped_existed_builds():
-    source = build_source(SPEC)
-    cli = build_cli(OpenAPISource(source.title, source.operations))
-    assert cli.spec.epilog == inputs_note(False)
-
-
-@pytest.mark.parametrize(
-    "extra, refusal",
-    [
-        (
-            {"/extra": {"get": {"operationId": "create-item"}}},
-            "operations 'createItem' and 'create-item' both become "
-            "'create-item'",
-        ),
-        (
-            {
-                "/x1": {"get": {"operationId": "get-x"}},
-                "/x2": {"get": {"operationId": "get-x"}},
-            },
-            None,
-        ),
-    ],
-)
-def test_a_skipped_name_that_meets_a_command_is_refused(extra, refusal):
-    spec = copy.deepcopy(SPEC)
-    spec["paths"].update(extra)
-    if refusal is None:
-        assert build_cli(build_source(spec)).spec.subcommands
-        return
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_cli(build_source(spec))
-    assert str(caught.value) == refusal
-
-
 @pytest.mark.asyncio
 async def test_the_spec_is_read_from_its_url():
     async with served_openapi() as fake:
@@ -160,13 +93,33 @@ async def test_a_given_document_is_used_as_is():
 
 
 @pytest.mark.asyncio
-async def test_openapi_cli_passes_base_url_to_the_servers_check():
+@pytest.mark.parametrize(
+    "unsupported, refusal",
+    [
+        ({}, None),
+        (
+            {"unsupported": "refuse"},
+            "operations that cannot become commands: get-health (no "
+            "description)",
+        ),
+    ],
+)
+async def test_openapi_cli_passes_base_url_and_unsupported(
+    unsupported, refusal
+):
     url = "https://api.open-meteo.com/v1"
     get = {"operationId": "getForecast", "description": "s"}
     get["servers"] = [{"url": url}]
-    document = {"openapi": "3.0.0", "paths": {"/forecast": {"get": get}}}
-    cli = await openapi_cli({"spec": "./m.json", "base_url": url}, document)
-    assert [leaf.name for leaf in cli.spec.subcommands] == ["get-forecast"]
+    paths = {"/forecast": {"get": get}, "/health": {"get": {}}}
+    document = {"openapi": "3.0.0", "paths": paths}
+    config = {"spec": "./m.json", "base_url": url, **unsupported}
+    if refusal is None:
+        cli = await openapi_cli(config, document)
+        assert [leaf.name for leaf in cli.spec.subcommands] == ["get-forecast"]
+        return
+    with pytest.raises(OpenAPISpecError) as caught:
+        await openapi_cli(config, document)
+    assert str(caught.value) == refusal
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ import { parse } from 'yaml'
 import { MAX_OPERATIONS, MAX_SCHEMA_DEPTH, MAX_SCHEMA_NODES } from './constants.ts'
 import { OpenAPISpecError } from './errors.ts'
 import { requestOf } from './request.ts'
-import { buildSource, commandName, loadDocument } from './spec.ts'
+import { buildSource, commandName, loadDocument, logger } from './spec.ts'
 import type { OpenAPIOperation } from './types.ts'
 
 type Doc = Record<string, unknown>
@@ -183,6 +183,14 @@ function refusal(run: () => unknown): string {
   throw new Error('not refused')
 }
 
+const REFUSED = 'operations that cannot become commands: '
+
+function problems(doc: Doc, tags: readonly string[] | null = null): string {
+  const message = refusal(() => buildSource(doc, tags, null, null, 'refuse'))
+  expect(message.startsWith(REFUSED)).toBe(true)
+  return message.slice(REFUSED.length)
+}
+
 describe('buildSource', () => {
   it('makes every operation a command in document order', () => {
     const source = buildSource(items())
@@ -312,12 +320,19 @@ describe('buildSource', () => {
     delete get.description
     get.summary = 'A summary alone is not enough.'
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
-    const source = buildSource(doc)
-    expect(source.operations.map((op) => op.name)).toEqual(['create-item', 'post-items-id-tags'])
-    expect(source.skipped).toEqual([
-      ['list-items', 'no description'],
-      ['replace-item', 'no description'],
+    const debug = vi.fn()
+    logger.debug = debug
+    try {
+      const source = buildSource(doc)
+      expect(source.operations.map((op) => op.name)).toEqual(['create-item', 'post-items-id-tags'])
+    } finally {
+      delete logger.debug
+    }
+    expect(debug.mock.calls).toEqual([
+      ["skipping operation 'list-items': no description"],
+      ["skipping operation 'replace-item': no description"],
     ])
+    expect(problems(doc)).toBe('list-items (no description), replace-item (no description)')
   })
 
   it('skips an operation the CLI cannot send, in spec order', () => {
@@ -328,10 +343,9 @@ describe('buildSource', () => {
     const params = at(doc, 'paths', '/items', 'get').parameters as unknown[]
     params.push({ name: 'session', in: 'cookie', schema: {} })
     // list before create is spec order, not alphabetical.
-    expect(buildSource(doc).skipped).toEqual([
-      ['list-items', "cookie parameter 'session'"],
-      ['create-item', 'multipart/form-data body'],
-    ])
+    expect(problems(doc)).toBe(
+      "list-items (cookie parameter 'session'), create-item (multipart/form-data body)",
+    )
   })
 
   it.each([
@@ -356,7 +370,6 @@ describe('buildSource', () => {
     param.style = 'matrix'
     const source = buildSource(doc, ['admin'], ['listItems'])
     expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
-    expect(source.skipped).toEqual([['replace-item', "parameter 'id' in path uses style 'matrix'"]])
   })
 
   it('names every skipped operation when none is left', () => {
@@ -374,7 +387,7 @@ describe('buildSource', () => {
     at(doc, 'paths')['/b'] = {
       get: { ...get, parameters: [{ $ref: '#/components/parameters/Nope' }] },
     }
-    expect(buildSource(doc).skipped).toEqual([['get-b', reason]])
+    expect(problems(doc)).toBe(`get-b (${reason})`)
   })
 
   it.each([
@@ -388,11 +401,8 @@ describe('buildSource', () => {
   it('skips a path that could leave the base URL', () => {
     const doc = items()
     at(doc, 'paths')['@evil.example/x'] = { get: { description: 'Steal.' } }
-    const source = buildSource(doc)
-    expect(source.operations).toHaveLength(4)
-    expect(source.skipped).toEqual([
-      ['get-evil-example-x', "path '@evil.example/x' does not start with /"],
-    ])
+    expect(buildSource(doc).operations).toHaveLength(4)
+    expect(problems(doc)).toBe("get-evil-example-x (path '@evil.example/x' does not start with /)")
   })
 
   it('refuses an external ref', () => {
@@ -761,7 +771,7 @@ describe('servers', () => {
       'replace-item',
       'post-items-id-tags',
     ])
-    expect(source.skipped).toEqual([['create-item', 'names its own servers']])
+    expect(problems(doc)).toBe('create-item (names its own servers)')
   })
 })
 
@@ -824,9 +834,9 @@ describe('review round 6', () => {
     }
     const source = buildSource(doc, ['items'])
     expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
-    expect(source.skipped).toEqual([
-      ['create-item', `its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`],
-    ])
+    expect(problems(doc, ['items'])).toBe(
+      `create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
+    )
   })
 
   it('builds a schema nested within the depth limit', () => {
@@ -840,9 +850,9 @@ describe('review round 6', () => {
     chain(doc, MAX_SCHEMA_DEPTH * 2)
     const source = buildSource(doc, ['items'])
     expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
-    expect(source.skipped).toEqual([
-      ['create-item', `its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`],
-    ])
+    expect(problems(doc, ['items'])).toBe(
+      `create-item (its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels)`,
+    )
   })
 
   it('puts a composed body under body', () => {

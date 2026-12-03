@@ -381,6 +381,13 @@ function factsDump(): Record<string, unknown> {
   return { declared, lines }
 }
 
+// An enum field's values, under any default or optional wrapper.
+function valuesOf(type: object): { values?: unknown } {
+  if ('options' in type) return { values: type.options }
+  const inner = (type as { def?: { innerType?: object } }).def?.innerType
+  return inner === undefined ? {} : valuesOf(inner)
+}
+
 // A `cli: mcp` or `cli: openapi` config's fields per model, snake-cased as
 // YAML spells them; mirrors `_cli_config` in gen_specs.py.
 function cliConfig(
@@ -394,7 +401,7 @@ function cliConfig(
           field.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`),
           {
             required: !type.isOptional(),
-            ...('options' in type ? { values: type.options } : {}),
+            ...valuesOf(type),
           },
         ]),
       ),
