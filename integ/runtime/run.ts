@@ -1944,14 +1944,16 @@ function standsAlone(testCase: Case): boolean {
  * Whether this driver runs the case. Alone, it runs every case. Beside
  * others, the first to make the case's directory in the folder they share
  * does, and a helper asks only for a case that stands alone, which leaves
- * the rest to the driver it helps, one at a time as before. Mirrors run.py
+ * the rest to the driver it helps, one at a time as before. The directory
+ * carries the case's place in its suite, since a suite may list one id
+ * twice (policy/cached_reads does) and each still runs. Mirrors run.py
  * `_claim`.
  */
-function claim(suite: string, testCase: Case): boolean {
+function claim(suite: string, place: number, testCase: Case): boolean {
   if (CLAIMS === '') return true
   if (HELPER && !standsAlone(testCase)) return false
   try {
-    mkdirSync(join(CLAIMS, encodeURIComponent(`${suite}/${testCase.id}`)))
+    mkdirSync(join(CLAIMS, encodeURIComponent(`${suite}/${String(place)}/${testCase.id}`)))
     return true
   } catch (err) {
     if ((err as { code?: string }).code === 'EEXIST') return false
@@ -2096,11 +2098,11 @@ async function main(): Promise<number> {
       }
       continue
     }
-    for (const listed of suite.cases) {
+    for (const [place, listed] of suite.cases.entries()) {
       const hosts = listed.hosts ?? ['python', 'typescript']
       if (!hosts.includes(HOST)) continue
       for (const testCase of variants(listed)) {
-        if (!claim(name, testCase)) continue
+        if (!claim(name, place, testCase)) continue
         const unmetCase = (testCase.requires ?? []).filter((r) => !requirementMet(r))
         if (unmetCase.length > 0) {
           if (strict && testCase.optional !== true) {
