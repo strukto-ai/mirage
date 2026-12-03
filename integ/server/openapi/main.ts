@@ -30,6 +30,13 @@ const SPEC = {
         description: 'List the items.',
         parameters: [
           { name: 'limit', in: 'query', description: 'How many.', schema: { type: 'integer' } },
+          {
+            name: 'tags',
+            in: 'query',
+            description: 'Tags, joined by commas.',
+            explode: false,
+            schema: { type: 'array', items: { type: 'string' } },
+          },
           { name: 'X-Trace', in: 'header', description: 'A trace id.', schema: { type: 'string' } },
         ],
       },
@@ -102,7 +109,8 @@ function authorized(req: IncomingMessage): boolean {
   return req.headers.authorization === `Bearer ${TOKEN}` || req.headers['x-api-key'] === TOKEN
 }
 
-// Every call answers with what it received; a name `missing` answers 404.
+// Every call answers with what it received, its query and Content-Type as
+// sent; a name `missing` answers 404, a name `gone` 404 with no body.
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = req.url ?? '/'
   const cut = raw.indexOf('?')
@@ -118,13 +126,17 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   const seen = {
     method: req.method ?? '',
     path,
-    query: [...new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1))],
+    query: cut === -1 ? '' : raw.slice(cut + 1),
     trace: req.headers['x-trace'] ?? null,
-    type: (req.headers['content-type'] ?? '').split(';')[0] ?? '',
+    type: req.headers['content-type'] ?? '',
     body: await body(req),
   }
   if (/\/missing(\/|$)/.test(path)) {
     res.writeHead(404).end('{"error":"no such item"}')
+    return
+  }
+  if (/\/gone(\/|$)/.test(path)) {
+    res.writeHead(404).end()
     return
   }
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(seen))
