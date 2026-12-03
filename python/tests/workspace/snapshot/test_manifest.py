@@ -15,15 +15,18 @@
 import io
 from typing import Any
 
+import pytest
+
 from mirage.workspace.snapshot.keys import CacheKey, JobKey, MountKey, StateKey
 from mirage.workspace.snapshot.manifest import split_manifest_and_blobs
 from mirage.workspace.snapshot.tar_io import read_tar, write_tar
-from mirage.workspace.snapshot.utils import BLOB_REF_KEY
+from mirage.workspace.snapshot.utils import BLOB_REF_KEY, FORMAT_VERSION
 
 
-def _state() -> dict[str, Any]:
+@pytest.fixture(params=[2, FORMAT_VERSION])
+def state(request: pytest.FixtureRequest) -> dict[str, Any]:
     return {
-        StateKey.VERSION: 2,
+        StateKey.VERSION: request.param,
         StateKey.MIRAGE_VERSION: "0.0.0",
         StateKey.DEFAULT_SESSION_ID: "s1",
         StateKey.SESSIONS: [],
@@ -37,12 +40,11 @@ def _state() -> dict[str, Any]:
     }
 
 
-def test_a_key_the_splitter_never_heard_of_rides_through():
+def test_a_key_the_splitter_never_heard_of_rides_through(state):
     # The regression guard for the whole bug class: state grows a key,
     # nobody touches manifest.py, and a tar snapshot still carries it.
     # An allowlist dropped such a key silently, with every in-memory
     # snapshot test still green (they never pass through here).
-    state = _state()
     state["future_thing"] = {"a": 1, "b": ["c"]}
 
     manifest, blobs = split_manifest_and_blobs(state)
@@ -54,8 +56,8 @@ def test_a_key_the_splitter_never_heard_of_rides_through():
     assert read_tar(buf)["future_thing"] == {"a": 1, "b": ["c"]}
 
 
-def test_known_keys_keep_their_captured_values():
-    state = _state()
+def test_known_keys_keep_their_captured_values(state):
+    version = state[StateKey.VERSION]
     state[StateKey.CLIS] = [{"name": "pager", "spec": "pager", "config": None}]
     state[StateKey.NODES] = {"/a": {"target": "/b"}}
     state[StateKey.FINGERPRINTS] = [{"path": "/a", "mount_prefix": "/"}]
@@ -67,12 +69,11 @@ def test_known_keys_keep_their_captured_values():
     assert manifest[StateKey.NODES] == state[StateKey.NODES]
     assert manifest[StateKey.FINGERPRINTS] == state[StateKey.FINGERPRINTS]
     assert manifest[StateKey.LIVE_ONLY_MOUNTS] == ["/gmail"]
-    assert manifest[StateKey.VERSION] == 2
+    assert manifest[StateKey.VERSION] == version
     assert manifest[StateKey.SESSIONS] == []
 
 
-def test_cache_entry_bytes_become_a_blob_reference():
-    state = _state()
+def test_cache_entry_bytes_become_a_blob_reference(state):
     state[StateKey.CACHE][CacheKey.ENTRIES] = [
         {"key": "/a", CacheKey.DATA: b"hello"}
     ]
@@ -86,8 +87,7 @@ def test_cache_entry_bytes_become_a_blob_reference():
     assert manifest[StateKey.CACHE][CacheKey.LIMIT] == 10
 
 
-def test_job_streams_become_blob_references_and_empty_becomes_text():
-    state = _state()
+def test_job_streams_become_blob_references_and_empty_becomes_text(state):
     state[StateKey.JOBS] = [
         {
             JobKey.ID: 1,
@@ -103,8 +103,7 @@ def test_job_streams_become_blob_references_and_empty_becomes_text():
     assert job[JobKey.STDERR] == ""
 
 
-def test_mount_vfs_state_is_rewritten_not_passed_through():
-    state = _state()
+def test_mount_vfs_state_is_rewritten_not_passed_through(state):
     state[StateKey.MOUNTS] = [
         {
             MountKey.INDEX: 0,
@@ -122,24 +121,33 @@ def test_mount_vfs_state_is_rewritten_not_passed_through():
     assert blobs[files["/a.txt"][BLOB_REF_KEY]] == b"hi"
 
 
-def test_sql_mount_bytes_round_trip_through_the_archive():
-    state = _state()
+@pytest.mark.parametrize(
+    ("kind", "directory", "prefix"),
+    [("ram", "files", "/m"), ("redis", "data", "/r"), ("sql", "files", "/s")],
+)
+def test_mount_bytes_round_trip_through_numbered_blobs(
+    state, kind, directory, prefix
+):
+    files = {"/a.txt": f"{kind} body".encode(), "/sub/empty": b""}
     state[StateKey.MOUNTS] = [
         {
             MountKey.INDEX: 0,
-            MountKey.PREFIX: "/s",
+            MountKey.PREFIX: prefix,
             MountKey.VFS_STATE: {
-                "type": "sql",
-                "files": {"/a.txt": b"sql body"},
-                "dirs": ["/"],
+                "type": kind,
+                "files": files,
+                "dirs": ["/", "/sub"],
             },
         }
     ]
 
     manifest, blobs = split_manifest_and_blobs(state)
+    assert blobs == {
+        f"mounts/0/{directory}/0.bin": files["/a.txt"],
+        f"mounts/0/{directory}/1.bin": b"",
+    }
     buf = io.BytesIO()
     write_tar(buf, manifest, blobs)
     buf.seek(0)
 
-    restored = read_tar(buf)[StateKey.MOUNTS][0][MountKey.VFS_STATE]
-    assert restored["files"] == {"/a.txt": b"sql body"}
+    assert read_tar(buf)[StateKey.MOUNTS] == state[StateKey.MOUNTS]

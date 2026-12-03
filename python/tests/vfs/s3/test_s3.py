@@ -27,6 +27,21 @@ async def test_a_read_of_the_mount_root_is_a_directory():
         await S3VFS(S3Config(bucket="b")).read(root)
 
 
+def test_s3_client_kwargs_support_path_style_and_session_token():
+    config = S3Config(
+        bucket="my-bucket",
+        region="us-west-2",
+        endpoint_url="https://example.com",
+        aws_access_key_id="access-key",
+        aws_secret_access_key="secret-key",
+        aws_session_token="session-token",
+        path_style=True,
+    )
+    kwargs = _client_kwargs(config)
+    assert kwargs["aws_session_token"] == "session-token"
+    assert kwargs["config"].s3 == {"addressing_style": "path"}
+
+
 def test_s3_client_kwargs_route_through_proxy():
     config = S3Config(
         bucket="b", proxy="http://proxy-user:proxy-secret@localhost:8080"

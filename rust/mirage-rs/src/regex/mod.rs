@@ -15,6 +15,7 @@ use regex_syntax::hir::Hir;
 use self::backtrack::splits_char;
 pub(crate) use self::backtrack::unit_at;
 use self::backtrack::{Program, Scratch, Shape};
+pub(crate) use self::class::unicode_set;
 use self::hir::Lower;
 use self::parse::has_raw_byte;
 use self::parse::{Ast, Dialect, TOO_BIG};

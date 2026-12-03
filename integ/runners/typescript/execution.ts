@@ -87,6 +87,15 @@ export interface Case {
   _source?: string
 }
 
+export interface CaseFile {
+  targets?: string[]
+  cases: (Omit<Case, 'targets'> & { targets?: string[] })[]
+}
+
+export function casesOf(file: CaseFile): Case[] {
+  return file.cases.map((c) => ({ targets: file.targets ?? [], ...c }))
+}
+
 export type ScenarioStep =
   | {
       mutate:

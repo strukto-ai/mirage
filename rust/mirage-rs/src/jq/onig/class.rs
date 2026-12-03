@@ -3,10 +3,10 @@
 use std::cmp::Ordering;
 use std::sync::OnceLock;
 
-use regex_syntax::ParserBuilder;
-use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, HirKind};
+use regex_syntax::hir::{ClassUnicode, ClassUnicodeRange};
 
 use crate::generated::unicode_blocks::BLOCKS;
+use crate::regex::unicode_set;
 
 /// The characters a class, `\w` or a caseless literal matches.
 pub(super) type Set = ClassUnicode;
@@ -48,17 +48,8 @@ pub(super) const CTYPES: [(&str, Ctype); 14] = [
     ("ascii", Ctype::Ascii),
 ];
 
-/// A Unicode property regex-syntax resolves, as `\p{...}` spells it.
-fn unicode(pattern: &str) -> Option<Set> {
-    let hir = ParserBuilder::new().build().parse(pattern).ok()?;
-    match hir.into_kind() {
-        HirKind::Class(Class::Unicode(set)) => Some(set),
-        _ => None,
-    }
-}
-
 fn known(pattern: &str) -> Set {
-    unicode(pattern).unwrap_or_else(|| unreachable!("regex-syntax knows {pattern}"))
+    unicode_set(pattern).unwrap_or_else(|| unreachable!("regex-syntax knows {pattern}"))
 }
 
 pub(super) fn single(c: char) -> Set {
@@ -166,12 +157,12 @@ pub(super) fn property(name: &str) -> Option<Set> {
     }
     match loose.as_str() {
         "any" => Some(negate(Set::empty())),
-        "assigned" => unicode(r"\P{Cn}"),
-        "l&" => unicode(r"\p{LC}"),
+        "assigned" => unicode_set(r"\P{Cn}"),
+        "l&" => unicode_set(r"\p{LC}"),
         "innoblock" => Some(negate(blocks())),
-        _ => unicode(&format!(r"\p{{gc={loose}}}"))
-            .or_else(|| unicode(&format!(r"\p{{sc={loose}}}")))
-            .or_else(|| unicode(&format!(r"\p{{{loose}}}")))
+        _ => unicode_set(&format!(r"\p{{gc={loose}}}"))
+            .or_else(|| unicode_set(&format!(r"\p{{sc={loose}}}")))
+            .or_else(|| unicode_set(&format!(r"\p{{{loose}}}")))
             .or_else(|| block(&loose)),
     }
 }

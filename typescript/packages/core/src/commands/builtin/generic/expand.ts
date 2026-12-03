@@ -41,13 +41,27 @@ export async function expandGeneric(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<CommandFnResult> {
-  stream = stdinStream(stream, ctx.stdin)
   const parsed = parseFlags(ctx.flags)
+  return convertTabs('expand', parsed.tabs, paths, ctx, stream, {
+    initial_only: parsed.initialOnly,
+  })
+}
+
+/** Run one tab conversion across the input files in operand order. */
+export async function convertTabs(
+  command: 'expand' | 'unexpand',
+  tabs: readonly string[],
+  paths: PathSpec[],
+  ctx: Context,
+  stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  options: { initial_only: boolean } | { all: boolean },
+): Promise<CommandFnResult> {
+  stream = stdinStream(stream, ctx.stdin)
   let engine
   try {
-    engine = await openStream('expand', {
-      tabs: parsed.tabs.map((tab) => byteView(tab)),
-      initial_only: parsed.initialOnly,
+    engine = await openStream(command, {
+      tabs: tabs.map((tab) => byteView(tab)),
+      ...options,
     })
   } catch (error) {
     if (!(error instanceof StreamRefusal)) throw error
@@ -57,7 +71,7 @@ export async function expandGeneric(
     ]
   }
   const io = new IOResult()
-  const sources = paths.map((p) => reportedStream(stream(p), io, p, 'expand'))
+  const sources = paths.map((p) => reportedStream(stream(p), io, p, command))
   const source = paths.length > 0 ? asyncChain(sources) : (ctx.stdin ?? new Uint8Array())
   return [streamOutput(engine, source, ctx.signal), io]
 }

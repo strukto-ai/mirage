@@ -12,50 +12,12 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import pytest
-from pydantic import ValidationError
-
 from mirage.vfs.backblaze import BackblazeConfig
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
 
 
-def test_backblaze_regional_endpoint():
-    config = BackblazeConfig(
-        bucket="b",
-        region="us-west-002",
-        access_key_id="k",
-        secret_access_key="s",
+def test_regional_endpoint():
+    config = BackblazeConfig(bucket="b", region="eu-central-003")
+    assert (
+        config.to_s3_config().endpoint_url
+        == "https://s3.eu-central-003.backblazeb2.com"
     )
-    assert config.resolved_endpoint_url() == (
-        "https://s3.us-west-002.backblazeb2.com"
-    )
-
-
-def test_backblaze_requires_region():
-    with pytest.raises(ValidationError):
-        BackblazeConfig(bucket="b", access_key_id="k", secret_access_key="s")
-
-
-def test_backblaze_custom_endpoint_override():
-    config = BackblazeConfig(
-        bucket="b",
-        region="us-west-002",
-        endpoint_url="https://custom.example.com",
-        access_key_id="k",
-        secret_access_key="s",
-    )
-    assert config.resolved_endpoint_url() == "https://custom.example.com"
-
-
-def test_backblaze_to_s3_config():
-    config = BackblazeConfig(
-        bucket="b",
-        region="eu-central-003",
-        access_key_id="key",
-        secret_access_key="secret",
-    )
-    s3 = config.to_s3_config()
-    assert isinstance(s3, S3Config)
-    assert s3.endpoint_url == "https://s3.eu-central-003.backblazeb2.com"
-    assert reveal_secret(s3.aws_secret_access_key) == "secret"

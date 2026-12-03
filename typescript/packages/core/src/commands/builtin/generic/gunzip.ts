@@ -13,8 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import type { ByteSource } from '../../../io/types.ts'
-import type { FlagView } from '../../spec/flag_view.ts'
-import { LineFacts, type PathSpec, type ReaddirFn, type StatFn } from '../../../types.ts'
+import type { PathSpec, ReaddirFn, StatFn } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import type { SetAttrsFn } from './decompress.ts'
 import { gzipGeneric } from './gzip.ts'
@@ -34,11 +33,4 @@ export async function gunzipGeneric(
   return gzipGeneric(paths, ctx, stream, write, unlink, stat, readdir, setAttrs, 'gunzip')
 }
 
-/** A gunzip line replaces its file operands unless `-c`, `-t` or `-l`.
- * Mirrors Python's `facts`. */
-export function facts(fl: FlagView, operands: readonly (string | PathSpec)[]): LineFacts {
-  return new LineFacts({
-    writes: operands.length > 0 && !['stdout', 'test', 'list'].some((n) => fl.asBool(n)),
-    readsSubtree: fl.asBool('recursive'),
-  })
-}
+export { facts } from './gzip.ts'

@@ -1,0 +1,1025 @@
+{
+  "_note": [
+    "Expectations were pinned against GNU bash 5.2.37 on debian:stable-slim.",
+    "Mirage lists associative arrays in sorted key order and prints an empty declared array as declare -A m=().",
+    "The jobs cases use Mirage's job listing and process IDs. The -s option lists no stopped jobs.",
+    "For indexed_default_neg_out, Bash also warns about the read of the out-of-range subscript."
+  ],
+  "cases": [
+    {
+      "id": "elements_and_count",
+      "command": "declare -A m; m[alpha]=1; m[beta]=2; echo \"${m[alpha]}|${m[beta]}|${#m[@]}\"",
+      "stdout": "1|2|2\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "declare_p_sorted_trailing_space",
+      "command": "declare -A m=([b]=2 [a]=1); declare -p m",
+      "stdout": "declare -A m=([a]=\"1\" [b]=\"2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "empty_literal_renders_parens",
+      "command": "declare -A m=(); declare -p m",
+      "stdout": "declare -A m=()\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "pairs_literal",
+      "command": "declare -A m=(k1 v1 k2 v2); declare -p m",
+      "stdout": "declare -A m=([k1]=\"v1\" [k2]=\"v2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "pairs_odd_tail_empty",
+      "command": "declare -A m=(k1 v1 k2); declare -p m",
+      "stdout": "declare -A m=([k1]=\"v1\" [k2]=\"\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "keyed_literal_refuses_plain_words",
+      "command": "declare -A m=([a]=1 b 2); declare -p m",
+      "stdout": "declare -A m=([a]=\"1\" )\n",
+      "stderr": "bash: line 1: m: 'b': must use subscript when assigning associative array\nbash: line 1: m: '2': must use subscript when assigning associative array\n",
+      "exit": 0
+    },
+    {
+      "id": "splat_and_keys_sorted",
+      "command": "declare -A m=([c]=3 [a]=1 [b]=2); echo \"${m[@]}\"; echo \"${!m[@]}\"",
+      "stdout": "1 2 3\na b c\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "key_is_not_arithmetic",
+      "command": "declare -A m=([2]=two); a=(zero one TWO); echo \"|${m[1+1]}|${a[1+1]}|\"",
+      "stdout": "||TWO|\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "dollar_key_expands",
+      "command": "k=alpha; declare -A m; m[$k]=v; echo \"${m[alpha]}|${m[$k]}\"",
+      "stdout": "v|v\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "quoted_key_unquotes",
+      "command": "declare -A m; m[\"qk\"]=v; declare -p m",
+      "stdout": "declare -A m=([qk]=\"v\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "key_with_space_kept_verbatim",
+      "command": "declare -A m; m[two words]=v; echo \"${m[two words]}\"; declare -p m",
+      "stdout": "v\ndeclare -A m=([\"two words\"]=\"v\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "element_append",
+      "command": "declare -A m; m[k]=ab; m[k]+=cd; echo \"${m[k]}\"",
+      "stdout": "abcd\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "literal_append_merges_last_wins",
+      "command": "declare -A m=([a]=1); m+=([b]=2 [a]=9); declare -p m",
+      "stdout": "declare -A m=([a]=\"9\" [b]=\"2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "whole_assign_replaces",
+      "command": "declare -A m=([a]=1); m=([b]=2); declare -p m",
+      "stdout": "declare -A m=([b]=\"2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "scalar_assign_is_key_zero",
+      "command": "declare -A m=([a]=1); m=x; declare -p m",
+      "stdout": "declare -A m=([0]=\"x\" [a]=\"1\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_scalar_assign_keeps_tail",
+      "command": "a=(1 2); a=x; declare -p a",
+      "stdout": "declare -a a=([0]=\"x\" [1]=\"2\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "unset_element",
+      "command": "declare -A m=([a]=1 [b]=2); unset \"m[a]\"; declare -p m",
+      "stdout": "declare -A m=([b]=\"2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "unset_missing_element_quiet",
+      "command": "declare -A m=([a]=1); unset \"m[zz]\"; echo $?; declare -p m",
+      "stdout": "0\ndeclare -A m=([a]=\"1\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "unset_at_is_noop",
+      "command": "declare -A m=([a]=1 [b]=2); unset \"m[@]\"; declare -p m",
+      "stdout": "declare -A m=([a]=\"1\" [b]=\"2\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "emptied_renders_parens",
+      "command": "declare -A m=([a]=1); unset \"m[a]\"; declare -p m",
+      "stdout": "declare -A m=()\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "defaults_by_key_presence",
+      "command": "declare -A m=([a]=1); echo \"|${m[zz]}|${m[zz]-d}|${m[zz]:-e}|\"",
+      "stdout": "||d|e|\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "empty_value_is_set",
+      "command": "declare -A m; m[k]=; echo \"|${m[k]}|${m[k]-d}|${m[k]:-e}|${#m[@]}|\"",
+      "stdout": "|||e|1|\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "element_length_and_counts",
+      "command": "declare -A m=([a]=hello); echo \"${#m[a]}|${#m[@]}|${#m}\"",
+      "stdout": "5|1|0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "per_element_ops",
+      "command": "declare -A m=([a]=xx1 [b]=xx2); echo \"${m[@]#xx}\"; echo \"${m[a]%1}\"",
+      "stdout": "1 2\nxx\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "case_op_per_element",
+      "command": "declare -A m=([a]=hello); echo \"${m[a]^^}|${m[@]^^}\"",
+      "stdout": "HELLO|HELLO\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "slice_over_sorted_values",
+      "command": "declare -A m=([a]=1 [b]=2 [c]=3); echo \"${m[@]:0:2}\"; echo \"${m[@]: -1}\"",
+      "stdout": "1 2\n3\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "bare_dollar_is_key_zero",
+      "command": "declare -A m=([a]=1); echo \"|$m|\"; m[0]=z; echo \"|$m|\"",
+      "stdout": "||\n|z|\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "for_iterates_sorted_keys",
+      "command": "declare -A m=([b]=2 [a]=1); for k in \"${!m[@]}\"; do echo \"$k=${m[$k]}\"; done",
+      "stdout": "a=1\nb=2\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_literal_key",
+      "command": "declare -A m=([abc]=7); x=abc; echo \"$((m[x])) $((m[$x])) $((m[abc]))\"",
+      "stdout": "0 7 7\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_nested_key_text",
+      "command": "declare -A m=([k5]=9); i=5; echo $((m[k$i]))",
+      "stdout": "9\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_quoted_key",
+      "command": "declare -A m=([x]=3); echo $((m[\"x\"]))",
+      "stdout": "3\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_incr_and_assign",
+      "command": "declare -A m=([k]=5); ((m[k]++)); echo \"${m[k]}|$((m[k]=9))|${m[k]}\"",
+      "stdout": "6|9|9\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_missing_reads_zero",
+      "command": "declare -A m; ((m[k]--)); echo \"${m[k]}\"; declare -p m",
+      "stdout": "-1\ndeclare -A m=([k]=\"-1\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_readonly_refused_nonfatal",
+      "command": "readonly -A r=([k]=1); ((r[k]++)); echo \"after=$?\"; declare -p r",
+      "stdout": "after=1\ndeclare -Ar r=([k]=\"1\" )\n",
+      "stderr": "bash: line 1: r: readonly variable\n",
+      "exit": 0
+    },
+    {
+      "id": "test_v_key_membership",
+      "command": "declare -A m=([k]=v); [[ -v m[k] ]]; echo $?; [[ -v m[zz] ]]; echo $?; test -v \"m[k]\"; echo $?",
+      "stdout": "0\n1\n0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "test_v_bare_checks_key_zero",
+      "command": "declare -A m=([a]=1); [[ -v m ]]; echo $?; m[0]=z; [[ -v m ]]; echo $?",
+      "stdout": "1\n0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "scalar_converts_to_key_zero",
+      "command": "s=5; declare -A s; declare -p s",
+      "stdout": "declare -A s=([0]=\"5\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_conversion_refused",
+      "command": "a=(1 2); declare -A a; echo rc=$?; declare -p a",
+      "stdout": "rc=1\ndeclare -a a=([0]=\"1\" [1]=\"2\")\n",
+      "stderr": "bash: line 1: declare: a: cannot convert indexed to associative array\n",
+      "exit": 0
+    },
+    {
+      "id": "assoc_to_indexed_refused",
+      "command": "declare -A m=([a]=1); declare -a m; echo rc=$?; declare -p m",
+      "stdout": "rc=1\ndeclare -A m=([a]=\"1\" )\n",
+      "stderr": "bash: line 1: declare: m: cannot convert associative to indexed array\n",
+      "exit": 0
+    },
+    {
+      "id": "empty_subscript_fatal",
+      "command": "e=; declare -A m; m[$e]=v; echo unreached",
+      "stdout": "",
+      "stderr": "bash: line 1: m[$e]: bad array subscript\n",
+      "exit": 1
+    },
+    {
+      "id": "local_A_shadows",
+      "command": "f(){ local -A m=([k]=inner); echo \"${m[k]}\"; }; declare -A m=([k]=outer); f; echo \"${m[k]}\"",
+      "stdout": "inner\nouter\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "readonly_A_renders_Ar",
+      "command": "readonly -A r2=([k]=v); declare -p r2",
+      "stdout": "declare -Ar r2=([k]=\"v\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "export_A_renders_Ax_env_excluded",
+      "command": "declare -Ax m=([k]=v); declare -p m; env | grep -c '^m=' || true",
+      "stdout": "declare -Ax m=([k]=\"v\" )\n0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "read_into_element",
+      "command": "declare -A m; read \"m[k]\" <<< hello; declare -p m",
+      "stdout": "declare -A m=([k]=\"hello\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "printf_v_element",
+      "command": "declare -A m; printf -v \"m[k]\" \"%s\" hi; declare -p m",
+      "stdout": "declare -A m=([k]=\"hi\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "special_keys_quoted_in_declare_p",
+      "command": "declare -A m; k1=@; k2=\"*\"; m[$k1]=at; m[$k2]=star; declare -p m",
+      "stdout": "declare -A m=([\"*\"]=\"star\" [\"@\"]=\"at\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_literal_subscripts",
+      "command": "a=([3]=x y [1]=z); declare -p a",
+      "stdout": "declare -a a=([1]=\"z\" [3]=\"x\" [4]=\"y\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_arith_lvalues",
+      "command": "a=(); ((a[2]=5)); echo $((a[0]=3)); declare -p a",
+      "stdout": "3\ndeclare -a a=([0]=\"3\" [2]=\"5\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_subscript_dollar_read",
+      "command": "k=1; a=(x y z); echo \"${a[$k]}\"",
+      "stdout": "y\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_declared_value_coerces",
+      "command": "declare -i n=3+4; echo \"$n\"; declare -p n",
+      "stdout": "7\ndeclare -i n=\"7\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_later_write_and_bad_word",
+      "command": "declare -i n; n=2*5; echo \"$n\"; n=hello; echo \"|$n|\"; declare -p n",
+      "stdout": "10\n|0|\ndeclare -i n=\"0\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_var_reference",
+      "command": "x=6; declare -i n; n=x+1; echo \"$n\"; n=\"x * 2\"; echo \"$n\"",
+      "stdout": "7\n12\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_bad_expr_fatal",
+      "command": "declare -i n; n=1+; echo unreached",
+      "stdout": "",
+      "stderr": "bash: line 1: 1+: syntax error: operand expected (error token is \"+\")\n",
+      "exit": 1
+    },
+    {
+      "id": "i_div_zero_fatal",
+      "command": "declare -i n; n=1/0; echo unreached",
+      "stdout": "",
+      "stderr": "bash: line 1: 1/0: division by 0 (error token is \"0\")\n",
+      "exit": 1
+    },
+    {
+      "id": "i_append_adds",
+      "command": "declare -i n=5; n+=3; echo \"$n\"; declare -p n",
+      "stdout": "8\ndeclare -i n=\"8\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_plus_turns_off",
+      "command": "declare -i n=5; declare +i n; n=1+1; echo \"$n\"; declare -p n",
+      "stdout": "1+1\ndeclare -- n=\"1+1\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_existing_keeps_text",
+      "command": "v=2+2; declare -i v; echo \"$v\"; declare -p v",
+      "stdout": "2+2\ndeclare -i v=\"2+2\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_bare_stays_unset",
+      "command": "declare -i n; declare -p n; echo \"|${n-unset}|\"",
+      "stdout": "declare -i n\n|unset|\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_array_per_element",
+      "command": "declare -ai a=(1+1 2*3); declare -p a; a[2]=3+3; declare -p a",
+      "stdout": "declare -ai a=([0]=\"2\" [1]=\"6\")\ndeclare -ai a=([0]=\"2\" [1]=\"6\" [2]=\"6\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_local",
+      "command": "f(){ local -i x=1+1; echo \"$x\"; }; f",
+      "stdout": "2\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_export_cluster",
+      "command": "declare -ix n=2+2; declare -p n; env | grep \"^n=\"",
+      "stdout": "declare -ix n=\"4\"\nn=4\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_readonly_cluster",
+      "command": "declare -ir n=2+2; declare -p n; n=5; echo x",
+      "stdout": "declare -ir n=\"4\"\n",
+      "stderr": "bash: line 1: n: readonly variable\n",
+      "exit": 1
+    },
+    {
+      "id": "i_hex_octal_negative",
+      "command": "declare -i n; n=-3-4; echo \"$n\"; n=0x10; echo \"$n\"; n=010; echo \"$n\"",
+      "stdout": "-7\n16\n8\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_prefix_assign_uncoerced",
+      "command": "declare -i n; n=1+1 printenv n",
+      "stdout": "1+1\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_read_coerces",
+      "command": "declare -i n; read n <<< \"5+5\"; echo \"$n\"",
+      "stdout": "10\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_printf_v_coerces",
+      "command": "declare -i n; printf -v n \"%s\" \"2*8\"; echo \"$n\"",
+      "stdout": "16\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_default_op_coerces",
+      "command": "declare -i n; : \"${n:=3+3}\"; echo \"$n\"",
+      "stdout": "6\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_read_bad_is_fatal",
+      "command": "declare -i n; read n <<< \"1+\"; echo \"rc=$? |$n|\"",
+      "stdout": "",
+      "stderr": "bash: line 1: read: 1+: syntax error: operand expected (error token is \"+\")\n",
+      "exit": 1
+    },
+    {
+      "id": "i_printf_bad_is_fatal",
+      "command": "declare -i n; printf -v n \"%s\" \"1+\"; echo \"rc=$? |$n|\"",
+      "stdout": "",
+      "stderr": "bash: line 1: printf: 1+: syntax error: operand expected (error token is \"+\")\n",
+      "exit": 1
+    },
+    {
+      "id": "i_declare_bad_is_fatal",
+      "command": "declare -i n=1+; echo \"rc=$? |$n|\"",
+      "stdout": "",
+      "stderr": "bash: line 1: declare: 1+: syntax error: operand expected (error token is \"+\")\n",
+      "exit": 1
+    },
+    {
+      "id": "i_via_export_and_readonly_kw",
+      "command": "declare -i n; export n=1+1; echo \"$n\"; declare -i m; readonly m=2+2; echo \"$m\"; declare -p n m",
+      "stdout": "2\n4\ndeclare -ix n=\"2\"\ndeclare -ir m=\"4\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "i_typeset_alias",
+      "command": "typeset -i n=9-2; echo \"$n\"",
+      "stdout": "7\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_folds_on_write",
+      "command": "declare -l s=HeLLo; echo \"$s\"; s=WORLD; echo \"$s\"; declare -p s",
+      "stdout": "hello\nworld\ndeclare -l s=\"world\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "u_folds_and_appends",
+      "command": "declare -u s=hello; echo \"$s\"; s+=xyz; echo \"$s\"; declare -p s",
+      "stdout": "HELLO\nHELLOXYZ\ndeclare -u s=\"HELLOXYZ\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_existing_keeps_text",
+      "command": "v=MiXeD; declare -l v; echo \"$v\"; declare -p v",
+      "stdout": "MiXeD\ndeclare -l v=\"MiXeD\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "lu_conflict_sets_neither",
+      "command": "declare -lu s=aBc; echo \"$s\"; declare -p s; declare -ul t=aBc; declare -p t",
+      "stdout": "aBc\ndeclare -- s=\"aBc\"\ndeclare -- t=\"aBc\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_then_u_displaces",
+      "command": "declare -l s=aBc; declare -u s; s=XyZ; echo \"$s\"; declare -p s",
+      "stdout": "XYZ\ndeclare -u s=\"XYZ\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_plus_turns_off",
+      "command": "declare -l s=abc; declare +l s; s=XyZ; echo \"$s\"; declare -p s",
+      "stdout": "XyZ\ndeclare -- s=\"XyZ\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_array_per_element",
+      "command": "declare -la a=(AB cD); declare -p a; a[2]=EF; echo \"${a[2]}\"",
+      "stdout": "declare -al a=([0]=\"ab\" [1]=\"cd\")\nef\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_read_printf_default",
+      "command": "declare -l s; read s <<< \"HeLLo\"; echo \"$s\"; printf -v s \"%s\" \"AbC\"; echo \"$s\"; declare -l t; : \"${t:=XYZ}\"; echo \"$t\"",
+      "stdout": "hello\nabc\nxyz\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "li_combo_order",
+      "command": "declare -li n=1+1; echo \"$n\"; declare -p n",
+      "stdout": "2\ndeclare -il n=\"2\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_export_kw",
+      "command": "declare -l s; export s=ABC; echo \"$s\"; declare -p s",
+      "stdout": "abc\ndeclare -xl s=\"abc\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "l_prefix_uncoerced",
+      "command": "declare -l s; s=ABC printenv s",
+      "stdout": "ABC\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "u_local",
+      "command": "f(){ local -u x=abc; echo \"$x\"; }; f",
+      "stdout": "ABC\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "u_readonly_cluster",
+      "command": "declare -ur s=abc; echo \"$s\"; declare -p s",
+      "stdout": "ABC\ndeclare -ru s=\"ABC\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "t_stored_and_printed",
+      "command": "declare -t v=1; declare -p v; declare +t v; declare -p v",
+      "stdout": "declare -t v=\"1\"\ndeclare -- v=\"1\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "n_stored_and_printed",
+      "command": "x=1; declare -n r=x; declare -p r; declare +n r; declare -p r",
+      "stdout": "declare -n r=\"x\"\ndeclare -- r=\"x\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "plus_x_unexports",
+      "command": "export V=1; declare +x V; printenv V; echo rc=$?; declare -p V",
+      "stdout": "rc=1\ndeclare -- V=\"1\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "plus_r_refused",
+      "command": "readonly R=1; declare +r R; echo rc=$?; declare -p R",
+      "stdout": "rc=1\ndeclare -r R=\"1\"\n",
+      "stderr": "bash: line 1: declare: R: readonly variable\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_a_refused",
+      "command": "a=(1); declare +a a; echo rc=$?; declare -p a",
+      "stdout": "rc=1\ndeclare -a a=([0]=\"1\")\n",
+      "stderr": "bash: line 1: declare: a: cannot destroy array variables in this way\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_A_refused",
+      "command": "declare -A m=([k]=v); declare +A m; echo rc=$?",
+      "stdout": "rc=1\n",
+      "stderr": "bash: line 1: declare: m: cannot destroy array variables in this way\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_unknown_letter",
+      "command": "declare +q v; echo rc=$?",
+      "stdout": "rc=2\n",
+      "stderr": "bash: line 1: declare: +q: invalid option\ndeclare: usage: declare [-aAfFgiIlnrtux] [name[=value] ...] or declare -p [-aAfFilnrtux] [name ...]\n",
+      "exit": 0
+    },
+    {
+      "id": "minus_unknown_letter",
+      "command": "declare -q v; echo rc=$?",
+      "stdout": "rc=2\n",
+      "stderr": "bash: line 1: declare: -q: invalid option\ndeclare: usage: declare [-aAfFgiIlnrtux] [name[=value] ...] or declare -p [-aAfFilnrtux] [name ...]\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_multi_letters",
+      "command": "declare -xi n=1; declare +xi n; declare -p n",
+      "stdout": "declare -- n=\"1\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "plus_creates_unset",
+      "command": "declare +x NEVER; echo rc=$?; declare -p NEVER",
+      "stdout": "rc=0\ndeclare -- NEVER\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "plus_with_value_assigns",
+      "command": "export V=1; declare +x V=2; declare -p V; printenv V; echo rc=$?",
+      "stdout": "declare -- V=\"2\"\nrc=1\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "minus_plus_mix",
+      "command": "declare -i +x n=1+1; declare -p n",
+      "stdout": "declare -i n=\"2\"\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "plus_export_kw_refused",
+      "command": "export V=1; export +x V; echo rc=$?",
+      "stdout": "rc=1\n",
+      "stderr": "bash: line 1: export: `+x': not a valid identifier\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_readonly_kw_refused",
+      "command": "readonly +r R; echo rc=$?",
+      "stdout": "rc=1\n",
+      "stderr": "bash: line 1: readonly: `+r': not a valid identifier\n",
+      "exit": 0
+    },
+    {
+      "id": "plus_p_is_print",
+      "command": "v=1; declare +p v; echo rc=$?",
+      "stdout": "declare -- v=\"1\"\nrc=0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "rof_refuses_redefinition",
+      "command": "f(){ echo one; }; readonly -f f; f(){ echo two; }; echo rc=$?; f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: f: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_refuses_keyword_form",
+      "command": "f(){ echo one; }; readonly -f f; function f { echo two; }; echo rc=$?; f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: f: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_refuses_unset_f",
+      "command": "f(){ echo one; }; readonly -f f; unset -f f; echo rc=$?; f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: unset: f: cannot unset: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_refuses_unset_auto",
+      "command": "f(){ echo one; }; readonly -f f; unset f; echo rc=$?; f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: unset: f: cannot unset: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_not_a_function",
+      "command": "readonly -f nothere; echo rc=$?",
+      "stdout": "rc=1\n",
+      "stderr": "bash: line 1: readonly: nothere: not a function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_lists_frozen",
+      "command": "f(){ :; }; g(){ :; }; readonly -f f; readonly -f",
+      "stdout": "f () \n{ \n    :\n}\ndeclare -fr f\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "rof_variable_untouched",
+      "command": "f(){ echo one; }; f=var; readonly -f f; f=other; echo \"$f\"",
+      "stdout": "other\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "rof_two_names_both_freeze",
+      "command": "f(){ :; }; g(){ :; }; readonly -f f g; f(){ :; }; echo rc=$?; g(){ :; }; echo rc=$?",
+      "stdout": "rc=1\nrc=1\n",
+      "stderr": "bash: line 1: f: readonly function\nbash: line 1: g: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "rof_inherited_by_subshell",
+      "command": "f(){ echo one; }; readonly -f f; ( f(){ echo in; }; echo rc=$? ); f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: f: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "declare_rf_freezes",
+      "command": "f(){ echo one; }; declare -rf f; f(){ echo two; }; echo rc=$?; f",
+      "stdout": "rc=1\none\n",
+      "stderr": "bash: line 1: f: readonly function\n",
+      "exit": 0
+    },
+    {
+      "id": "declare_F_lists_and_names",
+      "command": "f(){ :; }; g(){ :; }; declare -F; declare -F f; echo rc=$?; declare -F nothere; echo rc=$?",
+      "stdout": "declare -f f\ndeclare -f g\nf\nrc=0\nrc=1\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "declare_f_prints_the_body",
+      "command": "h(){ :; }; declare -f h; echo rc=$?; declare -f nothere; echo rc=$?",
+      "stdout": "h () \n{ \n    :\n}\nrc=0\nrc=1\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_r_running_only",
+      "command": "sleep 5 & echo hi & sleep 0.3; jobs -r",
+      "stdout": "hi\n[1]-  Running                 sleep 5 &\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_p_pids_only",
+      "command": "sleep 5 & a=$!; sleep 5 & b=$!; set -- $(jobs -p); echo $#; [ \"$1 $2\" = \"$a $b\" ] && echo pids",
+      "stdout": "2\npids\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_l_pid_column",
+      "command": "sleep 5 & p=$!; [ \"$(jobs -l)\" = \"[1]+ $p Running                 sleep 5 &\" ] && echo row",
+      "stdout": "row\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_s_lists_nothing",
+      "command": "sleep 5 & jobs -s; echo rc=$?",
+      "stdout": "rc=0\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_n_changed_then_none",
+      "command": "sleep 5 & echo hi & sleep 0.3; jobs -n; echo ---; jobs -n",
+      "stdout": "hi\n[1]-  Running                 sleep 5 &\n[2]+  Done                    echo hi\n---\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_spec_filters",
+      "command": "sleep 5 & sleep 5 & jobs %2; jobs 1",
+      "stdout": "[2]+  Running                 sleep 5 &\n[1]-  Running                 sleep 5 &\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "jobs_no_such_job",
+      "command": "sleep 5 & jobs %9; echo rc=$?",
+      "stdout": "rc=1\n",
+      "stderr": "bash: line 1: jobs: %9: no such job\n",
+      "exit": 0
+    },
+    {
+      "id": "jobs_bad_flag_usage",
+      "command": "jobs -q; echo rc=$?",
+      "stdout": "rc=2\n",
+      "stderr": "bash: line 1: jobs: -q: invalid option\njobs: usage: jobs [-lnprs] [jobspec ...] or jobs -x command [args]\n",
+      "exit": 0
+    },
+    {
+      "id": "jobs_lp_combined",
+      "command": "sleep 5 & a=$!; sleep 5 & b=$!; set -- $(jobs -lp); [ \"$1 $2\" = \"$a $b\" ] && echo pids",
+      "stdout": "pids\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "assoc_default_colon",
+      "command": "declare -A m; echo \"${m[k]:=v}\"; declare -p m; echo \"${m[k]:=w}\"",
+      "stdout": "v\ndeclare -A m=([k]=\"v\" )\nv\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "assoc_default_eq",
+      "command": "declare -A m; echo \"${m[k]=v}\"; declare -p m",
+      "stdout": "v\ndeclare -A m=([k]=\"v\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_default_new_index",
+      "command": "a=(1 2); echo \"${a[3]:=v}\"; declare -p a",
+      "stdout": "v\ndeclare -a a=([0]=\"1\" [1]=\"2\" [3]=\"v\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_default_neg_set",
+      "command": "a=(1 2); echo \"${a[-1]:=v}\"; declare -p a",
+      "stdout": "2\ndeclare -a a=([0]=\"1\" [1]=\"2\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_default_neg_out",
+      "command": "a=(1 2); echo \"${a[-5]:=v}\"; echo after",
+      "stdout": "",
+      "stderr": "bash: line 1: a[-5]: bad array subscript\n",
+      "exit": 1
+    },
+    {
+      "id": "indexed_default_splat",
+      "command": "a=(); echo \"${a[@]:=v}\"; declare -p a; echo after",
+      "stdout": "",
+      "stderr": "bash: line 1: a[@]: bad array subscript\n",
+      "exit": 1
+    },
+    {
+      "id": "indexed_default_unset",
+      "command": "unset a; echo \"${a[2]:=v}\"; declare -p a",
+      "stdout": "v\ndeclare -a a=([2]=\"v\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "indexed_default_scalar",
+      "command": "x=s; echo \"${x[1]:=v}\"; declare -p x",
+      "stdout": "v\ndeclare -a x=([0]=\"s\" [1]=\"v\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "assoc_default_dollar_key",
+      "command": "declare -A m; k=q; echo \"${m[$k]:=v}\"; declare -p m",
+      "stdout": "v\ndeclare -A m=([q]=\"v\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_order_elem_then_bare",
+      "command": "a=(0); ((a[0]=1, a=2)); declare -p a",
+      "stdout": "declare -a a=([0]=\"2\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_order_bare_then_elem",
+      "command": "a=(0); ((a=2, a[0]=1)); declare -p a",
+      "stdout": "declare -a a=([0]=\"1\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_bare_keeps_tail",
+      "command": "a=(1 2 3); ((a=5)); declare -p a",
+      "stdout": "declare -a a=([0]=\"5\" [1]=\"2\" [2]=\"3\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_expansion_bare_keeps_tail",
+      "command": "a=(1 2 3); echo $((a=7)); declare -p a",
+      "stdout": "7\ndeclare -a a=([0]=\"7\" [1]=\"2\" [2]=\"3\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_cfor_bare_keeps_tail",
+      "command": "a=(1 2 3); for ((a=9; a<10; a++)); do :; done; declare -p a",
+      "stdout": "declare -a a=([0]=\"10\" [1]=\"2\" [2]=\"3\")\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "int_reads_indexed_element",
+      "command": "a=(1 2); declare -i n; n=\"a[1]+1\"; echo $n",
+      "stdout": "3\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "int_reads_assoc_element",
+      "command": "declare -A m=([x]=4); declare -i n; n=\"m[x]+1\"; echo $n",
+      "stdout": "5\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "int_reads_quoted_assoc_element",
+      "command": "declare -A m=([x]=4); declare -i n; n='m[\"x\"]+1'; echo $n",
+      "stdout": "5\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "int_missing_element_is_zero",
+      "command": "a=(1 2); declare -i n; n=\"a[5]+1\"; echo $n",
+      "stdout": "1\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "test_v_quoted_assoc_key",
+      "command": "declare -A m=([x]=1); test -v 'm[\"x\"]' && echo yes || echo no",
+      "stdout": "yes\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "cond_v_single_quoted_assoc_key",
+      "command": "declare -A m=([x]=1); [[ -v \"m['x']\" ]] && echo yes || echo no",
+      "stdout": "yes\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "test_v_literal_quote_key",
+      "command": "declare -A m=(['\"x\"']=1); test -v 'm[\"x\"]' && echo yes || echo no; declare -p m",
+      "stdout": "no\ndeclare -A m=([\"\\\"x\\\"\"]=\"1\" )\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_bare_array_read",
+      "command": "a=(4 5); echo $((a)); a=(11 2); ((a<10)) && echo lt || echo ge",
+      "stdout": "4\nge\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "arith_bare_assoc_read",
+      "command": "declare -A m=([0]=7 [x]=1); echo $((m+1))",
+      "stdout": "8\n",
+      "stderr": "",
+      "exit": 0
+    },
+    {
+      "id": "int_from_array_name",
+      "command": "abc=(3 4); declare -i n; n=abc; echo $n",
+      "stdout": "3\n",
+      "stderr": "",
+      "exit": 0
+    }
+  ]
+}

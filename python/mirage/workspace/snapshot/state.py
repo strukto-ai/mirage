@@ -881,7 +881,7 @@ async def apply_state_dict(
     if seed_vars is not None:
         ws._session_mgr.restore_seed(seed_vars)
     _restore_cache(ws, state)
-    await _restore_history(ws, state)
+    await ws.observer.load_events(state.get(StateKey.HISTORY) or [])
     await _restore_jobs(ws, state)
     _restore_records(ws, state)
     await _restore_nodes(ws, state)
@@ -1064,12 +1064,6 @@ def _restore_cache(ws: WorkspaceLike, state: dict[str, Any]) -> None:
                 ttl=entry.get(CacheKey.TTL),
             ),
         )
-
-
-async def _restore_history(ws: WorkspaceLike, state: dict[str, Any]) -> None:
-    # Always load (load_events clears first): a snapshot with empty
-    # history still rewinds the recorder, same as the cache clear.
-    await ws.observer.load_events(state.get(StateKey.HISTORY) or [])
 
 
 async def _restore_jobs(ws: WorkspaceLike, state: dict[str, Any]) -> None:
