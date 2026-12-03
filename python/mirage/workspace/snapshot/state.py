@@ -305,6 +305,10 @@ def cli_snapshot(name: str, install: CLIInstall) -> dict[str, Any]:
             ],
             OpenAPIKey.FLAGS: described.flags,
         }
+        if described.skipped:
+            entry[CLIKey.OPENAPI][OpenAPIKey.SKIPPED] = [
+                list(pair) for pair in described.skipped
+            ]
     return entry
 
 
@@ -359,6 +363,10 @@ def cli_spec_from_entry(entry: dict[str, Any]) -> str | CLI:
                     for op in described[OpenAPIKey.OPERATIONS]
                 ),
                 flags=described.get(OpenAPIKey.FLAGS) is True,
+                skipped=tuple(
+                    (str(name), str(reason))
+                    for name, reason in described.get(OpenAPIKey.SKIPPED) or ()
+                ),
             )
         )
     script = entry.get(CLIKey.SCRIPT)

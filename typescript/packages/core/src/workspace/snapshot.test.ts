@@ -28,7 +28,11 @@ import {
 import { GWS } from '../commands/cli/builtin/gws/index.ts'
 import { mcpCli } from '../commands/cli/mcp/index.ts'
 import { openapiCli } from '../commands/cli/openapi/index.ts'
-import { servedOpenapi, TITLE as OPENAPI_TITLE } from '../../tests/fixtures/openapi_server.ts'
+import {
+  SPEC as OPENAPI_SPEC,
+  servedOpenapi,
+  TITLE as OPENAPI_TITLE,
+} from '../../tests/fixtures/openapi_server.ts'
 import { registerCliSpec, unregisterCliSpec } from '../commands/cli/specs.ts'
 import { PythonRuntime } from '../runtime/python/base.ts'
 import { registerRuntime } from '../runtime/table.ts'
@@ -1497,6 +1501,30 @@ describe('an MCP CLI snapshot', () => {
 })
 
 describe('an OpenAPI CLI snapshot', () => {
+  it('keeps every skipped operation', async () => {
+    const path = join(tempDir, 'openapi-skipped.tar')
+    const document = structuredClone(OPENAPI_SPEC) as { paths: Record<string, unknown> }
+    for (let i = 1; i <= 21; i++) document.paths[`/h${String(i).padStart(2, '0')}`] = { get: {} }
+    const config = { spec: './items.json', base_url: 'http://127.0.0.1:1' }
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    ws.registerCli('items', await openapiCli(config, document), config)
+    await ws.snapshot(path)
+    await ws.close()
+    const state = (await readSnapshotTar(new Uint8Array(readFileSync(path)))) as {
+      clis: CLISnapshot[]
+    }
+    const saved = state.clis[0]?.openapi as Record<string, unknown> | undefined
+    // The snapshot keeps all 21, though help shows only 20.
+    expect((saved?.skipped as unknown[] | undefined)?.length).toBe(21)
+    const restored = await Workspace.load(path, {}, {}, { items: config })
+    try {
+      const help = await restored.shell('items --help')
+      expect(help.stdoutText.endsWith('  and 1 more\n')).toBe(true)
+    } finally {
+      await restored.close()
+    }
+  })
+
   it('loads offline with its token redacted', async () => {
     const path = join(tempDir, 'openapi.tar')
     const fake = await servedOpenapi()
@@ -1516,6 +1544,8 @@ describe('an OpenAPI CLI snapshot', () => {
       expect(raw.includes('s3cr3t-tenant')).toBe(false)
       const state = (await readSnapshotTar(new Uint8Array(raw))) as { clis: CLISnapshot[] }
       const entry = state.clis[0]
+      // Nothing skipped writes no key, so the load below reads a snapshot without one.
+      expect((entry?.openapi as Record<string, unknown> | undefined)?.skipped).toBeUndefined()
       expect(entry?.openapi?.title).toBe(OPENAPI_TITLE)
       expect(entry?.openapi?.operations.map((op) => op.name)).toEqual([
         'list-items',

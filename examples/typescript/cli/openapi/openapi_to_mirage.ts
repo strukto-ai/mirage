@@ -46,7 +46,8 @@ export async function generate(
 ): Promise<string> {
   const parsed =
     document ?? (/^https?:\/\//.test(spec) ? undefined : loadDocument(await readFile(spec, 'utf8')))
-  // Only the operations are kept; base_url comes from the install config.
+  // Only the operations are kept; base_url comes from the install config,
+  // so an operation on servers of its own is always skipped here.
   const cli = await openapiCli({ spec, base_url: 'http://localhost', tags, operations }, parsed)
   return `import { buildCli } from '@struktoai/mirage-core/commands/cli/openapi/build'
 import type { OpenAPISource } from '@struktoai/mirage-core/core/openapi/types'

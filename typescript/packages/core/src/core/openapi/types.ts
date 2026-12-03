@@ -49,12 +49,16 @@ export interface OpenAPIOperation {
   readonly body: string | null
 }
 
-/** What a CLI is built from: the spec's title and its selected operations, in order. */
+/**
+ * What a CLI is built from: the spec's title, its selected operations that
+ * became commands, and those that did not as name and why, each in order.
+ */
 export interface OpenAPISource {
   readonly title: string
   readonly operations: readonly OpenAPIOperation[]
   /** Each subcommand takes one option per argument instead of one JSON object. */
   readonly flags?: boolean
+  readonly skipped?: readonly (readonly [string, string])[]
 }
 
 /**

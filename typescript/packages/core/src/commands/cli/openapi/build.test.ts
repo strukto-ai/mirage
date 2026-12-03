@@ -21,6 +21,7 @@ import {
 } from '../../../../tests/fixtures/openapi_server.ts'
 import { OpenAPISpecError } from '../../../core/openapi/errors.ts'
 import { buildSource } from '../../../core/openapi/spec.ts'
+import { inputsNote } from '../source.ts'
 import { buildCli, openapiCli } from './index.ts'
 
 const opened: FakeAPI[] = []
@@ -81,6 +82,62 @@ describe('buildCli', () => {
     expect(
       await refusal(() => Promise.resolve(buildCli(buildSource({ openapi: '3.0.0', paths })))),
     ).toBe("operations 'GET /a-b' and 'GET /a/b' both become 'get-a-b'")
+  })
+})
+
+describe('skipped operations', () => {
+  it.each([
+    [[], null],
+    [
+      [
+        ['post-a-very-long-name', 'names its own servers'],
+        ['get-health', 'no description'],
+      ],
+      'not installed:\n' +
+        '  post-a-very-long-name  names its own servers\n' +
+        '  get-health             no description',
+    ],
+    [
+      [
+        ...Array.from({ length: 20 }, (_, i) => [`op-${String(i + 1).padStart(2, '0')}`, 'r']),
+        ['op-21-is-the-longest-name', 'r'],
+      ],
+      'not installed:\n' +
+        Array.from({ length: 20 }, (_, i) => `  op-${String(i + 1).padStart(2, '0')}  r\n`).join(
+          '',
+        ) +
+        '  and 1 more',
+    ],
+  ] as [[string, string][], string | null][])(
+    'lists them after the commands (%#)',
+    (skipped, epilog) => {
+      const cli = buildCli({ ...buildSource(SPEC), skipped })
+      // The table follows the line on how subcommands take their arguments.
+      expect(cli.spec.epilog).toBe(
+        [inputsNote(false), epilog].filter((p) => p !== null).join('\n\n'),
+      )
+    },
+  )
+
+  it('builds a source frozen before skipped existed', () => {
+    const { title, operations } = buildSource(SPEC)
+    expect(buildCli({ title, operations }).spec.epilog).toBe(inputsNote(false))
+  })
+
+  it.each([
+    [
+      { '/extra': { get: { operationId: 'create-item' } } },
+      "operations 'createItem' and 'create-item' both become 'create-item'",
+    ],
+    [{ '/x1': { get: { operationId: 'get-x' } }, '/x2': { get: { operationId: 'get-x' } } }, null],
+  ])('refuses a skipped name that meets a command (%#)', async (extra, message) => {
+    const spec = structuredClone(SPEC) as { paths: Record<string, unknown> }
+    Object.assign(spec.paths, extra)
+    if (message === null) {
+      expect(buildCli(buildSource(spec)).spec.subcommands.length).toBeGreaterThan(0)
+      return
+    }
+    expect(await refusal(() => Promise.resolve(buildCli(buildSource(spec))))).toBe(message)
   })
 })
 

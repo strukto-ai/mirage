@@ -88,6 +88,7 @@ const SPEC = {
         },
       },
     },
+    '/health': { get: { operationId: 'getHealth', summary: 'Check health.' } },
   },
 }
 

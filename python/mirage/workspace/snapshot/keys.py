@@ -136,6 +136,7 @@ class OpenAPIKey(StrEnum):
     BINDINGS = "bindings"
     BODY = "body"
     FLAGS = "flags"
+    SKIPPED = "skipped"
 
 
 class ScriptKey(StrEnum):
