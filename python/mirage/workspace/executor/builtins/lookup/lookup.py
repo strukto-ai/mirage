@@ -313,7 +313,7 @@ async def type_builtin(call: BuiltinCall) -> Result:
             session,
             call.registry,
             call.dispatch,
-            call.namespace.session_links(call.context.session),
+            call.namespace.session_links(session),
             every,
         )
     return handle_type(

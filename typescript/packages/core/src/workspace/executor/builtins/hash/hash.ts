@@ -19,6 +19,8 @@ import { shellVoice } from '../../../../shell/voice.ts'
 import { FileType } from '../../../../types.ts'
 import { resolvePath } from '../../../../utils/path.ts'
 import type { NamespaceLinks } from '../../../../view/types.ts'
+import { PROGRAM_LOOKUPS } from '../../../lookup/constants.ts'
+import { machineAnswers } from '../../../lookup/machine/answers.ts'
 import { hashing, remembered, searchPath, searchesPath, statBy } from '../../../lookup/search.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import type { SessionState } from '../../../session/session.ts'
@@ -121,8 +123,12 @@ function listing(session: SessionState, reusable: boolean): [boolean, string][] 
  * file (with the name, for several), each look-up a hit. With no NAME the
  * table prints, as `hash -p` lines under `-l`. A miss warns and exits 1, a
  * bad option exits 2. While hashing is off (`set +h`) every use is refused
- * and exits 1. Pinned against bash 5.2 on debian:stable-slim. Mirrors
- * Python's `handle_hash`.
+ * and exits 1. Pinned against bash 5.2 on debian:stable-slim.
+ *
+ * A name PATH holds no file for in the workspace, which a machine runs from
+ * its own PATH, is found where that machine finds it (`onMachine`) and left
+ * out of the table, the machine searching for it each run. Mirrors Python's
+ * `handle_hash`.
  */
 export async function handleHash(
   args: readonly string[],
@@ -130,6 +136,7 @@ export async function handleHash(
   registry: MountRegistry,
   dispatch: DispatchFn,
   links: NamespaceLinks | null,
+  onMachine: ((name: string) => Promise<boolean>) | null = null,
 ): Promise<RedirectResult> {
   const voice = `${shellVoice()}hash:`
   if (!hashing(session)) return fail('hash', `${voice} hashing disabled\n`)
@@ -186,6 +193,8 @@ export async function handleHash(
       const first = found[0]
       if (first?.executable === true) {
         table.set(name, { path: first.path, hits: 0, pastDot: first.pastDot })
+      } else if (first === undefined && onMachine !== null && (await onMachine(name))) {
+        continue
       } else {
         pieces.push([true, `${voice} ${name}: not found\n`])
         code = 1
@@ -198,11 +207,22 @@ export async function handleHash(
 /** The `hash` arm. */
 export async function hashBuiltin(call: BuiltinCall): Promise<RedirectResult> {
   const session = call.context.session
-  return handleHash(
-    [...call.argv.args],
-    session,
-    call.registry,
-    call.dispatch,
-    call.namespace.sessionLinks(session),
-  )
+  const links = call.namespace.sessionLinks(session)
+  const kind = PROGRAM_LOOKUPS.get('command')?.get('-v')
+  if (kind === undefined) throw new Error('no PROGRAM_LOOKUPS row for command -v')
+  const onMachine = async (name: string): Promise<boolean> => {
+    const answers = await machineAnswers(
+      'command',
+      'v',
+      [name],
+      kind,
+      false,
+      session,
+      call.registry,
+      links,
+      call.context.frame.routing,
+    )
+    return answers.get(name)?.found === true
+  }
+  return handleHash([...call.argv.args], session, call.registry, call.dispatch, links, onMachine)
 }

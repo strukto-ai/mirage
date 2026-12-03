@@ -12,7 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from mirage.runtime.types import DispatchFn
 from mirage.shell.join import shell_join
@@ -26,6 +26,8 @@ from mirage.workspace.executor.builtins.shared import (
     written,
 )
 from mirage.workspace.executor.builtins.types import BuiltinCall, Result
+from mirage.workspace.lookup.constants import PROGRAM_LOOKUPS
+from mirage.workspace.lookup.machine.answers import machine_answers
 from mirage.workspace.lookup.search import (
     hashing,
     remembered,
@@ -143,6 +145,7 @@ async def handle_hash(
     registry: MountRegistry,
     dispatch: DispatchFn,
     links: NamespaceReader | None,
+    on_machine: Callable[[str], Awaitable[bool]] | None = None,
 ) -> Result:
     """Run the ``hash`` builtin (``hash [-lr] [-p pathname] [-dt]
     [name ...]``): bash's table of where each command name was found on
@@ -158,12 +161,19 @@ async def handle_hash(
     hashing is off (``set +h``) every use is refused and exits 1.
     Pinned against bash 5.2 on debian:stable-slim.
 
+    A name PATH holds no file for in the workspace, which a machine runs
+    from its own PATH, is found where that machine finds it
+    (``on_machine``) and left out of the table, the machine searching
+    for it each run.
+
     Args:
         args (list[str]): the words after ``hash``.
         session (SessionState): the session holding the table.
         registry (MountRegistry): mount registry (the ``/usr/bin`` view).
         dispatch (DispatchFn): op dispatcher, which stats PATH's files.
         links (NamespaceReader | None): the session's links.
+        on_machine (Callable[[str], Awaitable[bool]] | None): whether
+            the machine that runs a name finds it; None for none.
     """
     voice = f"{shell_voice()}hash:"
     if not hashing(session):
@@ -225,6 +235,10 @@ async def handle_hash(
                 table[name] = HashedCommand(
                     found[0].path, past_dot=found[0].past_dot
                 )
+            elif (
+                not found and on_machine is not None and await on_machine(name)
+            ):
+                continue
             else:
                 pieces.append((True, f"{voice} {name}: not found\n"))
                 code = 1
@@ -238,10 +252,28 @@ async def hash_builtin(call: BuiltinCall) -> Result:
         call (BuiltinCall): the invocation.
     """
     session = call.context.session
+    links = call.namespace.session_links(session)
+
+    async def on_machine(name: str) -> bool:
+        answers = await machine_answers(
+            "command",
+            "v",
+            [name],
+            PROGRAM_LOOKUPS["command", "-v"],
+            False,
+            session,
+            call.registry,
+            links,
+            call.context.frame.routing,
+        )
+        answer = answers.get(name)
+        return answer is not None and answer.found
+
     return await handle_hash(
         list(call.argv.args),
         session,
         call.registry,
         call.dispatch,
-        call.namespace.session_links(session),
+        links,
+        on_machine,
     )
