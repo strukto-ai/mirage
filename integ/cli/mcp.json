@@ -247,7 +247,20 @@
       "command": "items --help",
       "expect": {
         "exit": 0,
-        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags; its --help lists them.\n",
+        "stdout": "usage: items [-h] {list-items,add-item,fail-always,echo-args,repeat-x} ...\n\nInteg Items\n\ncommands:\n  list-items   List the items.\n  add-item     Add an item.\n  fail-always  Always fails.\n  echo-args    Echo the arguments back.\n  repeat-x     Answer with x repeated count times.\n\noptions:\n  -h, --help  Show this help and exit\n\nEach subcommand takes its arguments as flags, except echo-args, which takes a single JSON string; a subcommand's --help shows its usage.\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "mcp_flags_free_form_tool_takes_json",
+      "seq": 571109,
+      "targets": [
+        "cli-mcp-flags"
+      ],
+      "command": "items echo-args '{\"query\": \"login\"}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"query\":\"login\"}\n",
         "stderr": ""
       }
     },
