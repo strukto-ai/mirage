@@ -21,7 +21,7 @@ import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
 import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
-import type { ByteSource } from '../../io/types.ts'
+import type { ByteSource, UnreadableInput } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
 import { runFirst } from '../../io/yield_budget.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
@@ -986,7 +986,7 @@ export function runStatement(
   node: TSNodeLike,
   context: EvaluationContext,
   stdin: ByteSource | null,
-  bound: readonly [SharedInput | null, boolean],
+  bound: readonly [SharedInput | null, UnreadableInput | null],
   callStack: CallStack | null,
   jobTable: JobTable | null,
   handed: HandOff | null = null,

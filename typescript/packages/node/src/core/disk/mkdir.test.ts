@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir as fsMkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
+import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { mkdir } from './mkdir.ts'
 
 let root: string
@@ -77,4 +78,21 @@ describe('core/disk/mkdir', () => {
     await writeFile(join(root, 'a.txt'), 'hi')
     await expect(mkdir(accessor, spec('/a.txt'), true)).rejects.toMatchObject({ code: 'EEXIST' })
   })
+})
+
+// GNU mkdir -p quotes the component it could not create, not the operand:
+// `cannot create directory 'd/e'`. Mirrors
+// test_mkdir_p_names_the_parent_it_could_not_make.
+it.skipIf(process.getuid?.() === 0)('mkdir -p names the parent it could not make', async () => {
+  await fsMkdir(join(root, 'd'))
+  await chmod(join(root, 'd'), 0o555)
+  try {
+    const err = await mkdir(accessor, spec('/d/e/f'), true).then(
+      () => null,
+      (thrown: unknown) => thrown as FsError,
+    )
+    expect([err?.code, err?.virtualPath]).toEqual(['EACCES', '/d/e'])
+  } finally {
+    await chmod(join(root, 'd'), 0o755)
+  }
 })

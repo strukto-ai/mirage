@@ -13,9 +13,9 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { materialize } from '../../../io/types.ts'
+import { IOResult, materialize } from '../../../io/types.ts'
 import { Limit, OnExceed } from '../../../types.ts'
-import { guardOutput, runWithTimeout } from './limit.ts'
+import { guardOutput, runWithTimeout, truncateStream } from './limit.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 
 const ENC = new TextEncoder()
@@ -129,5 +129,57 @@ describe('runWithTimeout', () => {
     await expect(runWithTimeout(late, 0.01, 'stat')).rejects.toBeInstanceOf(CommandTimeoutError)
     answer(1)
     await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+
+  // No deadline awaits the call as it is; a refusal that is not an Error
+  // comes back as one naming it.
+  it('awaits a call with no deadline, and wraps a refusal as an Error', async () => {
+    expect(await runWithTimeout(Promise.resolve(7), null, 'stat')).toBe(7)
+    expect(await runWithTimeout(Promise.resolve(8), 0, 'stat')).toBe(8)
+    const reason: unknown = 'gone'
+    const refused = (async (): Promise<number> => {
+      await Promise.resolve()
+      throw reason
+    })()
+    await expect(runWithTimeout(refused, 5, 'stat')).rejects.toThrow(/^gone$/)
+  })
+
+  // A budget the work before the call already spent times out at once, and
+  // the call failing after its deadline is let go, not thrown.
+  it('times out at once on a spent budget and lets a late failure go', async () => {
+    let fail: (err: Error) => void = () => undefined
+    const late = new Promise<number>((_resolve, reject) => {
+      fail = reject
+    })
+    const spent = performance.now() - 10_000
+    await expect(runWithTimeout(late, 1, 'stat', spent)).rejects.toBeInstanceOf(CommandTimeoutError)
+    fail(new Error('after the deadline'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+})
+
+// A byte cap cuts the stream at the cap, the notice joining the stderr already
+// there; an error-mode cap exits 1; no byte cap passes the stream whole.
+describe('truncateStream', () => {
+  it('passes a stream whole with no byte cap', async () => {
+    const io = new IOResult()
+    const out = truncateStream(stream(TEN), io, new Limit({ maxLines: 3 }))
+    expect(await materialize(out)).toEqual(TEN)
+  })
+
+  it('cuts at the cap after the stderr already there', async () => {
+    const io = new IOResult({ stderr: ENC.encode('earlier\n') })
+    const limit = new Limit({ maxBytes: 14, onExceed: OnExceed.ERROR })
+    const out = await materialize(truncateStream(stream(TEN), io, limit))
+    expect(DEC.decode(out)).toBe('line0\nline1\nli')
+    expect(DEC.decode(io.stderr as Uint8Array)).toMatch(/^earlier\n.*14 bytes/)
+    expect(io.exitCode).toBe(1)
+  })
+
+  it('cuts between chunks once the cap is spent exactly', async () => {
+    const io = new IOResult()
+    const out = await materialize(truncateStream(stream(TEN), io, new Limit({ maxBytes: 7 })))
+    expect(DEC.decode(out)).toBe('line0\nl')
+    expect(io.exitCode).toBe(0)
   })
 })

@@ -12,20 +12,29 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { FileStat } from '../../types.ts'
-import { ContentType } from '../../types.ts'
 import { openStreamSync } from '../../rs/stream.ts'
-import { z } from 'zod'
 import { byteView, decodeText } from '../../shell/bytes.ts'
 
-const DEC = new TextDecoder()
-
-export function detectFileType(header: Uint8Array, stat: FileStat): ContentType {
-  if (stat.content !== null && stat.content !== ContentType.BINARY) return stat.content
-  const stream = openStreamSync('file', {})
+/**
+ * What `file` says of a regular file from its first bytes (`header`, as many
+ * as FILE_HEADER_BYTES): its description, or under `mime` its MIME type and
+ * charset. `size` is the file's length when known and `tail` its last bytes,
+ * for a file longer than `header`. Mirrors Python's describe_file.
+ */
+export function describeFile(
+  header: Uint8Array,
+  size: number | null,
+  tail: Uint8Array | null,
+  mime: boolean,
+): string {
+  const stream = openStreamSync('file', {
+    mime,
+    size,
+    tail: tail === null ? null : byteView(tail),
+  })
   try {
     stream.feed(header)
-    return z.enum(ContentType).parse(DEC.decode(stream.finish()))
+    return decodeText(stream.finish())
   } finally {
     stream.close()
   }
@@ -33,9 +42,8 @@ export function detectFileType(header: Uint8Array, stat: FileStat): ContentType 
 
 export function formatFileResult(
   pathOriginal: string,
-  // A ContentType or FileType, or a ready-made description (a symlink
-  // line) that passes through as-is. Both are string unions, so one
-  // `string` covers all three.
+  // An answer known without reading the file: a directory, `empty`, or a
+  // ready description such as a link's, which passes through as-is.
   result: string,
   brief: boolean,
   mime: boolean,

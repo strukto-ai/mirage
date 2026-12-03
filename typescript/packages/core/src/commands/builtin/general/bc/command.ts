@@ -14,7 +14,7 @@
 
 import type { Accessor } from '../../../../accessor/base.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
-import { isEisdir, isFsError } from '../../../../errors/fs.ts'
+import { isEisdir, isFsError, isReadFailure } from '../../../../errors/fs.ts'
 import { chunks } from '../../../../io/cooperative.ts'
 import { OutputStream, closeQuietly } from '../../../../io/stream.ts'
 import { type ByteSource, IOResult } from '../../../../io/types.ts'
@@ -66,20 +66,28 @@ export async function* drained(
 }
 
 /**
+ * What bc says of an input it opened but cannot read: its scanner's read
+ * failed. `name` is the input as bc names it, `(standard_in)` for standard
+ * input. Mirrors Python's `_unreadable`.
+ */
+function unreadable(name: string): string {
+  return `${name} 1: read() in flex scanner failed\n`
+}
+
+/**
  * One operand bc runs ahead of standard input, or what it says when it
  * cannot read it.
  */
 export async function readFile(path: PathSpec, ctx: Context): Promise<[Uint8Array, string | null]> {
-  const unreadable = `${path.rawPath} 1: read() in flex scanner failed\n`
+  const failed = unreadable(path.rawPath)
   try {
     if (ctx.vfs === undefined) return [new Uint8Array(), `File ${path.rawPath} is unavailable.\n`]
     // bc opens a directory and fails reading it; asked first, since a store
     // may answer a directory's read as missing, or with bytes.
-    if ((await ctx.vfs.stat(path)).type === FileType.DIRECTORY)
-      return [new Uint8Array(), unreadable]
+    if ((await ctx.vfs.stat(path)).type === FileType.DIRECTORY) return [new Uint8Array(), failed]
     return [await ctx.vfs.read(path), null]
   } catch (err) {
-    if (isEisdir(err)) return [new Uint8Array(), unreadable]
+    if (isEisdir(err)) return [new Uint8Array(), failed]
     if (isFsError(err)) return [new Uint8Array(), `File ${path.rawPath} is unavailable.\n`]
     throw err
   }
@@ -147,15 +155,24 @@ export function bc(
         yield* fed(data)
         yield* drained(stream, stream.endInput(index), io, budget, errors)
       }
+      if (refusal === null && !stream.done()) {
+        try {
+          yield* fed(input)
+        } catch (err) {
+          if (!isReadFailure(err)) throw err
+          // Standard input opened already, so only its read fails (a
+          // directory), which bc's scanner words as a file's.
+          refusal = unreadable('(standard_in)')
+        }
+      }
       if (refusal !== null) {
-        // bc stops at the file it cannot open: a statement or comment the
+        // bc stops at the input it cannot read: a statement or comment the
         // files before it left open never runs.
         errors.push(encodeText(refusal))
         io.stderr = new Diagnostics(errors, errors.length)
         io.exitCode = 1
         return
       }
-      if (!stream.done()) yield* fed(input)
       yield* drained(stream, stream.finish(), io, budget, errors)
     } finally {
       // Snapshots serve reads while output drains; once it stops, the

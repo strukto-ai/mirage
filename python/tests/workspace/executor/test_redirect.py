@@ -33,6 +33,7 @@ from mirage.workspace.evaluation import EvaluationContext
 from mirage.workspace.executor.create import sole_stream
 from mirage.workspace.executor.redirect import JobRoute, PipeRecorder
 from mirage.workspace.session.session import SessionState
+from tests.fixtures.fault_ram import FaultRAM
 
 
 async def _workspace() -> Workspace:
@@ -988,7 +989,14 @@ async def test_write_target_unwritable_same_line_for_every_form(line: str):
     [
         ("cat 0<&1; echo rc=$?", ("rc=1\n", "cat: -: Bad file descriptor\n")),
         ("cat 0<&2; echo rc=$?", ("rc=1\n", "cat: -: Bad file descriptor\n")),
-        ("cat <&-; echo rc=$?", ("rc=1\n", "cat: -: Bad file descriptor\n")),
+        (
+            "cat <&-; echo rc=$?",
+            (
+                "rc=1\n",
+                "cat: -: Bad file descriptor\n"
+                "cat: closing standard input: Bad file descriptor\n",
+            ),
+        ),
         ("true 0<&1; echo rc=$?", ("rc=0\n", "")),
         ("echo hi 0<&1; echo rc=$?", ("hi\nrc=0\n", "")),
         (
@@ -1004,8 +1012,9 @@ async def test_stdin_from_a_closed_or_write_only_descriptor_is_unreadable(
     line, expected
 ):
     # bash 5.2.37 opens the command all the same and the first read
-    # fails with EBADF; a command that never reads succeeds. GNU cat's
-    # `closing standard input` second line after `<&-` is not rendered.
+    # fails with EBADF; a command that never reads succeeds. With no
+    # descriptor at all (`<&-`) GNU cat's close fails too, its second
+    # line.
     ws = Workspace({"/": RAMVFS()}, mode=MountMode.WRITE)
     try:
         io = await ws.shell(line)
@@ -1666,5 +1675,222 @@ async def test_an_ignored_pipe_fails_a_redirected_builtins_write(write):
             "0 0\n",
             "st=1\n",
         )
+    finally:
+        await ws.close()
+
+
+GNU_REDIRECT_REFUSALS = [
+    (
+        [
+            ("write", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+        ],
+        "mkdir d; echo a > d/g; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: d/g: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("append", "/d/g", "EACCES"),
+            ("write", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+        ],
+        "mkdir d; echo a >> d/g; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: d/g: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; tee g < f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("append", "/g", "EACCES"),
+            ("write", "/g", "EACCES"),
+        ],
+        "printf a > h; mv h g; echo b >> g; echo rc=$?; cat g",
+        "rc=1\na",
+        "bash: line 1: g: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; tr a b < f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; while read l; do echo $l; done < f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; cat < f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; echo $(cat f); echo rc=$?",
+        "\nrc=0\n",
+        "cat: f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; mapfile -t a < f; echo rc=$?",
+        "rc=1\n",
+        "bash: line 1: f: Permission denied\n",
+        0,
+    ),
+    (
+        [("unlink", "/f", "EACCES")],
+        "printf abc > f; { rm f; printf def >> f; stat -c %s -; } < f",
+        "6\n",
+        "rm: cannot remove 'f': Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_REDIRECT_REFUSALS
+)
+async def test_redirect_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_OPENED_INPUTS = [
+    (
+        "printf abc > f; { mv f saved; mkdir f; stat -c %F -; "
+        "test -f /dev/stdin; echo rc=$?; cat; } < f",
+        "regular file\nrc=0\nabc",
+    ),
+    (
+        "printf abc > f; { rm f; stat -c '%F %s' -; wc -c; } < f",
+        "regular file 3\n3\n",
+    ),
+    (
+        "printf abc > f; { mv f g; printf xyzw > f; stat -c '%F %s' -; "
+        "wc -c; } < f",
+        "regular file 3\n3\n",
+    ),
+    (
+        "mkdir d; { rmdir d; printf abc > d; stat -c %F -; "
+        "test -d /dev/stdin; echo rc=$?; } < d",
+        "directory\nrc=0\n",
+    ),
+    (
+        "{ printf abc > n; stat -c %F -; test -c /dev/stdin; echo rc=$?; } "
+        "< /dev/null",
+        "character special file\nrc=0\n",
+    ),
+    (
+        "printf abc > f; { mv f saved; printf def >> saved; stat -c "
+        "'%F %s' -; } < f",
+        "regular file 6\n",
+    ),
+    (
+        "printf abc > f; { chmod 600 f; mv f g; chmod 640 g; stat -c "
+        "%a -; } < f",
+        "640\n",
+    ),
+    (
+        "mkdir d; printf abc > d/f; { mv d e; printf def >> e/f; "
+        "stat -c '%F %s' -; } < d/f",
+        "regular file 6\n",
+    ),
+    (
+        "printf abc > f; printf xyzw > g; { mv g f; stat -c '%F %s' -; } < f",
+        "regular file 3\n",
+    ),
+    (
+        "printf abc > f; printf xyzw > g; { mv g f; stat -c %s -; } < g",
+        "4\n",
+    ),
+    (
+        "printf abc > f; { rm f; printf longer > f; chmod 600 f; "
+        "stat -c '%s %a' -; } < f",
+        "3 644\n",
+    ),
+    (
+        "mkdir d; printf abc > d/f; { rm -r d; stat -c '%F %s' -; } < d/f",
+        "regular file 3\n",
+    ),
+    (
+        "mkdir d; { mv d e; stat -c %F -; rmdir e; stat -c %F -; } < d",
+        "directory\ndirectory\n",
+    ),
+    (
+        "printf abc > f; ln -s f l; { mv f g; printf de >> g; stat "
+        "-c %s -; } < l",
+        "5\n",
+    ),
+    (
+        "printf abc > f; { printf def >> f; rm f; stat -c %s -; } <> f",
+        "6\n",
+    ),
+    (
+        "printf abc > f; touch other; { rm other; printf def >> f; "
+        "touch -d '2001-02-03 04:05:06' f; chmod 604 f; TZ=UTC stat "
+        "-c '%s %a %y' -; } < f",
+        "6 604 2001-02-03 04:05:06.000000000 +0000\n",
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout"), GNU_OPENED_INPUTS)
+async def test_an_input_keeps_the_file_its_redirect_opened(line, stdout):
+    # Outputs from bash 5.2 and GNU coreutils 9.7 (debian:stable-slim):
+    # a descriptor holds the file it opened, whatever the line does to
+    # the name after.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, "", 0)
     finally:
         await ws.close()

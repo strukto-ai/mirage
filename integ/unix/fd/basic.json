@@ -54,6 +54,21 @@
         "exclude",
         "print0"
       ]
+    },
+    {
+      "id": "fd_exec_names_a_missing_program_per_spawn",
+      "seq": 110000213,
+      "targets": [
+        "ram",
+        "disk",
+        "redis"
+      ],
+      "command": "mkdir -p /data/fdx && touch /data/fdx/a.txt /data/fdx/b.txt && fd txt /data/fdx -x nope-cmd; echo rc=$?; fd txt /data/fdx -X nope-cmd; echo rc=$?; fd txt /data/fdx -x false; echo rc=$?; rm -r /data/fdx",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\n",
+        "stderr": "[fd error]: Command not found: nope-cmd\n[fd error]: Command not found: nope-cmd\n[fd error]: Command not found: nope-cmd\n"
+      }
     }
   ]
 }

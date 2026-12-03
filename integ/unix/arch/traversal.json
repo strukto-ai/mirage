@@ -61,7 +61,7 @@
       "expect": {
         "exit": 0,
         "stdout": "data/tmix/a.txt\nb.txt\n",
-        "stderr": "tar: Removing leading `/' from member names\ntar: Removing leading `/data/tmix/sub/../' from member names\n"
+        "stderr": "tar: Removing leading `/' from member names\ntar: Removing leading `/' from hard link targets\ntar: Removing leading `/data/tmix/sub/../' from member names\ntar: Removing leading `/data/tmix/sub/../' from hard link targets\n"
       }
     },
     {
@@ -125,7 +125,7 @@
       "expect": {
         "exit": 2,
         "stdout": "",
-        "stderr": "tar: missing: Cannot stat: No such file or directory\ntar: Removing leading `../' from member names\ntar: Exiting with failure status due to previous errors\n"
+        "stderr": "tar: missing: Cannot stat: No such file or directory\ntar: Removing leading `../' from member names\ntar: Removing leading `../' from hard link targets\ntar: Exiting with failure status due to previous errors\n"
       }
     }
   ]

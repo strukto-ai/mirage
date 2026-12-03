@@ -128,6 +128,41 @@
         "stdout": "rc=1\nrc=0\nrc=1\nrc=1\n/data/r17xm:\nf\nsrc\n\n/data/r17xm/src:\na\n",
         "stderr": "mv: inter-device move failed: 'src' to '/data2'; unable to remove target: Device or resource busy\nmv: cannot backup '/data2': Device or resource busy\nmv: cannot overwrite directory '/data2' with non-directory 'f'\n"
       }
+    },
+    {
+      "id": "xm_mv_v_says_a_link_moved_across_mounts_is_copied_then_removed",
+      "seq": 16900020,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf a > /data/xmlf && ln -s xmlf /data/xmll && mv -v /data/xmll /data2/; readlink /data2/xmll; rm /data2/xmll /data/xmlf",
+      "expect": {
+        "exit": 0,
+        "stdout": "copied '/data/xmll' -> '/data2/xmll'\nremoved '/data/xmll'\nxmlf\n",
+        "stderr": ""
+      }
     }
   ]
 }

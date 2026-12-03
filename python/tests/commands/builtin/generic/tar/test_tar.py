@@ -22,6 +22,7 @@ import pytest
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _tar(members: dict[str, bytes]) -> bytes:
@@ -411,3 +412,1188 @@ def test_tar_x_extracts_into_cwd_with_dot_components_cleaned(env):
         == "content:./memory/memory.json\n"
     )
     assert "/data/./memory" not in env.run("find /data")
+
+
+GNU_TAR = [
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g; "
+        "tar -cf t.tar -C d f g; "
+        "tar -tf t.tar",
+        "f\ng\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g.log; "
+        "tar -cf t.tar --exclude='*.log' d; "
+        "tar -tf t.tar",
+        "d/\nd/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvf t.tar d",
+        "d/\nd/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf t.tar d; "
+        "printf b > d/f; "
+        "tar -xkf t.tar; "
+        "echo rc=$?; "
+        "cat d/f",
+        "rc=2\nb",
+        "tar: d/f: Cannot open: File exists\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf t.tar d; "
+        "printf b > d/f; "
+        "tar -xf t.tar --keep-old-files; "
+        "echo rc=$?; "
+        "cat d/f",
+        "rc=2\nb",
+        "tar: d/f: Cannot open: File exists\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf t.tar d; "
+        "printf b > d/f; "
+        "tar -xf t.tar --overwrite; "
+        "cat d/f",
+        "a",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g; "
+        "tar -cf t.tar d; "
+        "rm -r d; "
+        "tar -xf t.tar d/g; "
+        "ls d",
+        "g\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf t.tar d; "
+        "tar -xf t.tar d/nope; "
+        "echo rc=$?",
+        "rc=2\n",
+        "tar: d/nope: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf t.tar d; "
+        "tar -tf t.tar nope; "
+        "echo rc=$?",
+        "rc=2\n",
+        "tar: nope: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "tar -cf t.tar f; "
+        "printf b > g; "
+        "tar -rf t.tar g; "
+        "tar -tf t.tar",
+        "f\ng\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "printf a > d/e/f; "
+        "tar -cf t.tar d; "
+        "mkdir x; "
+        "tar -xf t.tar -C x --strip-components=1; "
+        "ls -R x",
+        "x:\ne\n\nx/e:\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "printf a > d/e/f; "
+        "tar -cf t.tar d; "
+        "mkdir x; "
+        "tar -xf t.tar -C x --strip-components=5; "
+        "ls -R x",
+        "x:\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf - f | tar -tf -",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -czf t.tgz f; tar -tzf t.tgz; tar -xzOf t.tgz f",
+        "f\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cjf t.tbz f; tar -tjf t.tbz",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cJf t.txz f; tar -tJf t.txz",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "tar -caf t.tar.gz f; "
+        "gzip -t t.tar.gz; "
+        "echo rc=$?; "
+        "tar -tf t.tar.gz",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; tar -xOf t.tar f",
+        "a",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar /data/f; tar -tf t.tar",
+        "data/f\n",
+        "tar: Removing leading `/' from member names\n",
+        0,
+    ),
+    (
+        "printf a > f; tar -cPf t.tar /data/f; tar -tPf t.tar",
+        "/data/f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ln -s f l; "
+        "tar -cf t.tar l; "
+        "tar -tvf t.tar | awk '{print $1, $6, $7, $8}'",
+        "lrwxrwxrwx l -> f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "ln -s f l; "
+        "tar -chf t.tar l; "
+        "tar -tvf t.tar | awk '{print $1, $6}'",
+        "-rw-r--r-- l\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "tar -cf t.tar f g; "
+        "tar --delete -f t.tar f; "
+        "tar -tf t.tar",
+        "g\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f1; "
+        "printf b > f2; "
+        "printf c > g; "
+        "tar -cf t.tar f1 f2 g; "
+        "tar -tf t.tar --wildcards 'f*'",
+        "f1\nf2\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "printf 'f\\ng\\n' > list; "
+        "tar -cf t.tar -T list; "
+        "tar -tf t.tar",
+        "f\ng\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g; "
+        "printf 'd/g\\n' > ex; "
+        "tar -cf t.tar -X ex d; "
+        "tar -tf t.tar",
+        "d/\nd/f\n",
+        "",
+        0,
+    ),
+    (
+        "tar -cf t.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: Cowardly refusing to create an empty archive\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "tar -cf t.tar nope; echo rc=$?; tar -tf t.tar; echo rc=$?",
+        "rc=2\nrc=0\n",
+        "tar: nope: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "printf 'not a tar' > t.tar; tar -tf t.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: This does not look like a tar archive\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "printf a > f; tar -cxf t.tar f; echo rc=$?",
+        "rc=2\n",
+        "tar: You may not specify more than one '-Acdtrux', "
+        "'--delete' or  '--test-label' option\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "printf a > f; tar -f t.tar f; echo rc=$?",
+        "rc=2\n",
+        "tar: You must specify one of the '-Acdtrux', "
+        "'--delete' or '--test-label' options\n"
+        "Try 'tar --help' or 'tar --usage' for more information.\n",
+        0,
+    ),
+    (
+        "tar -tf nope.tar; echo rc=$?",
+        "rc=2\n",
+        "tar: nope.tar: Cannot open: No such file or directory\n"
+        "tar: Error is not recoverable: exiting now\n",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; tar -xf t.tar -C nope; echo rc=$?",
+        "rc=2\n",
+        "tar: nope: Cannot open: No such file or directory\n"
+        "tar: Error is not recoverable: exiting now\n",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f f; tar -tf t.tar",
+        "f\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar cf t.tar f; tar tf t.tar",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar --transform 's/f/g/' f; tar -tf t.tar",
+        "g\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cf t.tar d/; tar -tf t.tar",
+        "d/\nd/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cf t.tar ./d; tar -tf t.tar",
+        "./d/\n./d/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "cd d; "
+        "tar -cf ../t.tar .; "
+        "cd ..; "
+        "tar -tf t.tar",
+        "./\n./f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "tar -cf t.tar f; "
+        "tar -tvf t.tar | awk '{print $1, $3, $6}'",
+        "-rw-r--r-- 1 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "tar -cf t.tar f; "
+        "TZ=UTC tar -tvf t.tar | awk '{print $4, $5}'",
+        "2000-01-02 03:04\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; rm f; tar -xvf t.tar; cat f",
+        "f\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; tar -xf t.tar --to-stdout",
+        "a",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p a/b; printf x > a/b/f; tar -cf t.tar a; tar -tf t.tar a/b",
+        "a/b/\na/b/f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; tar -uf t.tar f; tar -tf t.tar",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar --create --file=t.tar f; tar --list --file=t.tar",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; tar -cf t.tar f; tar --extract --file=t.tar --verbose",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p /data/tmix/sub && echo m1 | tee /data/tmix/a.txt > /dev/null && "
+        "echo m2 | tee /data/tmix/b.txt > /dev/null && tar -c -f /data/tmix.tar "
+        "/data/tmix/a.txt /data/tmix/sub/../b.txt && tar -t -f /data/tmix.tar",
+        "data/tmix/a.txt\nb.txt\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "tar: Removing leading `/data/tmix/sub/../' from member names\n"
+        "tar: Removing leading `/data/tmix/sub/../' from hard link targets\n",
+        0,
+    ),
+    (
+        "mkdir -p /data/tmix/sub && echo m1 | tee /data/tmix/a.txt > /dev/null && "
+        "echo m2 | tee /data/tmix/b.txt > /dev/null && tar -c -v -f /data/tmix.tar "
+        "/data/tmix/a.txt /data/tmix/sub/../b.txt && tar -t -f /data/tmix.tar",
+        "/data/tmix/a.txt\n/data/tmix/sub/../b.txt\ndata/tmix/a.txt\nb.txt\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "tar: Removing leading `/data/tmix/sub/../' from member names\n"
+        "tar: Removing leading `/data/tmix/sub/../' from hard link targets\n",
+        0,
+    ),
+    (
+        "mkdir -p /data/tord/sub && echo o | tee /data/tord/file.txt > /dev/null && "
+        "(cd /data/tord/sub && tar -c -f /data/tord.tar missing ../file.txt)",
+        "",
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Removing leading `../' from member names\n"
+        "tar: Removing leading `../' from hard link targets\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        2,
+    ),
+    (
+        "mkdir -p /data/tord/sub && echo o | tee /data/tord/file.txt > /dev/null && "
+        "(cd /data/tord/sub && tar -c -v -f /data/tord.tar missing ../file.txt)",
+        "../file.txt\n",
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Removing leading `../' from member names\n"
+        "tar: Removing leading `../' from hard link targets\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        2,
+    ),
+    (
+        "mkdir -p d/s; "
+        "printf a > d/s/f; "
+        "tar -cvf x.tar /data/d 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/d/\n"
+        "/data/d/s/\n"
+        "/data/d/s/f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/s; "
+        "printf a > d/s/f; "
+        "tar -cvf x.tar d/../d 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `d/../' from member names\n"
+        "d/../d/\n"
+        "d/../d/s/\n"
+        "d/../d/s/f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf - d missing g 2>&1 >/dev/null; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar -C d f missing -C .. g 2>&1; "
+        "echo rc=$?",
+        "f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d /data/g 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: Removing leading `/' from member names\n"
+        "/data/g\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d x.tar g 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: x.tar: archive cannot contain itself; not dumped\n"
+        "g\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d g missing 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "g\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d m1 g m2 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: m1: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: m2: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d missing g 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar g ../data/d 2>&1; "
+        "echo rc=$?",
+        "g\n"
+        "tar: Removing leading `../' from member names\n"
+        "../data/d/\n"
+        "../data/d/f\n"
+        "tar: Removing leading `../' from hard link targets\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar g /data/d missing 2>&1; "
+        "echo rc=$?",
+        "g\n"
+        "tar: Removing leading `/' from member names\n"
+        "/data/d/\n"
+        "/data/d/f\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar g; "
+        "sleep 1; "
+        "touch g; "
+        "tar -uvf x.tar g missing d 2>&1; "
+        "echo rc=$?",
+        "g\n"
+        "g\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "d/\n"
+        "d/f\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar g; "
+        "tar -rvf x.tar d missing 2>&1; "
+        "echo rc=$?",
+        "g\n"
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar missing d g 2>&1; "
+        "echo rc=$?",
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "d/\n"
+        "d/f\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvvf x.tar d missing g 2>&1 | sed 's/ .* / /'; "
+        "echo rc=$?",
+        "drwxr-xr-x d/\n"
+        "-rw-r--r-- d/f\n"
+        "tar: directory\n"
+        "-rw-r--r-- g\n"
+        "tar: errors\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -czvf x.tgz d missing g 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "tar -rvf x.tar x.tar d 2>&1; "
+        "echo rc=$?",
+        "tar: x.tar: archive cannot contain itself; not dumped\n"
+        "d/\n"
+        "d/f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvzf x.tgz d x.tgz 2>&1; echo rc=$?",
+        "d/\nd/f\nx.tgz\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvf x.tar /data/d/ 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/d/\n"
+        "/data/d/f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cvf x.tar /data/d/../d/f 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `/data/d/../' from member names\n"
+        "/data/d/../d/f\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cvf x.tar d x.tar 2>&1; "
+        "echo rc=$?; "
+        "tar -tf x.tar",
+        "d/\n"
+        "d/f\n"
+        "tar: x.tar: archive cannot contain itself; not dumped\n"
+        "rc=0\n"
+        "d/\n"
+        "d/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvf x.tar d/../d/f 2>&1; echo rc=$?",
+        "tar: Removing leading `d/../' from member names\nd/../d/f\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir e; "
+        "printf b > g; "
+        "tar -cvf x.tar /data/e /data/g 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/e/\n"
+        "/data/g\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir e; tar -cvf x.tar /data/e 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n/data/e/\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvPf x.tar /data/g 2>&1; echo rc=$?",
+        "/data/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf - /data/g 2>&1 >/dev/null; echo rc=$?",
+        "tar: Removing leading `/' from member names\n/data/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar --transform s/g/h/ g 2>&1; echo rc=$?",
+        "g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar ./g 2>&1; echo rc=$?",
+        "./g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar ../data/g /data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `../' from member names\n"
+        "../data/g\n"
+        "tar: Removing leading `../' from hard link targets\n"
+        "tar: Removing leading `/' from member names\n"
+        "/data/g\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar //data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `//' from member names\n//data/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar /./data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n/./data/g\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar /data/../data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `/data/../' from member names\n"
+        "/data/../data/g\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar /data/g ../data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/g\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "tar: Removing leading `../' from member names\n"
+        "../data/g\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar /data/g /data/g 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/g\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "/data/g\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar /data/g; echo rc=$?",
+        "/data/g\nrc=0\n",
+        "tar: Removing leading `/' from member names\n",
+        0,
+    ),
+    (
+        "printf b > g; tar -cvf x.tar g /data/g; echo rc=$?",
+        "g\n/data/g\nrc=0\n",
+        "tar: Removing leading `/' from member names\n",
+        0,
+    ),
+    (
+        "printf b > g; tar -cf x.tar /data/g /data/g; echo rc=$?",
+        "rc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; tar -cf x.tar /data/g 2>&1; echo rc=$?; tar -tf x.tar",
+        "tar: Removing leading `/' from member names\nrc=0\ndata/g\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; "
+        "ln -s /data/g l; "
+        "tar -cvhf x.tar /data/l 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/l\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; ln -s g l; tar -cvf x.tar /data/l 2>&1; echo rc=$?",
+        "tar: Removing leading `/' from member names\n/data/l\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; "
+        "ln g h; "
+        "tar -cvf x.tar /data/g /data/h 2>&1; "
+        "echo rc=$?",
+        "tar: Removing leading `/' from member names\n"
+        "/data/g\n"
+        "tar: Removing leading `/' from hard link targets\n"
+        "/data/h\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; ln g h; tar -cvf x.tar g h 2>&1; echo rc=$?",
+        "g\nh\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf b > g; "
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d /data/g; "
+        "echo rc=$?",
+        "rc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; mkdir e; tar -cvf x.tar /data/e /data/g; echo rc=$?",
+        "/data/e/\n/data/g\nrc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; mkdir e; tar -cf x.tar /data/e /data/g; echo rc=$?",
+        "rc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; "
+        "printf c > h; "
+        "tar -cf x.tar /data/g /data/h; "
+        "echo rc=$?",
+        "rc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; printf c > h; tar -cf x.tar h /data/g; echo rc=$?",
+        "rc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; "
+        "printf c > h; "
+        "tar -cvf x.tar /data/g /data/h; "
+        "echo rc=$?",
+        "/data/g\n/data/h\nrc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+    (
+        "printf b > g; printf c > h; tar -cvf x.tar h /data/g; echo rc=$?",
+        "h\n/data/g\nrc=0\n",
+        "tar: Removing leading `/' from member names\n"
+        "tar: Removing leading `/' from hard link targets\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_TAR)
+async def test_tar_answers_as_gnu_tar_does(line, stdout, stderr, status):
+    # Outputs from GNU tar 1.35 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_TAR_REFUSALS = [
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g; "
+        "tar -cf x.tar d; "
+        "echo rc=$?; "
+        "tar -tf x.tar",
+        "rc=2\nd/\nd/g\n",
+        "tar: d/f: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > d/g; "
+        "tar -cvf x.tar d; "
+        "echo rc=$?",
+        "d/\nd/g\nrc=2\n",
+        "tar: d/f: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; tar -cf x.tar d; echo rc=$?",
+        "rc=2\n",
+        "tar: d: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("write", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+        ],
+        "printf a > f; "
+        "tar -cf t.tar f; "
+        "mkdir d; "
+        "tar -xf t.tar -C d; "
+        "echo rc=$?",
+        "rc=2\n",
+        "tar: f: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+            ("read_tree", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; "
+        "printf a > d/e/f; "
+        "printf b > d/g; "
+        "tar -cvf x.tar d; "
+        "echo rc=$?; "
+        "tar -tf x.tar",
+        "d/\nd/g\nrc=2\nd/\nd/g\n",
+        "tar: d/e: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cf x.tar d g; "
+        "echo rc=$?; "
+        "tar -tf x.tar",
+        "rc=2\ng\n",
+        "tar: d: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; tar -cvf x.tar d; echo rc=$?; tar -tf x.tar",
+        "rc=2\n",
+        "tar: d: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d/e", "EACCES"),
+            ("read_tree", "/d/e", "EACCES"),
+        ],
+        "mkdir -p d/e; tar -czf x.tgz d; echo rc=$?; tar -tzf x.tgz",
+        "rc=2\nd/\n",
+        "tar: d/e: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TAR_REFUSALS
+)
+async def test_tar_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU tar 1.35 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_TAR_VERBOSE_REFUSALS = [
+    (
+        [
+            ("read", "/g", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; "
+        "printf b > g; "
+        "printf c > h; "
+        "test -e .arm; "
+        "tar -cvf x.tar f g h 2>&1; "
+        "echo rc=$?",
+        "f\n"
+        "tar: g: Cannot open: Permission denied\n"
+        "h\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/g", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "printf a > f; "
+        "printf b > g; "
+        "test -e .arm; "
+        "tar -cvf x.tar f missing g 2>&1; "
+        "echo rc=$?",
+        "f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: g: Cannot open: Permission denied\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "test -e .arm; "
+        "tar -cvf x.tar d g 2>&1; "
+        "echo rc=$?",
+        "tar: d: Cannot open: Permission denied\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TAR_VERBOSE_REFUSALS
+)
+async def test_tar_verbose_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU tar 1.35 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

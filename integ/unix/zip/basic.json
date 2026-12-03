@@ -31,7 +31,42 @@
       "command": "zip /data/sub/arch.zip /data/sub/nested.txt",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: data/sub/nested.txt\n",
+        "stdout": "  adding: data/sub/nested.txt (stored 0%)\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "zip_warns_on_unmatched_names_before_adding",
+      "seq": 30500004,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p ziporder && printf a > ziporder/f && cd ziporder && zip z.zip f missing 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "\tzip warning: name not matched: missing\n  adding: f (stored 0%)\nrc=0\n",
         "stderr": ""
       }
     }

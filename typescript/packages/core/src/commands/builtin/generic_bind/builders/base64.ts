@@ -15,20 +15,26 @@
 import { base64Generic, parseFlags } from '../../generic/base64_cmd.ts'
 import { IOResult } from '../../../../io/types.ts'
 import type { CommandFn } from '../../../config.ts'
+import { CommandName } from '../../../spec/types.ts'
 import type { GenericCommand } from '../adapter.ts'
 import { commandFiles, dirAwareStat, resolveOrEmpty } from '../files.ts'
 
-const base64: CommandFn = async (_accessor, paths, _texts, ctx) => {
-  const parsed = parseFlags(ctx.flags)
-  if (parsed instanceof IOResult) return [null, parsed]
-  const files = commandFiles(ctx, paths)
-  const resolved = await resolveOrEmpty(files, paths)
-  return base64Generic(parsed, resolved, ctx, files.read, dirAwareStat(files, ctx))
-}
+/** GNU base64 or base32 as run by `program`. Mirrors the Python builder. */
+const base64 =
+  (program: CommandName): CommandFn =>
+  async (_accessor, paths, _texts, ctx) => {
+    const parsed = parseFlags(program, ctx.flags)
+    if (parsed instanceof IOResult) return [null, parsed]
+    const files = commandFiles(ctx, paths)
+    const resolved = await resolveOrEmpty(files, paths)
+    return base64Generic(parsed, resolved, ctx, files.read, dirAwareStat(files, ctx))
+  }
 
-export const BUILDER: GenericCommand = {
-  name: 'base64',
-  read: true,
-  streams: true,
-  fn: base64,
-}
+export const BUILDERS: readonly GenericCommand[] = [CommandName.BASE64, CommandName.BASE32].map(
+  (program) => ({
+    name: program,
+    read: true,
+    streams: true,
+    fn: base64(program),
+  }),
+)

@@ -36,6 +36,7 @@ import type { Context } from '../../config.ts'
 import type { MountView } from '../../../view/types.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { SessionProfile } from '../../../policy/profile.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -497,6 +498,396 @@ it('du keeps a listed name a profile hides and denies missing', async () => {
     const io = await ws.shell('du --files0-from=/d/l', { sessionId: 'agent' })
     expect(io.exitCode).toBe(1)
     expect(io.stderrText).toBe("du: cannot access '/d/s': No such file or directory\n")
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_du.py.
+it.each([
+  ['printf 12345 > f; du -b f', '5\tf\n', '', 0],
+  ['printf 12345 > f; du --apparent-size --block-size=1 f', '5\tf\n', '', 0],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -ab d/e/f', '5\td/e/f\n', '', 0],
+  ['printf 12345 > f; printf 123 > g; du -cb f g', '5\tf\n3\tg\n8\ttotal\n', '', 0],
+  ['du nope; echo rc=$?', 'rc=1\n', "du: cannot access 'nope': No such file or directory\n", 0],
+  ['printf 12345 > f; du -bh f', '5\tf\n', '', 0],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -b --max-depth=0 d/e/f', '5\td/e/f\n', '', 0],
+  ['printf 12345 > f; ln -s f l; du -bL l', '5\tl\n', '', 0],
+  ['printf 12345 > f; du -sb f', '5\tf\n', '', 0],
+  ['printf 12345 > f; du -b --exclude=f f; echo rc=$?', 'rc=0\n', '', 0],
+  ['printf 12345 > f; du -b0 f | od -c | head -1', '0000000   5  \\t   f  \\0\n', '', 0],
+  [
+    'printf 12345 > f; du --bogus f; echo rc=$?',
+    'rc=1\n',
+    "du: unrecognized option '--bogus'\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'printf 12345 > f; du -b --max-depth=x f; echo rc=$?',
+    'rc=1\n',
+    "du: invalid maximum depth 'x'\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab d | sort -k2',
+    '6\td\n5\td/e\n5\td/e/f\n1\td/g\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b d | sort -k2',
+    '6\td\n5\td/e\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -sb d', '6\td\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b --max-depth=1 d | sort -k2',
+    '6\td\n5\td/e\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -bd 0 d', '6\td\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab --exclude=g d | sort -k2',
+    '5\td\n5\td/e\n5\td/e/f\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; printf 'g\\n' > ex; du -ab --exclude-from=ex d | sort -k2",
+    '5\td\n5\td/e\n5\td/e/f\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab -X nope d; echo rc=$?',
+    'rc=1\n',
+    "du: nope: No such file or directory\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -Sb d | sort -k2',
+    '1\td\n5\td/e\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab --threshold=2 d | sort -k2',
+    '6\td\n5\td/e\n5\td/e/f\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab --threshold=-2 d | sort -k2',
+    '1\td/g\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -ab -t x d; echo rc=$?',
+    'rc=1\n',
+    "du: invalid -t argument 'x'\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du --inodes d | sort -k2',
+    '4\td\n2\td/e\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du --inodes -a d | sort -k2',
+    '4\td\n2\td/e\n1\td/e/f\n1\td/g\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du --inodes -s d', '4\td\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -cb d/g d/e/f',
+    '1\td/g\n5\td/e/f\n6\ttotal\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -bc d d | sort -k2',
+    '6\td\n5\td/e\n6\ttotal\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -bl d d | sort -k2',
+    '6\td\n6\td\n5\td/e\n5\td/e\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b d d/e | sort -k2',
+    '6\td\n5\td/e\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; printf 'd/g\\0d/e/f\\0' > list; du -b --files0-from=list",
+    '1\td/g\n5\td/e/f\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; printf 'd/g\\0\\0' > list; du -b --files0-from=list; echo rc=$?",
+    '1\td/g\nrc=1\n',
+    'du: list:2: invalid zero-length file name\n',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; printf -- '-\\0' | du -b --files0-from=-; echo rc=$?",
+    'rc=1\n',
+    "du: when reading file names from stdin, no file name of '-' allowed\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b --files0-from=nope; echo rc=$?',
+    'rc=1\n',
+    "du: cannot open 'nope' for reading: No such file or directory\n",
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; printf 'd/g\\0' > list; du -b --files0-from=list d; echo rc=$?",
+    'rc=1\n',
+    "du: extra operand 'd'\nfile operands cannot be combined with --files0-from\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b --files0-from=d; echo rc=$?',
+    'rc=1\n',
+    'du: d: read error: Is a directory\n',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -bs --max-depth=1 d; echo rc=$?',
+    'rc=1\n',
+    "du: warning: summarizing conflicts with --max-depth=1\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -b nope d/g; echo rc=$?',
+    '1\td/g\nrc=1\n',
+    "du: cannot access 'nope': No such file or directory\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -B1 -a d | sort -k2',
+    '16384\td\n8192\td/e\n4096\td/e/f\n4096\td/g\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -B K -s --apparent-size d',
+    '1K\td\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -B x d; echo rc=$?',
+    'rc=1\n',
+    "du: invalid -B argument 'x'\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -k --apparent-size -s d',
+    '1\td\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -m --apparent-size -s d',
+    '1\td\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du --si --apparent-size -s d',
+    '6\td\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; printf 1 > d/g; du -h --apparent-size -s d',
+    '6\td\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; touch -d '2000-01-02 03:04' d/e/f d/e d/g d; du -ab --time d | sort -k3",
+    '5\t2000-01-02 03:04\td\n5\t2000-01-02 03:04\td/e\n5\t2000-01-02 03:04\td/e/f\n0\t2000-01-02 03:04\td/g\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; touch -d '2000-01-02 03:04' d/e/f d/e d/g d; du -sb --time --time-style=+%Y d",
+    '5\t2000\td\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; touch -d '2000-01-02 03:04' d/e/f d/e d/g d; du -sb --time --time-style=full-iso d",
+    '5\t2000-01-02 03:04:00.000000000 +0000\td\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; touch -d '2000-01-02 03:04' d/e/f d/e d/g d; du -sb --time --time-style=iso d",
+    '5\t2000-01-02\td\n',
+    '',
+    0,
+  ],
+  [
+    "mkdir -p d/e; printf 12345 > d/e/f; touch -d '2000-01-02 03:04' d/e/f d/e d/g d; du -sb --time --time-style=long-iso d",
+    '5\t2000-01-02 03:04\td\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -sb --time=atime d | cut -f1', '5\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -sb --time=bogus d; echo rc=$?',
+    'rc=1\n',
+    "du: invalid argument 'bogus' for '--time'\nValid arguments are:\n  - 'atime', 'access', 'use'\n  - 'ctime', 'status'\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -sb --time-style=bogus --time d; echo rc=$?',
+    'rc=1\n',
+    "du: invalid argument 'bogus' for 'time style'\nValid arguments are:\n  - 'full-iso'\n  - 'long-iso'\n  - 'iso'\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -b -x d | sort -k2', '5\td\n5\td/e\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; ln -s e d/l; du -abP d | sort -k2',
+    '6\td\n5\td/e\n5\td/e/f\n1\td/l\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; ln -s d l; du -bH l', '5\tl/e\n5\tl\n', '', 0],
+  ['mkdir -p d/e; printf 12345 > d/e/f; ln -s d l; du -bD l', '5\tl/e\n5\tl\n', '', 0],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -b d/e/f d/e/f', '5\td/e/f\n', '', 0],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -bl d/e/f d/e/f', '5\td/e/f\n5\td/e/f\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -s -a d; echo rc=$?',
+    'rc=1\n',
+    "du: cannot both summarize and show all entries\nTry 'du --help' for more information.\n",
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -ab --null d | od -c | tail -2 | head -1',
+    '0000020   d  \\0\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; cd d; du -ab | sort -k2',
+    '5\t.\n5\t./e\n5\t./e/f\n',
+    '',
+    0,
+  ],
+  ['mkdir -p d/e; printf 12345 > d/e/f; du -ab d/ | sort -k2', '5\td/\n5\td/e\n5\td/e/f\n', '', 0],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -ab ./d | sort -k2',
+    '5\t./d\n5\t./d/e\n5\t./d/e/f\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du -b --summarize --total d d/e',
+    '5\td\n5\ttotal\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir -p d/e; printf 12345 > d/e/f; du --apparent-size --inodes -s d',
+    '3\td\n',
+    'du: warning: options --apparent-size and -b are ineffective with --inodes\n',
+    0,
+  ],
+  ['printf abc > f; du -bL /dev/stdin < f; echo rc=$?', '3\t/dev/stdin\nrc=0\n', '', 0],
+  ['printf abc > f; du -bD /dev/stdin < f; echo rc=$?', '3\t/dev/stdin\nrc=0\n', '', 0],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_du.py.
+it.each([
+  [
+    [
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; du -a | sort; echo rc=$?',
+    '4\t./d\n8\t.\nrc=0\n',
+    "du: cannot read directory './d': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/f', 'EACCES'],
+      ['read', '/d/f', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; du d; echo rc=$?',
+    '4\td\nrc=1\n',
+    "du: cannot read directory 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/f', 'EACCES'],
+      ['read', '/d/f', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; du -s d; echo rc=$?',
+    '4\td\nrc=1\n',
+    "du: cannot read directory 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; du d/e; echo rc=$?',
+    'rc=1\n',
+    "du: cannot access 'd/e': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
   } finally {
     await ws.close()
   }

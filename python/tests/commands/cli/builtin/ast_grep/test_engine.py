@@ -13,6 +13,8 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -244,3 +246,18 @@ def test_a_rule_stream_names_its_rules_and_its_glob_error() -> None:
     assert reply["glob"] == [
         "error parsing glob '[': unclosed character class; missing ']'"
     ]
+
+
+def test_it_runs_beside_a_wasm_runtime() -> None:
+    # wasmtime aborts a process whose engines differ in their trap setting.
+    ran = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from mirage.commands.cli.builtin.ast_grep.engine import _module\n"
+            "from mirage.runtime.wasm import epoch_engine\n"
+            "epoch_engine(), _module()",
+        ],
+        capture_output=True,
+    )
+    assert (ran.returncode, ran.stderr) == (0, b"")

@@ -112,14 +112,16 @@ ROWS: dict[str, str] = {
     **{
         name: f"{name} /t/a.txt"
         for name in (
-            "b2sum base64 expand fmt hexdump md5 md5sum nl rev sha1sum sha224sum"
-            " sha256sum sha384sum sha512sum strings tac unexpand uniq wc xxd"
+            "b2sum base32 base64 cksum expand fmt hd hexdump md5 md5sum nl"
+            " rev sha1sum sha224sum sha256sum sha384sum sha512sum strings sum"
+            " tac unexpand uniq wc xxd"
         ).split()
     },
     "awk": "awk '{print $1}' /t/a.txt",
     "basename": "basename /t/dir/c.txt",
     "bc": "bc /t/nums.txt",
     "bunzip2": "bzip2 -k /t/b.txt && bunzip2 -f /t/b.txt.bz2",
+    "bzcat": "bzip2 -k /t/a.txt && bzcat /t/a.txt.bz2",
     "bzip2": "bzip2 -k /t/a.txt",
     "cat": "cat /t/a.txt /t/link.txt",
     "cmp": "cmp /t/a.txt /t/a.txt",
@@ -128,7 +130,7 @@ ROWS: dict[str, str] = {
     "cp": "cp -r /t/dir /t/copy && cp /t/link.txt /t/copied.txt",
     "csplit": "csplit -f /t/piece /t/a.txt 2",
     "cut": "cut -c1-3 /t/a.txt",
-    "diff": "diff /t/a.txt /t/a.txt",
+    "diff": "diff /t/a.txt /t/b.txt || true",
     "dir": "dir -laR /t",
     "dirname": "dirname /t/dir/c.txt",
     "du": "du -a /t/dir",
@@ -146,6 +148,8 @@ ROWS: dict[str, str] = {
     "link": "link /t/a.txt /t/hard.txt",
     "look": "look ban /t/sorted.txt",
     "ls": "ls -laR /t",
+    "lzcat": "lzma -k /t/a.txt && lzcat /t/a.txt.lzma",
+    "lzma": "lzma -k /t/a.txt",
     "mkdir": "mkdir -p /t/new/deep",
     "mktemp": "mktemp -p /t",
     "mv": "mv /t/b.txt /t/dir/moved.txt",
@@ -169,16 +173,17 @@ ROWS: dict[str, str] = {
     "tar": "tar -cf /t/x.tar -C /t dir && tar -tf /t/x.tar"
     " && mkdir /t/out && tar -xf /t/x.tar -C /t/out",
     "tee": "echo hi | tee /t/tee.txt",
-    "touch": "touch /t/a.txt /t/touched.txt",
     "tr": "tr a-z A-Z < /t/a.txt",
     "tree": "tree /t",
     "truncate": "truncate -s 2 /t/a.txt",
     "tsort": "tsort /t/deps.txt",
     "unlink": "unlink /t/b.txt",
+    "unlzma": "lzma -k /t/b.txt && unlzma -f /t/b.txt.lzma",
     "unxz": "xz -k /t/b.txt && unxz -f /t/b.txt.xz",
     "unzip": "zip -r /t/x.zip /t/dir && unzip -o -d /t/unzipped /t/x.zip",
     "vdir": "vdir -aR /t",
     "xz": "xz -k /t/a.txt",
+    "xzcat": "xz -k /t/a.txt && xzcat /t/a.txt.xz",
     "zcat": "gzip -k /t/a.txt && zcat /t/a.txt.gz",
     "zcmp": "gzip -k /t/a.txt && zcmp /t/a.txt.gz",
     "zdiff": "gzip -k /t/a.txt && zdiff /t/a.txt.gz",

@@ -925,6 +925,181 @@
         "stdout": "code=1\ncode=1\ncode=1\ncode=1\n\ncode=0\n\n\ncode=0\n",
         "stderr": "xargs: argument line too long\nxargs: argument line too long\nxargs: cannot fit single argument within argument list size limit\nxargs: cannot fit single argument within argument list size limit\n"
       }
+    },
+    {
+      "id": "xargs_command_killed_by_a_signal_stops_with_125",
+      "seq": 31200032,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo x | xargs sh -c 'kill -9 $$'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=125\n",
+        "stderr": "xargs: sh: terminated by signal 9\n"
+      }
+    },
+    {
+      "id": "xargs_term_ends_the_run",
+      "seq": 31200033,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\nb\\n' | xargs -n1 sh -c 'kill -TERM $$; echo no'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=125\n",
+        "stderr": "xargs: sh: terminated by signal 15\n"
+      }
+    },
+    {
+      "id": "xargs_command_is_a_child_of_xargs",
+      "seq": 31200034,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( x=$(echo q | xargs sh -c 'echo $PPID'); y=$(echo q | xargs sh -c 'echo $$'); [ \"$x\" = \"$y\" ] && echo eq || echo ne )",
+      "expect": {
+        "exit": 0,
+        "stdout": "ne\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xargs_command_parent_is_xargs",
+      "seq": 31200035,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo q | xargs sh -c 'ps -o comm= -p $PPID'",
+      "expect": {
+        "exit": 0,
+        "stdout": "xargs\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xargs_exit_137_is_a_plain_failure",
+      "seq": 31200036,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "echo x | xargs sh -c 'exit 137'; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=123\n",
+        "stderr": ""
+      }
     }
   ]
 }

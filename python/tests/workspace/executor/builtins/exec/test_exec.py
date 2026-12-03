@@ -537,3 +537,112 @@ async def test_exec_hands_on_returned_output_unread() -> None:
             ["echo", "x"], session, execute_fn, registry, sink=sink
         )
     assert seen[-1] is sink
+
+
+GNU_EXEC_INPUT = [
+    (
+        "printf abc > f; exec < f; stat -c '%F %s' -",
+        "regular file 3\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec < f; wc -c",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec 3< f; stat -c '%F %s' - <&3",
+        "regular file 3\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; exec < d; stat -c %F -",
+        "directory\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc | { exec 3<&0; stat -c %F - <&3; }",
+        "fifo\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec < f; test -f /dev/stdin; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -m 700 d; exec < d; stat -c '%F %a' -",
+        "directory 700\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec < f; mv f saved; mkdir f; stat -c %F -; "
+        "test -f /dev/stdin; echo rc=$?; cat",
+        "regular file\nrc=0\nabc",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec < f; rm f; stat -c '%F %s' -; "
+        "test -f /dev/stdin; echo rc=$?",
+        "regular file 3\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec 3< f; mv f g; printf xyzw > f; "
+        "stat -c '%F %s' - <&3",
+        "regular file 3\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; touch other; exec < f; rm other; printf def "
+        ">> f; stat -c %s -",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; exec 3< f; mv f saved; printf def >> saved; "
+        "stat -c %s - <&3; rm saved; stat -c %s - <&3",
+        "6\n6\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; touch other; exec < f; mv other elsewhere; "
+        "printf def >> f; chmod 600 f; stat -c '%s %a' -",
+        "6 600\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_EXEC_INPUT
+)
+async def test_exec_gives_the_shell_what_the_redirect_opened(
+    line, stdout, stderr, status
+):
+    # Outputs from bash 5.2 and GNU coreutils 9.7 (debian:stable-slim).
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

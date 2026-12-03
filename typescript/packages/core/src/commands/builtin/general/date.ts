@@ -104,6 +104,16 @@ function exclusiveError(): UsageError {
   )
 }
 
+// GNU's refusal of -s beside -d, -f, -r or --resolution, a usage error.
+// Mirrors Python's set_and_print_error.
+function setAndPrintError(): UsageError {
+  return new UsageError(
+    'date: the options to print and set the time may not be used together\n' +
+      usageHint(CommandName.DATE),
+    usageExitCode(CommandName.DATE),
+  )
+}
+
 // The moment one -d or -f expression names, or null; a blank expression names
 // today at midnight, as GNU reads it. Mirrors Python's _named.
 async function named(expression: string, zone: Zone, signal?: AbortSignal): Promise<Date | null> {
@@ -236,9 +246,10 @@ function lacksPlusError(operand: string): UsageError {
 // move each other's clock. `%Z` is tzdata's abbreviation (`HKT`), as GNU
 // prints it, read from a table generated off zoneinfo since Intl has
 // none; the Python twin reads zoneinfo itself. An operand without `+` sets
-// the clock, GNU's `MMDDhhmm[[CC]YY][.ss]`: mirage has no clock to set, so it
-// prints the date it names and refuses the setting, as GNU does for a user
-// without the privilege. Beside `-d` it is a usage error.
+// the clock, GNU's `MMDDhhmm[[CC]YY][.ss]`, as -s does with a -d string: mirage
+// has no clock to set, so it prints the date it names and refuses the setting,
+// as GNU does for a user without the privilege. Beside `-d` the operand is a
+// usage error, and -s beside an option that names dates to print.
 async function date(
   _accessor: Accessor,
   paths: PathSpec[],
@@ -248,6 +259,7 @@ async function date(
   const fl = new FlagView(ctx.flags, specOf('date'))
   const u = fl.asBool('utc') || fl.asBool('universal')
   const d = fl.asStr('date') ?? null
+  const toSet = fl.asStr('set') ?? null
   const reference = fl.asPath('reference') ?? null
   const datefile = fl.asPath('file') ?? null
   const resolution = fl.asBool('resolution')
@@ -255,13 +267,14 @@ async function date(
   if (formats.length > 1) return multipleFormats()
   const chosen = [d !== null, reference !== null, datefile !== null, resolution]
   if (chosen.filter(Boolean).length > 1) throw exclusiveError()
+  if (toSet !== null && chosen.some(Boolean)) throw setAndPrintError()
   if (texts.length > 1) throw extraOperandError(CommandName.DATE, texts[1] ?? '')
   let setting = texts[0] ?? null
   if (setting?.startsWith('+') === true) {
     if (formats.length > 0) return multipleFormats()
     formats.push(setting.slice(1))
     setting = null
-  } else if (setting !== null && chosen.some(Boolean)) {
+  } else if (setting !== null && (chosen.some(Boolean) || toSet !== null)) {
     throw lacksPlusError(setting)
   }
   const zone = u ? UTC_ZONE : zoneFromEnv(ctx.env)
@@ -274,6 +287,10 @@ async function date(
     const placed = await parsePosixTimeAsync(setting, zone, undefined, ctx.signal)
     if (placed === null) return invalidDate(setting)
     dt = placed
+  } else if (toSet !== null) {
+    const parsed = await named(toSet, zone, ctx.signal)
+    if (parsed === null) return invalidDate(toSet)
+    dt = parsed
   } else if (d !== null) {
     // GNU ACCEPTS an empty (or blank) expression, exit 0: with no item at all
     // it names today at midnight. Measured on coreutils 9.4: `date -d ''` and
@@ -302,7 +319,9 @@ async function date(
     await strftimeStream(dt, fmt, zone, resolution ? 1 : undefined, ctx.signal),
     ENC.encode('\n'),
   ])
-  if (setting !== null) return [out, new IOResult({ exitCode: 1, stderr: ENC.encode(CANNOT_SET) })]
+  if (setting !== null || toSet !== null) {
+    return [out, new IOResult({ exitCode: 1, stderr: ENC.encode(CANNOT_SET) })]
+  }
   return [out, new IOResult()]
 }
 

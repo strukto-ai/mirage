@@ -29,12 +29,12 @@ import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
 import { GZIP_SUFFIX } from '../constants.ts'
 import {
+  askBeforeWalks,
   besideLink,
   decompressInputs,
   existsLine,
   gzipRatio,
   gzipSuffix,
-  askBeforeWalks,
   inputInfo,
   keepAttributes,
   listInputs,
@@ -42,10 +42,11 @@ import {
   outputTaken,
   removeInput,
   replaceOutput,
+  type SetAttrsFn,
   suffixRefusal,
+  unopenedStdinLine,
   verboseLine,
   walked,
-  type SetAttrsFn,
 } from './decompress.ts'
 import { ByteSpool } from '../../../io/spool.ts'
 import { OutputStream, closeQuietly, drain } from '../../../io/stream.ts'
@@ -198,6 +199,7 @@ export async function gzipGeneric(
   async function* run(): AsyncGenerator<Uint8Array> {
     for await (const [p] of walked(operands, report, { recursive, ...files })) {
       const onStdin = p.rawPath === '-'
+      const shown = onStdin ? 'stdin' : p.rawPath
       const inPlace = !(toStdout || onStdin)
       const found = onStdin
         ? null
@@ -243,7 +245,11 @@ export async function gzipGeneric(
             yield* compressed
           } catch (error) {
             if (!isFsError(error)) throw error
-            report(`\ngzip: ${p.rawPath}: ${String(fsStrerror(error))}`, 1, false)
+            report(
+              unopenedStdinLine(error) ?? `\ngzip: ${shown}: ${String(fsStrerror(error))}`,
+              1,
+              false,
+            )
             return
           }
           if (verbose)
@@ -266,7 +272,11 @@ export async function gzipGeneric(
             await spool.fill(compressed)
           } catch (error) {
             if (!isFsError(error)) throw error
-            report(`\ngzip: ${p.rawPath}: ${String(fsStrerror(error))}`, 1, false)
+            report(
+              unopenedStdinLine(error) ?? `\ngzip: ${shown}: ${String(fsStrerror(error))}`,
+              1,
+              false,
+            )
             return
           }
           const existed = await outputTaken(out, stat, resolver)

@@ -377,6 +377,7 @@ def _action(raw: dict[str, JsonValue]) -> FindAction:
             argv=tuple(text_view(_str(w)) for w in _array(raw["argv"])),
             batch=_flag(raw["batch"]),
             in_dir=_flag(raw["dir"]),
+            ask=_flag(raw["ask"]),
         )
     if kind == "printf":
         parts: list[PrintfPart] = []

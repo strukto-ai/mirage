@@ -13,17 +13,21 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+from collections.abc import AsyncIterator
+from dataclasses import replace
 
 import pytest
 
 from mirage.accessor.base import NOOPAccessor
-from mirage.commands.builtin.errors import HttpConnectError
+from mirage.commands.builtin.errors import HttpConnectError, HttpTimeoutError
 from mirage.commands.builtin.general.wget import wget
 from mirage.commands.builtin.utils.http import HttpResponse
 from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.io.types import IOResult, materialize
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 
 
@@ -236,3 +240,61 @@ def test_http_error_without_output_option_does_not_create_file(monkeypatch):
     assert io.exit_code == 8
     assert body == b""
     assert written == {}
+
+
+async def _shell(line: str) -> tuple[str, str, int]:
+    """Run one line in a workspace with a RAM mount at /data, its cwd."""
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        return await io.stdout_str(), await io.stderr_str(), io.exit_code
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (
+            "wget -O '' http://x.test/f; echo rc=$?",
+            "No such file or directory\n",
+        ),
+        (
+            "wget --timeout=-1 http://x.test/f; echo rc=$?",
+            "wget: --timeout: Negative time period '-1'\n",
+        ),
+    ],
+)
+async def test_wget_refuses_before_it_connects(monkeypatch, line, said):
+    # An empty -O is opened before the request, and a negative timeout
+    # is a usage error (GNU Wget 1.25.0).
+    calls = _stub(monkeypatch)
+    out, err, _status = await _shell(line)
+    assert err == said
+    assert out in ("rc=1\n", "rc=2\n")
+    assert calls == []
+
+
+async def _broken(failure: Exception) -> AsyncIterator[bytes]:
+    yield b"part"
+    raise failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (HttpTimeoutError("x.test", 80, 2001), "Connection timed out"),
+        (HttpConnectError("x.test", 80), "Connection reset by peer"),
+    ],
+)
+async def test_a_body_that_breaks_off_gives_up_at_its_byte(
+    monkeypatch, failure, reason
+):
+    # What arrived is saved, and wget says where it gave up, exit 4.
+    _stub(monkeypatch, resp=replace(_ok(), body=_broken(failure)))
+    out, err, status = await _shell("wget http://x.test/f; cat f")
+    assert (out, status) == ("part", 0)
+    assert err == f"Read error at byte 4 ({reason}). Giving up.\n"

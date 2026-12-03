@@ -12,16 +12,27 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import errno
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from mirage.commands.builtin.utils.paths import (
     default_paths,
+    dispatch_stat,
+    dot_refusal,
+    followed_target,
+    hidden_walk,
+    link_follow,
+    link_target,
+    read_hit_a_dir,
     resolve_path_stat,
+    walk_spelling,
 )
 from mirage.io import IOResult
 from mirage.types import FileStat, FileType, PathSpec
+from mirage.utils.path import CycleError
 
 
 class _Dispatch:
@@ -126,3 +137,79 @@ async def test_a_permission_error_is_not_absence():
     dispatch = _Dispatch(PermissionError("/data/locked"), [])
     with pytest.raises(PermissionError):
         await resolve_path_stat(dispatch, _spec("/data/locked"))
+
+
+def _looping(path: str) -> str:
+    raise CycleError(path)
+
+
+@pytest.mark.asyncio
+async def test_a_stat_that_answers_nothing_is_a_miss():
+    # A dispatcher answering nothing for a stat is a miss to a probe
+    # written against a stat that raises.
+    async def dispatch(name: str, path: PathSpec, /, **kwargs: Any):
+        return None, IOResult()
+
+    with pytest.raises(FileNotFoundError):
+        await dispatch_stat(dispatch, _spec("/data/f"))
+
+
+@pytest.mark.asyncio
+async def test_a_failed_listing_probe_is_no_directory():
+    # A probe after a failed read never surfaces its own failure: a parent
+    # listing that fails proves no directory, and the read's error stands.
+    async def stat(path: PathSpec) -> FileStat:
+        raise FileNotFoundError(path.virtual)
+
+    async def readdir(path: PathSpec) -> list[str]:
+        raise PermissionError(path.virtual)
+
+    missing = FileNotFoundError("/data/d/f")
+    assert not await read_hit_a_dir(stat, readdir, _spec("/data/d/f"), missing)
+
+
+def test_no_link_is_followed_or_read_without_a_link_view():
+    assert (link_follow(None), link_target(None)) == (None, None)
+
+
+def test_the_typed_spelling_is_kept_only_while_it_names_the_path():
+    # The typed spelling names the path while its dots simplify to it; a
+    # path derived from it carries the spelling but is shown as itself, and
+    # a loop met while following its links spells nothing.
+    typed = PathSpec.from_str_path("/data/a/../f", cwd="/")
+    assert typed.dotted == "/data/a/../f"
+    assert walk_spelling(typed, None) == "/data/a/../f"
+    derived = replace(
+        _spec("/data/x/f"), dotted="/data/a/../f", vfs_path="x/f"
+    )
+    assert walk_spelling(derived, None) == "/data/x/f"
+    assert walk_spelling(derived, _looping) == "/data/x/f"
+
+
+def test_a_target_names_the_file_its_links_lead_to():
+    # Read as typed, links before `..`, as the open walked it: `l/..`
+    # through a link to /data/d/e is /data/d, not /data; with no link
+    # view the target is itself, and a loop of links names itself.
+    typed = PathSpec.from_str_path("/data/l/..", cwd="/")
+
+    def follow(path: str) -> str:
+        return path.replace("/data/l", "/data/d/e", 1)
+
+    assert followed_target(typed, follow) == "/data/d"
+    assert followed_target(typed, None) == typed.virtual
+    assert followed_target(typed, _looping) == typed.virtual
+
+
+@pytest.mark.asyncio
+async def test_a_dot_walk_through_a_link_loop_is_eloop():
+    # A link loop met while walking a path's dots is ELOOP, for the hides'
+    # walk and the kernel's alike.
+    typed = PathSpec.from_str_path("/data/lnk/../f", cwd="/")
+
+    async def stat(path: PathSpec) -> FileStat:
+        return FileStat(name="d", type=FileType.DIRECTORY)
+
+    hidden = hidden_walk(typed, _looping, lambda path: True)
+    refused = await dot_refusal(stat, typed, _looping)
+    assert hidden is not None and hidden.errno == errno.ELOOP
+    assert refused is not None and refused.errno == errno.ELOOP

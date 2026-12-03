@@ -14,12 +14,26 @@
 
 import { OutputStream, closeQuietly, ensureStream } from '../../../io/stream.ts'
 import { closeStream, streamOutputChunks, type OpenStream } from '../../../rs/stream.ts'
-import { materialize, type ByteSource } from '../../../io/types.ts'
-import type { AsyncLineIterator } from '../../../io/async_line_iterator.ts'
-import { isEisdir } from '../../../errors/fs.ts'
-import { FileStat, FileType, type PathSpec, type ReadStreamFn } from '../../../types.ts'
+import {
+  DeviceInput,
+  DirectoryInput,
+  materialize,
+  SizedInput,
+  UnreadableInput,
+  type ByteSource,
+  type FstatFn,
+} from '../../../io/types.ts'
+import { SharedInput, type AsyncLineIterator } from '../../../io/async_line_iterator.ts'
+import { ebadf, enoent, isEbadf, isEisdir } from '../../../errors/fs.ts'
+import {
+  FileStat,
+  FileType,
+  type PathSpec,
+  type ReadStreamFn,
+  type StatFn,
+} from '../../../types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
-import { STDIN_PATHS } from '../../../shell/constants.ts'
+import { NULL_DEVICE, PIPE_LINK, STDIN_PATHS } from '../../../shell/constants.ts'
 import { STDIN_HEADER_NAME } from './constants.ts'
 import { mergeSignals } from '../../../utils/abort.ts'
 import { chunks } from '../../../io/cooperative.ts'
@@ -34,12 +48,124 @@ export function resolveSource(stdin: ByteSource | null): AsyncIterable<Uint8Arra
 }
 
 /**
+ * Whether standard input has no descriptor at all (`<&-`).
+ *
+ * The first file such a command opens then takes descriptor 0, so a `-`
+ * read while that file is still open reads it: GNU sort and mawk keep it
+ * open at its end and find nothing more there, and GNU paste refuses to
+ * read the one descriptor as two inputs. Mirrors Python's stdin_unopened.
+ */
+export function stdinUnopened(stdin: ByteSource | null): boolean {
+  return stdin instanceof UnreadableInput && stdin.closed
+}
+
+/**
+ * Where descriptor 0's own entry (`/dev/fd/0`) leads: the file, directory or
+ * device a redirect opened, its links resolved; the null device for no input
+ * at all; a pipe's name for a pipe, or for a descriptor open for writing
+ * only, which is the output's pipe; and null for no descriptor at all
+ * (`<&-`). Mirrors Python's stdin_target.
+ */
+export function stdinTarget(stdin: ByteSource | null): string | null {
+  if (stdin instanceof UnreadableInput) return stdin.closed ? null : PIPE_LINK
+  if (stdin === null) return NULL_DEVICE
+  if (stdin instanceof DeviceInput) return stdin.path ?? NULL_DEVICE
+  if ((stdin instanceof DirectoryInput || stdin instanceof SizedInput) && stdin.path) {
+    return stdin.path
+  }
+  if (stdin instanceof SharedInput) {
+    if (stdin.path) return stdin.path
+    if (stdin.directory?.path) return stdin.directory.path
+  }
+  return PIPE_LINK
+}
+
+/**
+ * What standard input is attached to, as fstat(0) answers: the file,
+ * directory or device a redirect opened, as its own stat says; a character
+ * device for no input at all, which reads as `/dev/null` does; and a FIFO
+ * for a pipe, or for a descriptor open for writing only, which is the
+ * output's pipe. Rejects with EBADF when no descriptor is open at all
+ * (`<&-`). Mirrors Python's stdin_fstat.
+ */
+export async function stdinFstat(stdin: ByteSource | null): Promise<FileStat> {
+  if (stdin instanceof UnreadableInput) {
+    if (stdin.closed) throw ebadf('-', true)
+    return new FileStat({ name: '-', type: FileType.FIFO, size: 0 })
+  }
+  let kind: FileType = FileType.FIFO
+  let fstat: FstatFn | null = null
+  if (stdin === null || stdin instanceof DeviceInput) {
+    kind = FileType.CHAR_DEVICE
+    fstat = stdin === null ? null : stdin.fstat
+  } else if (stdin instanceof DirectoryInput) {
+    kind = FileType.DIRECTORY
+    fstat = stdin.fstat
+  } else if (stdin instanceof SizedInput) {
+    kind = FileType.FILE
+    fstat = stdin.fstat
+  } else if (stdin instanceof SharedInput && stdin.directory !== null) {
+    kind = FileType.DIRECTORY
+    fstat = stdin.directory.fstat
+  } else if (stdin instanceof SharedInput && stdin.fstat !== null) {
+    kind = FileType.FILE
+    fstat = stdin.fstat
+  }
+  const found = fstat === null ? null : await fstat()
+  if (found !== null) return found
+  return new FileStat({ name: '-', type: kind, size: kind === FileType.FIFO ? 0 : null })
+}
+
+/**
+ * `stat`, with standard input's own names answering what its descriptor has
+ * open, and a miss for no descriptor (`<&-`). Mirrors Python's attached_stat.
+ */
+export function attachedStat(stat: StatFn, stdin: ByteSource | null): StatFn {
+  return async (path: PathSpec) => {
+    if (!isStdin(path, false)) return stat(path)
+    let found: FileStat
+    try {
+      found = await stdinFstat(stdin)
+    } catch (err) {
+      if (isEbadf(err)) throw enoent(path)
+      throw err
+    }
+    return found.with({ name: path.virtual.slice(path.virtual.lastIndexOf('/') + 1) })
+  }
+}
+
+async function* reopened(stdin: UnreadableInput, path: PathSpec): AsyncIterable<Uint8Array> {
+  if (stdin.closed) throw enoent(path)
+  yield* ensureStream(new Uint8Array(0))
+}
+
+/**
+ * Standard input as a command that opens it by name (`/dev/stdin`,
+ * `/dev/fd/0`) reads it.
+ *
+ * open(2) of the descriptor's link opens its file anew: a descriptor never
+ * open (`<&-`) is a file that is not there, and one open for writing only
+ * (`0<&1`) opens again for reading, on an output the line has written
+ * nothing to yet. Null for any other input, which reads as it does through
+ * the descriptor. Mirrors Python's stdin_by_name.
+ */
+export function stdinByName(
+  stdin: ByteSource | null,
+  path: PathSpec,
+): AsyncIterable<Uint8Array> | null {
+  if (!(stdin instanceof UnreadableInput) || path.rawPath === '-') return null
+  return reopened(stdin, path)
+}
+
+/**
  * Whether an operand reads stdin. `dash` says a literal `-` names stdin, as
  * it does for most GNU tools; util-linux `rev` and binutils `strings` open it
  * as a file, so only /dev/stdin is stdin to them.
  */
 export function isStdin(path: PathSpec, dash = true): boolean {
-  return (dash && path.rawPath === '-') || STDIN_PATHS.has(path.virtual)
+  return (
+    (dash && path.rawPath === '-') || (STDIN_PATHS.has(path.virtual) && path.walkError === null)
+  )
 }
 
 /**
@@ -109,6 +235,8 @@ export function stdinStream(
   // Byte consumption stays lazy; only stdin needs a shared cursor.
   return (path) => {
     if (!isStdin(path, dash)) return read(path)
+    const named = stdinByName(stdin, path)
+    if (named !== null) return named
     return sole ? input : inputStream()
   }
 }

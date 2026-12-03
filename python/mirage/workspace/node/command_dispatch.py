@@ -1912,7 +1912,7 @@ async def _run_namespace_program(
         )
 
     if program is NamespaceProgram.READLINK:
-        return await handle_readlink(namespace, made, session, operands)
+        return await handle_readlink(namespace, made, session, operands, stdin)
 
     # ── extended attributes (the namespace's node table and the backend's
     #    own facts; they read -h themselves) ──

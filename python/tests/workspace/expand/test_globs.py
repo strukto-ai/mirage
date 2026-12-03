@@ -28,6 +28,7 @@ from mirage.workspace import Workspace
 from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.expand.globs import resolve_globs
 from mirage.workspace.mount.mount import MountEntry
+from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.vfs_io import override
 
 
@@ -720,5 +721,42 @@ async def test_trailing_slash_glob_keeps_nothing_a_mount_cannot_stat(
         assert listed.stdout == b"/m/a /m/b /m/f\n"
         result = await ws.shell("echo /m/*/", session_id="s")
         assert (result.exit_code, result.stdout) == (0, expected)
+    finally:
+        await ws.close()
+
+
+GNU_GLOB_REFUSALS = [
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; echo d/*; echo rc=$?",
+        "d/*\nrc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_GLOB_REFUSALS
+)
+async def test_globs_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
     finally:
         await ws.close()

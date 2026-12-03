@@ -13,12 +13,19 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from mirage.commands.builtin.utils import formatting
 from mirage.commands.builtin.utils.identity import Identity
-from mirage.types import DEVICE_NUMBERS_KEY, ContentType, FileStat, FileType
+from mirage.types import (
+    DEVICE_NUMBERS_KEY,
+    ContentType,
+    FileStat,
+    FileType,
+    LsTimeKind,
+)
 from mirage.utils.timezone import resolve_tz
 
 
@@ -279,3 +286,71 @@ def test_format_ls_long_human_size():
     [line] = formatting.format_ls_long([stat], human=True)
     assert "2.0K" in line
     assert " 2048 " not in line
+
+
+def test_the_block_size_mirage_rs_answers_is_read_and_another_refused():
+    # mirage-rs answers --block-size as a divisor, a suffix and a human
+    # base; anything else is its bug, refused rather than guessed at.
+    assert formatting.block_size_of(None) is None
+    assert formatting.block_size_of(
+        {"divisor": "1024", "suffix": "K", "human_base": None}
+    ) == formatting.BlockSize(1024, "K", None)
+    with pytest.raises(TypeError, match="read block size as '1K'"):
+        formatting.block_size_of("1K")
+    with pytest.raises(TypeError):
+        formatting.block_size_of(
+            {"divisor": 1024, "suffix": "K", "human_base": None}
+        )
+
+
+@pytest.mark.parametrize(
+    ("block", "shown"),
+    [
+        (formatting.BlockSize(1000, "", 1000), "1.5k"),
+        (formatting.BlockSize(1024, "", 1024), "1.5K"),
+        (formatting.BlockSize(1024, "K", None), "2K"),
+    ],
+)
+def test_a_size_scales_by_its_block_size(block, shown):
+    # --block-size=si scales by 1000 with GNU's lowercase k,
+    # human-readable by 1024, and a fixed size rounds each count up to
+    # whole units (GNU ls 9.7).
+    assert formatting.scaled_size(1500, block, False) == shown
+
+
+def test_a_context_diff_time_names_the_day_and_an_unknown_one_the_epoch():
+    # A context diff's header names the day, ``%a %b %e %T %Y``.
+    assert (
+        formatting.context_time("2001-09-09T01:46:40Z")
+        == "Sun Sep  9 01:46:40 2001"
+    )
+    assert formatting.context_time(None) == "Thu Jan  1 00:00:00 1970"
+
+
+def test_the_iso_and_format_time_styles():
+    # long-iso always prints the minute; iso pads an old time's year form
+    # to its recent form's width; +FORMAT holding a newline names the old
+    # form first.
+    old = "2001-09-09T01:46:40Z"
+    assert formatting.styled_time(old, "long-iso") == "2001-09-09 01:46"
+    assert formatting.styled_time(old, "iso") == "2001-09-09 "
+    assert formatting.styled_time(old, "+%Y") == "2001"
+    assert formatting.styled_time(old, "+%Y\n%H:%M") == "2001"
+    recent = datetime.now(UTC) - timedelta(hours=1)
+    assert formatting.styled_time(
+        recent.isoformat(), "+%Y\n%H:%M"
+    ) == recent.strftime("%H:%M")
+    assert formatting.styled_time(None, "long-iso") == "1970-01-01 00:00"
+
+
+def test_an_ls_column_picks_its_time():
+    # A backend reports one clock: the access time falls back to it, and a
+    # birth time is never known.
+    row = FileStat(
+        name="f", type=FileType.FILE, modified="2001-09-09T01:46:40Z"
+    )
+    assert [
+        formatting.time_of(row, LsTimeKind.ATIME),
+        formatting.time_of(row, LsTimeKind.BIRTH),
+        formatting.time_of(row, LsTimeKind.MTIME),
+    ] == ["2001-09-09T01:46:40Z", None, "2001-09-09T01:46:40Z"]

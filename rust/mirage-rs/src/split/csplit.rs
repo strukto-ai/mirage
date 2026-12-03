@@ -15,7 +15,7 @@ use crate::regex::parse::Dialect;
 use crate::regex::posix::{Options, Posix};
 use crate::regex::{STEPS as REGEX_STEPS, Step};
 use crate::request::{Io, Opening, Refused, Request, WriteMode, bytes, read_failure};
-use crate::{Stream, StreamError, number, parse_config, quoted};
+use crate::{Held, Stream, StreamError, number, parse_config, quoted};
 
 use super::pieces::{Input, MAX_SUFFIX, Piece, write_failure};
 
@@ -488,6 +488,9 @@ struct Csplit {
     failed: bool,
     asked: bool,
     stderr: Vec<u8>,
+    /// The sizes said so far, held as a block-buffered standard output
+    /// holds them, so an error goes ahead of them as in GNU.
+    sizes: Held,
     /// The backtracking steps a `drain`'s searches may still take.
     regex_budget: u64,
 }
@@ -579,6 +582,7 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
         failed: false,
         asked: false,
         stderr: Vec::new(),
+        sizes: Held::default(),
     }))
 }
 
@@ -649,6 +653,22 @@ impl Csplit {
         if self.current.piece.is_some() {
             self.close();
         }
+    }
+
+    /// The input opened and its first read failed, as a directory's does
+    /// (coreutils 9.7), where a name that cannot open fails before the
+    /// patterns parse: they parse first, and the first piece is created
+    /// before that read, so it is committed empty unless a `%` pattern
+    /// cuts it.
+    fn first_read_failed(&mut self, line: Vec<u8>) {
+        self.open();
+        if self.state != State::Next {
+            return;
+        }
+        let skip = matches!(self.patterns[0].cut, Cut::Regex { skip: true, .. });
+        self.begin(skip);
+        self.close();
+        self.fail(line);
     }
 
     fn advance(&mut self) {
@@ -901,9 +921,13 @@ impl Csplit {
         if let Request::Read { .. } = request {
             if let Some(failed) = self.lines.input.answer(reply, data) {
                 self.run.io.requests.clear();
-                self.settle();
                 let line = read_failure(b"csplit", b"-", &failed);
-                self.fail(line);
+                if self.state == State::Open && failed.read_after_open() {
+                    self.first_read_failed(line);
+                } else {
+                    self.settle();
+                    self.fail(line);
+                }
             }
             return Ok(());
         }
@@ -927,7 +951,7 @@ impl Csplit {
             Request::Flush { path: Some(path) } => {
                 let closed = self.closing.take_if(|(name, _)| name == path);
                 if let Some((_, size)) = closed.filter(|_| !self.silent) {
-                    out.extend_from_slice(format!("{size}\n").as_bytes());
+                    self.sizes.put(format!("{size}\n").as_bytes(), out);
                 }
             }
             _ => {}
@@ -941,7 +965,8 @@ impl Stream for Csplit {
         Err(StreamError::new("csplit reads its input through requests"))
     }
 
-    fn finish(&mut self, _out: &mut Vec<u8>) -> Result<(), StreamError> {
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.sizes.flush(out);
         Ok(())
     }
 
@@ -972,6 +997,10 @@ impl Stream for Csplit {
 
     fn take_stderr(&mut self, err: &mut Vec<u8>) {
         err.append(&mut self.stderr);
+    }
+
+    fn has_stderr(&self) -> bool {
+        !self.stderr.is_empty()
     }
 
     fn request(&mut self, data: &mut Vec<u8>) -> Option<Vec<u8>> {

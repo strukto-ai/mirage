@@ -27,7 +27,6 @@ export const FANOUT_COMMANDS: ReadonlySet<string> = new Set([
   Cmd.REV,
   Cmd.HEAD,
   Cmd.TAIL,
-  Cmd.FILE,
   Cmd.MD5,
   Cmd.MD5SUM,
   Cmd.B2SUM,

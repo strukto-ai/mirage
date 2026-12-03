@@ -14,6 +14,7 @@ from mirage.commands.builtin.utils.links import (
     landing_root,
     links_of,
     mounts_of,
+    stdin_link,
 )
 from mirage.commands.builtin.utils.paths import (
     dot_refusal,
@@ -308,7 +309,8 @@ async def find_generic(
 
     GNU find walks every start point in operand order, names each one it
     cannot stat, keeps going with the rest, and exits 1; results print
-    under the operand as typed.
+    under the operand as typed, and each diagnostic goes out where the
+    walk met it, among the rows.
 
     Args:
         paths (list[PathSpec]): Glob-resolved start points.
@@ -327,6 +329,7 @@ async def find_generic(
     mounts = mounts_of(ctx)
     stat_path = vfs_stat_path(ctx.vfs)
     links = links_of(ctx)
+    follows_operands = _start_follow(flags) is not Follow.NONE
     searches = (
         paths if paths else [PathSpec(virtual="/", directory="/", vfs_path="")]
     )
@@ -350,8 +353,11 @@ async def find_generic(
 
     utf8 = utf8_locale(ctx.env)
 
+    def say(line: str) -> None:
+        io.add_stderr((line + "\n").encode())
+        io.exit_code = 1
+
     async def stream() -> AsyncIterator[bytes]:
-        missing: list[str] = []
         stopped: list[str] = []
         for run, search in enumerate(searches):
             if stopped:
@@ -361,7 +367,7 @@ async def find_generic(
                 # The walk refused the start point before find ran (the
                 # empty name, a link loop), and every probe below goes by
                 # the path it simplifies to.
-                missing.append(
+                say(
                     label
                     + (
                         fs_strerror(walk_refusal(search))
@@ -385,7 +391,7 @@ async def find_generic(
                     link_follow(links),
                 )
                 if refusal is not None:
-                    missing.append(
+                    say(
                         label
                         + (
                             fs_strerror(refusal)
@@ -393,12 +399,23 @@ async def find_generic(
                         )
                     )
                     continue
+            # Standard input's names are Linux's links to its descriptor,
+            # which a line that does not follow its operands reports as the
+            # links they are.
+            standing = (
+                None if follows_operands else stdin_link(search, ctx.stdin)
+            )
             # A symlink start point is walked as itself.
-            if stat_path is not None and (
-                links is None or links.stat_at(search.virtual) is None
+            if standing is not None or (
+                stat_path is not None
+                and (links is None or links.stat_at(search.virtual) is None)
             ):
                 try:
-                    start = await stat_path(search)
+                    start = (
+                        standing
+                        if standing is not None or stat_path is None
+                        else await stat_path(search)
+                    )
                 except OSError as err:
                     # A start point the dispatcher refuses to stat is GNU's
                     # own diagnostic for it, quoted like a missing one
@@ -406,21 +423,17 @@ async def find_generic(
                     detail = fs_strerror(err)
                     if detail is None:
                         raise
-                    missing.append(label + detail)
+                    say(label + detail)
                     continue
                 if start is None:
-                    missing.append(
-                        label + await _missing_start_detail(search, stat)
-                    )
+                    say(label + await _missing_start_detail(search, stat))
                     continue
                 if start.type != FileType.DIRECTORY:
                     # POSIX reads `x/` as `x/.`, so an operand typed with a
                     # trailing slash has to name a directory; GNU refuses
                     # the rest with ENOTDIR rather than reporting the entry.
                     if search.raw_path.endswith("/"):
-                        missing.append(
-                            label + posix_phrase(FsCondition.ENOTDIR)
-                        )
+                        say(label + posix_phrase(FsCondition.ENOTDIR))
                         continue
                     # `-path` matches the row as printed, so Path nodes
                     # carry the operand's spelling; the walk stamps its own
@@ -461,6 +474,34 @@ async def find_generic(
                     or landing_root(mounts, links, virtual) == home
                 )
 
+            heard = [0, 0, 0]
+
+            def met() -> list[str]:
+                """What the walk met since last asked: a directory it may
+                not open, an entry it could not stat, a loop."""
+                failed = list(unstatted.items())
+                lines = [
+                    f"find: {quote_arg(shown, utf8)}: Permission denied"
+                    for shown in respell_raw(
+                        unreadable[heard[0] :], search.virtual, search.raw_path
+                    )
+                ]
+                for path, exc in failed[heard[1] :]:
+                    shown = respell_one(path, search.virtual, search.raw_path)
+                    lines.append(
+                        f"find: {quote_arg(shown, utf8)}: {strerror_of(exc)}"
+                    )
+                for path, above in loops[heard[2] :]:
+                    inner = respell_one(path, search.virtual, search.raw_path)
+                    outer = respell_one(above, search.virtual, search.raw_path)
+                    lines.append(
+                        "find: File system loop detected; "
+                        f"{quote_arg(inner, utf8)} is part of the same file "
+                        f"system loop as {quote_arg(outer, utf8)}."
+                    )
+                heard[:] = [len(unreadable), len(failed), len(loops)]
+                return lines
+
             budget = WalkBudget(search, mounts)
             walked = walk_find(
                 search,
@@ -477,56 +518,46 @@ async def find_generic(
                 links=links,
                 stopped=stopped,
             )
+            # GNU names a directory it may not open in the walk's own
+            # order, after the directory's own row, and exits 1 like a
+            # start point it could not read.
             async with aclosing(walked) as rows:
                 async for key in rows:
+                    for line in met():
+                        say(line)
                     row = respell_one(key, search.virtual, search.raw_path)
                     yield (row + "\n").encode()
                     records.append(PathRecord(_matched_path(row, search), run))
-            # GNU names a directory it may not open in the walk's own
-            # order, lists the directory itself, and exits 1 like a
-            # start point it could not read.
-            missing.extend(
-                f"find: {quote_arg(shown, utf8)}: Permission denied"
-                for shown in respell_raw(
-                    unreadable, search.virtual, search.raw_path
-                )
-            )
-            for path, exc in unstatted.items():
-                shown = respell_one(path, search.virtual, search.raw_path)
-                missing.append(
-                    f"find: {quote_arg(shown, utf8)}: {strerror_of(exc)}"
-                )
-            for path, above in loops:
-                inner = respell_one(path, search.virtual, search.raw_path)
-                outer = respell_one(above, search.virtual, search.raw_path)
-                missing.append(
-                    "find: File system loop detected; "
-                    f"{quote_arg(inner, utf8)} is part of the same file "
-                    f"system loop as {quote_arg(outer, utf8)}."
-                )
-            missing.extend(f"find: {line}" for line in budget.stopped)
-        if missing:
-            io.stderr = ("\n".join(missing) + "\n").encode()
-            io.exit_code = 1
+            for line in met():
+                say(line)
+            for line in budget.stopped:
+                say(f"find: {line}")
 
     return stream(), io
 
 
-def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
-    """A find line walks every mount below its start points, and follows
-    a start point that is a link under ``-H`` or ``-L``: the last of
-    ``-P``, ``-H`` and ``-L`` typed before the first start point wins,
-    where GNU reads them (findutils 4.10).
+def _start_follow(fl: FlagView) -> Follow:
+    """How a find line follows a start point that is a link: under ``-H``
+    or ``-L``, the last of ``-P``, ``-H`` and ``-L`` typed before the first
+    start point, where GNU reads them (findutils 4.10).
 
     Args:
         fl (FlagView): spec-validated view over the raw flag kwargs.
-        operands (Sequence[str | PathSpec]): the line's operands.
     """
     follows = Follow.NONE
     for name, _ in fl.occurrences(OPERAND, "P", "H", "L"):
         if name == OPERAND:
             break
         follows = Follow.NONE if name == "P" else Follow.LAST
-    if fl.as_bool("follow"):
-        follows = Follow.LAST
-    return LineFacts(follows=follows, walks=True, reads_subtree=True)
+    return Follow.LAST if fl.as_bool("follow") else follows
+
+
+def facts(fl: FlagView, operands: Sequence[str | PathSpec]) -> LineFacts:
+    """A find line walks every mount below its start points, and follows
+    them as ``_start_follow`` says.
+
+    Args:
+        fl (FlagView): spec-validated view over the raw flag kwargs.
+        operands (Sequence[str | PathSpec]): the line's operands.
+    """
+    return LineFacts(follows=_start_follow(fl), walks=True, reads_subtree=True)

@@ -1,3 +1,4 @@
+import logging
 import struct
 from collections import deque
 from collections.abc import (
@@ -21,8 +22,12 @@ from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import CommandName, FlagValue
-from mirage.commands.spec.usage import extra_operand_error, read_fail_exit_code
+from mirage.commands.spec.usage import (
+    extra_operand_error,
+    input_fail_exit_code,
+)
 from mirage.errors.constants import FS_ERRORS
+from mirage.errors.fs import fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.cooperative import CHUNK_SIZE, chunks
 from mirage.io.spool import ByteSpool
@@ -41,6 +46,8 @@ from mirage.rs.stream import open_stream, run_stream, stream_output_chunks
 from mirage.shell.bytes import byte_view
 from mirage.types import JsonValue, LineFacts, PathSpec, ReadStreamFn
 
+logger = logging.getLogger(__name__)
+
 # xxd's exit for an OUTFILE it cannot open, for an INFILE it cannot seek
 # where -s says, and for a dump that seeks backwards on a stream (vim's
 # xxd 2024-12-07).
@@ -48,6 +55,22 @@ OPEN_OUTPUT_EXIT = 3
 CANNOT_SEEK_EXIT = 4
 SEEK_BACK_EXIT = 5
 CANNOT_SEEK = b"xxd: Sorry, cannot seek.\n"
+
+
+async def _empty_directory(
+    source: AsyncIterator[bytes],
+) -> AsyncIterator[bytes]:
+    """INFILE as ``-r`` reads it: a directory opens and reads as nothing,
+    as xxd's reads of one stop at the first, which fails, and say nothing.
+
+    Args:
+        source (AsyncIterator[bytes]): INFILE's read.
+    """
+    try:
+        async for chunk in source:
+            yield chunk
+    except IsADirectoryError as exc:
+        logger.debug("xxd -r read a directory as empty: %s", exc)
 
 
 def _forward_stream(
@@ -289,6 +312,18 @@ async def _seeked(
     return _limited(past, limit), start
 
 
+def _output_failure(target: PathSpec, exc: Exception) -> bytes:
+    """xxd's line for an OUTFILE it could not open or write, which names
+    it as the failed fopen does; a failed read of INFILE says only why.
+
+    Args:
+        target (PathSpec): OUTFILE.
+        exc (Exception): the filesystem error.
+    """
+    reason = fs_strerror(exc) or str(exc)
+    return f"xxd: {target.raw_path or target.virtual}: {reason}\n".encode()
+
+
 async def _write_output(
     paths: list[PathSpec],
     source: AsyncIterator[bytes],
@@ -344,9 +379,15 @@ async def _write_output(
         elif forward is not None:
             data = await prime_stream(forward, failed)
     except FS_ERRORS as exc:
+        if (
+            forward is not None
+            and isinstance(exc, IsADirectoryError)
+            and write_bytes is not None
+        ):
+            await write_bytes(target, b"")
         return None, IOResult(
             stderr=fs_error_line("xxd", paths[0], exc).encode(),
-            exit_code=read_fail_exit_code("xxd", exc),
+            exit_code=input_fail_exit_code("xxd", exc),
         )
     if (
         not reverse
@@ -373,7 +414,7 @@ async def _write_output(
                     await pwrite_bytes(target, run(step[0]), step[0])
         except FS_ERRORS as exc:
             return None, IOResult(
-                stderr=fs_error_line("xxd", target, exc).encode(),
+                stderr=_output_failure(target, exc),
                 exit_code=OPEN_OUTPUT_EXIT,
             )
         finally:
@@ -384,7 +425,7 @@ async def _write_output(
             data = await _patched(stream(target), segments)
         except FS_ERRORS as exc:
             return None, IOResult(
-                stderr=fs_error_line("xxd", target, exc).encode(),
+                stderr=_output_failure(target, exc),
                 exit_code=OPEN_OUTPUT_EXIT,
             )
         finally:
@@ -399,10 +440,10 @@ async def _write_output(
         await write_bytes(target, data)
     except FS_ERRORS as exc:
         return None, IOResult(
-            stderr=fs_error_line(
-                "xxd", paths[0] if read_failed else target, exc
-            ).encode(),
-            exit_code=read_fail_exit_code("xxd", exc)
+            stderr=fs_error_line("xxd", paths[0], exc).encode()
+            if read_failed
+            else _output_failure(target, exc),
+            exit_code=input_fail_exit_code("xxd", exc)
             if read_failed
             else OPEN_OUTPUT_EXIT,
         )
@@ -512,10 +553,10 @@ async def xxd_generic(
     and keeps the bytes around them, as xxd does, through ``pwrite`` where
     the backend has one, one streamed pwrite per run of contiguous
     offsets, so the stored bytes are what it writes into and no gap is
-    held here. Deliberate divergence:
-    xxd opens OUTFILE before it reads, so an INFILE that is OUTFILE reads
-    empty and a directory INFILE leaves an empty OUTFILE behind; this
-    reads first and writes once.
+    held here. xxd opens OUTFILE before it reads, so an INFILE that is
+    OUTFILE reads empty and a directory INFILE, which opens but cannot be
+    read, leaves OUTFILE empty behind it; this reads first and writes
+    once, and writes that empty OUTFILE for a directory.
 
     Args:
         parsed (XxdFlags): the options; ``seek`` is -s, which ``-r``
@@ -548,7 +589,9 @@ async def xxd_generic(
     revert: dict[str, JsonValue] | None = None
     if parsed.reverse:
         source: AsyncIterator[bytes] = (
-            read(paths[0]) if paths else resolve_source(ctx.stdin)
+            _empty_directory(read(paths[0]))
+            if paths
+            else resolve_source(ctx.stdin)
         )
         revert = {
             "mode": "reverse",
@@ -583,6 +626,19 @@ async def xxd_generic(
             else None,
         )
     io = IOResult()
-    if revert is not None:
-        return _xxd_reverse_stream(source, io, revert), io
-    return _forward_stream(source, render, base, name), io
+    output = (
+        _xxd_reverse_stream(source, io, revert)
+        if revert is not None
+        else _forward_stream(source, render, base, name)
+    )
+    if not paths or is_stdin(paths[0]):
+        return output, io
+    # xxd opens INFILE before it says a thing, so a file it may not read
+    # is refused whole, in xxd's own code.
+    try:
+        return await prime_stream(output), io
+    except FS_ERRORS as exc:
+        return None, IOResult(
+            stderr=fs_error_line("xxd", paths[0], exc).encode(),
+            exit_code=input_fail_exit_code("xxd", exc),
+        )

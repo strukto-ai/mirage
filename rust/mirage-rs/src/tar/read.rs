@@ -46,6 +46,12 @@ const MAX_ZEROS: u64 = 1 << 20;
 const FRESH_FILE: u32 = 0o644;
 const FRESH_DIR: u32 = 0o755;
 
+/// What a compressor's stream reports, of which tar reads the failure.
+#[derive(Deserialize)]
+struct Report {
+    failure: Option<Failure>,
+}
+
 /// A compressor's failure as its stream reports it.
 #[derive(Deserialize)]
 struct Failure {
@@ -275,8 +281,9 @@ impl<'h> Input<'h> {
                 let mut report = Vec::new();
                 codec.take_stderr(&mut report);
                 if !report.is_empty() {
-                    self.failure =
-                        Some(serde_json::from_slice(&report).expect("a codec reports its failure"));
+                    let report: Report =
+                        serde_json::from_slice(&report).expect("a codec reports its failure");
+                    self.failure = report.failure;
                 }
             }
         }

@@ -477,7 +477,7 @@ export async function grepGeneric(
       }
     } catch (error) {
       if (!isFsError(error)) throw error
-      warn(`${name}: ${p.rawPath}: ${reason(error)}`)
+      warn(`${name}: ${operandLabel(p, f.label ?? GREP_STDIN_LABEL)}: ${reason(error)}`)
     }
   }
 

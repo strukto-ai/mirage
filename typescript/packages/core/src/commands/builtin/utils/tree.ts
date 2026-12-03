@@ -24,7 +24,13 @@ import { UsageError } from '../../errors.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 
 // The conditions under which a guard's path reaches no directory to walk.
-const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EACCES'])
+const REPORTED_BY_WALK: ReadonlySet<FsCondition> = new Set([
+  'ENOENT',
+  'ENOTDIR',
+  'ELOOP',
+  'EACCES',
+  'EPERM',
+])
 
 export type ReadTree = (
   path: PathSpec,
@@ -40,13 +46,15 @@ export type WalkCall<R> = (path: PathSpec, nofollow?: boolean, limit?: number) =
  * judged the spelling it was typed in, and reports a path that reaches no
  * directory (missing, not one, a link loop) itself. The mount refuses by
  * rejecting, which becomes the command's own error, `command: message` and
- * exit 1, on one mount or across several; any other filesystem error stays
- * one. Mirrors Python's `before_full_walk`.
+ * its trouble status, `exitCode` (1, or 2 for a command whose 1 says its
+ * operands differ), on one mount or across several; any other filesystem
+ * error stays one. Mirrors Python's `before_full_walk`.
  */
 export async function beforeFullWalk(
   dispatch: DispatchFn | undefined,
   path: PathSpec,
   command: string,
+  exitCode = 1,
 ): Promise<void> {
   if (dispatch === undefined) return
   try {
@@ -58,7 +66,7 @@ export async function beforeFullWalk(
       return
     }
     if (err instanceof UsageError || isFsError(err) || !(err instanceof Error)) throw err
-    throw new UsageError(`${command}: ${err.message}`, 1)
+    throw new UsageError(`${command}: ${err.message}`, exitCode)
   }
 }
 

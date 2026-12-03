@@ -27,12 +27,21 @@ import {
 import { type CommandSpec, WordKind } from '../../../commands/spec/types.ts'
 import { FlagView } from '../../../commands/spec/flag_view.ts'
 import { parseCommand, parseToKwargs } from '../../../commands/spec/parser.ts'
-import { DeviceInput, type ByteSource } from '../../../io/types.ts'
-import { PathSpec } from '../../../types.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
+import { DeviceInput, DirectoryInput, UnreadableInput, type ByteSource } from '../../../io/types.ts'
+import { STDIN_ENTRY, STDIN_PATHS } from '../../../shell/constants.ts'
+import { dotRefusal } from '../../../commands/builtin/utils/paths.ts'
+import { attachedStat, stdinTarget } from '../../../commands/builtin/utils/stream.ts'
+import { classify } from '../../../errors/classify.ts'
+import { Follow, PathSpec, type StatFn } from '../../../types.ts'
 import { type MountRegistry } from '../../mount/registry.ts'
 import type { SessionAccess } from '../../../view/types.ts'
 import { classifyBarePath } from '../../expand/classify/index.ts'
 import { isAssignment } from '../../../commands/builtin/generic/awk.ts'
+
+// The commands that follow an operand naming standard input to what it has
+// open, where their options follow a link; any other reads it as its input.
+export const STDIN_FOLLOWERS: ReadonlySet<string> = new Set(['ls', 'dir', 'vdir', 'find', 'du'])
 
 // Commands a bare invocation points at the working directory, mapped to
 // the typed spelling their synthetic operand carries. GNU find/tree/du/
@@ -109,13 +118,18 @@ export function defaultCwdOperand(
   }
   if (cmdName === 'grep') {
     if (!recurses(new FlagView(parseToKwargs(parsed), spec))) return null
-  } else if (cmdName === 'rg' && stdin !== null && !(stdin instanceof DeviceInput)) {
+  } else if (
+    cmdName === 'rg' &&
+    stdin !== null &&
+    !(stdin instanceof DeviceInput || stdin instanceof DirectoryInput) &&
+    !(stdin instanceof UnreadableInput && stdin.closed)
+  ) {
     const fl = new FlagView(parseToKwargs(parsed), spec)
     // `-f -` reads the attached stdin for patterns first, and --files lists
     // rather than searches, and either leaves ripgrep nothing to do with
     // stdin but walk the cwd instead. A stdin that is no file, FIFO or socket
-    // (`< /dev/null`) is not searched either (grep_cli::is_readable_stdin,
-    // ripgrep 14.1.1).
+    // (`< /dev/null`, `< dir`), or no descriptor at all (`<&-`), is not
+    // searched either (grep_cli::is_readable_stdin, ripgrep 14.1.1).
     if (!fl.asList('file').includes('-') && !fl.asBool('files')) return null
   }
   const operand = classifyBarePath('.', registry, cwd)
@@ -127,6 +141,85 @@ export function defaultCwdOperand(
     pattern: operand.pattern,
     resolved: operand.resolved,
     rawPath: CWD_DEFAULT_RAW[cmdName] ?? '',
+  })
+}
+
+/**
+ * A command's words with each operand whose dots lead to standard input
+ * (`nope/../dev/stdin`) walked, and one the walk refuses marked so: no
+ * dispatched read of the descriptor would walk it. Mirrors Python's
+ * walked_stdin.
+ */
+export async function walkedStdin(
+  parts: readonly (string | PathSpec)[],
+  stdin: ByteSource | null,
+  stat: StatFn,
+  follow: (path: string) => string,
+): Promise<(string | PathSpec)[]> {
+  const words = [...parts]
+  for (const [at, word] of parts.entries()) {
+    if (!(word instanceof PathSpec) || !STDIN_PATHS.has(word.virtual) || word.dotted === null)
+      continue
+    const refusal = await dotRefusal(attachedStat(stat, stdin), word, follow)
+    if (refusal === null) continue
+    const why = classify(refusal)
+    words[at] = new PathSpec({
+      virtual: word.virtual,
+      directory: word.directory,
+      vfsPath: word.vfsPath,
+      rawPath: word.rawPath,
+      dotted: word.dotted,
+      walkError: why === 'ENOTDIR' || why === 'ELOOP' ? why : 'ENOENT',
+    })
+  }
+  return words
+}
+
+/**
+ * A command's words with each operand naming standard input resolved as
+ * Linux resolves its link to the descriptor. The descriptor's own entry
+ * (`/dev/fd/0`) is not there with no descriptor open (`<&-`). A slash after
+ * the name lands on the directory a redirect opened (`< dir`), and is a walk
+ * that fails anywhere else: ENOTDIR on what is open, ENOENT on none. A
+ * command that follows the link (`follows`) lands on what the descriptor has
+ * open, a file, device or directory, or on a directory alone where it
+ * follows only to one (ls); an operand that lands keeps the name typed, and
+ * one neither resolves stands as the link itself. Mirrors Python's
+ * followed_stdin.
+ */
+export function followedStdin(
+  parts: readonly (string | PathSpec)[],
+  stdin: ByteSource | null,
+  follows: Follow,
+): (string | PathSpec)[] {
+  const directory =
+    stdin instanceof DirectoryInput ? stdin : stdin instanceof SharedInput ? stdin.directory : null
+  const folder = directory?.path ?? null
+  const target = stdinTarget(stdin)
+  return parts.map((word) => {
+    if (!(word instanceof PathSpec) || !STDIN_PATHS.has(word.virtual) || word.walkError !== null)
+      return word
+    const slash = word.rawPath.endsWith('/')
+    const lands =
+      slash || follows === Follow.DIRECTORY
+        ? folder
+        : follows === Follow.LAST && target?.startsWith('/') === true
+          ? target
+          : null
+    const dangles =
+      lands === null &&
+      target === null &&
+      (slash || follows === Follow.LAST || word.virtual === STDIN_ENTRY)
+    if (lands === null && !dangles && !slash) return word
+    const named = lands === null ? word : PathSpec.fromStrPath(lands)
+    return new PathSpec({
+      virtual: named.virtual,
+      directory: named.directory,
+      vfsPath: named.vfsPath,
+      rawPath: word.rawPath,
+      dotted: named.dotted,
+      walkError: lands !== null ? null : dangles ? 'ENOENT' : 'ENOTDIR',
+    })
   })
 }
 

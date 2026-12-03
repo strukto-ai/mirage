@@ -1769,7 +1769,12 @@ class Workspace:
             child = session.fork(process_id=parent_pid)
             return self._spawn_for_session(request, child)
 
-        return replace(processes, spawn=spawn, depth=session.process_depth)
+        return replace(
+            processes,
+            spawn=spawn,
+            depth=session.process_depth,
+            pid=session.bash_pid,
+        )
 
     def _spawn_for_session(
         self, request: SpawnRequest, session: SessionState

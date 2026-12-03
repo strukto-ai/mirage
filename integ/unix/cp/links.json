@@ -535,6 +535,155 @@
         "r",
         "b"
       ]
+    },
+    {
+      "id": "cp_l_refuses_a_taken_name_unless_forced",
+      "seq": 1301500,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cplx && printf a > /data/cplx/f && printf b > /data/cplx/g && cp -l /data/cplx/f /data/cplx/g; echo rc=$?; cat /data/cplx/g; echo; cp -lf /data/cplx/f /data/cplx/g; echo rc=$?; cat /data/cplx/g; echo; rm -r /data/cplx",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nb\nrc=0\na\n",
+        "stderr": "cp: cannot create hard link '/data/cplx/g' to '/data/cplx/f': File exists\n"
+      },
+      "flags": [
+        "l",
+        "f"
+      ]
+    },
+    {
+      "id": "cp_n_skips_its_own_source_and_bf_backs_it_up",
+      "seq": 1301501,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cpsame && printf a > /data/cpsame/f && cp -n /data/cpsame/f /data/cpsame/f; echo rc=$?; cp -bf /data/cpsame/f /data/cpsame/f; echo rc=$?; ls /data/cpsame; rm -r /data/cpsame",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nrc=0\nf\nf~\n",
+        "stderr": ""
+      },
+      "flags": [
+        "n",
+        "b",
+        "f"
+      ]
+    },
+    {
+      "id": "cp_r_refuses_a_dangling_link_in_the_tree_unless_backed_up",
+      "seq": 1301502,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cprdl/d /data/cprdl/e && printf a > /data/cprdl/d/f && ln -s nope /data/cprdl/e/f && cp -r /data/cprdl/d/. /data/cprdl/e; echo rc=$?; cp -rb /data/cprdl/d/. /data/cprdl/e; echo rc=$?; ls /data/cprdl/e; rm -r /data/cprdl",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=0\nf\nf~\n",
+        "stderr": "cp: not writing through dangling symlink '/data/cprdl/e/./f'\n"
+      },
+      "flags": [
+        "r",
+        "b"
+      ]
+    },
+    {
+      "id": "cp_s_onto_a_link_to_its_source_is_a_taken_name",
+      "seq": 1301503,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/cpsl && printf a > /data/cpsl/f && ln -s /data/cpsl/f /data/cpsl/g && cp -s /data/cpsl/f /data/cpsl/g; echo rc=$?; cp -sf /data/cpsl/f /data/cpsl/g; echo rc=$?; readlink /data/cpsl/g; rm -r /data/cpsl",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=0\n/data/cpsl/f\n",
+        "stderr": "cp: cannot create symbolic link '/data/cpsl/g' to '/data/cpsl/f': File exists\n"
+      },
+      "flags": [
+        "s",
+        "f"
+      ]
     }
   ]
 }

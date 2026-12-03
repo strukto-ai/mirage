@@ -23,10 +23,14 @@ from mirage.types import (
     ContentType,
     FileStat,
     FileType,
+    MountMode,
     NativeMove,
     PathSpec,
     PrimitiveMove,
 )
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _spec(path: str) -> PathSpec:
@@ -620,3 +624,1014 @@ def test_mv_f(env):
     env.run("mv -f /data/a.txt /data/b.txt")
     result = env.run("cat /data/b.txt")
     assert "aaa" in result
+
+
+GNU_MV = [
+    (
+        "printf a > f; mv -v f g; cat g",
+        "renamed 'f' -> 'g'\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -n f g; cat g f",
+        "ba",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -b f g; cat g g~",
+        "ab",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv --backup=numbered f g; ls",
+        "g\ng.~1~\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mkdir t; mv -t t f; ls t",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mkdir t; mv -T f t; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 't' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "mkdir -p d/s; mv d d/s; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'd' to a subdirectory of itself, 'd/s/d'\n",
+        0,
+    ),
+    (
+        "mv nope x; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot stat 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f f; echo rc=$?",
+        "rc=1\n",
+        "mv: 'f' and 'f' are the same file\n",
+        0,
+    ),
+    (
+        "printf a > f; mkdir d; mv d f; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite non-directory 'f' with directory 'd'\n",
+        0,
+    ),
+    (
+        "printf a > f; mkdir -p t/f; mv f t; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 't/f' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv f g h; echo rc=$?",
+        "rc=1\n",
+        "mv: target 'h': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -u f g; cat g",
+        "b",
+        "",
+        0,
+    ),
+    (
+        "printf new > f; touch -d 2000-01-01 g; mv -u f g; cat g",
+        "new",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -f f g; cat g",
+        "a",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; mv d/ e; ls",
+        "e\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv f nope/g; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'f' to 'nope/g': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; mv l m; readlink m",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/x; mv -v d e; ls e",
+        "renamed 'd' -> 'e'\nx\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; echo n | mv -i f g; cat g",
+        "b",
+        "mv: overwrite 'g'? ",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; echo y | mv -i f g; cat g",
+        "a",
+        "mv: overwrite 'g'? ",
+        0,
+    ),
+    (
+        "mv; echo rc=$?",
+        "rc=1\n",
+        "mv: missing file operand\nTry 'mv --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f; echo rc=$?",
+        "rc=1\n",
+        "mv: missing destination file operand after 'f'\n"
+        "Try 'mv --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv --backup=simple -S .old f g; ls",
+        "g\ng.old\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv -v f g; echo rc=$?; cat g",
+        "renamed 'f' -> 'g'\nrc=0\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -n f g; echo rc=$?; cat f g",
+        "rc=0\nab",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -u f g; echo rc=$?; cat g",
+        "rc=0\nb",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "touch -d 2000-01-01 f; "
+        "printf b > g; "
+        "mv -u f g; "
+        "echo rc=$?; "
+        "cat g; "
+        "ls",
+        "rc=0\nbf\ng\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -i f g; echo rc=$?; cat g",
+        "rc=1\nb",
+        "mv: overwrite 'g'? ",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "printf 'y\\n' > ans; "
+        "mv -i f g < ans; "
+        "echo rc=$?; "
+        "cat g; "
+        "ls",
+        "rc=0\naans\ng\n",
+        "mv: overwrite 'g'? ",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "printf 'n\\n' > ans; "
+        "mv -iv f g < ans; "
+        "echo rc=$?; "
+        "cat g",
+        "rc=1\nb",
+        "mv: overwrite 'g'? ",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -b f g; echo rc=$?; cat g g~",
+        "rc=0\nab",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv --backup=numbered f g; echo rc=$?; ls",
+        "rc=0\ng\ng.~1~\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -S .old -b f g; echo rc=$?; ls",
+        "rc=0\ng\ng.old\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -bv f g; echo rc=$?",
+        "renamed 'f' -> 'g' (backup: 'g~')\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > f; mv -t d f; echo rc=$?; ls d",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > f; mv -T f d; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 'd' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "mkdir d e; printf a > d/f; mv -T d e; echo rc=$?; ls e",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d e; printf a > d/f; printf b > e/g; mv -T d e; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite 'e': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir d e; printf a > d/f; mv d e; echo rc=$?; find e | sort",
+        "rc=0\ne\ne/d\ne/d/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d e/d; printf a > d/f; printf b > e/d/g; mv d e; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite 'e/d': Directory not empty\n",
+        0,
+    ),
+    (
+        "mkdir -p d e/d; printf a > d/f; mv d e; echo rc=$?; find e | sort",
+        "rc=0\ne\ne/d\ne/d/f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf z > e; mv d e; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite non-directory 'e' with directory 'd'\n",
+        0,
+    ),
+    (
+        "mkdir -p e/d; printf a > d; mv d e; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 'e/d' with non-directory 'd'\n",
+        0,
+    ),
+    (
+        "mkdir d; mv d d/x; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'd' to a subdirectory of itself, 'd/x'\n",
+        0,
+    ),
+    (
+        "mkdir -p d/x; mv d d/x; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'd' to a subdirectory of itself, 'd/x/d'\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f f; echo rc=$?",
+        "rc=1\n",
+        "mv: 'f' and 'f' are the same file\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f ./f; echo rc=$?",
+        "rc=1\n",
+        "mv: 'f' and './f' are the same file\n",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; mv l m; echo rc=$?; readlink m",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; mv f l; echo rc=$?; cat l; ls",
+        "rc=0\nal\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; ln -s nowhere l; mv l m; echo rc=$?; readlink m",
+        "rc=0\nnowhere\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mkdir d; ln -s d l; mv f l; echo rc=$?; ls d",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mkdir d; ln -s d l; mv f l/; echo rc=$?; ls d",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; ln -s d l; mv l/ m; echo rc=$?; ls",
+        "rc=1\nd\nl\n",
+        "mv: cannot move 'l/' to 'm': Not a directory\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f g/; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'f' to 'g/': Not a directory\n",
+        0,
+    ),
+    (
+        "printf a > f; mv; echo rc=$?",
+        "rc=1\n",
+        "mv: missing file operand\nTry 'mv --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf a > f; mv f; echo rc=$?",
+        "rc=1\n",
+        "mv: missing destination file operand after 'f'\n"
+        "Try 'mv --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf a > f; mv -t nope f; echo rc=$?",
+        "rc=1\n",
+        "mv: target directory 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -t g f; echo rc=$?",
+        "rc=1\n",
+        "mv: target directory 'g': Not a directory\n",
+        0,
+    ),
+    (
+        "printf a > f; mv nope g; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot stat 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv --exchange f g; echo rc=$?; cat f g",
+        "rc=0\nba",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv --no-copy f g; echo rc=$?; cat g",
+        "rc=0\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "mkdir d; "
+        "mv --strip-trailing-slashes f d/; "
+        "echo rc=$?; "
+        "ls d",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -f f g; echo rc=$?; cat g",
+        "rc=0\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "mv --update=none f g; "
+        "echo rc=$?; "
+        "cat f g",
+        "rc=0\nab",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "mv --update=none-fail f g; "
+        "echo rc=$?; "
+        "cat f g",
+        "rc=1\nab",
+        "mv: not replacing 'g'\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; mv -n -b f g; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot combine --backup with --exchange, -n, or --update=none-fail\n"
+        "Try 'mv --help' for more information.\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_MV)
+async def test_mv_answers_as_gnu_coreutils_does(line, stdout, stderr, status):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_MV_ACROSS = [
+    (
+        "printf a > f; mv f m/g; ls; cat m/g",
+        "m\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/g; mv -n f m/g; cat m/g; ls",
+        "bf\nm\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/g; mv -b f m/g; ls m; cat m/g m/g~",
+        "g\ng~\nab",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/g; mv -f f m/g; cat m/g; ls",
+        "am\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; printf a > d/e/f; mv d m; ls -R m; ls",
+        "m:\nd\n\nm/d:\ne\n\nm/d/e:\nf\nm\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d; "
+        "printf a > d/f; "
+        "mkdir -p m/d; "
+        "mv d m; "
+        "echo rc=$?; "
+        "ls m/d; "
+        "ls",
+        "rc=0\nf\nm\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d; printf a > d/f; printf b > m/d; mv d m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite non-directory 'm/d' with directory 'd'\n",
+        0,
+    ),
+    (
+        "printf a > f; mkdir -p m/f; mv f m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 'm/f' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "printf a > m/f; mv m/f g; cat g; ls m",
+        "a",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p m/d; printf a > m/d/f; mv m/d e; ls e; ls m",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv f m/nope/g; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'f' to 'm/nope/g': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; mv l m; readlink m/l",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d; ln -s nope d/l; mv d m; readlink m/d/l",
+        "nope\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; chmod 640 f; mv f m; ls -l m/f | cut -c1-10",
+        "-rw-r-----\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/g; mv -u f m/g; cat m/g",
+        "b",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/g; mv --backup=numbered f m/g; ls m",
+        "g\ng.~1~\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > m/g; "
+        "mv -i f m/g < /dev/null; "
+        "echo rc=$?; "
+        "cat m/g",
+        "rc=1\nb",
+        "mv: overwrite 'm/g'? ",
+        0,
+    ),
+    (
+        "printf a > f; mv -T f m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 'm' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "printf a > f; mv -t m f; ls m",
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv -v f m; echo rc=$?; ls; ls m",
+        "copied 'f' -> 'm/f'\nremoved 'f'\nrc=0\nm\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; mv -v d m; echo rc=$?; ls -R m",
+        "created directory 'm/d'\n"
+        "copied 'd/f' -> 'm/d/f'\n"
+        "removed 'd/f'\n"
+        "removed directory 'd'\n"
+        "rc=0\n"
+        "m:\n"
+        "d\n"
+        "\n"
+        "m/d:\n"
+        "f\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; printf a > d/e/f; mv -v d m/x; echo rc=$?",
+        "created directory 'm/x'\n"
+        "created directory 'm/x/e'\n"
+        "copied 'd/e/f' -> 'm/x/e/f'\n"
+        "removed 'd/e/f'\n"
+        "removed directory 'd/e'\n"
+        "removed directory 'd'\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv -v f m; echo rc=$?; cat m/f",
+        "copied 'f' -> 'm/f'\nremoved 'f'\nrc=0\na",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv -bv f m; echo rc=$?; ls m",
+        "copied 'f' -> 'm/f' (backup: 'm/f~')\nremoved 'f'\nrc=0\nf\nf~\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > m/f; mv -v m/f g; echo rc=$?; cat g",
+        "copied 'm/f' -> 'g'\nremoved 'm/f'\nrc=0\na",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; mkdir -p m/d; mv d m; echo rc=$?; ls m/d",
+        "rc=0\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "mkdir -p m/d; "
+        "printf b > m/d/g; "
+        "mv d m; "
+        "echo rc=$?; "
+        "ls m/d",
+        "rc=1\ng\n",
+        "mv: inter-device move failed: 'd' to 'm/d'; unable to remove target: "
+        "Directory not empty\n",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv -n f m; echo rc=$?; cat m/f; ls",
+        "rc=0\nbf\nm\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv -u f m; echo rc=$?; cat m/f",
+        "rc=0\nb",
+        "",
+        0,
+    ),
+    (
+        "printf new > f; "
+        "touch -d 2000-01-01 m/f; "
+        "mv -u f m; "
+        "echo rc=$?; "
+        "cat m/f",
+        "rc=0\nnew",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > m/f; "
+        "mv -i f m < /dev/null; "
+        "echo rc=$?; "
+        "cat m/f",
+        "rc=1\nb",
+        "mv: overwrite 'm/f'? ",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > m/f; "
+        "echo y | mv -i f m; "
+        "echo rc=$?; "
+        "cat m/f",
+        "rc=0\na",
+        "mv: overwrite 'm/f'? ",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv --backup=numbered f m; ls m",
+        "f\nf.~1~\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; mv -T f m/g; echo rc=$?; cat m/g",
+        "rc=0\na",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; mv -T d m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'd' to 'm': Device or resource busy\n",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; mv -v l m; readlink m/l",
+        "copied 'l' -> 'm/l'\nremoved 'l'\nf\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p d/e; "
+        "printf a > d/e/f; "
+        "chmod 750 d/e; "
+        "mv d m; "
+        "stat -c '%a %n' m/d/e",
+        "750 m/d/e\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "chmod 640 f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "mv f m; "
+        "stat -c '%a %Y' m/f",
+        "640 946782245\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > m/f; mv -f f m; cat m/f; ls",
+        "am\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > m/f; printf b > g; mv -b g m/f; ls m",
+        "f\nf~\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir -p m/d; printf a > m/d/f; mv m/d e; ls -R e; ls m",
+        "e:\nf\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > m/f; mv m/f m/g; ls m",
+        "g\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; printf b > m/d; mv -b d m; echo rc=$?; ls m",
+        "rc=0\nd\nd~\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; printf b > m/d; mv d m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite non-directory 'm/d' with directory 'd'\n",
+        0,
+    ),
+    (
+        "printf a > f; mkdir -p m/f; mv f m; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot overwrite directory 'm/f' with non-directory 'f'\n",
+        0,
+    ),
+    (
+        "mkdir -p d/x; mkdir -p m/d; printf a > m/d/x; mv d m; echo rc=$?",
+        "rc=1\n",
+        "mv: inter-device move failed: 'd' to 'm/d'; unable to remove target: "
+        "Directory not empty\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_MV_ACROSS)
+async def test_mv_across_mounts_answers_as_gnu_coreutils(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a fresh
+    # directory holding a directory m, which mirage mounts on its own; the
+    # -v rows were pinned with a tmpfs mounted at m.
+    ws = Workspace(
+        {"/data": RAMVFS(), "/data/m": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_MV_REFUSALS = [
+    (
+        [
+            ("rename_to", "/d/f", "EACCES"),
+            ("write", "/d/f", "EACCES"),
+            ("copy_to", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > f; mv f d/; echo rc=$?; cat f",
+        "rc=1\na",
+        "mv: cannot move 'f' to 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/d/f", "EACCES"),
+            ("unlink", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; mv d/f g; echo rc=$?; cat d/f",
+        "rc=1\na",
+        "mv: cannot move 'd/f' to 'g': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/d/f", "EACCES"),
+            ("unlink", "/d/f", "EACCES"),
+        ],
+        "mkdir d e; printf a > d/f; mv d/f e/; echo rc=$?; ls e",
+        "rc=1\n",
+        "mv: cannot move 'd/f' to 'e/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename_to", "/e/d", "EACCES"),
+            ("mkdir", "/e/d", "EACCES"),
+        ],
+        "mkdir d e; printf a > d/f; mv d e/; echo rc=$?; ls",
+        "rc=1\nd\ne\n",
+        "mv: cannot move 'd' to 'e/d': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/d", "EACCES"),
+            ("rmdir", "/d", "EACCES"),
+            ("rm_r", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; mv d e; echo rc=$?; ls",
+        "rc=1\nd\n",
+        "mv: cannot move 'd' to 'e': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename_to", "/d/f", "EACCES"),
+            ("write", "/d/f", "EACCES"),
+            ("copy_to", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > f; mv -v f d/; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot move 'f' to 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename_to", "/d/f", "EACCES"),
+            ("write", "/d/f", "EACCES"),
+            ("copy_to", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+            ("rename_to", "/d/g", "EACCES"),
+            ("write", "/d/g", "EACCES"),
+            ("copy_to", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+        ],
+        "mkdir d; printf a > f; printf b > g; mv f g d/; echo rc=$?; ls",
+        "rc=1\nd\nf\ng\n",
+        "mv: cannot move 'f' to 'd/f': Permission denied\n"
+        "mv: cannot move 'g' to 'd/g': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename_to", "/d/f", "EACCES"),
+            ("write", "/d/f", "EACCES"),
+            ("copy_to", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+            ("unlink", "/d/f", "EACCES"),
+        ],
+        "mkdir d; "
+        "printf a > f; "
+        "printf b >> d/f; "
+        "mv -f f d/; "
+        "echo rc=$?; "
+        "cat d/f",
+        "rc=1\nb",
+        "mv: cannot move 'f' to 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/f", "EACCES"),
+            ("unlink", "/f", "EACCES"),
+        ],
+        "printf a > f; mv f g; echo rc=$?; ls",
+        "rc=1\nf\n",
+        "mv: cannot move 'f' to 'g': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/f", "EACCES"),
+            ("unlink", "/f", "EACCES"),
+        ],
+        "mkdir d; printf a > f; mv f d/; echo rc=$?; ls",
+        "rc=1\nd\nf\n",
+        "mv: cannot move 'f' to 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/f", "EACCES"),
+            ("rename", "/d/f", "EACCES"),
+            ("read", "/d/f", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d; printf a > d/f; test -e .arm; mv d/f g; echo rc=$?",
+        "rc=1\n",
+        "mv: cannot stat 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/g", "EACCES"),
+            ("rename_to", "/d/g", "EACCES"),
+            ("write", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+            ("copy_to", "/d/g", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d; printf a > f; test -e .arm; mv f d/g; echo rc=$?; ls f",
+        "rc=1\nf\n",
+        "mv: cannot stat 'd/g': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("rename", "/d/g", "EACCES"),
+            ("rename_to", "/d/g~", "EACCES"),
+            ("create", "/d/g~", "EACCES"),
+            ("write", "/d/g~", "EACCES"),
+            ("copy_to", "/d/g~", "EACCES"),
+            ("unlink", "/d/g", "EACCES"),
+            ("rename_to", "/d/g", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d; "
+        "printf a > f; "
+        "printf b >> d/g; "
+        "test -e .arm; "
+        "mv -b f d/g; "
+        "echo rc=$?; "
+        "ls",
+        "rc=1\nd\nf\n",
+        "mv: cannot backup 'd/g': Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_MV_REFUSALS
+)
+async def test_mv_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

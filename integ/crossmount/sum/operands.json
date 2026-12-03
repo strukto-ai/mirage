@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "id": "xm_sum_both_mounts",
+      "seq": 15360001,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf abc > /data/xm_sum && printf xyz > /data2/xm_sum && sum /data/xm_sum /data2/xm_sum && sum -s /data/xm_sum /data2/xm_sum",
+      "expect": {
+        "exit": 0,
+        "stdout": "16556     1 /data/xm_sum\n32980     1 /data2/xm_sum\n294 1 /data/xm_sum\n363 1 /data2/xm_sum\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

@@ -19,6 +19,7 @@ from mirage.commands.builtin.utils.random_source import (
 from mirage.commands.builtin.utils.stream import (
     is_stdin,
     stdin_stream,
+    stdin_unopened,
 )
 from mirage.commands.constants import ROOT_CWD
 from mirage.commands.spec import SPECS
@@ -27,7 +28,7 @@ from mirage.commands.spec.flag_view import FlagView
 from mirage.commands.spec.types import FlagValue
 from mirage.commands.spec.usage import usage_hint
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import fs_strerror
+from mirage.errors.fs import fs_strerror, is_unopened
 from mirage.errors.render import ZERO_LENGTH_NAME
 from mirage.errors.types import BadDescriptorError, FileTooLargeError
 from mirage.io.cooperative import chunks
@@ -102,23 +103,28 @@ class InputStage(Enum):
     READ = 2
 
 
-def input_stage(strerror: str, sorting: bool) -> InputStage:
+def input_stage(
+    strerror: str, sorting: bool, unopened: bool = True
+) -> InputStage:
     """Which step an input failure belongs to, told by its strerror.
 
     euidaccess(R_OK) passes a directory, so GNU meets one only when the
     read of it fails, and a mount's record cap refuses the same way. A
-    closed standard input fails the fstat plain sort takes of every input
-    before reading, but ``-m`` and ``-c`` never stat and fail on the read
-    instead. Classified by the strerror a renderer wrote, so the stream
-    path, which only holds a rendered line, sorts a failure into the same
-    step as a command holding the exception.
+    standard input that was never open fails the fstat plain sort takes
+    of every input before reading, but ``-m`` and ``-c`` never stat and
+    fail on the read instead, as one open for writing only always does.
+    Classified by the strerror a renderer wrote, so the stream path, which
+    only holds a rendered line, sorts a failure into the same step as a
+    command holding the exception.
 
     Args:
         strerror (str): the failure's GNU strerror text.
         sorting (bool): the run sorts, rather than merging or checking.
+        unopened (bool): a bad descriptor was never open (``<&-``)
+            rather than open for writing only.
     """
     if strerror == fs_strerror(BadDescriptorError()):
-        return InputStage.STAT if sorting else InputStage.READ
+        return InputStage.STAT if sorting and unopened else InputStage.READ
     for exc_type in (IsADirectoryError, FileTooLargeError):
         if strerror == fs_strerror(exc_type()):
             return InputStage.READ
@@ -544,9 +550,24 @@ async def _external_records(
                 raise
             stream.feed(b"")
 
+    # With standard input never open, the first file read takes its
+    # descriptor and GNU keeps it open at its end, where a later `-`
+    # finds nothing.
+    taken = False
     try:
         for path in list(paths) if paths else [None]:
-            source = stream(path) if path is not None else stdin or b""
+            source = (
+                b""
+                if taken and path is not None and is_stdin(path)
+                else stream(path)
+                if path is not None
+                else stdin or b""
+            )
+            taken = taken or (
+                path is not None
+                and not is_stdin(path)
+                and stdin_unopened(stdin)
+            )
             last = separator
             try:
                 async with aclosing(chunks(source)) as bounded:
@@ -562,7 +583,7 @@ async def _external_records(
                     await add_sorted(sorter)
             except FS_ERRORS as exc:
                 strerror = fs_strerror(exc) or str(exc)
-                stage = input_stage(strerror, True)
+                stage = input_stage(strerror, True, is_unopened(exc))
                 first_failure = _earliest(
                     first_failure,
                     stage,

@@ -15,12 +15,19 @@ import { describe, expect, it } from 'vitest'
 
 import { specOf } from '../../../commands/spec/builtins.ts'
 import { CommandSpec, Argument } from '../../../commands/spec/types.ts'
-import { DeviceInput } from '../../../io/types.ts'
+import { DeviceInput, DirectoryInput, UnreadableInput, type ByteSource } from '../../../io/types.ts'
+import { SharedInput } from '../../../io/async_line_iterator.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
-import { MountMode, PathSpec } from '../../../types.ts'
+import { Follow, MountMode, PathSpec } from '../../../types.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 import { runResult } from '../../../../tests/workspace/fixtures/integration_fixture.ts'
-import { defaultCwdOperand, optionLoopExits, pathFlagScopes, routableScopes } from './routing.ts'
+import {
+  defaultCwdOperand,
+  followedStdin,
+  optionLoopExits,
+  pathFlagScopes,
+  routableScopes,
+} from './routing.ts'
 
 describe('optionLoopExits', () => {
   it.each([
@@ -141,5 +148,46 @@ describe('defaultCwdOperand', () => {
     } finally {
       await ws.close()
     }
+  })
+})
+
+describe('followedStdin', () => {
+  const file = (): SharedInput =>
+    new SharedInput(new Uint8Array([120]), null, true, null, null, '/data/f')
+  it.each([
+    ['/dev/fd/0', new UnreadableInput(true), Follow.NONE, '/dev/fd/0', 'ENOENT'],
+    ['/dev/stdin', new UnreadableInput(true), Follow.NONE, '/dev/stdin', null],
+    ['/dev/stdin', new UnreadableInput(true), Follow.LAST, '/dev/stdin', 'ENOENT'],
+    ['/dev/stdin/', new UnreadableInput(true), Follow.NONE, '/dev/stdin', 'ENOENT'],
+    ['/dev/stdin/', new DirectoryInput('/data/d'), Follow.NONE, '/data/d', null],
+    ['/dev/stdin', new DirectoryInput('/data/d'), Follow.DIRECTORY, '/data/d', null],
+    ['/dev/stdin', file(), Follow.LAST, '/data/f', null],
+    ['/dev/stdin', file(), Follow.DIRECTORY, '/dev/stdin', null],
+    ['/dev/stdin', new SharedInput(new Uint8Array([120])), Follow.LAST, '/dev/stdin', null],
+    ['/dev/fd/0/', file(), Follow.NONE, '/dev/fd/0', 'ENOTDIR'],
+    ['/dev/stdin', null, Follow.LAST, '/dev/null', null],
+  ] as [string, ByteSource | null, Follow, string, string | null][])(
+    'resolves %s as the descriptor link (%#)',
+    (raw, stdin, follows, virtual, walkError) => {
+      const named = PathSpec.fromStrPath(raw.replace(/\/$/, ''))
+      const operand = new PathSpec({
+        virtual: named.virtual,
+        directory: named.directory,
+        vfsPath: named.vfsPath,
+        rawPath: raw,
+      })
+      const [word] = followedStdin([operand], stdin, follows)
+      expect(word).toBeInstanceOf(PathSpec)
+      const path = word as PathSpec
+      expect([path.virtual, path.rawPath, path.walkError]).toEqual([virtual, raw, walkError])
+    },
+  )
+
+  it('leaves other words alone', () => {
+    const word = PathSpec.fromStrPath('/data/f')
+    expect(followedStdin(['-l', word], new UnreadableInput(true), Follow.LAST)).toEqual([
+      '-l',
+      word,
+    ])
   })
 })

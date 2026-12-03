@@ -964,7 +964,7 @@ describe('a statement ending in &', () => {
         statement,
         new EvaluationContext(s),
         null,
-        [null, false],
+        [null, null],
         null,
         null,
       ),

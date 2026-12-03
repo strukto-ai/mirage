@@ -161,6 +161,8 @@ struct Config {
     #[serde(deserialize_with = "crate::saturating_u64_opt")]
     max_decoded_bytes: Option<u64>,
     verbose: bool,
+    /// -vv: `-c` lists each member in a listing's long row.
+    long: bool,
     /// A missing archive may be a directory a backend keys no file for.
     probe: bool,
     #[serde(deserialize_with = "crate::latin1_list")]
@@ -217,6 +219,9 @@ struct Config {
     /// What the host's walk said, and the status it came to.
     #[serde(deserialize_with = "crate::latin1_list")]
     notices: Vec<Vec<u8>>,
+    /// For each notice, how many members the walk had planned when it
+    /// said it; a notice without one goes before the first member.
+    placed: Vec<usize>,
     status: i32,
 }
 

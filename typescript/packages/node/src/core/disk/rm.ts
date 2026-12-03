@@ -18,6 +18,7 @@ import { rm } from 'node:fs/promises'
 import { record, startOp } from '@struktoai/mirage-core/observe/context'
 import { VFSName } from '@struktoai/mirage-core/types'
 import type { PathSpec } from '@struktoai/mirage-core/types'
+import { diskWalkError } from './errors.ts'
 import { resolveInside } from './utils.ts'
 
 export async function rmR(accessor: DiskAccessor, path: PathSpec): Promise<void> {
@@ -25,6 +26,8 @@ export async function rmR(accessor: DiskAccessor, path: PathSpec): Promise<void>
   const timer = startOp()
   try {
     await rm(full, { recursive: true, force: true })
+  } catch (err) {
+    throw diskWalkError(err, full, path)
   } finally {
     // Also when the walk raised: a removal that fails part-way has
     // already removed entries, as on the object stores.

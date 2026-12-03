@@ -49,7 +49,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { OPERAND } from '../../spec/constants.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { linksOf } from '../utils/links.ts'
+import { linksOf, stdinLink } from '../utils/links.ts'
 import { dotRefusal, linkFollow, statOrEnoent, vfsStatPath } from '../utils/paths.ts'
 
 const ENC = new TextEncoder()
@@ -217,6 +217,7 @@ export function findGeneric(
   quitted?: () => boolean,
 ): Promise<CommandFnResult> {
   const parsed = parseFlags(ctx.flags)
+  const followsOperands = startFollow(new FlagView(ctx.flags, specOf('find'))) !== Follow.NONE
   const nameFlag = parsed.name
   const inameFlag = parsed.iname
   const typeFlag = parsed.type
@@ -297,8 +298,31 @@ export function findGeneric(
   const records: PathRecord[] = []
   const io = new IOResult({ records })
   const utf8 = utf8Locale(ctx.env)
+  // Each diagnostic goes out where the walk met it, among the rows.
+  const say = (line: string): void => {
+    io.addStderr(ENC.encode(line + '\n'))
+    io.exitCode = 1
+  }
+  // What the walk of `root` met since last asked. GNU names a directory it
+  // may not open in the walk's own order, after the directory's own row, and
+  // exits 1 like a start point it could not read; an entry it could not stat
+  // is named the same way, and stays listed where no test needed its stat.
+  const met = (root: PathSpec): void => {
+    for (const shown of respellRaw(unreadable?.() ?? [], root.virtual, root.rawPath)) {
+      say(`find: ${quoteArg(shown, utf8)}: Permission denied`)
+    }
+    for (const [path, err] of unstatted?.() ?? []) {
+      const shown = respellOne(path, root.virtual, root.rawPath)
+      say(`find: ${quoteArg(shown, utf8)}: ${strerrorOf(err)}`)
+    }
+    for (const [path, above] of loops?.() ?? []) {
+      say(
+        `find: File system loop detected; ${quoteArg(respellOne(path, root.virtual, root.rawPath), utf8)} ` +
+          `is part of the same file system loop as ${quoteArg(respellOne(above, root.virtual, root.rawPath), utf8)}.`,
+      )
+    }
+  }
   async function* stream(): AsyncGenerator<Uint8Array> {
-    const missing: string[] = []
     // Each row names the start point it was found under, in operand order:
     // the action layer acts on each traversal on its own and reads a row's
     // start point off it (-printf's %P and %d).
@@ -332,7 +356,7 @@ export function findGeneric(
         // The walk refused the start point before find ran (the empty
         // name, a link loop), and every probe below goes by the path it
         // simplifies to.
-        missing.push(
+        say(
           `find: ${quoteArg(root.rawPath, utf8)}: ${fsStrerror(walkRefusal(root)) ?? posixPhrase('ENOENT')}`,
         )
         continue
@@ -343,23 +367,24 @@ export function findGeneric(
         const refusal = await dotRefusal(statOrEnoent(startStat), root, linkFollow(linksOf(ctx)))
         if (refusal !== null) {
           const label = root.rawPath !== '' ? root.rawPath : root.virtual
-          missing.push(
-            `find: ${quoteArg(label, utf8)}: ${fsStrerror(refusal) ?? posixPhrase('ENOENT')}`,
-          )
+          say(`find: ${quoteArg(label, utf8)}: ${fsStrerror(refusal) ?? posixPhrase('ENOENT')}`)
           continue
         }
       }
-      if (startStat !== undefined && !rootIsLink) {
+      // Standard input's names are Linux's links to its descriptor, which a
+      // line that does not follow its operands reports as the links they are.
+      const standing = followsOperands ? null : stdinLink(root, ctx.stdin ?? null)
+      if ((standing !== null || startStat !== undefined) && !rootIsLink) {
         let start: FileStat | null
         try {
-          start = await startStat(root.virtual)
+          start = standing ?? (startStat === undefined ? null : await startStat(root.virtual))
         } catch (err) {
           // A start point the dispatcher refuses to stat is GNU's own
           // diagnostic for it, quoted like a missing one
           // (`find: 'P': Permission denied`), not an escaped error.
           const detail = fsStrerror(err)
           if (detail === null) throw err
-          missing.push(
+          say(
             `find: ${quoteArg(root.rawPath !== '' ? root.rawPath : root.virtual, utf8)}: ${detail}`,
           )
           continue
@@ -369,16 +394,14 @@ export function findGeneric(
           // rest, and exits 1. Reported as the operand was typed, falling
           // back to the resolved path for a synthesized root.
           const label = root.rawPath !== '' ? root.rawPath : root.virtual
-          missing.push(
-            `find: ${quoteArg(label, utf8)}: ${await missingStartDetail(root, missingStat)}`,
-          )
+          say(`find: ${quoteArg(label, utf8)}: ${await missingStartDetail(root, missingStat)}`)
           continue
         }
         if (start.type !== FileType.DIRECTORY && root.rawPath.endsWith('/')) {
           // POSIX reads `x/` as `x/.`, so an operand typed with a trailing
           // slash has to name a directory; GNU refuses the rest with
           // ENOTDIR rather than reporting the entry itself.
-          missing.push(`find: ${quoteArg(root.rawPath, utf8)}: Not a directory`)
+          say(`find: ${quoteArg(root.rawPath, utf8)}: Not a directory`)
           continue
         }
         known = start
@@ -417,6 +440,7 @@ export function findGeneric(
                 ? rstripSlash(root.virtual)
                 : rstripSlash(root.virtual) + key.slice(rootKey === '/' ? 0 : rootKey.length)
           if (reader !== null && !reader.visible(display)) continue
+          met(root)
           const row = respellOne(display, root.virtual, root.rawPath)
           yield ENC.encode(row + '\n')
           records.push({ path: matchedPath(row, root), run })
@@ -427,48 +451,34 @@ export function findGeneric(
         if (isEnoent(err)) continue
         throw err
       }
-      // GNU names a directory it may not open in the walk's own order,
-      // lists the directory itself, and exits 1 like a start point it
-      // could not read. Drained per start point, so the lines stay under
-      // the operand that walked them.
-      for (const shown of respellRaw(unreadable?.() ?? [], root.virtual, root.rawPath)) {
-        missing.push(`find: ${quoteArg(shown, utf8)}: Permission denied`)
-      }
-      // An entry the walk could not stat is named the same way, and stays
-      // listed where no test needed its stat.
-      for (const [path, err] of unstatted?.() ?? []) {
-        const shown = respellOne(path, root.virtual, root.rawPath)
-        missing.push(`find: ${quoteArg(shown, utf8)}: ${strerrorOf(err)}`)
-      }
-      for (const [path, above] of loops?.() ?? []) {
-        missing.push(
-          `find: File system loop detected; ${quoteArg(respellOne(path, root.virtual, root.rawPath), utf8)} ` +
-            `is part of the same file system loop as ${quoteArg(respellOne(above, root.virtual, root.rawPath), utf8)}.`,
-        )
-      }
-      for (const line of stopped?.() ?? []) missing.push(`find: ${line}`)
+      // Drained per start point, so the lines stay under the operand that
+      // walked them.
+      met(root)
+      for (const line of stopped?.() ?? []) say(`find: ${line}`)
       if (quitted?.() === true) break
-    }
-    if (missing.length > 0) {
-      io.stderr = ENC.encode(missing.join('\n') + '\n')
-      io.exitCode = 1
     }
   }
   return Promise.resolve([stream(), io])
 }
 
 /**
- * A find line walks every mount below its start points, and follows a start
- * point that is a link under `-H` or `-L`: the last of `-P`, `-H` and `-L`
- * typed before the first start point wins, where GNU reads them (findutils
- * 4.10). Mirrors Python's `facts`.
+ * How a find line follows a start point that is a link: under `-H` or `-L`,
+ * the last of `-P`, `-H` and `-L` typed before the first start point, where
+ * GNU reads them (findutils 4.10). Mirrors Python's `_start_follow`.
  */
-export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
+function startFollow(fl: FlagView): Follow {
   let follows: Follow = Follow.NONE
   for (const [name] of fl.occurrences(OPERAND, 'P', 'H', 'L')) {
     if (name === OPERAND) break
     follows = name === 'P' ? Follow.NONE : Follow.LAST
   }
-  if (fl.asBool('follow')) follows = Follow.LAST
-  return new LineFacts({ follows, walks: true, readsSubtree: true })
+  return fl.asBool('follow') ? Follow.LAST : follows
+}
+
+/**
+ * A find line walks every mount below its start points, and follows them as
+ * `startFollow` says. Mirrors Python's `facts`.
+ */
+export function facts(fl: FlagView, _operands: readonly (string | PathSpec)[]): LineFacts {
+  return new LineFacts({ follows: startFollow(fl), walks: true, readsSubtree: true })
 }

@@ -23,7 +23,12 @@ from mirage.errors.constants import FS_ERRORS
 from mirage.errors.render import format_fs_error
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream
-from mirage.io.types import ByteSource, IOResult, materialize
+from mirage.io.types import (
+    ByteSource,
+    DirectoryInput,
+    IOResult,
+    materialize,
+)
 from mirage.rs.errors import StreamRefusal
 from mirage.rs.scan import refused, scan
 from mirage.rs.stream import close_stream, merge_output, open_stream
@@ -126,6 +131,24 @@ async def _compare(
     if not config.get("verbose"):
         return await materialize(result) or None, io
     return result, io
+
+
+def _named_file(path: PathSpec, stdin: ByteSource | None) -> str:
+    """The file an operand names, which a second operand naming it too
+    makes the same file: standard input a ``< dir`` opened is that
+    directory.
+
+    Args:
+        path (PathSpec): the operand.
+        stdin (ByteSource | None): the command's input.
+    """
+    if (
+        is_stdin(path)
+        and isinstance(stdin, DirectoryInput)
+        and stdin.path is not None
+    ):
+        return stdin.path
+    return path.virtual
 
 
 async def _one_stdin_twice(
@@ -272,10 +295,14 @@ async def cmp_generic(
     }
     if is_stdin(p0) and is_stdin(p1):
         return await _one_stdin_twice(read, p0, skip, options)
+    same = (
+        _named_file(p0, ctx.stdin) == _named_file(p1, ctx.stdin)
+        and skip[0] == skip[1]
+    )
     if (
         silent
         and size_of is not None
-        and not (p0.virtual == p1.virtual and skip[0] == skip[1])
+        and not same
         and await _sizes_differ(size_of, (p0, p1), skip, limit)
     ):
         return None, IOResult(exit_code=1)
@@ -303,7 +330,7 @@ async def cmp_generic(
                         None if silent else format_fs_error("cmp", exc, paths)
                     ),
                 )
-        if p0.virtual == p1.virtual and skip[0] == skip[1]:
+        if same:
             return None, IOResult()
         if unread is not None:
             return None, IOResult(

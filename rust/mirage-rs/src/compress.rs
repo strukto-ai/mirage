@@ -3,11 +3,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Stream, StreamError, constants::OUTPUT, parse_config};
 
-mod bz2;
+pub(crate) mod bz2;
 mod codec;
+mod lzma;
 mod xz;
 
-use codec::{Failure, Pack, Step, Unpack};
+use codec::{Failure, Notes, Pack, Report, Step, Unpack};
 
 const INPUT: usize = 16 * 1024;
 const EOF: &str = "\ngzip: {}: unexpected end of file";
@@ -19,6 +20,10 @@ enum Format {
     Gzip,
     Bzip2,
     Xz,
+    Lzma,
+    Lzip,
+    Raw,
+    Auto,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +37,28 @@ enum Config {
         name: String,
         #[serde(default)]
         mtime: u32,
+        #[serde(default)]
+        extreme: bool,
+        #[serde(default = "default_check")]
+        check: xz::Check,
+        #[serde(default = "default_threaded")]
+        threaded: bool,
+        #[serde(default)]
+        verbosity: i32,
+    },
+    Describe {
+        format: Format,
+        #[serde(default = "default_level")]
+        level: i32,
+        #[serde(default)]
+        extreme: bool,
+        threads: u32,
+        #[serde(default = "default_threaded")]
+        threaded: bool,
+    },
+    List {
+        #[serde(flatten)]
+        mode: xz::Mode,
     },
     Decode {
         format: Format,
@@ -41,11 +68,27 @@ enum Config {
         passthrough: bool,
         #[serde(default)]
         list: bool,
+        #[serde(default = "default_level")]
+        level: i32,
+        #[serde(default)]
+        single_stream: bool,
+        #[serde(default)]
+        ignore_check: bool,
+        #[serde(default)]
+        verbosity: i32,
     },
 }
 
 fn default_level() -> i32 {
     -1
+}
+
+fn default_check() -> xz::Check {
+    xz::Check::Crc64
+}
+
+fn default_threaded() -> bool {
+    true
 }
 
 pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
@@ -55,27 +98,184 @@ pub fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
             level,
             name,
             mtime,
+            extreme,
+            check,
+            threaded,
+            verbosity,
         } => {
             if !(-1..=9).contains(&level) {
                 return Err(StreamError::new("invalid compression level"));
             }
+            let xz = |container| -> Box<dyn Stream> {
+                Box::new(Packer::new(xz::Encoder::new(level, extreme, container)))
+            };
             Ok(match format {
-                Format::Bzip2 => Box::new(Packer::new(bz2::Encoder::new(level))),
-                Format::Xz => Box::new(Packer::new(xz::Encoder::new(level)?)),
+                Format::Bzip2 => Box::new(Packer::new(bz2::Encoder::new(level, verbosity))),
+                Format::Xz | Format::Auto => xz(xz::Container::Xz { check, threaded }),
+                Format::Lzma => xz(xz::Container::Lzma),
+                Format::Raw => xz(xz::Container::Raw),
+                Format::Lzip => return Err(StreamError::new("lzip is decoded only")),
                 Format::Gzip => Box::new(Encoder::new(level, name, mtime)),
             })
         }
+        Config::Describe {
+            format,
+            level,
+            extreme,
+            threads,
+            threaded,
+        } => {
+            if !(-1..=9).contains(&level) {
+                return Err(StreamError::new("invalid compression level"));
+            }
+            let container = match format {
+                Format::Xz | Format::Auto => xz::Container::Xz {
+                    check: default_check(),
+                    threaded,
+                },
+                Format::Lzma => xz::Container::Lzma,
+                Format::Raw => xz::Container::Raw,
+                Format::Gzip | Format::Bzip2 | Format::Lzip => {
+                    return Err(StreamError::new("only xz describes its encoder"));
+                }
+            };
+            let mut text = xz::describe(level, extreme, container, threads).join("\n");
+            text.push('\n');
+            Ok(Box::new(Said {
+                text: text.into_bytes(),
+                said: false,
+            }))
+        }
+        Config::List { mode } => Ok(Box::new(XzListing {
+            lister: xz::Lister::new(mode),
+            totaled: false,
+        })),
         Config::Decode {
             format,
             test,
             passthrough,
             list,
-        } => Ok(match format {
-            Format::Bzip2 => Box::new(Unpacker::new(bz2::Decoder::new())),
-            Format::Xz => Box::new(Unpacker::new(xz::Decoder::new())),
-            Format::Gzip if list => Box::new(Decoder::listing()),
-            Format::Gzip => Box::new(Decoder::new(test, passthrough)),
-        }),
+            level,
+            single_stream,
+            ignore_check,
+            verbosity,
+        } => {
+            if !(-1..=9).contains(&level) {
+                return Err(StreamError::new("invalid compression level"));
+            }
+            let flags = xz::Flags {
+                concatenated: !single_stream,
+                ignore_check,
+            };
+            let xz = |accept| -> Box<dyn Stream> {
+                Box::new(Unpacker::new(xz::Decoder::new(accept, passthrough, flags)))
+            };
+            Ok(match format {
+                Format::Bzip2 => Box::new(Unpacker::new(bz2::Decoder::new(verbosity))),
+                Format::Auto => xz(xz::Accept::Auto),
+                Format::Xz => xz(xz::Accept::Xz),
+                Format::Lzma => xz(xz::Accept::Lzma),
+                Format::Lzip => xz(xz::Accept::Lzip),
+                Format::Raw => {
+                    let preset = if level < 0 { 6 } else { level as u32 };
+                    xz(xz::Accept::Raw(
+                        lzma::Options::preset(preset, false).dict_size,
+                    ))
+                }
+                Format::Gzip if list => Box::new(Decoder::listing()),
+                Format::Gzip => Box::new(Decoder::new(test, passthrough)),
+            })
+        }
+    }
+}
+
+/// A stream that reads no input and writes `text` once its input ends.
+struct Said {
+    text: Vec<u8>,
+    said: bool,
+}
+
+impl Stream for Said {
+    fn feed(&mut self, input: &[u8], _out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if input.is_empty() {
+            Ok(())
+        } else {
+            Err(StreamError::new("a description reads no input"))
+        }
+    }
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if !self.said {
+            out.append(&mut self.text);
+            self.said = true;
+        }
+        Ok(())
+    }
+    fn done(&self) -> bool {
+        self.said
+    }
+}
+
+/// `xz -l` over one file after another: each begun with its name and
+/// size, then read through the spans it asks for, and listed once read.
+/// The metadata tells why the last file's listing stopped, if it did;
+/// `finish` ends the run with the totals.
+struct XzListing {
+    lister: xz::Lister,
+    totaled: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedFile {
+    name: String,
+    size: u64,
+}
+
+impl Stream for XzListing {
+    fn feed(&mut self, _input: &[u8], _out: &mut Vec<u8>) -> Result<(), StreamError> {
+        Err(StreamError::new("xz -l reads its input through requests"))
+    }
+
+    fn finish(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
+        if !self.totaled {
+            out.extend_from_slice(self.lister.totals().as_bytes());
+            self.totaled = true;
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, config: &[u8]) -> Result<(), StreamError> {
+        let ListedFile { name, size } = serde_json::from_slice(config)
+            .map_err(|error| StreamError::new(format!("invalid xz -l file: {error}")))?;
+        self.lister.begin(name, size);
+        Ok(())
+    }
+
+    fn request(&mut self, _data: &mut Vec<u8>) -> Option<Vec<u8>> {
+        let (offset, size) = self.lister.take_ask()?;
+        serde_json::to_vec(&serde_json::json!({"op": "read", "offset": offset, "size": size})).ok()
+    }
+
+    fn respond(&mut self, reply: &[u8], data: &[u8], out: &mut Vec<u8>) -> Result<(), StreamError> {
+        self.respond_owned(reply, data.to_vec(), out)
+    }
+
+    fn respond_owned(
+        &mut self,
+        _reply: &[u8],
+        data: Vec<u8>,
+        out: &mut Vec<u8>,
+    ) -> Result<(), StreamError> {
+        if self.lister.respond(data, out) {
+            Ok(())
+        } else {
+            Err(StreamError::new("xz -l: the host answered no request"))
+        }
+    }
+
+    fn metadata(&self, out: &mut Vec<u8>) {
+        serde_json::to_writer(out, &serde_json::json!({ "error": self.lister.error() }))
+            .expect("listing error serializes");
     }
 }
 
@@ -158,11 +358,23 @@ impl<U: Unpack> Stream for Unpacker<U> {
     fn status(&self) -> i32 {
         self.failure.as_ref().map_or(0, |f| f.exit_code)
     }
-    fn take_stderr(&mut self, out: &mut Vec<u8>) {
-        if let Some(failure) = self.failure.as_ref().filter(|_| !self.reported) {
-            serde_json::to_writer(out, failure).expect("codec failure serializes");
-            self.reported = true;
+    fn metadata(&self, out: &mut Vec<u8>) {
+        let mut facts = serde_json::Map::new();
+        if let Some(compressed) = self.codec.taken() {
+            facts.insert("compressed".into(), compressed.into());
         }
+        if !facts.is_empty() {
+            serde_json::to_writer(out, &facts).expect("codec facts serialize");
+        }
+    }
+    fn take_stderr(&mut self, out: &mut Vec<u8>) {
+        let notes = self.codec.take_notes();
+        let failure = self.failure.as_ref().filter(|_| !self.reported);
+        if failure.is_none() && notes.is_empty() {
+            return;
+        }
+        self.reported |= failure.is_some();
+        serde_json::to_writer(out, &Report { failure, notes }).expect("codec report serializes");
     }
 }
 
@@ -227,6 +439,19 @@ impl<P: Pack> Stream for Packer<P> {
     }
     fn drain(&mut self, out: &mut Vec<u8>) -> Result<(), StreamError> {
         self.step(out)
+    }
+    fn take_stderr(&mut self, out: &mut Vec<u8>) {
+        let notes = self.codec.take_notes();
+        if !notes.is_empty() {
+            serde_json::to_writer(
+                out,
+                &Report {
+                    failure: None,
+                    notes,
+                },
+            )
+            .expect("codec report serializes");
+        }
     }
 }
 
@@ -378,6 +603,7 @@ impl Decoder {
             exit_code,
             keeps_output,
             first_header,
+            progress: Vec::new(),
         });
         self.part = Part::End;
     }
@@ -707,7 +933,11 @@ impl Stream for Decoder {
     }
     fn take_stderr(&mut self, out: &mut Vec<u8>) {
         if let Some(failure) = self.failure.as_ref().filter(|_| !self.reported) {
-            serde_json::to_writer(out, failure).expect("gzip failure serializes");
+            let report = Report {
+                failure: Some(failure),
+                notes: Notes::default(),
+            };
+            serde_json::to_writer(out, &report).expect("gzip failure serializes");
             self.reported = true;
         }
     }
@@ -1109,8 +1339,8 @@ mod tests {
         decoder.feed(b"not gzip", &mut Vec::new()).unwrap();
         let mut record = Vec::new();
         decoder.take_stderr(&mut record);
-        let failure: serde_json::Value = serde_json::from_slice(&record).unwrap();
-        assert_eq!(failure["exit_code"], 1);
+        let report: serde_json::Value = serde_json::from_slice(&record).unwrap();
+        assert_eq!(report["failure"]["exit_code"], 1);
         record.clear();
         decoder.take_stderr(&mut record);
         assert!(record.is_empty());
@@ -1145,10 +1375,12 @@ mod tests {
         }
         let mut record = Vec::new();
         stream.take_stderr(&mut record);
-        let reason = (!record.is_empty()).then(|| {
-            let failure: serde_json::Value = serde_json::from_slice(&record).unwrap();
-            failure["reasons"][0].as_str().unwrap().to_owned()
-        });
+        let report: serde_json::Value = if record.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&record).unwrap()
+        };
+        let reason = report["failure"]["reasons"][0].as_str().map(str::to_owned);
         (out, reason)
     }
 

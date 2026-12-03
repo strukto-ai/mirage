@@ -13,7 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { SharedInput } from '../../../io/async_line_iterator.ts'
-import { IOResult } from '../../../io/types.ts'
+import {
+  DeviceInput,
+  DirectoryInput,
+  IOResult,
+  SizedInput,
+  UnreadableInput,
+  type ByteSource,
+} from '../../../io/types.ts'
 import { encodeText } from '../../../shell/bytes.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import {
@@ -29,6 +36,31 @@ import type { FactsFn, GenericCommand } from './adapter.ts'
 import { BUILDERS } from './builders/index.ts'
 import { type Reading, withReading } from './files.ts'
 import { virtualFlags, virtualKey } from '../utils/paths.ts'
+
+/** Standard input cut into pieces with a yield between them; one read from a
+ * regular file keeps answering that file's stat, and a device, a directory or
+ * a descriptor no read can use, which hold no piece, stay themselves, a
+ * descriptor's directory (`exec < dir`) too, so a command still learns what
+ * is attached. Mirrors Python's rechunked. */
+export function rechunked(
+  stdin: ByteSource,
+  signal: AbortSignal | undefined,
+  split: boolean,
+): ByteSource {
+  if (
+    stdin instanceof DeviceInput ||
+    stdin instanceof DirectoryInput ||
+    stdin instanceof UnreadableInput
+  ) {
+    return stdin
+  }
+  if (stdin instanceof SharedInput && stdin.directory !== null) return stdin.directory
+  const pieces = chunks(stdin, signal, split)
+  if (stdin instanceof SharedInput && stdin.fstat !== null) {
+    return new SizedInput(pieces, stdin.fstat, stdin.path)
+  }
+  return pieces
+}
 
 function bind(b: GenericCommand, vfs: string | null, stream: Reading['stream']): Command[] {
   // The builder reads its files under the command tier's guards: what it
@@ -56,7 +88,7 @@ function bind(b: GenericCommand, vfs: string | null, stream: Reading['stream']):
       stdin:
         ctx.stdin === null || (b.givesBack === true && ctx.stdin instanceof SharedInput)
           ? ctx.stdin
-          : chunks(ctx.stdin, ctx.signal, reading.split),
+          : rechunked(ctx.stdin, ctx.signal, reading.split),
     }
     return b.fn(accessor, paths.map(virtualKey), texts, withReading(run, reading))
   }

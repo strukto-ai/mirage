@@ -21,10 +21,10 @@
         "sharepoint-prefix",
         "box"
       ],
-      "command": "touch -t 202401010000 /data/metao/f.txt && stat -c %F /data/metao/f.txt",
+      "command": "touch -t 202401010000 /data/metao/st.txt && stat -c %F /data/metao/st.txt && echo alpha > /data/metao/st.txt && touch -t 202401010000 /data/metao/st.txt && stat -c %F /data/metao/st.txt",
       "expect": {
         "exit": 0,
-        "stdout": "regular file\n",
+        "stdout": "regular empty file\nregular file\n",
         "stderr": ""
       }
     },

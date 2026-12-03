@@ -20,6 +20,7 @@ import pytest
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.vfs_io import install, replaces
 
 
@@ -267,3 +268,123 @@ def test_unzip_p_member_is_not_resolved_as_a_path():
     result = asyncio.run(ws.shell("unzip -p /work/book.zip NOSUCHFILE.xml"))
     assert result.exit_code == 11
     assert _bytes_of(result.stdout) == b""
+
+
+GNU_UNZIP_REFUSALS = [
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; unzip f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; unzip -l f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; unzip -p f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f ]\n        Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; unzip -q f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; unzip -t f; echo rc=$?",
+        "error:  cannot open zipfile [ f ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n"
+        "rc=9\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("read", "/f.zip", "EACCES"),
+        ],
+        "printf 'a\\n' > f.zip; unzip f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f.zip ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f.zip", "EACCES"),
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'x\\n' > f; printf 'x\\n' > f.zip; unzip f; echo rc=$?",
+        "rc=9\n",
+        "error:  cannot open zipfile [ f ]\n"
+        "        Permission denied\n"
+        "error:  cannot open zipfile [ f.zip ]\n"
+        "        Permission denied\n"
+        "unzip:  cannot find or open f, f.zip or f.ZIP.\n",
+        0,
+    ),
+    (
+        [
+            ("write", "/d/f", "EACCES"),
+            ("create", "/d/f", "EACCES"),
+        ],
+        "printf a > f; "
+        "zip -q t.zip f; "
+        "mkdir d; "
+        "unzip -q t.zip -d d; "
+        "echo rc=$?",
+        "rc=50\n",
+        "error:  cannot create d/f\n        Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_UNZIP_REFUSALS
+)
+async def test_unzip_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from UnZip 6.00 (Info-ZIP) (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

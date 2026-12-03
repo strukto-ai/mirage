@@ -228,7 +228,12 @@ async def serve_requests(
     stream: OpenStream, host: RequestHost
 ) -> AsyncGenerator[bytes, None]:
     """Run a stream until it waits on neither work nor its host, a bounded
-    call at a time, serving each request it makes.
+    call at a time, serving each request it makes. What a step says on
+    stderr goes to ``host.errors`` after the output it wrote, as its order
+    within the step is unknown, and still goes when a reader closes on
+    that output, unless closing it closed the host first; a stream pauses
+    around a diagnostic that must come before the output that follows
+    it.
 
     Args:
         stream (OpenStream): The command engine.
@@ -238,10 +243,13 @@ async def serve_requests(
     while True:
         while stream.busy():
             await budget.run()
-            output = stream.drain()
-            await host.errors.append(stream.take_stderr())
-            if output:
-                yield output
+            output, said = stream.drain(), stream.take_stderr()
+            try:
+                if output:
+                    yield output
+            finally:
+                if not host.errors.closed:
+                    await host.errors.append(said)
         taken = stream.request()
         if taken is None:
             break
@@ -252,15 +260,20 @@ async def serve_requests(
                 async for chunk in pulled:
                     yield chunk
         output = stream.respond(served.reply, served.data)
-        # Each diagnostic is collected before the output that follows it, so
-        # a reader that closes on that output still leaves it reported.
-        await host.errors.append(stream.take_stderr())
+        said = stream.take_stderr()
+        try:
+            if output:
+                yield output
+        finally:
+            if not host.errors.closed:
+                await host.errors.append(said)
+    output, said = stream.finish(), stream.take_stderr()
+    try:
         if output:
             yield output
-    output = stream.finish()
-    await host.errors.append(stream.take_stderr())
-    if output:
-        yield output
+    finally:
+        if not host.errors.closed:
+            await host.errors.append(said)
 
 
 def open_stream(kind: str, config: Mapping[str, JsonValue]) -> OpenStream:

@@ -20,7 +20,7 @@ import {
   setAdmission,
   sessionVoice,
 } from '../../../../context/session_context.ts'
-import { IOResult } from '../../../../io/types.ts'
+import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import type { DispatchFn } from '../../../../runtime/types.ts'
 import { encodeText } from '../../../../shell/bytes.ts'
 import { ExitSignal } from '../../../../shell/errors.ts'
@@ -59,6 +59,8 @@ export async function handleTest(
   admit?: AdmitTest,
   signal?: AbortSignal,
   subscripts?: SubscriptFn,
+  // Standard input, which a test of `/dev/stdin` asks what it is attached to.
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const links = linkView(
     new Files(
@@ -79,6 +81,7 @@ export async function handleTest(
     ...(admit !== undefined ? { admit } : {}),
     ...(signal !== undefined ? { signal } : {}),
     ...(subscripts !== undefined ? { subscripts } : {}),
+    stdin,
   }
   let code: number
   try {
@@ -170,5 +173,6 @@ export async function testBuiltin(call: BuiltinCall): Promise<RedirectResult> {
     undefined,
     undefined,
     subscriptExpansion(call),
+    call.stdin,
   )
 }

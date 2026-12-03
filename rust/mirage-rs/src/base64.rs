@@ -29,16 +29,21 @@ enum Config {
     },
 }
 
-/// `-w` as GNU base64 9.7 reads each one typed: a whole signed decimal,
-/// refused below 0, and a width past `intmax_t` is no wrapping at all.
 pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
+    scan_wrap("base64", options)
+}
+
+/// `-w` as GNU base64 and base32 9.7 read each one typed: a whole signed
+/// decimal, refused below 0, and a width past `intmax_t` is no wrapping at
+/// all. `program` names the command in a refusal.
+pub(crate) fn scan_wrap(program: &str, options: &[Typed]) -> Result<Values, StreamError> {
     let mut values = Values::new();
     for (name, raw) in options {
         if name != "wrap" {
-            return Err(unknown("base64", name));
+            return Err(unknown(program, name));
         }
         let Some(wrap) = number::signed_decimal(raw).filter(|&wrap| wrap >= 0) else {
-            let refused = format!("base64: invalid wrap size: '{}'", quoted(raw));
+            let refused = format!("{program}: invalid wrap size: '{}'", quoted(raw));
             return Err(StreamError::refusal(refused.as_bytes(), 1));
         };
         let wrap = u64::try_from(wrap)
@@ -52,10 +57,9 @@ pub(crate) fn scan(options: &[Typed]) -> Result<Values, StreamError> {
 pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     Ok(match parse_config::<Config>(config)? {
         Config::Encode { wrap } => Box::new(Encoder {
-            width: wrap,
+            lines: Lines::new(wrap),
             pending: [0; 2],
             held: 0,
-            column: 0,
         }),
         Config::Decode { ignore_garbage } => Box::new(Decoder {
             ignore_garbage,
@@ -66,29 +70,20 @@ pub(crate) fn open(config: &[u8]) -> Result<Box<dyn Stream>, StreamError> {
     })
 }
 
-/// GNU `base64`: 76 columns by default, `-w 0` for one unbroken line, and
-/// a final newline only when the last line is not empty.
-struct Encoder {
+/// Encoded digits in lines of `width` (0 for one unbroken line), as GNU
+/// base64 and base32 write them: a final newline only when the last line
+/// is not empty.
+pub(crate) struct Lines {
     width: usize,
-    pending: [u8; 2],
-    held: usize,
     column: usize,
 }
 
-impl Encoder {
-    fn group(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        let mut quad = [b'='; 4];
-        let value = (u32::from(bytes[0]) << 16)
-            | (u32::from(*bytes.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*bytes.get(2).unwrap_or(&0));
-        let digits = bytes.len() + 1;
-        for (slot, item) in quad.iter_mut().enumerate().take(digits) {
-            *item = ALPHABET[((value >> (18 - 6 * slot)) & 63) as usize];
-        }
-        self.emit(&quad, out);
+impl Lines {
+    pub(crate) fn new(width: usize) -> Self {
+        Lines { width, column: 0 }
     }
 
-    fn emit(&mut self, encoded: &[u8], out: &mut Vec<u8>) {
+    pub(crate) fn emit(&mut self, encoded: &[u8], out: &mut Vec<u8>) {
         if self.width == 0 {
             out.extend_from_slice(encoded);
             return;
@@ -114,6 +109,34 @@ impl Encoder {
                 self.column = 0;
             }
         }
+    }
+
+    pub(crate) fn end(&mut self, out: &mut Vec<u8>) {
+        if self.width > 0 && self.column > 0 {
+            out.push(b'\n');
+            self.column = 0;
+        }
+    }
+}
+
+/// GNU `base64`: 76 columns by default and `-w 0` for one unbroken line.
+struct Encoder {
+    lines: Lines,
+    pending: [u8; 2],
+    held: usize,
+}
+
+impl Encoder {
+    fn group(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
+        let mut quad = [b'='; 4];
+        let value = (u32::from(bytes[0]) << 16)
+            | (u32::from(*bytes.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*bytes.get(2).unwrap_or(&0));
+        let digits = bytes.len() + 1;
+        for (slot, item) in quad.iter_mut().enumerate().take(digits) {
+            *item = ALPHABET[((value >> (18 - 6 * slot)) & 63) as usize];
+        }
+        self.lines.emit(&quad, out);
     }
 }
 
@@ -147,7 +170,7 @@ impl Stream for Encoder {
                     ALPHABET[(value & 63) as usize],
                 ]);
             }
-            self.emit(encoded, out);
+            self.lines.emit(encoded, out);
         }
         let tail = &input[whole..];
         self.pending[..tail.len()].copy_from_slice(tail);
@@ -162,10 +185,7 @@ impl Stream for Encoder {
             self.held = 0;
             self.group(&pending[..held], out);
         }
-        if self.width > 0 && self.column > 0 {
-            out.push(b'\n');
-            self.column = 0;
-        }
+        self.lines.end(out);
         Ok(())
     }
 }
@@ -195,6 +215,54 @@ const NOT_A_DIGIT: u8 = 0x80;
 fn digit_of(byte: u8) -> Option<u32> {
     let digit = DIGITS[usize::from(byte)];
     (digit != NOT_A_DIGIT).then_some(u32::from(digit))
+}
+
+/// `bytes` in base64 on one line, its last group padded with `=`.
+pub(crate) fn encode(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len().div_ceil(3) * 4);
+    for group in bytes.chunks(3) {
+        let value = (u32::from(group[0]) << 16)
+            | (u32::from(*group.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*group.get(2).unwrap_or(&0));
+        for slot in 0..4 {
+            out.push(if slot <= group.len() {
+                ALPHABET[((value >> (18 - 6 * slot)) & 63) as usize]
+            } else {
+                b'='
+            });
+        }
+    }
+    out
+}
+
+/// The bytes a whole padded base64 word stands for, or None when the word
+/// holds a byte outside the alphabet, is not whole groups of four, or has
+/// padding anywhere but the end of its last group.
+pub(crate) fn decode_padded(word: &[u8]) -> Option<Vec<u8>> {
+    if word.len() % 4 != 0 {
+        return None;
+    }
+    let pad = word.iter().rev().take_while(|&&byte| byte == b'=').count();
+    if pad > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(word.len() / 4 * 3);
+    let digits = &word[..word.len() - pad];
+    let mut value = 0u32;
+    for (at, &byte) in digits.iter().enumerate() {
+        value = (value << 6) | digit_of(byte)?;
+        if at % 4 == 3 {
+            out.extend_from_slice(&value.to_be_bytes()[1..]);
+            value = 0;
+        }
+    }
+    match digits.len() % 4 {
+        0 => {}
+        2 => out.push((value >> 4) as u8),
+        3 => out.extend_from_slice(&((value >> 2) as u16).to_be_bytes()),
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// Decode the whole groups of four digits at the start of `input`, up to
@@ -352,10 +420,12 @@ mod tests {
     #[test]
     fn a_line_near_the_widest_wrap_breaks_once() {
         let mut encoder = super::Encoder {
-            width: usize::MAX,
+            lines: super::Lines {
+                width: usize::MAX,
+                column: usize::MAX - 10,
+            },
             pending: [0; 2],
             held: 0,
-            column: usize::MAX - 10,
         };
         let mut out = Vec::new();
         crate::Stream::feed(&mut encoder, &[0; 30], &mut out).unwrap();

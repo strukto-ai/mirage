@@ -112,3 +112,28 @@ export async function removeTree(
   await remove(root, true)
   return { removed, failures }
 }
+
+/**
+ * The entries of a tree's listing that a failed removal still took. A
+ * one-call removal that fails part-way has removed what it could, and
+ * `rm -v` names each entry gone, as GNU's walk does: the entries of the
+ * listing taken before it that no longer stat. One that still answers, or
+ * that a directory it cannot open hides, stays. Mirrors Python's
+ * `gone_entries`.
+ */
+export async function goneEntries(
+  root: PathSpec,
+  listed: readonly { path: string; isDir: boolean }[],
+  stat: (path: PathSpec) => Promise<FileStat>,
+): Promise<{ path: string; isDir: boolean }[]> {
+  const gone: { path: string; isDir: boolean }[] = []
+  for (const entry of listed) {
+    try {
+      await stat(descendantPath(root, entry.path))
+    } catch (err) {
+      if (isEnoent(err)) gone.push(entry)
+      else if (!isFsError(err)) throw err
+    }
+  }
+  return gone
+}

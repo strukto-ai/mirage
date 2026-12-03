@@ -33,7 +33,7 @@ import type { CLI } from '../../../commands/cli/types.ts'
 import { invokedEnvNames, suppliedEnvNames } from '../../../commands/cli/walk.ts'
 import { UsageError } from '../../../commands/errors.ts'
 import { isBuiltinGrammar, registeredSpec } from '../../../commands/spec/builtins.ts'
-import { STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
+import { BZIP2_FAMILY, STANDARD_AFTER_SCAN } from '../../../commands/spec/constants.ts'
 import { spreadOperands } from '../../../commands/spec/flag_view.ts'
 import { SPECS } from '../../../commands/spec/index.ts'
 import { standardRequest } from '../../../commands/spec/standard.ts'
@@ -64,6 +64,7 @@ import { compareCodePoints } from '../../../utils/sort.ts'
 import type { FollowOperands, SessionView, StatPath } from '../../../view/types.ts'
 import type { EvaluationContext } from '../../evaluation.ts'
 import { globOptions, resolveGlobs } from '../../expand/globs.ts'
+import type { ProcessTable } from '../../../execution/process/table.ts'
 import type { ExecuteFn } from '../../expand/types.ts'
 import type { ExecuteNodeDeps } from '../deps.ts'
 import type { CommandWorker, HandlerTarget, ResolvedCommand } from './resolved.ts'
@@ -108,17 +109,21 @@ import {
   type CLIContext,
   type LeafCall,
 } from './cli.ts'
+import { dispatchStat } from '../../../commands/builtin/utils/paths.ts'
 import { optionError, parseFlags } from './flags.ts'
 import { runShellFunction } from './functions.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
+  followedStdin,
+  STDIN_FOLLOWERS,
   mergeScopes,
   operandPaths,
   optionLoopExits,
   pathFlagScopes,
   routableScopes,
   routedOperands,
+  walkedStdin,
 } from './routing.ts'
 import {
   execNode,
@@ -192,6 +197,7 @@ async function finishFind(
   starts: readonly PathSpec[],
   signal: AbortSignal | undefined,
   sink?: JobConsole,
+  processes?: ProcessTable,
 ): Promise<ByteSource | null> {
   const session = context.session
   return applyFindActions(stdout, io, expr, registry, session.cwd, {
@@ -205,6 +211,7 @@ async function finishFind(
     starts,
     ...(signal !== undefined ? { signal } : {}),
     ...(sink !== undefined ? { sink } : {}),
+    ...(processes !== undefined ? { processes } : {}),
   })
 }
 
@@ -546,6 +553,7 @@ async function runCrossMount(
       csScopes,
       mergeSignals(signal, context.frame.abortSignal),
       runCtx.sink,
+      runCtx.processes,
     )
     csExec.exitCode = csIo.exitCode
     csExec.stderr = await csIo.materializeStderr()
@@ -666,6 +674,7 @@ async function runSingleMount(
         paths,
         mergeSignals(signal, context.frame.abortSignal),
         runCtx.sink,
+        runCtx.processes,
       )
       fanNode.exitCode = fanIo.exitCode
       fanNode.stderr = await materialize(fanIo.stderr)
@@ -702,6 +711,7 @@ async function runSingleMount(
       paths,
       mergeSignals(signal, context.frame.abortSignal),
       runCtx.sink,
+      runCtx.processes,
     )
   }
   if (warnBytes !== null) {
@@ -713,7 +723,8 @@ async function runSingleMount(
 
 /**
  * Answer `--help` or `--version`, unless a scanned option's value refuses the
- * line first. Mirrors Python's _standard_answer.
+ * line first; a BZIP2_FAMILY program prints it on standard error.
+ * Mirrors Python's _standard_answer.
  */
 async function standardAnswer(
   cmdName: string,
@@ -745,6 +756,13 @@ async function standardAnswer(
         }),
       ]
     }
+  }
+  if (BZIP2_FAMILY.has(cmdName) && isBuiltinGrammar(cmdName, cmdSpec)) {
+    return [
+      null,
+      new IOResult({ stderr: standardOut }),
+      new ExecutionNode({ command: cmdStr, exitCode: 0, stderr: standardOut }),
+    ]
   }
   return [standardOut, new IOResult(), new ExecutionNode({ command: cmdStr, exitCode: 0 })]
 }
@@ -945,6 +963,13 @@ export async function handleCommand(
     cmdName = runs
     parts = [runs, option, ...parts.slice(1)]
   }
+  parts = followedStdin(
+    await walkedStdin(parts, stdin, dispatchStat(dispatch), (path) =>
+      namespace.sessionLinks(session).follow(path),
+    ),
+    stdin,
+    STDIN_FOLLOWERS.has(cmdName) ? lineFacts(cmdName, parts, session.cwd).follows : Follow.NONE,
+  )
 
   const follow = operandFollow(
     namespace.sessionLinks(session),
@@ -964,6 +989,7 @@ export async function handleCommand(
     namespace,
     executeFn,
     ...(sink !== undefined ? { sink } : {}),
+    processes: jobTable.processes,
   }
 
   const runTree = async (

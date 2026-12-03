@@ -61,7 +61,7 @@ it.each(['', '/data', '/nested/data'])(
           {
             vfs: new Files(() => Promise.reject(new Error('no dispatch'))),
             cwd: PathSpec.fromStrPath(prefix || '/'),
-            flags: { p: '1', ...(source === 'input' ? { i: input.virtual } : {}) },
+            flags: { strip: '1', ...(source === 'input' ? { input: input.virtual } : {}) },
             stdin: source === 'stdin' ? diff : null,
           },
           read,
@@ -107,7 +107,7 @@ it('walks a long -d a name at a time', async () => {
         {
           vfs: new Files(() => Promise.reject(new Error('no dispatch'))),
           cwd: PathSpec.fromStrPath(cwd),
-          flags: { directory: [directory], i: 'p.diff' },
+          flags: { directory: [directory], input: 'p.diff' },
           stdin: null,
         },
         read,

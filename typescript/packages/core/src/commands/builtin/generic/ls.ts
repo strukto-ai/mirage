@@ -16,7 +16,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { mountKey, mountPrefixOf, underPath } from '../../../utils/key_prefix.ts'
 import { atOffsets, say } from '../utils/operands.ts'
-import { IOResult } from '../../../io/types.ts'
+import { IOResult, type ByteSource } from '../../../io/types.ts'
 import {
   LINK_TARGET_KEY,
   FileStat,
@@ -68,7 +68,7 @@ import { contentSize } from '../../../utils/stat_view.ts'
 import { quoteName } from '../../../utils/quote.ts'
 import { fnmatch } from '../../../utils/fnmatch.ts'
 import { textWidth } from '../../../utils/width.ts'
-import { linksOf, mountsOf, owedNames } from '../utils/links.ts'
+import { linksOf, mountsOf, owedNames, stdinLink } from '../utils/links.ts'
 import { vfsStatPath } from '../utils/paths.ts'
 import { WalkBudget } from '../utils/tree.ts'
 import { openStream } from '../../../rs/stream.ts'
@@ -137,6 +137,8 @@ interface WalkOpts {
   // Under -R, the entries the walk of this operand may still list; a
   // directory past it is listed in its parent but not opened.
   budget?: WalkBudget
+  // Standard input, which the links naming it lead to.
+  stdin: ByteSource | null
 }
 
 // One ls operand once its kind is known. `row` is set when the operand is not
@@ -259,6 +261,12 @@ async function linkTargets(
 
 // A name wrapped in the OSC 8 hyperlink GNU emits under --hyperlink,
 // pointing at the entry's virtual path.
+// The path GNU's --hyperlink points an entry at: its own with every link on
+// the way resolved, a missing target included. Mirrors Python's _canonical.
+function canonical(links: LinkView | null, virtual: string): string {
+  return links === null ? virtual : links.resolve(virtual)
+}
+
 function hyperlinked(name: string, virtual: string): string {
   return `\x1b]8;;file://${uriEscape(virtual)}\x07${name}\x1b]8;;\x07`
 }
@@ -326,8 +334,10 @@ function decoratedNames(
     }
     if (spaced && opened[i] !== true) name = ' ' + name
     const target = s.extra[LINK_TARGET_KEY]
-    if (long && s.type === FileType.SYMLINK && typeof target === 'string')
-      name += ' -> ' + (quote === null ? target : quote(target))
+    if (long && s.type === FileType.SYMLINK && typeof target === 'string') {
+      const shown = quote === null ? target : quote(target)
+      name += ' -> ' + (hrefs === null ? shown : hyperlinked(shown, hrefs[i] ?? ''))
+    }
     return name
   })
 }
@@ -775,7 +785,13 @@ async function statEntries(
 // every field, not a hand-picked few: a link carries real ownership (chown -h
 // writes it), and listing the fields by hand silently drops whatever the node
 // grows next.
-function linkRow(path: PathSpec, links: LinkView | null): FileStat | null {
+function linkRow(
+  path: PathSpec,
+  links: LinkView | null,
+  stdin: ByteSource | null,
+): FileStat | null {
+  const standing = stdinLink(path, stdin)
+  if (standing !== null) return standing
   const row = links?.statAt(path.virtual) ?? null
   if (row === null) return null
   return row.with({ name: path.rawPath })
@@ -788,8 +804,9 @@ async function operandRow(
   stat: StatFn,
   links: LinkView | null,
   childMounts: ChildMounts | null,
+  stdin: ByteSource | null = null,
 ): Promise<FileStat | LsWarning> {
-  const link = linkRow(path, links)
+  const link = linkRow(path, links, stdin)
   if (link !== null) return link
   try {
     // GNU ls -d prints the operand as given.
@@ -820,13 +837,16 @@ async function probeOperand(
   spell: ((virtual: string) => string) | null = null,
 ): Promise<Operand> {
   const spelled = spell ?? ((virtual: string) => respellOne(virtual, path.virtual, path.rawPath))
+  // The operand is quoted as typed; a directory below it as the operand
+  // spelled it.
+  const shown = spell === null ? path.rawPath : spell(path.virtual)
   const links = ctx.links
   const ownStat: StatFn = (p: PathSpec) => followedStat(stat, ctx.deref ? links : null, p)
   if (path.walkError === null && (commandLineArg || !ctx.deref)) {
     // The table's readdir opens what a link leads to, as opendir(3) does,
     // so a link the line left unresolved is asked first: the router
     // already resolved every one this ls follows.
-    const link = linkRow(path, ctx.links)
+    const link = linkRow(path, ctx.links, ctx.stdin)
     if (link !== null) return { path, row: link, groups: [] }
   }
   let stats: FileStat[]
@@ -856,14 +876,15 @@ async function probeOperand(
     if (found !== null && found.type !== FileType.DIRECTORY) {
       return { path, row: asOperand(found, path), groups: [] }
     }
-    const link = looped && commandLineArg && !ctx.followArgs ? linkRow(path, links) : null
+    const link =
+      looped && commandLineArg && !ctx.followArgs ? linkRow(path, links, ctx.stdin) : null
     if (link !== null) return { path, row: link, groups: [] }
     // GNU 9.7 stats an operand before it opens one: a stat that fails is what
     // it names, and a directory it may not read is worded apart, the entry
     // being there.
     const verb = found !== null && isEacces(err) ? 'cannot open directory' : 'cannot access'
     const refusal: LsWarning = {
-      message: `ls: ${verb} '${path.rawPath}': ${errText(refused ?? err)}`,
+      message: `ls: ${verb} '${shown}': ${errText(refused ?? err)}`,
       serious: commandLineArg,
     }
     if (commandLineArg && verb === 'cannot access') {
@@ -1407,7 +1428,7 @@ export async function lsGeneric(
     // with no headers.
     const collected: { row: FileStat; href: string }[] = []
     for (const p of targets) {
-      const row = await operandRow(p, stat, links, childMounts)
+      const row = await operandRow(p, stat, links, childMounts, ctx.stdin ?? null)
       if (row instanceof FileStat) collected.push({ row, href: p.virtual })
       else warnings.push(row)
     }
@@ -1429,7 +1450,7 @@ export async function lsGeneric(
       rows,
       render,
       lines,
-      flags.hyperlink ? rowPaths : null,
+      flags.hyperlink ? rowPaths.map((p) => canonical(links, p)) : null,
       await linkTargets(rows, rowPaths, links, render),
     )
     return finish(
@@ -1456,6 +1477,7 @@ export async function lsGeneric(
     mounts: mountsOf(ctx) ?? null,
     statPath,
     statNeeded: statNeeded(flags),
+    stdin: ctx.stdin ?? null,
   }
   const probed: Operand[] = []
   const budgets = new Map<Operand, WalkBudget>()
@@ -1584,7 +1606,7 @@ export async function lsGeneric(
       rows,
       render,
       lines,
-      flags.hyperlink ? rowPaths : null,
+      flags.hyperlink ? rowPaths.map((p) => canonical(links, p)) : null,
       await linkTargets(rows, rowPaths, links, render),
     )
     let printed = rows.length > 0
@@ -1606,7 +1628,10 @@ export async function lsGeneric(
           if (printed) lines.push('')
           const header = respellOne(dirSpec.virtual, operand.path.virtual, operand.path.rawPath)
           render.lines.headers.add(lines.length)
-          lines.push(`${quote === null ? header : quote(header)}:`)
+          const shown = quote === null ? header : quote(header)
+          lines.push(
+            `${flags.hyperlink ? hyperlinked(shown, canonical(links, dirSpec.virtual)) : shown}:`,
+          )
         }
         if (long || flags.columns.blocks) lines.push(lsTotal(entries, flags.columns, human))
         const entryPaths = entries.map((e) => `${rstripSlash(dirSpec.virtual)}/${e.name}`)
@@ -1614,7 +1639,7 @@ export async function lsGeneric(
           entries,
           render,
           lines,
-          flags.hyperlink ? entryPaths : null,
+          flags.hyperlink ? entryPaths.map((p) => canonical(links, p)) : null,
           await linkTargets(entries, entryPaths, links, render),
         )
         printed = true

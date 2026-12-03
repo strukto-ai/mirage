@@ -13,6 +13,9 @@ from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
 from mirage.io.types import IOResult, materialize
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 def flags_of(raw: dict) -> GrepFlags:
@@ -91,3 +94,31 @@ async def test_the_notice_lands_before_a_failing_read():
         await materialize(stream_input(source(), stream, "f", False, io))
     assert io.stderr == b"grep: f: binary file matches\n"
     assert io.exit_code == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"),
+    [
+        ("{ grep -m1 a; cat; } < /data/f", "a\nb\na\nc\n", "", 0),
+        (
+            "grep -f /data/nope a /data/f",
+            "",
+            "grep: /data/nope: No such file or directory\n",
+            2,
+        ),
+    ],
+    ids=["max-count-positions-stdin", "unreadable-pattern-file"],
+)
+async def test_grep_lines_gnu_answers(line, stdout, stderr, status):
+    # GNU grep 3.11: -m leaves standard input read from a file just past
+    # its last selected line, so the next command reads on from there; a
+    # pattern file -f cannot read is named, exit 2.
+    with Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE) as ws:
+        await ws.shell("printf 'a\\nb\\na\\nc\\n' > /data/f")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)

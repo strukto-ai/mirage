@@ -12,11 +12,12 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { access, mkdir, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DiskAccessor } from '../../accessor/disk.ts'
 import { spec, tmpRoot } from '../../../tests/test-utils.ts'
+import type { FsError } from '@struktoai/mirage-core/errors/types'
 import { rmR } from './rm.ts'
 
 let root: string
@@ -44,5 +45,23 @@ describe('core/disk/rm.rmR', () => {
   })
   it('is a no-op on missing path (force:true)', async () => {
     await expect(rmR(accessor, spec('/missing'))).resolves.toBeUndefined()
+  })
+  // GNU rm names the entry it could not remove, so the error carries that
+  // entry's virtual path, never the host's.
+  it.skipIf(process.getuid?.() === 0)('names a refused entry below the operand', async () => {
+    await mkdir(join(root, 'd', 'e'), { recursive: true })
+    await writeFile(join(root, 'd', 'e', 'f'), 'a')
+    await chmod(join(root, 'd', 'e'), 0o555)
+    try {
+      const err = await rmR(accessor, spec('/d')).then(
+        () => null,
+        (thrown: unknown) => thrown as FsError,
+      )
+      expect(err?.code).toBe('EACCES')
+      expect(err?.virtualPath.startsWith('/d/e')).toBe(true)
+      expect(err?.message).not.toContain(root)
+    } finally {
+      await chmod(join(root, 'd', 'e'), 0o755)
+    }
   })
 })

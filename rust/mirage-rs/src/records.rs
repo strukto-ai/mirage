@@ -224,7 +224,7 @@ mod tests {
         let sort = r#"{"mode":"check","compare":{"keys":[],"field_sep":null,"reverse":false,"unique":false,"stable":false},"zero_terminated":false}"#;
         let numfmt = r#"{"to":"si","from":"none","suffix":"","operands":[]}"#;
         let digest = r#"{"algorithm":"md5","check_lines":true}"#;
-        let listed: &[u8] = b"{\"line\":1,\"parsed\":null}\n";
+        let listed: &[u8] = b"{\"line\":1,\"parsed\":null,\"reversed\":null,\"tag\":\"MD5\"}\n";
         let cases: [Case; 9] = [
             ("uniq", uniq, vec![&letter], b"a\n"),
             ("comm", comm, vec![&letter, pair], b"\t\ta\n"),

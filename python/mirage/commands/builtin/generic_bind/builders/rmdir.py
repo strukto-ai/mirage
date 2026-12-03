@@ -23,6 +23,7 @@ from mirage.commands.builtin.utils.links import (
     link_location,
     links_of,
     mount_root,
+    mounts_of,
 )
 from mirage.commands.builtin.utils.operands import operands_io
 from mirage.commands.builtin.utils.output import (
@@ -117,10 +118,23 @@ async def rmdir(
     readdir = files.readdir
     paths = await files.resolve_glob(paths)
     links = links_of(ctx)
+    mounts = mounts_of(ctx)
     verbose_parts: list[str] = []
     errors: list[str] = []
 
     async def remove(p: PathSpec) -> str | None:
+        # rmdir(2) refuses a final `.` with EINVAL, where the simplified
+        # path would remove the directory itself, and a final `..` as not
+        # empty, once what is in front of the dot resolved.
+        last = p.raw_path.rstrip("/").rsplit("/", 1)[-1]
+        if last in (".", ".."):
+            try:
+                await stat(p)
+            except FS_ERRORS as exc:
+                return fs_strerror(exc)
+            return posix_phrase(
+                FsCondition.EINVAL if last == "." else FsCondition.ENOTEMPTY
+            )
         # rmdir(2) never follows, so a link operand never reaches the
         # directory it points at. GNU words the two spellings apart: a
         # bare link is the plain ENOTDIR, while one typed with a
@@ -137,6 +151,9 @@ async def rmdir(
             return fs_strerror(exc)
         if s.type != FileType.DIRECTORY:
             return posix_phrase(FsCondition.ENOTDIR)
+        # A mount point is busy whatever it holds, as rmdir(2) says it.
+        if mounts is not None and mounts.is_root(p.virtual):
+            return posix_phrase(FsCondition.EBUSY)
         if await readdir(p):
             return posix_phrase(FsCondition.ENOTEMPTY)
         try:

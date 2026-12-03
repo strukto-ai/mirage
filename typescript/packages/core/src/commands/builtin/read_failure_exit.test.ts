@@ -72,6 +72,7 @@ const BARE_HERE: ReadonlyMap<string, string> = new Map([
   ['jq . {p}', 'jq: error: Is a directory\n'],
   ['join {p} {p}', 'join: read error: Is a directory\n'],
   ['iconv -f utf-8 -t utf-8 {p}', 'iconv: error while reading the input: Is a directory\n'],
+  ['xxd {p}', 'xxd: Is a directory\n'],
 ])
 
 async function makeWs(): Promise<Workspace> {

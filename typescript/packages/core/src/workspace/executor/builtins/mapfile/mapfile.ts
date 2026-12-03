@@ -15,6 +15,7 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
+import { isFsError, isReadFailure } from '../../../../errors/fs.ts'
 import { lineBuffer } from '../../../../io/async_line_iterator.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import type { ByteSource } from '../../../../io/types.ts'
@@ -40,6 +41,10 @@ import {
 } from '../shared.ts'
 import type { BuiltinCall } from '../types.ts'
 import type { ExecuteFn } from '../../../expand/types.ts'
+
+// Opt in by assigning a debug sink, as Python's module logger is off until
+// configured.
+export const logger: { debug?: (message: string) => void } = {}
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/
 const DEFAULT_QUANTUM = 5000
@@ -130,7 +135,17 @@ export async function handleMapfile(
   const outputs: Uint8Array[] = []
   const errs: Uint8Array[] = []
   while (buffer !== null && (limit === 0 || stored < limit)) {
-    const [data, found] = await buffer.readUntil(delim, signal)
+    let data: Uint8Array
+    let found: boolean
+    try {
+      ;[data, found] = await buffer.readUntil(delim, signal)
+    } catch (err) {
+      if (!isFsError(err) || !isReadFailure(err)) throw err
+      // bash takes a failed read as the end of the input and says nothing
+      // (`mapfile x < dir`, `mapfile x <&-`).
+      logger.debug?.(`${cmd}: input ended on a failed read: ${String(err)}`)
+      break
+    }
     if (!found && data.byteLength === 0) break
     seen++
     if (seen <= skip) continue

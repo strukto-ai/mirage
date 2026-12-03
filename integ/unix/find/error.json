@@ -1643,6 +1643,181 @@
         "stdout": "rc=1\n",
         "stderr": "find: '/data/f0.lst':1: invalid zero-length file name\nfind: '/data/nope': No such file or directory\n"
       }
+    },
+    {
+      "id": "find_names_a_missing_start_point_between_rows",
+      "seq": 30500008,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p findord && printf 'a\\n' > findord/f && cd findord && LANG=C.UTF-8 find f missing f 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "f\nfind: ‘missing’: No such file or directory\nf\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "find_exec_killed_by_a_signal_is_false",
+      "seq": 31200040,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "LC_ALL=C find /data -maxdepth 0 -exec sh -c 'kill -9 $$' \\; ; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": "find: 'sh' terminated by signal 9\n"
+      }
+    },
+    {
+      "id": "find_exec_killed_skips_the_print",
+      "seq": 31200041,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "LC_ALL=C find /data -maxdepth 0 -exec sh -c 'kill -9 $$' \\; -print; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": "find: 'sh' terminated by signal 9\n"
+      }
+    },
+    {
+      "id": "find_exec_batch_killed_fails_find",
+      "seq": 31200042,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "LC_ALL=C find /data -maxdepth 0 -exec sh -c 'kill -9 $$' {} + ; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "find: 'sh' terminated by signal 9\n"
+      }
+    },
+    {
+      "id": "find_exec_runs_in_a_child_process",
+      "seq": 31200043,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "( x=$(find /data -maxdepth 0 -exec sh -c 'echo $$' \\;); [ \"$x\" = \"$$\" ] && echo same || echo differ )",
+      "expect": {
+        "exit": 0,
+        "stdout": "differ\n",
+        "stderr": ""
+      }
     }
   ]
 }

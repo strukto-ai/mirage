@@ -192,7 +192,9 @@ it.each(['/work/report.docx', '/report.docx'])(
       expect((await ws.shell(line)).exitCode).toBe(0)
     const updated = await ws.shell(`zip -X ${archive} extra.xml word/document.xml`)
     expect(updated.exitCode).toBe(0)
-    expect(stdoutStr(updated)).toBe('updating: word/document.xml\n  adding: extra.xml\n')
+    expect(stdoutStr(updated)).toBe(
+      'updating: word/document.xml (stored 0%)\n  adding: extra.xml (stored 0%)\n',
+    )
     expect(stdoutStr(await ws.shell(`unzip -Z1 ${archive}`))).toBe(
       'types.xml\nword/document.xml\nextra.xml\n',
     )

@@ -16,10 +16,13 @@ import type { PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { STDIN_OPERAND } from '../utils/constants.ts'
 import { stdinStream } from '../utils/stream.ts'
+import { concat } from '../../../utils/bytes.ts'
 import { hashOperands, type StoredDigest } from './checksum.ts'
 
-function md5Line(digest: string, label: string): string {
-  return `${digest}  ${label}\n`
+const ENC = new TextEncoder()
+
+function md5Line(digest: Uint8Array, label: string): Uint8Array {
+  return concat([digest, ENC.encode(`  ${label}\n`)])
 }
 
 /**

@@ -113,7 +113,7 @@
       }
     },
     {
-      "id": "tar_keeps_the_entry_and_fails_the_run",
+      "id": "tar_leaves_the_entry_out_and_fails_the_run",
       "seq": 923100,
       "targets": [
         "ram-commands"
@@ -136,7 +136,7 @@
       "command": "tar -tf /scratch/wk.tar; mkdir -p /scratch/fz; cd /scratch/fz; ln -s old zl; touch -h -d 2001-02-03T04:05:06Z zl; zip -qy z.zip zl; cd /scratch/locked; zip -quy /scratch/fz/z.zip; echo rc=$?; cd /; rm -r /scratch/fz",
       "expect": {
         "exit": 0,
-        "stdout": "scratch/wk/\nscratch/wk/open/\nscratch/wk/open/o\nscratch/wk/sealed/\nrc=12\n",
+        "stdout": "scratch/wk/\nscratch/wk/open/\nscratch/wk/open/o\nrc=12\n",
         "stderr": ""
       }
     },

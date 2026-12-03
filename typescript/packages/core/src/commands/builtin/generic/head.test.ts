@@ -18,7 +18,9 @@ import { MemoryExhausted } from '../../../io/errors.ts'
 import { MemoryBudget, runWithMemory } from '../../../io/memory.ts'
 import { ensureStream } from '../../../io/stream.ts'
 import { IOResult, materialize } from '../../../io/types.ts'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import { resolveSource } from '../utils/stream.ts'
 import { headGeneric as generic, parseFlags } from './head.ts'
@@ -333,4 +335,38 @@ describe('head refuses a count before reading any operand', () => {
     if (parsed instanceof IOResult) throw new Error('head refused a count')
     expect([parsed.lines, parsed.bytesMode]).toEqual([3, -2048])
   })
+})
+
+// GNU coreutils 9.7 (debian:stable-slim): `-` on a file leaves what head did
+// not take for the next reader, and on a directory the failed read is
+// reported after the header. Mirrors test_head.py.
+it.each([
+  ["printf 'first\\nsecond\\n' > a; { head -n 1 -; cat; } < a", 'first\nsecond\n', '', 0],
+  ["printf 'first\\nsecond\\n' > a; exec 3< a; head -n 1 - <&3; cat <&3", 'first\nsecond\n', '', 0],
+  [
+    'mkdir d; exec 3< d; head -n 1 - <&3; echo rc=$?',
+    'rc=1\n',
+    "head: error reading 'standard input': Is a directory\n",
+    0,
+  ],
+  [
+    'mkdir d; exec 3< d; head -n 1 - a <&3; echo rc=$?',
+    '==> standard input <==\nrc=1\n',
+    "head: error reading 'standard input': Is a directory\nhead: cannot open 'a' for reading: No such file or directory\n",
+    0,
+  ],
+])('reads shared stdin for %s as GNU head does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

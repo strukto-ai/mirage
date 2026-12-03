@@ -22,7 +22,10 @@ from mirage.commands.builtin.generic.truncate import (
     truncate_generic,
 )
 from mirage.io.types import IOResult
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _resolved(raw: str, current: int) -> int:
@@ -144,3 +147,261 @@ def test_truncate_absolute_and_relative_sizes(env):
     assert env.run("cat /data/f.txt") == "abc"
     env.run("truncate --size=+2 /data/f.txt")
     assert env.run("wc -c /data/f.txt").split()[0] == "5"
+
+
+GNU_TRUNCATE = [
+    (
+        "printf abcdef > f; truncate -s 3 f; cat f; echo",
+        "abc\n",
+        "",
+        0,
+    ),
+    (
+        "printf abc > f; truncate -s +2 f; wc -c < f",
+        "5\n",
+        "",
+        0,
+    ),
+    (
+        "printf abcdef > f; truncate -s -2 f; cat f; echo",
+        "abcd\n",
+        "",
+        0,
+    ),
+    (
+        "printf abcde > f; truncate -s %4 f; wc -c < f",
+        "8\n",
+        "",
+        0,
+    ),
+    (
+        "truncate -c -s 3 nope; ls",
+        "",
+        "",
+        0,
+    ),
+    (
+        "truncate -s 3 nope; wc -c < nope",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "printf abcdef > r; truncate -r r f; wc -c < f",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "truncate -s x f; echo rc=$?",
+        "rc=1\n",
+        "truncate: Invalid number: 'x'\n",
+        0,
+    ),
+    (
+        "truncate f; echo rc=$?",
+        "rc=1\n",
+        "truncate: you must specify either '--size' or '--reference'\n"
+        "Try 'truncate --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; cmp; echo rc=$?",
+        "rc=2\n",
+        "cmp: missing operand after 'cmp'\n"
+        "cmp: Try 'cmp --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -r f g; wc -c < g",
+        "4\n",
+        "",
+        0,
+    ),
+    (
+        "truncate -r nope g; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot stat 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s 1 f; wc -c < f",
+        "1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s +2 f; wc -c < f",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s -2 f; wc -c < f",
+        "2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s '<2' f; wc -c < f",
+        "2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s '>9' f; wc -c < f",
+        "9\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s /3 f; wc -c < f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s %3 f; wc -c < f",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -o -s 1 f; wc -c < f",
+        "4096\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -o -s 1K f; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "truncate -s 1; echo rc=$?",
+        "rc=1\n",
+        "truncate: missing file operand\n"
+        "Try 'truncate --help' for more information.\n",
+        0,
+    ),
+    (
+        "truncate; echo rc=$?",
+        "rc=1\n",
+        "truncate: you must specify either '--size' or '--reference'\n"
+        "Try 'truncate --help' for more information.\n",
+        0,
+    ),
+    (
+        "truncate -c -s 1 nope; echo rc=$?; ls",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "truncate -s 1 nope/x; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot open 'nope/x' for writing: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; truncate -s 1 d; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot open 'd' for writing: Is a directory\n",
+        0,
+    ),
+    (
+        "printf a > f; truncate -s 1 f/; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot open 'f/' for writing: Is a directory\n",
+        0,
+    ),
+    (
+        "truncate -s 1 newdir/; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot open 'newdir/' for writing: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s x f; echo rc=$?",
+        "rc=1\n",
+        "truncate: Invalid number: 'x'\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -r f -s +1 g; wc -c < g",
+        "5\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -s 99999999999999999999 f; echo rc=$?",
+        "rc=1\n",
+        "truncate: Invalid number: '99999999999999999999': "
+        "Value too large for defined data type\n",
+        0,
+    ),
+    (
+        "printf 'abc\\n' > f; truncate -o -s 99999999999999999 f; echo rc=$?",
+        "rc=1\n",
+        "truncate: overflow in 99999999999999999 * 4096 byte blocks for file 'f'\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_TRUNCATE)
+async def test_truncate_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_TRUNCATE_REFUSALS = [
+    (
+        [
+            ("truncate", "/g", "EACCES"),
+            ("write", "/g", "EACCES"),
+        ],
+        "printf ab > h; mv h g; truncate -s 1 g; echo rc=$?",
+        "rc=1\n",
+        "truncate: cannot open 'g' for writing: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TRUNCATE_REFUSALS
+)
+async def test_truncate_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

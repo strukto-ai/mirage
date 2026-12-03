@@ -19,6 +19,7 @@ from itertools import groupby
 from operator import itemgetter
 from typing import Any
 
+from mirage.commands.builtin.utils.paths import followed_target
 from mirage.context import pin_head, reset_caller, set_program_invocation
 from mirage.context.session_context import RedirectGuard, RedirectResult
 from mirage.errors.fs import is_aborting, strerror_of
@@ -31,7 +32,12 @@ from mirage.io.stream import (
     discard_streams,
     materialize,
 )
-from mirage.io.types import ByteSource, PipeStream
+from mirage.io.types import (
+    ByteSource,
+    DirectoryInput,
+    PipeStream,
+    UnreadableInput,
+)
 from mirage.runtime.types import DispatchFn
 from mirage.shell.bytes import encode_text
 from mirage.shell.console import Channel, JobConsole, JobOutput, OwnedStream
@@ -85,6 +91,7 @@ from mirage.workspace.executor.builtins.types import BuiltinCall, Result
 from mirage.workspace.executor.create import (
     create_file,
     open_read,
+    opened_stat,
     write_description,
 )
 from mirage.workspace.executor.find_action_dispatch import (
@@ -226,6 +233,7 @@ async def install_exec_redirects(
     stdin: ByteSource | None = None,
     expand: Callable[[Redirect], Awaitable[Redirect]] | None = None,
     guard: RedirectGuard | None = None,
+    follow: Callable[[str], str] | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Point the shell's own streams at files for the rest of the shell.
 
@@ -252,6 +260,8 @@ async def install_exec_redirects(
         guard (RedirectGuard | None): admit each file target before it
             opens; a refusal rolls back as a failed open does, its
             decision kept on the result.
+        follow (Callable[[str], str] | None): resolves a path's links,
+            which name the directory an ``exec <`` opened.
     """
     bad_fd = unsupported_descriptor(redirects)
     if bad_fd is not None:
@@ -262,7 +272,7 @@ async def install_exec_redirects(
     saved["descriptors"] = dict(session.descriptors)
     try:
         err = await _install(
-            owned, dispatch, session, redirects, stdin, expand, guard
+            owned, dispatch, session, redirects, stdin, expand, guard, follow
         )
     except BaseException:
         for name, value in saved.items():
@@ -295,6 +305,7 @@ async def _install(
     stdin: ByteSource | None,
     expand: Callable[[Redirect], Awaitable[Redirect]] | None,
     guard: RedirectGuard | None,
+    follow: Callable[[str], str] | None,
 ) -> bytes | RedirectResult | None:
     for raw in redirects:
         redirect = raw if expand is None else await expand(raw)
@@ -327,7 +338,7 @@ async def _install(
                 return refused
         for operation in named or redirect_operations(redirect):
             error = await _install_descriptor(
-                owned, dispatch, session, operation, stdin
+                owned, dispatch, session, operation, stdin, follow
             )
             if error is not None:
                 return error
@@ -340,6 +351,7 @@ async def _install_descriptor(
     session: SessionState,
     redirect: Redirect,
     stdin: ByteSource | None,
+    follow: Callable[[str], str] | None,
 ) -> bytes | None:
     fd = redirect.fd
     target = redirect.target
@@ -398,15 +410,25 @@ async def _install_descriptor(
     scope = _to_scope(target) if isinstance(target, str) else target
     try:
         if redirect.kind in (RedirectKind.STDIN, RedirectKind.READWRITE):
+            directory = False
+            fstat = opened_stat(dispatch, scope, follow)
+            data: ByteSource
             try:
                 data, endless = await open_read(dispatch, scope)
             except FileNotFoundError:
                 if redirect.kind != RedirectKind.READWRITE:
                     raise
                 data, endless = b"", False
+            except IsADirectoryError:
+                if redirect.kind == RedirectKind.READWRITE:
+                    raise
+                data = DirectoryInput(followed_target(scope, follow), fstat)
+                endless, directory = False, True
             if redirect.kind == RedirectKind.READWRITE:
                 file = FileDescription(scope, opened=True)
-                file.source = FileInput(file, data or b"")
+                file.source = FileInput(
+                    file, data or b"", fstat, followed_target(scope, follow)
+                )
                 owned.append(file.source)
                 await create_file(dispatch, session, scope, b"", append=True)
                 _bind(
@@ -424,7 +446,15 @@ async def _install_descriptor(
                     reading = PipeInput(data.path, data.end)
                 source = SharedInput(
                     reading,
-                    seekable=not (endless or isinstance(data, PipeStream)),
+                    seekable=not (
+                        endless or directory or isinstance(data, PipeStream)
+                    ),
+                    fstat=None if isinstance(data, PipeStream) else fstat,
+                    path=(
+                        None
+                        if isinstance(data, PipeStream)
+                        else followed_target(scope, follow)
+                    ),
                 )
                 if not isinstance(data, PipeStream):
                     owned.append(source)
@@ -744,7 +774,9 @@ def _bind(
             None if identity == TO_STDIN else identity
         )
         session.exec_stdin_unreadable = (
-            read_end is None and identity != TO_STDIN
+            UnreadableInput(closed=identity == CLOSED)
+            if read_end is None and identity != TO_STDIN
+            else None
         )
     elif fd == FD_STDERR:
         session.exec_stderr = None if identity == TO_STDERR else identity

@@ -10,9 +10,12 @@ from mirage.errors.fs import no_mount
 from mirage.io.stream import OutputStream
 from mirage.types import ContentType, FileStat, FileType, MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.files import Files
 from mirage.workspace.types import MountRow
 from tests.fixtures.answers import memory_tree as _make_backend
+from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.readers import readers
 
 
@@ -833,3 +836,310 @@ def test_dash_a_is_accepted_on_an_explicit_operand(env):
     _seed(env)
     out = env.run("grep -aoiE 'SCORE' /data/notes.tex")
     assert out == "score\n"
+
+
+GNU_GREP_ACROSS = [
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep foo a m/b",
+        "a:foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -r foo . | sort",
+        "./a:foo\n./m/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -rl foo . | sort",
+        "./a\n./m/b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -rc foo . | sort",
+        "./a:1\n./m/b:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -rq foo .; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -rq nope .; "
+        "echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a.txt; "
+        "printf 'foo\\n' > m/b.txt; "
+        "printf 'foo\\n' > m/c.py; "
+        "grep -r --include='*.txt' foo . | sort",
+        "./a.txt:foo\n./m/b.txt:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a.txt; "
+        "printf 'foo\\n' > m/b.txt; "
+        "printf 'foo\\n' > m/c.py; "
+        "grep -r --exclude='*.txt' foo . | sort",
+        "./m/c.py:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\n' > m/b; "
+        "grep -r --exclude-dir=m foo . | sort",
+        "./a:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -rh foo . | sort",
+        "foo\nfoo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > m/b; grep foo nope m/b; echo rc=$?",
+        "m/b:foo\nrc=2\n",
+        "grep: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > m/b; grep -s foo nope m/b; echo rc=$?",
+        "m/b:foo\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'bar\\n' > m/b; grep -L foo a m/b",
+        "m/b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nfoo\\nb\\n' > a; "
+        "printf 'c\\nfoo\\nd\\n' > m/b; "
+        "grep -A1 foo a m/b",
+        "a:foo\na-b\n--\nm/b:foo\nm/b-d\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nfoo\\nb\\n' > a; "
+        "printf 'c\\nfoo\\nd\\n' > m/b; "
+        "grep -C1 foo a m/b",
+        "a-a\na:foo\na-b\n--\nm/b-c\nm/b:foo\nm/b-d\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\nfoo\\n' > a; "
+        "printf 'foo\\nfoo\\n' > m/b; "
+        "grep -m1 foo a m/b",
+        "a:foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -c foo a m/b",
+        "a:1\nm/b:1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -n foo a m/b",
+        "a:1:foo\nm/b:1:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -o oo a m/b",
+        "a:oo\nm/b:oo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -v foo a m/b",
+        "m/b:bar\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -q foo a m/b; "
+        "echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -l foo a m/b",
+        "a\nm/b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\nbar\\n' > m/b; "
+        "grep -Zl foo a m/b | od -c | head -2",
+        "0000000   a  \\0   m   /   b  \\0\n0000006\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep foo - m/b < a",
+        "(standard input):foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep -r foo a m | sort",
+        "a:foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "mkdir m/d; "
+        "printf 'foo\\n' > m/d/b; "
+        "grep -r foo m/d nope; "
+        "echo rc=$?",
+        "m/d/b:foo\nrc=2\n",
+        "grep: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'foo\\0x\\n' > a; printf 'foo\\n' > m/b; grep foo a m/b",
+        "m/b:foo\n",
+        "grep: a: binary file matches\n",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep -e foo -e bar a m/b",
+        "a:foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'foo\\n' > a; "
+        "printf 'foo\\n' > m/b; "
+        "printf 'foo\\n' > pats; "
+        "grep -f pats a m/b",
+        "a:foo\nm/b:foo\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_GREP_ACROSS
+)
+async def test_grep_across_mounts_answers_as_gnu_grep(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
+    # directory holding a directory m, which mirage mounts on its own, as a
+    # second device would be.
+    ws = Workspace(
+        {"/data": RAMVFS(), "/data/m": RAMVFS()}, mode=MountMode.WRITE
+    )
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_GREP_REFUSALS = [
+    (
+        [
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; grep -r a .; echo rc=$?",
+        "rc=2\n",
+        "grep: ./d: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; printf b > d/g; grep -r . d; echo rc=$?",
+        "d/g:b\nrc=2\n",
+        "grep: d/f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; printf b > d/g; grep -rl . d; echo rc=$?",
+        "d/g\nrc=2\n",
+        "grep: d/f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/d/f", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; printf b > d/g; grep -rs . d; echo rc=$?",
+        "d/g:b\nrc=2\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_GREP_REFUSALS
+)
+async def test_grep_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU grep 3.11 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

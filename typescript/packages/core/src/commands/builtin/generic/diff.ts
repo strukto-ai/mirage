@@ -27,7 +27,7 @@ import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { mountKey, mountPrefixOf } from '../../../utils/key_prefix.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { DirectoryInput, IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   FileType,
   Follow,
@@ -347,6 +347,26 @@ function labelled(walk: Walk, path: PathSpec, side: number): string {
   return walk.flags.labels[side] ?? path.rawPath
 }
 
+// An operand naming standard input by its device path, as the directory a
+// `< dir` opened, which Linux's `/dev/stdin` leads to by that spelling; `-`
+// stays standard input. Mirrors Python's `_stdin_directory`.
+function stdinDirectory(path: PathSpec, stdin: ByteSource | null | undefined): PathSpec {
+  if (
+    !(stdin instanceof DirectoryInput) ||
+    stdin.path === null ||
+    path.rawPath === '-' ||
+    !isStdin(path)
+  )
+    return path
+  const directory = PathSpec.fromStrPath(stdin.path)
+  return new PathSpec({
+    virtual: directory.virtual,
+    directory: directory.directory,
+    vfsPath: directory.vfsPath,
+    rawPath: path.rawPath,
+  })
+}
+
 function childSpec(parent: PathSpec, name: string): PathSpec {
   const childPath = `${rstripSlash(parent.virtual)}/${name}`
   return new PathSpec({
@@ -464,6 +484,17 @@ async function sizesDiffer(
   return sizes[0] !== sizes[1]
 }
 
+// Whether two operands name one file, which GNU never reads: it is equal to
+// itself whatever it holds, a directory's listing too. Mirrors Python's
+// `_same_file`.
+function sameFile(walk: Walk, path1: PathSpec, path2: PathSpec): boolean {
+  if (isStdin(path1) || isStdin(path2)) return false
+  const real = walk.real ?? ((virtual: string): string => virtual)
+  const one = rstripSlash(real(path1.virtual)) || '/'
+  const two = rstripSlash(real(path2.virtual)) || '/'
+  return one === two
+}
+
 async function diffPair(
   walk: Walk,
   path1: PathSpec,
@@ -485,8 +516,11 @@ async function diffPair(
     else if (label !== undefined) headers.push(label)
     else headers.push(`${quoteHeaderName(path.rawPath)}\t${await headerTime(walk, path, gone)}`)
   }
-  const result: PairResult =
-    flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
+  // Two names for one file are one file, which GNU never reads.
+  const same = !absent[0] && !absent[1] && sameFile(walk, path1, path2)
+  const result: PairResult = same
+    ? { outcome: 'equal', output: [], status: 0, stderr: [] }
+    : flags.brief && (await sizesDiffer(walk, [path1, path2], absent))
       ? { outcome: 'different', output: [], status: 1, stderr: [] }
       : await walk.computer.compare(
           {
@@ -627,7 +661,10 @@ async function entryRow(walk: Walk, path: PathSpec): Promise<FileStat | null> {
 
 /**
  * Compare two directories, one of which -N may read as empty; returns the
- * report and whether any pair differed. Where diff follows links, a pair whose
+ * report and whether any pair differed. Without -r only their own entries are
+ * compared: a directory on both sides, or one -N reads as empty on the other,
+ * is named as common and not opened, which is no difference. Where diff
+ * follows links, a pair whose
  * every side is a directory already open above it on that side (`above`, as
  * the paths they resolve to) is GNU's recursive directory loop: named and left
  * unread (exit 2).
@@ -699,6 +736,10 @@ async function diffDirs(
     const bDir = kindB === FileType.DIRECTORY
     const gone: Absent = [!inA, !inB]
     if ((aDir || !inA) && (bDir || !inB)) {
+      if (!flags.recursive) {
+        parts.push(ENC.encode(`Common subdirectories: ${childA.rawPath} and ${childB.rawPath}\n`))
+        continue
+      }
       if (
         real !== null &&
         [childA, childB].every(
@@ -859,11 +900,13 @@ async function compare(
   if (paths.length > 2) throw extraOperandError(CommandName.DIFF, paths[2]?.rawPath ?? '')
   if (paths.length < 2)
     throw missingOperandError(CommandName.DIFF, paths[0]?.rawPath ?? null, ctx.argv ?? [])
-  const p0 = paths[0]
-  const p1 = paths[1]
-  if (p0 === undefined || p1 === undefined) return [null, new IOResult()]
+  const first = paths[0]
+  const second = paths[1]
+  if (first === undefined || second === undefined) return [null, new IOResult()]
   // Both name the one stdin, which GNU sees as the same file.
-  if (isStdin(p0) && isStdin(p1)) return [null, new IOResult()]
+  if (isStdin(first) && isStdin(second)) return [null, new IOResult()]
+  const p0 = stdinDirectory(first, ctx.stdin)
+  const p1 = stdinDirectory(second, ctx.stdin)
   const stream = stdinStream(read, ctx.stdin)
   const stat = stdinStat(backendStat)
   const dash0 = p0.rawPath === '-'
@@ -910,6 +953,26 @@ async function compare(
       return [null, new IOResult({ exitCode: 2, stderr: concat(lines) })]
     }
     const dirs = rows.map((row) => row?.type === FileType.DIRECTORY)
+    if (dash0 !== dash1 && ctx.stdin instanceof DirectoryInput) {
+      // The directory itself beside it is the same file, equal unread.
+      if (
+        dirs[dash0 ? 1 : 0] === true &&
+        ctx.stdin.path !== null &&
+        sameFile(walk, PathSpec.fromStrPath(ctx.stdin.path), dash0 ? p1 : p0)
+      )
+        return [null, new IOResult()]
+      // A directory on standard input is one named `-` to GNU, which opens it
+      // by that name: none stands beside a directory, and beside a file it
+      // holds no entry of the file's name; a missing operand is named first.
+      const [dash, other] = dash0 ? [p0, p1] : [p1, p0]
+      const missing =
+        rows[dash0 ? 1 : 0] === null
+          ? other
+          : dirs[dash0 ? 1 : 0] === true
+            ? dash
+            : childSpec(dash, gnuBasename(other.rawPath))
+      return [null, new IOResult({ exitCode: 2, stderr: noSuch(missing) })]
+    }
     if (dash0 !== dash1 && dirs[dash0 ? 1 : 0] === true) {
       return [
         null,
@@ -956,8 +1019,12 @@ async function compare(
       (rowA.type === FileType.DIRECTORY || rowB.type === FileType.DIRECTORY)
     )
       return [mismatch(walk, a, b, [kindName(rowA), kindName(rowB)]), new IOResult({ exitCode: 1 })]
-    if (flags.recursive && dirs[0] === true && dirs[1] === true) {
-      for (const path of [a, b]) await beforeFullWalk(dispatchOf(ctx), path, 'diff')
+    // One directory under two names holds what it holds: GNU neither lists
+    // nor reads it.
+    if (dirs[0] === true && dirs[1] === true && sameFile(walk, a, b)) return [null, new IOResult()]
+    if (dirs[0] === true && dirs[1] === true) {
+      for (const path of flags.recursive ? [a, b] : [])
+        await beforeFullWalk(dispatchOf(ctx), path, 'diff', 2)
       const parts: ByteSource[] = []
       output = parts
       try {

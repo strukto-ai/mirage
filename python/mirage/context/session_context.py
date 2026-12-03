@@ -35,7 +35,7 @@ from mirage.errors.fs import eacces, enoent, erofs
 from mirage.execution.process.handle import ProcessHandle
 from mirage.execution.process.types import PLAIN_TRAITS, ProcessTraits
 from mirage.execution.types import MachineName, ProcessId
-from mirage.io.types import ByteSource, IOResult
+from mirage.io.types import ByteSource, IOResult, OpenedStat
 from mirage.observe.record import OpRecord, Recorder
 from mirage.policy.types import (
     CommandContext,
@@ -222,6 +222,10 @@ class Caller:
             changed for the process it runs as.
         invocation (CommandContext | None): what ``pre_command`` judged
             the running command on, which a connection it opens reports.
+        reading (tuple[OpenedStat, ...]): the stats of the files the
+            redirects around the call opened to read, each moved along a
+            rename the call makes of its file and kept when the call
+            removes it, so the file a descriptor holds keeps its own.
         streamed (tuple[tuple[FileDescription,
             Callable[[], Awaitable[None]]], ...]): the descriptions the
             redirects around the call write as their commands write,
@@ -293,6 +297,7 @@ class Caller:
     process: ProcessHandle | None = None
     traits: ProcessTraits = PLAIN_TRAITS
     invocation: CommandContext | None = None
+    reading: tuple[OpenedStat, ...] = ()
     streamed: tuple[
         tuple[FileDescription, Callable[[], Awaitable[None]]], ...
     ] = ()

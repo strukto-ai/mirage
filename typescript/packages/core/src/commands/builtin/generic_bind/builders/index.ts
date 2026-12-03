@@ -69,7 +69,6 @@ import * as tac from './tac.ts'
 import * as tail from './tail.ts'
 import * as tar from './tar.ts'
 import * as tee from './tee.ts'
-import * as touch from './touch.ts'
 import * as truncate from './truncate.ts'
 import * as tr from './tr.ts'
 import * as tree from './tree.ts'
@@ -87,7 +86,7 @@ import * as zipCmd from './zip_cmd.ts'
 
 export const BUILDERS: readonly GenericCommand[] = [
   awk.BUILDER,
-  base64.BUILDER,
+  ...base64.BUILDERS,
   basename.BUILDER,
   cat.BUILDER,
   cmp.BUILDER,
@@ -109,7 +108,7 @@ export const BUILDERS: readonly GenericCommand[] = [
   gunzip.BUILDER,
   gzip.BUILDER,
   head.BUILDER,
-  hexdump.BUILDER,
+  ...hexdump.BUILDERS,
   iconv.BUILDER,
   join.BUILDER,
   jq.BUILDER,
@@ -142,7 +141,6 @@ export const BUILDERS: readonly GenericCommand[] = [
   tail.BUILDER,
   tar.BUILDER,
   tee.BUILDER,
-  touch.BUILDER,
   truncate.BUILDER,
   tr.BUILDER,
   tree.BUILDER,

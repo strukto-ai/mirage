@@ -19,11 +19,17 @@ export enum PatternType {
 }
 
 // GNU `file -i` reports a symlink by its inode type, never by whatever
-// the target would have sniffed as.
+// the target would have sniffed as; a broken one carries no charset.
 export const MIME_SYMLINK = 'inode/symlink; charset=binary'
+export const MIME_BROKEN_SYMLINK = 'inode/symlink'
 
-// How much of a file `file` sniffs: only its first bytes are read.
-export const FILE_HEADER_BYTES = 512
+// How much of a file `file` reads: its format and JSON checks look this far,
+// its encoding checks at the first 64 KiB of it.
+export const FILE_HEADER_BYTES = 7 * 1024 * 1024
+
+// The last bytes of a longer file `file` reads too: a gzip member keeps its
+// uncompressed length there, and a zip its end record.
+export const FILE_TAIL_BYTES = 22
 
 // The bytes C `isspace` accepts, which every gnulib scanner skips before
 // the sign. Spelled out rather than written `\s`: JavaScript's `\s` also

@@ -237,6 +237,10 @@ impl Stream for Task {
         err.append(&mut self.host.slot().err);
     }
 
+    fn has_stderr(&self) -> bool {
+        !self.host.slot().err.is_empty()
+    }
+
     fn request(&mut self, data: &mut Vec<u8>) -> Option<Vec<u8>> {
         let mut slot = self.host.slot();
         let mut request = slot.asked.take()?;

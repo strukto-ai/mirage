@@ -684,6 +684,7 @@ async def _run_redirected(
             stdin,
             expand=expand,
             guard=_redirect_gate(context, registry, namespace),
+            follow=namespace.session_links(context.session).follow,
         )
     # A heredoc's operator line reads the routed stdout, so then it is
     # returned rather than written. A simple command expands its words
@@ -1820,6 +1821,7 @@ async def _execute_node_body(
             session,
             name="[[",
             admit=admitted,
+            stdin=stdin,
         )
 
     if kind == NodeKind.NEGATED:

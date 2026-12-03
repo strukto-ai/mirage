@@ -49,6 +49,8 @@ EXTRA_FLAGS = {
         ("-exec <command> {} +", "Run a command once on many paths."),
         ("-execdir <command> ;", "Run a command from each path's directory."),
         ("-execdir <command> {} +", "Run a command once per directory."),
+        ("-ok <command> ;", "Ask on stderr before each run of `-exec`."),
+        ("-okdir <command> ;", "Ask on stderr before each run of `-execdir`."),
     ),
 }
 # Where a spec's help, written for the upstream program, promises more
@@ -223,6 +225,7 @@ SECTIONS = (
         "Encoding and checksums",
         (
             (("base64",), "Encode or decode Base64"),
+            (("base32",), "Encode or decode Base32"),
             (("iconv",), "Convert character encodings"),
             (("xxd",), "Create or reverse a hex dump"),
             (("od",), "Dump bytes in a chosen format"),
@@ -230,6 +233,7 @@ SECTIONS = (
                 ("hexdump",),
                 "Dump bytes through display formats or format strings",
             ),
+            (("hd",), "Dump bytes as hex and text unless a format is given"),
             (("md5",), "Print an MD5 digest"),
             (
                 (
@@ -243,6 +247,8 @@ SECTIONS = (
                 ),
                 "Generate or verify checksums",
             ),
+            (("cksum",), "Print or verify CRC and digest checksums"),
+            (("sum",), "Print BSD or System V checksums"),
         ),
     ),
     Section(

@@ -21,7 +21,7 @@ import { byteView } from '../../../shell/bytes.ts'
 import type { JsonValue } from '../../../types.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { DirectoryInput, IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { Context } from '../../config.ts'
 import { formatFsError } from '../../../errors/render.ts'
@@ -217,6 +217,14 @@ async function oneStdinTwice(
   return [stdout, io]
 }
 
+// The file an operand names, which a second operand naming it too makes the
+// same file: standard input a `< dir` opened is that directory. Mirrors
+// Python's `_named_file`.
+function namedFile(path: PathSpec, stdin: ByteSource | null | undefined): string {
+  if (isStdin(path) && stdin instanceof DirectoryInput && stdin.path !== null) return stdin.path
+  return path.virtual
+}
+
 /**
  * Compare two files byte by byte, GNU cmp semantics. Each file is streamed
  * and the reads stop at the first difference, or at `-n`; only `-l`, which
@@ -248,7 +256,7 @@ export async function cmpGeneric(
     print_bytes: parsed.printBytes,
   }
   if (isStdin(p0) && isStdin(p1)) return oneStdinTwice(read, p0, skip, parsed, options)
-  const same = p0.virtual === p1.virtual && skip[0] === skip[1]
+  const same = namedFile(p0, ctx.stdin) === namedFile(p1, ctx.stdin) && skip[0] === skip[1]
   if (
     parsed.silent &&
     sizeOf !== undefined &&

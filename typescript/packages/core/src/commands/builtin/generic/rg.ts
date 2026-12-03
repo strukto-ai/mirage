@@ -15,7 +15,7 @@
 import { GzipDataError, gunzipStream } from '../../../utils/compress.ts'
 import { mountParentReaddir, mountParentStat, toPathspec } from '../utils/wrap.ts'
 import { PipeClosed } from '../../../io/errors.ts'
-import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { IOResult, materialize, UnreadableInput, type ByteSource } from '../../../io/types.ts'
 import type { MountView } from '../../../view/types.ts'
 import {
   FileStat,
@@ -285,8 +285,10 @@ export function parseFlags(fl: FlagView): RgFlags {
     maxColumnsPreview:
       last(fl, 'max_columns_preview', 'no_max_columns_preview') === 'max_columns_preview',
     null: fl.asBool('null'),
-    nullData: fl.asBool('null_data'),
-    crlf: last(fl, 'crlf', 'no_crlf') === 'crlf' && !fl.asBool('null_data'),
+    // One line terminator, the last of the three typed: NUL, CRLF or LF
+    // (ripgrep 14.1.1).
+    nullData: last(fl, 'null_data', 'crlf', 'no_crlf') === 'null_data',
+    crlf: last(fl, 'null_data', 'crlf', 'no_crlf') === 'crlf',
     multiline: last(fl, 'multiline', 'no_multiline', 'stop_on_nonmatch') === 'multiline',
     stats: last(fl, 'stats', 'no_stats') === 'stats',
     searchZip: last(fl, 'search_zip', 'no_search_zip') === 'search_zip',
@@ -488,10 +490,13 @@ export async function rgGeneric(
   stream: ReadStreamFn,
   unbounded?: [ReaddirFn, StatFn],
 ): Promise<CommandFnResult> {
+  // ripgrep reads stdin through Rust's stdio, which takes a descriptor no
+  // read can use (`<&-`, `0<&1`) for one at its end.
+  const stdin = ctx.stdin instanceof UnreadableInput ? new Uint8Array() : (ctx.stdin ?? null)
   // Every `-` operand reads stdin through one cursor, as grep's do. With no
   // operand typed, the implicit one below is stdin's sole reader, so a search
   // that stops early closes the input.
-  stream = stdinStream(stream, ctx.stdin, paths.length === 0)
+  stream = stdinStream(stream, stdin, paths.length === 0)
   const fl = new FlagView(ctx.flags, specOf('rg'))
   const f = parseFlags(fl)
   if (unbounded !== undefined && f.maxDepth === null) [readdir, stat] = unbounded
@@ -519,7 +524,7 @@ export async function rgGeneric(
     // operand, so -l, -H, -c and context answer as they do for a typed one
     // (ripgrep's Paths::from_low_args, 14.1.1).
     if (paths.length === 0) {
-      if (ctx.stdin === null) {
+      if (stdin === null) {
         pat?.stream.close()
         return usage(RG_NO_PATTERN)
       }

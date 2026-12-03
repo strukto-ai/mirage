@@ -279,9 +279,25 @@ async def head_generic(
 
         refused: set[str] = set()
 
+        async def shared(
+            p: PathSpec, stdin: SharedInput
+        ) -> AsyncIterator[bytes]:
+            # The line's one standard input on a directory, read from
+            # where the last reader left it and never closed: the read it
+            # refuses is reported like any operand's, after its header.
+            try:
+                async for chunk in stdin:
+                    yield chunk
+            except READ_FAILURES as exc:
+                await report_fs_error(io, "head", p, exc)
+
         def source_for(p: PathSpec) -> AsyncIterator[bytes]:
             if is_stdin(p) and isinstance(ctx.stdin, SharedInput):
-                return ctx.stdin
+                # Any other is handed over itself, so a file's keeps what
+                # head leaves of it for the next reader.
+                if ctx.stdin.directory is None:
+                    return ctx.stdin
+                return shared(p, ctx.stdin)
             source = read(p)
 
             async def bounded() -> AsyncIterator[bytes]:

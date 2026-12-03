@@ -132,6 +132,14 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-i, --ignore-garbage" />
   </Expandable>
 </ResponseField>
+<ResponseField name="base32">
+  Encode or decode Base32.
+  <Expandable title="3 flags">
+    <ResponseField name="-d, --decode" />
+    <ResponseField name="-w, --wrap <text>" />
+    <ResponseField name="-i, --ignore-garbage" />
+  </Expandable>
+</ResponseField>
 <ResponseField name="iconv">
   Convert character encodings.
   <Expandable title="6 flags">
@@ -220,6 +228,24 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-v, --no-squeezing" />
   </Expandable>
 </ResponseField>
+<ResponseField name="hd">
+  Dump bytes as hex and text unless a format is given.
+  <Expandable title="13 flags">
+    <ResponseField name="-b, --one-byte-octal" />
+    <ResponseField name="-X, --one-byte-hex" />
+    <ResponseField name="-c, --one-byte-char" />
+    <ResponseField name="-C, --canonical" />
+    <ResponseField name="-d, --two-bytes-decimal" />
+    <ResponseField name="-o, --two-bytes-octal" />
+    <ResponseField name="-x, --two-bytes-hex" />
+    <ResponseField name="-L[<text>], --color[=<text>]" />
+    <ResponseField name="-e, --format <text>" />
+    <ResponseField name="-f, --format-file <path>" />
+    <ResponseField name="-n, --length <text>" />
+    <ResponseField name="-s, --skip <text>" />
+    <ResponseField name="-v, --no-squeezing" />
+  </Expandable>
+</ResponseField>
 <ResponseField name="md5">
   Print an MD5 digest.
 </ResponseField>
@@ -252,6 +278,34 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--ignore-missing" />
     <ResponseField name="--strict" />
     <ResponseField name="--quiet" />
+  </Expandable>
+</ResponseField>
+<ResponseField name="cksum">
+  Print or verify CRC and digest checksums.
+  <Expandable title="16 flags">
+    <ResponseField name="-a, --algorithm <text>" />
+    <ResponseField name="-l, --length <text>" />
+    <ResponseField name="--base64" />
+    <ResponseField name="--raw" />
+    <ResponseField name="--untagged" />
+    <ResponseField name="--debug" />
+    <ResponseField name="-c, --check" />
+    <ResponseField name="-b, --binary" />
+    <ResponseField name="--tag" />
+    <ResponseField name="-t, --text" />
+    <ResponseField name="-w, --warn" />
+    <ResponseField name="-z, --zero" />
+    <ResponseField name="--status" />
+    <ResponseField name="--ignore-missing" />
+    <ResponseField name="--strict" />
+    <ResponseField name="--quiet" />
+  </Expandable>
+</ResponseField>
+<ResponseField name="sum">
+  Print BSD or System V checksums.
+  <Expandable title="2 flags">
+    <ResponseField name="-r" />
+    <ResponseField name="-s, --sysv" />
   </Expandable>
 </ResponseField>
 {/* END GENERATED COMMANDS: Encoding and checksums */}
@@ -368,7 +422,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="gzip">
   Compress or decompress gzip data.
-  <Expandable title="23 flags">
+  <Expandable title="26 flags">
     <ResponseField name="-c, --stdout, --to-stdout" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-f, --force" />
@@ -381,6 +435,9 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-S, --suffix <text>" />
     <ResponseField name="-t, --test" />
     <ResponseField name="-v, --verbose" />
+    <ResponseField name="-h" />
+    <ResponseField name="-L, --license" />
+    <ResponseField name="-V" />
     <ResponseField name="--rsyncable" />
     <ResponseField name="--synchronous" />
     <ResponseField name="-1, --fast" />
@@ -396,7 +453,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="gunzip">
   Decompress or test gzip data.
-  <Expandable title="23 flags">
+  <Expandable title="26 flags">
     <ResponseField name="-c, --stdout, --to-stdout" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-f, --force" />
@@ -409,6 +466,9 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-S, --suffix <text>" />
     <ResponseField name="-t, --test" />
     <ResponseField name="-v, --verbose" />
+    <ResponseField name="-h" />
+    <ResponseField name="-L, --license" />
+    <ResponseField name="-V" />
     <ResponseField name="--rsyncable" />
     <ResponseField name="--synchronous" />
     <ResponseField name="-1, --fast" />
@@ -424,7 +484,7 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="zcat">
   Read compressed content to stdout.
-  <Expandable title="23 flags">
+  <Expandable title="26 flags">
     <ResponseField name="-c, --stdout, --to-stdout" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-f, --force" />
@@ -437,6 +497,9 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-S, --suffix <text>" />
     <ResponseField name="-t, --test" />
     <ResponseField name="-v, --verbose" />
+    <ResponseField name="-h" />
+    <ResponseField name="-L, --license" />
+    <ResponseField name="-V" />
     <ResponseField name="--rsyncable" />
     <ResponseField name="--synchronous" />
     <ResponseField name="-1, --fast" />
@@ -508,10 +571,11 @@ Commands for structured data, encodings, checksums and archives, beside the
 </ResponseField>
 <ResponseField name="xz">
   Compress, decompress, or test `.xz` data.
-  <Expandable title="23 flags">
+  <Expandable title="31 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-t, --test" />
+    <ResponseField name="-l, --list" />
     <ResponseField name="-k, --keep" />
     <ResponseField name="-f, --force" />
     <ResponseField name="-c, --stdout, --to-stdout" />
@@ -532,14 +596,22 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-C, --check <text>" />
     <ResponseField name="-F, --format <text>" />
     <ResponseField name="-S, --suffix <text>" />
+    <ResponseField name="-Q, --no-warn" />
+    <ResponseField name="--single-stream" />
+    <ResponseField name="--ignore-check" />
+    <ResponseField name="--robot" />
+    <ResponseField name="-h" />
+    <ResponseField name="-H, --long-help" />
+    <ResponseField name="-V" />
   </Expandable>
 </ResponseField>
 <ResponseField name="unxz">
   Compress, decompress, or test `.xz` data.
-  <Expandable title="23 flags">
+  <Expandable title="31 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress, --uncompress" />
     <ResponseField name="-t, --test" />
+    <ResponseField name="-l, --list" />
     <ResponseField name="-k, --keep" />
     <ResponseField name="-f, --force" />
     <ResponseField name="-c, --stdout, --to-stdout" />
@@ -560,11 +632,18 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="-C, --check <text>" />
     <ResponseField name="-F, --format <text>" />
     <ResponseField name="-S, --suffix <text>" />
+    <ResponseField name="-Q, --no-warn" />
+    <ResponseField name="--single-stream" />
+    <ResponseField name="--ignore-check" />
+    <ResponseField name="--robot" />
+    <ResponseField name="-h" />
+    <ResponseField name="-H, --long-help" />
+    <ResponseField name="-V" />
   </Expandable>
 </ResponseField>
 <ResponseField name="bzip2">
   Compress, decompress, or test `.bz2` data.
-  <Expandable title="21 flags">
+  <Expandable title="24 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress" />
     <ResponseField name="-t, --test" />
@@ -586,11 +665,14 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--repetitive-fast" />
     <ResponseField name="--repetitive-best" />
     <ResponseField name="--exponential" />
+    <ResponseField name="-h" />
+    <ResponseField name="-L, --license" />
+    <ResponseField name="-V" />
   </Expandable>
 </ResponseField>
 <ResponseField name="bunzip2">
   Compress, decompress, or test `.bz2` data.
-  <Expandable title="21 flags">
+  <Expandable title="24 flags">
     <ResponseField name="-z, --compress" />
     <ResponseField name="-d, --decompress" />
     <ResponseField name="-t, --test" />
@@ -612,6 +694,9 @@ Commands for structured data, encodings, checksums and archives, beside the
     <ResponseField name="--repetitive-fast" />
     <ResponseField name="--repetitive-best" />
     <ResponseField name="--exponential" />
+    <ResponseField name="-h" />
+    <ResponseField name="-L, --license" />
+    <ResponseField name="-V" />
   </Expandable>
 </ResponseField>
 <ResponseField name="zgrep">

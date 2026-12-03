@@ -34,12 +34,16 @@ from mirage.commands.builtin.generic.program import (
     value_refusal,
 )
 from mirage.commands.builtin.utils.identity import find_ids, identity_from
+from mirage.commands.builtin.utils.paths import dispatch_stat
 from mirage.commands.cli.types import CLI
 from mirage.commands.cli.walk import invoked_env_names, supplied_env_names
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.builtins import is_builtin_grammar, registered_spec
-from mirage.commands.spec.constants import STANDARD_AFTER_SCAN
+from mirage.commands.spec.constants import (
+    BZIP2_FAMILY,
+    STANDARD_AFTER_SCAN,
+)
 from mirage.commands.spec.flag_view import spread_operands
 from mirage.commands.spec.standard import standard_request
 from mirage.commands.spec.types import CommandSpec
@@ -49,6 +53,7 @@ from mirage.context.session_context import (
     missing_program,
     session_access,
 )
+from mirage.execution.process.table import ProcessTable
 from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
@@ -102,13 +107,16 @@ from mirage.workspace.executor.command.resolved import (
 )
 from mirage.workspace.executor.command.routing import (
     CWD_DEFAULT_RAW,
+    STDIN_FOLLOWERS,
     default_cwd_operand,
+    followed_stdin,
     merge_scopes,
     operand_paths,
     option_loop_exits,
     path_flag_scopes,
     routable_scopes,
     routed_operands,
+    walked_stdin,
 )
 from mirage.workspace.executor.command.run import (
     exec_node,
@@ -269,6 +277,7 @@ async def _finish_find(
     stdin: ByteSource | None = None,
     starts: list[PathSpec] | None = None,
     sink: JobConsole | None = None,
+    processes: ProcessTable | None = None,
 ) -> ByteSource | None:
     """Apply find's actions once, at the command boundary.
 
@@ -297,6 +306,8 @@ async def _finish_find(
             stat ``-ls`` renders after a ``-delete``.
         sink (JobConsole | None): where the command's statement writes,
             which an ``-exec`` run's stderr goes to in order.
+        processes (ProcessTable | None): the workspace's processes, which
+            each ``-exec`` run joins as a child of find's.
     """
     session = context.session
     return await _apply_find_actions(
@@ -319,6 +330,7 @@ async def _finish_find(
         stdin=stdin,
         starts=starts,
         sink=sink,
+        processes=processes,
     )
 
 
@@ -530,6 +542,7 @@ async def _run_cross_mount(
     find_expr: FindExpr | None,
     stdin: ByteSource | None,
     sink: JobConsole | None = None,
+    processes: ProcessTable | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a line whose operands span mounts.
 
@@ -553,6 +566,8 @@ async def _run_cross_mount(
         stdin (ByteSource | None): the line's input.
         sink (JobConsole | None): where the command's statement writes,
             which an ``-exec`` run's stderr goes to in order.
+        processes (ProcessTable | None): the workspace's processes,
+            which each ``-exec`` run of a find joins.
     """
     session = context.session
     # Cross-mount execution bypasses a VFS command handler. Parse
@@ -698,6 +713,7 @@ async def _run_cross_mount(
             stdin=stdin,
             starts=cross_scopes,
             sink=sink,
+            processes=processes,
         )
     if cross_parsed.warnings:
         warn = encode_text(
@@ -740,6 +756,7 @@ async def _run_single_mount(
     find_expr: FindExpr | None,
     stdin: ByteSource | None,
     sink: JobConsole | None = None,
+    processes: ProcessTable | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run a line on the one mount it resolved to.
 
@@ -764,6 +781,8 @@ async def _run_single_mount(
         stdin (ByteSource | None): the line's input.
         sink (JobConsole | None): where the command's statement writes,
             which an ``-exec`` run's stderr goes to in order.
+        processes (ProcessTable | None): the workspace's processes,
+            which each ``-exec`` run of a find joins.
     """
     session = context.session
     # Parse flags upstream: the mount receives clean args
@@ -848,6 +867,7 @@ async def _run_single_mount(
                 stdin=stdin,
                 starts=paths,
                 sink=sink,
+                processes=processes,
             )
             node.exit_code = io.exit_code
             node.stderr = await materialize(io.stderr) if io.stderr else b""
@@ -888,6 +908,7 @@ async def _run_single_mount(
             stdin=stdin,
             starts=paths,
             sink=sink,
+            processes=processes,
         )
 
     if warn_bytes:
@@ -906,7 +927,8 @@ async def _standard_answer(
     session: SessionState,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Answer ``--help`` or ``--version``, unless a scanned option's value
-    refuses the line first.
+    refuses the line first; a BZIP2_FAMILY program prints it on
+    standard error.
 
     Args:
         cmd_name (str): the command.
@@ -930,6 +952,9 @@ async def _standard_answer(
         )
         if refused is not None:
             return (None, refused, await exec_node(cmd_str, refused, []))
+    if cmd_name in BZIP2_FAMILY and is_builtin_grammar(cmd_name, cmd_spec):
+        node = ExecutionNode(command=cmd_str, exit_code=0, stderr=standard_out)
+        return (None, IOResult(stderr=standard_out), node)
     return (
         standard_out,
         IOResult(),
@@ -1178,6 +1203,18 @@ async def handle_command(
     if target.wrapper is not None:
         cmd_name, option = target.wrapper
         parts = [cmd_name, option, *parts[1:]]
+    parts = followed_stdin(
+        await walked_stdin(
+            parts,
+            stdin,
+            functools.partial(dispatch_stat, dispatch),
+            namespace.session_links(session).follow,
+        ),
+        stdin,
+        line_facts(cmd_name, parts, session.cwd).follows
+        if cmd_name in STDIN_FOLLOWERS
+        else Follow.NONE,
+    )
 
     async def run_tree(
         mount: MountEntry, cli: CLI, prepared_leaf: LeafCall | None = None
@@ -1383,6 +1420,7 @@ async def handle_command(
             find_expr,
             stdin,
             sink,
+            job_table.processes if job_table is not None else None,
         )
 
     spanning = _spanning(
@@ -1444,4 +1482,5 @@ async def handle_command(
         find_expr,
         stdin,
         sink,
+        job_table.processes if job_table is not None else None,
     )

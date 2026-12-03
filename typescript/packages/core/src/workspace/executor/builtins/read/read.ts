@@ -15,7 +15,7 @@
 import { shellVoice } from '../../../../shell/voice.ts'
 import { parseShellOptions, SHELL_SPECS } from '../../../../commands/spec/shell.ts'
 import type { RedirectResult } from '../../../../context/session_context.ts'
-import { isFsError } from '../../../../errors/fs.ts'
+import { fsStrerror, isFsError } from '../../../../errors/fs.ts'
 import { type AsyncLineIterator, lineBuffer } from '../../../../io/async_line_iterator.ts'
 import { checkMemory } from '../../../../io/memory.ts'
 import type { ByteSource } from '../../../../io/types.ts'
@@ -294,7 +294,17 @@ export async function handleRead(
       }
       ;[line, complete] = got
     } catch (err) {
-      if (!isFsError(err) || (err as { code?: string }).code !== 'EBADF') throw err
+      if (!isFsError(err)) throw err
+      const code = (err as { code?: string }).code
+      if (code === 'EISDIR' || code === 'EFBIG') {
+        // A directory opens and refuses the read (`read x < dir`): bash
+        // names the descriptor and assigns nothing.
+        const sourceFd = typeof flags.u === 'string' ? flags.u : '0'
+        return readRefusal(
+          `${shellVoice()}read: read error: ${sourceFd}: ${fsStrerror(err) ?? ''}\n`,
+        )
+      }
+      if (code !== 'EBADF') throw err
       // stdin is closed or write-only (`read x <&-`, `read x 0<&1`).
       return readRefusal(`${shellVoice()}read: read error: 0: Bad file descriptor\n`)
     }

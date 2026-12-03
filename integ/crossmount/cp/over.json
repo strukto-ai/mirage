@@ -145,6 +145,41 @@
         "stderr": "cp: cannot create hard link '/data2/xm_out/a.txt' to '/data/a.txt': Invalid cross-device link\n"
       },
       "note": "coreutils 9.7 over tmpfs mounts: the link typed under /data stands on /data2 once the alias above it is followed, so link(2) makes it; only a.txt is on the other device."
+    },
+    {
+      "id": "xm_cp_refuses_a_dangling_link_on_the_other_mount_unless_backed_up",
+      "seq": 691500,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data2/xmdl && echo x > /data2/xmdl/k && ln -s nope /data2/xmdl/g && cp /data/a.txt /data2/xmdl/g; echo rc=$?; cp -b /data/a.txt /data2/xmdl/g; echo rc=$?; ls /data2/xmdl; readlink /data2/xmdl/g~; rm -r /data2/xmdl",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=0\ng\ng~\nk\nnope\n",
+        "stderr": "cp: not writing through dangling symlink '/data2/xmdl/g'\n"
+      }
     }
   ]
 }

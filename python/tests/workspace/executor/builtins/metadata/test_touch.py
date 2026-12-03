@@ -6,6 +6,7 @@ from mirage.utils.path import norm
 from mirage.vfs.base import BaseVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.vfs_io import metadata_workspace as _make_ws
 from tests.fixtures.vfs_io import run_text as _run
 
@@ -184,3 +185,62 @@ async def test_touch_reports_a_file_it_did_not_make_going_before_its_times():
         "s=1\n",
         "touch: cannot touch '/data/f.txt': No such file or directory\n",
     )
+
+
+GNU_TOUCH_REFUSALS = [
+    (
+        [
+            ("write", "/d/g", "EACCES"),
+            ("create", "/d/g", "EACCES"),
+        ],
+        "mkdir d; touch d/g; echo rc=$?",
+        "rc=1\n",
+        "touch: cannot touch 'd/g': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("create", "/d/n", "EACCES"),
+            ("write", "/d/n", "EACCES"),
+        ],
+        "mkdir d; touch -c d/n; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; touch d/e; echo rc=$?",
+        "rc=1\n",
+        "touch: cannot touch 'd/e': Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_TOUCH_REFUSALS
+)
+async def test_touch_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

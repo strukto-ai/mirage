@@ -69,6 +69,7 @@ async def mv(
         ),
         stdin=ctx.stdin,
         mount_root=mounts.is_root if mounts is not None else None,
+        mount_of=mounts.root_of if mounts is not None else None,
     )
 
 

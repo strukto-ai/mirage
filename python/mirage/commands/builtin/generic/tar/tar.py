@@ -3,6 +3,7 @@ import posixpath
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import timezone, tzinfo
+from functools import partial
 
 from mirage.commands.builtin.generic.archive.extract import extract_dest
 from mirage.commands.builtin.generic.archive.walk import DirProbe, WalkFn
@@ -58,7 +59,7 @@ class TarFlags:
     create: bool = False
     list_only: bool = False
     codec: str | None = None
-    verbose: bool = False
+    verbose: int = 0
     deref: bool = False
     to_stdout: bool = False
     archive: PathSpec | None = None
@@ -197,7 +198,7 @@ def parse_flags(flags: Mapping[str, FlagValue]) -> TarFlags | IOResult:
         create=fl.as_bool("create"),
         list_only=fl.as_bool("list"),
         codec=next((codec for codec in _CODECS if fl.as_bool(codec)), None),
-        verbose=fl.as_bool("verbose"),
+        verbose=fl.as_int("verbose") or 0,
         deref=fl.as_bool("dereference"),
         to_stdout=fl.as_bool("to_stdout"),
         archive=archive if isinstance(archive, PathSpec) else None,
@@ -351,6 +352,20 @@ def _selector_views(listed: _Names, selectors: list[str]) -> list[JsonValue]:
     ]
 
 
+async def _make_archive(dispatch: DispatchFn, archive: PathSpec) -> None:
+    """Open a new archive empty before the walk, as GNU does, so the walk
+    meets it; one that will not open is left for the writer to report.
+
+    Args:
+        dispatch (DispatchFn): writes the run's files.
+        archive (PathSpec): the ``-f`` target.
+    """
+    try:
+        await dispatch("write", archive, data=b"")
+    except FS_ERRORS as exc:
+        logger.debug("archive %s not opened before the walk: %s", archive, exc)
+
+
 def _codec_of(archive: PathSpec) -> tuple[str | None, str | None]:
     """What ``-a`` makes of an archive's name: the codec its suffix asks
     for, and the program it would take that mirage does not have.
@@ -481,7 +496,8 @@ async def tar(
     config: dict[str, JsonValue] = {
         "archive": byte_view(archive.raw_path),
         "codec": codec,
-        "verbose": flags.verbose,
+        "verbose": flags.verbose > 0,
+        "long": flags.verbose > 1,
         "typed": _typed_config(flags.typed),
         "absolute": flags.absolute,
         "numeric": flags.numeric,
@@ -521,6 +537,14 @@ async def tar(
                     ),
                 )
         operands = [*named, *paths]
+        made = (
+            partial(_make_archive, dispatch, archive)
+            if flags.create
+            and dispatch is not None
+            and archive.raw_path != "-"
+            and archive.walk_error is None
+            else None
+        )
         plan = await plan_create(
             operands,
             archive=archive,
@@ -537,10 +561,15 @@ async def tar(
             allow_empty=bool(flags.files_from) or not flags.create,
             leading=leading,
             leading_status=listed.status,
+            compressed=codec is not None,
+            make_archive=made,
         )
         if not plan.write:
             return None, IOResult(
-                exit_code=plan.exit_code, stderr=format_records(plan.notices)
+                exit_code=plan.exit_code,
+                stderr=format_records(
+                    [notice.line for notice in plan.notices]
+                ),
             )
         reads = [archive]
         members: list[JsonValue] = []
@@ -570,12 +599,14 @@ async def tar(
             else "update"
         )
         notices: list[JsonValue] = [
-            byte_view(notice) for notice in plan.notices
+            byte_view(notice.line) for notice in plan.notices
         ]
+        placed: list[JsonValue] = [notice.before for notice in plan.notices]
         status = plan.exit_code
         failure = listed.failure or unread
         if failure is not None:
             notices = [byte_view(failure), byte_view(constants.FATAL_TRAILER)]
+            placed = []
             status = constants.CREATE_ERROR_EXIT
             config["abandon"] = True
         config |= {
@@ -583,6 +614,7 @@ async def tar(
             "output": byte_view(archive.virtual),
             "members": members,
             "notices": notices,
+            "placed": placed,
             "status": status,
             "probe": archive.walk_error is None,
             "mtime": stored_time,

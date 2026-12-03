@@ -34,7 +34,10 @@ fn sample() -> Host {
     let found = json!([file("a.txt", 2), {"spelled": "d", "kind": "dir"}, file("d/b.txt", 3)]);
     let (status, out, err) = zip(&mut host, "z.zip", found);
     assert_eq!((status, err.as_str()), (0, ""));
-    assert_eq!(out, "  adding: a.txt\n  adding: d/\n  adding: d/b.txt\n");
+    assert_eq!(
+        out,
+        "  adding: a.txt (stored 0%)\n  adding: d/ (stored 0%)\n  adding: d/b.txt (deflated 99%)\n"
+    );
     host
 }
 
@@ -71,7 +74,10 @@ fn an_update_replaces_in_place_and_appends() {
     );
     assert_eq!(
         (status, out.as_str()),
-        (0, "updating: a.txt\n  adding: c.txt\n")
+        (
+            0,
+            "updating: a.txt (stored 0%)\n  adding: c.txt (stored 0%)\n"
+        )
     );
     let (_, names, _) = unzip(&mut host, "z.zip", json!({"Z": true, "1": true}));
     assert_eq!(names, "a.txt\nd/\nd/b.txt\nc.txt\n");
@@ -162,6 +168,44 @@ fn a_file_that_is_no_archive_is_refused() {
         (
             9,
             "unzip:  cannot find or open nope.zip, nope.zip.zip or nope.zip.ZIP.\n"
+        )
+    );
+}
+
+#[test]
+fn a_name_that_will_not_open_is_said_and_the_next_is_tried() {
+    let denied = || crate::host::Fault {
+        after: 0,
+        errno: "EACCES",
+        text: "Permission denied",
+    };
+    let said = "error:  cannot open zipfile [ f ]\n        Permission denied\n";
+    let missed = "unzip:  cannot find or open f, f.zip or f.ZIP.\n";
+    let mut host = Host::with(&[("f", "x")], "");
+    host.faults.insert("f".to_owned(), denied());
+    let (status, out, err) = unzip(&mut host, "f", json!({}));
+    assert_eq!(
+        (status, out, err),
+        (9, String::new(), format!("{said}{missed}"))
+    );
+    let (status, out, err) = unzip(&mut host, "f", json!({"t": true}));
+    assert_eq!(
+        (status, out, err),
+        (9, format!("{said}{missed}"), String::new())
+    );
+    let (status, _, err) = unzip(&mut host, "f", json!({"p": true}));
+    assert_eq!((status, err.as_str()), (9, said));
+    let mut host = sample();
+    let archive = host.files.remove("z.zip").expect("written");
+    host.files.insert("z".to_owned(), b"x".to_vec());
+    host.files.insert("z.zip".to_owned(), archive);
+    host.faults.insert("z".to_owned(), denied());
+    let (status, _, err) = unzip(&mut host, "z", json!({"l": true}));
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            0,
+            "error:  cannot open zipfile [ z ]\n        Permission denied\n"
         )
     );
 }
@@ -261,7 +305,7 @@ fn a_zip64_end_record_is_read() {
     let (status, out, err) = zip(&mut host, "z.zip", json!([file("a.txt", 2)]));
     assert_eq!(
         (status, out.as_str(), err.as_str()),
-        (0, "updating: a.txt\n", "")
+        (0, "updating: a.txt (stored 0%)\n", "")
     );
     let (status, out, _) = unzip(&mut host, "z.zip", json!({"p": true}));
     let body = "alpha beta gamma\n".repeat(5000);
@@ -311,7 +355,7 @@ fn an_update_replaces_every_record_of_its_name() {
     host.files.insert("a.txt".into(), b"new\n".to_vec());
     assert_eq!(
         zip(&mut host, "z.zip", json!([file("a.txt", 2)])).1,
-        "updating: a.txt\n"
+        "updating: a.txt (stored 0%)\n"
     );
     let (_, out, _) = unzip(&mut host, "z.zip", json!({"p": true}));
     assert_eq!(out, "new\nnew\n");
@@ -354,7 +398,7 @@ fn an_update_matches_names_as_stored() {
     unflag(&mut host, "u.zip");
     host.files.insert("x".into(), b"new\n".to_vec());
     let (_, out, _) = zip(&mut host, "u.zip", json!([read("\u{c3}\u{a9}.txt", "x")]));
-    assert_eq!(out, "updating: \u{e9}.txt\n");
+    assert_eq!(out, "updating: \u{e9}.txt (stored 0%)\n");
     let (_, out, _) = unzip(&mut host, "u.zip", json!({"p": true}));
     assert_eq!(out, "new\ncp437\n");
 }

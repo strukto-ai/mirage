@@ -1,0 +1,79 @@
+{
+  "cases": [
+    {
+      "id": "checksum_escapes_a_backslash_name",
+      "seq": 15340001,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/qckn && printf y > '/data/qckn/c\\d' && md5sum '/data/qckn/c\\d'; md5sum --tag '/data/qckn/c\\d'; cksum -a sha1 --untagged '/data/qckn/c\\d'; md5sum -z '/data/qckn/c\\d' | od -c | head -2",
+      "expect": {
+        "exit": 0,
+        "stdout": "\\415290769594460e2e485922904f345d  /data/qckn/c\\\\d\n\\MD5 (/data/qckn/c\\\\d) = 415290769594460e2e485922904f345d\n\\95cb0bfd2977c761298d9624e4b4d4c72a39974a  /data/qckn/c\\\\d\n0000000   4   1   5   2   9   0   7   6   9   5   9   4   4   6   0   e\n0000020   2   e   4   8   5   9   2   2   9   0   4   f   3   4   5   d\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "checksum_check_reads_an_escaped_newline",
+      "seq": 15340002,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/qckn && printf z > \"/data/qckn/$(printf 'e\\nf')\" && md5sum \"/data/qckn/$(printf 'e\\nf')\" > /data/qckn/s; cat /data/qckn/s; md5sum -c /data/qckn/s; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "\\fbade9e36a3f36d3d676c1b808451dd7  /data/qckn/e\\nf\n\\/data/qckn/e\\nf: OK\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "checksum_check_names_the_escaped_file",
+      "seq": 15340003,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/qckn && printf y > '/data/qckn/c\\d' && cksum -a md5 '/data/qckn/c\\d' | cksum -c; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "\\/data/qckn/c\\\\d: OK\n0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "checksum_first_untagged_line_sets_the_form",
+      "seq": 15340004,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/qckn && printf abc > /data/qckn/a && printf '900150983cd24fb0d6963f7d28e17f72 /data/qckn/a\\n' > /data/qckn/s1 && printf '900150983cd24fb0d6963f7d28e17f72  /data/qckn/a\\n' > /data/qckn/s2 && md5sum -c /data/qckn/s1 /data/qckn/s2; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/qckn/a: OK\n /data/qckn/a: FAILED open or read\n1\n",
+        "stderr": "md5sum: ' /data/qckn/a': No such file or directory\nmd5sum: WARNING: 1 listed file could not be read\n"
+      }
+    },
+    {
+      "id": "checksum_check_empty_name_is_missing",
+      "seq": 15340005,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/qckn && printf 'MD5 () = 900150983cd24fb0d6963f7d28e17f72\\n' > /data/qckn/e && cksum -c /data/qckn/e; echo $?",
+      "expect": {
+        "exit": 0,
+        "stdout": ": FAILED open or read\n1\n",
+        "stderr": "cksum: '': No such file or directory\ncksum: WARNING: 1 listed file could not be read\n"
+      }
+    }
+  ]
+}

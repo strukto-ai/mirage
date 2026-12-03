@@ -2105,6 +2105,33 @@ def test_fixed_nargs_store_replaces_the_previous_list(nargs, words, expected):
     assert parsed.option_error_kinds == []
 
 
+@pytest.mark.parametrize(
+    "words, needs",
+    [
+        (["-p", "4", "5"], ["p"]),
+        (["--point", "4"], ["--point"]),
+        (["-p4", "5"], ["p"]),
+        (["-vp", "4", "5"], ["p"]),
+        (["-vp4"], ["p"]),
+    ],
+)
+def test_fixed_nargs_short_of_its_values_needs_a_value(words, needs):
+    # A fixed-width option the line runs out on before its last value is
+    # refused as one missing its argument, typed alone, with a value
+    # attached, or at the end of a cluster.
+    spec = CommandSpec(
+        arguments=(
+            Argument("-p", "--point", nargs=3),
+            Argument("-v", action="store_true"),
+        )
+    )
+    parsed = parse_command(spec, words, "/")
+    assert (parsed.option_error_kinds, parsed.needs_value_options) == (
+        ["needs_value"],
+        needs,
+    )
+
+
 def test_fixed_nargs_extend_and_path_classification():
     spec = CommandSpec(
         arguments=(Argument("--files", nargs=2, action="extend", type="path"),)

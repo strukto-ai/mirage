@@ -50,7 +50,7 @@ from mirage.io.async_line_iterator import SharedInput, hold_inputs
 from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
-from mirage.io.types import ByteSource
+from mirage.io.types import ByteSource, UnreadableInput
 from mirage.io.yield_budget import run_first
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
 from mirage.policy.builtin.output_cap import LINE_NAME
@@ -300,6 +300,16 @@ async def drained(
         await pump(sink, Channel.STDOUT, stdout, io)
     except OSError as exc:
         await failed_read(io, exc, exec_node)
+    except asyncio.CancelledError:
+        # A statement its caller stopped (a deadline over `tail -f`) still
+        # leaves what it had said on stderr, as a killed process's writes
+        # stay written; TypeScript's abort ends the stream instead, and
+        # sends it below.
+        held = io.stderr
+        if isinstance(held, bytes) and held:
+            await sink.emit(Channel.STDERR, held)
+            io.stderr = None
+        raise
     except PipeClosed:
         # SIGPIPE keeps what the writer already said on stderr (`cat
         # /missing big > >(head -c 1)`), unless it answers itself (`tee -p`).
@@ -1152,7 +1162,7 @@ async def run_statement(
     node: TSNodeLike,
     context: EvaluationContext,
     stdin: ByteSource | None,
-    bound: tuple[SharedInput | None, bool],
+    bound: tuple[SharedInput | None, UnreadableInput | None],
     call_stack: CallStack | None,
     job_table: JobTable | None,
     handed: HandOff | None = None,
@@ -1173,8 +1183,9 @@ async def run_statement(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): the body's input; a job gets none,
             like a background process reading /dev/null.
-        bound (tuple[SharedInput | None, bool]): ``fd0_binding`` as the
-            body started, so an ``exec <`` in it replaces ``stdin``.
+        bound (tuple[SharedInput | None, UnreadableInput | None]):
+            ``fd0_binding`` as the body started, so an ``exec <`` in it
+            replaces ``stdin``.
         call_stack (CallStack | None): function-call scope, if any.
         job_table (JobTable | None): where the job lives. None means
             the caller wired no job plane, which is a programming

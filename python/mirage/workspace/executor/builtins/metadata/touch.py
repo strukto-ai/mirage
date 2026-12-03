@@ -156,11 +156,6 @@ async def handle_touch(
                 f"{fs_strerror(walk_refusal(target))}\n"
             )
             continue
-        if links.is_mount(target.virtual):
-            errors.append(
-                f"touch: cannot touch '{target.raw_path}': Is a directory\n"
-            )
-            continue
         # `x/` is `x/.`, so touch never creates through a trailing slash:
         # it sets times on a directory that has to be there already, and
         # GNU words that refusal ("setting times of") differently from

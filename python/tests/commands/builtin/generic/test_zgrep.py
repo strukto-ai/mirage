@@ -5,7 +5,9 @@ import pytest
 
 from mirage.commands.builtin.generic.zgrep import zgrep_generic
 from mirage.io.stream import close_quietly, ensure_stream
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 @pytest.mark.asyncio
@@ -206,3 +208,55 @@ def test_zgrep_L_prints_the_operand_as_typed(env):
     assert env.run("zgrep -L hello ./o.txt.gz") == "./o.txt.gz\n"
     assert env.run("zgrep -l foo ./o.txt.gz") == "./o.txt.gz\n"
     assert env.run("zgrep -H foo ./o.txt.gz") == "./o.txt.gz:foo\n"
+
+
+GNU_ZGREP = [
+    (
+        "printf 'a\\nb\\n' > f; gzip f; zgrep b f.gz",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; gzip f; zgrep -c '' f.gz",
+        "2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; gzip -k f; zgrep -H b f.gz f",
+        "f.gz:b\nf:b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; gzip f; zgrep nope f.gz; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "zgrep a nope.gz; echo rc=$?",
+        "rc=2\n",
+        "gzip: nope.gz: No such file or directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_ZGREP)
+async def test_zgrep_answers_as_gzip_does(line, stdout, stderr, status):
+    # Outputs from gzip 1.13 and grep 3.11 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

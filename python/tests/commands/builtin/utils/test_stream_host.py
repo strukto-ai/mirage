@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mirage import MountMode, Workspace
 from mirage.commands.builtin.utils.stream_host import StreamHost
 from mirage.commands.constants import ROOT_CWD
 from mirage.errors.fs import enotsup
@@ -21,6 +22,7 @@ from mirage.types import (
     PathSpec,
     SetAttrFields,
 )
+from mirage.vfs.ram import RAMVFS
 
 
 def _spec(path: str) -> PathSpec:
@@ -469,3 +471,623 @@ async def test_a_stream_asks_whether_an_object_fits_the_workspace() -> None:
     with pytest.raises(MemoryExhausted):
         await run_with_memory(budget, ask(7))
     await host.close()
+
+
+# Outputs from GNU coreutils 9.7, sed 4.9, mawk 1.3.4, tar 1.35, Info-ZIP
+# Zip 3.0 and UnZip 6.00, and util-linux hexdump (debian:stable-slim), each
+# line in a fresh directory with stderr merged into stdout: a stream's
+# diagnostics land among its output where the program writes them, ahead
+# of what its block-buffered standard output still holds.
+GNU_STDERR_ORDER = [
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "sed p a missing b 2>&1; "
+        "echo rc=$?",
+        "sed: can't read missing: No such file or directory\n"
+        "a\n"
+        "a\n"
+        "b\n"
+        "b\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "sed -n p a missing b 2>&1; "
+        "echo rc=$?",
+        "sed: can't read missing: No such file or directory\na\nb\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "sed -s -n '$p' a missing b 2>&1; "
+        "echo rc=$?",
+        "sed: can't read missing: No such file or directory\na\nb\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; "
+        "printf 'b\\n' > b; "
+        "sed -i p a missing b 2>&1; "
+        "echo rc=$?; "
+        "cat a b",
+        "sed: can't read missing: No such file or directory\n"
+        "rc=2\n"
+        "a\n"
+        "a\n"
+        "b\n"
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; od -c a missing a 2>&1; echo rc=$?",
+        "od: missing: No such file or directory\n"
+        "0000000   a  \\n   a  \\n\n"
+        "0000004\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; od -c missing a 2>&1; echo rc=$?",
+        "od: missing: No such file or directory\n"
+        "0000000   a  \\n\n"
+        "0000002\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; hexdump -C a missing a 2>&1; echo rc=$?",
+        "hexdump: missing: No such file or directory\n"
+        "00000000  61 0a 61 0a                                       |a.a.|\n"
+        "00000004\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; hexdump -C missing a 2>&1; echo rc=$?",
+        "hexdump: missing: No such file or directory\n"
+        "00000000  61 0a                                             |a.|\n"
+        "00000002\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\nac\\nb\\n' > s; look a s missing 2>&1; echo rc=$?",
+        "look: bad usage\nTry 'look --help' for more information.\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\nac\\nb\\n' > s; look a missing 2>&1; echo rc=$?",
+        "look: missing: No such file or directory\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > s; csplit s 2 9 2>&1; echo rc=$?",
+        "csplit: '9': line number out of range\n2\n4\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > s; csplit s 2 /x/ 2>&1; echo rc=$?",
+        "csplit: '/x/': match not found\n2\n4\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > s; csplit -k s 2 9 2>&1; echo rc=$?; ls",
+        "csplit: '9': line number out of range\n2\n4\nrc=1\ns\nxx00\nxx01\n",
+        "",
+        0,
+    ),
+    (
+        "printf '1\\n2\\n3\\n' > s; "
+        "split --verbose -l 1 s missing 2>&1; "
+        "echo rc=$?",
+        "creating file 'missingaa'\n"
+        "creating file 'missingab'\n"
+        "creating file 'missingac'\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvf x.tar d missing 2>&1; echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; printf a > d/f; tar -cvf x.tar missing d 2>&1; echo rc=$?",
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "d/\n"
+        "d/f\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "printf b > g; "
+        "tar -cvf x.tar d missing g 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "g\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "tar -tvf x.tar d missing 2>&1 | sed 's/ .* / /'; "
+        "echo rc=$?",
+        "drwxr-xr-x d/\n-rw-r--r-- d/f\ntar: archive\ntar: errors\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "tar -tf x.tar missing d 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "rm -r d; "
+        "tar -xvf x.tar d missing 2>&1; "
+        "echo rc=$?",
+        "d/\n"
+        "d/f\n"
+        "tar: missing: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "rc=2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "tar -cvf y.tar d missing; "
+        "tar -tf y.tar 2>&1; "
+        "echo rc=$?",
+        "d/\nd/f\nd/\nd/f\nrc=0\n",
+        "tar: missing: Cannot stat: No such file or directory\n"
+        "tar: Exiting with failure status due to previous errors\n",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf a > d/f; "
+        "tar -cf x.tar d; "
+        "tar -Oxf x.tar missing d/f 2>&1; "
+        "echo; "
+        "echo rc=$?",
+        "atar: missing: Not found in archive\n"
+        "tar: Exiting with failure status due to previous errors\n"
+        "\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "zip -q a.zip f g; "
+        "unzip -p a.zip f missing g 2>&1; "
+        "echo; "
+        "echo rc=$?",
+        "abcaution: filename not matched:  missing\n\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "zip -q a.zip f g; "
+        "unzip -o a.zip f missing g 2>&1; "
+        "echo rc=$?",
+        "Archive:  a.zip\n"
+        " extracting: f                       \n"
+        " extracting: g                       \n"
+        "caution: filename not matched:  missing\n"
+        "rc=11\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "zip -q a.zip f g; "
+        "unzip -l a.zip f missing 2>&1 | sed 's/[0-9][0-9]-[0-9][0-9]-[0-9]* "
+        "[0-9:]*/DATE/'; "
+        "echo rc=$?",
+        "Archive:  a.zip\n"
+        "  Length      Date    Time    Name\n"
+        "---------  ---------- -----   ----\n"
+        "        1  20DATE   f\n"
+        "---------                     -------\n"
+        "        1                     1 file\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; "
+        "printf b > g; "
+        "zip -q a.zip f g; "
+        "unzip -Z1 a.zip f missing 2>&1; "
+        "echo rc=$?",
+        "f\ncaution: filename not matched:  missing\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; zip a.zip f missing 2>&1; echo rc=$?",
+        "\tzip warning: name not matched: missing\n"
+        "  adding: f (stored 0%)\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; zip a.zip missing f 2>&1; echo rc=$?",
+        "\tzip warning: name not matched: missing\n"
+        "  adding: f (stored 0%)\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; printf b > g; zip a.zip f missing g 2>&1; echo rc=$?",
+        "\tzip warning: name not matched: missing\n"
+        "  adding: f (stored 0%)\n"
+        "  adding: g (stored 0%)\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; cat f missing f 2>&1; echo rc=$?",
+        "a\ncat: missing: No such file or directory\na\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; head f missing f 2>&1; echo rc=$?",
+        "==> f <==\n"
+        "a\n"
+        "head: cannot open 'missing' for reading: No such file or directory\n"
+        "\n"
+        "==> f <==\n"
+        "a\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; tail f missing f 2>&1; echo rc=$?",
+        "==> f <==\n"
+        "a\n"
+        "tail: cannot open 'missing' for reading: No such file or directory\n"
+        "\n"
+        "==> f <==\n"
+        "a\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc f missing f 2>&1; echo rc=$?",
+        "1 1 2 f\n"
+        "wc: missing: No such file or directory\n"
+        "1 1 2 f\n"
+        "2 2 4 total\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; grep a f missing f 2>&1; echo rc=$?",
+        "f:a\ngrep: missing: No such file or directory\nf:a\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; ls f missing 2>&1; echo rc=$?",
+        "ls: cannot access 'missing': No such file or directory\nf\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; md5sum f missing f 2>&1; echo rc=$?",
+        "60b725f10c9c85c70d97880dfe8191b3  f\n"
+        "md5sum: missing: No such file or directory\n"
+        "60b725f10c9c85c70d97880dfe8191b3  f\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sort f missing 2>&1; echo rc=$?",
+        "sort: cannot read: missing: No such file or directory\nrc=2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; nl f missing f 2>&1; echo rc=$?",
+        "     1\ta\nnl: missing: No such file or directory\n     2\ta\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; cut -c1 f missing f 2>&1; echo rc=$?",
+        "a\ncut: missing: No such file or directory\na\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; tr a b < f; cat missing 2>&1; echo rc=$?",
+        "b\ncat: missing: No such file or directory\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; stat -c %n f missing f 2>&1; echo rc=$?",
+        "f\n"
+        "stat: cannot statx 'missing': No such file or directory\n"
+        "f\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; du -b f missing f 2>&1; echo rc=$?",
+        "2\tf\ndu: cannot access 'missing': No such file or directory\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; awk '{print}' f missing f 2>&1; echo rc=$?",
+        'awk: cannot open "missing" (No such file or directory)\na\nrc=2\n',
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; xxd f missing 2>&1; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; find f missing f 2>&1; echo rc=$?",
+        "f\nfind: 'missing': No such file or directory\nf\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; base64 f missing 2>&1; echo rc=$?",
+        "base64: extra operand 'missing'\n"
+        "Try 'base64 --help' for more information.\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; rev f missing f 2>&1; echo rc=$?",
+        "rev: cannot open missing: No such file or directory\na\na\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; jq . f missing 2>&1; echo rc=$?",
+        "jq: parse error: Invalid numeric literal at line 2, column 0\nrc=5\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "printf 'a\\n' > d/f; "
+        "for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 "
+        "26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 "
+        "51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 "
+        "76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100; "
+        "do printf '%050d\\n' $i; "
+        "done > big; "
+        "sed p big missing big 2>&1 | grep -n missing; "
+        "echo rc=$?",
+        "161:00000000000000000000000000000000sed: can't read missing: No such file or "
+        "directory\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "for i in $(seq 1 200); "
+        "do printf '%050d\\n' $i; "
+        "done > big; "
+        "od -c big missing 2>&1 | grep -n missing",
+        "630:od: missing: No such file or directory\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "for i in $(seq 1 200); "
+        "do printf '%050d\\n' $i; "
+        "done > big; "
+        "cat big missing big 2>&1 | grep -n missing",
+        "201:cat: missing: No such file or directory\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "for i in $(seq 1 200); "
+        "do printf '%050d\\n' $i; "
+        "done > big; "
+        "head -n 200 big missing big 2>&1 | grep -n missing",
+        "202:head: cannot open 'missing' for reading: No such file or directory\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; "
+        "for i in $(seq 1 200); "
+        "do printf '%050d\\n' $i; "
+        "done > big; "
+        "grep 0 big missing big 2>&1 | grep -n missing",
+        "201:grep: missing: No such file or directory\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 2 3 9 2>&1; echo rc=$?",
+        "csplit: '9': line number out of range\n2\n2\n6\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 2 4 2>&1; echo rc=$?",
+        "2\n4\n4\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 2 /9/ 2>&1; echo rc=$?",
+        "csplit: '/9/': match not found\n2\n8\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s /3/ /9/ 2>&1; echo rc=$?",
+        "csplit: '/9/': match not found\n4\n6\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 2 '{9}' 2>&1; echo rc=$?",
+        "csplit: '2': line number out of range on repetition 2\n"
+        "2\n"
+        "4\n"
+        "4\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit -k s 2 '{9}' 2>&1; echo rc=$?; ls",
+        "csplit: '2': line number out of range on repetition 2\n"
+        "2\n"
+        "4\n"
+        "4\n"
+        "rc=1\n"
+        "s\n"
+        "xx00\n"
+        "xx01\n"
+        "xx02\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 4 2 2>&1; echo rc=$?",
+        "csplit: line number '2' is smaller than preceding line number, 4\n"
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 3 3 2>&1; echo rc=$?",
+        "csplit: warning: line number '3' is the same as preceding line number\n"
+        "4\n"
+        "0\n"
+        "6\n"
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit -s s 2 9 2>&1; echo rc=$?",
+        "csplit: '9': line number out of range\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 0 2>&1; echo rc=$?",
+        "csplit: 0: line number must be greater than zero\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s 2 3 4 9 2>&1; echo rc=$?",
+        "csplit: '9': line number out of range\n2\n2\n2\n4\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s /2/ /3/ /9/ 2>&1; echo rc=$?",
+        "csplit: '/9/': match not found\n2\n2\n6\nrc=1\n",
+        "",
+        0,
+    ),
+    (
+        "seq 1 5 > s; csplit s %2% /9/ 2>&1; echo rc=$?",
+        "csplit: '/9/': match not found\n8\nrc=1\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_STDERR_ORDER
+)
+async def test_merged_stderr_lands_where_the_program_writes_it(
+    line, stdout, stderr, status
+):
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

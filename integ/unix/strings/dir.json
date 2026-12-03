@@ -1,0 +1,34 @@
+{
+  "cases": [
+    {
+      "id": "strings_stdin_dir_is_silent",
+      "seq": 31200029,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/stsd && strings < /data/stsd; echo rc=$?; rm -rf /data/stsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "strings_dev_stdin_dir_warns",
+      "seq": 31200031,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/stsd && strings /dev/stdin < /data/stsd; echo rc=$?; rm -rf /data/stsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": "strings: Warning: '/dev/stdin' is a directory\n"
+      }
+    }
+  ]
+}

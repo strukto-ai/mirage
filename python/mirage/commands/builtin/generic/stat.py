@@ -18,10 +18,15 @@ from mirage.commands.builtin.utils.identity import (
     owner_id,
     owner_name,
 )
-from mirage.commands.builtin.utils.links import links_of, mounts_of
+from mirage.commands.builtin.utils.links import (
+    links_of,
+    mounts_of,
+    stdin_link,
+)
 from mirage.commands.builtin.utils.operands import at_offsets, operand_stat
 from mirage.commands.builtin.utils.output import format_records
 from mirage.commands.builtin.utils.paths import vfs_stat_path
+from mirage.commands.builtin.utils.stream import is_stdin, stdin_fstat
 from mirage.commands.config import Context
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -32,7 +37,7 @@ from mirage.commands.spec.usage import (
 )
 from mirage.commands.spec.word_choice import WordMatch, match_word
 from mirage.errors.constants import FS_ERRORS
-from mirage.errors.fs import fs_strerror
+from mirage.errors.fs import enoent, fs_strerror
 from mirage.errors.render import fs_error_line
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory
@@ -184,9 +189,12 @@ class _FormatDirective:
 
 
 def _type_label(s: FileStat) -> str:
-    return (
+    label = (
         _TYPE_LABELS.get(s.type, "regular file") if s.type else "regular file"
     )
+    if label == "regular file" and s.size == 0:
+        return "regular empty file"
+    return label
 
 
 def _effective_mode(s: FileStat) -> int:
@@ -945,8 +953,13 @@ async def stat(
     mounts: MountView | None = None,
     identity: Identity | None = None,
     statfs: StatfsFn | None = None,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult]:
     """Report file status, GNU stat semantics.
+
+    An operand ``-`` reports what standard input is attached to, as
+    fstat answers it, and so does ``/dev/stdin`` (or ``/dev/fd/0``)
+    under -L, which follows the link to it.
 
     Args:
         paths (list[PathSpec]): operands to stat.
@@ -972,6 +985,7 @@ async def stat(
             workspace, which is root.
         statfs (StatfsFn | None): the type name and capacity of the
             mount holding a path, for -f; None outside a workspace.
+        stdin (ByteSource | None): standard input, which ``-`` reports.
     """
     if not paths:
         raise missing_operand_error("stat", None)
@@ -993,10 +1007,34 @@ async def stat(
     notes: list[tuple[int, int, bytes]] = []
     failed = False
     for p in paths:
+        if p.raw_path == "-" or (L and is_stdin(p, dash=False)):
+            try:
+                attached = await stdin_fstat(stdin)
+            except FS_ERRORS as exc:
+                line = (
+                    f"stat: cannot stat standard input: {fs_strerror(exc)}\n"
+                    if p.raw_path == "-"
+                    else fs_error_line("stat", p, enoent(p))
+                )
+                notes.append((len(lines), 0, encode_text(line)))
+                failed = True
+                continue
+            _report(
+                lines,
+                notes,
+                _render_one(attached, p.raw_path, c, identity, warnings),
+                warnings,
+            )
+            continue
         # GNU stat lstats: a symlink operand reports the link itself,
         # not its target, unless -L asks to dereference. A link has no
         # backend inode, so the namespace is the only authority for it.
-        linked = None if L or links is None else links.stat_at(p.virtual)
+        linked = (
+            None
+            if L
+            else stdin_link(p, stdin)
+            or (links.stat_at(p.virtual) if links is not None else None)
+        )
         if linked is not None:
             _report(
                 lines,
@@ -1103,4 +1141,5 @@ async def stat_generic(
         mounts=mounts_of(ctx),
         identity=identity_of(ctx),
         statfs=statfs,
+        stdin=ctx.stdin,
     )

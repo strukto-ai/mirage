@@ -614,7 +614,7 @@
         "gdrive-folder",
         "box"
       ],
-      "command": "while :; do echo y; done | timeout 0.2 grep y | tail -1; while :; do echo y; done | timeout 0.2 sed s/y/z/ | tail -1; while :; do echo y; done | timeout 0.2 awk 1 | tail -1",
+      "command": "yes | timeout 0.2 grep y | tail -1; yes | timeout 0.2 sed s/y/z/ | tail -1; yes | timeout 0.2 awk 1 | tail -1",
       "expect": {
         "exit": 0,
         "stdout": "y\nz\ny\n",

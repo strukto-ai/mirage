@@ -6,7 +6,9 @@ from mirage.commands.builtin.generic.program import (
     read_program_file,
 )
 from mirage.io.types import IOResult, materialize
-from mirage.types import FileStat, FileType, PathSpec
+from mirage.types import FileStat, FileType, MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 def _typed(raw: str) -> PathSpec:
@@ -86,3 +88,163 @@ def test_a_program_file_refusal_without_a_posix_phrase_names_the_error():
         "sed: couldn't open file p.sed: backend exploded\n",
         4,
     )
+
+
+GNU_PROGRAM = [
+    (
+        "printf 'a\\n' > f; mkdir d; grep -f d f; echo rc=$?",
+        "rc=2\n",
+        "grep: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; grep -f nope f; echo rc=$?",
+        "rc=2\n",
+        "grep: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' > p; grep -f p f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf '' > p; grep -f p f; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' | grep -f - f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' | grep -f - -; echo rc=$?",
+        "rc=1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; "
+        "printf 'a\\n' > p; "
+        "printf 'b\\n' > q; "
+        "grep -f p -f q f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; printf 'a\\n' > p; grep -f p -e b f",
+        "a\nb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; mkdir d; rg -f d f; echo rc=$?",
+        "rc=2\n",
+        "rg: d:Is a directory (os error 21)\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; rg -f nope f; echo rc=$?",
+        "rc=2\n",
+        "rg: nope: No such file or directory (os error 2)\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' > p; rg -f p f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' | rg -f - f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' | rg -f - -; echo rc=$?",
+        "rc=2\n",
+        "rg: error: attempted to read patterns from stdin while also searching stdin\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip f; zgrep -f nope f.gz; echo rc=$?",
+        "rc=2\n",
+        "cat: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; gzip f; printf 'a\\n' > p; zgrep -f p f.gz",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; awk -f nope f; echo rc=$?",
+        "rc=2\n",
+        'awk: cannot open "nope" (No such file or directory)\n',
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; mkdir d; awk -f d f; echo rc=$?",
+        "rc=2\n",
+        "awk: read error (Is a directory)\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf '{print \"x\" $0}\\n' > p; awk -f p f",
+        "xa\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf '{print \"x\" $0}\\n' | awk -f - f",
+        "xa\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 's/a/b/\\n' | sed -f - f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 's/a/b/\\n' | sed -f - -; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; realpath; echo rc=$?",
+        "rc=1\n",
+        "realpath: missing operand\n"
+        "Try 'realpath --help' for more information.\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_PROGRAM)
+async def test_program_files_answer_as_the_reference_tools_do(
+    line, stdout, stderr, status
+):
+    # Outputs from grep 3.11, ripgrep 14.1.1, gzip 1.13, awk and sed 4.9
+    # (debian:stable-slim), each line in a fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

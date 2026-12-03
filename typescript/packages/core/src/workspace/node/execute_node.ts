@@ -504,6 +504,7 @@ async function runRedirected(
       stdin,
       expand,
       redirectGate(context, registry, namespace),
+      (path) => namespace.sessionLinks(context.session).follow(path),
     )
   }
   // A heredoc's operator line reads the routed stdout, so then it is
@@ -1572,7 +1573,17 @@ async function executeNodeBody(
     const admitted = (words: string[]): Promise<Admitted> =>
       admitTest('[[', words, session, registry, deps.namespace, signal, claimant)
     const tree = await expandDoubleBracket(node, context, executeFn, callStack)
-    return handleTest(dispatch, deps.namespace, tree, session, '[[', admitted, signal)
+    return handleTest(
+      dispatch,
+      deps.namespace,
+      tree,
+      session,
+      '[[',
+      admitted,
+      signal,
+      undefined,
+      stdin,
+    )
   }
 
   if (kind === NodeKind.NEGATED) {

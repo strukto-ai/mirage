@@ -534,7 +534,7 @@ async def grep_generic(
                 if file_io.stderr:
                     note(await materialize(file_io.stderr))
         except FS_ERRORS as exc:
-            warn(f"grep: {p.raw_path}: {_reason(exc)}")
+            warn(f"grep: {operand_label(p, f.label)}: {_reason(exc)}")
 
     async def run() -> AsyncIterator[bytes]:
         try:

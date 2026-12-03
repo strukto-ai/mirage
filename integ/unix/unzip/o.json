@@ -476,6 +476,38 @@
         "o",
         "d"
       ]
+    },
+    {
+      "id": "unzip_cautions_after_the_members",
+      "seq": 30500005,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p unzord && printf a > unzord/f && cd unzord && printf b > g && zip -q z.zip f g && rm f g && unzip -o z.zip f missing g 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "Archive:  z.zip\n extracting: f                       \n extracting: g                       \ncaution: filename not matched:  missing\nrc=11\n",
+        "stderr": ""
+      }
     }
   ]
 }

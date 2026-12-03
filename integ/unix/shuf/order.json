@@ -424,6 +424,38 @@
       "flags": [
         "i"
       ]
+    },
+    {
+      "id": "shuf_e_echoes_its_operands_as_typed",
+      "seq": 991075,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "shuf -e c a b | sort && shuf -e /data/x nope/y -n 2 | sort",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nc\n/data/x\nnope/y\n",
+        "stderr": ""
+      }
     }
   ]
 }

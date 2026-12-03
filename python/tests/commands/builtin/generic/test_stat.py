@@ -19,6 +19,7 @@ from mirage.utils.stat_view import DIR_SIZE
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import LinkView
 from mirage.workspace import Workspace
+from tests.fixtures.fault_ram import FaultRAM
 from tests.fixtures.vfs_io import OverlayRAM as _OverlayRAMVFS
 from tests.fixtures.vfs_io import run_text as _run
 
@@ -510,3 +511,293 @@ def test_stat_f(env):
     env.create_file("f.txt", b"hello")
     result = env.run("stat -f -c '%n %T' /data/f.txt")
     assert result.strip() == f"/data/f.txt {env.resource_type}"
+
+
+GNU_STAT = [
+    (
+        "printf a > f; mkdir d; stat -c '%n %s %F %a' f d",
+        "f 1 regular file 644\nd 4096 directory 755\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; stat -c '%N' l",
+        "'l' -> 'f'\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; ln -s f l; stat -L -c '%n %F' l",
+        "l regular file\n",
+        "",
+        0,
+    ),
+    (
+        "stat nope; echo rc=$?",
+        "rc=1\n",
+        "stat: cannot statx 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf abc > f; stat --printf='%n:%s\\n' f",
+        "f:3\n",
+        "",
+        0,
+    ),
+    (
+        "printf a > f; chmod 640 f; stat -c '%A %a' f",
+        "-rw-r----- 640\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%s %n' f",
+        "3 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%F' f; mkdir d; stat -c '%F' d",
+        "regular file\ndirectory\n",
+        "",
+        0,
+    ),
+    (
+        ": > e; stat -c '%F %s' e; stat -c %F - < e; stat e | sed -n 2p; "
+        "printf x > e; stat -c %F e",
+        "regular empty file 0\nregular empty file\n"
+        "  Size: 0         \tBlocks: 0          IO Block: 4096   "
+        "regular empty file\nregular file\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; chmod 640 f; stat -c '%a %A' f",
+        "640 -rw-r-----\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%U %G %u %g' f",
+        "root root 0 0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "TZ=UTC stat -c '%y' f",
+        "2000-01-02 03:04:05.000000000 +0000\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; "
+        "touch -d '2000-01-02 03:04:05' f; "
+        "stat -c '%Y %X' f | cut -d' ' -f1",
+        "946782245\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat --printf='%s\\n' f",
+        "3\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat --printf='%s\\t%n\\\\n' f",
+        "3\tf\\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%%' f",
+        "%\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%q' f",
+        "?\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; ln -s f l; stat -c '%N' l",
+        "'l' -> 'f'\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; ln -s f l; stat -L -c '%F' l",
+        "regular file\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; ln -s f l; stat -c '%F' l",
+        "symbolic link\n",
+        "",
+        0,
+    ),
+    (
+        "stat nope; echo rc=$?",
+        "rc=1\n",
+        "stat: cannot statx 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%s' f nope; echo rc=$?",
+        "3\nrc=1\n",
+        "stat: cannot statx 'nope': No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -t f | cut -d' ' -f1,2",
+        "f 3\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%b %B' f",
+        "8 512\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%h' f",
+        "1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'abc' > f; stat -c '%n' --terse f; echo rc=$?",
+        "f\nrc=0\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_STAT)
+async def test_stat_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_STAT_REFUSALS = [
+    (
+        [
+            ("stat", "/d/f", "EACCES"),
+            ("read", "/d/f", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+        ],
+        "mkdir d; printf a > d/f; stat -c %n d/f; echo rc=$?",
+        "rc=1\n",
+        "stat: cannot statx 'd/f': Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("stat", "/d/e", "EACCES"),
+            ("readdir", "/d", "EACCES"),
+            ("read_tree", "/d", "EACCES"),
+            ("arm", "/.arm", "ENOENT"),
+        ],
+        "mkdir d d/e; test -e .arm; stat -c %n d/e; echo rc=$?",
+        "rc=1\n",
+        "stat: cannot statx 'd/e': Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_STAT_REFUSALS
+)
+async def test_stat_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_STDIN_LINKS = [
+    (
+        "stat -c '%N %F' /dev/stdin; echo rc=$?",
+        "'/dev/stdin' -> '/proc/self/fd/0' symbolic link\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "stat -c '%N %F' /dev/fd/0 < /dev/null; echo rc=$?",
+        "'/dev/fd/0' -> '/dev/null' symbolic link\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "echo hi > f; stat -c '%N %F' /dev/fd/0 < f; echo rc=$?",
+        "'/dev/fd/0' -> '/data/f' symbolic link\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "stat -c '%N %F' /dev/fd/0 <&-; echo rc=$?",
+        "rc=1\n",
+        "stat: cannot statx '/dev/fd/0': No such file or directory\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "stdout", "stderr", "status"), GNU_STDIN_LINKS
+)
+async def test_stat_sees_the_stdin_names_as_linux_links(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory: /dev/stdin is root's link to /proc/self/fd/0, and
+    # /dev/fd/0 the owner's link to what the descriptor has open, gone
+    # with none open.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

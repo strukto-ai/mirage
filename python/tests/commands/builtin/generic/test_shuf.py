@@ -22,7 +22,10 @@ from mirage.commands.builtin.generic.shuf import shuf_generic
 from mirage.io.cooperative import CHUNK_SIZE
 from mirage.io.spool import ByteSpool
 from mirage.io.stream import close_quietly
+from mirage.types import MountMode
 from mirage.utils.ids import SeededIdSource
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 # Pinned by shuf.test.ts too: one seed shuffles the same way on both
 # hosts.
@@ -285,3 +288,112 @@ def test_shuf_input_range_and_output(env):
     assert set(result.splitlines()) == {"3", "4", "5"}
     env.run("shuf -i 1-1 -o /data/out.txt")
     assert env.run("cat /data/out.txt") == "1\n"
+
+
+GNU_SHUF = [
+    (
+        "seq 5 > r; shuf -n 0 -e a b",
+        "",
+        "",
+        0,
+    ),
+    (
+        "seq 5 > r; shuf -i 5-1; echo rc=$?",
+        "rc=1\n",
+        "shuf: invalid input range: '5-1'\n",
+        0,
+    ),
+    (
+        "seq 5 > r; shuf -i x; echo rc=$?",
+        "rc=1\n",
+        "shuf: invalid input range: 'x'\n",
+        0,
+    ),
+    (
+        "shuf nope; echo rc=$?",
+        "rc=1\n",
+        "shuf: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "seq 5 > r; shuf -n x -e a; echo rc=$?",
+        "rc=1\n",
+        "shuf: invalid line count: 'x'\n",
+        0,
+    ),
+    (
+        "seq 5 > r; shuf -e; echo rc=$?",
+        "rc=0\n",
+        "",
+        0,
+    ),
+    (
+        "shuf -i 1-3 -e a; echo rc=$?",
+        "rc=1\n",
+        "shuf: cannot combine -e and -i options\n"
+        "Try 'shuf --help' for more information.\n",
+        0,
+    ),
+    (
+        "shuf -e a b c | sort",
+        "a\nb\nc\n",
+        "",
+        0,
+    ),
+    (
+        "shuf -n 1 -e a",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "shuf -e /data/x",
+        "/data/x\n",
+        "",
+        0,
+    ),
+    (
+        "shuf -e a -n 1",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "shuf -n 0 -e a b",
+        "",
+        "",
+        0,
+    ),
+    (
+        "shuf -e",
+        "",
+        "",
+        0,
+    ),
+    (
+        "shuf -r -n 2 -e a",
+        "a\na\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_SHUF)
+async def test_shuf_answers_as_gnu_coreutils_does(
+    line, stdout, stderr, status
+):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

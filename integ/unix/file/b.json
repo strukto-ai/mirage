@@ -31,7 +31,7 @@
       "command": "file -b /data/a.txt",
       "expect": {
         "exit": 0,
-        "stdout": "text\n",
+        "stdout": "ASCII text\n",
         "stderr": ""
       },
       "flags": [

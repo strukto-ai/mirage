@@ -13,6 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { underPath } from '../../../utils/key_prefix.ts'
+import { parent } from '../../../utils/path.ts'
 import { IOResult, type ByteSource } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import {
@@ -56,6 +57,7 @@ import {
   type TransferLinks,
   linkStat,
   renameLink,
+  transferLine,
   backupDisplaces,
   backupRaw,
   copyEntries,
@@ -384,6 +386,8 @@ export async function mvGeneric(
   // then does through `dispatch` instead of copying it; undefined copies
   // every source.
   renames?: (src: PathSpec, target: PathSpec) => boolean,
+  // The root of the mount a path lives on; undefined outside a workspace.
+  mountOf?: (path: string) => string,
 ): Promise<[ByteSource | null, IOResult]> {
   if (copies !== undefined) stat = (path) => linkStat(copies, path)
   const keyOf = backendKey ?? backendKeyDefault
@@ -516,10 +520,16 @@ export async function mvGeneric(
     if (mountRoot?.(target.virtual) === true) {
       // A mount root stands on another filesystem than the directory holding
       // it, so the rename crosses devices, and the root can be neither renamed
-      // aside nor removed (coreutils 9.7).
+      // aside nor removed (coreutils 9.7). From the mount holding the root, the
+      // rename meets the mount point itself and is busy before it crosses
+      // anything.
       const busyPhrase = posixPhrase('EBUSY')
+      const beside =
+        mountOf !== undefined && mountOf(src.virtual) === mountOf(parent(target.virtual))
       if (backupDisplaces(flags.backup)) {
         errors.push(`mv: cannot backup '${target.rawPath}': ${busyPhrase}`)
+      } else if (beside) {
+        errors.push(moveError(src, target, busyPhrase))
       } else if (flags.noCopy) {
         errors.push(moveError(src, target, posixPhrase('EXDEV')))
       } else {
@@ -644,6 +654,15 @@ export async function mvGeneric(
       } catch (err) {
         if (!isFsError(err)) throw err
         errors.push(moveError(src, target, strerrorOf(err)))
+        continue
+      }
+      if (across && flags.verbose) {
+        // A link moved to another mount crosses devices, which GNU does by
+        // copying it and removing the original, and -v says both (coreutils
+        // 9.7).
+        lines.push(transferLine(src, target, made.backup, 'mv'))
+        lines.push(`removed '${src.rawPath}'`)
+        created.add(keyOf(target))
         continue
       }
     } else if (isPrimitiveMove(move)) {

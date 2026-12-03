@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest'
 import { grepGeneric } from './grep.ts'
-import { FileStat, FileType, PathSpec } from '../../../types.ts'
+import { FileStat, FileType, MountMode, PathSpec } from '../../../types.ts'
 import { materialize } from '../../../io/types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -103,4 +106,202 @@ it('false flags turn nothing on', async () => {
   const [output, io] = result
   expect(await materialize(output)).toEqual(new Uint8Array())
   expect(dec.decode(await materialize(io.stderr))).toBe('grep: /d: Is a directory\n')
+})
+
+// Outputs from GNU grep 3.11 (debian:stable-slim), each line in a fresh
+// directory holding a directory m, which mirage mounts on its own, as a
+// second device would be. Mirrors test_grep.py.
+it.each([
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep foo a m/b", 'a:foo\nm/b:foo\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -r foo . | sort",
+    './a:foo\n./m/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -rl foo . | sort",
+    './a\n./m/b\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -rc foo . | sort",
+    './a:1\n./m/b:1\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -rq foo .; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -rq nope .; echo rc=$?",
+    'rc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a.txt; printf 'foo\\n' > m/b.txt; printf 'foo\\n' > m/c.py; grep -r --include='*.txt' foo . | sort",
+    './a.txt:foo\n./m/b.txt:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a.txt; printf 'foo\\n' > m/b.txt; printf 'foo\\n' > m/c.py; grep -r --exclude='*.txt' foo . | sort",
+    './m/c.py:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep -r --exclude-dir=m foo . | sort",
+    './a:foo\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -rh foo . | sort", 'foo\nfoo\n', '', 0],
+  [
+    "printf 'foo\\n' > m/b; grep foo nope m/b; echo rc=$?",
+    'm/b:foo\nrc=2\n',
+    'grep: nope: No such file or directory\n',
+    0,
+  ],
+  ["printf 'foo\\n' > m/b; grep -s foo nope m/b; echo rc=$?", 'm/b:foo\nrc=2\n', '', 0],
+  ["printf 'foo\\n' > a; printf 'bar\\n' > m/b; grep -L foo a m/b", 'm/b\n', '', 0],
+  [
+    "printf 'a\\nfoo\\nb\\n' > a; printf 'c\\nfoo\\nd\\n' > m/b; grep -A1 foo a m/b",
+    'a:foo\na-b\n--\nm/b:foo\nm/b-d\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\nfoo\\nb\\n' > a; printf 'c\\nfoo\\nd\\n' > m/b; grep -C1 foo a m/b",
+    'a-a\na:foo\na-b\n--\nm/b-c\nm/b:foo\nm/b-d\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\nfoo\\n' > a; printf 'foo\\nfoo\\n' > m/b; grep -m1 foo a m/b",
+    'a:foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -c foo a m/b", 'a:1\nm/b:1\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -n foo a m/b",
+    'a:1:foo\nm/b:1:foo\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -o oo a m/b", 'a:oo\nm/b:oo\n', '', 0],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -v foo a m/b", 'm/b:bar\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -q foo a m/b; echo rc=$?",
+    'rc=0\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -l foo a m/b", 'a\nm/b\n', '', 0],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\nbar\\n' > m/b; grep -Zl foo a m/b | od -c | head -2",
+    '0000000   a  \\0   m   /   b  \\0\n0000006\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep foo - m/b < a",
+    '(standard input):foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+  ["printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep -r foo a m | sort", 'a:foo\nm/b:foo\n', '', 0],
+  [
+    "printf 'foo\\n' > a; mkdir m/d; printf 'foo\\n' > m/d/b; grep -r foo m/d nope; echo rc=$?",
+    'm/d/b:foo\nrc=2\n',
+    'grep: nope: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf 'foo\\0x\\n' > a; printf 'foo\\n' > m/b; grep foo a m/b",
+    'm/b:foo\n',
+    'grep: a: binary file matches\n',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; grep -e foo -e bar a m/b",
+    'a:foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'foo\\n' > a; printf 'foo\\n' > m/b; printf 'foo\\n' > pats; grep -f pats a m/b",
+    'a:foo\nm/b:foo\n',
+    '',
+    0,
+  ],
+])('answers %s across mounts as GNU grep does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace(
+    { '/data': new RAMVFS(), '/data/m': new RAMVFS() },
+    { mode: MountMode.WRITE },
+  )
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU grep 3.11 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_grep.py.
+it.each([
+  [
+    [
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; grep -r a .; echo rc=$?',
+    'rc=2\n',
+    'grep: ./d: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; grep -r . d; echo rc=$?',
+    'd/g:b\nrc=2\n',
+    'grep: d/f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; grep -rl . d; echo rc=$?',
+    'd/g\nrc=2\n',
+    'grep: d/f: Permission denied\n',
+    0,
+  ],
+  [
+    [['read', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; printf b > d/g; grep -rs . d; echo rc=$?',
+    'd/g:b\nrc=2\n',
+    '',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

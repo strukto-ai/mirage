@@ -17,7 +17,7 @@ import gc
 
 import pytest
 
-from mirage.core.disk.errors import disk_errors
+from mirage.core.disk.errors import disk_errors, disk_walk_error
 from mirage.errors.fs import fs_strerror
 
 
@@ -67,3 +67,28 @@ def test_a_restamped_error_is_freed_without_the_collector(tmp_path):
     finally:
         gc.set_debug(0)
         gc.garbage.clear()
+
+
+@pytest.mark.parametrize(
+    ("host", "named", "virtual", "said"),
+    [
+        ("/host/d", "/host/d/e/f", "/data/d", "/data/d/e/f"),
+        ("/host/d/x/y/z", "/host/d/x", "/data/d/x/y/z", "/data/d/x"),
+        ("/host/d", "/host/d", "/data/d", "/data/d"),
+        ("/host/d", "/elsewhere/f", "/data/d", "/data/d"),
+        ("/host/d", None, "/data/d", "/data/d"),
+    ],
+)
+def test_a_walk_error_names_its_entry_by_the_virtual_path(
+    host, named, virtual, said
+):
+    # rmtree names an entry inside the tree, makedirs a parent above the
+    # path it was given; anything else keeps the operand.
+    raw = PermissionError(errno.EACCES, "Permission denied", named)
+    out = disk_walk_error(raw, host, virtual)
+    assert (type(out), out.errno, out.filename) == (
+        PermissionError,
+        errno.EACCES,
+        said,
+    )
+    assert "/host" not in str(out)

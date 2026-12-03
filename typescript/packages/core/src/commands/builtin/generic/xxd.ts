@@ -24,7 +24,7 @@ import type { ByteSource } from '../../../io/types.ts'
 import { IOResult } from '../../../io/types.ts'
 import { LineFacts, type PathSpec } from '../../../types.ts'
 import { fsErrorLine } from '../../../errors/render.ts'
-import { isEnoent, isFsError } from '../../../errors/fs.ts'
+import { fsStrerror, isEisdir, isEnoent, isFsError } from '../../../errors/fs.ts'
 import type { Context } from '../../config.ts'
 import { isStdin, resolveSource, stdinStream, streamOutput } from '../utils/stream.ts'
 import type { util } from 'zod'
@@ -32,7 +32,7 @@ import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { openStream, runStream, streamOutputChunks } from '../../../rs/stream.ts'
 import { asyncChain } from '../../../io/stream.ts'
-import { extraOperandError, readFailExitCode } from '../../spec/usage.ts'
+import { extraOperandError, inputFailExitCode } from '../../spec/usage.ts'
 import { CommandName } from '../../spec/types.ts'
 import { byteView } from '../../../shell/bytes.ts'
 
@@ -254,6 +254,16 @@ async function seeked(
 }
 
 /**
+ * xxd's line for an OUTFILE it could not open or write, which names it as the
+ * failed fopen does; a failed read of INFILE says only why. Mirrors Python's
+ * _output_failure.
+ */
+function outputFailure(target: PathSpec, err: unknown): Uint8Array {
+  const reason = fsStrerror(err) ?? String(err)
+  return ENC.encode(`xxd: ${target.rawPath || target.virtual}: ${reason}\n`)
+}
+
+/**
  * Write the dump (or with -r the bytes) to OUTFILE, reading INFILE first, as
  * xxd opens it first. Mirrors Python's _write_output.
  */
@@ -271,6 +281,10 @@ async function writeOutput(
   const failed = (p: PathSpec, err: unknown, exitCode: number): [ByteSource | null, IOResult] => [
     null,
     new IOResult({ stderr: ENC.encode(fsErrorLine('xxd', p, err)), exitCode }),
+  ]
+  const outputFailed = (err: unknown): [ByteSource | null, IOResult] => [
+    null,
+    new IOResult({ stderr: outputFailure(target, err), exitCode: OPEN_OUTPUT_EXIT }),
   ]
   const dump = await render()
   let segments: ByteSource = new Uint8Array()
@@ -299,7 +313,10 @@ async function writeOutput(
       })
   } catch (err) {
     if (!isFsError(err)) throw err
-    return failed(input, err, readFailExitCode('xxd', err))
+    if (dump !== null && isEisdir(err) && writeBytes !== null) {
+      await writeBytes(target, new Uint8Array())
+    }
+    return failed(input, err, inputFailExitCode('xxd', err))
   }
   if (dump !== null && !isStdin(input) && input.virtual === target.virtual) {
     // xxd opens OUTFILE before it reads INFILE: the same file reads empty.
@@ -321,7 +338,7 @@ async function writeOutput(
       while (step.done !== true) await pwriteBytes(target, run(step.value[0]), step.value[0])
     } catch (err) {
       if (!isFsError(err)) throw err
-      return failed(target, err, OPEN_OUTPUT_EXIT)
+      return outputFailed(err)
     } finally {
       await writes.return(undefined)
       await closeQuietly(segments)
@@ -333,7 +350,7 @@ async function writeOutput(
       data = await patched(stream(target), segments)
     } catch (err) {
       if (!isFsError(err)) throw err
-      return failed(target, err, OPEN_OUTPUT_EXIT)
+      return outputFailed(err)
     } finally {
       await closeQuietly(segments)
     }
@@ -352,11 +369,7 @@ async function writeOutput(
     await writeBytes(target, data)
   } catch (err) {
     if (!isFsError(err)) throw err
-    return failed(
-      reading.failed ? input : target,
-      err,
-      reading.failed ? readFailExitCode('xxd', err) : OPEN_OUTPUT_EXIT,
-    )
+    return reading.failed ? failed(input, err, inputFailExitCode('xxd', err)) : outputFailed(err)
   } finally {
     await closeQuietly(data)
   }
@@ -399,15 +412,31 @@ export function parseFlags(bag: Record<string, FlagValue>): XxdFlags | IOResult 
   }
 }
 
+/** Opt in by assigning a debug sink, as Python's module logger is off until
+ * configured. */
+const logger: { debug?: (message: string) => void } = {}
+
+/** INFILE as `-r` reads it: a directory opens and reads as nothing, as xxd's
+ * reads of one stop at the first, which fails, and say nothing. Mirrors
+ * Python's _empty_directory. */
+async function* emptyDirectory(source: AsyncIterable<Uint8Array>): AsyncIterable<Uint8Array> {
+  try {
+    yield* source
+  } catch (err) {
+    if (!isEisdir(err)) throw err
+    logger.debug?.(`xxd -r read a directory as empty: ${String(err)}`)
+  }
+}
+
 /**
  * xxd over INFILE (or stdin) to OUTFILE (or stdout). A dump replaces
  * OUTFILE; -r writes into it at the dump's offsets and keeps the bytes around
  * them, as xxd does, through pwrite where the backend has one, one streamed
  * pwrite per run of contiguous offsets, so the stored bytes are what it writes
- * into and no gap is held here. Deliberate divergence: xxd opens OUTFILE
- * before it reads, so an INFILE that is OUTFILE reads empty and a directory
- * INFILE leaves an empty OUTFILE behind; this reads first and writes once.
- * Mirrors Python's xxd.
+ * into and no gap is held here. xxd opens OUTFILE before it reads, so an
+ * INFILE that is OUTFILE reads empty and a directory INFILE, which opens but
+ * cannot be read, leaves OUTFILE empty behind it; this reads first and writes
+ * once, and writes that empty OUTFILE for a directory. Mirrors Python's xxd.
  */
 export async function xxdGeneric(
   parsed: XxdFlags,
@@ -431,7 +460,7 @@ export async function xxdGeneric(
   let source: AsyncIterable<Uint8Array>
   let base = 0
   if (parsed.reverse) {
-    source = paths[0] !== undefined ? read(paths[0]) : resolveSource(ctx.stdin)
+    source = paths[0] !== undefined ? emptyDirectory(read(paths[0])) : resolveSource(ctx.stdin)
   } else {
     const found = await seeked(paths[0] ?? null, read, ctx.stdin, seek, limit)
     if (found === null) {
@@ -448,7 +477,22 @@ export async function xxdGeneric(
     return writeOutput(paths, source, stream, writeBytes, pwriteBytes, render, revert)
   }
   const io = new IOResult()
-  return [(await render()) ?? xxdReverseStream(source, io, revert), io]
+  const output = (await render()) ?? xxdReverseStream(source, io, revert)
+  if (first === undefined || isStdin(first)) return [output, io]
+  // xxd opens INFILE before it says a thing, so a file it may not read is
+  // refused whole, in xxd's own code.
+  try {
+    return [await primeStream(output), io]
+  } catch (err) {
+    if (!isFsError(err)) throw err
+    return [
+      null,
+      new IOResult({
+        stderr: ENC.encode(fsErrorLine('xxd', first, err)),
+        exitCode: inputFailExitCode('xxd', err),
+      }),
+    ]
+  }
 }
 
 function namesOutput(operands: readonly (string | PathSpec)[]): boolean {

@@ -55,6 +55,7 @@ async def handle_test(
     name: str = "test",
     admit: AdmitTest | None = None,
     subscripts: SubscriptFn | None = None,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Evaluate test/[ (flat argv) or [[ (condition tree).
 
@@ -75,6 +76,8 @@ async def handle_test(
             own name; None where the command was admitted already.
         subscripts (SubscriptFn | None): expands a ``-v`` operand's
             subscript; None keeps it as typed.
+        stdin (ByteSource | None): standard input, which a test of
+            ``/dev/stdin`` asks what it is attached to.
     """
     ctx = CondContext(
         dispatch=dispatch,
@@ -83,6 +86,7 @@ async def handle_test(
         name=name,
         admit=admit,
         subscripts=subscripts,
+        stdin=stdin,
         links=link_view(
             Files(
                 dispatch,
@@ -188,4 +192,5 @@ async def test_builtin(call: BuiltinCall) -> Result:
         call.context.session,
         name=test_name,
         subscripts=subscript_expansion(call),
+        stdin=call.stdin,
     )

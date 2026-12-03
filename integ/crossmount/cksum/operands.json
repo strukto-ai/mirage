@@ -1,0 +1,68 @@
+{
+  "cases": [
+    {
+      "id": "xm_cksum_both_mounts",
+      "seq": 15350001,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf abc > /data/xm_cksum && printf xyz > /data2/xm_cksum && cksum /data/xm_cksum /data2/xm_cksum && cksum -a sha1 --untagged /data/xm_cksum /data2/xm_cksum",
+      "expect": {
+        "exit": 0,
+        "stdout": "1219131554 3 /data/xm_cksum\n3273594848 3 /data2/xm_cksum\na9993e364706816aba3e25717850c26c9cd0d89d  /data/xm_cksum\n66b27417d37e024c46526c2f6d358a754fc552f3  /data2/xm_cksum\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "xm_cksum_check_both_mounts",
+      "seq": 15350002,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf abc > /data/xm_cksum && printf xyz > /data2/xm_cksum && cksum -a md5 /data/xm_cksum /data2/xm_cksum > /data2/xm_cksum.sums && cksum -c /data2/xm_cksum.sums",
+      "expect": {
+        "exit": 0,
+        "stdout": "/data/xm_cksum: OK\n/data2/xm_cksum: OK\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

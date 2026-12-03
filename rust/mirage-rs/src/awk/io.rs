@@ -9,6 +9,7 @@ use super::text::{RecordSearch, Regexes, take_record};
 use super::value::{INLINE, Text};
 use crate::constants::{FLUSH, KEPT, MAX_HELD};
 use crate::request::{Opening, Reply, Request, WriteMode, bytes};
+use crate::{Held, descriptor};
 
 /// Values keyed by byte strings, in the order the keys were first inserted.
 pub(super) struct Ordered<T> {
@@ -154,6 +155,8 @@ const SLACK: usize = 128;
 pub(super) struct Reader {
     pub(super) fd: u32,
     open: Option<(Vec<u8>, Opening)>,
+    /// Whether it reads a descriptor, which may wait on what writes it.
+    pub(super) descriptor: bool,
     buf: Buffer<u8>,
     incoming: Option<(Vec<u8>, usize)>,
     copying: Option<RecordCopy>,
@@ -171,6 +174,7 @@ impl Reader {
     pub(super) fn new(fd: u32, open: Option<(Vec<u8>, Opening)>) -> Reader {
         Reader {
             fd,
+            descriptor: open.as_ref().is_some_and(|(name, _)| descriptor(name)),
             open,
             buf: Buffer::default(),
             incoming: None,
@@ -374,6 +378,10 @@ pub(super) struct Io {
     /// Standard output held while an output pipe is open, since the
     /// pipe's command prints ahead of it when it runs.
     pub(super) held: Vec<u8>,
+    /// Standard output otherwise, held a block at a time as mawk's is when
+    /// it is a pipe or a file, so a diagnostic goes ahead of what it wrote
+    /// since the last whole block.
+    stdio: Held,
     pub(super) held_spool: Option<u32>,
     pub(super) main: Option<Reader>,
     pub(super) files_in: Ordered<Reader>,
@@ -409,6 +417,8 @@ impl Retirement {
 }
 
 pub(super) const STDOUT_NAMES: [&[u8]; 2] = [b"/dev/stdout", b"-"];
+/// The names `getline <` reads standard input by, as mawk 1.3.4 reads them.
+pub(super) const STDIN_NAMES: [&[u8]; 2] = [b"-", b"/dev/stdin"];
 pub(super) const STDERR_NAME: &[u8] = b"/dev/stderr";
 
 fn output_error(path: &[u8], detail: &[u8]) -> Vec<u8> {
@@ -476,9 +486,13 @@ impl Io {
     }
 
     /// Ask for a reader's next chunk: a file opened for reading sees what
-    /// was printed to files before the last record ended.
-    pub(super) fn read(&mut self, request: Option<(Request, bool)>) {
+    /// was printed to files before the last record ended, and one that
+    /// `waits` for what writes it lets standard output go first.
+    pub(super) fn read(&mut self, request: Option<(Request, bool)>, waits: bool) {
         if let Some((request, opens)) = request {
+            if waits {
+                self.flush_block();
+            }
             if opens {
                 self.send_settled();
                 self.commit();
@@ -584,7 +598,7 @@ impl Io {
 
     pub(super) fn stdout(&mut self, body: &[u8]) {
         if self.pipes_out.is_empty() && self.held.is_empty() && self.held_spool.is_none() {
-            self.out.extend_from_slice(body);
+            self.stdio.put(body, &mut self.out);
             return;
         }
         self.held.extend_from_slice(body);
@@ -606,7 +620,19 @@ impl Io {
     /// standard output, as mawk flushes before it forks.
     pub(super) fn before_command(&mut self) {
         self.send_files();
+        self.flush_stdout();
+    }
+
+    /// Flush standard output: the block it holds, then what an output pipe
+    /// held back.
+    pub(super) fn flush_stdout(&mut self) {
+        self.flush_block();
         self.release();
+    }
+
+    /// Let the block standard output holds go.
+    pub(super) fn flush_block(&mut self) {
+        self.stdio.flush(&mut self.out);
     }
 
     pub(super) fn take_request(&mut self, data: &mut Vec<u8>) -> Option<Vec<u8>> {

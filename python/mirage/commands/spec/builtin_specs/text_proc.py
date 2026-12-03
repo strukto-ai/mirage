@@ -229,7 +229,15 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-i", "--input-range", action="append"),
             Argument("-o", "--output", type="path", action="append"),
             Argument("--random-source", type="path", action="append"),
-            PATHS_OPERAND,
+            # -e makes every operand a line to shuffle, wherever it sits,
+            # so those are words rather than files (coreutils 9.7).
+            Argument(
+                "paths",
+                type="path",
+                nargs="*",
+                metavar="",
+                text_when=("--echo",),
+            ),
         )
     ),
     "comm": CommandSpec(

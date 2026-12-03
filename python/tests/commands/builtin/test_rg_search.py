@@ -19,9 +19,15 @@ from mirage.commands.builtin.generic.rg import parse_flags
 from mirage.commands.builtin.rg_search import (
     RgFlags,
     Tally,
+    Totals,
     smart_case_folds,
+    split_footer,
 )
-from mirage.commands.builtin.rg_stream import open_rg, stream_haystack
+from mirage.commands.builtin.rg_stream import (
+    format_totals,
+    open_rg,
+    stream_haystack,
+)
 from mirage.commands.errors import UsageError
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
@@ -70,6 +76,31 @@ async def _search(
         ("\u2102|a", False, False),
         ("\U0001d400", True, False),
         ("\u01c5", True, True),
+        # Escapes name no literal for a Unicode class, and the code point a
+        # hex escape spells otherwise (none past U+10FFFF or from bad
+        # digits); a class name, a group's name and its flags are syntax, a
+        # class's leading ] and an escaped punctuation mark are literals,
+        # and a trailing backslash or an unclosed class or name ends the
+        # pattern.
+        (r"\p{Lu}", False, False),
+        (r"\pL", False, False),
+        (r"\x61", False, True),
+        (r"\x{41}", False, False),
+        (r"\x{61}", False, True),
+        (r"\x{110000}a", False, True),
+        (r"\xZZa", False, True),
+        (r"\x{zz", False, False),
+        ("[[:upper:]]", False, False),
+        ("[]A]", False, False),
+        ("[^]a]", False, True),
+        ("(?P<Name>x)", False, True),
+        ("(?<Name>x)", False, True),
+        ("(?i:A)", False, False),
+        ("(?i)a", False, True),
+        (r"\.x", False, True),
+        ("a\\", False, True),
+        ("[a-z", False, True),
+        ("(?P<Name", False, False),
     ],
 )
 def test_smart_case_folds_only_an_all_lowercase_pattern(pattern, fixed, folds):
@@ -230,6 +261,17 @@ async def test_auto_falls_back_to_pcre2_only_when_the_default_refuses():
     assert "backreferences are not supported" in str(caught.value)
 
 
+def test_a_pattern_not_utf8_or_not_parsing_is_refused():
+    # A pattern that is not UTF-8, or one the regex engine refuses, is a
+    # usage error in rg's words before any haystack is read.
+    with pytest.raises(
+        UsageError, match="^rg: pattern given is not valid UTF-8$"
+    ):
+        open_rg("\udcff", False, _flags())
+    with pytest.raises(UsageError, match="^rg: regex parse error"):
+        open_rg("(", False, _flags())
+
+
 @pytest.mark.asyncio
 async def test_search_decodes_what_E_names():
     assert await _search(b"\xff\xfeh\x00i\x00\n\x00", "hi") == ("hi\n", True)
@@ -259,3 +301,58 @@ def test_E_resolves_to_an_encoding(flags, want):
 def test_E_refuses_a_label_naming_no_encoding():
     with pytest.raises(UsageError, match="unknown encoding: utf16le$"):
         _flags(encoding="utf16le")
+
+
+def _tallied() -> Totals:
+    totals = Totals()
+    tally = Tally(selected=True, matches=3, matched_lines=2, searched=100)
+    totals.add(tally, 10, 0.25)
+    return totals
+
+
+@pytest.mark.parametrize(
+    ("kind", "summary"), [("stats", False), ("summary", True)]
+)
+def test_a_footer_reads_back_the_totals_it_printed(kind, summary):
+    # A run split over mounts prints one footer for all its runs, so each
+    # run's footer is cut off and read back; the --stats block and the
+    # --json summary record round trip through the footer rg prints.
+    body = b"x.txt:1:hello\n"
+    footer = format_totals(_tallied(), kind, 0.5)
+    kept, read = split_footer(body + footer, summary)
+    assert kept == body
+    assert read is not None
+    assert (
+        read.matches,
+        read.matched_lines,
+        read.with_match,
+        read.searched,
+        read.printed,
+        read.bytes_searched,
+    ) == (3, 2, 1, 1, 10, 100)
+
+
+@pytest.mark.parametrize(
+    ("data", "summary"),
+    [
+        (b"x.txt:1:hello", False),
+        (b"one\ntwo\n", False),
+        (
+            b"x\n\n3 matches\n2 matched lines\n1 files\n1 a\n1 b\n1 c\n1 d\n1 e\n",
+            False,
+        ),
+        (b'{"type":"end"}\n', True),
+        (b"\n", True),
+    ],
+)
+def test_output_with_no_footer_is_kept_whole(data, summary):
+    # Output that ends in no footer, too short to hold one, with a row that
+    # is not the footer's, or with a last record that is not a summary, is
+    # kept whole with no totals.
+    assert split_footer(data, summary) == (data, None)
+
+
+def test_totals_merge_add_up_every_count():
+    totals = _tallied()
+    totals.merge(_tallied())
+    assert (totals.matches, totals.searched, totals.elapsed) == (6, 2, 0.5)

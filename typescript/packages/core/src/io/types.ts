@@ -12,8 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import type { PathSpec, Producer, PolicyDecision } from '../types.ts'
+import type { FileStat, PathSpec, Producer, PolicyDecision } from '../types.ts'
 import { concat } from '../utils/bytes.ts'
+import { ebadf, fsError } from '../errors/fs.ts'
 import { chunks } from './cooperative.ts'
 import { checkMemory } from './memory.ts'
 
@@ -22,6 +23,22 @@ export type StreamName = 'stdout' | 'stderr'
 // What a result said on stderr, newest piece first, each linked to what
 // came before it, so another piece links on without copying the rest.
 type Said = readonly [Uint8Array, Said | null]
+// What fstat answers of the file a redirect opened standard input on, asked
+// only by a command that wants it; null when nothing answers there. Mirrors
+// Python's FstatFn.
+export type FstatFn = () => Promise<FileStat | null>
+// What fstat answers for the file a redirect opened, as a descriptor holds
+// the file and not its name: the stat of the name the file has now (`where`,
+// its links followed, which the dispatcher moves along a rename the line
+// makes), read as asked, so what changes the file shows; and once the line
+// removes the file or renames another over it, the stat it had just before
+// (`keep`, where the first one kept stays). Asking costs a stat and opening
+// none, so an input no command asks about adds no op. Mirrors Python's
+// OpenedStat.
+export type OpenedStat = FstatFn & {
+  where: PathSpec
+  readonly keep: (found: FileStat | null) => void
+}
 
 export interface OutputEvent {
   stream: StreamName
@@ -50,9 +67,94 @@ export class OutputState {
  * as the bytes it holds, like any other stdin, and tells a command that asks
  * whether a file, FIFO or socket is attached that none is: ripgrep asks before
  * it searches stdin rather than the working directory
- * (grep_cli::is_readable_stdin). Mirrors Python's DeviceInput.
+ * (grep_cli::is_readable_stdin). Its `fstat` is the device's stat, as fstat
+ * answers it; null when nothing says which device. Mirrors Python's
+ * DeviceInput.
  */
-export class DeviceInput extends Uint8Array {}
+export class DeviceInput extends Uint8Array {
+  fstat: FstatFn | null = null
+  // The device the redirect opened, its links resolved, which descriptor
+  // 0's own link names; null when nothing says which.
+  path: string | null = null
+
+  /** The input a redirect opened on a device, whose stat `fstat` answers,
+   * at `path`. */
+  static opened(fstat: FstatFn, path: string | null = null): DeviceInput {
+    const device = new DeviceInput()
+    device.fstat = fstat
+    device.path = path
+    return device
+  }
+}
+
+/**
+ * Standard input redirected from a directory (`< dir`). open(2) lets a
+ * directory open for reading and every read of it fails, so each pull rejects
+ * with EISDIR on standard input's name, which the command reports as its own
+ * read error; and it tells a command that asks what is attached that a
+ * directory is, without a read, as GNU diff's fstat learns it, and which one,
+ * so an operand naming it is the same file. Mirrors Python's DirectoryInput.
+ */
+export class DirectoryInput implements AsyncIterableIterator<Uint8Array> {
+  // The directory, its links resolved, and its stat as fstat answers it;
+  // null when nothing says which.
+  constructor(
+    readonly path: string | null = null,
+    readonly fstat: FstatFn | null = null,
+  ) {}
+
+  [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
+    return this
+  }
+
+  next(): Promise<IteratorResult<Uint8Array>> {
+    return Promise.reject(fsError('-', 'EISDIR'))
+  }
+}
+
+/**
+ * Standard input on a descriptor no read can use: one open for writing only
+ * (`0<&1`), or none at all (`<&-`, `closed`). Every pull rejects with EBADF
+ * on standard input's name, which the command reports as its own read error,
+ * however often it reads. With no descriptor at all the fstat a command takes
+ * of what is attached and the close it makes after reading fail too, which it
+ * reports in its own words (`cat: closing standard input`); `read` says
+ * whether this command pulled, so it has something to close. Mirrors Python's
+ * UnreadableInput.
+ */
+export class UnreadableInput implements AsyncIterableIterator<Uint8Array> {
+  read = false
+
+  constructor(readonly closed: boolean) {}
+
+  [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array> {
+    return this
+  }
+
+  next(): Promise<IteratorResult<Uint8Array>> {
+    this.read = true
+    return Promise.reject(ebadf('-', this.closed))
+  }
+}
+
+/**
+ * Standard input read from a regular file, cut into pieces on its way to a
+ * command, which still answers the file's stat as `fstat` does (`wc < file`
+ * sizes its columns by it), and names the file, its links resolved, as
+ * descriptor 0's own link does (`path`, null when nothing says which).
+ * Mirrors Python's SizedInput.
+ */
+export class SizedInput implements AsyncIterable<Uint8Array> {
+  constructor(
+    private readonly stream: AsyncIterable<Uint8Array>,
+    readonly fstat: FstatFn,
+    readonly path: string | null = null,
+  ) {}
+
+  [Symbol.asyncIterator](): AsyncIterator<Uint8Array> {
+    return this.stream[Symbol.asyncIterator]()
+  }
+}
 
 /**
  * A streamed read of a live pipe (a process substitution's `/dev/fd/N`),

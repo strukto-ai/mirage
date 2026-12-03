@@ -19,7 +19,15 @@ from collections.abc import AsyncGenerator
 from mirage.io.cooperative import chunks
 from mirage.io.errors import MemoryExhausted
 from mirage.io.memory import check_memory, memory_room
-from mirage.io.types import ByteSource, DeviceInput, PipeEnd, PipeStream
+from mirage.io.types import (
+    ByteSource,
+    DeviceInput,
+    DirectoryInput,
+    FstatFn,
+    PipeEnd,
+    PipeStream,
+    UnreadableInput,
+)
 from mirage.io.yield_budget import YieldBudget
 from mirage.types import PathSpec
 
@@ -482,6 +490,19 @@ class SharedInput:
             reads, or the line buffer of the descriptor it duplicates.
         pipe (PathSpec | None): the live pipe a duplicated descriptor
             reads; one built over a ``PipeStream`` takes that stream's.
+        seekable (bool): whether the descriptor reads a file, which a
+            command may read again from where the last one stopped.
+        fstat (FstatFn | None): the stat of the file a redirect opened,
+            asked only by a command that wants it (``wc < file`` sizes
+            its output by it, ``stat -`` reports it), as one asks
+            ``fstat``; None for anything else.
+        directory (DirectoryInput | None): the directory the descriptor
+            opened, which every read of it fails on and a command asks
+            of what is attached as ``fstat`` answers; one built over a
+            ``DirectoryInput`` takes it.
+        path (str | None): the file a redirect opened, its links
+            resolved, which descriptor 0's own link names; None for
+            anything else.
     """
 
     def __init__(
@@ -490,8 +511,16 @@ class SharedInput:
         pipe: PathSpec | None = None,
         *,
         seekable: bool = False,
+        fstat: FstatFn | None = None,
+        directory: DirectoryInput | None = None,
+        path: str | None = None,
     ) -> None:
         self.seekable = seekable
+        self.fstat = fstat
+        self.path = path
+        self.directory = (
+            source if isinstance(source, DirectoryInput) else directory
+        )
         self.lines = (
             source
             if isinstance(source, AsyncLineIterator)
@@ -509,7 +538,14 @@ class SharedInput:
     def dup(self) -> "SharedInput":
         """Another descriptor on the same open file, as ``dup`` makes:
         a read through either moves the one offset."""
-        return SharedInput(self.lines, self.pipe, seekable=self.seekable)
+        return SharedInput(
+            self.lines,
+            self.pipe,
+            seekable=self.seekable,
+            fstat=self.fstat,
+            directory=self.directory,
+            path=self.path,
+        )
 
     async def __anext__(self) -> bytes:
         chunk = await self.lines.read_chunk()
@@ -525,13 +561,16 @@ class SharedInput:
 def share(stdin: ByteSource | None) -> ByteSource | None:
     """The one descriptor a construct hands every command it runs.
 
-    ``< /dev/null`` stays as it is: it reads nothing, so there is no
-    position to share, and its type tells a command no file is attached.
+    ``< /dev/null``, ``< dir`` and ``<&-`` stay as they are: none reads a
+    byte, so there is no position to share, and the type tells a command
+    what is attached.
 
     Args:
         stdin (ByteSource | None): the construct's standard input.
     """
-    if stdin is None or isinstance(stdin, (SharedInput, DeviceInput)):
+    if stdin is None or isinstance(
+        stdin, (SharedInput, DeviceInput, DirectoryInput, UnreadableInput)
+    ):
         return stdin
     return SharedInput(stdin)
 

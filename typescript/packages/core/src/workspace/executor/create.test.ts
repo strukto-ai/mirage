@@ -22,7 +22,7 @@ import { FileDescription } from '../../shell/descriptors.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { SessionState } from '../session/session.ts'
-import { createFile, writeDescription } from './create.ts'
+import { createFile, openedStat, writeDescription } from './create.ts'
 
 const SCOPE = new PathSpec({ virtual: '/data/f', directory: '/data/', vfsPath: '' })
 
@@ -222,5 +222,45 @@ describe('a write refused unread', () => {
       writeDescription(refusingDispatch, new SessionState({ sessionId: 's' }), file, input),
     ).rejects.toThrow('EACCES')
     expect(closed).toBe(1)
+  })
+})
+
+describe('openedStat', () => {
+  it('asks the name the file has until kept', async () => {
+    // Mirrors test_an_opened_stat_asks_the_name_the_file_has_until_kept.
+    // Opening asks nothing. Each ask stats the name the file has now, which a
+    // rename moves. Once kept, every ask gets what was kept.
+    const asked: string[] = []
+    const dispatch: DispatchFn = (op, path) => {
+      asked.push(`${op} ${path.virtual}`)
+      const stat = new FileStat({ name: 'f', type: FileType.FILE, size: asked.length })
+      return Promise.resolve<[unknown, IOResult]>([stat, new IOResult()])
+    }
+    const fstat = openedStat(dispatch, SCOPE, null)
+    expect(asked).toEqual([])
+    const first = await fstat()
+    fstat.where = PathSpec.fromStrPath('/data/g')
+    const second = await fstat()
+    fstat.keep(second)
+    fstat.keep(null)
+    const third = await fstat()
+    expect(asked).toEqual(['stat /data/f', 'stat /data/g'])
+    expect([first?.size, second?.size, third?.size]).toEqual([1, 2, 2])
+  })
+
+  it('names the file its links lead to', () => {
+    // Mirrors test_an_opened_stat_names_the_file_its_links_lead_to.
+    const dispatch: DispatchFn = () => Promise.resolve<[unknown, IOResult]>([null, new IOResult()])
+    const link = PathSpec.fromStrPath('/data/link')
+    const fstat = openedStat(dispatch, link, (path) => path.replace('/data/link', '/data/real'))
+    expect(fstat.where.virtual).toBe('/data/real')
+  })
+
+  it('answers null where nothing does', async () => {
+    // Mirrors test_an_opened_stat_answers_none_where_nothing_does.
+    const dispatch: DispatchFn = () =>
+      Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
+    const fstat = openedStat(dispatch, SCOPE, null)
+    expect(await fstat()).toBeNull()
   })
 })

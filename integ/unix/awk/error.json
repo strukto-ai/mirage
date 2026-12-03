@@ -72,6 +72,41 @@
       "flags": [
         "f"
       ]
+    },
+    {
+      "id": "awk_names_an_unreadable_input_ahead_of_its_output",
+      "seq": 30500002,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p awkord && printf 'a\\n' > awkord/a && cd awkord && awk '{print}' a missing a 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "awk: cannot open \"missing\" (No such file or directory)\na\nrc=2\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-import { isStdin, neverOpened } from '../utils/stream.ts'
+import { isStdin, neverOpened, stdinUnopened } from '../utils/stream.ts'
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import { IOResult } from '../../../io/types.ts'
@@ -43,7 +43,7 @@ export function pasteGeneric(
     (p) => [p, isStdin(p) ? shared : new AsyncLineIterator(stream(p))] as const,
   )
   const io = new IOResult()
-  return [pasteStream(inputs, config, io), io]
+  return [pasteStream(inputs, config, io, stdinUnopened(ctx.stdin ?? null)), io]
 }
 
 /**
@@ -51,12 +51,15 @@ export function pasteGeneric(
  * opens them, and one that never opened ends the run before any line is
  * written; under -s each opens when its turn comes, and one that never opened
  * is left out. A failed read is reported, exit 1, and its operand reads as
- * ended. Mirrors Python's _paste_stream.
+ * ended. In rows, a standard input never open (`<&-`, `unopened`) beside a
+ * file that opened is refused before any read: that file took descriptor
+ * 0, which GNU will not read as two inputs. Mirrors Python's _paste_stream.
  */
 async function* pasteStream(
   inputs: readonly (readonly [PathSpec, AsyncLineIterator])[],
   config: Record<string, JsonValue>,
   io: IOResult,
+  unopened = false,
 ): AsyncIterable<Uint8Array> {
   const errors: string[] = []
   const report = (path: PathSpec, error: unknown): void => {
@@ -95,6 +98,12 @@ async function* pasteStream(
       return
     }
     for (const [path, reader] of inputs) if (!(await opened(path, reader))) return
+    const kinds = new Set(inputs.map(([path]) => isStdin(path)))
+    if (unopened && kinds.size === 2) {
+      io.stderr = ENC.encode('paste: standard input is closed\n')
+      io.exitCode = 1
+      return
+    }
     const sources = [...new Set(inputs.map(([, reader]) => reader))]
     const names = new Map([...inputs].reverse().map(([path, reader]) => [reader, path]))
     config.inputs = inputs.map(([, reader]) => sources.indexOf(reader))

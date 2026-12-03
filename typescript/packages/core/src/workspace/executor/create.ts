@@ -13,13 +13,14 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { chunks } from '../../io/cooperative.ts'
-import { OpReport, type ByteSource } from '../../io/types.ts'
+import { followedTarget } from '../../commands/builtin/utils/paths.ts'
+import { OpReport, type ByteSource, type OpenedStat } from '../../io/types.ts'
 import type { FileDescription } from '../../shell/descriptors.ts'
 import { DEFAULT_UMASK, getCurrentEvaluation } from '../../context/session_context.ts'
 import type { DispatchFn } from '../../runtime/types.ts'
 import { FileStat, FileType, PathSpec } from '../../types.ts'
 import { ZERO_CHUNK_SIZE } from '../../core/dev/constants.ts'
-import { isFsError } from '../../errors/fs.ts'
+import { isAborting, isFsError } from '../../errors/fs.ts'
 import { closeQuietly, drain, OutputStream, sliceStream } from '../../io/stream.ts'
 import type { SessionState } from '../session/session.ts'
 import { hasAborted, makeAbortError } from '../../utils/abort.ts'
@@ -342,4 +343,41 @@ async function createCounted(
     append,
   )
   return size
+}
+
+/** The stat of the file a redirect opened, as fstat answers it, null when
+ * nothing answers there. Mirrors Python's _stat_of. */
+async function statOf(dispatch: DispatchFn, scope: PathSpec): Promise<FileStat | null> {
+  let stat: unknown
+  try {
+    ;[stat] = await dispatch('stat', scope)
+  } catch (err) {
+    if (isAborting(err)) throw err
+    console.debug(`redirect fstat probe failed at ${scope.rawPath}: ${String(err)}`)
+    return null
+  }
+  return stat instanceof FileStat ? stat : null
+}
+
+/** What fstat answers for the file a `<` or `<>` has just opened: the
+ * file's own stat, wherever the line renames it and after it removes it
+ * (`OpenedStat`). `follow` resolves a path's links, which name the file the
+ * open reached. Mirrors Python's opened_stat. */
+export function openedStat(
+  dispatch: DispatchFn,
+  scope: PathSpec,
+  follow: ((path: string) => string) | null,
+): OpenedStat {
+  let kept: { readonly found: FileStat | null } | null = null
+  const opened: OpenedStat = Object.assign(
+    (): Promise<FileStat | null> =>
+      kept === null ? statOf(dispatch, opened.where) : Promise.resolve(kept.found),
+    {
+      where: PathSpec.fromStrPath(followedTarget(scope, follow)),
+      keep: (found: FileStat | null): void => {
+        kept ??= { found }
+      },
+    },
+  )
+  return opened
 }

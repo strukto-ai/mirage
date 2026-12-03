@@ -26,6 +26,7 @@ import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 
 import type * as FilesModule from '../../../files.ts'
+import { FaultRAM } from '../../../../test-utils.ts'
 
 const seenClocks = vi.hoisted(() => [] as unknown[])
 
@@ -286,4 +287,36 @@ it('cd reads links on the workspace clock', async () => {
   }
   expect(seenClocks.length).toBeGreaterThan(0)
   expect(seenClocks.every((c) => c === clock)).toBe(true)
+})
+
+// Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_cd.py.
+it.each([
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; cd d/e; echo rc=$?',
+    'rc=1\n',
+    'bash: line 1: cd: d/e: Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

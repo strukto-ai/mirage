@@ -7247,6 +7247,17 @@
         },
         {
           "op": "exec",
+          "command": "diff /data/d /out/n; echo rc=$?; diff -r /data/d /out/n; echo rc=$?",
+          "expect": {
+            "value": {
+              "exit_code": 0,
+              "stdout": "Only in /out/n: c.txt\nOnly in /data/d: sub\nrc=1\nrc=2\n",
+              "stderr": "diff: more than 2 files in scope (walk_limit); narrow the path\n"
+            }
+          }
+        },
+        {
+          "op": "exec",
           "command": "grep -rl a /data/d/sub",
           "expect": {
             "value": {

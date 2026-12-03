@@ -80,7 +80,13 @@ from mirage.errors.fs import walk_refusal
 from mirage.errors.types import WalkLimitError
 from mirage.io.errors import PipeClosed
 from mirage.io.stream import close_quietly, yield_bytes
-from mirage.io.types import ByteSource, ClosedPipe, IOResult, materialize
+from mirage.io.types import (
+    ByteSource,
+    ClosedPipe,
+    IOResult,
+    UnreadableInput,
+    materialize,
+)
 from mirage.rs.scan import scanned
 from mirage.runtime.types import DispatchFn, ShellFn
 from mirage.shell.bytes import decode_text, encode_text, text_view
@@ -358,9 +364,10 @@ def parse_flags(fl: FlagView) -> RgFlags:
         )
         == "max_columns_preview",
         null=fl.as_bool("null"),
-        null_data=fl.as_bool("null_data"),
-        crlf=_last(fl, "crlf", "no_crlf") == "crlf"
-        and not fl.as_bool("null_data"),
+        # One line terminator, the last of the three typed: NUL, CRLF
+        # or LF (ripgrep 14.1.1).
+        null_data=_last(fl, "null_data", "crlf", "no_crlf") == "null_data",
+        crlf=_last(fl, "null_data", "crlf", "no_crlf") == "crlf",
         multiline=_last(fl, "multiline", "no_multiline", "stop_on_nonmatch")
         == "multiline",
         stats=_last(fl, "stats", "no_stats") == "stats",
@@ -650,6 +657,10 @@ async def rg_generic(
     Returns:
         tuple[ByteSource | None, IOResult]: Output stream and exit metadata.
     """
+    # ripgrep reads stdin through Rust's stdio, which takes a descriptor
+    # no read can use (`<&-`, `0<&1`) for one at its end.
+    if isinstance(stdin, UnreadableInput):
+        stdin = b""
     # Every `-` operand reads stdin through one cursor, as grep's do. With
     # no operand typed, the implicit one below is stdin's sole reader, so a
     # search that stops early closes the input.

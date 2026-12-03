@@ -67,6 +67,17 @@ def test_strtod_reads_the_longest_number_at_the_front(text, consumed):
         ("1e400", math.inf),
         ("-inf", -math.inf),
         ("Infinity", math.inf),
+        # A zero mantissa, one below the smallest subnormal, ties to even
+        # either way, one bit past a tie, a subnormal tie, and a carry past
+        # the largest double.
+        ("0x0p5", 0.0),
+        ("0x1p-1080", 0.0),
+        ("0x1.00000000000008p0", 1.0),
+        ("0x1.00000000000018p0", 1.0000000000000004),
+        ("0x1.000000000000081p0", 1.0000000000000002),
+        ("0x1.8p-1074", 1e-323),
+        ("0x3p-1075", 1e-323),
+        ("0x1.fffffffffffff8p1023", math.inf),
     ],
 )
 def test_strtod_double_rounds_once_to_the_nearest_double(text, value):

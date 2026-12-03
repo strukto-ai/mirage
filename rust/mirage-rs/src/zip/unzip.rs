@@ -24,6 +24,8 @@ const CORRUPT: &str = "error [{}]:  start of central directory not found;
 const REPLACE: &str = "replace {}? [y]es, [n]o, [A]ll, [N]one, [r]ename: ";
 const REPLACE_EOF: &str = " NULL\n(EOF or read error, treating as \"[N]one\" ...)\n";
 const SKIPPED_DOTDOT: &str = "warning:  skipped \"../\" path component(s) in {}\n";
+/// An archive name that stands there but will not open, and why.
+const CANNOT_OPEN: &str = "error:  cannot open zipfile [ {} ]\n        {}\n";
 const NO_ARCHIVE_EXIT: i32 = 9;
 const CORRUPT_EXIT: i32 = 3;
 const WARN_EXIT: i32 = 1;
@@ -534,9 +536,11 @@ fn tell(host: &Host, stdout: bool, text: &[u8]) {
 
 /// Fill the archive's spool from the name as typed, or with `.zip` or
 /// `.ZIP` added, read as the operand is, when nothing, or a directory,
-/// stands there; the name that opened and its size. None when no name
-/// opened; a failure of another kind is the host's.
-async fn open(host: &Host, typed: &[u8]) -> Result<(Vec<u8>, u64), Option<Vec<u8>>> {
+/// stands there; the name that opened and its size. A name that stands
+/// there but will not open is said, on the channel the run reports on,
+/// as Info-ZIP does, and the next is tried. None when no name opened; a
+/// failure the host words itself ends the search.
+async fn open(host: &Host, typed: &[u8], stdout: bool) -> Result<(Vec<u8>, u64), Option<Vec<u8>>> {
     for (at, suffix) in [&b""[..], b".zip", b".ZIP"].into_iter().enumerate() {
         let name = [typed, suffix].concat();
         let opening = if at == 0 {
@@ -550,9 +554,14 @@ async fn open(host: &Host, typed: &[u8]) -> Result<(Vec<u8>, u64), Option<Vec<u8
         if !failed(&reply) {
             return Ok((name, reply.size));
         }
-        if !reply.names(&["ENOENT", "ENOTDIR", "EISDIR"]) {
+        if reply.names(&["ENOENT", "ENOTDIR", "EISDIR"]) {
+            continue;
+        }
+        if reply.errno.is_none() {
             return Err(Some(read_failure(&name, &reply)));
         }
+        let why = failure_text(&reply);
+        tell(host, stdout, &say(CANNOT_OPEN, &[&name, &why]));
     }
     Err(None)
 }
@@ -572,7 +581,7 @@ impl Config {
 pub(super) async fn run(host: Host, mut config: Config) -> i32 {
     let (archive_line, stdout) = config.report();
     let typed = config.archive.clone();
-    let size = match open(&host, &typed).await {
+    let size = match open(&host, &typed, stdout).await {
         Ok((name, size)) => {
             config.archive = name;
             size
@@ -815,10 +824,10 @@ async fn mode(run: &mut Run<'_>, directory: &Directory, warning: Vec<u8>) -> i32
     if !config.p {
         return extract(run, &selected, status, &cautions, &opened).await;
     }
-    run.host.warn(&cautions);
     for entry in selected.iter().filter(|e| !e.is_dir()) {
         pipe(run, entry).await;
     }
+    run.host.warn(&cautions);
     status
 }
 
@@ -1138,7 +1147,6 @@ async fn extract(
             return CHECKDIR_EXIT;
         }
     }
-    host.warn(cautions);
     let mut dirs: Vec<(Vec<u8>, &Entry)> = Vec::new();
     for entry in selected {
         if let Some(text) = run.misplaced(entry).await {
@@ -1315,6 +1323,7 @@ async fn extract(
     for (path, entry) in dirs {
         restamp(host, &path, entry).await;
     }
+    host.warn(cautions);
     if state.create_failed {
         CREATE_EXIT
     } else if state.checkdir_failed {

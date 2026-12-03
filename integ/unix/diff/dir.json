@@ -1,0 +1,199 @@
+{
+  "cases": [
+    {
+      "id": "diff_stdin_dir_beside_a_file",
+      "seq": 31200017,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfsd && printf 'x\\n' > /data/dfsd.f && diff - /data/dfsd.f < /data/dfsd; echo rc=$?; rm -rf /data/dfsd /data/dfsd.f",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "diff: -/dfsd.f: No such file or directory\n"
+      }
+    },
+    {
+      "id": "diff_stdin_dir_beside_a_dir",
+      "seq": 31200018,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfsd && diff - /data/dfsd < /data/dfsd; echo rc=$?; rm -rf /data/dfsd",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_stdin_dir_beside_a_missing_name",
+      "seq": 31200019,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfsd && diff - /data/dfsd.nope < /data/dfsd; echo rc=$?; rm -rf /data/dfsd /data/dfsd.nope",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "diff: /data/dfsd.nope: No such file or directory\n"
+      }
+    },
+    {
+      "id": "diff_stdin_dir_is_the_same_dir",
+      "seq": 31200044,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && diff - /data/dfid < /data/dfid; echo rc=$?; rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_same_dir_then_stdin_dir",
+      "seq": 31200045,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && diff /data/dfid - < /data/dfid; echo rc=$?; rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_stdin_dir_same_through_a_relative_name",
+      "seq": 31200046,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "( mkdir -p /data/dfid && cd /data && diff - dfid < dfid; echo rc=$? ); rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_stdin_dir_same_through_a_link",
+      "seq": 31200047,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && ln -sfn /data/dfid /data/dfil && diff - /data/dfil < /data/dfid; echo rc=$?; rm -rf /data/dfid /data/dfil",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_stdin_from_a_link_same_dir",
+      "seq": 31200048,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && ln -sfn /data/dfid /data/dfil && diff - /data/dfid < /data/dfil; echo rc=$?; rm -rf /data/dfid /data/dfil",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_exec_stdin_dir_is_the_same_dir",
+      "seq": 31200049,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "( mkdir -p /data/dfid && exec < /data/dfid; diff - /data/dfid; echo rc=$? ); rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dev_stdin_dir_is_the_same_dir",
+      "seq": 31200050,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && diff /dev/stdin /data/dfid < /data/dfid; echo rc=$?; rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dev_stdin_dir_against_another_dir",
+      "seq": 31200051,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfia /data/dfib && printf 'y\\n' > /data/dfia/a && printf 'x\\n' > /data/dfib/a && touch /data/dfib/b && diff /dev/stdin /data/dfib < /data/dfia; echo rc=$?; rm -rf /data/dfia /data/dfib",
+      "expect": {
+        "exit": 0,
+        "stdout": "diff /dev/stdin/a /data/dfib/a\n1c1\n< y\n---\n> x\nOnly in /data/dfib: b\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "diff_dev_stdin_dir_beside_a_file",
+      "seq": 31200052,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "mkdir -p /data/dfid && printf 'x\\n' > /data/dfid.f && diff /dev/stdin /data/dfid.f < /data/dfid; echo rc=$?; rm -rf /data/dfid /data/dfid.f",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=2\n",
+        "stderr": "diff: /dev/stdin/dfid.f: No such file or directory\n"
+      }
+    },
+    {
+      "id": "diff_dup_of_an_exec_dir_is_the_same_dir",
+      "seq": 31200077,
+      "targets": [
+        "ram",
+        "opfs",
+        "disk"
+      ],
+      "command": "( mkdir -p /data/dfid && exec 3< /data/dfid; diff - /data/dfid <&3; echo rc=$? ); rm -rf /data/dfid",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

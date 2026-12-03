@@ -152,7 +152,9 @@ export const SPECS: Record<string, CommandSpec> = {
       new Argument(['-i', '--input-range'], { action: 'append' }),
       new Argument(['-o', '--output'], { action: 'append', type: 'path' }),
       new Argument('--random-source', { action: 'append', type: 'path' }),
-      PATHS_OPERAND,
+      // -e makes every operand a line to shuffle, wherever it sits, so those
+      // are words rather than files (coreutils 9.7).
+      new Argument('paths', { metavar: '', type: 'path', nargs: '*', textWhen: ['--echo'] }),
     ],
   }),
   sort: new CommandSpec({

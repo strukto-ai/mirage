@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { OPERAND_CONDITIONS, READ_FAILURES } from './constants.ts'
-import { errorVirtualPath, fsError, fsStrerror, virtualOf } from './fs.ts'
+import { errorVirtualPath, fsError, fsStrerror, isUnopened, virtualOf } from './fs.ts'
 import { posixPhrase } from './posix.ts'
 import { encodeText } from '../shell/bytes.ts'
 import { dropTrailingSegments, respellOne } from '../utils/path.ts'
@@ -65,6 +65,7 @@ const CANNOT_OPEN = 'cannot open {quoted} for reading: {strerror}'
 export const FAILURE_WORDING: ReadonlyMap<string, readonly [string | null, string | null]> =
   new Map([
     ['csplit', [CANNOT_OPEN, null]],
+    ['date', [null, '{shown}: read error: {strerror}']],
     ['du', ['cannot access {quoted}: {strerror}', null]],
     ['find', ['{quoted}: {strerror}', '{quoted}: {strerror}']],
     ['fmt', [CANNOT_OPEN, null]],
@@ -95,7 +96,79 @@ export const FAILURE_WORDING: ReadonlyMap<string, readonly [string | null, strin
     ],
     ['tsort', [null, '{shown}: read error: {strerror}']],
     ['uniq', [null, 'error reading {quoted}: {strerror}']],
+    // xxd opened the name, so its failed read is perror's bare line.
+    ['xxd', [null, '{strerror}']],
   ])
+
+// How a command names standard input when a read of it fails, where that is
+// not `-`: coreutils' quoted `standard input` and grep's label (coreutils
+// 9.7, grep 3.11). Mirrors Python's STDIN_READ_NAMES.
+export const STDIN_READ_NAMES: ReadonlyMap<string, string> = new Map([
+  ['grep', '(standard input)'],
+  ['head', 'standard input'],
+  ['od', 'standard input'],
+  ['tac', 'standard input'],
+  ['tail', 'standard input'],
+])
+
+// What a command says when the standard input it read was never open
+// (`<&-`): it closes the descriptor once done with it, and that close fails
+// too. cat and fmt name the step, the rest the input (coreutils 9.7); a
+// command missing here does not close what it read. Mirrors Python's
+// CLOSED_STDIN_NAMES.
+const CLOSED_STDIN_NAMES: ReadonlyMap<string, string> = new Map([
+  ['b2sum', 'standard input'],
+  ['cat', 'closing standard input'],
+  ['cksum', 'standard input'],
+  ['cut', '-'],
+  ['expand', '-'],
+  ['fmt', 'closing standard input'],
+  ['fold', '-'],
+  ['head', '-'],
+  ['md5sum', 'standard input'],
+  ['nl', '-'],
+  ['od', 'standard input'],
+  ['paste', '-'],
+  ['sha1sum', 'standard input'],
+  ['sha224sum', 'standard input'],
+  ['sha256sum', 'standard input'],
+  ['sha384sum', 'standard input'],
+  ['sha512sum', 'standard input'],
+  ['sum', 'standard input'],
+  ['tac', '-'],
+  ['tail', '-'],
+  ['tee', 'standard input'],
+  ['unexpand', '-'],
+  ['wc', '-'],
+])
+
+/** The line a command prints when closing the standard input it read fails
+ * because none was open, null for one that never closes it. Mirrors Python's
+ * closed_stdin_line. */
+export function closedStdinLine(cmdName: string): Uint8Array | null {
+  const name = CLOSED_STDIN_NAMES.get(cmdName)
+  if (name === undefined) return null
+  return encodeText(`${cmdName}: ${name}: ${posixPhrase('EBADF')}\n`)
+}
+
+// How a command names the fstat it takes of standard input before reading
+// it, which is the step that fails when none was open (`<&-`) (coreutils
+// 9.7). Mirrors Python's UNOPENED_STEPS.
+const UNOPENED_STEPS: ReadonlyMap<string, string> = new Map([['tail', 'cannot fstat']])
+
+// The commands whose failed read of standard input keeps their wording with
+// the name `-` (`uniq: error reading '-'`), and rev, which opens `-` as a
+// name (`rev: cannot open -`). Mirrors Python's _WORDS_DASH.
+const WORDS_DASH: ReadonlySet<string> = new Set(['rev', 'tsort', 'uniq', 'xxd'])
+
+// The commands that read nothing but standard input, so a failed read of it
+// names no operand and takes the reference line whole (coreutils 9.7).
+// Mirrors Python's _STDIN_ONLY_STEPS.
+const STDIN_ONLY_STEPS: ReadonlyMap<string, string> = new Map([
+  ['numfmt', 'error reading input'],
+  ['tee', 'read error'],
+  ['tr', 'read error'],
+])
 
 // wc and du vet every name the way their --files0-from reader does, and
 // refuse an empty one in these words before any open could answer ENOENT
@@ -109,7 +182,7 @@ const VETS_EMPTY_NAMES: ReadonlySet<string> = new Set(['du', 'wc'])
 // one a command prints when it closes a stdin it could not read.
 function stepWording(cmdName: string, label: string, code: string | undefined): string | null {
   const wording = FAILURE_WORDING.get(cmdName)
-  if (wording === undefined || label === '-') return null
+  if (wording === undefined || (label === '-' && !WORDS_DASH.has(cmdName))) return null
   return code !== undefined && READ_FAILURES.has(code) ? wording[1] : wording[0]
 }
 
@@ -125,9 +198,18 @@ export function fsErrorLine(
   err: unknown,
 ): string {
   const code = (err as { code?: string }).code
-  const typed = virtualOf(path)
-  if (typed === '' && VETS_EMPTY_NAMES.has(cmdName)) return `${cmdName}: ${ZERO_LENGTH_NAME}\n`
+  let typed = virtualOf(path)
   const strerror = fsStrerror(err)
+  if (typed === '-' && code !== undefined && READ_FAILURES.has(code)) {
+    const step = STDIN_ONLY_STEPS.get(cmdName)
+    if (step !== undefined && strerror !== null) return `${cmdName}: ${step}: ${strerror}\n`
+    typed = STDIN_READ_NAMES.get(cmdName) ?? typed
+    const unopened = UNOPENED_STEPS.get(cmdName)
+    if (unopened !== undefined && strerror !== null && isUnopened(err)) {
+      return `${cmdName}: ${unopened} ${shellQuoteAlways(typed)}: ${strerror}\n`
+    }
+  }
+  if (typed === '' && VETS_EMPTY_NAMES.has(cmdName)) return `${cmdName}: ${ZERO_LENGTH_NAME}\n`
   const template = stepWording(cmdName, typed, code)
   if (template !== null && strerror !== null) {
     // One pass, so a name that spells a placeholder is never substituted.
@@ -188,7 +270,12 @@ export function formatFsError(
 ): Uint8Array {
   const strerror = fsStrerror(err)
   const vpath = errorVirtualPath(err)
-  const spelled = paths?.find((p) => p.virtual === vpath)?.rawPath ?? vpath
+  // An entry below an operand, which a recursive command met, is named as
+  // that operand typed plus the rest, the way GNU builds the name.
+  const below = paths?.find((p) => vpath.startsWith(`${rstripSlash(p.virtual)}/`))
+  const spelled =
+    paths?.find((p) => p.virtual === vpath)?.rawPath ??
+    (below === undefined ? vpath : respellOne(vpath, below.virtual, below.rawPath))
   let line: string
   if (strerror !== null) {
     line = fsErrorLine(cmdName, spelled, err)

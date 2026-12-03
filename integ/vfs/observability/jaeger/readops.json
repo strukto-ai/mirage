@@ -139,7 +139,7 @@
       "command": "file /j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json",
       "expect": {
         "exit": 0,
-        "stdout": "/j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json: json\n",
+        "stdout": "/j/services/checkout-api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1.json: JSON text data\n",
         "stderr": ""
       }
     },

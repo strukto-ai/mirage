@@ -22,16 +22,15 @@ import { abortable, hasAborted } from '../../../utils/abort.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
 import {
   FileType,
+  PathSpec,
   type FileStat,
   type JsonValue,
-  type PathSpec,
   type ReadStreamFn,
   type StatFn,
 } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
 import type { SessionProcesses } from '../../../execution/process/session.ts'
-import { enoent, fsStrerror, isEisdir, isFsError } from '../../../errors/fs.ts'
-import { READ_FAILURES } from '../../../errors/constants.ts'
+import { enoent, fsStrerror, isEisdir, isFsError, isReadFailure } from '../../../errors/fs.ts'
 import { shellQuote } from '../../../utils/quote.ts'
 import { operandLines, reportFsError, say, splitOpened } from '../utils/operands.ts'
 import type { DispatchFn } from '../../../runtime/types.ts'
@@ -41,6 +40,7 @@ import { encodeText } from '../../../shell/bytes.ts'
 import { posixPhrase } from '../../../errors/posix.ts'
 import { revisionFor } from '../../../observe/context.ts'
 import { dispatchOf } from '../utils/links.ts'
+import { STDIN_HEADER_NAME } from '../utils/constants.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { refused, scan } from '../../../rs/scan.ts'
 import { openStream, closeStream } from '../../../rs/stream.ts'
@@ -98,6 +98,20 @@ function countsOf(value: JsonValue | undefined): [number | null, number | null] 
     throw new Error(`tail: mirage-rs read a count as ${JSON.stringify(value)}`)
   }
   return value.from_start === true ? [null, value.count] : [value.count, null]
+}
+
+// Whether a read that fails after its operand opened ends tail. GNU tail
+// reads what it prints in one pass under a byte count, from either end, and
+// under -n +1 (or +0), which skips nothing; a read that fails in that pass
+// exits 1 at once, so no later operand opens and nothing is followed. A count
+// of lines from the end, or of lines to skip, reports the failure and goes on
+// to the next operand. Mirrors Python's `_read_ends`.
+function readEnds(counts: TailCounts): boolean {
+  return (
+    counts.byteCount !== null ||
+    counts.fromByte !== null ||
+    (counts.fromLine !== null && counts.fromLine <= 1)
+  )
 }
 
 // Say a follow-time diagnostic on the result. A following tail's stdout is a
@@ -443,6 +457,7 @@ async function* tailMulti(
   unread: ReadonlyMap<string, string>,
   io: IOResult,
   selected = false,
+  ends = false,
 ): AsyncIterable<Uint8Array> {
   const said = operandLines(paths, unread)
   let printed = 0
@@ -476,11 +491,16 @@ async function* tailMulti(
         printed++
       } catch (err) {
         if (!isFsError(err)) throw err
-        const code = (err as { code?: string }).code
         await reportFsError(io, 'tail', p, err)
-        if (pending !== null && code !== undefined && READ_FAILURES.has(code)) {
+        if (pending !== null && isReadFailure(err)) {
           yield pending
           printed++
+        }
+        // A read error in a one-pass print ends tail (readEnds), the later
+        // operands unsaid.
+        if (ends && isReadFailure(err)) {
+          said.clear()
+          return
         }
       } finally {
         await closeQuietly(source)
@@ -510,7 +530,12 @@ async function* tailMulti(
 // printed as it is read, so a count from the end reads only the end where
 // the backend reads windows; the polls go on from where it ended. Its first
 // bytes are the open: a read that fails before them is a failed open, and
-// one that fails later is reported and the file dropped the same way. A poll
+// one that fails later is reported and the file dropped the same way. A read
+// error (READ_FAILURES) is not a failed open, since the operand opened: its
+// header prints, and under readEnds it ends tail there, exit 1, nothing
+// followed. The first print goes in operand order, each operand's stderr lines
+// (`notes`, by index in `order`, where an operand that did not open is its
+// line) said at its turn, as GNU's first pass says them. A poll
 // reads only the bytes past where the last one ended where the backend reads
 // windows. Elsewhere it reads the file whole, as a stream that skips what was
 // shown and prints the rest as it comes, so it holds a chunk rather than the
@@ -523,6 +548,9 @@ async function* tailMulti(
 // printed once and never followed: POSIX has tail ignore -f on a pipe, and
 // GNU extends that to every `-` operand; a line that named nothing else has
 // nothing left to wait for, so it ends there, without `no files remaining`.
+// A standard input whose read fails (a directory) cannot be followed either,
+// and GNU says so (`cannot follow end of this type of file`), then ends with
+// `no files remaining` when nothing else is left.
 // An unread operand (a directory) prints its header and is not followed.
 // One file followed by descriptor, under a count of lines from the end, is
 // asked of the mount's `follow` first: a mount that is told about new lines
@@ -531,8 +559,9 @@ async function* tailMulti(
 // not read again on each poll and the two meet at one point; a line with a
 // --pid polls, since only a poll can look for the process.
 async function* follow(
-  paths: readonly PathSpec[],
+  order: readonly (PathSpec | string)[],
   pending: readonly [PathSpec, string][],
+  notes: ReadonlyMap<number, string>,
   firstPrint: (p: PathSpec, box: { end: number }) => AsyncGenerator<Uint8Array>,
   pollStream: ReadStreamFn,
   stat: StatFn,
@@ -544,6 +573,7 @@ async function* follow(
   signal: AbortSignal | undefined,
   unread: ReadonlySet<string>,
   onlyStdin: boolean,
+  ends: boolean,
   followLines: number | null = null,
   followOp?: (
     p: PathSpec,
@@ -555,17 +585,46 @@ async function* follow(
   const writer = flags.pid === 0 ? null : flags.pid
   const positions = new Map<number, number>()
   let added: AsyncIterable<Uint8Array> | null = null
-  const active: [number, PathSpec][] = paths.map((p, i) => [i, p])
+  const active: [number, PathSpec][] = []
+  order.forEach((p, i) => {
+    if (typeof p !== 'string') active.push([i, p])
+  })
+  const opened = active.length
   const waiting: [number, PathSpec, string][] = pending.map(([p, how], i) => [
-    paths.length + i,
+    order.length + i,
     p,
     how,
   ])
+  const unsaid = new Map(notes)
   let last: number | null = null
-  const lost = async (entry: [number, PathSpec], err: unknown): Promise<void> => {
+  let gaveUp = false
+  const tell = (slot: number): void => {
+    const line = unsaid.get(slot)
+    if (line === undefined) return
+    unsaid.delete(slot)
+    note(io, line)
+  }
+  // A failed open is waited for under --retry; a read error ends tail under
+  // readEnds, and a standard input that cannot be read cannot be followed.
+  // True when tail ends here.
+  const dropped = async (entry: [number, PathSpec], err: unknown): Promise<boolean> => {
     await reportFsError(io, 'tail', entry[1], err)
     active.splice(active.indexOf(entry), 1)
-    if (flags.retry) waiting.push([entry[0], entry[1], APPEARED])
+    if (isReadFailure(err) && ends) {
+      unsaid.clear()
+      return true
+    }
+    if (isReadFailure(err) && isStdin(entry[1])) {
+      gaveUp = true
+      note(
+        io,
+        `tail: ${shellQuote(STDIN_HEADER_NAME)}: cannot follow end of this type of file` +
+          (flags.retry ? '\n' : '; giving up on this name\n'),
+      )
+    } else if (flags.retry) {
+      waiting.push([entry[0], entry[1], APPEARED])
+    }
+    return false
   }
   // A path that went away, whether its stat failed or the read right after it
   // did (a rotation between the two). Only name-following notices; under a
@@ -585,22 +644,30 @@ async function* follow(
     if (flags.retry) waiting.push([slot, p, APPEARED])
   }
   try {
-    for (const entry of [...active]) {
-      const [slot, p] = entry
+    for (const [slot, p] of order.entries()) {
+      if (typeof p === 'string') {
+        tell(slot)
+        continue
+      }
+      const entry = active.find(([s]) => s === slot)
+      if (entry === undefined) continue
       if (unread.has(p.rawPath)) {
         if (showHeaders) yield operandHeader(p, last !== null)
         last = slot
         active.splice(active.indexOf(entry), 1)
+        tell(slot)
         continue
       }
       const box = { end: 0 }
       let printed: AsyncGenerator<Uint8Array> | null = null
       let head: IteratorResult<Uint8Array> | null = null
+      let failed = false
+      let failure: unknown = null
       try {
         if (
           followOp !== undefined &&
           followLines !== null &&
-          paths.length === 1 &&
+          opened === 1 &&
           pending.length === 0 &&
           !flags.byName &&
           writer === null &&
@@ -618,16 +685,28 @@ async function* follow(
         added = null
         await printed?.return(undefined)
         if (!isFsError(err)) throw err
+        failed = true
+        failure = err
+      }
+      if (failed && !isReadFailure(failure)) {
         // There is no handle to hold, so this first read is the open: one
         // that fails after the operand's stat passed is GNU's failed open,
         // reported the way the stat's failure would have been, and under
         // --retry waited for like a file that was never there (this is the
         // initial open that a descriptor follow's --retry covers).
-        await lost(entry, err)
+        await dropped(entry, failure)
         continue
       }
       const header = showHeaders ? operandHeader(p, last !== null) : null
       last = slot
+      if (failed) {
+        // A read error: the operand opened, so its header prints, after the
+        // report, as a reader may stop at the header.
+        const stop = await dropped(entry, failure)
+        if (header !== null) yield header
+        if (stop) return
+        continue
+      }
       if (printed === null) {
         if (header !== null) yield header
         continue
@@ -640,7 +719,7 @@ async function* follow(
         for await (const chunk of printed) yield chunk
       } catch (err) {
         if (!isFsError(err)) throw err
-        await lost(entry, err)
+        if (await dropped(entry, err)) return
         continue
       } finally {
         await printed.return(undefined)
@@ -670,9 +749,13 @@ async function* follow(
     // the print ends, a reader that stops early included; it may be
     // waiting for the next line, so the close is not waited on.
     if (added !== null) void closeQuietly(added as AsyncIterableIterator<Uint8Array>)
+    // A reader that stopped early still gets the lines it did not reach, as
+    // tailMulti says them.
+    if (unsaid.size > 0) note(io, [...unsaid.values()].join(''))
   }
   for (const entry of active.filter(([, p]) => isStdin(p))) active.splice(active.indexOf(entry), 1)
-  if (onlyStdin) return
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- dropped sets it during the first pass
+  if (onlyStdin && !gaveUp) return
   let gone = false
   let idle = true
   while ((active.length > 0 || waiting.length > 0) && !hasAborted(signal)) {
@@ -776,15 +859,17 @@ function writerRuns(processes: SessionProcesses | undefined, pid: number): boole
 // followed. Without --retry that is `giving up on this name`; with it
 // GNU drops the suffix, and under --follow=name keeps polling the name
 // until something tailable replaces it, announced as `has become
-// accessible` rather than the `has appeared` a missing file gets.
+// accessible` rather than the `has appeared` a missing file gets. Answers the
+// operands --retry waits for, each with its notice, and the line each given-up
+// operand adds after its own, by its spelling.
 async function unfollowable(
   paths: readonly PathSpec[],
   opened: ReadonlySet<string>,
   stat: StatFn,
   flags: FollowFlags,
-  io: IOResult,
-): Promise<[PathSpec, string][]> {
+): Promise<[[PathSpec, string][], Map<string, string>]> {
   const pending: [PathSpec, string][] = []
+  const refusals = new Map<string, string>()
   for (const p of paths) {
     if (opened.has(p.virtual)) continue
     let isDir: boolean
@@ -799,15 +884,15 @@ async function unfollowable(
       isDir = true
     }
     if (!isDir) continue
-    const line = `tail: ${p.rawPath}: cannot follow end of this type of file`
+    const line = `tail: ${shellQuote(p.rawPath)}: cannot follow end of this type of file`
     if (!flags.retry) {
-      note(io, `${line}; giving up on this name\n`)
+      refusals.set(p.rawPath, `${line}; giving up on this name\n`)
       continue
     }
-    note(io, `${line}\n`)
+    refusals.set(p.rawPath, `${line}\n`)
     if (flags.byName) pending.push([p, ACCESSIBLE])
   }
-  return pending
+  return [pending, refusals]
 }
 
 const RETRY_IGNORED = 'tail: warning: --retry ignored; --retry is useful only when following\n'
@@ -941,20 +1026,51 @@ export async function tailGeneric(
   ) {
     return [null, new IOResult({ stderr: warnings === '' ? null : encodeText(warnings) })]
   }
-  if (paths.length > 0) {
-    const showHeaders = showsHeaders(vFlag, qFlag, paths.length)
-    const [order, unreadLines] = await splitOpened(paths, stat, 'tail')
-    const opened = order.filter((p): p is PathSpec => typeof p !== 'string')
+  // A follow of the input nobody named is one of `-`: a directory there is
+  // given up on as a named one is.
+  const operands = following.follow && paths.length === 0 ? [PathSpec.fromStrPath('-')] : paths
+  if (operands.length > 0) {
+    const showHeaders = showsHeaders(vFlag, qFlag, operands.length)
+    const [split, unreadLines] = await splitOpened(operands, stat, 'tail')
     const unread = new Set(unreadLines.keys())
-    const err =
-      following.follow || opened.length === 0
-        ? [...operandLines(order, unreadLines).values()].join('')
-        : ''
+    const ends = readEnds(counts)
+    const stop = split.findIndex((p) => typeof p !== 'string' && unread.has(p.rawPath))
+    const cut = ends && stop >= 0
+    const order = cut ? split.slice(0, stop + 1) : split
+    const followed = following.follow && !cut
+    const opened = order.filter((p): p is PathSpec => typeof p !== 'string')
+    const readable = opened.filter((p) => !unread.has(p.rawPath))
+    const notes = operandLines(order, unreadLines)
+    let pending: [PathSpec, string][] = []
+    if (followed) {
+      const [waits, refusals] = await unfollowable(
+        operands,
+        new Set(readable.map((p) => p.virtual)),
+        stat,
+        following,
+      )
+      pending = waits
+      order.forEach((p, i) => {
+        const refusal = typeof p === 'string' ? undefined : refusals.get(p.rawPath)
+        if (refusal !== undefined) notes.set(i, (notes.get(i) ?? '') + refusal)
+      })
+    }
+    const stalled =
+      followed &&
+      readable.length === 0 &&
+      pending.length === 0 &&
+      !(showHeaders && opened.length > 0)
+    const err = stalled || opened.length === 0 ? [...notes.values()].join('') : ''
     const io = new IOResult({
-      exitCode: err === '' && opened.length === order.length && unread.size === 0 ? 0 : 1,
+      exitCode: notes.size > 0 ? 1 : 0,
       stderr: warnings + err === '' ? null : encodeText(warnings + err),
     })
-    if (!following.follow) {
+    if (stalled) {
+      note(io, 'tail: no files remaining\n')
+      io.exitCode = 1
+      return [null, io]
+    }
+    if (!followed) {
       if (opened.length === 0) return [null, io]
       return [
         tailMulti(
@@ -965,22 +1081,10 @@ export async function tailGeneric(
           unreadLines,
           io,
           true,
+          ends,
         ),
         io,
       ]
-    }
-    const readable = opened.filter((p) => !unread.has(p.rawPath))
-    const pending = await unfollowable(
-      paths,
-      new Set(readable.map((p) => p.virtual)),
-      stat,
-      following,
-      io,
-    )
-    if (readable.length === 0 && pending.length === 0 && !(showHeaders && opened.length > 0)) {
-      note(io, 'tail: no files remaining\n')
-      io.exitCode = 1
-      return [null, io]
     }
     // The first print reads like any other tail; the polls ask the dispatcher
     // for what the backend holds now, past the file cache and past the
@@ -1001,9 +1105,10 @@ export async function tailGeneric(
                 : (p: PathSpec, offset: number, size: number | null) =>
                     polledWindow(dispatch, p, offset, size),
           }
-    const followed = follow(
-      opened,
+    const polls = follow(
+      order,
       pending,
+      notes,
       (p, box) => tailFile(p, first, stat, readRange, undefined, counts, box),
       polled.stream,
       polled.stat,
@@ -1014,12 +1119,13 @@ export async function tailGeneric(
       io,
       ctx.signal,
       unread,
-      paths.every((p) => isStdin(p)),
+      operands.every((p) => isStdin(p)),
+      ends,
       fromEnd ? n : null,
       followOp,
       ctx.processes,
     )
-    return [new OutputStream(followed, () => closeQuietly(followed), false, true), io]
+    return [new OutputStream(polls, () => closeQuietly(polls), false, true), io]
   }
 
   async function* output(): AsyncIterable<Uint8Array> {

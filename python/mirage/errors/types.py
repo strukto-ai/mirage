@@ -227,7 +227,13 @@ class StaleWriteError(OSError):
 class BadDescriptorError(OSError):
     """EBADF: a read from a descriptor that is closed or open for
     writing only, which is what ``cat 0<&1`` and ``cat <&-`` attempt.
+
+    Attributes:
+        unopened (bool): no descriptor was open at all (``<&-``), so the
+            fstat a command takes of it before reading failed first.
     """
+
+    unopened: bool = False
 
 
 class DotWalkError(OSError):

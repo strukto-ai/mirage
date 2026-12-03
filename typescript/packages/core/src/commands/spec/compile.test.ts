@@ -208,3 +208,31 @@ describe('expandTableLong', () => {
     expect(expandTableLong([['--apricot', '--apron']], '--apr')).toEqual(['--apricot'])
   })
 })
+
+// Each declaration the grammar cannot read is refused when the spec compiles,
+// naming what is wrong with it, before any line is parsed.
+it.each([
+  [[new Argument(['name', '--name'])], /cannot mix a positional name and option spellings/],
+  [[new Argument('--flag', { type: 'bool' })], /expressed with action='store_true'/],
+  [[new Argument('--value', { nargs: 0 })], /nargs must be a positive integer/],
+  [[new Argument('--value', { nargs: 1.5 })], /nargs must be a positive integer/],
+  [[new Argument('--pair', { valueTypes: ['str', 'str'] })], /valueTypes supports named/],
+  [[new Argument('--value', { nargs: '*' })], /option nargs must be a fixed count/],
+  [
+    [new Argument('--rest', { nargs: 'REMAINDER', action: 'append' })],
+    /a REMAINDER option stores its words as text/,
+  ],
+  [[new Argument('--color', { attachedOnly: true })], /attachedOnly requires nargs \?/],
+  [[new Argument('--from', { providedBy: ['-x'] })], /require a positional argument/],
+  [[new Argument(['first', 'second'])], /takes exactly one name/],
+  [[new Argument('path'), new Argument('path')], /duplicate positional argument 'path'/],
+  [[new Argument('path', { nargs: '?', default: '.' })], /positional defaults/],
+  [[new Argument('pair', { nargs: 2, valueTypes: ['str', 'str'] })], /requires option spellings/],
+  [[new Argument('path', { required: true })], /positional arity uses nargs/],
+  [[new Argument('path', { action: 'append' })], /requires action store/],
+  [[new Argument('path', { env: 'PATH' })], /option settings require option spellings/],
+  [[new Argument('path', { shortValue: false })], /option settings require option spellings/],
+  [[new Argument('files', { nargs: '*' }), new Argument('target')], /must be last/],
+])('refuses a declaration it cannot read: %s', (args, message) => {
+  expect(() => compileSpec(new CommandSpec({ arguments: args }))).toThrow(message)
+})

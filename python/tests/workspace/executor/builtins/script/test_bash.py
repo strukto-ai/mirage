@@ -1,9 +1,9 @@
 import pytest
 
-from mirage.types import MountMode
+from mirage import MountMode, Workspace
 from mirage.vfs.ram import RAMVFS
-from mirage.workspace import Workspace
 from mirage.workspace.executor.builtins.script import parse_bash_args
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def test_parse_bash_args_file_operand_ends_option_parsing():
@@ -296,3 +296,39 @@ async def test_a_script_on_stdin_reads_a_long_heredoc_body_to_its_end():
         "",
         0,
     )
+
+
+GNU_BASH_REFUSALS = [
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; bash f; echo rc=$?",
+        "rc=126\n",
+        "bash: f: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_BASH_REFUSALS
+)
+async def test_bash_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU bash 5.2 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

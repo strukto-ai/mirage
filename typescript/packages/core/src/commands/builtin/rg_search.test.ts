@@ -18,8 +18,8 @@ import { FlagView } from '../spec/flag_view.ts'
 import type { FlagValue } from '../spec/types.ts'
 import { UsageError } from '../errors.ts'
 import { parseFlags } from './generic/rg.ts'
-import { openRg, streamHaystack } from './rg_stream.ts'
-import { type RgFlags, smartCaseFolds } from './rg_search.ts'
+import { formatTotals, openRg, streamHaystack } from './rg_stream.ts'
+import { type RgFlags, smartCaseFolds, splitFooter, Totals } from './rg_search.ts'
 
 const ENC = new TextEncoder()
 const DEC = new TextDecoder()
@@ -76,6 +76,30 @@ describe('smartCaseFolds', () => {
     ['\u2102|a', false, false],
     ['\u{1d400}', true, false],
     ['\u01c5', true, true],
+    // Escapes name no literal for a Unicode class, and the code point a hex
+    // escape spells otherwise (none past U+10FFFF or from bad digits); a
+    // class name, a group's name and its flags are syntax, a class's leading
+    // ] and an escaped punctuation mark are literals, and a trailing
+    // backslash or an unclosed class or name ends the pattern.
+    ['\\p{Lu}', false, false],
+    ['\\pL', false, false],
+    ['\\x61', false, true],
+    ['\\x{41}', false, false],
+    ['\\x{61}', false, true],
+    ['\\x{110000}a', false, true],
+    ['\\xZZa', false, true],
+    ['\\x{zz', false, false],
+    ['[[:upper:]]', false, false],
+    ['[]A]', false, false],
+    ['[^]a]', false, true],
+    ['(?P<Name>x)', false, true],
+    ['(?<Name>x)', false, true],
+    ['(?i:A)', false, false],
+    ['(?i)a', false, true],
+    ['\\.x', false, true],
+    ['a\\', false, true],
+    ['[a-z', false, true],
+    ['(?P<Name', false, false],
   ])('%s (fixed %s) folds: %s', (pattern, fixed, folds) => {
     expect(smartCaseFolds(pattern, fixed)).toBe(folds)
   })
@@ -233,4 +257,62 @@ describe('encoded haystacks', () => {
     expect(() => flagsOf({ encoding: 'utf16le' })).toThrow(UsageError)
     expect(() => flagsOf({ encoding: 'utf16le' })).toThrow(/unknown encoding: utf16le$/)
   })
+})
+
+function tallied(): Totals {
+  const totals = new Totals()
+  totals.add({ selected: true, matches: 3, matchedLines: 2, searched: 100 }, 10, 0.25)
+  return totals
+}
+
+// A run split over mounts prints one footer for all its runs, so each run's
+// footer is cut off and read back; the --stats block and the --json summary
+// record round trip through the footer rg prints.
+describe('splitFooter', () => {
+  it.each([
+    ['stats', false],
+    ['summary', true],
+  ] as const)('reads back the %s footer it printed', async (kind, summary) => {
+    const body = ENC.encode('x.txt:1:hello\n')
+    const footer = await formatTotals(tallied(), kind, 0.5)
+    const [kept, read] = splitFooter(new Uint8Array([...body, ...footer]), summary)
+    expect(DEC.decode(kept)).toBe('x.txt:1:hello\n')
+    expect([
+      read?.matches,
+      read?.matchedLines,
+      read?.withMatch,
+      read?.searched,
+      read?.printed,
+      read?.bytesSearched,
+    ]).toEqual([3, 2, 1, 1, 10, 100])
+  })
+
+  // Output that ends in no footer, too short to hold one, with a row that is
+  // not the footer's, or with a last record that is not a summary, is kept
+  // whole with no totals.
+  it.each([
+    ['x.txt:1:hello', false],
+    ['one\ntwo\n', false],
+    ['x\n\n3 matches\n2 matched lines\n1 files\n1 a\n1 b\n1 c\n1 d\n1 e\n', false],
+    ['{"type":"end"}\n', true],
+    ['\n', true],
+  ])('keeps %j whole', (text, summary) => {
+    const data = ENC.encode(text)
+    expect(splitFooter(data, summary)).toEqual([data, null])
+  })
+
+  it('merges totals by adding every count', () => {
+    const totals = tallied()
+    totals.merge(tallied())
+    expect([totals.matches, totals.searched, totals.elapsed]).toEqual([6, 2, 0.5])
+  })
+})
+
+// A pattern that is not UTF-8, or one the regex engine refuses, is a usage
+// error in rg's words before any haystack is read.
+it('refuses a pattern that is not UTF-8 or does not parse', async () => {
+  await expect(openRg('\udcff', false, flagsOf({}))).rejects.toThrow(
+    new UsageError('rg: pattern given is not valid UTF-8'),
+  )
+  await expect(openRg('(', false, flagsOf({}))).rejects.toThrow(/^rg: regex parse error/)
 })

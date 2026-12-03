@@ -30,6 +30,7 @@ from mirage.execution.process.config import (
 )
 from mirage.io.async_line_iterator import SharedInput, release_inputs
 from mirage.io.network import NetworkSetting
+from mirage.io.types import UnreadableInput
 from mirage.policy.builtin.output_cap import command_limits_to_json
 from mirage.policy.types import (
     AdmissionRules,
@@ -647,7 +648,9 @@ class SessionState:
     # dropped. `exec_stdin` is the one descriptor an `exec <` opened:
     # every statement after it reads on from where the one before
     # stopped, across lines and into a child shell, which shares it as
-    # bash's fork shares fd 0.
+    # bash's fork shares fd 0. `exec_stdin_unreadable` is what fd 0
+    # gives once an `exec` left it unusable for reading: closed (`exec
+    # <&-`) or open for writing only (`exec 0<&1`).
     # `exec_stdout_input` and `exec_stderr_input` are the read end a
     # stream holds after `exec 1<f` or `exec 1<&0`, which a dup shares
     # the offset of.
@@ -659,7 +662,7 @@ class SessionState:
     exec_stderr_append: bool = False
     exec_stderr_input: SharedInput | None = None
     exec_stdin: SharedInput | None = None
-    exec_stdin_unreadable: bool = False
+    exec_stdin_unreadable: UnreadableInput | None = None
     # What fd 0 holds when it is not its own read end: `CLOSED` after
     # `exec <&-`, a writing stream's identity after `exec 0<&1`, so a
     # later dup from fd 0 copies that (`exec 2<&0` then writes to

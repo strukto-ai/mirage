@@ -69,6 +69,41 @@
         "stdout": "a\nb\nc\n",
         "stderr": "find: -name: tests after actions are not supported\nfind: -name: tests after actions are not supported\n"
       }
+    },
+    {
+      "id": "find_ok_asks_before_each_run",
+      "seq": 16100273,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/fok && printf x > /data/fok/f; printf 'y\\n' | find /data/fok/f -ok echo hi {} \\; 2>&1; printf 'n\\n' | find /data/fok/f -ok echo {} \\; -print 2>&1; echo rc=$?; printf 'Yes\\ny\\n' | find /data/fok/f -okdir pwd \\; -ok echo again {} \\; 2>&1; find /data/fok/f -ok echo {} \\; < /dev/null 2>&1; printf 'y\\nrest\\n' | { find /data/fok/f -ok cat - \\; ; cat; } 2>&1; printf 'y\\n' | find /data/fok/f -ok echo {} \\; 2>/dev/null; find /data/fok -ok echo {} + 2>&1; echo rc=$?; rm -r /data/fok",
+      "expect": {
+        "exit": 0,
+        "stdout": "< echo ... /data/fok/f > ? hi /data/fok/f\n< echo ... /data/fok/f > ? rc=0\n< pwd ... /data/fok/f > ? /data/fok\n< echo ... /data/fok/f > ? again /data/fok/f\n< echo ... /data/fok/f > ? < cat ... /data/fok/f > ? cat: -: Bad file descriptor\ncat: closing standard input: Bad file descriptor\n/data/fok/f\nfind: missing argument to `-ok'\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

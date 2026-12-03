@@ -157,8 +157,8 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-fprint0", action="append"),
             Argument("-fprintf", action="extend", nargs=2),
             Argument("-files0-from", action="append"),
-            # `-exec CMD ARGS... ;` (and `-execdir`) is consumed by the
-            # expression parser,
+            # `-exec CMD ARGS... ;` (and `-execdir`, `-ok`, `-okdir`)
+            # is consumed by the expression parser,
             # never by this spec: the classifier keeps its words as text
             # (`exec_spans`), and there is no argparse shape for an
             # option whose argument is a program.
@@ -210,6 +210,7 @@ SPECS: dict[str, CommandSpec] = {
             Argument("-f", action="store_true"),
             Argument("-i", action="store_true"),
             Argument("-s", action="store_true"),
+            Argument("-h", action="store_true"),
             Argument("-D", action="store_true"),
             Argument("-p", action="store_true"),
             Argument("-F", action="store_true"),
@@ -246,7 +247,8 @@ SPECS: dict[str, CommandSpec] = {
             Argument("--inodes", action="store_true"),
             Argument("--nolinks", action="store_true"),
             PATHS_OPERAND,
-        )
+        ),
+        allow_abbrev=False,
     ),
     "du": CommandSpec(
         arguments=(
@@ -374,10 +376,17 @@ SPECS: dict[str, CommandSpec] = {
     ),
     "file": CommandSpec(
         arguments=(
-            Argument("-b", action="store_true"),
-            Argument("-i", action="store_true"),
-            Argument("-L", action="store_true"),
-            Argument("-h", action="store_true"),
+            Argument("-b", "--brief", action="store_true"),
+            Argument("-i", "--mime", action="store_true"),
+            Argument("--mime-type", action="store_true"),
+            Argument("--mime-encoding", action="store_true"),
+            Argument("-L", "--dereference", action="store_true"),
+            Argument("-h", "--no-dereference", action="store_true"),
+            Argument("-E", action="store_true"),
+            Argument("-F", "--separator"),
+            Argument("-N", "--no-pad", action="store_true"),
+            Argument("-0", "--print0", action="store_true"),
+            Argument("-s", "--special-files", action="store_true"),
             PATHS_OPERAND,
         )
     ),

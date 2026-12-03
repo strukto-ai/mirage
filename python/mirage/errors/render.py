@@ -17,9 +17,11 @@ from mirage.errors.fs import (
     error_virtual_path,
     fs_error,
     fs_strerror,
+    is_unopened,
     virtual_of,
 )
 from mirage.errors.posix import posix_phrase
+from mirage.errors.types import BadDescriptorError
 from mirage.types import PathSpec
 from mirage.utils.path import drop_trailing_segments, respell_one
 from mirage.utils.quote import (
@@ -80,6 +82,7 @@ _CANNOT_OPEN = "cannot open {quoted} for reading: {strerror}"
 # Invalid argument``.
 FAILURE_WORDING: dict[str, tuple[str | None, str | None]] = {
     "csplit": (_CANNOT_OPEN, None),
+    "date": (None, "{shown}: read error: {strerror}"),
     "du": ("cannot access {quoted}: {strerror}", None),
     "find": ("{quoted}: {strerror}", "{quoted}: {strerror}"),
     "fmt": (_CANNOT_OPEN, None),
@@ -122,6 +125,87 @@ FAILURE_WORDING: dict[str, tuple[str | None, str | None]] = {
     ),
     "tsort": (None, "{shown}: read error: {strerror}"),
     "uniq": (None, "error reading {quoted}: {strerror}"),
+    # xxd opened the name, so its failed read is perror's bare line.
+    "xxd": (None, "{strerror}"),
+}
+
+
+# How a command names standard input when a read of it fails, where that
+# is not ``-``: coreutils' quoted ``standard input`` and grep's label
+# (coreutils 9.7, grep 3.11).
+STDIN_READ_NAMES: dict[str, str] = {
+    "grep": "(standard input)",
+    "head": "standard input",
+    "od": "standard input",
+    "tac": "standard input",
+    "tail": "standard input",
+}
+
+# What a command says when the standard input it read was never open
+# (``<&-``): it closes the descriptor once done with it, and that close
+# fails too. cat and fmt name the step, the rest the input (coreutils
+# 9.7); a command missing here does not close what it read.
+CLOSED_STDIN_NAMES: dict[str, str] = {
+    "b2sum": "standard input",
+    "cat": "closing standard input",
+    "cksum": "standard input",
+    "cut": "-",
+    "expand": "-",
+    "fmt": "closing standard input",
+    "fold": "-",
+    "head": "-",
+    "md5sum": "standard input",
+    "nl": "-",
+    "od": "standard input",
+    "paste": "-",
+    "sha1sum": "standard input",
+    "sha224sum": "standard input",
+    "sha256sum": "standard input",
+    "sha384sum": "standard input",
+    "sha512sum": "standard input",
+    "sum": "standard input",
+    "tac": "-",
+    "tail": "-",
+    "tee": "standard input",
+    "unexpand": "-",
+    "wc": "-",
+}
+
+
+def closed_stdin_line(cmd_name: str) -> bytes | None:
+    """The line a command prints when closing the standard input it read
+    fails because none was open, None for one that never closes it.
+
+    Args:
+        cmd_name (str): the command.
+    """
+    name = CLOSED_STDIN_NAMES.get(cmd_name)
+    if name is None:
+        return None
+    return (
+        f"{cmd_name}: {name}: {fs_strerror(BadDescriptorError())}\n".encode()
+    )
+
+
+# How a command names the fstat it takes of standard input before
+# reading it, which is the step that fails when none was open (``<&-``)
+# (coreutils 9.7).
+UNOPENED_STEPS: dict[str, str] = {
+    "tail": "cannot fstat {quoted}",
+}
+
+
+# The commands whose failed read of standard input keeps their wording
+# with the name ``-`` (``uniq: error reading '-'``), and rev, which
+# opens ``-`` as a name (``rev: cannot open -``).
+_WORDS_DASH = frozenset({"rev", "tsort", "uniq", "xxd"})
+
+# The commands that read nothing but standard input, so a failed read of
+# it names no operand and takes the reference line whole (coreutils 9.7).
+_STDIN_ONLY_STEPS: dict[str, str] = {
+    "numfmt": "error reading input",
+    "tee": "read error",
+    "tr": "read error",
 }
 
 
@@ -146,7 +230,7 @@ def _step_wording(cmd_name: str, label: str, exc: BaseException) -> str | None:
         exc (BaseException): The filesystem error.
     """
     wording = FAILURE_WORDING.get(cmd_name)
-    if wording is None or label == "-":
+    if wording is None or (label == "-" and cmd_name not in _WORDS_DASH):
         return None
     return wording[1] if isinstance(exc, READ_FAILURES) else wording[0]
 
@@ -173,9 +257,18 @@ def fs_error_line(
     """
     raw = getattr(path, "raw_path", None)
     label = raw if raw is not None else virtual_of(path)
+    strerror = fs_strerror(exc)
+    if label == "-" and isinstance(exc, READ_FAILURES):
+        step = _STDIN_ONLY_STEPS.get(cmd_name)
+        if step is not None and strerror is not None:
+            return f"{cmd_name}: {step}: {strerror}\n"
+        label = STDIN_READ_NAMES.get(cmd_name, label)
+        step = UNOPENED_STEPS.get(cmd_name)
+        if step is not None and strerror is not None and is_unopened(exc):
+            quoted = shell_quote_always(label)
+            return f"{cmd_name}: {step.format(quoted=quoted)}: {strerror}\n"
     if label == "" and cmd_name in _VETS_EMPTY_NAMES:
         return f"{cmd_name}: {ZERO_LENGTH_NAME}\n"
-    strerror = fs_strerror(exc)
     template = _step_wording(cmd_name, label, exc)
     if template is not None and strerror is not None:
         line = template.format(
@@ -254,11 +347,21 @@ def format_fs_error(
             message = f"{cmd_name}: {message}"
         return f"{message}\n".encode("utf-8", "surrogateescape")
     path = error_virtual_path(exc)
-    if paths:
-        for p in paths:
-            if p.virtual == path:
-                path = p.raw_path
-                break
+    typed = next((p.raw_path for p in paths or [] if p.virtual == path), None)
+    # An entry below an operand, which a recursive command met, is named
+    # as that operand typed plus the rest, the way GNU builds the name.
+    below = next(
+        (
+            p
+            for p in paths or []
+            if path.startswith(p.virtual.rstrip("/") + "/")
+        ),
+        None,
+    )
+    if typed is not None:
+        path = typed
+    elif below is not None:
+        path = respell_one(path, below.virtual, below.raw_path)
     return fs_error_line(cmd_name, path, exc).encode(
         "utf-8", "surrogateescape"
     )

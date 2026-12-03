@@ -69,6 +69,41 @@
       "flags": [
         "n"
       ]
+    },
+    {
+      "id": "csplit_names_a_pattern_it_cannot_meet_ahead_of_the_sizes",
+      "seq": 30500006,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "cd /data && mkdir -p csord && printf '1\\n2\\n3\\n' > csord/s && cd csord && csplit s 2 9 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "csplit: '9': line number out of range\n2\n4\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

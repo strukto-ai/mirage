@@ -34,7 +34,7 @@ def test_vfs_registers_ops():
 def test_vfs_registers_commands():
     r = HfBucketsVFS(HfBucketsConfig(bucket="o/b"))
     cmd_names = {c.name for c in mount_commands(r)}
-    assert {"cat", "ls", "grep", "stat", "touch", "rm"} <= cmd_names
+    assert {"cat", "ls", "grep", "stat", "tee", "rm"} <= cmd_names
 
 
 def _location(prefix: str | None, token: str) -> str | None:

@@ -18,7 +18,7 @@ import { commandFiles, dirAwareStat, dirAwareStream, resolveOrEmpty } from '../f
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import { helpPage } from '../../../spec/standard.ts'
-import { isEisdir, isEnoent, isFsError } from '../../../../errors/fs.ts'
+import { isEisdir, isEnoent, isFsError, isReadFailure } from '../../../../errors/fs.ts'
 import { fsErrorLine } from '../../../../errors/render.ts'
 import { IOResult, type ByteSource } from '../../../../io/types.ts'
 import { StreamRefusal } from '../../../../rs/errors.ts'
@@ -26,8 +26,10 @@ import { closeStream, openStream, runStream } from '../../../../rs/stream.ts'
 import { byteView, encodeText, fromByteView } from '../../../../shell/bytes.ts'
 import { type FileStat, FileType, type JsonValue, type PathSpec } from '../../../../types.ts'
 import { shellQuoteAlways } from '../../../../utils/quote.ts'
-import { stdinStat, stdinStream } from '../../utils/stream.ts'
-import { perOperand } from '../../utils/operands.ts'
+import { resolveSource, stdinStat, stdinStream } from '../../utils/stream.ts'
+import { perOperand, say } from '../../utils/operands.ts'
+
+export const logger: { debug?: (message: string) => void } = {}
 
 /**
  * mirage's strings usage, from its `Usage:` line on, which binutils prints for
@@ -59,6 +61,48 @@ function engineConfig(fl: FlagView): Record<string, JsonValue> | null {
 }
 
 /**
+ * binutils' line for an operand that is a directory, which it stats before it
+ * reads. Mirrors Python's `_directory_warning`.
+ */
+function directoryWarning(path: PathSpec): string {
+  return `strings: Warning: ${shellQuoteAlways(path.rawPath)} is a directory\n`
+}
+
+/**
+ * Standard input as binutils strings reads it: a read that fails ends it
+ * unreported, as its byte reader stops at an error as at the end of the input.
+ * Mirrors Python's `_until_failure`.
+ */
+async function* untilFailure(stdin: ByteSource | null): AsyncIterable<Uint8Array> {
+  try {
+    for await (const chunk of resolveSource(stdin)) yield chunk
+  } catch (err) {
+    if (!isReadFailure(err)) throw err
+    logger.debug?.(`strings: standard input ends at ${String(err)}`)
+  }
+}
+
+/**
+ * `read`, but a directory found only by reading (one standing in for
+ * /dev/stdin) is binutils' warning, said where it stands. Mirrors Python's
+ * `_warning_read`.
+ */
+function warningRead(
+  read: (p: PathSpec) => AsyncIterable<Uint8Array>,
+  io: IOResult,
+): (p: PathSpec) => AsyncIterable<Uint8Array> {
+  return async function* warned(path: PathSpec): AsyncIterable<Uint8Array> {
+    try {
+      yield* read(path)
+    } catch (err) {
+      if (!isEisdir(err)) throw err
+      await say(io, directoryWarning(path))
+      io.exitCode = 1
+    }
+  }
+}
+
+/**
  * The operands strings reads, and its lines for the rest, worded as binutils
  * words them: a missing file is `No such file` and a directory is a warning.
  * Mirrors Python's `_readable`.
@@ -70,19 +114,18 @@ async function readable(
   const found: PathSpec[] = []
   let err = ''
   for (const path of paths) {
-    const shown = shellQuoteAlways(path.rawPath)
     let entry: FileStat
     try {
       entry = await stat(path)
     } catch (e) {
       if (!isFsError(e)) throw e
-      if (isEnoent(e)) err += `strings: ${shown}: No such file\n`
-      else if (isEisdir(e)) err += `strings: Warning: ${shown} is a directory\n`
+      if (isEnoent(e)) err += `strings: ${shellQuoteAlways(path.rawPath)}: No such file\n`
+      else if (isEisdir(e)) err += directoryWarning(path)
       else err += fsErrorLine('strings', path, e)
       continue
     }
     if (entry.type === FileType.DIRECTORY) {
-      err += `strings: Warning: ${shown} is a directory\n`
+      err += directoryWarning(path)
       continue
     }
     found.push(path)
@@ -103,15 +146,22 @@ const strings: CommandFn = async (_accessor, paths, _texts, ctx: Context) => {
     if (!(err instanceof StreamRefusal)) throw err
     return [null, new IOResult({ exitCode: 1, stderr: fromByteView(`${err.message}\n`) })]
   }
-  const files = commandFiles(ctx, paths)
-  const resolved = await resolveOrEmpty(files, paths)
+  // binutils strings takes an operand `-` for -a, even after `--`, and reads
+  // stdin only when no operand is left at all: one that named nothing but `-`
+  // is its usage error.
+  const operands = paths.filter((p) => p.rawPath !== '-')
+  if (paths.length > 0 && operands.length === 0) {
+    return [null, new IOResult({ exitCode: 1, stderr: encodeText(usageBlock()) })]
+  }
+  const files = commandFiles(ctx, operands)
+  const resolved = await resolveOrEmpty(files, operands)
   // binutils strings never reads `-` as stdin; only /dev/stdin is.
   const [found, err] = await readable(resolved, stdinStat(dirAwareStat(files, ctx), false))
   if (err !== '' && found.length === 0) {
     return [null, new IOResult({ exitCode: 1, stderr: encodeText(err) })]
   }
-  const stream = stdinStream(dirAwareStream(files, ctx), ctx.stdin, false, false)
   const io = new IOResult(err === '' ? {} : { exitCode: 1, stderr: encodeText(err) })
+  const stream = warningRead(stdinStream(dirAwareStream(files, ctx), ctx.stdin, false, false), io)
   const names = (found.length > 0 ? found.map((p) => p.rawPath) : ['{standard input}'])[
     Symbol.iterator
   ]()
@@ -121,7 +171,8 @@ const strings: CommandFn = async (_accessor, paths, _texts, ctx: Context) => {
     const prefix = named ? byteView(encodeText(`${name}: `)) : null
     return runStream('strings', { ...config, prefix }, source, ctx.signal)
   }
-  return [perOperand(found, stream, ctx.stdin, io, 'strings', each), io]
+  const stdin = found.length > 0 ? ctx.stdin : untilFailure(ctx.stdin ?? null)
+  return [perOperand(found, stream, stdin, io, 'strings', each), io]
 }
 
 export const BUILDER: GenericCommand = {

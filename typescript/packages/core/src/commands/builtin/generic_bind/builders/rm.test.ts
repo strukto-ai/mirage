@@ -19,7 +19,8 @@ import { materialize } from '../../../../io/types.ts'
 import type { Files } from '../../../../workspace/files.ts'
 import { FileStat, FileType, MountMode, PathSpec } from '../../../../types.ts'
 import { eacces, enoent, walkDeclined, walkRefusal } from '../../../../errors/fs.ts'
-import { answeringFiles } from '../../../../test-utils.ts'
+import { answeringFiles, FaultRAM } from '../../../../test-utils.ts'
+import { Workspace } from '../../../../workspace/workspace/workspace.ts'
 import { generic } from '../factory.ts'
 import { BUILDER } from './rm.ts'
 
@@ -211,4 +212,151 @@ it('rm -r names a mount below and fails', async () => {
   )
   expect(unlink.mock.calls.map((call) => call[0])).toEqual([PathSpec.fromStrPath('/data/a.txt')])
   expect(rmdir).not.toHaveBeenCalled()
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_rm.py.
+it.each([
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; rm d/f; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; rm -f d/f; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/e/f', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; rm -r d; echo rc=$?; ls d/e',
+    'rc=1\nf\n',
+    "rm: cannot remove 'd/e/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/e/f', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; rm -rv d; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/e/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/e/f', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; printf b > d/i; rm -rv d; echo rc=$?; find d',
+    "removed 'd/i'\nrc=1\nd\nd/e\nd/e/f\n",
+    "rm: cannot remove 'd/e/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/e/f', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; printf b > d/i; rm -rf d; echo rc=$?; find d',
+    'rc=1\nd\nd/e\nd/e/f\n',
+    "rm: cannot remove 'd/e/f': Permission denied\n",
+    0,
+  ],
+  [
+    [['rmdir', '/d', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; rm -r d; echo rc=$?; find d',
+    'rc=1\nd\n',
+    "rm: cannot remove 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [['rmdir', '/d', 'EACCES']],
+    'mkdir -p d/e; printf a > d/e/f; rm -rv d; echo rc=$?',
+    "removed 'd/e/f'\nremoved directory 'd/e'\nrc=1\n",
+    "rm: cannot remove 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['unlink', '/d/e/f', 'EACCES'],
+      ['unlink', '/d/g/h', 'EACCES'],
+    ],
+    'mkdir -p d/e d/g; printf a > d/e/f; printf b > d/g/h; rm -r d 2>&1 | sort; find d | sort',
+    "rm: cannot remove 'd/e/f': Permission denied\nrm: cannot remove 'd/g/h': Permission denied\nd\nd/e\nd/e/f\nd/g\nd/g/h\n",
+    '',
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/f', 'EACCES'],
+      ['read', '/d/f', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; rm -r d; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd': Permission denied\n",
+    0,
+  ],
+  [
+    [['unlink', '/d/f', 'EACCES']],
+    'mkdir d; printf a > d/f; rm -v d/f; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/f': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['rmdir', '/d/e', 'EACCES'],
+      ['rm_r', '/d/e', 'EACCES'],
+    ],
+    'mkdir -p d/e; rm -d d/e; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/e': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['rmdir', '/d/e', 'EACCES'],
+      ['rm_r', '/d/e', 'EACCES'],
+    ],
+    'mkdir -p d/e; rm -r d/e; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/e': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['unlink', '/d/f', 'EACCES'],
+      ['unlink', '/d/g', 'EACCES'],
+    ],
+    'mkdir d; printf a > d/f; printf b > d/g; rm -f d/f d/g; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/f': Permission denied\nrm: cannot remove 'd/g': Permission denied\n",
+    0,
+  ],
+  [
+    [
+      ['stat', '/d/e', 'EACCES'],
+      ['readdir', '/d', 'EACCES'],
+      ['read_tree', '/d', 'EACCES'],
+      ['arm', '/.arm', 'ENOENT'],
+    ],
+    'mkdir d d/e; test -e .arm; rm -r d/e; echo rc=$?',
+    'rc=1\n',
+    "rm: cannot remove 'd/e': Permission denied\n",
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

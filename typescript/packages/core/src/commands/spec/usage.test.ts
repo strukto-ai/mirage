@@ -598,6 +598,45 @@ describe('rgUnknownFlag', () => {
     expect(similarRgFlags('colo')).toEqual(['color', 'colors'])
     expect(similarRgFlags('pcr')).toEqual([])
   })
+
+  // A name shorter than a 3-gram is padded with `!`, which no flag of
+  // ripgrep's holds, so it is never suggested anything.
+  it('suggests nothing for a name shorter than a 3-gram', () => {
+    expect(similarRgFlags('tx')).toEqual([])
+  })
+})
+
+// bzip2 and its aliases call an unknown flag bad, name it as typed and print
+// their usage after it, exit 1.
+it.each([
+  ['bzip2', 'x', "bzip2: Bad flag `-x'\n"],
+  ['bunzip2', '--bogus', "bunzip2: Bad flag `--bogus'\n"],
+])('refuses an unknown %s flag as bad', (cmd, token, line) => {
+  const [message, code] = unknownOptionError(cmd, token)
+  const text = td.decode(message)
+  expect([text.slice(0, line.length), code]).toEqual([line, 1])
+  expect(text.slice(line.length)).toMatch(new RegExp(`^Usage: ${cmd} `))
+})
+
+// tree names a short option missing its argument as an option, a long one as
+// typed, exit 1.
+it.each([
+  ['L', 'tree: Missing argument to -L option.\n'],
+  ['--filelimit', 'tree: Missing argument to --filelimit\n'],
+])('refuses tree %s without its argument', (token, stderr) => {
+  const [message, code] = missingValueError('tree', token)
+  expect([td.decode(message), code]).toEqual([stderr, 1])
+})
+
+// Two empty words are alike, and an empty word is like nothing else.
+it('rates empty words in the Jaro similarity', () => {
+  expect([jaro('', ''), jaro('a', ''), jaro('', 'a')]).toEqual([1, 0, 0])
+})
+
+// A name that is neither an option nor an operand of the builtin is shown as
+// it is.
+it('shows a name the builtin does not declare as it is', () => {
+  expect(clapShown('fd', 'no_such_name')).toBe('no_such_name')
 })
 
 describe('clap refusals for a builtin', () => {

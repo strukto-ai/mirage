@@ -18,24 +18,27 @@ from mirage.rs import StreamRefusal, run_stream
 from mirage.rs.scan import refused, scan
 from mirage.types import JsonValue, PathSpec, ReadStreamFn, StatFn
 
-# GNU base64's line length when -w names none.
+# GNU base64's and base32's line length when -w names none.
 WRAP_WIDTH = 76
 
 
-async def _base64_encode_stream(
-    source: AsyncIterator[bytes], wrap: int | None
+async def _encode_stream(
+    program: CommandName, source: AsyncIterator[bytes], wrap: int | None
 ) -> AsyncIterator[bytes]:
     config: dict[str, JsonValue] = {
         "mode": "encode",
         "wrap": WRAP_WIDTH if wrap is None else wrap,
     }
-    async with aclosing(run_stream("base64", config, source)) as parts:
+    async with aclosing(run_stream(program, config, source)) as parts:
         async for part in parts:
             yield part
 
 
-async def _base64_decode_stream(
-    source: AsyncIterator[bytes], ignore_garbage: bool, io: IOResult
+async def _decode_stream(
+    program: CommandName,
+    source: AsyncIterator[bytes],
+    ignore_garbage: bool,
+    io: IOResult,
 ) -> AsyncIterator[bytes]:
     # A refusal carries what decoded before the invalid input: record the
     # failure first, then pass that prefix on, as GNU 9.7 writes it.
@@ -44,7 +47,7 @@ async def _base64_decode_stream(
         "ignore_garbage": ignore_garbage,
     }
     try:
-        async with aclosing(run_stream("base64", config, source)) as parts:
+        async with aclosing(run_stream(program, config, source)) as parts:
             async for part in parts:
                 yield part
     except StreamRefusal as refusal:
@@ -55,27 +58,35 @@ async def _base64_decode_stream(
 
 @dataclass(frozen=True, slots=True)
 class Base64Flags:
+    program: CommandName = CommandName.BASE64
     decode: bool = False
     wrap: int | None = None
     ignore_garbage: bool = False
 
 
-def parse_flags(flags: Mapping[str, FlagValue]) -> Base64Flags | IOResult:
-    """base64's options, -w read by mirage-rs before any operand is resolved.
+def parse_flags(
+    program: CommandName, flags: Mapping[str, FlagValue]
+) -> Base64Flags | IOResult:
+    """base64's or base32's options, -w read by mirage-rs before any
+    operand is resolved. -D, the macOS spelling of --decode, is base64's
+    alone.
 
     Args:
+        program (CommandName): ``base64`` or ``base32``.
         flags (Mapping[str, FlagValue]): the parsed flags.
 
     Returns:
-        Base64Flags | IOResult: the flags, or base64's refusal of a -w.
+        Base64Flags | IOResult: the flags, or the program's refusal of a -w.
     """
-    fl = FlagView(flags, spec=SPECS["base64"])
+    fl = FlagView(flags, spec=SPECS[program])
     try:
-        wrap = scan("base64", fl.texts("wrap")).get("wrap")
+        wrap = scan(program, fl.texts("wrap")).get("wrap")
     except StreamRefusal as refusal:
         return refused(refusal)
     return Base64Flags(
-        decode=fl.as_bool("D") or fl.as_bool("decode"),
+        program=program,
+        decode=fl.as_bool("decode")
+        or (program == CommandName.BASE64 and fl.as_bool("D")),
         wrap=wrap if isinstance(wrap, int) else None,
         ignore_garbage=fl.as_bool("ignore_garbage"),
     )
@@ -89,11 +100,12 @@ async def base64_generic(
     read_stream: ReadStreamFn,
     stat: StatFn,
 ) -> tuple[ByteSource | None, IOResult]:
-    """Run base64 over its one operand, GNU semantics; mirrors base64Generic.
+    """Run base64 or base32 (``parsed.program``) over its one operand, GNU
+    semantics; mirrors base64Generic.
 
     The operand is stat'ed before the lazy encode starts, so a missing or
-    unreadable one is reported in base64's own words (``base64: nope: No
-    such file or directory``) instead of surfacing mid-drain.
+    unreadable one is reported in the program's own words (``base64: nope:
+    No such file or directory``) instead of surfacing mid-drain.
 
     Args:
         parsed (Base64Flags): the options, read before the operands were.
@@ -106,10 +118,10 @@ async def base64_generic(
     """
     if len(paths) > 1:
         raise extra_operand_error(
-            CommandName.BASE64, paths[1].raw_path or paths[1].virtual
+            parsed.program, paths[1].raw_path or paths[1].virtual
         )
     if paths:
-        _, err = await split_readable(paths, stdin_stat(stat), "base64")
+        _, err = await split_readable(paths, stdin_stat(stat), parsed.program)
         if err:
             return None, IOResult(exit_code=1, stderr=err)
         source = stdin_stream(read_stream, ctx.stdin)(paths[0])
@@ -117,5 +129,8 @@ async def base64_generic(
         source = resolve_source(ctx.stdin)
     if parsed.decode:
         io = IOResult()
-        return _base64_decode_stream(source, parsed.ignore_garbage, io), io
-    return _base64_encode_stream(source, wrap=parsed.wrap), IOResult()
+        return (
+            _decode_stream(parsed.program, source, parsed.ignore_garbage, io),
+            io,
+        )
+    return _encode_stream(parsed.program, source, parsed.wrap), IOResult()

@@ -342,7 +342,11 @@ async def _stamped(path: PathSpec) -> FileStat:
         path.virtual, "2001-09-09T01:46:40Z"
     )
     return FileStat(
-        name="f", type=FileType.FILE, modified=modified, mode=0o100640
+        name="f",
+        type=FileType.FILE,
+        modified=modified,
+        mode=0o100640,
+        size=7 if path.virtual == "/f" else None,
     )
 
 
@@ -350,16 +354,16 @@ async def _stamped(path: PathSpec) -> FileStat:
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("/f", (1_000_000_000, 0o640)),
-        ("/timeless", (None, 0o640)),
-        ("/blank", (None, 0o640)),
-        ("/gone", (None, None)),
-        (None, (None, None)),
+        ("/f", (1_000_000_000, 0o640, 7)),
+        ("/timeless", (None, 0o640, None)),
+        ("/blank", (None, 0o640, None)),
+        ("/gone", (None, None, None)),
+        (None, (None, None, None)),
     ],
     ids=["time_and_bits", "no_time", "empty_time", "unreadable", "not_a_file"],
 )
 async def test_recorded_stamp(
-    path: str | None, expected: tuple[int | None, int | None]
+    path: str | None, expected: tuple[int | None, int | None, int | None]
 ) -> None:
     spec = None if path is None else _spec(path)
     assert await aw.recorded_stamp(_stamped, spec) == expected

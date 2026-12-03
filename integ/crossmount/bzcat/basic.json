@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "xm_bzcat_across_mounts",
+      "seq": 18900403,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "printf 'a\\n' > /data/xm_rt_bzcat; printf 'b\\n' > /data2/xm_rt_bzcat; bzip2 /data/xm_rt_bzcat /data2/xm_rt_bzcat; bzcat /data/xm_rt_bzcat.bz2 /data2/xm_rt_bzcat.bz2; echo rc=$?; rm /data/xm_rt_bzcat* /data2/xm_rt_bzcat*",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nb\nrc=0\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

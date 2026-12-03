@@ -1,0 +1,148 @@
+{
+  "cases": [
+    {
+      "id": "base32_encodes_and_wraps",
+      "seq": 910101,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'hello world, this is base32 and a longer line to wrap past seventy six columns ok' > /data/b32_a; base32 /data/b32_a; base32 -w 12 /data/b32_a; base32 --wrap=0 /data/b32_a; echo; printf 'hi' | base32; base32 - < /data/b32_a | head -1; base32 < /dev/null; rm /data/b32_a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "NBSWY3DPEB3W64TMMQWCA5DINFZSA2LTEBRGC43FGMZCAYLOMQQGCIDMN5XGOZLSEBWGS3TFEB2G\n6IDXOJQXAIDQMFZXIIDTMV3GK3TUPEQHG2LYEBRW63DVNVXHGIDPNM======\nNBSWY3DPEB3W\n64TMMQWCA5DI\nNFZSA2LTEBRG\nC43FGMZCAYLO\nMQQGCIDMN5XG\nOZLSEBWGS3TF\nEB2G6IDXOJQX\nAIDQMFZXIIDT\nMV3GK3TUPEQH\nG2LYEBRW63DV\nNVXHGIDPNM==\n====\nNBSWY3DPEB3W64TMMQWCA5DINFZSA2LTEBRGC43FGMZCAYLOMQQGCIDMN5XGOZLSEBWGS3TFEB2G6IDXOJQXAIDQMFZXIIDTMV3GK3TUPEQHG2LYEBRW63DVNVXHGIDPNM======\nNBUQ====\nNBSWY3DPEB3W64TMMQWCA5DINFZSA2LTEBRGC43FGMZCAYLOMQQGCIDMN5XGOZLSEBWGS3TFEB2G\n",
+        "stderr": ""
+      },
+      "note": "base32 spells five bytes as eight RFC 4648 digits, pads a short group with =, wraps at 76 columns unless -w says otherwise, and reads a file, - or standard input. Pinned on GNU coreutils 9.7 (debian:stable-slim)."
+    },
+    {
+      "id": "base32_decodes_groups_across_lines",
+      "seq": 910102,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'NBSWY3DPEE======\\nNBSWY3DP\\n' > /data/b32_a; base32 -d /data/b32_a; echo; printf 'NBSWY3DPEE' | base32 --decode; echo; printf 'NB SW*Y3 DP' | base32 -di; echo; printf 'MZXW6YQ=' | base32 -d; echo; seq 1 2000 | base32 | base32 -d | tail -1; rm /data/b32_a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "hello!hello\nhello!\nhello\nfoob\n2000\n",
+        "stderr": ""
+      },
+      "note": "base32 -d reads groups of eight across newlines, decodes an unpadded last group and concatenated padded ones, and -i skips what is outside the alphabet. Pinned on GNU coreutils 9.7 (debian:stable-slim)."
+    },
+    {
+      "id": "base32_refuses_a_bad_group_after_its_bytes",
+      "seq": 910103,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'NBSW*Y3DP' | base32 -d; echo \" rc=$?\"; printf 'NBSWY3DPEE====' | base32 -d; echo \" rc=$?\"; printf 'NBSWY3DPEF======' | base32 -d; echo \" rc=$?\"; printf 'NBSWY3DPEE\\nNB' | base32 -d | od -An -c; printf 'nbswy3dp' | base32 -d; echo \" rc=$?\")",
+      "expect": {
+        "exit": 0,
+        "stdout": "he rc=1\nhello rc=1\nhello! rc=1\n   h   e   l   l   o   ! 032\n rc=1\n",
+        "stderr": "base32: invalid input\nbase32: invalid input\nbase32: invalid input\nbase32: invalid input\nbase32: invalid input\n"
+      },
+      "note": "base32 -d writes what a refused group's leading digits complete before refusing it, except a short last group holding =, which writes nothing; stray bits and lower case are refused. Pinned on GNU coreutils 9.7 (debian:stable-slim)."
+    },
+    {
+      "id": "base32_refuses_options_and_operands",
+      "seq": 910104,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "(printf 'a' > /data/b32_a; base32 -w -1 /data/b32_a; echo rc=$?; base32 -w x /data/b32_a; echo rc=$?; base32 /data/b32_a /data/b32_b; echo rc=$?; base32 /data/b32_missing; echo rc=$?; base32 -D /data/b32_a; echo rc=$?; rm /data/b32_a)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\nrc=1\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "base32: invalid wrap size: '-1'\nbase32: invalid wrap size: 'x'\nbase32: extra operand '/data/b32_b'\nTry 'base32 --help' for more information.\nbase32: /data/b32_missing: No such file or directory\nbase32: invalid option -- 'D'\nTry 'base32 --help' for more information.\n"
+      },
+      "note": "base32's refusals name base32: a bad -w, an extra operand, a missing file, and -D, which only base64 accepts. Pinned on GNU coreutils 9.7 (debian:stable-slim)."
+    }
+  ]
+}

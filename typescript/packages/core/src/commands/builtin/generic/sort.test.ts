@@ -15,14 +15,16 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ByteSpool } from '../../../io/spool.ts'
 import { OutputStream } from '../../../io/stream.ts'
-import { IOResult, materialize } from '../../../io/types.ts'
+import { IOResult, materialize, UnreadableInput } from '../../../io/types.ts'
 import { StreamRefusal } from '../../../rs/errors.ts'
 import { OpenStream } from '../../../rs/stream.ts'
-import { PathSpec } from '../../../types.ts'
-import { unreadableStdin } from '../../../shell/descriptors.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { enoent } from '../../../errors/fs.ts'
 import type { Context } from '../../config.ts'
 import { parseFlags, SORT_RUN_BYTES, sortGeneric, type SortFlags } from './sort.ts'
+import { FaultRAM } from '../../../test-utils.ts'
 
 const DEC = new TextDecoder()
 
@@ -189,7 +191,7 @@ describe('sort names the step an input failed at', () => {
     [{}, 'stat failed'],
     [{ merge: true }, 'read failed'],
   ])('fails a closed stdin where GNU first touches it (%j)', async (flags, verb) => {
-    const [, stderr, code] = await run({ flags, stdin: unreadableStdin() })
+    const [, stderr, code] = await run({ flags, stdin: new UnreadableInput(true) })
     expect(stderr).toBe(`sort: ${verb}: -: Bad file descriptor\n`)
     expect(code).toBe(2)
   })
@@ -537,5 +539,305 @@ it('waits for final merge read errors before writing the output file', async () 
     expect(write).not.toHaveBeenCalled()
   } finally {
     readSpy.mockRestore()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_sort.py.
+it.each([
+  ["printf 'b\\na\\nc\\na\\n' > f; sort f", 'a\na\nb\nc\n', '', 0],
+  ["printf 'b\\na\\nc\\na\\n' > f; sort -u f", 'a\nb\nc\n', '', 0],
+  ["printf 'b\\na\\nc\\na\\n' > f; sort -r f", 'c\nb\na\na\n', '', 0],
+  ["printf '10\\n9\\n100\\n' > f; sort -n f", '9\n10\n100\n', '', 0],
+  ["printf '1K\\n2M\\n3\\n' > f; sort -h f", '3\n1K\n2M\n', '', 0],
+  ["printf 'b 2\\na 1\\nc 3\\n' > f; sort -k2 f", 'a 1\nb 2\nc 3\n', '', 0],
+  ["printf 'b,2\\na,1\\nc,3\\n' > f; sort -t, -k2,2n f", 'a,1\nb,2\nc,3\n', '', 0],
+  ["printf 'B\\na\\nC\\n' > f; sort -f f", 'a\nB\nC\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -c f; echo rc=$?", 'rc=1\n', 'sort: f:2: disorder: a\n', 0],
+  ["printf 'a\\nb\\n' > f; sort -c f; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -C f; echo rc=$?", 'rc=1\n', '', 0],
+  ["printf 'b\\na\\n' > f; printf 'c\\nd\\n' > g; sort -m f g", 'b\na\nc\nd\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -o out f; cat out", 'a\nb\n', '', 0],
+  ["printf 'v1.10\\nv1.2\\n' > f; sort -V f", 'v1.2\nv1.10\n', '', 0],
+  ["printf 'Feb\\nJan\\nMar\\n' > f; sort -M f", 'Jan\nFeb\nMar\n', '', 0],
+  ["printf '3\\n1\\n2\\n' > f; sort -s -k1,1 f", '1\n2\n3\n', '', 0],
+  ["printf 'b\\0a\\0' > f; sort -z f | od -c | head -1", '0000000   a  \\0   b  \\0\n', '', 0],
+  ["printf ' b\\na\\n' > f; sort -b f", 'a\n b\n', '', 0],
+  ["printf 'a1\\na10\\na2\\n' > f; sort -d f", 'a1\na10\na2\n', '', 0],
+  ["printf '1e3\\n2\\n' > f; sort -g f", '2\n1e3\n', '', 0],
+  [
+    "printf 'x\\n' > f; sort -k0 f; echo rc=$?",
+    'rc=2\n',
+    "sort: field number is zero: invalid field specification '0'\n",
+    0,
+  ],
+  ["printf 'x\\n' > f; sort -t ab f; echo rc=$?", 'rc=2\n', "sort: multi-character tab 'ab'\n", 0],
+  ['sort nope; echo rc=$?', 'rc=2\n', 'sort: cannot read: nope: No such file or directory\n', 0],
+  [
+    "printf 'a\\nb\\n' > f; sort -n -M f; echo rc=$?",
+    'rc=2\n',
+    "sort: options '-Mn' are incompatible\n",
+    0,
+  ],
+  [
+    "printf '2\\n1\\n' > f; sort -R --random-source=f f | wc -l",
+    '0\n',
+    "sort: 'f': end of file\n",
+    0,
+  ],
+  ["printf 'a b\\nc d\\n' > f; sort -k2.1,2.1 -r f", 'c d\na b\n', '', 0],
+  ["printf 'aa\\nab\\n' > f; sort -k1.2 f", 'aa\nab\n', '', 0],
+  [
+    "printf '-1\\n-10\\n2\\n' > f; sort -n f",
+    '',
+    'bash: line 1: printf: -1: invalid option\nprintf: usage: printf [-v var] format [arguments]\n',
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'a\\n' > g; printf 'f\\0g\\0' > list; sort --files0-from=list",
+    'a\nb\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'f\\0' > list; sort --files0-from=list f; echo rc=$?",
+    'rc=2\n',
+    "sort: extra operand 'f'\nfile operands cannot be combined with --files0-from\nTry 'sort --help' for more information.\n",
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'a\\n' > g; printf 'f\\0g\\0' | sort --files0-from=-",
+    'a\nb\n',
+    '',
+    0,
+  ],
+  [
+    'mkdir d; sort --files0-from=d; echo rc=$?',
+    'rc=2\n',
+    "sort: cannot read file names from 'd'\n",
+    0,
+  ],
+  [
+    'sort --files0-from=nope; echo rc=$?',
+    'rc=2\n',
+    'sort: open failed: nope: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf '' > list; sort --files0-from=list; echo rc=$?",
+    'rc=2\n',
+    "sort: no input from 'list'\n",
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'f\\0\\0' > list; sort --files0-from=list; echo rc=$?",
+    'rc=2\n',
+    'sort: list:2: invalid zero-length file name\n',
+    0,
+  ],
+  [
+    "printf -- '-\\0' | sort --files0-from=-; echo rc=$?",
+    'rc=2\n',
+    "sort: when reading file names from stdin, no file name of '-' allowed\n",
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'f\\0nope\\0' > list; sort --files0-from=list; echo rc=$?",
+    'rc=2\n',
+    'sort: cannot read: nope: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort --batch-size=x f; echo rc=$?",
+    'rc=2\n',
+    "sort: invalid --batch-size argument 'x'\n",
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort --batch-size=1 f; echo rc=$?",
+    'rc=2\n',
+    "sort: invalid --batch-size argument '1'\nsort: minimum --batch-size argument is '2'\n",
+    0,
+  ],
+  [
+    "printf 'b\\n' > f; printf 'a\\n' > g; printf 'c\\n' > h; sort --batch-size=2 -m f g h",
+    'a\nb\nc\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort --compress-program=gzip --compress-program=xz f; echo rc=$?",
+    'rc=2\n',
+    'sort: multiple compress programs specified\n',
+    0,
+  ],
+  ["printf 'b\\na\\n' > f; sort --compress-program=gzip f", 'a\nb\n', '', 0],
+  [
+    "for i in $(seq 1 20); do printf '%s\\n' $i > f$i; done; sort -m -n f*",
+    '1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n18\n19\n20\n',
+    '',
+    0,
+  ],
+  [
+    "for i in $(seq 1 40); do printf '%s\\n' $((40 - i)) > f$i; done; sort -n f* | head -3",
+    '0\n1\n2\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; printf 'b\\n' > g; sort -c f g; echo rc=$?",
+    'rc=2\n',
+    "sort: extra operand 'g' not allowed with -c\n",
+    0,
+  ],
+  ["printf 'a\\na\\n' > f; sort -cu f; echo rc=$?", 'rc=1\n', 'sort: f:2: disorder: a\n', 0],
+  ["printf 'a\\nb\\n' > f; sort -cu f; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -o f f; cat f", 'a\nb\n', '', 0],
+  [
+    "printf 'b\\na\\n' > f; sort -o g -o h f; echo rc=$?",
+    'rc=2\n',
+    'sort: multiple output files specified\n',
+    0,
+  ],
+  ["printf 'b 1\\na 2\\n' > f; sort -k2nr f", 'a 2\nb 1\n', '', 0],
+  ["printf 'b 1\\na 2\\na 1\\n' > f; sort -k1,1 -k2n f", 'a 1\na 2\nb 1\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -t '' f; echo rc=$?", 'rc=2\n', 'sort: empty tab\n', 0],
+  ["printf 'b\\na\\n' > f; sort --check=quiet f; echo rc=$?", 'rc=1\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort --check=silent f; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'b\\na\\n' > f; sort --check=diagnose-first f; echo rc=$?",
+    'rc=1\n',
+    'sort: f:2: disorder: a\n',
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort --check=bogus f; echo rc=$?",
+    'rc=1\n',
+    "sort: invalid argument 'bogus' for '--check'\nValid arguments are:\n  - 'quiet', 'silent'\n  - 'diagnose-first'\nTry 'sort --help' for more information.\n",
+    0,
+  ],
+  ["printf '1k\\n1K\\n1M\\n1G\\n' > f; sort -h f", '1K\n1k\n1M\n1G\n', '', 0],
+  [
+    "printf 'b\\001x\\na\\n' > f; sort -i f | od -c | head -2",
+    '0000000   a  \\n   b 001   x  \\n\n0000006\n',
+    '',
+    0,
+  ],
+  ["printf 'Jan\\nMar\\nFeb\\n' > f; sort -M -r f", 'Mar\nFeb\nJan\n', '', 0],
+  ["printf 'b\\na\\n' > f; printf 'c\\n' | sort - f", 'a\nb\nc\n', '', 0],
+  [
+    "printf 'b\\n' > f; sort f nope; echo rc=$?",
+    'rc=2\n',
+    'sort: cannot read: nope: No such file or directory\n',
+    0,
+  ],
+  ['mkdir d; sort d; echo rc=$?', 'rc=2\n', 'sort: read failed: d: Is a directory\n', 0],
+  ["printf 'a b\\na c\\n' > f; sort -u -k1,1 f", 'a b\n', '', 0],
+  [
+    "printf 'b\\na\\n' > f; sort -z -o g f; od -c g | head -1",
+    '0000000   b  \\n   a  \\n  \\0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort -k 1.x f; echo rc=$?",
+    'rc=2\n',
+    "sort: invalid number after '.': invalid count at start of 'x'\n",
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort -k 1,x f; echo rc=$?",
+    'rc=2\n',
+    "sort: invalid number after ',': invalid count at start of 'x'\n",
+    0,
+  ],
+  ["printf 'b\\na\\n' > f; sort -k 1b f", 'a\nb\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -k 1.2b,1.3 f", 'a\nb\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -nr -k1 f", 'b\na\n', '', 0],
+  ["printf '3\\n1\\n2\\n' > f; sort -n -u f", '1\n2\n3\n', '', 0],
+  ["printf '1.5\\n1.25\\n' > f; sort -g -r f", '1.5\n1.25\n', '', 0],
+  ["printf 'nan\\n1\\ninf\\n-inf\\n' > f; sort -g f", 'nan\n-inf\n1\ninf\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort --reverse --unique f", 'b\na\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort --field-separator=, --key=1 f", 'a\nb\n', '', 0],
+  [
+    "printf 'b\\na\\n' > f; sort --zero-terminated f | od -c | head -1",
+    '0000000   b  \\n   a  \\n  \\0\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'a\\n' > f; sort -m f nope; echo rc=$?",
+    'rc=2\n',
+    'sort: cannot read: nope: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; printf 'c\\n' > g; sort -m -c f g; echo rc=$?",
+    'rc=2\n',
+    "sort: extra operand 'g' not allowed with -c\n",
+    0,
+  ],
+  [
+    "printf 'b\\na\\n' > f; sort --random-sort --random-source=nope f; echo rc=$?",
+    'rc=2\n',
+    'sort: open failed: nope: No such file or directory\n',
+    0,
+  ],
+  ["printf 'b\\na\\n' > f; sort -R f | sort", 'a\nb\n', '', 0],
+  ["printf 'b\\na\\n' > f; sort -fu f", 'a\nb\n', '', 0],
+  ["printf 'B\\nb\\na\\n' > f; sort -f -u f", 'a\nB\n', '', 0],
+  ["printf '10\\n9\\n' > f; sort -V -r f", '10\n9\n', '', 0],
+  ["printf 'a\\n' > f; sort -s f", 'a\n', '', 0],
+  ["printf 'a,b\\nc,d\\n' > f; sort -t, -k2r f", 'c,d\na,b\n', '', 0],
+  ["printf 'x\\n' > f; sort -k2,1 f; echo rc=$?", 'x\nrc=0\n', '', 0],
+  [
+    "printf 'x\\n' > f; sort -o nope/out f; echo rc=$?",
+    'rc=2\n',
+    'sort: open failed: nope/out: No such file or directory\n',
+    0,
+  ],
+])('answers %s as GNU coreutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
+})
+
+// Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
+// user, each line in a fresh directory after a chmod that makes its
+// refusals; here the mount refuses the same calls instead. Mirrors test_sort.py.
+it.each([
+  [
+    [
+      ['write', '/d/o', 'EACCES'],
+      ['create', '/d/o', 'EACCES'],
+    ],
+    "mkdir d; printf 'b\\na\\n' > f; sort -o d/o f; echo rc=$?",
+    'rc=2\n',
+    'sort: open failed: d/o: Permission denied\n',
+    0,
+  ],
+] as const)('refuses %j for %s as GNU does', async (faults, line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new FaultRAM(faults) }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
   }
 })

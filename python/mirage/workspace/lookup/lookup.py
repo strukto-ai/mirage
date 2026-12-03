@@ -23,6 +23,7 @@ from mirage.runtime.constants import EXTERNAL_COMMANDS
 from mirage.runtime.language import LanguageRuntime
 from mirage.runtime.mixin import LineExecutorMixin, ProcessExecutorMixin
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
+from mirage.shell.constants import NESTED_SHELLS
 from mirage.utils.path import CycleError, resolve_path
 from mirage.utils.quote import shell_quote
 from mirage.vfs.bin import BinViewVFS
@@ -103,6 +104,30 @@ def path_program(
     if program(name, session, registry) is None:
         return None
     return name
+
+
+def shell_program(
+    word: str,
+    session: SessionState,
+    registry: MountRegistry | None,
+    links: NamespaceReader | None,
+) -> bool:
+    """Whether the program a command execs (timeout's, xargs's) is a
+    nested shell, which then runs as the process it was started in:
+    ``bash``, or a path to it (``/bin/bash``).
+
+    Args:
+        word (str): the command word.
+        session (SessionState): the session it runs in.
+        registry (MountRegistry | None): where a path-spelled word finds
+            its program; None takes the word as typed.
+        links (NamespaceReader | None): the session's links.
+    """
+    if word in NESTED_SHELLS:
+        return True
+    if registry is None:
+        return False
+    return path_program(word, session, registry, links) in NESTED_SHELLS
 
 
 def is_tool(

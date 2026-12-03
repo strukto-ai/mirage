@@ -17,8 +17,10 @@
 
 import { describe, expect, it } from 'vitest'
 import { cmpGeneric, parseFlags } from './cmp.ts'
-import { PathSpec } from '../../../types.ts'
+import { MountMode, PathSpec } from '../../../types.ts'
 import { IOResult, materialize, type ByteSource } from '../../../io/types.ts'
+import { RAMVFS } from '../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import type { Context } from '../../config.ts'
 
 const DEC = new TextDecoder()
@@ -271,4 +273,120 @@ it('prints verbose known-size differences before EOF and closes both inputs', as
   }
   expect(closed).toEqual([true, true])
   expect(io.exitCode).toBe(1)
+})
+
+// Outputs from GNU diffutils 3.10 (debian:stable-slim), each line in a
+// fresh directory. Mirrors test_cmp.py.
+it.each([
+  [
+    'printf abc > f; printf abd > g; cmp f g; echo rc=$?',
+    'f g differ: char 3, line 1\nrc=1\n',
+    '',
+    0,
+  ],
+  ['printf abc > f; printf abd > g; cmp -s f g; echo rc=$?', 'rc=1\n', '', 0],
+  ['printf abc > f; printf abd > g; cmp -l f g', '3 143 144\n', '', 1],
+  [
+    'printf abc > f; printf abd > g; cmp -b f g',
+    'f g differ: byte 3, line 1 is 143 c 144 d\n',
+    '',
+    1,
+  ],
+  [
+    'printf abc > f; printf ab > g; cmp f g; echo rc=$?',
+    'rc=1\n',
+    'cmp: EOF on g after byte 2, in line 1\n',
+    0,
+  ],
+  ['printf abc > f; printf abc > g; cmp f g; echo rc=$?', 'rc=0\n', '', 0],
+  ['printf abcx > f; printf abcy > g; cmp -n 3 f g; echo rc=$?', 'rc=0\n', '', 0],
+  ['printf xabc > f; printf yabc > g; cmp -i 1 f g; echo rc=$?', 'rc=0\n', '', 0],
+  ['cmp nope f; echo rc=$?', 'rc=2\n', 'cmp: nope: No such file or directory\n', 0],
+  ["printf 'abc\\n' > f; cmp - f < f; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'abc\\n' > f; printf 'abd\\n' | cmp f; echo rc=$?",
+    'f - differ: char 3, line 1\nrc=1\n',
+    '',
+    0,
+  ],
+  ["printf 'abc\\n' > f; printf 'abd\\n' > g; cmp -s f g; echo rc=$?", 'rc=1\n', '', 0],
+  ["printf 'abc\\n' > f; printf 'abcd\\n' > g; cmp -s f g; echo rc=$?", 'rc=1\n', '', 0],
+  [
+    "printf 'abc\\n' > f; printf 'abcd\\n' > g; cmp f g; echo rc=$?",
+    'f g differ: char 4, line 1\nrc=1\n',
+    '',
+    0,
+  ],
+  ["printf 'abc\\n' > f; printf 'abd\\n' > g; cmp -n 2 f g; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'abc\\n' > f; printf 'abd\\n' > g; cmp -n 2 -s f g; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'abc\\n' > f; printf 'xbc\\n' > g; cmp f g 1 1; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'abc\\n' > f; printf 'xbc\\n' > g; cmp -i 1 f g; echo rc=$?", 'rc=0\n', '', 0],
+  ["printf 'abc\\n' > f; printf 'xbc\\n' > g; cmp -i 1:1 f g; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'abc\\n' > f; printf 'abd\\n' > g; cmp -b f g; echo rc=$?",
+    'f g differ: byte 3, line 1 is 143 c 144 d\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; printf 'abd\\n' > g; cmp -lb f g; echo rc=$?",
+    '3 143 c    144 d\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; cmp f nope; echo rc=$?",
+    'rc=2\n',
+    'cmp: nope: No such file or directory\n',
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; cmp f f f f f; echo rc=$?",
+    'rc=2\n',
+    "cmp: invalid --ignore-initial value 'f'\ncmp: Try 'cmp --help' for more information.\n",
+    0,
+  ],
+  ["mkdir d; printf 'abc\\n' > f; cmp f d; echo rc=$?", 'rc=2\n', 'cmp: d: Is a directory\n', 0],
+  [
+    "printf 'abc\\n' > f; cmp -n x f f; echo rc=$?",
+    'rc=2\n',
+    "cmp: invalid --bytes value 'x'\ncmp: Try 'cmp --help' for more information.\n",
+    0,
+  ],
+  ["printf 'abc\\n' > f; cmp --bytes=1 f f; echo rc=$?", 'rc=0\n', '', 0],
+  [
+    "printf 'abc\\n' > f; printf 'abd\\n' > g; cmp --verbose f g; echo rc=$?",
+    '3 143 144\nrc=1\n',
+    '',
+    0,
+  ],
+  [
+    "printf 'abc\\n' > f; printf 'abd\\n' > g; cmp --print-bytes f g; echo rc=$?",
+    'f g differ: byte 3, line 1 is 143 c 144 d\nrc=1\n',
+    '',
+    0,
+  ],
+  ["printf 'abc\\n' > f; printf 'abd\\n' > g; cmp --quiet f g; echo rc=$?", 'rc=1\n', '', 0],
+  ['mkdir d; cmp - d < d; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir d; cmp /dev/stdin d < d; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir d; cmp -i1 - d < d; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir d; cmp - d 1 0 < d; echo rc=$?', 'rc=2\n', 'cmp: -: Is a directory\n', 0],
+  ['mkdir d e; cmp - e < d; echo rc=$?', 'rc=2\n', 'cmp: -: Is a directory\n', 0],
+  ['mkdir d; exec 3< d; cmp - d <&3; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir d; ln -s d l; cmp - d < l; echo rc=$?', 'rc=0\n', '', 0],
+  ['mkdir d; ln -s d l; exec < l; cmp - d; echo rc=$?', 'rc=0\n', '', 0],
+])('answers %s as GNU diffutils does', async (line, stdout, stderr, status) => {
+  const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
+  try {
+    await ws.shell('cd /data')
+    const io = await ws.shell(line)
+    const dec = new TextDecoder()
+    expect([dec.decode(io.stdout), dec.decode(io.stderr), io.exitCode]).toEqual([
+      stdout,
+      stderr,
+      status,
+    ])
+  } finally {
+    await ws.close()
+  }
 })

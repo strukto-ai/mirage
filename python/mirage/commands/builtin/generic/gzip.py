@@ -26,6 +26,7 @@ from mirage.commands.builtin.generic.decompress import (
     remove_input,
     replace_output,
     suffix_refusal,
+    unopened_stdin_line,
     verbose_line,
     walked,
 )
@@ -224,6 +225,7 @@ async def gzip(
             operands, report, recursive=recursive, stat=stat, readdir=readdir
         ):
             on_stdin = p.raw_path == "-"
+            shown = "stdin" if on_stdin else p.raw_path
             in_place = not (to_stdout or on_stdin)
             opened = (
                 None
@@ -285,7 +287,11 @@ async def gzip(
                         async for chunk in compressed:
                             yield chunk
                     except FS_ERRORS as exc:
-                        report(f"\ngzip: {p.raw_path}: {fs_strerror(exc)}", 1)
+                        report(
+                            unopened_stdin_line(exc)
+                            or f"\ngzip: {shown}: {fs_strerror(exc)}",
+                            1,
+                        )
                         return
                     if verbose:
                         ratio = gzip_ratio(read_in[0], written[0], header)
@@ -305,7 +311,11 @@ async def gzip(
                     try:
                         await spool.fill(compressed)
                     except FS_ERRORS as exc:
-                        report(f"\ngzip: {p.raw_path}: {fs_strerror(exc)}", 1)
+                        report(
+                            unopened_stdin_line(exc)
+                            or f"\ngzip: {shown}: {fs_strerror(exc)}",
+                            1,
+                        )
                         return
                     out = (
                         PathSpec.from_str_path(

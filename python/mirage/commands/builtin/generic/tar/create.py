@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from mirage.commands.builtin.generic.archive.types import Entry, MemberKind
@@ -11,7 +11,11 @@ from mirage.commands.builtin.generic.archive.walk import (
     scan_operand,
 )
 from mirage.commands.builtin.generic.tar import constants
-from mirage.commands.builtin.generic.tar.types import CreateResult, Member
+from mirage.commands.builtin.generic.tar.types import (
+    CreateResult,
+    Member,
+    Notice,
+)
 from mirage.errors.constants import FS_ERRORS
 from mirage.errors.fs import fs_strerror, walk_refusal
 from mirage.errors.posix import posix_phrase
@@ -25,7 +29,7 @@ from mirage.view.types import LinkView, MountView
 def _refusal(notices: list[str]) -> CreateResult:
     return CreateResult(
         members=(),
-        notices=tuple(notices),
+        notices=tuple(Notice(line) for line in notices),
         exit_code=constants.CREATE_ERROR_EXIT,
         write=False,
     )
@@ -114,7 +118,7 @@ def strip_prefix(spelled: str) -> tuple[str, str]:
     extracted into, so it removes everything through the *last* ``..``
     segment: ``x/../y/f3`` is stored as ``y/f3`` and
     ``/data/sub/../file`` as ``file``. Only when the path has no ``..``
-    does the leading slash become the thing removed. A ``.`` segment
+    does the run of leading slashes become the thing removed. A ``.`` segment
     escapes nothing and survives, so ``./file`` is stored verbatim.
     Info-ZIP makes the opposite choice and keeps ``..`` in the member
     name, which is why `zip_cmd` does not share this.
@@ -137,36 +141,31 @@ def strip_prefix(spelled: str) -> tuple[str, str]:
         prefix = "/".join(segments[: last + 1])
         return rest, prefix + "/" if rest else prefix
     if spelled.startswith("/"):
-        return spelled.lstrip("/"), "/"
+        name = spelled.lstrip("/")
+        return name, spelled[: len(spelled) - len(name)]
     return spelled, ""
 
 
-def removing_leading(prefix: str) -> str:
+def removing_leading(prefix: str, what: str = "member names") -> str:
     """GNU's notice for a prefix it refused to store.
 
     Args:
         prefix (str): the prefix `strip_prefix` removed.
+        what (str): what it was removed from: member names, or the hard
+            link targets GNU records a file's name as.
     """
-    return f"tar: Removing leading `{prefix}' from member names"
+    return f"tar: Removing leading `{prefix}' from {what}"
 
 
-def _announce_prefix(
-    prefix: str, dropped: list[str], notices: list[str]
-) -> None:
-    """Announce a removed prefix the first time this run drops it.
-
-    Emitted in place rather than collected and prepended, because GNU
-    interleaves these with the per-operand errors in operand order.
+def _walk_key(path: str) -> str:
+    """Where a path falls in a walk that lists a directory before what it
+    holds and siblings sorted: its components joined by NUL, which sorts
+    below every byte a name holds, so they compare in turn.
 
     Args:
-        prefix (str): the prefix `strip_prefix` removed, or "" for none.
-        dropped (list[str]): prefixes already announced; appended to.
-        notices (list[str]): the run's diagnostics; appended to in order.
+        path (str): a path under the operand.
     """
-    if not prefix or prefix in dropped:
-        return
-    dropped.append(prefix)
-    notices.append(removing_leading(prefix))
+    return "\0".join(path.rstrip("/").split("/"))
 
 
 def member_name(spelled: str, kind: MemberKind, absolute: bool = False) -> str:
@@ -248,6 +247,8 @@ async def plan_create(
     allow_empty: bool = False,
     leading: Sequence[str] = (),
     leading_status: int = 0,
+    compressed: bool = False,
+    make_archive: Callable[[], Awaitable[None]] | None = None,
 ) -> CreateResult:
     """Decide every member of a new archive, before writing any of it.
 
@@ -256,7 +257,8 @@ async def plan_create(
     operand rather than refusing it, and mirage now does too; the one
     deliberate divergence is ordering, since GNU emits siblings in
     readdir order (filesystem-dependent) and this sorts them, the same
-    choice ``du`` already documents.
+    choice ``du`` already documents. Each notice goes where the walk met
+    its cause, among the members' names.
 
     Args:
         paths (list[PathSpec]): the operands, glob-resolved and already
@@ -282,16 +284,39 @@ async def plan_create(
             for (-r, -u, or a -T list).
         leading (Sequence[str]): what reading the -T lists already said.
         leading_status (int): the status those lines came to.
+        compressed (bool): the archive goes through a compressor, which
+            hides it from the walk's check that it is not its own member.
+        make_archive (Callable[[], Awaitable[None]] | None): opens the
+            archive empty before the walk, as GNU does, so the walk meets
+            it; None for one that already stands.
     """
     if not paths and not allow_empty:
         return _refusal([constants.EMPTY_ARCHIVE, constants.USAGE_HINT])
     directory_errors = await check_directories(directories or [], is_dir, stat)
     if directory_errors:
         return _refusal(directory_errors)
+    if make_archive is not None:
+        await make_archive()
     members: list[Member] = []
-    notices: list[str] = list(leading)
+    notices = [Notice(line) for line in leading]
     dropped: list[str] = []
     exit_code = leading_status
+    # GNU records the name a file goes by, the first time it meets the file,
+    # for a run that may meet it twice: one naming more than one operand or
+    # following links. It says once for each prefix such a name lost.
+    linking = len(paths) > 1 or dereference
+    linked: list[str] = []
+    known: set[str] = set()
+
+    def say(line: str) -> None:
+        notices.append(Notice(line, len(members)))
+
+    def announce(spelled: str) -> None:
+        prefix = "" if absolute else strip_prefix(spelled)[1]
+        if prefix and prefix not in dropped:
+            dropped.append(prefix)
+            say(removing_leading(prefix))
+
     for path in paths:
         if path.walk_error is not None:
             # The walk refused the operand before tar ran (the empty
@@ -299,18 +324,9 @@ async def plan_create(
             # it would strip is still announced first, as for any operand
             # it cannot stat.
             if path.raw_path == "":
-                notices.append(constants.EMPTY_MEMBER)
-            if not absolute:
-                _announce_prefix(
-                    strip_prefix(path.raw_path.rstrip("/") or path.raw_path)[
-                        1
-                    ],
-                    dropped,
-                    notices,
-                )
-            notices.append(
-                cannot(path.raw_path, "stat", fs_strerror(walk_refusal(path)))
-            )
+                say(constants.EMPTY_MEMBER)
+            announce(path.raw_path.rstrip("/") or path.raw_path)
+            say(cannot(path.raw_path, "stat", fs_strerror(walk_refusal(path))))
             exit_code = constants.CREATE_ERROR_EXIT
             continue
         # GNU strips a trailing slash off the operand before naming the
@@ -334,19 +350,22 @@ async def plan_create(
         # operand's error. The operand's own spelling carries the prefix
         # even when nothing under it can be archived, which is why
         # `tar -cf a.tar sub/../missing` still announces `sub/../`.
-        if not absolute:
-            _announce_prefix(strip_prefix(raw)[1], dropped, notices)
+        announce(raw)
         # Each name is then stripped on its own, so one operand can owe
         # two notices: `tar -cf a.tar ..` drops `..` from the directory
         # and `../` from everything under it.
         named: list[tuple[str, str, Entry]] = []
+        closed = {
+            problem.path for problem in scan.problems if problem.unreadable
+        }
         for entry in scan.entries:
+            if entry.kind == "dir" and entry.name_path in closed:
+                continue
             spelled = respell_one(entry.name_path, base, raw)
-            if not absolute:
-                _announce_prefix(strip_prefix(spelled)[1], dropped, notices)
             named.append(
                 (member_name(spelled, entry.kind, absolute), spelled, entry)
             )
+        heard: list[tuple[str, str]] = []
         for problem in scan.problems:
             shown = respell_one(problem.path, base, raw)
             # A link followed onto another mount is a crossing too, which
@@ -355,35 +374,47 @@ async def plan_create(
                 continue
             if problem.unreadable:
                 # A directory the walk could not open: GNU names it,
-                # keeps its entry, and fails the run.
-                notices.append(cannot(shown, "open", problem.reason))
+                # leaves it out of the archive, and fails the run.
+                line = cannot(shown, "open", problem.reason)
                 exit_code = constants.CREATE_ERROR_EXIT
-                continue
-            if not problem.fatal:
-                notices.append(f"tar: {shown}: {problem.reason}")
-                continue
-            notices.append(cannot(shown, "stat", problem.reason))
-            exit_code = constants.CREATE_ERROR_EXIT
+            elif not problem.fatal:
+                line = f"tar: {shown}: {problem.reason}"
+            else:
+                line = cannot(shown, "stat", problem.reason)
+                exit_code = constants.CREATE_ERROR_EXIT
+            heard.append((_walk_key(problem.path), line))
         if scan.missing:
+            for _, line in heard:
+                say(line)
             continue
         for crossing in [] if one_file_system else scan.crossings:
             shown = member_name(
                 respell_one(crossing, base, raw), "dir", absolute
             )
-            notices.append(f"tar: {shown}: {OTHER_FILESYSTEM}")
+            heard.append(
+                (_walk_key(crossing), f"tar: {shown}: {OTHER_FILESYSTEM}")
+            )
+        heard.sort(key=lambda item: item[0])
+        told = 0
         keep = set(pruned([name for name, _, _ in named], exclude))
         for name, spelled, entry in named:
+            key = _walk_key(entry.name_path)
+            while told < len(heard) and heard[told][0] < key:
+                say(heard[told][1])
+                told += 1
+            announce(spelled)
             if name not in keep:
                 continue
             read = entry.read
             if (
-                archive.raw_path != "-"
+                not compressed
+                and archive.raw_path != "-"
                 and read is not None
                 and read.virtual == archive.virtual
             ):
-                notices.append(f"tar: {name}: {constants.SELF_DUMP}")
+                say(f"tar: {spelled}: {constants.SELF_DUMP}")
                 continue
-            mtime, mode = await recorded_stamp(stat, read or entry.stamped)
+            mtime, mode, _ = await recorded_stamp(stat, read or entry.stamped)
             if entry.kind == "link":
                 mtime = link_time(links, entry.name_path)
             members.append(
@@ -398,6 +429,15 @@ async def plan_create(
                     mode=mode,
                 )
             )
+            source = read.virtual if read is not None else entry.name_path
+            if linking and entry.kind == "file" and source not in known:
+                known.add(source)
+                lost = "" if absolute else strip_prefix(spelled)[1]
+                if lost and lost not in linked:
+                    linked.append(lost)
+                    say(removing_leading(lost, "hard link targets"))
+        for _, line in heard[told:]:
+            say(line)
     return CreateResult(
         members=tuple(members), notices=tuple(notices), exit_code=exit_code
     )

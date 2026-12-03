@@ -31,7 +31,7 @@
       "command": "file /data/a.txt /data2/xm.txt",
       "expect": {
         "exit": 0,
-        "stdout": "/data/a.txt: text\n/data2/xm.txt: text\n",
+        "stdout": "/data/a.txt:   ASCII text\n/data2/xm.txt: ASCII text\n",
         "stderr": ""
       }
     }

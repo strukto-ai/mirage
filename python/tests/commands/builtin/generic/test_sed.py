@@ -18,6 +18,7 @@ from mirage.types import MountMode, PathSpec
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.files import Files
+from tests.fixtures.fault_ram import FaultRAM
 
 
 def _spec(path: str) -> PathSpec:
@@ -169,3 +170,283 @@ def test_sed_f_multiple_commands(env):
     env.create_file("prog2.sed", b"s/hello/HI/\ns/world/EARTH/\n")
     env.create_file("inf2.txt", b"hello world\n")
     assert env.run("sed -f /data/prog2.sed /data/inf2.txt") == "HI EARTH\n"
+
+
+GNU_SED = [
+    (
+        "printf 'a\\n' > f; sed --expression=s/a/b/ f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --expression s/a/b/ f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --expr=s/a/b/ f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed --file=s f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed --file s f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 's/a/b/\\n' > s; printf 'a\\n' > f; sed -f s -e 's/b/c/' f",
+        "c\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -n -e p -- f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -f nope f; echo rc=$?",
+        "rc=4\n",
+        "sed: couldn't open file nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; printf 'a\\n' > f; sed -f d f; echo rc=$?",
+        "a\nrc=0\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -i s/a/b/ f; cat f",
+        "b\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'a\\n' > g; sed -i s/a/b/ f g; cat f g",
+        "b\nb\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -i.bak s/a/b/ f; cat f f.bak",
+        "b\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --in-place=.orig s/a/b/ f; cat f.orig",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -i s/a/b/ nope; echo rc=$?",
+        "rc=2\n",
+        "sed: can't read nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; sed -i s/a/b/ d; echo rc=$?",
+        "rc=4\n",
+        "sed: couldn't edit d: not a regular file\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -s -n '$=' f f",
+        "1\n1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' > f; sed -z s/a/x/ f | od -c | head -2",
+        "0000000   x  \\n   b  \\n\n0000004\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -E 's/(a)/[\\1]/' f",
+        "[a]\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -r 's/(a)/[\\1]/' f",
+        "[a]\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --regexp-extended 's/(a)/[\\1]/' f",
+        "[a]\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --quiet p f",
+        "a\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --posix p f",
+        "a\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'aaa\\n' > f; sed -l 2 l f",
+        "a\\\na\\\na$\naaa\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --debug p f | head -3",
+        "SED PROGRAM:\n  p\nINPUT:   'f' line 1\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --sandbox 'w x' f; echo rc=$?",
+        "rc=1\n",
+        "sed: -e expression #1, char 1: e/r/w commands disabled in sandbox mode\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --separate p f f",
+        "a\na\na\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed --null-data p f | od -c | head -1",
+        "0000000   a  \\n  \\0   a  \\n\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed -u p f",
+        "a\na\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; sed 's/a/b' f; echo rc=$?",
+        "rc=1\n",
+        "sed: -e expression #1, char 5: unterminated `s' command\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; mkdir d; sed -i p d a; echo rc=$?; cat a",
+        "rc=4\na\n",
+        "sed: couldn't edit d: not a regular file\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; mkdir d; sed -i p a d; echo rc=$?; cat a",
+        "rc=4\na\na\n",
+        "sed: couldn't edit d: not a regular file\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; mkdir d; sed -n p d a; echo rc=$?",
+        "rc=4\n",
+        "sed: read error on d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > a; "
+        "ln -s a l; "
+        "sed -i p l; "
+        "echo rc=$?; "
+        "ls -l l | cut -c1; "
+        "cat a",
+        "rc=0\n-\na\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_SED)
+async def test_sed_answers_as_gnu_sed_does(line, stdout, stderr, status):
+    # Outputs from GNU sed 4.9 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()
+
+
+GNU_SED_REFUSALS = [
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; sed -i p f; echo rc=$?",
+        "rc=2\n",
+        "sed: can't read f: Permission denied\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; sed -n p f g; echo rc=$?",
+        "rc=2\n",
+        "sed: can't read f: Permission denied\n"
+        "sed: can't read g: No such file or directory\n",
+        0,
+    ),
+    (
+        [
+            ("read", "/f", "EACCES"),
+        ],
+        "printf 'a\\n' > f; printf 'b\\n' > g; sed -n p f g; echo rc=$?",
+        "b\nrc=2\n",
+        "sed: can't read f: Permission denied\n",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("faults", "line", "stdout", "stderr", "status"), GNU_SED_REFUSALS
+)
+async def test_sed_refusals_answer_as_gnu_does(
+    faults, line, stdout, stderr, status
+):
+    # Outputs from GNU sed 4.9 (debian:stable-slim) run as an unprivileged
+    # user, each line in a fresh directory after a chmod that makes its
+    # refusals; here the mount refuses the same calls instead.
+    ws = Workspace({"/data": FaultRAM(faults)}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

@@ -26,11 +26,12 @@ import { parseDateExprAsync, statEpoch } from '../../../../utils/dates.ts'
 import { mountKey } from '../../../../utils/key_prefix.ts'
 import { zoneFromEnv } from '../../../../utils/timezone.ts'
 import { rstripSlash } from '../../../../utils/slash.ts'
+import type { DispatchFn } from '../../../../runtime/types.ts'
 import type { CommandFnResult, Context } from '../../../config.ts'
 import { specOf } from '../../../spec/builtins.ts'
 import { FlagView } from '../../../spec/flag_view.ts'
 import type { FlagValue } from '../../../spec/types.ts'
-import { linksOf, mountRoot, mountView } from '../../utils/links.ts'
+import { dispatchOf, linksOf, mountRoot, mountView } from '../../utils/links.ts'
 import { formatOptionalRecords, formatRecords } from '../../utils/output.ts'
 import { hostedStream, StreamHost } from '../../utils/stream_host.ts'
 import { extractDest } from '../archive/extract.ts'
@@ -62,7 +63,7 @@ export interface TarFlags {
   create: boolean
   list: boolean
   codec: string | null
-  verbose: boolean
+  verbose: number
   dereference: boolean
   toStdout: boolean
   archive: PathSpec | null
@@ -182,7 +183,7 @@ export function parseFlags(bag: Record<string, FlagValue>): TarFlags | IOResult 
     create: fl.asBool('create'),
     list: fl.asBool('list'),
     codec: CODECS.find((codec) => fl.asBool(codec)) ?? null,
-    verbose: fl.asBool('verbose'),
+    verbose: fl.asInt('verbose') ?? 0,
     dereference: fl.asBool('dereference'),
     toStdout: fl.asBool('to_stdout'),
     archive,
@@ -313,6 +314,18 @@ function selectorViews(listed: Names, selectors: readonly string[]): util.JSONTy
   return [...listed.names.map(([name]) => name), ...selectors].map((selector) => byteView(selector))
 }
 
+// Open a new archive empty before the walk, as GNU does, so the walk meets
+// it; one that will not open is left for the writer to report. Mirrors
+// Python's `_make_archive`.
+async function makeArchive(dispatch: DispatchFn, archive: PathSpec): Promise<void> {
+  try {
+    await dispatch('write', archive, [new Uint8Array()])
+  } catch (err) {
+    if (!isFsError(err)) throw err
+    console.debug(`archive ${archive.virtual} not opened before the walk: ${String(err)}`)
+  }
+}
+
 // What -a makes of an archive's name: the codec its suffix asks for, and the
 // program it would take that mirage does not have.
 function codecOf(archive: PathSpec): [string | null, string | null] {
@@ -414,7 +427,8 @@ export async function tarGeneric(
   const config: Record<string, util.JSONType> = {
     archive: byteView(archive.rawPath),
     codec,
-    verbose: flags.verbose,
+    verbose: flags.verbose > 0,
+    long: flags.verbose > 1,
     typed: typedConfig(flags.typed),
     absolute: flags.absolute,
     numeric: flags.numeric,
@@ -457,6 +471,14 @@ export async function tarGeneric(
       ]
     }
     const operands = [...named, ...paths]
+    const dispatch = dispatchOf(ctx)
+    const made =
+      flags.create &&
+      dispatch !== undefined &&
+      archive.rawPath !== '-' &&
+      archive.walkError === null
+        ? () => makeArchive(dispatch, archive)
+        : undefined
     const plan = await planCreate(operands, {
       archive,
       exclude: typeof rules === 'string' ? [] : rules,
@@ -473,9 +495,11 @@ export async function tarGeneric(
       allowEmpty: flags.filesFrom.length > 0 || !flags.create,
       leading,
       leadingStatus: listed.status,
+      compressed: codec !== null,
+      ...(made !== undefined ? { makeArchive: made } : {}),
     })
     if (!plan.write) {
-      const stderr = formatOptionalRecords(plan.notices)
+      const stderr = formatOptionalRecords(plan.notices.map((notice) => notice.line))
       return [
         null,
         new IOResult({ exitCode: plan.exitCode, ...(stderr !== null ? { stderr } : {}) }),
@@ -509,9 +533,11 @@ export async function tarGeneric(
       mode: flags.create ? 'create' : flags.append ? 'append' : 'update',
       output: byteView(archive.virtual),
       members,
-      notices: (failure !== null ? [failure, FATAL_TRAILER] : plan.notices).map((notice) =>
-        byteView(notice),
-      ),
+      notices: (failure !== null
+        ? [failure, FATAL_TRAILER]
+        : plan.notices.map((notice) => notice.line)
+      ).map((line) => byteView(line)),
+      placed: failure !== null ? [] : plan.notices.map((notice) => notice.before),
       status: failure !== null ? CREATE_ERROR_EXIT : plan.exitCode,
       probe: archive.walkError === null,
       mtime: stored,

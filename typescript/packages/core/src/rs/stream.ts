@@ -497,13 +497,17 @@ export interface Served {
 
 /** Serves the requests of a stream that reaches files and commands; `errors` gathers its stderr and theirs, in order. Mirrors Python's RequestHost. */
 export interface RequestHost {
-  readonly errors: { append(data: Uint8Array): Promise<void> }
+  readonly errors: { readonly closed: boolean; append(data: Uint8Array): Promise<void> }
   serve(request: Readonly<Record<string, util.JSONType>>, data: Uint8Array): Promise<Served>
 }
 
 /**
  * Run a stream until it waits on neither work nor its host, a bounded call
- * at a time, serving each request it makes. Mirrors Python's serve_requests.
+ * at a time, serving each request it makes. What a step says on stderr goes
+ * to `host.errors` after the output it wrote, as its order within the step is
+ * unknown, and still goes when a reader closes on that output, unless closing
+ * it closed the host first; a stream pauses around a diagnostic that must
+ * come before the output that follows it. Mirrors Python's serve_requests.
  */
 export async function* serveRequests(
   stream: OpenStream,
@@ -515,8 +519,12 @@ export async function* serveRequests(
     while (stream.busy()) {
       await budget.run()
       const output = stream.drain()
-      await host.errors.append(stream.takeStderr())
-      if (output.byteLength > 0) yield output
+      const said = stream.takeStderr()
+      try {
+        if (output.byteLength > 0) yield output
+      } finally {
+        if (!host.errors.closed) await host.errors.append(said)
+      }
     }
     const taken = stream.request()
     if (taken === null) break
@@ -524,14 +532,20 @@ export async function* serveRequests(
     const served = await host.serve(...taken)
     if (served.output !== undefined && served.output !== null) yield* chunks(served.output, signal)
     const output = stream.respond(served.reply, served.data ?? new Uint8Array())
-    // Each diagnostic is collected before the output that follows it, so a
-    // reader that closes on that output still leaves it reported.
-    await host.errors.append(stream.takeStderr())
-    if (output.byteLength > 0) yield output
+    const said = stream.takeStderr()
+    try {
+      if (output.byteLength > 0) yield output
+    } finally {
+      if (!host.errors.closed) await host.errors.append(said)
+    }
   }
   const tail = stream.finish()
-  await host.errors.append(stream.takeStderr())
-  if (tail.byteLength > 0) yield tail
+  const said = stream.takeStderr()
+  try {
+    if (tail.byteLength > 0) yield tail
+  } finally {
+    if (!host.errors.closed) await host.errors.append(said)
+  }
 }
 
 /** Open the mirage-rs stream `kind`. Mirrors Python's open_stream. */

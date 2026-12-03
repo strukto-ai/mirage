@@ -63,10 +63,11 @@ const C_ESCAPES: ReadonlyMap<number, string> = new Map([
   [12, 'f'],
   [13, 'r'],
 ])
+const IEC_UNITS = 'KMGTPE'
 const SI_UNITS = 'kMGTPE'
 const UNCLOSED = -1
 const UTF8_NAMES: ReadonlySet<string> = new Set(['utf-8', 'utf8'])
-// Where --si stops writing a tenth, pinned on tree 2.2.1.
+// Where -h and --si stop writing a tenth, pinned on tree 2.2.1.
 const SI_TENTHS_BELOW = 9.948
 // The lines a drawing holds before it writes them, whatever comes next.
 const HELD_LINES = 1024
@@ -129,6 +130,7 @@ export interface TreeFlags {
   readonly group: boolean
   readonly changeTime: boolean
   readonly si: boolean
+  readonly human: boolean
   readonly timeFormat: string | null
   readonly filesFirst: boolean
   readonly ignoreCase: boolean
@@ -220,6 +222,7 @@ export function parseFlags(bag: Record<string, FlagValue>): TreeFlags | IOResult
     group: fl.asBool('g'),
     changeTime: fl.asBool('c'),
     si: fl.asBool('si'),
+    human: fl.asBool('h'),
     timeFormat,
     ignoreCase: fl.asBool('ignore_case'),
     matchDirs: fl.asBool('matchdirs'),
@@ -400,9 +403,10 @@ function bytewise(text: string): string {
 
 /** Whether a name fits one -P or -I alternative, byte by byte: `*`, `?`, a
  * backslash and brackets, and a bracket no `]` ends fits whatever is left of
- * the name. Only the latest `*` is ever retried, so the work stays the name's
- * length times the pattern's. */
-function fits(name: string, pattern: string): boolean {
+ * the name, as -P and -I read it, where `unclosed` is true; a `.gitignore`
+ * pattern holding one fits nothing. Only the latest `*` is ever retried, so
+ * the work stays the name's length times the pattern's. */
+function fits(name: string, pattern: string, unclosed = true): boolean {
   const text = bytewise(name)
   const rule = bytewise(pattern)
   let at = 0
@@ -422,7 +426,7 @@ function fits(name: string, pattern: string): boolean {
     let ahead: number | null = null
     if (token === '[') {
       ahead = bracket(rule, want, char)
-      if (ahead === UNCLOSED) return true
+      if (ahead === UNCLOSED) return unclosed
     } else if (token === '\\') {
       if (char !== '' && rule.charAt(want + 1) === char) ahead = want + 2
     } else if (token !== '' && char !== '' && (token === '?' || token === char)) {
@@ -464,16 +468,39 @@ function letsFilesThrough(flags: TreeFlags, root: string, directory: string): bo
     .some((part) => part === '' || segmentsMatch(parts, rstripSlash(part).split('/'), fits))
 }
 
+/** Whether one path segment fits one of a `.gitignore` pattern's. Mirrors
+ * Python's _ignore_fits. */
+function ignoreFits(name: string, pattern: string): boolean {
+  return fits(name, pattern, false)
+}
+
+/** One matcher over the patterns a name alone decides, so an entry none of
+ * them matches costs one call however many there are. A pattern with a
+ * bracket stays out, since tree reads one its own way. Mirrors Python's
+ * _name_matcher. */
 function nameMatcher(rules: readonly Ignore[]): AnyTailMatcher | null {
   let matcher = nameMatchers.get(rules)
   if (matcher === undefined) {
-    const patterns = rules.filter((rule) => !rule.anchored).map((rule) => rule.pattern)
+    const patterns = rules
+      .filter((rule) => !rule.anchored && !rule.pattern.includes('['))
+      .map((rule) => rule.pattern)
     matcher = patterns.length > 0 ? new AnyTailMatcher(patterns) : null
     nameMatchers.set(rules, matcher)
   }
   return matcher
 }
 
+/**
+ * Whether the last .gitignore pattern that matches an entry leaves it out.
+ * tree 2.2.1 reads a pattern as it reads -I, but a bracket no `]` ends fits
+ * nothing: a `]` closes even as the first member, only `^` negates (`[!a]` is
+ * `!` or `a`), and a backslash takes the next byte as itself. Deliberate
+ * divergence: tree reads past the end of a bracket whose last member is a
+ * range ending at its `]` (`[a-]`, `a[b-]`) or that holds a backslash pair,
+ * and then hides names the pattern never spells, such as `-`; here such a
+ * bracket is unclosed and fits nothing, or holds the backslash as a member.
+ * Mirrors Python's _ignored.
+ */
 function ignored(
   rules: readonly Ignore[],
   names: AnyTailMatcher | null,
@@ -488,7 +515,8 @@ function ignored(
   for (const rule of rules) {
     if (rule.directory && !isDir) continue
     let hit: boolean
-    if (!rule.anchored) hit = named && fnmatch(name, rule.pattern)
+    if (!rule.anchored)
+      hit = (named || rule.pattern.includes('[')) && fits(name, rule.pattern, false)
     else {
       if (rule.base !== base) {
         base = rule.base
@@ -497,7 +525,7 @@ function ignored(
           '/',
         )
       }
-      hit = segmentsMatch(parts, rule.pattern.split('/'))
+      hit = segmentsMatch(parts, rule.pattern.split('/'), ignoreFits)
     }
     if (hit) out = !rule.negated
   }
@@ -866,13 +894,17 @@ function size(flags: TreeFlags, node: TreeNode): number {
   return flags.du ? node.du : contentSize(node.stat)
 }
 
-/** A size as --si writes it, in powers of 1000. */
-function siText(bytes: number): string {
-  if (bytes < 1000) return String(bytes).padStart(4)
+/**
+ * A size as -h writes it, in powers of 1024, or as --si does, in powers of
+ * 1000, which wins over -h.
+ */
+function scaledText(bytes: number, si: boolean): string {
+  const [step, units] = si ? [1000, SI_UNITS] : [1024, IEC_UNITS]
+  if (bytes < step) return String(bytes).padStart(4)
   let value = bytes
   let unit = -1
-  while (value >= 1000 && unit < SI_UNITS.length - 1) {
-    value /= 1000
+  while (value >= step && unit < units.length - 1) {
+    value /= step
     unit += 1
   }
   const digits = value < SI_TENTHS_BELOW ? 1 : 0
@@ -884,7 +916,7 @@ function siText(bytes: number): string {
   const up = rest > '5' || (rest === '5' && Number((whole + kept).slice(-1)) % 2 === 1)
   const rounded = (BigInt(whole + kept) + (up ? 1n : 0n)).toString().padStart(digits + 1, '0')
   const text = digits === 0 ? rounded : `${rounded.slice(0, -1)}.${rounded.slice(-1)}`
-  return `${text}${SI_UNITS.charAt(unit)}`.padStart(4)
+  return `${text}${units.charAt(unit)}`.padStart(4)
 }
 
 /** The time -D shows: the change time under -c, in the format --timefmt names. */
@@ -901,7 +933,7 @@ function meta(flags: TreeFlags, node: TreeNode): string {
   if (flags.perms) fields.push(lsModeString(node.stat))
   if (flags.owner) fields.push(ownerLabel(node.stat.uid, flags.identity).padEnd(8))
   if (flags.group) fields.push(groupLabel(node.stat.gid, flags.identity).padEnd(8))
-  if (flags.si) fields.push(siText(size(flags, node)))
+  if (flags.si || flags.human) fields.push(scaledText(size(flags, node), flags.si))
   else if (flags.sizes || flags.du) fields.push(String(size(flags, node)).padStart(11))
   if (flags.dates) fields.push(timeText(flags, node))
   return fields.length > 0 ? `[${fields.join(' ')}]  ` : ''
@@ -1074,7 +1106,11 @@ function jsonEntry(flags: TreeFlags, node: TreeNode, level: number, root = false
   }
   if (flags.owner) text += `,"user":"${ownerLabel(node.stat.uid, flags.identity)}"`
   if (flags.group) text += `,"group":"${groupLabel(node.stat.gid, flags.identity)}"`
-  if (flags.sizes || flags.du || flags.si) text += `,"size":${String(size(flags, node))}`
+  if (flags.si || flags.human) {
+    text += `,"size":"${scaledText(size(flags, node), flags.si).trim()}"`
+  } else if (flags.sizes || flags.du) {
+    text += `,"size":${String(size(flags, node))}`
+  }
   if (flags.dates) text += `,"time":"${timeText(flags, node)}"`
   if (node.note !== '') {
     const error = node.note.trim().replace(/^\[/, '').replace(/\]$/, '')
@@ -1150,7 +1186,13 @@ async function* rendered(
     // tree prints the same inline marker either way; what differs is the
     // count and the status. A non-directory exists, so it is counted and
     // the exit stays 0; a path that is not there is not counted and exits 2.
-    const start = statPath === undefined ? null : await statPath(p)
+    let start: FileStat | null = null
+    try {
+      start = statPath === undefined ? null : await statPath(p)
+    } catch (err) {
+      // A path tree cannot stat is drawn as one not there.
+      if (!isFsError(err)) throw err
+    }
     const row =
       start ??
       new FileStat({ name: label.slice(label.lastIndexOf('/') + 1), type: FileType.DIRECTORY })
@@ -1210,9 +1252,11 @@ async function* rendered(
     if (root.children !== null) root.du += root.children.reduce((sum, c) => sum + c.du, 0)
     // With statPath wired the two clear cases are already answered above,
     // so this covers a directory that exists but could not be read (a
-    // permission error).
+    // permission error): tree 2.2.1 counts it as a file, as it does a
+    // non-directory, and exits 0. Unstatted, it reads as missing.
     if (root.unopened > 0 && root.children === null) {
-      anyError = true
+      if (start === null) anyError = true
+      else totalFiles += 1
       continue
     }
     // tree counts the root as a directory once it has any listed entry (an
@@ -1251,9 +1295,10 @@ async function* rendered(
     if (!flags.noReport) {
       let tail = summary(totalDirs, totalFiles, flags.dirsOnly)
       if (flags.du) {
-        tail = flags.si
-          ? ` ${siText(du)} used in ${tail}`
-          : ` ${String(du).padStart(11)} bytes used in ${tail}`
+        tail =
+          flags.si || flags.human
+            ? ` ${scaledText(du, flags.si)} used in ${tail}`
+            : ` ${String(du).padStart(11)} bytes used in ${tail}`
       }
       lines.push('', tail)
     }

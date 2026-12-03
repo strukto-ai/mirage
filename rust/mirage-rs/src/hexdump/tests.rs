@@ -6,7 +6,7 @@ use crate::open;
 use super::size;
 
 fn hexdump(options: serde_json::Value, operands: &[&str]) -> Box<dyn crate::Stream> {
-    let config = json!({"options": options, "operands": operands});
+    let config = json!({"options": options, "operands": operands, "stdin_name": "hexdump"});
     open("hexdump", config.to_string().as_bytes()).expect("opens")
 }
 
@@ -588,4 +588,55 @@ fn long_text_and_a_long_end_unit_write_a_bounded_step_a_drain() {
     assert_eq!(host.drive(stream.as_mut()), 0);
     assert_eq!(host.out, format!("a{text}1\n").into_bytes());
     assert!(host.drains > 200_000 / super::OUTPUT, "{}", host.drains);
+}
+
+/// One run as `hd`, over `files`.
+fn hd(
+    options: serde_json::Value,
+    operands: &[&str],
+    files: &[(&str, &str)],
+) -> (String, String, i32) {
+    let mut host = Host::with(files, "");
+    let config = json!({
+        "options": options,
+        "operands": operands,
+        "stdin_name": "hd",
+        "program": "hd",
+    });
+    let mut stream = open("hexdump", config.to_string().as_bytes()).expect("opens");
+    let status = host.drive(stream.as_mut());
+    (
+        String::from_utf8_lossy(&host.out).into_owned(),
+        String::from_utf8_lossy(&host.err).into_owned(),
+        status,
+    )
+}
+
+#[test]
+fn hd_shows_the_canonical_display_unless_a_format_is_given() {
+    let files = [("f", "hello\n")];
+    assert_eq!(
+        hd(json!([]), &["f"], &files).0,
+        "00000000  68 65 6c 6c 6f 0a                                 |hello.|\n00000006\n"
+    );
+    assert_eq!(
+        hd(json!([["two_bytes_hex", true]]), &["f"], &files).0,
+        "0000000    6568    6c6c    0a6f                                        \n0000006\n"
+    );
+}
+
+#[test]
+fn hd_names_itself_in_every_diagnostic() {
+    assert_eq!(
+        hd(json!([]), &["x"], &[]),
+        (
+            String::new(),
+            "hd: x: No such file or directory\nhd: all input file arguments failed\n".into(),
+            1
+        )
+    );
+    assert_eq!(
+        hd(json!([["format", "%"]]), &[], &[]).1,
+        "hd: bad format {%}\n"
+    );
 }

@@ -235,13 +235,14 @@ export class ByteSpool {
   }
 
   /**
-   * Transfer the stored contents to a reader that owns their lifetime, every
-   * write to scratch storage done first, so one that fails fails here, with
-   * the spool closed. Mirrors Python's output.
+   * Transfer the stored contents from `offset` (what comes before went out
+   * already) to a reader that owns their lifetime, every write to scratch
+   * storage done first, so one that fails fails here, with the spool closed.
+   * Mirrors Python's output.
    */
-  async output(): Promise<ByteSource> {
-    if (this.size <= this.memoryLimit) {
-      const data = await this.read(0, this.size)
+  async output(offset = 0): Promise<ByteSource> {
+    if (this.size - offset <= this.memoryLimit) {
+      const data = await this.read(offset, this.size - offset)
       await this.close()
       return data
     }
@@ -254,7 +255,7 @@ export class ByteSpool {
       await this.close()
       throw error
     }
-    return new OutputStream(this.stream(0, undefined, IO_BUFFER_SIZE), () => this.close())
+    return new OutputStream(this.stream(offset, undefined, IO_BUFFER_SIZE), () => this.close())
   }
 
   body(kind: 'fetch' | 'sdk'): Promise<Uint8Array | Blob | AsyncIterable<Uint8Array>> {

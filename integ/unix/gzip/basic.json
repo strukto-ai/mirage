@@ -209,6 +209,41 @@
         "stdout": "0\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "gzip_answers_help_and_version_on_standard_output",
+      "seq": 16200033,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "gzip -h 2>/dev/null | head -c1 | wc -c; gzip -V 2>/dev/null | head -c1 | wc -c; gzip -L 2>/dev/null | head -c1 | wc -c; gunzip -h 2>/dev/null | head -c1 | wc -c; zcat -V 2>/dev/null | head -c1 | wc -c; gzip -h >/dev/null 2>&1; echo rc=$?; gzip -L >/dev/null 2>&1; echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "1\n1\n1\n1\n1\nrc=0\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }

@@ -15,7 +15,9 @@ from mirage.commands.config import Context
 from mirage.commands.errors import UsageError
 from mirage.io.types import PathRecord, materialize
 from mirage.rs import run_stream
-from mirage.types import PathSpec
+from mirage.types import MountMode, PathSpec
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 
 
 @pytest.mark.asyncio
@@ -363,3 +365,279 @@ def test_wc_L(env):
 def test_wc_L_of_an_empty_file(env):
     env.create_file("f.txt", b"")
     assert env.run("wc -L /data/f.txt") == "0 /data/f.txt\n"
+
+
+GNU_WC = [
+    (
+        "printf 'a b\\nc\\n' > f; wc f",
+        "2 3 6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -l f",
+        "2 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -w f",
+        "3 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -c f",
+        "6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'h\u00e9llo\\n' > f; LC_ALL=C.UTF-8 wc -m f",
+        "6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'ab\\nabcd\\n' > f; wc -L f",
+        "4 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'b c\\n' > g; wc f g",
+        "1 1 2 f\n1 2 4 g\n2 3 6 total\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc -lwc f < /dev/null",
+        "1 1 2 f\n",
+        "",
+        0,
+    ),
+    (
+        "wc nope; echo rc=$?",
+        "rc=1\n",
+        "wc: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc f nope; echo rc=$?",
+        "1 1 2 f\n1 1 2 total\nrc=1\n",
+        "wc: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; printf 'f\\0' > list; wc --files0-from=list",
+        "1 1 2 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\nb\\n' | wc -l",
+        "2\n",
+        "",
+        0,
+    ),
+    (
+        "mkdir d; wc d; echo rc=$?",
+        "      0       0       0 d\nrc=1\n",
+        "wc: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc --total=always f",
+        "1 1 2 f\n1 1 2 total\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc --total=never f f",
+        "1 1 2 f\n1 1 2 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc --total=only f f",
+        "2 2 4\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\n' > f; wc --total=bogus f; echo rc=$?",
+        "rc=1\n",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf '\\xff\\xfe\\n' > f; LC_ALL=C.UTF-8 wc -m f",
+        "1 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a\\tb\\n' > f; wc -L f",
+        "9 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -w f",
+        "3 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -L f",
+        "3 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -lwc f",
+        "2 3 6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; printf 'x\\n' > g; wc f g",
+        "2 3 6 f\n1 1 2 g\n3 4 8 total\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc --total=never f f",
+        " 2  3  6 f\n 2  3  6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc --total=only f f",
+        "4 6 12\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc --total=always f",
+        "2 3 6 f\n2 3 6 total\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc --total=bogus f; echo rc=$?",
+        "rc=1\n",
+        "wc: invalid argument 'bogus' for '--total'\n"
+        "Valid arguments are:\n"
+        "  - 'auto'\n"
+        "  - 'always'\n"
+        "  - 'only'\n"
+        "  - 'never'\n"
+        "Try 'wc --help' for more information.\n",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; "
+        "printf 'f\\0f\\0' > list; "
+        "wc --files0-from=list",
+        " 2  3  6 f\n 2  3  6 f\n 4  6 12 total\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc nope f; echo rc=$?",
+        "2 3 6 f\n2 3 6 total\nrc=1\n",
+        "wc: nope: No such file or directory\n",
+        0,
+    ),
+    (
+        "mkdir d; wc d; echo rc=$?",
+        "      0       0       0 d\nrc=1\n",
+        "wc: d: Is a directory\n",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -m f",
+        "6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc --bytes --lines f",
+        "2 6 f\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc < f",
+        "2 3 6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -c < f",
+        "6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -l < f",
+        "2\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc -lw < f",
+        "2 3\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; cat f | wc",
+        "      2       3       6\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc - < f",
+        "2 3 6 -\n",
+        "",
+        0,
+    ),
+    (
+        "printf 'a b\\nc\\n' > f; wc f - < f",
+        " 2  3  6 f\n 2  3  6 -\n 4  6 12 total\n",
+        "",
+        0,
+    ),
+    (
+        "seq 100000 > f; wc < f",
+        "100000 100000 588895\n",
+        "",
+        0,
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("line", "stdout", "stderr", "status"), GNU_WC)
+async def test_wc_answers_as_gnu_coreutils_does(line, stdout, stderr, status):
+    # Outputs from GNU coreutils 9.7 (debian:stable-slim), each line in a
+    # fresh directory.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        await ws.shell("cd /data")
+        io = await ws.shell(line)
+        assert (
+            await io.stdout_str(),
+            await io.stderr_str(),
+            io.exit_code,
+        ) == (stdout, stderr, status)
+    finally:
+        await ws.close()

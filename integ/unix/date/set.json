@@ -352,6 +352,38 @@
         "stdout": "",
         "stderr": "date: invalid date '123123599999.60'\n"
       }
+    },
+    {
+      "id": "date_s_sets_a_d_string_and_refuses_beside_d",
+      "seq": 991464,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "gridfs",
+        "s3-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "date -u -s @0; echo rc=$?; date -u --set=@86400 +%F; echo rc=$?; date -u -d @0 -s @0; echo rc=$?; mkdir -p /data/date_fdir; echo x > /data/date_fdir/f; date -f /data/date_fdir; echo rc=$?; rm -r /data/date_fdir",
+      "expect": {
+        "exit": 0,
+        "stdout": "Thu Jan  1 00:00:00 UTC 1970\nrc=1\n1970-01-02\nrc=1\nrc=1\nrc=1\n",
+        "stderr": "date: cannot set date: Operation not permitted\ndate: cannot set date: Operation not permitted\ndate: the options to print and set the time may not be used together\nTry 'date --help' for more information.\ndate: /data/date_fdir: read error: Is a directory\n"
+      }
     }
   ]
 }

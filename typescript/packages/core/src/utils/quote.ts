@@ -53,8 +53,10 @@ export const NAMED_ESCAPES = new Map([
 // xxd — keep their own original's diagnostic, which is not this one.
 export const SHELL_QUOTED_COMMANDS: ReadonlySet<string> = new Set([
   'b2sum',
+  'base32',
   'base64',
   'cat',
+  'cksum',
   'comm',
   'csplit',
   'cut',
@@ -78,6 +80,7 @@ export const SHELL_QUOTED_COMMANDS: ReadonlySet<string> = new Set([
   'sort',
   'split',
   'strings',
+  'sum',
   'tee',
   'tsort',
   'unexpand',

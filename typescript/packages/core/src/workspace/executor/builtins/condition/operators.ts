@@ -17,12 +17,14 @@ import {
   dotRefusal,
   resolvePathStat,
 } from '../../../../commands/builtin/utils/paths.ts'
+import { attachedStat, stdinFstat } from '../../../../commands/builtin/utils/stream.ts'
+import { stdinLink } from '../../../../commands/builtin/utils/links.ts'
 import { effectivePathMode, sessionAccess } from '../../../../context/session_context.ts'
-import { isEfbig, isRefusal } from '../../../../errors/fs.ts'
+import { isEbadf, isEfbig, isEnoent, isRefusal } from '../../../../errors/fs.ts'
 import { readPrefix } from '../../../../io/cooperative.ts'
 import type { ByteSource } from '../../../../io/types.ts'
 import { PolicyDenied } from '../../../../policy/errors.ts'
-import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES } from '../../../../shell/constants.ts'
+import { SET_OPTION_DEFAULTS, SET_OPTION_NAMES, STDIN_PATHS } from '../../../../shell/constants.ts'
 import { ArithError } from '../../../../shell/errors.ts'
 import { FileType, MountMode, PathSpec, wordText, type FileStat } from '../../../../types.ts'
 import { isoTimestamp } from '../../../../utils/dates.ts'
@@ -63,6 +65,32 @@ function operandScope(ctx: CondContext, val: string | PathSpec): PathSpec {
   return toScope(ctx.links !== undefined ? ctx.links.resolve(spelled) : spelled)
 }
 
+/** What `pathKind` names a file by. */
+type PathKind = 'dir' | 'file' | 'char' | 'fifo' | 'block' | 'socket'
+
+// The kind `pathKind` names each non-regular type by. Mirrors Python's _KINDS.
+const KINDS: ReadonlyMap<FileType, PathKind> = new Map<FileType, PathKind>([
+  [FileType.DIRECTORY, 'dir'],
+  [FileType.CHAR_DEVICE, 'char'],
+  [FileType.FIFO, 'fifo'],
+  [FileType.BLOCK_DEVICE, 'block'],
+  [FileType.SOCKET, 'socket'],
+])
+
+/**
+ * Whether every `.` and `..` in an operand resolves; a path where one does not
+ * names nothing, which every file test reads as false. Mirrors Python's
+ * _dots_resolve.
+ */
+async function dotsResolve(ctx: CondContext, path: PathSpec): Promise<boolean> {
+  const refusal = await dotRefusal(
+    attachedStat(dispatchStat(ctx.dispatch), ctx.stdin ?? null),
+    path,
+    (v) => ctx.namespace.sessionLinks(ctx.session).follow(v),
+  )
+  return refusal === null
+}
+
 /**
  * Resolve an operand to 'dir' / 'file' / 'char' / 'fifo' / 'block' /
  * 'socket' / null plus its stat. Symlinks are followed first, then resolvePathStat answers what is
@@ -74,18 +102,23 @@ function operandScope(ctx: CondContext, val: string | PathSpec): PathSpec {
 async function pathKind(
   ctx: CondContext,
   val: string | PathSpec,
-): Promise<['dir' | 'file' | 'char' | 'fifo' | 'block' | 'socket' | null, FileStat | null]> {
+): Promise<[PathKind | null, FileStat | null]> {
   const walk = PathSpec.fromStrPath(val, undefined, ctx.session.cwd)
   let stat: FileStat | null
   try {
-    // A path whose `.` and `..` do not resolve names nothing, which is what
-    // every file test reads as false.
-    if (
-      (await dotRefusal(dispatchStat(ctx.dispatch), walk, (v) =>
-        ctx.namespace.sessionLinks(ctx.session).follow(v),
-      )) !== null
-    ) {
-      return [null, null]
+    if (!(await dotsResolve(ctx, walk))) return [null, null]
+    if (STDIN_PATHS.has(walk.virtual)) {
+      // bash fstats the descriptor rather than open its link, so the test
+      // answers what standard input is attached to, and false for none at all
+      // (`<&-`).
+      let attached: FileStat
+      try {
+        attached = await stdinFstat(ctx.stdin ?? null)
+      } catch (err) {
+        if (isEbadf(err)) return [null, null]
+        throw err
+      }
+      return [kindOf(attached), attached]
     }
     let scope: PathSpec
     try {
@@ -106,12 +139,12 @@ async function pathKind(
     throw err
   }
   if (stat === null) return [null, null]
-  if (stat.type === FileType.DIRECTORY) return ['dir', stat]
-  if (stat.type === FileType.CHAR_DEVICE) return ['char', stat]
-  if (stat.type === FileType.FIFO) return ['fifo', stat]
-  if (stat.type === FileType.BLOCK_DEVICE) return ['block', stat]
-  if (stat.type === FileType.SOCKET) return ['socket', stat]
-  return ['file', stat]
+  return [kindOf(stat), stat]
+}
+
+/** The kind `pathKind` names a stat by. Mirrors Python's _kind_of. */
+function kindOf(stat: FileStat): PathKind {
+  return KINDS.get(stat.type) ?? 'file'
 }
 
 /** Evaluate a unary operator. A string operator reads the word as typed
@@ -159,9 +192,26 @@ export async function applyUnary(
     // trailing slash.
     const spec =
       val instanceof PathSpec ? val : PathSpec.fromStrPath(val, undefined, ctx.session.cwd)
+    // A final `.` or `..` is a directory, never a link.
+    const last = text.replace(/\/+$/, '').split('/').pop() ?? ''
+    if (last === '.' || last === '..' || !(await dotsResolve(ctx, spec))) return false
     const links = ctx.namespace.sessionLinks(ctx.session)
     const walked = followPaths(links, [spec], false)[0] ?? spec
     if (walked instanceof PathSpec && walked.walkError !== null) return false
+    if (
+      walked instanceof PathSpec &&
+      STDIN_PATHS.has(walked.virtual) &&
+      !walked.rawPath.endsWith('/')
+    ) {
+      // Standard input's names are Linux's links to its descriptor, and the
+      // descriptor's own entry is gone with none open.
+      try {
+        return stdinLink(walked, ctx.stdin ?? null) !== null
+      } catch (err) {
+        if (isEnoent(err)) return false
+        throw err
+      }
+    }
     const where = absPath(walked, ctx.session.cwd)
     return ctx.links !== undefined && ctx.links.statAt(where) !== null
   }

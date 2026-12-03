@@ -71,10 +71,13 @@ export const STDIN_SCRIPT_COMMANDS: ReadonlySet<string> = new Set([
 export const STDIN_DASH_COMMANDS: ReadonlySet<string> = new Set([
   'awk',
   'b2sum',
+  'base32',
   'base64',
   'bunzip2',
+  'bzcat',
   'bzip2',
   'cat',
+  'cksum',
   'cmp',
   'comm',
   'csplit',
@@ -88,6 +91,8 @@ export const STDIN_DASH_COMMANDS: ReadonlySet<string> = new Set([
   'gzip',
   'head',
   'join',
+  'lzcat',
+  'lzma',
   'md5sum',
   'nl',
   'od',
@@ -101,14 +106,17 @@ export const STDIN_DASH_COMMANDS: ReadonlySet<string> = new Set([
   'sha512sum',
   'sort',
   'split',
+  'sum',
   'tac',
   'tail',
   'unexpand',
   'uniq',
+  'unlzma',
   'unxz',
   'wc',
   'xxd',
   'xz',
+  'xzcat',
   'zcat',
 ])
 
@@ -292,11 +300,20 @@ export const SOLE_ARGUMENT_LONG_OPTIONS: ReadonlySet<string> = new Set(['expr'])
 // `version_etc` or `usage` and exits INSIDE the loop.
 export const STANDARD_AFTER_SCAN: ReadonlySet<string> = new Set(['grep', 'rg'])
 
-// The short options a builtin answers as it answers --help or --version
-// (grep 3.11, ripgrep 14.1.1).
-export const SHORT_STANDARD: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+// The other spellings a builtin answers as it answers --help or --version,
+// each keyed by the name its spec gives it (grep 3.11, ripgrep 14.1.1, gzip
+// 1.13, bzip2 1.0.8, xz 5.8.1): gzip's and bzip2's -L, --license, print their
+// version, and xz's -H, --long-help, its longer help page.
+const GZIP_SPELLINGS = { '-h': '--help', '-V': '--version', '--license': '--version' }
+const XZ_SPELLINGS = { '-h': '--help', '--long-help': '--help', '-V': '--version' }
+export const STANDARD_SPELLINGS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   grep: { '-V': '--version' },
   rg: { '-h': '--help', '-V': '--version' },
+  ...Object.fromEntries(['gzip', 'gunzip', 'zcat'].map((name) => [name, GZIP_SPELLINGS])),
+  ...Object.fromEntries(['bzip2', 'bunzip2', 'bzcat'].map((name) => [name, GZIP_SPELLINGS])),
+  ...Object.fromEntries(
+    ['xz', 'unxz', 'xzcat', 'lzma', 'unlzma', 'lzcat'].map((name) => [name, XZ_SPELLINGS]),
+  ),
 }
 
 // The options a builtin answers like --version with a line of its own:
@@ -766,13 +783,17 @@ export const USAGE_HINT_PREFIX: ReadonlySet<string> = new Set([
   'patch',
   'xz',
   'unxz',
+  'xzcat',
+  'lzma',
+  'unlzma',
+  'lzcat',
 ])
 
 // Commands that print their usage page where the rest print the
 // `Try '--help'` line: sed follows every option error, and a missing
 // script, with its usage. The page is mirage's own, rendered from the
 // spec.
-export const USAGE_PAGE: ReadonlySet<string> = new Set(['sed', 'bzip2', 'bunzip2'])
+export const USAGE_PAGE: ReadonlySet<string> = new Set(['sed', 'bzip2', 'bunzip2', 'bzcat'])
 
 // Commands that print their synopsis line above the `Try '--help'` line
 // after every usage error: grep 3.11, whose zgrep, egrep and rgrep hand
@@ -786,8 +807,23 @@ export const COMPARE_PROGRAMS: Readonly<Record<string, string>> = Object.freeze(
   zdiff: 'diff',
 })
 
-// The two programs that say `Bad flag` with their usage page.
-export const BZIP2_FAMILY: ReadonlySet<string> = new Set(['bzip2', 'bunzip2'])
+// gunzip and zcat run gzip, which refuses an option in its own name (gzip
+// 1.13).
+export const GZIP_WRAPPERS: Readonly<Record<string, string>> = Object.freeze({
+  gunzip: 'gzip',
+  zcat: 'gzip',
+})
+
+// Commands whose `Try '--help'` hint opens its quote with a backquote, as gzip
+// 1.13 still writes it.
+export const USAGE_HINT_BACKQUOTE: ReadonlySet<string> = new Set(['gzip'])
+
+// The programs that say `Bad flag` with their usage page. Each reads every
+// short cluster, letter by letter, before any long option, and compares a long
+// option's whole word: `bzip2 --bogus -V` prints the version and `bzip2 -kx` is
+// refused as ``Bad flag `-kx'`` (bzip2 1.0.8). Each prints its help page and
+// version on standard error, as bzip2's usage and license are.
+export const BZIP2_FAMILY: ReadonlySet<string> = new Set(['bzip2', 'bunzip2', 'bzcat'])
 
 // An old-style cluster letter left without its argument exits 2, not
 // USAGE_EXIT's 64: tar reads the cluster itself and raises its own fatal
@@ -882,7 +918,13 @@ export const PYTHON_NAMES: ReadonlySet<string> = new Set(['python', 'python3'])
 // and find reads the word as a predicate. Every other command here is a GNU
 // tool whose getopt_long words the refusal the other way, so the set is the
 // exception list and not the rule.
-export const NOT_GETOPT_LONG: ReadonlySet<string> = new Set(['curl', 'jq', 'find', ...PYTHON_NAMES])
+export const NOT_GETOPT_LONG: ReadonlySet<string> = new Set([
+  'curl',
+  'jq',
+  'find',
+  'tree',
+  ...PYTHON_NAMES,
+])
 
 // Pinned on CPython 3.12.13, including two quirks worth keeping: the
 // hint always spells the program `python` (never `python3`, whichever

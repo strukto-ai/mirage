@@ -21,7 +21,7 @@ from mirage.commands.builtin.generic_bind.files import command_files
 from mirage.commands.config import Context, command
 from mirage.commands.spec import SPECS
 from mirage.commands.spec.flag_view import FlagView
-from mirage.errors.constants import FS_ERRORS
+from mirage.errors.constants import FS_ERRORS, READ_FAILURES
 from mirage.io.cooperative import chunks
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource, IOResult
@@ -86,6 +86,17 @@ async def drained(
         output = stream.drain()
 
 
+def _unreadable(name: str) -> str:
+    """What bc says of an input it opened but cannot read: its scanner's
+    read failed.
+
+    Args:
+        name (str): the input as bc names it, ``(standard_in)`` for
+            standard input.
+    """
+    return f"{name} 1: read() in flex scanner failed\n"
+
+
 async def read_file(path: PathSpec, ctx: Context) -> tuple[bytes, str | None]:
     """One operand bc runs ahead of standard input, or what it says when it
     cannot read it.
@@ -98,7 +109,7 @@ async def read_file(path: PathSpec, ctx: Context) -> tuple[bytes, str | None]:
         tuple[bytes, str | None]: the file's bytes, and the diagnostic that
         stops bc if it could not read them.
     """
-    unreadable = f"{path.raw_path} 1: read() in flex scanner failed\n"
+    unreadable = _unreadable(path.raw_path)
     try:
         if ctx.vfs is None:
             raise FileNotFoundError(path.raw_path)
@@ -186,17 +197,22 @@ async def bc(
                 ) as produced:
                     async for part in produced:
                         yield part
+            if refusal is None and not stream.done():
+                try:
+                    async with aclosing(fed(source)) as produced:
+                        async for part in produced:
+                            yield part
+                except READ_FAILURES:
+                    # Standard input opened already, so only its read fails
+                    # (a directory), which bc's scanner words as a file's.
+                    refusal = _unreadable("(standard_in)")
             if refusal is not None:
-                # bc stops at the file it cannot open: a statement or
+                # bc stops at the input it cannot read: a statement or
                 # comment the files before it left open never runs.
                 errors.append(encode_text(refusal))
                 io.stderr = Diagnostics(errors, len(errors))
                 io.exit_code = 1
                 return
-            if not stream.done():
-                async with aclosing(fed(source)) as produced:
-                    async for part in produced:
-                        yield part
             async with aclosing(
                 drained(stream, stream.finish(), io, budget, errors)
             ) as produced:

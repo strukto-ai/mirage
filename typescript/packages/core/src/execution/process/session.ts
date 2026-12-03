@@ -21,12 +21,14 @@ import type { SpawnRequest } from './types.ts'
  * throwing EPERM for one it sees but may not stop; `signal` signals such a
  * process as `kill` does; `checkSpawn` refuses once the session this was
  * made for is closed or re-profiled; `spawn` starts a child and `depth` is
- * how many spawned processes deep the session runs.
+ * how many spawned processes deep the session runs. `pid` is the process
+ * running the command, `$BASHPID`, the one `/proc/self` names.
  */
 export interface SessionProcesses {
   readonly checkSpawn: () => void
   readonly probe: (pid: number) => boolean
   readonly signal: (pid: number, signal: number) => Promise<boolean>
   readonly depth?: number
+  readonly pid?: number
   readonly spawn?: (request: SpawnRequest) => ChildProcess
 }

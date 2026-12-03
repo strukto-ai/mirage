@@ -47,7 +47,7 @@
       "command": "mkdir -p /data/zdir/sub && echo one > /data/zdir/a.txt && echo two > /data/zdir/sub/b.txt && zip -r /data/zr.zip /data/zdir && (set -o pipefail; unzip -l /data/zr.zip | sed -E 's/[0-9]{4}(-[0-9]{2}){2} [0-9]{2}:[0-9]{2}/YYYY-MM-DD hh:mm/')",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: data/zdir/\n  adding: data/zdir/a.txt\n  adding: data/zdir/sub/\n  adding: data/zdir/sub/b.txt\nArchive:  /data/zr.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  YYYY-MM-DD hh:mm   data/zdir/\n        4  YYYY-MM-DD hh:mm   data/zdir/a.txt\n        0  YYYY-MM-DD hh:mm   data/zdir/sub/\n        4  YYYY-MM-DD hh:mm   data/zdir/sub/b.txt\n---------                     -------\n        8                     4 files\n",
+        "stdout": "  adding: data/zdir/ (stored 0%)\n  adding: data/zdir/a.txt (stored 0%)\n  adding: data/zdir/sub/ (stored 0%)\n  adding: data/zdir/sub/b.txt (stored 0%)\nArchive:  /data/zr.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  YYYY-MM-DD hh:mm   data/zdir/\n        4  YYYY-MM-DD hh:mm   data/zdir/a.txt\n        0  YYYY-MM-DD hh:mm   data/zdir/sub/\n        4  YYYY-MM-DD hh:mm   data/zdir/sub/b.txt\n---------                     -------\n        8                     4 files\n",
         "stderr": ""
       },
       "flags": [
@@ -66,7 +66,7 @@
       "command": "mkdir -p /data/znor && echo one > /data/znor/a.txt && zip /data/znor.zip /data/znor && (set -o pipefail; unzip -l /data/znor.zip | sed -E 's/[0-9]{4}(-[0-9]{2}){2} [0-9]{2}:[0-9]{2}/YYYY-MM-DD hh:mm/')",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: data/znor/\nArchive:  /data/znor.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  YYYY-MM-DD hh:mm   data/znor/\n---------                     -------\n        0                     1 file\n",
+        "stdout": "  adding: data/znor/ (stored 0%)\nArchive:  /data/znor.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        0  YYYY-MM-DD hh:mm   data/znor/\n---------                     -------\n        0                     1 file\n",
         "stderr": ""
       }
     },
@@ -120,7 +120,7 @@
       "command": "mkdir -p /data/zjunk/sub && echo one > /data/zjunk/a.txt && echo two > /data/zjunk/sub/b.txt && zip -r -j /data/zj.zip /data/zjunk && (set -o pipefail; unzip -l /data/zj.zip | sed -E 's/[0-9]{4}(-[0-9]{2}){2} [0-9]{2}:[0-9]{2}/YYYY-MM-DD hh:mm/')",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: a.txt\n  adding: b.txt\nArchive:  /data/zj.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        4  YYYY-MM-DD hh:mm   a.txt\n        4  YYYY-MM-DD hh:mm   b.txt\n---------                     -------\n        8                     2 files\n",
+        "stdout": "  adding: a.txt (stored 0%)\n  adding: b.txt (stored 0%)\nArchive:  /data/zj.zip\n  Length      Date    Time    Name\n---------  ---------- -----   ----\n        4  YYYY-MM-DD hh:mm   a.txt\n        4  YYYY-MM-DD hh:mm   b.txt\n---------                     -------\n        8                     2 files\n",
         "stderr": ""
       },
       "flags": [
@@ -140,7 +140,7 @@
       "command": "mkdir -p /data/zx/sub && echo one > /data/zx/a.txt && echo two > /data/zx/sub/b.txt && zip -r /data/zx.zip /data/zx -x 'data/zx/sub/*'",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: data/zx/\n  adding: data/zx/a.txt\n",
+        "stdout": "  adding: data/zx/ (stored 0%)\n  adding: data/zx/a.txt (stored 0%)\n",
         "stderr": ""
       },
       "flags": [
@@ -160,7 +160,7 @@
       "command": "mkdir -p /data/zmiss && echo one > /data/zmiss/a.txt && zip /data/zm.zip /data/zmiss/a.txt /data/zmiss/nope.txt",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: data/zmiss/a.txt\n",
+        "stdout": "  adding: data/zmiss/a.txt (stored 0%)\n",
         "stderr": "\tzip warning: name not matched: /data/zmiss/nope.txt\n"
       }
     },
@@ -269,7 +269,7 @@
       "command": "mkdir -p /data/zdot/sub && echo one > /data/zdot/a.txt && echo two > /data/zdot/sub/b.txt && (cd /data/zdot && zip -r /data/zdot.zip .) && unzip -Z1 /data/zdot.zip",
       "expect": {
         "exit": 0,
-        "stdout": "  adding: a.txt\n  adding: sub/\n  adding: sub/b.txt\na.txt\nsub/\nsub/b.txt\n",
+        "stdout": "  adding: a.txt (stored 0%)\n  adding: sub/ (stored 0%)\n  adding: sub/b.txt (stored 0%)\na.txt\nsub/\nsub/b.txt\n",
         "stderr": ""
       },
       "flags": [

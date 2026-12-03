@@ -30,6 +30,9 @@ const TEST_FAILED: &str = "\nzip error: Zip file invalid, could not spawn unzip,
 /// The most a comment's two-byte length can say.
 const MAX_COMMENT: usize = 0xFFFF;
 const REPEATED_EXIT: i32 = 16;
+/// A run that could not open a file it was to add, which Info-ZIP still
+/// writes the archive for.
+const UNREADABLE_EXIT: i32 = 18;
 /// The spool new members' data goes to.
 const ADDED: u32 = 2;
 /// Unix modes in the high half of the external attributes, where a link
@@ -84,6 +87,9 @@ struct Found {
     utc: Option<i64>,
     /// Its permission bits, when the walk read them.
     mode: Option<u32>,
+    /// Its size, when the walk read one, which a skip counts.
+    #[serde(default)]
+    size: Option<u64>,
     /// The path it was found at, which `-m` removes; a link's own, not
     /// its target's.
     #[serde(deserialize_with = "crate::latin1_opt")]
@@ -516,6 +522,23 @@ pub(crate) fn ending(count: u64, size: u64, offset: u64, comment: &[u8]) -> Vec<
     out
 }
 
+/// The most Info-ZIP 3.0 reads of a member before it starts deflating: two
+/// 32K windows less the 262 bytes it keeps ahead of a match. A member that
+/// fits is stored when deflating it saves nothing; a longer one keeps its
+/// deflate however big, and `-v` says so with a space before its counts.
+const ONE_READ: u64 = 65_274;
+
+/// What a member or a run saved, to the nearest whole percent, as `-v` and
+/// each added line say it: none for nothing read, and a member deflated
+/// past its size saving nothing it can round to.
+fn savings(size: u64, packed: u64) -> i64 {
+    if size == 0 {
+        return 0;
+    }
+    let saved = (size as f64 - packed as f64) * 100.0 / size as f64;
+    saved.round() as i64
+}
+
 /// A member's bytes on their way to the added spool: deflated (a
 /// directory stored), counted and checksummed, sent a window at a time.
 struct Packer {
@@ -622,7 +645,7 @@ async fn add(
     fd: u32,
     config: &Config,
     comment: &[u8],
-) -> Result<Record, Vec<u8>> {
+) -> Result<Record, Refusal> {
     let level = config.level.unwrap_or(6);
     let stored = found.kind == Kind::Dir || level == 0;
     let mut packer = Packer {
@@ -655,9 +678,15 @@ async fn add(
             None if found.kind != Kind::File || ended => break,
             None => {
                 let (open, least) = (open.take(), WINDOW as u64);
+                let opening = open.is_some();
                 let (reply, data) = host.ask(Request::Read { fd, open, least }).await;
                 if failed(&reply) {
-                    return Err(failure_text(&reply));
+                    let text = failure_text(&reply);
+                    return Err(if opening {
+                        Refusal::Unopened(text)
+                    } else {
+                        Refusal::Broken(text)
+                    });
                 }
                 ended = reply.end;
                 data
@@ -680,7 +709,7 @@ async fn add(
     packer.pack(host, b"", true).await;
     let plain = !stored
         && packer.sent == 0
-        && packer.size <= WINDOW as u64
+        && packer.size < ONE_READ
         && packer.held.len() as u64 >= packer.size;
     if plain {
         packer.held = whole;
@@ -883,7 +912,11 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         .collect();
     members.sort_by_key(|(name, _)| order.get(name.as_slice()).copied().unwrap_or(order.len()));
     let mut added = Vec::new();
-    let mut lines = Vec::new();
+    let mut said: Vec<Said> = Vec::new();
+    if !warnings.is_empty() {
+        said.push(Said::Err(warnings.clone()));
+    }
+    let (mut unread, mut skipped, mut read, mut kept) = (false, Vec::new(), 0u64, Vec::new());
     let mut skip = 0;
     let (mut replies, mut total_in, mut total_out) =
         (config.stdin_lines.clone().into_iter(), 0u64, 0u64);
@@ -901,16 +934,6 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
             Vec::new()
         };
         let fd = 2000 + index as u32;
-        let record = match add(&host, name, found, skip, fd, &config, &comment).await {
-            Ok(record) => record,
-            // A member the session may not read aborts the run and writes no
-            // archive; Info-ZIP writes the rest and exits 18.
-            Err(text) => {
-                let path = found.path.clone().unwrap_or_default();
-                return fail(&say("zip: {}: {}\n", &[&path, &text]), false, 1);
-            }
-        };
-        skip += record.size;
         let verb: &[u8] = if config.freshen {
             b"freshening"
         } else if order.contains_key(name.as_slice()) {
@@ -918,23 +941,78 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         } else {
             b"  adding"
         };
-        if config.verbose {
-            let (size, packed) = (u64::from(u32_at(&record.central, 24)), record.size);
-            (total_in, total_out) = (total_in + size, total_out + packed);
-            let ratio = (packed * 100)
-                .checked_div(size)
-                .map_or(0, |part| 100u64.saturating_sub(part));
-            let how = if u16_at(&record.central, 10) == 0 {
-                "stored".to_owned()
-            } else {
-                "deflated".to_owned()
-            };
-            let tail = format!("\t(in={size}) (out={packed}) ({how} {ratio}%)");
-            lines.extend([verb, b": ", name, tail.as_bytes(), b"\n"].concat());
+        let record = match add(&host, name, found, skip, fd, &config, &comment).await {
+            Ok(record) => record,
+            // A file that will not open is left out and the run goes on:
+            // one the archive already holds keeps its old entry, any other
+            // counts as skipped, and the archive is written either way.
+            Err(Refusal::Unopened(text)) => {
+                unread = true;
+                said.push(Said::Out([verb, b": ", name, b"\n"].concat()));
+                if order.contains_key(name.as_slice()) {
+                    let path = found.path.clone().unwrap_or_default();
+                    said.push(Said::Err(say("{}: {}\n", &[&path, &text])));
+                    said.push(Said::Out(say(
+                        "\tzip warning: could not open for reading: {}\n\tzip warning: will just copy entry over: {}\n",
+                        &[name, name],
+                    )));
+                } else {
+                    said.push(Said::Err(say("zip warning: {}\n", &[&text])));
+                    said.push(Said::Out(say(
+                        "\tzip warning: could not open for reading: {}\n",
+                        &[name],
+                    )));
+                    skipped.push(found.size.unwrap_or(0));
+                }
+                continue;
+            }
+            Err(Refusal::Broken(text)) => {
+                let path = found.path.clone().unwrap_or_default();
+                return fail(&say("zip: {}: {}\n", &[&path, &text]), false, 1);
+            }
+        };
+        skip += record.size;
+        let (size, packed) = (u64::from(u32_at(&record.central, 24)), record.size);
+        let ratio = savings(size, packed);
+        let how = if u16_at(&record.central, 10) == 0 {
+            "stored"
         } else {
-            lines.extend(say("{}: {}\n", &[verb, name]));
+            "deflated"
+        };
+        if config.verbose {
+            (total_in, total_out) = (total_in + size, total_out + packed);
+            // Info-ZIP 3.0 puts a space before the counts of a member it
+            // read more than once, and of every byte -0 stored.
+            let gap = if (config.level == Some(0) && size > 0) || size >= ONE_READ {
+                " "
+            } else {
+                ""
+            };
+            let tail = format!("{gap}\t(in={size}) (out={packed}) ({how} {ratio}%)");
+            said.push(Said::Out(
+                [verb, b": ", name, tail.as_bytes(), b"\n"].concat(),
+            ));
+        } else {
+            let tail = format!(" ({how} {ratio}%)");
+            said.push(Said::Out(
+                [verb, b": ", name, tail.as_bytes(), b"\n"].concat(),
+            ));
         }
+        read += u64::from(u32_at(&record.central, 24));
         added.push(record);
+        kept.push(index);
+    }
+    if !skipped.is_empty() {
+        said.push(Said::Out(
+            format!(
+                "\nzip warning: Not all files were readable\n  files/entries read:  {} ({} bytes)  skipped:  {} ({} bytes)\n",
+                added.len(),
+                shown_bytes(read),
+                skipped.len(),
+                shown_bytes(skipped.iter().sum()),
+            )
+            .into_bytes(),
+        ));
     }
     let new_comment = config.comment_archive.then(|| {
         let mut text = Vec::new();
@@ -987,20 +1065,31 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         return create_error(&reply, true);
     }
     let unremoved = if config.move_files {
-        remove_sources(&host, &members).await
+        let moved: Vec<(Vec<u8>, &Found)> = kept.iter().map(|&i| members[i].clone()).collect();
+        remove_sources(&host, &moved).await
     } else {
         Vec::new()
     };
+    if unread && records.is_empty() {
+        said.push(Said::Out(b"\tzip warning: zip file empty\n".to_vec()));
+    }
+    for piece in &said {
+        match piece {
+            Said::Out(text) if !config.quiet => host.print(text),
+            Said::Out(_) => {}
+            Said::Err(text) => {
+                host.warn(text);
+                host.pause().await;
+            }
+        }
+    }
     if !config.quiet {
-        host.print(&lines);
         host.print(&prompts);
         if config.comment_archive {
             host.print(b"enter new zip file comment (end with .):\n");
         }
         if config.verbose {
-            let saved = (total_out * 100)
-                .checked_div(total_in)
-                .map_or(0, |part| 100u64.saturating_sub(part));
+            let saved = savings(total_in, total_out);
             host.print(
                 format!("total bytes={total_in}, compressed={total_out} -> {saved}% savings\n")
                     .as_bytes(),
@@ -1009,10 +1098,50 @@ pub(super) async fn run(host: Host, config: Config) -> i32 {
         if config.test {
             host.print(&say("test of {} OK\n", &[archive]));
         }
-        host.warn(&warnings);
         host.warn(&unremoved);
     }
-    0
+    if unread { UNREADABLE_EXIT } else { 0 }
+}
+
+/// What a run said, in the order it said it, on each channel: the names
+/// that matched nothing before the report, and a skipped file's warning
+/// to standard error between two lines of it, as Info-ZIP writes them.
+/// A warning ends its step, so the host takes it before what follows.
+enum Said {
+    Out(Vec<u8>),
+    Err(Vec<u8>),
+}
+
+/// Why a member did not go into the archive: its file would not open,
+/// which leaves it out and the run goes on, or a read failed past that.
+enum Refusal {
+    Unopened(Vec<u8>),
+    Broken(Vec<u8>),
+}
+
+/// A byte count as Info-ZIP's skip summary says it: as it is under a
+/// thousand, else in the largest of K, M, G or T (powers of 1024) that
+/// leaves it under a thousand, with one decimal, cut not rounded, below
+/// ten.
+fn shown_bytes(count: u64) -> String {
+    if count < 1000 {
+        return count.to_string();
+    }
+    let mut scale = 1u64;
+    let mut unit = 'B';
+    for next in ['K', 'M', 'G', 'T'] {
+        scale *= 1024;
+        unit = next;
+        if count / scale < 1000 {
+            break;
+        }
+    }
+    let tenths = count * 10 / scale;
+    if tenths < 100 {
+        format!("{}.{}{unit}", tenths / 10, tenths % 10)
+    } else {
+        format!("{}{unit}", tenths / 10)
+    }
 }
 
 /// What `-u` or `-f` with no file named looks at: each file the archive

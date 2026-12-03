@@ -21,6 +21,7 @@ import { sessionAccess } from '../../../context/session_context.ts'
 import { formatFsError } from '../../../errors/render.ts'
 import { CommandTimeoutError } from '../../../errors/types.ts'
 import { PipeClosed } from '../../../io/errors.ts'
+import type { ProcessTable } from '../../../execution/process/table.ts'
 import { type ByteSource, IOResult } from '../../../io/types.ts'
 import type { EntryGate } from '../../../policy/types.ts'
 import type { FindExpr } from '../../../rs/find.ts'
@@ -56,6 +57,8 @@ export interface RunOnMountCtx {
   follow?: FollowOperands
   // Where the command's statement writes; an `-exec` run's stderr goes there in order.
   sink?: JobConsole
+  // The workspace's processes, which each `-exec` run of a find joins.
+  processes?: ProcessTable
 }
 
 /**

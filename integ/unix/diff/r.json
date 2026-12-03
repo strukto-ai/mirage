@@ -75,6 +75,41 @@
       "flags": [
         "r"
       ]
+    },
+    {
+      "id": "diff_rs_says_nothing_of_one_directory_named_twice",
+      "seq": 15800087,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "command": "mkdir -p /data/crs/x && echo a > /data/crs/x/f && (cd /data/crs && diff -rs x x; echo rc=$?; diff -rs x ./x/; echo rc=$?; diff -s x/f ./x/f; echo rc=$?)",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=0\nrc=0\nFiles x/f and ./x/f are identical\nrc=0\n",
+        "stderr": ""
+      }
     }
   ]
 }
