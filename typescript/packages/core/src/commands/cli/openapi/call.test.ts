@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   BINARY,
   CJK,
+  SECRET,
   UTF16,
   servedOpenapi,
   type FakeAPI,
@@ -24,8 +25,6 @@ import {
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { openapiCli } from './index.ts'
-
-const SECRET = 'sk-live-SECRET-TOKEN-123'
 
 const opened: { ws: Workspace; fake: FakeAPI }[] = []
 
