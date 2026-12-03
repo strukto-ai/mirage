@@ -171,7 +171,7 @@ operation it doesn't have, selects no operation or more than 1024, has a
 path item or operation that is not a mapping, or has two operations that
 become one command (a skipped one counts when it would read as an installed
 one). A `$ref` outside the document or to nothing refuses it too, in an
-operation that has a description and no servers of its own. Narrow the
+operation that has a description and is not skipped for its servers. Narrow the
 selection with `tags` or `operations` to leave an operation out.
 
 ## YAML specs on Cloudflare
