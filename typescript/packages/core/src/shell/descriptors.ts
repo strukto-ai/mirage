@@ -238,11 +238,7 @@ export class Recorder extends JobConsole {
   get busy(): boolean {
     return this.pending > 0 || this.chunks.length > 0
   }
-  /**
-   * Run `write` as a write under way: `busy` holds, and `take` waits, until it
-   * is done, after every write before it. Mirrors Python's under_way.
-   */
-  protected async underWay(write: () => Promise<void>): Promise<void> {
+  private async record(key: Channel | Inherited, data: Uint8Array): Promise<void> {
     this.pending++
     const before = this.writing
     let done = (): void => undefined
@@ -251,20 +247,15 @@ export class Recorder extends JobConsole {
     })
     try {
       await before
-      await write()
-    } finally {
-      this.pending--
-      done()
-    }
-  }
-  private record(key: Channel | Inherited, data: Uint8Array): Promise<void> {
-    return this.underWay(async () => {
       const start = this.storage.size
       await this.storage.append(data)
       const last = this.chunks.at(-1)
       if (last?.[0] === key) last[2] += data.length
       else this.chunks.push([key, start, data.length])
-    })
+    } finally {
+      this.pending--
+      done()
+    }
   }
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     await this.record(channel, data)

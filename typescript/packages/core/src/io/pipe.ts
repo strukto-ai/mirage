@@ -130,7 +130,7 @@ export class BytePipe {
       while (this.bytes + length > this.capacity && !this.readerClosed && !this.ended)
         await this.changed(signal)
       if (signal?.aborted === true) throw makeAbortError(signal)
-      if (this.readerClosed || this.ended) throw new PipeClosed()
+      if (this.readerClosed || this.ended) throw new PipeClosed(start)
       const piece = data.subarray(start, start + length)
       const lent = SEALED.has(data.buffer) && data.buffer.byteLength <= 2 * this.capacity
       const chunk = lent ? piece : new Uint8Array(piece)

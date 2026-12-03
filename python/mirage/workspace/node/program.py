@@ -12,6 +12,7 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 from collections.abc import Awaitable, Callable, Sequence
 from functools import partial
 from typing import Any
@@ -22,6 +23,7 @@ from mirage.context.session_context import (
     reset_caller,
 )
 from mirage.io import IOResult
+from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import async_chain, materialize
 from mirage.io.types import ByteSource
@@ -77,6 +79,8 @@ from mirage.workspace.history.line import LineHistory
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
+logger = logging.getLogger(__name__)
+
 
 class StatementRecorder(Recorder):
     """Forward ordinary output while retaining chunks needing descriptor routing."""
@@ -101,13 +105,10 @@ class StatementRecorder(Recorder):
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         sink = self._forward()
-        if sink is None:
+        if sink is not None:
+            await sink.emit(channel, data)
+        else:
             await super().emit(channel, data)
-            return
-        # Passed on, a write is under way until the sink takes it, so the
-        # statement's end (``land_late``) waits for it rather than end the
-        # line's output beneath it.
-        await self.under_way(partial(sink.emit, channel, data))
 
 
 async def recorded_launch(
@@ -128,8 +129,9 @@ async def recorded_launch(
     (``handle_background``) included, goes into a recorder of the
     launch's own and lands among what the shell's statements write, as
     any statement's does (``record_jobs``), behind what they wrote
-    before it. A shell that cannot fork the job gives the signal that
-    ends it in place of the launch's result.
+    before it. A closed pipe ends the job that wrote to it, so the shell
+    goes on. A shell that cannot fork the job gives the signal that ends
+    it in place of the launch's result.
 
     Args:
         session (SessionState): the shell launching the job.
@@ -150,9 +152,14 @@ async def recorded_launch(
             launched = await launch()
         except ExitSignal as sig:
             launched = sig
-        return launched, await land_late(
-            recorder, leave, own, sink, all_stdout, merged_io
-        )
+        try:
+            merged_io = await land_late(
+                recorder, leave, own, sink, all_stdout, merged_io
+            )
+        except PipeClosed:
+            logger.debug("job: its output found a closed pipe")
+            await recorder.close()
+        return launched, merged_io
     finally:
         leave()
 

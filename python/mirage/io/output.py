@@ -3,6 +3,7 @@ from collections import deque
 from collections.abc import AsyncGenerator
 
 from mirage.io.cooperative import CHUNK_SIZE
+from mirage.io.errors import PipeClosed
 from mirage.io.pipe import CAPACITY, BytePipe
 from mirage.io.types import OutputEvent, StreamName
 
@@ -36,9 +37,11 @@ class OutputPipe:
                 self._streams.append(stream)
                 try:
                     await self._pipe.write(data[offset : offset + CHUNK_SIZE])
-                except BaseException:
+                except BaseException as error:
                     if self._streams:
                         self._streams.pop()
+                    if isinstance(error, PipeClosed):
+                        error.written += offset
                     raise
 
     def end(self, error: BaseException | None = None) -> None:

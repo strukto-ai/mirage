@@ -29,6 +29,7 @@ from mirage.io.async_line_iterator import (
     SharedInput,
     hold_inputs,
 )
+from mirage.io.errors import PipeClosed
 from mirage.io.yield_budget import YIELD_SWITCHES
 from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.types import Limit, MountMode, PathSpec
@@ -759,6 +760,51 @@ async def test_a_session_at_its_process_cap_cannot_fork():
         assert await run("kill %1") == ("", "", 0)
         await ws.process_table.drain()
         assert await run("(echo sub)") == ("sub\n", "", 0)
+    finally:
+        await ws.close()
+
+
+class _Reader(JobConsole):
+    """Holds a line's writes until the test lets one go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed: asyncio.Future[None] = asyncio.Future()
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        await self.closed
+
+
+# A job's write the line's reader holds is the job's wait, not its shell's:
+# the line goes on past the launch. The line's end closes its reader beneath
+# the write, and what it had not taken reaches the next line.
+@pytest.mark.asyncio
+async def test_a_job_writes_on_past_the_line_whose_reader_held_it():
+    ws = _workspace()
+    reader = _Reader()
+    try:
+        async with asyncio.timeout(5):
+            io = await ws.shell("echo hello & true", sink=reader)
+        assert io.exit_code == 0
+        reader.closed.set_exception(PipeClosed(2))
+        io = await ws.shell("wait %1; echo $?")
+        assert await io.stdout_str() == "llo\n0\n"
+    finally:
+        await ws.close()
+
+
+# The pipe's reader has gone by the time the launch lands what the job
+# wrote: that ends the job alone, so the subshell still runs its EXIT action.
+@pytest.mark.asyncio
+async def test_a_closed_pipe_under_a_launch_leaves_the_subshell_its_exit():
+    ws = _workspace()
+    try:
+        await ws.shell(
+            "(trap 'echo bye > /m/c' EXIT; exec 2> /m/e; sleep 0.02; "
+            "printf x & echo on > /m/on; wait) | head -c 0"
+        )
+        io = await ws.shell("cat /m/on /m/c")
+        assert await io.stdout_str() == "on\nbye\n"
     finally:
         await ws.close()
 

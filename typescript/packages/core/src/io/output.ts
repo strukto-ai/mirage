@@ -1,5 +1,6 @@
 import { ConcurrencyLimiter } from '../concurrency/limiter.ts'
 import { CHUNK_SIZE } from './cooperative.ts'
+import { PipeClosed } from './errors.ts'
 import { BytePipe, CAPACITY } from './pipe.ts'
 import type { OutputEvent, StreamName } from './types.ts'
 
@@ -31,6 +32,7 @@ export class OutputPipe {
           await this.pipe.write(data.subarray(offset, offset + CHUNK_SIZE))
         } catch (error) {
           this.streams.pop()
+          if (error instanceof PipeClosed) error.written += offset
           throw error
         }
       }

@@ -47,7 +47,7 @@ from mirage.execution.process.table import ProcessTable
 from mirage.execution.process.types import ProcessRunner
 from mirage.io import IOResult
 from mirage.io.async_line_iterator import SharedInput, hold_inputs
-from mirage.io.errors import PipeClosed
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource
@@ -145,6 +145,34 @@ async def tagged(
     """
     async for chunk in stream:
         yield channel, chunk
+
+
+class JobCopy(JobConsole):
+    """Where a job's output goes on from its own console.
+
+    A line can end, its output with it, beneath a job's write. What the
+    line had not taken goes where jobs write next, as a job's next write
+    does.
+
+    Args:
+        target (JobConsole): where the shell that started the job writes.
+    """
+
+    def __init__(self, target: JobConsole) -> None:
+        super().__init__()
+        self.target = target
+
+    async def emit(self, channel: Channel, data: bytes) -> None:
+        try:
+            await self.target.emit(channel, data)
+        except LineEnded as ended:
+            await self.emit(channel, data[ended.written :])
+
+    async def emit_to(self, stream: OwnedStream, data: bytes) -> None:
+        try:
+            await self.target.emit_to(stream, data)
+        except LineEnded as ended:
+            await self.emit_to(stream, data[ended.written :])
 
 
 async def pump(
@@ -891,7 +919,7 @@ async def handle_background(
         # What the job writes stays in its console and goes where its
         # shell writes as it is written: the terminal, or the
         # substitution or pipe it was started in.
-        console = Tee(job.console, output)
+        console = Tee(job.console, JobCopy(output))
         cmd_str_inner = get_text(left) if hasattr(left, "text") else str(left)
         held = False
         ended_held = False

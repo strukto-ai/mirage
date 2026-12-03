@@ -19,6 +19,7 @@ from itertools import islice
 from typing import Any
 
 from mirage.concurrency.limiter import owned_task
+from mirage.io.errors import LineEnded, PipeClosed
 from mirage.io.memory import check_memory
 from mirage.io.pipe import BytePipe
 from mirage.observe.observer import kept_output_bytes
@@ -97,13 +98,23 @@ class Terminal(JobConsole):
             channel (Channel): stdout or stderr.
             data (bytes): the bytes.
             job (bool): whether a background job wrote it.
+
+        Raises:
+            LineEnded: the line ended, its reader with it, beneath the
+                write.
         """
         if not data:
             return
         reader = self.reader
         if reader is not None and not self.chunks:
             self._remember(channel, data)
-            await reader.emit(channel, data)
+            ended = self.ended
+            try:
+                await reader.emit(channel, data)
+            except PipeClosed as closed:
+                if self.ended == ended:
+                    raise
+                raise LineEnded(closed.written) from closed
             return
         check_memory(self.held + len(data))
         self.chunks.append((channel, data, job))
