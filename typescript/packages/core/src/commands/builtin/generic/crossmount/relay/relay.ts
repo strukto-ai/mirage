@@ -71,7 +71,7 @@ export async function runRelay(
   ids?: IdSource,
   signal?: AbortSignal,
   // Runs a nested line in the session, for a generic that runs commands
-  // of its own (fd -x).
+  // of its own (rg --pre).
   shell?: ShellFn,
 ): Promise<CrossResult> {
   if (!RELAY_COMMANDS.has(cmdName))

@@ -310,6 +310,7 @@ def test_table_long_lists_every_later_candidate_naming_another_option():
         (Argument("--color", attached_only=True), "attached_only requires"),
         (Argument("--value", nargs=0), "invalid nargs"),
         (Argument("--value", nargs="*"), "variadic nargs belongs"),
+        (Argument("--rest", nargs="REMAINDER"), "variadic nargs belongs"),
     ],
 )
 def test_unified_argument_rejects_ambiguous_declarations(argument, message):

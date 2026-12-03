@@ -256,9 +256,9 @@ describe('IgnoreStack', () => {
     expect(above.verdict('/r/a.log', false)).toBe(Verdict.NONE)
   })
 
-  // ripgrep 14.1.1 and fd 10.2.0 match an entry against the files above the
-  // walk's root by its name joined to the root, so `w/z/` there drops a `z`
-  // at any depth below `/r/w`; the root's own files match the whole path.
+  // ripgrep 14.1.1 matches an entry against the files above the walk's
+  // root by its name joined to the root, so `w/z/` there drops a `z` at any
+  // depth below `/r/w`; the root's own files match the whole path.
   it('matches the files above the root by name under the root', () => {
     const parent = rules('/r', true, { git: ['w/z/'] })
     const byName = new IgnoreStack(sources(), [parent], 1, '/r/w').within(
@@ -316,17 +316,5 @@ describe('IgnoreRules with a line that does not compile', () => {
       "line 4: error parsing glob '{': unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)",
       "line 5: error parsing glob '[z-a]': invalid range; 'z' > 'a'",
     ])
-  })
-})
-
-describe('Overrides with a root', () => {
-  it.each([
-    ['data', 'data/cache', Verdict.IGNORE],
-    ['src', 'data/cache', Verdict.NONE],
-    ['', 'cache', Verdict.IGNORE],
-    ['.', 'data/cache', Verdict.NONE],
-    ['data', 'cache', Verdict.IGNORE],
-  ])('anchors a glob at %s for %s', (root, path, verdict) => {
-    expect(new Overrides(['!/cache'], [], false, root).verdict(path, true)).toBe(verdict)
   })
 })

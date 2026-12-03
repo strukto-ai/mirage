@@ -92,7 +92,7 @@ BROKEN_PIPE: dict[str, tuple[str, int]] = {
             "xz",
         )
     },
-    **{name: ("", 1) for name in ("fd", "rg")},
+    "rg": ("", 1),
     "awk": (
         "awk: write failure (Broken pipe)\n"
         'awk: close failed on file "/dev/stdout" (Broken pipe)\n',

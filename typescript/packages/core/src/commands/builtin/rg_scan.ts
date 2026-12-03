@@ -104,9 +104,6 @@ export interface Haystack {
   stat: FileStat | null
   spec: PathSpec | null
   resolver: LinkResolver | null
-  // How deep a walked entry lies below its operand, 1 for the operand's
-  // own children; absent for an operand.
-  depth?: number
 }
 
 /**
@@ -292,9 +289,7 @@ export function onOtherMount(rootOf: MountRoot, home: string, path: string): boo
  * in ripgrep's words and skipped. `notes` collects ripgrep's word on a
  * walked directory's ignore-file line that does not compile, which leaves the
  * exit status alone (null logs it); a directory above the operand reports its
- * own into `warnings`, an error. `linkReaddir` lists a directory the walk
- * reached through a link (null lists it through `resolver`). Mirrors
- * Python's walk_haystacks.
+ * own into `warnings`, an error. Mirrors Python's walk_haystacks.
  */
 export async function* walkHaystacks(
   readdirFn: AsyncReaddirFn,
@@ -310,9 +305,7 @@ export async function* walkHaystacks(
   follow = false,
   parallel = false,
   ignore: { readonly sources: IgnoreSources; readonly reader: IgnoreReader } | null = null,
-  entries = false,
   notes: string[] | null = null,
-  linkReaddir: AsyncReaddirFn | null = null,
 ): AsyncGenerator<Haystack> {
   const walker = new Walker(
     readdirFn,
@@ -327,9 +320,7 @@ export async function* walkHaystacks(
     shownRoot === '',
     parallel,
     ignore?.reader ?? null,
-    entries,
     notes,
-    linkReaddir,
   )
   const stack = ignore === null ? null : await rootStack(root, ignore.sources, ignore.reader)
   if (stack !== null) {
@@ -357,37 +348,9 @@ class Walker {
     readonly implicit: boolean,
     readonly parallel: boolean,
     readonly reader: IgnoreReader | null = null,
-    // Yield every kept entry, as fd lists them, not regular files alone.
-    readonly entries = false,
     // Collects a walked directory's ignore-file lines that do not compile.
     readonly notes: string[] | null = null,
-    // Lists a directory reached through a link; null lists it through `resolver`.
-    readonly linkReaddir: AsyncReaddirFn | null = null,
   ) {}
-
-  // A link as an entry of its own, when the walk lists entries and its
-  // filters keep the link's name; `ruled` is the link's path as walked,
-  // which the ignore files match.
-  linkEntry(
-    link: string,
-    shown: string,
-    depth: number,
-    rules: IgnoreStack | null,
-    ruled: string,
-  ): Haystack | null {
-    if (!this.entries || this.resolver === null) return null
-    const files = rules?.verdict(ruled, false) ?? Verdict.NONE
-    if (!this.walk.admits(walkCandidate(shown, this.cwd), gnuBasename(link), false, files))
-      return null
-    return {
-      virtual: link,
-      shown,
-      stat: this.resolver.links.statAt(link),
-      spec: null,
-      resolver: null,
-      depth: depth + 1,
-    }
-  }
 
   // `stack` with `here`'s own ignore files on top, read when its listing
   // names them; `here` is the directory's path as walked, through any link,
@@ -453,10 +416,7 @@ class Walker {
     const resolver = linked ? this.resolver : null
     let entries: string[]
     try {
-      entries =
-        resolver !== null
-          ? await (this.linkReaddir ?? ((path: string) => resolver.readdir(path)))(here)
-          : await this.readdirFn(here)
+      entries = resolver !== null ? await resolver.readdir(here) : await this.readdirFn(here)
     } catch (err) {
       if (!isWalkError(err)) throw err
       this.warn(walkErrorLine(chain[0]?.[1] ?? here, err, this.parallel))
@@ -476,10 +436,6 @@ class Walker {
       const ruled = respellOne(child, base, walked)
       if (this.isLink(child)) {
         if (this.follow) yield* this.through(child, shown, depth, chain, rules, ruled)
-        else {
-          const link = this.linkEntry(child, shown, depth, rules, ruled)
-          if (link !== null) yield link
-        }
         continue
       }
       let s: FileStat
@@ -497,8 +453,6 @@ class Walker {
       if (isDir) {
         if (this.boundary?.(child) === true) continue
         if (this.walk.admits(candidate, name, true, files)) {
-          if (this.entries)
-            yield { virtual: child, shown, stat: s, spec: null, resolver, depth: depth + 1 }
           yield* this.below(
             child,
             base,
@@ -510,11 +464,8 @@ class Walker {
             logical,
           )
         }
-      } else if (
-        (s.type === FileType.FILE || this.entries) &&
-        this.walk.admitsFile(candidate, name, s, files)
-      ) {
-        yield { virtual: child, shown, stat: s, spec: null, resolver, depth: depth + 1 }
+      } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
+        yield { virtual: child, shown, stat: s, spec: null, resolver }
       }
     }
   }
@@ -545,8 +496,6 @@ class Walker {
     } catch (err) {
       if (!isWalkError(err)) throw err
       this.warn(walkErrorLine(named, err, this.parallel))
-      const dangling = this.linkEntry(link, shown, depth, rules, ruled)
-      if (dangling !== null) yield dangling
       return
     }
     const name = gnuBasename(link)
@@ -561,8 +510,6 @@ class Walker {
       }
       if (this.boundary?.(target) === true) return
       if (this.walk.admits(candidate, name, true, files)) {
-        if (this.entries)
-          yield { virtual: target, shown, stat: s, spec: null, resolver, depth: depth + 1 }
         yield* this.below(
           target,
           target,
@@ -574,11 +521,8 @@ class Walker {
           ruled,
         )
       }
-    } else if (
-      (s.type === FileType.FILE || this.entries) &&
-      this.walk.admitsFile(candidate, name, s, files)
-    ) {
-      yield { virtual: target, shown, stat: s, spec: null, resolver, depth: depth + 1 }
+    } else if (s.type === FileType.FILE && this.walk.admitsFile(candidate, name, s, files)) {
+      yield { virtual: target, shown, stat: s, spec: null, resolver }
     }
   }
 }

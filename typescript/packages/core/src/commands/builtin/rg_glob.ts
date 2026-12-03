@@ -252,20 +252,13 @@ export function overrideGlob(line: string, caseInsensitive: boolean): OverrideGl
  * keeping it whatever the type and hidden filters would say. Once any plain
  * glob exists, a file no glob matches is dropped, while a directory no glob
  * matches is still walked. `iglobs` come after every `-g`, whatever order
- * the line gave them. `root` is where an anchored glob starts, cut off each
- * path as the ignore crate cuts a matcher's root: fd roots `-E` at its first
- * search path; empty for ripgrep, whose paths already start at the cwd.
+ * the line gave them.
  */
 export class Overrides {
   private readonly globs: readonly OverrideGlob[]
   private readonly keeps: boolean
 
-  constructor(
-    globs: readonly string[],
-    iglobs: readonly string[],
-    caseInsensitive: boolean,
-    private readonly root = '',
-  ) {
+  constructor(globs: readonly string[], iglobs: readonly string[], caseInsensitive: boolean) {
     const parsed = [
       ...globs.map((g) => overrideGlob(g, caseInsensitive)),
       ...iglobs.map((g) => overrideGlob(g, true)),
@@ -277,24 +270,14 @@ export class Overrides {
   // What the globs say about one walked path (`walkCandidate`'s form).
   verdict(path: string, isDir: boolean): Verdict {
     if (this.globs.length === 0) return Verdict.NONE
-    const candidate = stripped(path, this.root)
     for (let i = this.globs.length - 1; i >= 0; i--) {
       const glob = this.globs[i]
       if (glob === undefined || (glob.dirOnly && !isDir)) continue
-      if (glob.matcher.test(candidate)) return glob.keep ? Verdict.WHITELIST : Verdict.IGNORE
+      if (glob.matcher.test(path)) return glob.keep ? Verdict.WHITELIST : Verdict.IGNORE
     }
     if (this.keeps && !isDir) return Verdict.IGNORE
     return Verdict.NONE
   }
-}
-
-// `path` with `root` cut off its front as the ignore crate's `strip` cuts
-// it: byte for byte, never off a bare file name, and not at all for an
-// empty or `.` root. Mirrors Python's _stripped.
-function stripped(path: string, root: string): string {
-  if (root === '' || root === '.' || !path.includes('/') || !path.startsWith(root)) return path
-  const rest = path.slice(root.length)
-  return rest.startsWith('/') ? rest.slice(1) : rest
 }
 
 /**
@@ -347,13 +330,13 @@ export class IgnoreRules {
  * `vcs` the `.gitignore` files and `exclude` the repository's
  * `.git/info/exclude`, both only inside a git repository unless `requireGit`
  * is off; `dot` the `.ignore` files and `custom` the tool's own file
- * (`.rgignore`, `.fdignore`); `parents` the files in the directories above
- * the walk's root. `bom` drops a byte order mark opening a file, as the
+ * (`.rgignore`); `parents` the files in the directories above the walk's
+ * root. `bom` drops a byte order mark opening a file, as the
  * ignore crate has since ripgrep 14.1.1 shipped (ast-grep 0.51.3 does).
  * `parentsByName` matches an entry against the files above the walk's root
  * by its name joined to the root, wherever in the walk it sits, as the
- * ignore crate did when ripgrep 14.1.1 and fd 10.2.0 shipped (0.4.23); the
- * one ast-grep 0.51.3 ships matches the entry's whole path.
+ * ignore crate did when ripgrep 14.1.1 shipped (0.4.23); the one ast-grep
+ * 0.51.3 ships matches the entry's whole path.
  */
 export interface IgnoreSources {
   readonly vcs: boolean
