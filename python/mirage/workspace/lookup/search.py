@@ -31,7 +31,6 @@ from mirage.shell.constants import (
 )
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError, resolve_path
-from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
@@ -41,9 +40,8 @@ from mirage.workspace.lookup.lookup import (
     lookup,
     program,
 )
-from mirage.workspace.lookup.machine.mounts import path_on_mount
 from mirage.workspace.lookup.types import Consumer, FoundFile, OffPath
-from mirage.workspace.mount import MountEntry, MountRegistry
+from mirage.workspace.mount import MountRegistry
 from mirage.workspace.session import SessionState
 from mirage.workspace.session.session import HashedCommand
 from mirage.workspace.session.state import env_snapshot, visible_env
@@ -232,10 +230,10 @@ async def _file_at(
         if program(name, session, registry) is None:
             return None
         return FoundFile(spelled, program=name)
-    mount = registry.try_mount_for(held)
+    mount = registry.mount_holding(held)
     if mount is None:
         return None
-    if not pinned and held == target and _machine_answers(mount, held):
+    if not pinned and held == target and isinstance(mount.vfs, MachineVFS):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
@@ -244,22 +242,6 @@ async def _file_at(
         spelled,
         executable=found.mode is not None and bool(found.mode & EXECUTE_BITS),
     )
-
-
-def _machine_answers(mount: MountEntry, held: str) -> bool:
-    """Whether a machine answers for a file: one on a machine's mount,
-    or one the ``/usr/bin`` view leaves to a machine's mount beneath it.
-
-    Args:
-        mount (MountEntry): the mount showing the file.
-        held (str): the file's absolute path, links followed.
-    """
-    vfs = mount.vfs
-    if isinstance(vfs, BinViewVFS):
-        below = vfs.below(path_on_mount(mount, held))
-        if below is not None:
-            vfs = below[0]
-    return isinstance(vfs, MachineVFS)
 
 
 def _followed(target: str, links: NamespaceReader | None) -> str | None:

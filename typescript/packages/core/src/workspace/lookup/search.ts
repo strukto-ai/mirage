@@ -24,16 +24,13 @@ import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/cons
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
-import { BinViewVFS } from '../../vfs/bin/bin.ts'
 import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
-import type { MountEntry } from '../mount/mount.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
 import { envSnapshot, visibleEnv } from '../session/state.ts'
 import { BASH_BUILTINS, KEYWORDS } from './constants.ts'
 import { execs, logger, lookup, program } from './lookup.ts'
-import { pathOnMount } from './machine/mounts.ts'
 import { Consumer, OffPath, type FoundFile } from './types.ts'
 
 const EXECUTE_BITS = 0o111
@@ -168,24 +165,13 @@ async function fileAt(
     if (program(name, session, registry) === null) return null
     return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
-  const mount = registry.tryMountFor(held)
+  const mount = registry.mountHolding(held)
   if (mount === null) return null
-  if (!pinned && held === target && machineAnswers(mount, held)) return null
+  if (!pinned && held === target && mount.vfs instanceof MachineVFS) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0
   return { path: spelledAs, executable, program: null, pastDot: false }
-}
-
-/**
- * Whether a machine answers for a file: one on a machine's mount, or one the
- * `/usr/bin` view leaves to a machine's mount beneath it. Mirrors Python's
- * `_machine_answers`.
- */
-function machineAnswers(mount: MountEntry, held: string): boolean {
-  const vfs = mount.vfs
-  const below = vfs instanceof BinViewVFS ? vfs.below(pathOnMount(mount, held)) : null
-  return (below?.[0] ?? vfs) instanceof MachineVFS
 }
 
 /** A path with the session's links followed, null for a link loop. */

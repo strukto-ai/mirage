@@ -23,6 +23,17 @@ import { Workspace } from '../../workspace/workspace.ts'
 const DEC = new TextDecoder()
 
 describe('machine mounts', () => {
+  it.each(['/opt/tool', '/usr/bin/vendor/tool'])(
+    'runs a program under a folder the /usr/bin view leaves in place: %s',
+    async (path) => {
+      const files = new FakeFiles({ [path]: 'x' }, TOOLS)
+      const ws = one(files)
+      expect(await out(ws, `${path} a`)).toBe('ran\n')
+      expect(files.ran).toEqual([`${path} a`])
+      await ws.close()
+    },
+  )
+
   it('keeps a restricted or read-only mount with Mirage', async () => {
     const files = new FakeFiles({ '/tmp/a.py': 'x' }, TOOLS)
     const ws = one(files, {}, { profiles: { agent: { paths: { hide: ['/tmp/secret'] } } } })

@@ -73,34 +73,25 @@ class BinViewVFS(BaseVFS):
         self._leaves = leaves
         self._beneath = beneath
 
-    def leaves(self, name: str) -> bool:
-        """Whether the view leaves ``name`` to the mount beneath it: a
-        program a machine runs, or a name none of Mirage's layers runs.
+    def leaves(self, key: str) -> bool:
+        """Whether the view leaves ``key``, a path under it, to the mount
+        beneath it: one under a program a machine runs, or under a name
+        none of Mirage's layers runs (``vendor/grep`` with ``vendor``).
 
         Args:
-            name (str): a name under the view.
+            key (str): a path under the view, its slashes stripped.
         """
-        return (
-            self._leaves is not None and "/" not in name and self._leaves(name)
-        )
+        name = key.split("/")[0]
+        return self._leaves is not None and name != "" and self._leaves(name)
 
-    def below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
-        """The mount beneath the view that answers ``path``, and the path
-        on it: for a name the view leaves to it and all under such a name
-        (``/usr/bin/vendor/grep``); None where the view answers itself.
-
-        Args:
-            path (PathSpec): a path on the view.
-        """
+    def _below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
         key = path.mount_path.strip("/")
-        if self._beneath is None or (
-            key and not self.leaves(key.split("/")[0])
-        ):
+        if self._beneath is None or (key and not self.leaves(key)):
             return None
         return self._beneath(path.virtual)
 
     async def readdir(self, path: PathSpec) -> list[FileStat] | DirListing:
-        below = self.below(path)
+        below = self._below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:
@@ -131,7 +122,7 @@ class BinViewVFS(BaseVFS):
         return DirListing(rows, partial=listed.partial, window=listed.window)
 
     async def read(self, path: PathSpec) -> ByteSource:
-        below = self.below(path)
+        below = self._below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:
@@ -146,7 +137,7 @@ class BinViewVFS(BaseVFS):
         return await _read(self.accessor, path)
 
     async def stat(self, path: PathSpec) -> FileStat:
-        below = self.below(path)
+        below = self._below(path)
         if below is not None and path.mount_path.strip("/"):
             vfs, spec = below
             try:

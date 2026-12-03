@@ -22,7 +22,6 @@ from mirage.runtime.machine import RemoteRuntime
 from mirage.types import MountMode, PathSpec
 from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import CycleError, norm
-from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.machine.machine import MachineVFS
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.mount import MountRegistry
@@ -39,9 +38,10 @@ def machine_mount(
     machines, with no other mount and no link of Mirage's own under the
     path; None for any other path, for one a write may not reach, and
     for one that walks through a link of Mirage's own, which the machine
-    does not have. A name the ``/usr/bin`` view leaves to the mount
-    beneath it is read from that mount, so ``/usr/bin/python3`` is the
-    machine's own file where the machine's disk lies under the view.
+    does not have. A path the ``/usr/bin`` view leaves to the mount
+    beneath it is read from that mount (``mount_holding``), so
+    ``/usr/bin/python3`` and ``/usr/bin/vendor/tool`` are the machine's
+    own files where the machine's disk lies under the view.
 
     The link table is walked last: a path that is no machine's needs no
     look at it, and a folder of many links costs a walk of them all.
@@ -52,14 +52,11 @@ def machine_mount(
         path (str): an absolute virtual path.
         writes (bool): whether the mount must take writes.
     """
-    entry = registry.try_mount_for(path)
-    if (
-        entry is not None
-        and not writes
-        and isinstance(entry.vfs, BinViewVFS)
-        and entry.vfs.leaves(mount_key(path, entry.prefix))
-    ):
-        entry = registry.mount_beneath(entry, path)
+    entry = (
+        registry.try_mount_for(path)
+        if writes
+        else registry.mount_holding(path)
+    )
     if entry is None or not isinstance(entry.vfs, MachineVFS):
         return None
     if norm(entry.vfs.config.root) != norm(entry.prefix):
