@@ -557,14 +557,14 @@ flowchart LR
     ts --> J2["integ-ts"]
     battery --> J3["integ-shared-py (3) · integ-shared-ts (2)<br/>integ-shared-parity · integ-selftests<br/>integ-facets with wandb · integ-shell-coverage"]
     hosting --> HOST["integ-hosting<br/>interrupts: CPU · streams · disconnect · cancellation<br/>hosting: FastAPI · Fastify · Monty<br/>RAM · S3 · Redis · Slack<br/>python scenarios: metadata · lancedb · lifecycle · policy"]
-    cloudflare --> CLOUDFLARE["integ-cloudflare<br/>four isolated workerd jobs:<br/>RAM · Drive · Drive folder · other targets"]
+    cloudflare --> CLOUDFLARE["integ-cloudflare<br/>two jobs, two workerd workers each:<br/>Drive with RAM · Drive folder with other targets"]
     NC["Nextcloud tuning and full workflow"] --> ts & battery
     SF["shared execution · backend source · storage cases<br/>runners · manifests · fakes · setup"] --> shared_full --> FULL["shared-full (Shared backends full)<br/>six targets × two hosts in three jobs · goldens · parity<br/>the shared shards skip these six"]
     battery --> J4["integ-data<br/>integ-tidb-filesystem with the event batteries"]
     database --> J5["integ-database"]
     observability --> J6["integ-observability"]
     fuse --> J7["integ-fuse · integ-fuse-windows<br/>integ-fskit-macos"]
-    runtime --> J8["integ-runtime (9 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
+    runtime --> J8["integ-runtime (7 legs)<br/>integ-sandboxes: e2b · microsandbox · kubernetes"]
 ```
 
 The same wiring from the side of a change. Every library file under
@@ -737,6 +737,8 @@ few that check a size a warm cache already knows are named in `cloudflare/run.ts
 and counted apart, and any other `clear_cache` failure fails the run.
 Run it locally with `cd integ && pnpm exec tsx cloudflare/run.ts`, optionally naming
 target ids, after building TypeScript and generating the fakes' Prisma clients.
+CI names two groups a job (`--group gdrive --group ram`): each runs on a worker
+of its own, side by side, against the one set of fakes.
 
 `hosting/tracking.json` also runs on both HTTP hosts, in foreground and
 background modes. It joins job records with policy denials,
