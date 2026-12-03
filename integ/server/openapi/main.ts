@@ -110,7 +110,8 @@ function authorized(req: IncomingMessage): boolean {
 }
 
 // Every call answers with what it received, its query and Content-Type as
-// sent; a name `missing` answers 404, a name `gone` 404 with no body.
+// sent; a name `missing` answers 404, a name `gone` 404 with no body, a
+// name `moved` a 301 to itself with a trailing slash and its query.
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = req.url ?? '/'
   const cut = raw.indexOf('?')
@@ -137,6 +138,10 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (/\/gone(\/|$)/.test(path)) {
     res.writeHead(404).end()
+    return
+  }
+  if (/\/moved$/.test(path)) {
+    res.writeHead(301, { location: `${path}/?${seen.query}` }).end()
     return
   }
   res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(seen))

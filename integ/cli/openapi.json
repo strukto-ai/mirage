@@ -148,6 +148,20 @@
       }
     },
     {
+      "id": "openapi_redirect_is_refused_without_its_location",
+      "seq": 573018,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items delete-item '{\"name\": \"moved\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 301: redirect not followed\n"
+      }
+    },
+    {
       "id": "openapi_output_pipes_into_jq",
       "seq": 573006,
       "targets": [
