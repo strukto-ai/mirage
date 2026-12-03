@@ -23,6 +23,7 @@ import type { BytePipe } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult } from '../../io/types.ts'
+import { runFirst } from '../../io/yield_budget.ts'
 import { LINE_NAME } from '../../policy/builtin/output_cap.ts'
 import { type Decisions, isPending } from '../../policy/decisions.ts'
 import type { HandOff } from '../../policy/types.ts'
@@ -930,6 +931,10 @@ export async function handleBackground(
           job.console.waitFinished(),
         )
   if (hold !== null) bgSession.holds.push(hold)
+  // The job runs first, up to its first wait, as a forked child runs before
+  // its shell goes on: what it writes on the way is there for what the line
+  // runs next, a subshell, a substitution or the next line.
+  await runFirst()
 
   if (right === null) {
     const tree = new ExecutionNode({

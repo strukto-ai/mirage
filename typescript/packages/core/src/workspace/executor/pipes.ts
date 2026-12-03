@@ -42,7 +42,7 @@ import type { ExecuteNodeDeps } from './deps.ts'
 import type { PipeWriter } from '../frame.ts'
 import type { SessionState } from '../session/session.ts'
 import { ExecutionNode } from '../types.ts'
-import { StatementRecorder } from '../node/program.ts'
+import { recordedLaunch, StatementRecorder } from '../node/program.ts'
 import { divertStatement, divertedFile } from './builtins/exec/index.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import { carried, ended, isUnwinding, LoopSignal } from './control.ts'
@@ -647,16 +647,24 @@ export async function handleSubshell(
     if (isBg) {
       let launched: RedirectResult
       try {
-        launched = await handleBackground(
-          executeNode,
-          child,
-          null,
-          context,
-          jobTable,
-          stdin,
-          callStack,
-          handed,
-          decisions,
+        ;[launched, mergedIo] = await recordedLaunch(
+          session,
+          sink,
+          session.terminal,
+          allStdout,
+          mergedIo,
+          () =>
+            handleBackground(
+              executeNode,
+              child,
+              null,
+              context,
+              jobTable,
+              stdin,
+              callStack,
+              handed,
+              decisions,
+            ),
         )
       } catch (err) {
         if (!(err instanceof ExitSignal)) throw err

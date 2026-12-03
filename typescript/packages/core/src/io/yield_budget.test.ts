@@ -12,7 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { YIELD_CALLS, YIELD_INTERVAL, YieldBudget } from './yield_budget.ts'
+import { runFirst, YIELD_CALLS, YIELD_INTERVAL, YieldBudget } from './yield_budget.ts'
 
 describe('YieldBudget', () => {
   afterEach(() => {
@@ -41,5 +41,29 @@ describe('YieldBudget', () => {
     await pending
     expect(calls).toBe(YIELD_CALLS)
     expect(budget.run()).toBeUndefined()
+  })
+
+  // What a caller started runs first: on a clock past the interval at every
+  // read, its budget yields only at the call bound, so a busy start still
+  // hands the caller its turn back.
+  it('yields only on calls while what was started runs first', async () => {
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += YIELD_INTERVAL))
+    const spin = async (): Promise<number> => {
+      const budget = new YieldBudget()
+      let calls = 0
+      let pending: Promise<void> | undefined
+      while (pending === undefined) {
+        calls += 1
+        pending = budget.run()
+      }
+      await pending
+      return calls
+    }
+    expect(await spin()).toBe(2)
+    const started = Promise.resolve().then(spin)
+    await runFirst()
+    expect(await started).toBe(YIELD_CALLS)
+    expect(await spin()).toBe(2)
   })
 })

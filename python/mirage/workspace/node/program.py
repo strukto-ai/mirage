@@ -101,10 +101,53 @@ class StatementRecorder(Recorder):
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         sink = self._forward()
-        if sink is not None:
-            await sink.emit(channel, data)
-        else:
+        if sink is None:
             await super().emit(channel, data)
+            return
+        # Passed on, a write is under way until the sink takes it, so the
+        # statement's end (``land_late``) waits for it rather than end the
+        # line's output beneath it.
+        await self.under_way(partial(sink.emit, channel, data))
+
+
+async def recorded_launch(
+    session: SessionState,
+    sink: JobConsole | None,
+    own: StreamOwner | None,
+    all_stdout: list[ByteSource | None],
+    merged_io: IOResult,
+    launch: Callable[
+        [], Awaitable[tuple[ByteSource | None, IOResult, ExecutionNode]]
+    ],
+) -> tuple[tuple[ByteSource | None, IOResult, ExecutionNode], IOResult]:
+    """Launch a job as the statement it is.
+
+    What jobs write meanwhile, the job itself as it runs first
+    (``handle_background``) included, goes into a recorder of the
+    launch's own and lands among what the shell's statements write, as
+    any statement's does (``record_jobs``), behind what they wrote
+    before it.
+
+    Args:
+        session (SessionState): the shell launching the job.
+        sink (JobConsole | None): the shell's sink, if it has one.
+        own (StreamOwner | None): the stream owner of the shell's
+            terminal.
+        all_stdout (list[ByteSource | None]): stdout the shell returns.
+        merged_io (IOResult): the shell's result so far.
+        launch (Callable[[], Awaitable[tuple[ByteSource | None,
+            IOResult, ExecutionNode]]]): launches the job.
+    """
+    recorder = StatementRecorder(session, sink)
+    recorder.output_file = diverted_file(session, sink)
+    leave = record_jobs(session, recorder)
+    try:
+        launched = await launch()
+        return launched, await land_late(
+            recorder, leave, own, sink, all_stdout, merged_io
+        )
+    finally:
+        leave()
 
 
 async def execute_program(
@@ -328,16 +371,24 @@ async def _run_program(
         last_row = child.end_point[0]
         if not reread and is_backgrounded(child):
             try:
-                stdout, io, last_exec = await handle_background(
-                    recurse,
-                    child,
-                    None,
-                    context,
-                    job_table,
-                    stdin,
-                    call_stack,
-                    handed,
-                    decisions,
+                (stdout, io, last_exec), merged_io = await recorded_launch(
+                    session,
+                    sink,
+                    own,
+                    all_stdout,
+                    merged_io,
+                    partial(
+                        handle_background,
+                        recurse,
+                        child,
+                        None,
+                        context,
+                        job_table,
+                        stdin,
+                        call_stack,
+                        handed,
+                        decisions,
+                    ),
                 )
             except ExitSignal as sig:
                 # A job the shell cannot fork ends the line, as a failed

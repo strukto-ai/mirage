@@ -81,8 +81,36 @@ export class StatementRecorder extends Recorder {
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     const sink = this.forward()
-    if (sink !== null) await sink.emit(channel, data)
-    else await super.emit(channel, data)
+    if (sink === null) return super.emit(channel, data)
+    // Passed on, a write is under way until the sink takes it, so the
+    // statement's end (`landLate`) waits for it rather than end the line's
+    // output beneath it.
+    return this.underWay(() => sink.emit(channel, data))
+  }
+}
+
+/**
+ * Launch a job as the statement it is: what jobs write meanwhile, the job
+ * itself as it runs first (`handleBackground`) included, goes into a recorder
+ * of the launch's own and lands among what the shell's statements write, as
+ * any statement's does (`recordJobs`), behind what they wrote before it.
+ */
+export async function recordedLaunch(
+  session: SessionState,
+  sink: JobConsole | null,
+  own: StreamOwner | null,
+  allStdout: (ByteSource | null)[],
+  mergedIo: IOResult,
+  launch: () => Promise<RedirectResult>,
+): Promise<[RedirectResult, IOResult]> {
+  const recorder = new StatementRecorder(session, sink)
+  recorder.outputFile = divertedFile(session, sink)
+  const leave = recordJobs(session, recorder)
+  try {
+    const launched = await launch()
+    return [launched, await landLate(recorder, leave, own, sink, allStdout, mergedIo)]
+  } finally {
+    leave()
   }
 }
 
@@ -272,18 +300,20 @@ async function runProgram(
 
     lastRow = endRow
     if (!reread && isBackgrounded(child)) {
-      let launched: [ByteSource | null, IOResult, ExecutionNode]
+      let launched: RedirectResult
       try {
-        launched = await handleBackground(
-          recurse,
-          child,
-          null,
-          context,
-          jobTable,
-          stdin,
-          callStack,
-          handed,
-          decisions,
+        ;[launched, mergedIo] = await recordedLaunch(session, sink, own, allStdout, mergedIo, () =>
+          handleBackground(
+            recurse,
+            child,
+            null,
+            context,
+            jobTable,
+            stdin,
+            callStack,
+            handed,
+            decisions,
+          ),
         )
       } catch (err) {
         if (!(err instanceof ExitSignal)) throw err

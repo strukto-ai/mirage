@@ -15,6 +15,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
+import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { WorkspaceHeldError } from '../../execution/errors.ts'
 import { JobTable } from '../../execution/job/index.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
@@ -38,19 +39,54 @@ function sharing(store: RAMWorkspaceStateStore): Workspace {
   )
 }
 
-// Runners begin in the order they were started: a job begins before the
-// substitution after it in its line, and before the next line, so each
-// reads what the job's redirect wrote.
-it.each([
+const RUNS_NEXT = [
+  [['echo hi > /m/a & (cat /m/a); wait']],
   [['echo hi > /m/a & echo "$(cat /m/a)"; wait']],
   [['echo hi > /m/a &', 'cat /m/a; wait']],
-])('begins a job before what its line runs next: %j', async (lines) => {
+]
+
+/** What the last of `lines` writes, run in turn on a fresh workspace. */
+async function lastOutput(lines: readonly string[]): Promise<[string, string]> {
   const ws = buildWs()
-  const results = []
-  for (const line of lines) results.push(await ws.shell(line))
-  const result = results.at(-1)
-  expect([result?.stdoutText, result?.stderrText]).toEqual(['hi\n', ''])
-  await ws.close()
+  try {
+    let result
+    for (const line of lines) result = await ws.shell(line)
+    return [result?.stdoutText ?? '', result?.stderrText ?? '']
+  } finally {
+    await ws.close()
+  }
+}
+
+// A job runs first, up to its first wait: it begins before the subshell or
+// substitution after it in its line, and before the next line, so each
+// reads what the job's redirect wrote.
+it.each(RUNS_NEXT)('begins a job before what its line runs next: %j', async (lines) => {
+  expect(await lastOutput(lines)).toEqual(['hi\n', ''])
+})
+
+// A budget yields for time at whichever check a slow host, or what else
+// the line ran, makes due. Wherever that falls, the job still runs first:
+// the clock jumps past the interval at one read, each read in turn.
+it.each(RUNS_NEXT)('begins a job first whichever check yields for time: %j', async (lines) => {
+  const real = performance.now.bind(performance)
+  let reads = 0
+  let jumpAt = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => {
+    reads += 1
+    return real() + (reads === jumpAt ? YIELD_INTERVAL + 1 : 0)
+  })
+  try {
+    await lastOutput(lines)
+    const total = reads
+    const overtaken: number[] = []
+    for (jumpAt = 1; jumpAt <= total; jumpAt++) {
+      reads = 0
+      if ((await lastOutput(lines))[0] !== 'hi\n') overtaken.push(jumpAt)
+    }
+    expect(overtaken).toEqual([])
+  } finally {
+    clock.mockRestore()
+  }
 })
 
 const BODY_SHAPES = [
@@ -698,14 +734,16 @@ describe('a job as bash runs it', () => {
     }
   })
 
+  // The pipeline outlasts the slice a job runs first (`runFirst`), so the
+  // stop finds it still running.
   it('moves no bytes while its pipeline is stopped', async () => {
     const ws = build()
     try {
       const said = await ws.shell(
-        'seq 1 300000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; kill -CONT %1; wait %1; echo $?; wc -l < /m/out',
+        'seq 1 3000000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; kill -CONT %1; wait %1; echo $?; wc -l < /m/out',
       )
       expect(stdoutStr(said)).toBe(
-        '[1]+  Running                 seq 1 300000 | cat > /m/out &\n0\n300000\n',
+        '[1]+  Running                 seq 1 3000000 | cat > /m/out &\n0\n3000000\n',
       )
     } finally {
       await ws.close()

@@ -105,7 +105,10 @@ from mirage.workspace.executor.traps import (
     start_job_traps,
 )
 from mirage.workspace.frame import PipeWriter
-from mirage.workspace.node.program import StatementRecorder
+from mirage.workspace.node.program import (
+    StatementRecorder,
+    recorded_launch,
+)
 from mirage.workspace.session import SessionState
 from mirage.workspace.types import ExecutionNode
 
@@ -713,16 +716,24 @@ async def handle_subshell(
         armed = err_trap_armed(session)
         if is_bg:
             try:
-                stdout, io, last_exec = await handle_background(
-                    execute_node,
-                    child,
-                    None,
-                    context,
-                    job_table,
-                    stdin,
-                    call_stack,
-                    handed,
-                    decisions,
+                (stdout, io, last_exec), merged_io = await recorded_launch(
+                    session,
+                    sink,
+                    session.terminal,
+                    all_stdout,
+                    merged_io,
+                    partial(
+                        handle_background,
+                        execute_node,
+                        child,
+                        None,
+                        context,
+                        job_table,
+                        stdin,
+                        call_stack,
+                        handed,
+                        decisions,
+                    ),
                 )
             except ExitSignal as sig:
                 # A job the subshell cannot fork ends the subshell
