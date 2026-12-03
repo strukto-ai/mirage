@@ -115,7 +115,7 @@ def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
     """Whether an object's arguments are its root ``properties``, so each
     can become a flag; a schema composed with ``allOf``, ``anyOf``,
     ``oneOf``, ``not`` or ``$ref``, or one taking free-form keys
-    (``additionalProperties`` or ``patternProperties``) with no
+    (``additionalProperties`` or ``patternProperties``) with no named
     ``properties``, keeps its single JSON string.
 
     Args:
@@ -123,7 +123,7 @@ def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
     """
     if {"allOf", "anyOf", "oneOf", "not", "$ref"} & schema.keys():
         return False
-    if "properties" in schema:
+    if schema.get("properties"):
         return True
     return (
         schema.get("additionalProperties", False) is False
@@ -152,8 +152,15 @@ def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
             if not (isinstance(branch, dict) and branch.get("type") == "null")
         ]
         inner = _non_null(rest[0]) if len(rest) == 1 else None
-        if inner is not None and "enum" in schema and "enum" not in inner:
-            inner = {**inner, "enum": schema["enum"]}
+        outer = schema.get("enum")
+        if inner is not None and isinstance(outer, list):
+            own = inner.get("enum")
+            allowed = (
+                [item for item in own if item in outer]
+                if isinstance(own, list)
+                else outer
+            )
+            inner = {**inner, "enum": allowed}
         return inner
     if {"anyOf", "oneOf", "allOf", "$ref"} & schema.keys():
         return None

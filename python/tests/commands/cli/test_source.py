@@ -83,8 +83,11 @@ SCHEMA = {
             "enum": ["open", "closed", None],
         },
         "kind": {
-            "anyOf": [{"type": "string"}, {"type": "null"}],
-            "enum": ["a", "b", None],
+            "anyOf": [
+                {"type": "string", "enum": ["a", "b", "c"]},
+                {"type": "null"},
+            ],
+            "enum": ["a", "b", "z", None],
         },
         "title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "labels": {"type": "array", "items": {"type": "string"}},
@@ -192,6 +195,10 @@ def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
         ({"additionalProperties": {"type": "string"}}, False),
         ({"additionalProperties": True}, False),
         ({"patternProperties": {"^x": {}}}, False),
+        (
+            {"properties": {}, "additionalProperties": {"type": "string"}},
+            False,
+        ),
         (
             {
                 "properties": {"q": {"type": "string"}},
