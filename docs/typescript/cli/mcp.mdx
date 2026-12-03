@@ -120,7 +120,7 @@ $ issues search-issues --query 'login bug'
 | a property | `--` and its name in lower-case words joined by dashes: `pull_number` and `pullNumber` read `--pull-number`. Where two properties would read as one option, each keeps its own name (`--linodeId`, `--linode_id`) |
 | a string, integer or number | `--x VALUE`; an integer or number is checked before anything is sent |
 | an enum of strings | `--x {a,b}`, its choices checked |
-| a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the option of `T`, which cannot send `null` |
+| a type or `null` (`type: [T, "null"]`, or `anyOf`/`oneOf` of `T` and `null`) | the option of `T`; a plain option cannot send `null`, a JSON one can |
 | a boolean | `--x` sends `true` and `--no-x` sends `false`; the last one typed wins. Where another property holds `--no-x`, `--x {true,false}` |
 | a list of strings or numbers | the option repeats: `--tags a --tags b`; it cannot send an empty list |
 | anything else: an object, a list of objects, or a union of several types | `--x JSON`, one JSON value, `null` included |
@@ -132,8 +132,9 @@ abbreviated. An option left out is not sent, and a plain option cannot send
 `null`. An option the CLI refuses (unknown, missing its value, a required
 one left out, a value outside its choices or not a number) and any operand
 exit 2 with nothing sent. A tool whose arguments are composed (`allOf`,
-`anyOf`, `oneOf`, `not` or `$ref` at the top of its schema) keeps the
-single JSON string. A snapshot keeps the setting.
+`anyOf`, `oneOf`, `not` or `$ref` at the top of its schema) or free-form
+(`additionalProperties` or `patternProperties` and no `properties`) keeps
+the single JSON string. A snapshot keeps the setting.
 
 ## Profiles
 

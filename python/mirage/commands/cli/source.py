@@ -114,12 +114,21 @@ def inputs_note(flags: bool, strings: Sequence[str] = ()) -> str:
 def takes_flags(schema: Mapping[str, JsonValue]) -> bool:
     """Whether an object's arguments are its root ``properties``, so each
     can become a flag; a schema composed with ``allOf``, ``anyOf``,
-    ``oneOf``, ``not`` or ``$ref`` keeps its single JSON string.
+    ``oneOf``, ``not`` or ``$ref``, or one taking free-form keys
+    (``additionalProperties`` or ``patternProperties``) with no
+    ``properties``, keeps its single JSON string.
 
     Args:
         schema (Mapping[str, JsonValue]): the JSON schema of the object.
     """
-    return not {"allOf", "anyOf", "oneOf", "not", "$ref"} & schema.keys()
+    if {"allOf", "anyOf", "oneOf", "not", "$ref"} & schema.keys():
+        return False
+    if "properties" in schema:
+        return True
+    return (
+        schema.get("additionalProperties", False) is False
+        and "patternProperties" not in schema
+    )
 
 
 def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
@@ -142,7 +151,10 @@ def _non_null(schema: JsonValue) -> Mapping[str, JsonValue] | None:
             for branch in branches
             if not (isinstance(branch, dict) and branch.get("type") == "null")
         ]
-        return _non_null(rest[0]) if len(rest) == 1 else None
+        inner = _non_null(rest[0]) if len(rest) == 1 else None
+        if inner is not None and "enum" in schema and "enum" not in inner:
+            inner = {**inner, "enum": schema["enum"]}
+        return inner
     if {"anyOf", "oneOf", "allOf", "$ref"} & schema.keys():
         return None
     kind = schema.get("type")

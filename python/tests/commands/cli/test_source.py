@@ -82,7 +82,10 @@ SCHEMA = {
             "type": ["string", "null"],
             "enum": ["open", "closed", None],
         },
-        "kind": {"enum": ["a", "b"]},
+        "kind": {
+            "anyOf": [{"type": "string"}, {"type": "null"}],
+            "enum": ["a", "b", None],
+        },
         "title": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "labels": {"type": "array", "items": {"type": "string"}},
         "draft": {"type": "boolean"},
@@ -185,6 +188,17 @@ def test_flag_leaf_names_a_clashing_property_as_the_schema_does():
         ({"allOf": [{"properties": {"q": {"type": "string"}}}]}, False),
         ({"oneOf": [{"type": "object"}]}, False),
         ({"$ref": "#/$defs/Args"}, False),
+        ({"type": "object"}, True),
+        ({"additionalProperties": {"type": "string"}}, False),
+        ({"additionalProperties": True}, False),
+        ({"patternProperties": {"^x": {}}}, False),
+        (
+            {
+                "properties": {"q": {"type": "string"}},
+                "additionalProperties": True,
+            },
+            True,
+        ),
     ],
 )
 def test_takes_flags_only_for_root_properties(schema, flat: bool):
