@@ -578,7 +578,7 @@
       "session_profiles": {
         "loop-test": {}
       },
-      "command": "(set -e; f() { echo a; false; echo kept; }; if f; then echo yes; fi; echo after); echo rc=$?",
+      "command": "(set -e; f() { echo a; false; echo kept; }; for v in 1; do if f; then echo yes; fi; done; echo after); echo rc=$?",
       "expect": {
         "exit": 0,
         "stdout": "a\nkept\nyes\nafter\nrc=0\n",
@@ -695,10 +695,10 @@
       "session_profiles": {
         "loop-test": {}
       },
-      "command": "(f() { x=1; }; for v in 1; do if true; then set -e; fi; f; false; echo after; done); echo rc=$?",
+      "command": "(f() { echo called; }; for v in 1; do if true; then set -e; fi; f; false; echo after; done); echo rc=$?",
       "expect": {
         "exit": 0,
-        "stdout": "rc=1\n",
+        "stdout": "called\nrc=1\n",
         "stderr": ""
       }
     },
