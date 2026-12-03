@@ -520,6 +520,28 @@ in a workspace that runs programs on a machine or the host; there `top` needs
 `ps --machine cloud` narrows it to one machine. `top` reads each
 machine's processors twice a second apart, so it takes about a second.
 
+### An asleep machine
+
+A command that only looks leaves an [asleep](#machine-states) machine
+asleep. `free`, `uptime` and `df` print `-` for its figures and name on
+stderr the option that reads it. `ps`, `jobs` and `pgrep` show its
+processes as they were last seen, and `ps` says so on stderr. Naming the
+machine wakes it: `--machine NAME`, a `df` path on one of its mounts, or a
+`kill` or `wait` of one of its processes.
+
+```bash
+$ free -h
+               total        used        free      shared  buff/cache   available
+Mem:               -           -           -           -           -           -
+Swap:              -           -           -
+free: e2b:cloud: asleep (free --machine cloud reads it)
+
+$ free -h --machine cloud
+               total        used        free      shared  buff/cache   available
+Mem:           1.9Gi       139Mi       1.8Gi          0B        70Mi       1.8Gi
+Swap:             0B          0B          0B
+```
+
 ## Machine states
 
 | State | Means |
