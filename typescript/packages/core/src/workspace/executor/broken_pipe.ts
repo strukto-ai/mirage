@@ -82,7 +82,7 @@ export const BROKEN_PIPE: Readonly<Record<string, [string, number]>> = {
       (name): [string, [string, number]] => [name, ['', 0]],
     ),
   ),
-  ...Object.fromEntries(['fd', 'rg'].map((name): [string, [string, number]] => [name, ['', 1]])),
+  rg: ['', 1],
   awk: [
     'awk: write failure (Broken pipe)\nawk: close failed on file "/dev/stdout" (Broken pipe)\n',
     2,

@@ -280,10 +280,9 @@ def test_ignore_stack_reads_git_files_only_inside_a_repository():
 
 
 def test_ignore_stack_matches_the_files_above_the_root_by_name():
-    # ripgrep 14.1.1 and fd 10.2.0 match an entry against the files above
-    # the walk's root by its name joined to the root, so `w/z/` there drops
-    # a `z` at any depth below `/r/w`; the root's own files match the whole
-    # path.
+    # ripgrep 14.1.1 matches an entry against the files above the walk's
+    # root by its name joined to the root, so `w/z/` there drops a `z` at
+    # any depth below `/r/w`; the root's own files match the whole path.
     parent = _rules("/r", True, git=["w/z/"])
     by_name = IgnoreStack(_sources(), (parent,), 1, "/r/w").within(
         _rules("/r/w/x", git=["k.py"])
@@ -307,20 +306,4 @@ def test_ignore_rules_keep_the_lines_around_one_that_does_not_compile():
         "line 4: error parsing glob '{': unclosed alternate group; "
         "missing '}' (maybe escape '{' with '[{]'?)",
         "line 5: error parsing glob '[z-a]': invalid range; 'z' > 'a'",
-    )
-
-
-@pytest.mark.parametrize(
-    "root, path, verdict",
-    [
-        ("data", "data/cache", Verdict.IGNORE),
-        ("src", "data/cache", Verdict.NONE),
-        ("", "cache", Verdict.IGNORE),
-        (".", "data/cache", Verdict.NONE),
-        ("data", "cache", Verdict.IGNORE),
-    ],
-)
-def test_overrides_anchor_a_glob_at_their_root(root, path, verdict):
-    assert (
-        Overrides(["!/cache"], [], False, root).verdict(path, True) is verdict
     )

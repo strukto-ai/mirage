@@ -61,7 +61,6 @@ import {
   type Attached,
   type CommandSpec,
   type ParsedFlagValue,
-  UsageStyle,
   type ValueType,
   WordKind,
 } from './types.ts'
@@ -342,8 +341,7 @@ function checkValue(
 // argparse's `type=` do, so `numfmt --to=bogus --to=si` is refused for
 // `bogus` although the bag keeps only `si`, and `--from=bad1 --to=bad2`
 // names `bad1`. Only what the environment or a default fills in afterwards
-// is checked after the scan. The tape keeps a REMAINDER option's words as
-// one occurrence, so two `fd -x` commands on one line stay two.
+// is checked after the scan.
 function setValueFlag(
   flags: Record<string, ParsedFlagValue>,
   refusals: Refusals,
@@ -356,8 +354,7 @@ function setValueFlag(
   const stored = (typeof value === 'string' ? [value] : value).map((part) =>
     checkValue(refusals, cs, wordChoiceDestSet, name, part),
   )
-  if (cs.restDests.has(name)) flagOccurrences(flags).push([name, [...stored]])
-  else flagOccurrences(flags).push(...stored.map((part): [string, ParsedFlagValue] => [name, part]))
+  flagOccurrences(flags).push(...stored.map((part): [string, ParsedFlagValue] => [name, part]))
   if (cs.multipleDests.has(name)) {
     const previous = flags[name]
     if (Array.isArray(previous)) for (const item of stored) previous.push(item)
@@ -712,17 +709,13 @@ export function parseCommand(
     return ownLoop
   }
 
-  // clap's validator names the earliest typed of two conflicting
-  // arguments, an operand among them (fd 10.2.0's path and
-  // --strip-cwd-prefix), so a clap program's operands keep their place.
-  const clapOrder = !unknownIsOperand && builtin && spec.usageStyle === UsageStyle.CLAP
   let i = 0
   let endOfFlags = false
   const recordOperand = (word: string): void => {
     rawArgs.push(word)
     rawIndices.push(scanOrigins[i] ?? -1)
     rawBases.push(base)
-    if (inOrderOperands || ownLoop || clapOrder) flagOccurrences(flags).push([OPERAND, word])
+    if (inOrderOperands || ownLoop) flagOccurrences(flags).push([OPERAND, word])
   }
 
   const recordValues = (
@@ -744,20 +737,6 @@ export function parseCommand(
     if (attachedValue !== null) recordAttached(spelling, attachedValue, kinds[0])
     return detached + 1
   }
-
-  // The words an option takes: its fixed nargs, or for a REMAINDER option
-  // every word up to a lone `;` or the end.
-  const arityOf = (spelling: string, attachedValue: boolean): number | undefined => {
-    const dest = cs.destOf(spelling)
-    if (!cs.restDests.has(dest)) return cs.nargsByDest.get(dest)
-    let end = i + 1
-    while (end < scanArgv.length && scanArgv[end] !== ';') end++
-    return end - i - 1 + (attachedValue ? 1 : 0)
-  }
-
-  // Step over the `;` that ended a REMAINDER option's words.
-  const pastRest = (spelling: string, at: number): number =>
-    cs.restDests.has(cs.destOf(spelling)) && scanArgv[at] === ';' ? at + 1 : at
 
   // Keep a value typed onto its option word, with the option as typed and
   // the directory a PATH value resolves against: the operand base for the
@@ -868,13 +847,8 @@ export function parseCommand(
       }
       const etok = eqPos === -1 ? spelling : spelling + tok.slice(eqPos)
       const dest = cs.destOf(spelling)
-      const width = arityOf(spelling, eqPos !== -1)
-      if (cs.restDests.has(dest) && width !== undefined) {
-        i = pastRest(
-          spelling,
-          i + recordValues(spelling, width, eqPos === -1 ? null : tok.slice(eqPos + 1)),
-        )
-      } else if (cs.longBoolSpellings.has(etok)) {
+      const width = cs.nargsByDest.get(dest)
+      if (cs.longBoolSpellings.has(etok)) {
         const next = scanArgv[i + 1]
         if (
           cs.detachedOptionalSpellings.has(etok) &&
@@ -993,7 +967,7 @@ export function parseCommand(
       if (matchedOptional) continue
       let matchedValue = false
       for (const vf of cs.valueSpellings) {
-        const width = arityOf(vf, tok.length > vf.length)
+        const width = cs.nargsByDest.get(cs.destOf(vf))
         if (width !== undefined && tok.startsWith(vf) && (tok === vf || !whole)) {
           const attachedValue =
             tok.length > vf.length ? attached(tok.slice(vf.length), equalsValues) : null
@@ -1003,7 +977,7 @@ export function parseCommand(
             optionErrorKinds.push('needs_value')
             i += 1
           } else {
-            i = pastRest(vf, i + recordValues(vf, width, attachedValue))
+            i += recordValues(vf, width, attachedValue)
           }
           matchedValue = true
           break
@@ -1077,7 +1051,7 @@ export function parseCommand(
 
       const mixed = matchMixedCluster(tok, cs)
       if (mixed !== null) {
-        const arity = arityOf(mixed.valueFlag, mixed.attached !== null)
+        const arity = cs.nargsByDest.get(cs.destOf(mixed.valueFlag))
         if (arity !== undefined) {
           const remaining = arity - (mixed.attached === null ? 0 : 1)
           if (i + remaining >= scanArgv.length) {
@@ -1086,14 +1060,10 @@ export function parseCommand(
             i += 1
           } else {
             for (const name of mixed.bools) setBoolFlag(flags, cs, name)
-            i = pastRest(
+            i += recordValues(
               mixed.valueFlag,
-              i +
-                recordValues(
-                  mixed.valueFlag,
-                  arity,
-                  mixed.attached === null ? null : attached(mixed.attached, equalsValues),
-                ),
+              arity,
+              mixed.attached === null ? null : attached(mixed.attached, equalsValues),
             )
           }
           continue

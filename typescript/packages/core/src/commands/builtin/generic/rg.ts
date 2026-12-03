@@ -937,7 +937,6 @@ export async function* haystacks(
       f.follow,
       parallel,
       reader === null ? null : { sources: f.ignoreSources, reader },
-      false,
       notes,
     )) {
       yield hit

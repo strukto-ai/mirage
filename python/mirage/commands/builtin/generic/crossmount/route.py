@@ -139,7 +139,7 @@ async def handle_cross_mount(
         follow (FollowOperands | None): The line's operand resolution,
             which a walk through the dispatcher's globs take.
         shell (ShellFn | None): runs a nested line in the session, for
-            the RELAY generic that runs commands of its own (fd -x).
+            the RELAY generic that runs commands of its own (rg --pre).
     """
     native = run_single
     input_source = resolve_source(stdin)

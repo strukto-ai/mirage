@@ -101,7 +101,7 @@ export async function handleCrossMount(
   ids?: IdSource,
   signal?: AbortSignal,
   // Runs a nested line in the session, for the RELAY generic that runs
-  // commands of its own (fd -x).
+  // commands of its own (rg --pre).
   shell?: ShellFn,
 ): Promise<CrossResult> {
   const native = runSingle

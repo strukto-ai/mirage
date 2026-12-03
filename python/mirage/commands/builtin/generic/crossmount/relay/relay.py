@@ -100,7 +100,7 @@ async def run_relay(
         check_unlink (CheckFn | None): Refuses a move's source whose
             mount cannot condition the delete (mv).
         shell (ShellFn | None): runs a nested line in the session, for a
-            generic that runs commands of its own (fd -x).
+            generic that runs commands of its own (rg --pre).
     """
     if cmd_name not in RELAY_COMMANDS:
         raise ValueError(f"Unsupported cross-mount relay command: {cmd_name}")
