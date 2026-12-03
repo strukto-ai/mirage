@@ -3373,7 +3373,7 @@
         },
         {
           "op": "exec",
-          "command": "for ((i=0;i<9000;i++)); do :; done; echo BAD > /data/late",
+          "command": "for ((i=0;i<100000;i++)); do :; done; echo BAD > /data/late",
           "cancel_after_ms": 20,
           "expect": {
             "value": {
@@ -3502,7 +3502,7 @@
         },
         {
           "op": "exec",
-          "command": "(sleep 0.08; eval 'echo alive > /data/background') & for ((i=0;i<9000;i++)); do :; done",
+          "command": "(sleep 0.08; eval 'echo alive > /data/background') & for ((i=0;i<100000;i++)); do :; done",
           "cancel_after_ms": 20,
           "expect": {
             "value": {
@@ -3556,7 +3556,7 @@
           "steps": [
             {
               "op": "exec",
-              "command": "for ((i=0;i<3000;i++)); do :; done; echo done > /data/long"
+              "command": "for ((i=0;i<100000;i++)); do :; done; echo done > /data/long"
             },
             {
               "op": "exec",
