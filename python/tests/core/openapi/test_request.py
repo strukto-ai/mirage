@@ -51,11 +51,6 @@ def test_a_path_value_encodes_every_reserved_character_alike(items):
     assert request.path == "/items/it%27s%20%281%29%21%2A~"
 
 
-def test_a_json_body_is_sent_even_when_empty(items):
-    request = request_of(_operation(items, "create-item"), {})
-    assert request.json_body == {}
-
-
 def test_a_whole_body_is_sent_as_given(items):
     request = request_of(
         _operation(items, "post-items-id-tags"),
@@ -110,6 +105,117 @@ def test_a_header_value_holding_a_line_break_or_nul_is_refused(items, value):
 def test_any_other_header_value_is_sent_as_it_is(items, value):
     request = request_of(_operation(items, "list-items"), {"X-Trace": value})
     assert request.headers == {"X-Trace": value}
+
+
+REQUIRED = {
+    "openapi": "3.0.0",
+    "paths": {
+        "/r/{id}": {
+            "parameters": [{"name": "id", "in": "path", "required": True}],
+            "post": {
+                "description": "s",
+                "parameters": [
+                    {"name": "q", "in": "query", "required": True},
+                    {"name": "X-H", "in": "header", "required": True},
+                    {"name": "opt", "in": "query"},
+                ],
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {"name": {}, "note": {}},
+                            }
+                        }
+                    },
+                },
+            },
+            "put": {
+                "description": "s",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": ["name"],
+                                "properties": {"name": {}},
+                            }
+                        }
+                    },
+                },
+            },
+        }
+    },
+}
+GIVEN = {"id": "1", "q": "x", "X-H": "h", "name": "n"}
+
+
+@pytest.mark.parametrize(
+    "arguments, key",
+    [
+        ({k: v for k, v in GIVEN.items() if k != "q"}, "q"),
+        ({k: v for k, v in GIVEN.items() if k != "X-H"}, "X-H"),
+        ({k: v for k, v in GIVEN.items() if k != "name"}, "name"),
+        ({**GIVEN, "q": None}, "q"),
+        ({**GIVEN, "X-H": None}, "X-H"),
+        ({**GIVEN, "id": None}, "id"),
+        ({**GIVEN, "q": None, "id": ".."}, "q"),
+    ],
+)
+def test_a_required_key_missing_or_null_outside_the_body_is_refused(
+    arguments, key
+):
+    with pytest.raises(ValueError) as caught:
+        request_of(_operation(REQUIRED, "post-r-id"), arguments)
+    assert str(caught.value) == f"missing {key!r}"
+
+
+def test_a_required_key_is_checked_after_unknown_keys():
+    with pytest.raises(ValueError) as caught:
+        request_of(_operation(REQUIRED, "post-r-id"), {"nope": 1})
+    assert str(caught.value) == "unknown argument 'nope'"
+
+
+def test_a_null_body_property_counts_as_given_and_is_sent():
+    request = request_of(
+        _operation(REQUIRED, "post-r-id"), {**GIVEN, "name": None}
+    )
+    assert request.json_body == {"name": None}
+
+
+def test_a_null_form_field_is_missing_since_a_form_leaves_it_out():
+    document = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/f": {
+                "post": {
+                    "description": "s",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/x-www-form-urlencoded": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["a"],
+                                    "properties": {"a": {}},
+                                }
+                            }
+                        },
+                    },
+                }
+            }
+        },
+    }
+    with pytest.raises(ValueError) as caught:
+        request_of(_operation(document, "post-f"), {"a": None})
+    assert str(caught.value) == "missing 'a'"
+
+
+def test_a_property_of_an_optional_body_is_not_required_and_sent_empty():
+    request = request_of(_operation(REQUIRED, "put-r-id"), {"id": "1"})
+    assert (request.json_body, request.has_body) == ({}, True)
 
 
 STYLED = {

@@ -25,7 +25,8 @@ export function percentEncoded(value: string): string {
 }
 
 /**
- * Split a command's JSON object into the request it describes. A null query or
+ * Split a command's JSON object into the request it describes. A required key
+ * must be given, and outside a JSON body not as null; an optional null query or
  * header value is left out, a null body property or whole body is sent as null; each param,
  * and each form field, is written in its style (a
  * list repeats a `form` query param, joins with commas in the path or a
@@ -33,7 +34,7 @@ export function percentEncoded(value: string): string {
  * `..`, so it cannot leave its segment; the query and form pairs come
  * percent-encoded, each list item before it is joined, so an item's own comma
  * stays apart from the delimiter; an empty form sends no body. Throws an
- * Error for a key no binding takes, a missing or such path value, a header
+ * Error for a key no binding takes, a required key missing, such a path value, a header
  * value holding a line break or NUL, or a form body that is not an object.
  */
 export function requestOf(
@@ -43,6 +44,18 @@ export function requestOf(
   const keys = new Set(operation.bindings.map((binding) => binding.key))
   for (const key of Object.keys(args)) {
     if (!keys.has(key)) throw new Error(`unknown argument '${key}'`)
+  }
+  const bodies = new Set(
+    isForm(operation.body)
+      ? []
+      : operation.bindings
+          .filter((binding) => binding.location === 'body' || binding.location === 'body_whole')
+          .map((binding) => binding.key),
+  )
+  const required = operation.inputSchema.required
+  for (const key of Array.isArray(required) ? required.map(String) : []) {
+    if (!Object.hasOwn(args, key) || (args[key] === null && !bodies.has(key)))
+      throw new Error(`missing '${key}'`)
   }
   let path = operation.path
   const query: [string, string][] = []
@@ -59,7 +72,6 @@ export function requestOf(
       wholeGiven = given
       whole = value
     } else if (binding.location === 'path') {
-      if (value === null) throw new Error(`missing '${binding.key}'`)
       const segment = flat(value, ',', binding.explode)
       if (segment === '' || segment === '.' || segment === '..') {
         throw new Error(`'${binding.key}' cannot be '${segment}'`)

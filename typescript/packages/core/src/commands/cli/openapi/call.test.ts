@@ -149,6 +149,7 @@ describe('an OpenAPI operation call', () => {
       `items list-items '{"X-Trace": "a\\nb"}'`,
       "list-items: 'X-Trace' cannot hold a line break or NUL\n",
     ],
+    [`items create-item '{"tags": []}'`, "create-item: missing 'name'\n"],
   ])('exits 2 without a request for %s', async (line, err) => {
     const { ws, fake } = await installed()
     const result = await ws.shell(line)

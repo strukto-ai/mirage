@@ -202,6 +202,10 @@ async def test_a_redirect_is_not_followed():
             """items list-items '{"X-Trace": "a\\nb"}'""",
             "list-items: 'X-Trace' cannot hold a line break or NUL\n",
         ),
+        (
+            """items create-item '{"tags": []}'""",
+            "create-item: missing 'name'\n",
+        ),
     ],
 )
 @pytest.mark.asyncio
