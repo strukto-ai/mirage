@@ -279,7 +279,7 @@ async def run_search(
                 mounts if rg.one_file_system else None,
                 resolver,
                 stopped,
-                ignore_reader(dispatch),
+                ignore_reader(vfs),
             )
             if rg.sort not in (None, "none") and not (
                 rg.sort == "path" and not rg.sort_reverse

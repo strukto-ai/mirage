@@ -466,6 +466,8 @@ export function walkOf(off: ReadonlySet<string>, vfs: Files, maxMemory: number):
     },
     hidden: off.has('hidden'),
     reader: {
+      // ast-grep uses one workspace-wide ignore scope.
+      scopeRoot: () => '/',
       // ast-grep's walker goes on past an ignore file it cannot read.
       read: async (path) => {
         const file = PathSpec.fromStrPath(path)

@@ -522,6 +522,14 @@ class _FilesReader:
         self._vfs = vfs
         self._max_memory = max_memory
 
+    def scope_root(self, path: str) -> str:
+        """Ast-grep uses one workspace-wide ignore scope.
+
+        Args:
+            path (str): a virtual path in the workspace.
+        """
+        return "/"
+
     async def read(self, path: str) -> bytes | None:
         """A file's bytes, None when no file stands there or it cannot
         be read: ast-grep's walker goes on past an ignore file it cannot

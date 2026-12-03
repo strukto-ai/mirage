@@ -185,7 +185,7 @@ export async function runSearch(
         rg.oneFileSystem ? (mounts ?? null) : null,
         resolver,
         stopped,
-        ignoreReader(dispatch),
+        ignoreReader(vfs),
       )
       if (rg.sort !== null && rg.sort !== 'none' && !(rg.sort === 'path' && !rg.sortReverse)) {
         const listed = []

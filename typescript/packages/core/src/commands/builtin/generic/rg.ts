@@ -73,10 +73,11 @@ import { type LinkResolver, linkResolver, mountsOf, dispatchOf, mountRoot } from
 import { formatRecords } from '../utils/output.ts'
 import { isStdin, stdinStream } from '../utils/stream.ts'
 import { concat } from '../../../utils/bytes.ts'
-import { gnuBasename } from '../../../utils/path.ts'
+import { CycleError, gnuBasename } from '../../../utils/path.ts'
 import { rstripSlash } from '../../../utils/slash.ts'
 import { compareCodePoints } from '../../../utils/sort.ts'
 import { NOT_FOUND_STATUS } from '../../../shell/constants.ts'
+import { type Files, readerOf } from '../../../workspace/files.ts'
 
 const ENC = new TextEncoder()
 // ripgrep's own words for a line with no pattern, exit 2 (14.1.1).
@@ -393,14 +394,28 @@ export async function ignoreRules(
   return new IgnoreRules(lines)
 }
 
-// How a walk reads the ignore files it meets, through the dispatcher so a
-// file on any mount is read. Mirrors Python's _DispatchReader.
-class DispatchReader implements IgnoreReader {
-  constructor(private readonly dispatch: DispatchFn) {}
+// How a walk finds mount scopes and reads their ignore files. Mirrors
+// Python's _MountIgnoreReader.
+class MountIgnoreReader implements IgnoreReader {
+  private readonly namespace
+
+  constructor(private readonly vfs: Files) {
+    this.namespace = readerOf(vfs)
+  }
+
+  scopeRoot(path: string): string | null {
+    try {
+      return this.namespace.mountOf(this.namespace.follow(path))
+    } catch (err) {
+      if (!(err instanceof CycleError)) throw err
+      console.debug(`rg: ignore scope of ${path}: ${String(err)}`)
+      return null
+    }
+  }
 
   async read(path: string): Promise<Uint8Array | null> {
     try {
-      const [data] = await this.dispatch('read', toPathspec(path))
+      const [data] = await this.vfs.dispatch('read', toPathspec(path))
       return await materialize(data as ByteSource)
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -411,7 +426,7 @@ class DispatchReader implements IgnoreReader {
 
   async names(dir: string): Promise<ReadonlySet<string> | null> {
     try {
-      const [entries] = await this.dispatch('readdir', toPathspec(dir))
+      const [entries] = await this.vfs.dispatch('readdir', toPathspec(dir))
       return new Set((entries as string[]).map((entry) => gnuBasename(rstripSlash(entry) || entry)))
     } catch (err) {
       if (!isFsError(err)) throw err
@@ -422,11 +437,11 @@ class DispatchReader implements IgnoreReader {
 }
 
 /**
- * How a walk reads the ignore files it meets, null without a dispatcher.
+ * How a walk reads the ignore files it meets, null without the session's files.
  * Mirrors Python's ignore_reader.
  */
-export function ignoreReader(dispatch: DispatchFn | undefined): IgnoreReader | null {
-  return dispatch === undefined ? null : new DispatchReader(dispatch)
+export function ignoreReader(vfs: Files | undefined): IgnoreReader | null {
+  return vfs === undefined ? null : new MountIgnoreReader(vfs)
 }
 
 // Whether -g, --iglob, -t or -T filter the files a walk searches.
@@ -571,7 +586,7 @@ export async function rgGeneric(
       boundary,
       linkResolver(ctx),
       stopped,
-      ignoreReader(dispatchOf(ctx)),
+      ignoreReader(ctx.vfs),
       notes,
     )
     if (f.sort !== null && f.sort !== 'none' && !(f.sort === 'path' && !f.sortReverse)) {
