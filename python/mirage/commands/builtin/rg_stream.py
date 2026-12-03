@@ -216,6 +216,7 @@ async def stream_haystack(
     tally: Tally,
     named: bool,
     pipe: bool,
+    size: int | None = None,
 ) -> AsyncIterator[bytes]:
     stream = program.stream
     binary_mode = (
@@ -234,6 +235,7 @@ async def stream_haystack(
             "binary_mode": binary_mode,
             "encoding": f.encoding,
             "pipe": pipe,
+            "size": size,
         }
     )
     budget = YieldBudget()

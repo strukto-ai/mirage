@@ -843,6 +843,7 @@ async def _search_single(
         rd (Callable): the wrapped readdir.
         operand_stream (Callable): the operand's reader, stdin's for `-`.
     """
+    size: int | None = None
     if not is_stdin(p):
         # The probes below go by `virtual`, which cannot carry the walk's
         # verdict: the empty name would read as the cwd and walk it.
@@ -858,6 +859,7 @@ async def _search_single(
                 return _refused(walk_error_line(p.raw_path, exc), f)
         if s.type == FileType.DIRECTORY:
             return None
+        size = s.size
     name = printed_path(operand_name(p), f)
     label = (
         name if (f.with_filename or f.vimgrep) and not f.no_filename else None
@@ -875,6 +877,7 @@ async def _search_single(
                 tally,
                 True,
                 is_stdin(p),
+                size,
             ),
             f,
             label,
@@ -1359,6 +1362,7 @@ async def _search_all(
             damaged = False
             faults: list[GzipDataError] = []
             stdin = h.spec is not None and is_stdin(h.spec)
+            size = None if stdin or h.stat is None else h.stat.size
             try:
                 source = (
                     h.resolver.read(h.virtual)
@@ -1380,14 +1384,16 @@ async def _search_all(
                         warnings.append(refusal)
                         continue
                     source = yield_bytes(text)
+                    size = len(text)
                 elif (
                     f.search_zip
                     and h.virtual.endswith(GZIP_NAMES)
                     and not stdin
                 ):
                     source = _up_to_damage(gunzip_stream(source), faults)
+                    size = None
                 matches = stream_haystack(
-                    source, pat, f, name, label, tally, not walked, stdin
+                    source, pat, f, name, label, tally, not walked, stdin, size
                 )
                 try:
                     async for c in matches:
