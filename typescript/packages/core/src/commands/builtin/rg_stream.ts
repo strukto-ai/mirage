@@ -207,6 +207,7 @@ export async function* streamHaystack(
   signal: AbortSignal | undefined,
   named: boolean,
   pipe: boolean,
+  size: number | null = null,
 ): AsyncGenerator<Uint8Array> {
   const stream = program.stream
   const binaryMode =
@@ -223,6 +224,7 @@ export async function* streamHaystack(
     binary_mode: binaryMode,
     encoding: f.encoding ?? 'auto',
     pipe,
+    size,
   })
   const budget = new YieldBudget(signal)
   const held = new HeldOutput(stream, tally)

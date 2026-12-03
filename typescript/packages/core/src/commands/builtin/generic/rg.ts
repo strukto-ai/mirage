@@ -678,6 +678,7 @@ async function searchSingle(
   stream: ReadStreamFn,
   signal?: AbortSignal,
 ): Promise<CommandFnResult | null> {
+  let size: number | null = null
   if (!isStdin(p)) {
     // The probes below go by `virtual`, which cannot carry the walk's verdict:
     // the empty name would read as the cwd and walk it.
@@ -696,6 +697,7 @@ async function searchSingle(
       }
     }
     if (s.type === FileType.DIRECTORY) return null
+    size = s.size
   }
   const name = printedPath(operandName(p), f)
   const label = (f.withFilename || f.vimgrep) && !f.noFilename ? name : null
@@ -707,7 +709,7 @@ async function searchSingle(
   return [
     written(
       settled(
-        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, isStdin(p)),
+        streamHaystack(stream(p), pat, f, name, label, tally, signal, true, isStdin(p), size),
         f,
         label,
         tally,
@@ -1098,6 +1100,7 @@ async function* searchAll(
             : stream(h.spec ?? toPathspec(h.virtual))
         const pipe = h.spec !== null && isStdin(h.spec)
         let source = opened
+        let size = pipe || h.stat === null ? null : h.stat.size
         const pre = f.pre ?? null
         if (
           pre !== null &&
@@ -1116,12 +1119,14 @@ async function* searchAll(
             continue
           }
           source = ensureStream(text)
+          size = text.byteLength
         } else if (
           f.searchZip === true &&
           GZIP_NAMES.some((ext) => h.virtual.endsWith(ext)) &&
           !pipe
         ) {
           source = upToDamage(gunzipStream(opened), faults)
+          size = null
         }
         for await (const c of streamHaystack(
           source,
@@ -1133,6 +1138,7 @@ async function* searchAll(
           signal,
           !walked,
           pipe,
+          size,
         )) {
           if (!progressive) {
             chunks.push(c)

@@ -205,6 +205,9 @@ struct Begin {
     #[serde(default = "auto_encoding")]
     encoding: String,
     pipe: bool,
+    /// The input's size where the host knows it: a multiline search makes
+    /// its haystack that big at the first read.
+    size: Option<u64>,
 }
 
 fn auto_encoding() -> String {
@@ -270,6 +273,123 @@ struct Line {
     end: usize,
     full_end: usize,
     cr: bool,
+}
+
+/// The bit of a line's end in `Lines` that marks a CR before its
+/// terminator under --crlf; no haystack reaches that far.
+const CR_LINE: usize = 1 << (usize::BITS - 1);
+
+/// The lines of a multiline haystack, each held as where it ends past its
+/// terminator, with `CR_LINE` set where a CR comes before that terminator
+/// under --crlf. With `open`, the last one runs to the haystack's end
+/// unterminated.
+#[derive(Default)]
+struct Lines {
+    ends: Vec<usize>,
+    open: bool,
+}
+
+impl Lines {
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+    fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+    fn get(&self, index: usize) -> Line {
+        let start = index
+            .checked_sub(1)
+            .map_or(0, |previous| self.ends[previous] & !CR_LINE);
+        let full_end = self.ends[index] & !CR_LINE;
+        let cr = self.ends[index] & CR_LINE != 0;
+        let end = if self.open && index + 1 == self.ends.len() {
+            full_end
+        } else {
+            full_end - 1 - usize::from(cr)
+        };
+        Line {
+            start,
+            end,
+            full_end,
+            cr,
+        }
+    }
+    /// The line holding byte `at`, the last one past them all.
+    fn containing(&self, at: usize) -> usize {
+        let Some(last) = self.ends.len().checked_sub(1) else {
+            return 0;
+        };
+        self.ends[..last].partition_point(|&end| end & !CR_LINE <= at)
+    }
+}
+
+/// The ends of the lines found so far in a multiline haystack, as `Lines`
+/// holds them, and where the search for the next one stands, so finding
+/// them stops at a budget and goes on as the haystack grows.
+struct LineScan {
+    ends: Buffer<usize>,
+    at: usize,
+    line_start: usize,
+}
+
+impl Default for LineScan {
+    fn default() -> Self {
+        Self {
+            ends: Buffer::new(),
+            at: 0,
+            line_start: 0,
+        }
+    }
+}
+
+impl LineScan {
+    /// Find the lines of `data` past where this scan stands, a budget's
+    /// worth a call; true once it has reached the end of `data`.
+    fn scan(&mut self, data: &[u8], terminator: u8, crlf: bool, budget: &mut usize) -> bool {
+        while self.at < data.len() && *budget > 0 {
+            if !self.ends.reserve(1, budget) || *budget == 0 {
+                return false;
+            }
+            let room = self.ends.values.capacity() - self.ends.values.len();
+            let from = self.at;
+            let reach = data.len().min(from.saturating_add(*budget));
+            let mut end = reach;
+            let mut taken = 0;
+            for offset in memchr::memchr_iter(terminator, &data[from..reach]) {
+                let at = from + offset;
+                let cr = crlf && at > self.line_start && data[at - 1] == b'\r';
+                self.ends
+                    .values
+                    .push((at + 1) | if cr { CR_LINE } else { 0 });
+                self.line_start = at + 1;
+                taken += 1;
+                if taken == room {
+                    end = at + 1;
+                    break;
+                }
+            }
+            *budget -= end - from;
+            self.at = end;
+        }
+        self.at >= data.len()
+    }
+    /// The lines of a haystack `len` bytes long once this scan has reached
+    /// its end, the last unterminated where the haystack does not end in a
+    /// terminator; None when the budget runs out first.
+    fn finish(&mut self, len: usize, budget: &mut usize) -> Option<Lines> {
+        let open = self.line_start < len;
+        if open {
+            if !self.ends.reserve(1, budget) || *budget == 0 {
+                return None;
+            }
+            *budget -= 1;
+            self.ends.values.push(len);
+        }
+        Some(Lines {
+            ends: self.ends.take(),
+            open,
+        })
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1321,7 +1441,7 @@ impl LineTrim {
 struct RegionJob {
     data: Arc<Vec<u8>>,
     matches: Arc<Matches>,
-    lines: Arc<Vec<Line>>,
+    lines: Arc<Lines>,
     region: Region,
     match_at: usize,
     line_at: usize,
@@ -1377,7 +1497,7 @@ impl RegionJob {
         }
     }
     fn record(&self, index: usize) -> Record {
-        let line = self.lines[index];
+        let line = self.lines.get(index);
         Record {
             data: self.data.clone(),
             content: line.start..line.end,
@@ -1392,9 +1512,7 @@ impl RegionJob {
         }
     }
     fn containing_line(&self, at: usize) -> usize {
-        self.lines
-            .partition_point(|line| line.start <= at)
-            .saturating_sub(1)
+        self.lines.containing(at)
     }
     fn poll(
         &mut self,
@@ -1415,8 +1533,8 @@ impl RegionJob {
             self.printed = None;
             return false;
         }
-        let first = self.lines[self.region.first];
-        let last = self.lines[self.region.last];
+        let first = self.lines.get(self.region.first);
+        let last = self.lines.get(self.region.last);
         let first_column = self
             .matches
             .get(self.region.from)
@@ -1768,11 +1886,9 @@ impl RegionJob {
 struct Multi {
     data: Arc<Vec<u8>>,
     matches: Arc<Matches>,
-    lines: Arc<Vec<Line>>,
-    growing_lines: Buffer<Line>,
+    lines: Arc<Lines>,
+    scan: LineScan,
     regions: Buffer<Region>,
-    at: usize,
-    line_start: usize,
     match_at: usize,
     plan_at: usize,
     region_at: usize,
@@ -1787,15 +1903,13 @@ struct Multi {
 }
 
 impl Multi {
-    fn new(data: Vec<u8>, matches: Matches) -> Self {
+    fn new(data: Vec<u8>, matches: Matches, scan: LineScan) -> Self {
         Self {
             data: Arc::new(data),
             matches: Arc::new(matches),
-            lines: Arc::new(Vec::new()),
-            growing_lines: Buffer::new(),
+            lines: Arc::new(Lines::default()),
+            scan,
             regions: Buffer::new(),
-            at: 0,
-            line_start: 0,
             match_at: 0,
             plan_at: 0,
             region_at: 0,
@@ -1810,60 +1924,62 @@ impl Multi {
         }
     }
     fn line_at(&self, at: usize) -> usize {
-        self.lines
-            .partition_point(|line| line.start <= at)
-            .saturating_sub(1)
+        self.lines.containing(at)
+    }
+    /// The next line the plan has to visit after an unselected one, when
+    /// nothing is printed on the way: past the region holding it under
+    /// --invert-match, else the next region's first line, back by the
+    /// before-context kept ahead of it; the end where no later line can be
+    /// selected.
+    #[inline(never)]
+    fn next_wanted(&self, config: &Config, region: Option<Region>) -> usize {
+        let next = match region {
+            Some(region) if config.invert => region.last + 1,
+            None if !config.invert => self
+                .regions
+                .get(self.region_at)
+                .map_or(self.lines.len(), |region| region.first),
+            _ => self.lines.len(),
+        };
+        if config.context() {
+            next.saturating_sub(config.context_before)
+        } else {
+            next
+        }
+    }
+    /// The plan is past every line it can still print: past the last
+    /// selected line once --max-count is reached with no after-context
+    /// pending, or past the line --stop-on-nonmatch stops at.
+    #[inline(never)]
+    fn planned_all(&self, config: &Config, selected: u64, after: u64) -> bool {
+        if config.max_count.is_some_and(|limit| selected >= limit) {
+            let last = if config.invert {
+                self.last_selected
+            } else {
+                self.regions.get(self.kept - 1).map(|region| region.last)
+            };
+            if last.is_some_and(|last| self.plan_at > last) && (after == 0 || config.passthru) {
+                return true;
+            }
+        }
+        self.stop_at.is_some_and(|stop| self.plan_at > stop)
     }
     fn prepare(&mut self, config: &Config, budget: &mut usize) -> bool {
         if self.stage >= 2 {
             return true;
         }
         if self.stage == 0 {
-            let terminator = config.terminator();
-            while self.at < self.data.len() && *budget > 0 {
-                let reach = self.data.len().min(self.at.saturating_add(*budget));
-                let Some(offset) = memchr::memchr(terminator, &self.data[self.at..reach]) else {
-                    *budget -= reach - self.at;
-                    self.at = reach;
-                    continue;
-                };
-                *budget -= offset;
-                self.at += offset;
-                if !self.growing_lines.reserve(1, budget) || *budget == 0 {
-                    return false;
-                }
-                let at = self.at;
-                self.at += 1;
-                *budget -= 1;
-                let cr = config.crlf
-                    && !config.null_data
-                    && at > self.line_start
-                    && self.data[at - 1] == b'\r';
-                self.growing_lines.values.push(Line {
-                    start: self.line_start,
-                    end: at - usize::from(cr),
-                    full_end: at + 1,
-                    cr,
-                });
-                self.line_start = at + 1;
-            }
-            if self.at < self.data.len() {
+            let crlf = config.crlf && !config.null_data;
+            if !self
+                .scan
+                .scan(&self.data, config.terminator(), crlf, budget)
+            {
                 return false;
             }
-            if self.line_start < self.data.len() {
-                if !self.growing_lines.reserve(1, budget) || *budget == 0 {
-                    return false;
-                }
-                *budget -= 1;
-                let end = self.data.len();
-                self.growing_lines.values.push(Line {
-                    start: self.line_start,
-                    end,
-                    full_end: end,
-                    cr: false,
-                });
-            }
-            self.lines = Arc::new(self.growing_lines.take());
+            let Some(lines) = self.scan.finish(self.data.len(), budget) else {
+                return false;
+            };
+            self.lines = Arc::new(lines);
             self.stage = 1;
         }
         while self.match_at < self.matches.len() && *budget > 0 {
@@ -1985,7 +2101,7 @@ impl Multi {
         true
     }
     fn record(&self, index: usize, found: Range<usize>) -> Record {
-        let line = self.lines[index];
+        let line = self.lines.get(index);
         Record {
             data: self.data.clone(),
             content: line.start..line.end,
@@ -2055,14 +2171,19 @@ struct Input {
     /// and the output needs no more than that it does, so the line is
     /// taken as selected with no search of its own.
     known_match: bool,
-    /// A multiline search's reads, kept as they came until the input ends
-    /// and `gather` makes one haystack of them, so the input is never held
-    /// in a buffer that grows by copying itself.
+    /// A multiline search's reads, kept as they came until `gather` copies
+    /// them into one haystack, so the input is never held in a buffer that
+    /// grows by copying itself.
     reads: VecDeque<Vec<u8>>,
     /// The haystack `gather` is making, and how far into the first read it
     /// has copied.
     gathered: Vec<u8>,
     gathered_at: usize,
+    /// The input's size from `begin`, until `gather` makes the haystack
+    /// that big.
+    size: Option<usize>,
+    /// The lines found so far in `gathered`.
+    lines: LineScan,
 }
 
 /// What a pass over the lines ahead did.
@@ -2123,22 +2244,53 @@ impl Input {
             reads: VecDeque::new(),
             gathered: Vec::new(),
             gathered_at: 0,
+            size: begin.size.and_then(|size| usize::try_from(size).ok()),
+            lines: LineScan::default(),
         }
     }
 
     /// Make one haystack of a multiline search's reads, a budget's worth a
-    /// call, each read freed once it is copied; a lone read is the haystack
-    /// as it stands. True once the haystack holds them all.
-    fn gather(&mut self, budget: &mut usize) -> bool {
-        if self.gathered.capacity() == 0 && self.reads.len() == 1 {
-            self.gathered = self.reads.pop_front().expect("one read is held");
-            return true;
-        }
-        if self.gathered.capacity() == 0 {
-            let total = self.reads.iter().map(Vec::len).sum::<usize>() - self.gathered_at;
-            self.gathered = Vec::with_capacity(total);
-        }
-        while let Some(read) = self.reads.front() {
+    /// call, each read freed once it is copied and the lines of what is
+    /// copied found while it is fresh. With the size `begin` gave, the
+    /// haystack is made that big at the first read and takes each read as
+    /// it comes; a read past that size hands what it holds back to the
+    /// front of the reads. Otherwise the reads wait for the end of the
+    /// input, where one haystack is made for them all, or a lone read is
+    /// the haystack as it stands. True once no read is left that can be
+    /// copied yet.
+    #[inline(never)]
+    fn gather(&mut self, config: &Config, budget: &mut usize) -> bool {
+        let terminator = config.terminator();
+        let crlf = config.crlf && !config.null_data;
+        loop {
+            if !self.lines.scan(&self.gathered, terminator, crlf, budget) {
+                return false;
+            }
+            let Some(read) = self.reads.front() else {
+                return true;
+            };
+            if self.gathered_at == 0 && read.len() > self.gathered.capacity() - self.gathered.len()
+            {
+                if !self.gathered.is_empty() {
+                    self.reads.push_front(std::mem::take(&mut self.gathered));
+                    continue;
+                }
+                let total = self.reads.iter().map(Vec::len).sum::<usize>();
+                if let Some(size) = self.size.take() {
+                    if self.gathered.try_reserve_exact(size.max(total)).is_ok() {
+                        continue;
+                    }
+                }
+                if !self.finishing {
+                    return true;
+                }
+                if self.reads.len() == 1 {
+                    self.gathered = self.reads.pop_front().expect("one read is held");
+                } else {
+                    self.gathered = Vec::with_capacity(total);
+                }
+                continue;
+            }
             if *budget == 0 {
                 return false;
             }
@@ -2152,7 +2304,14 @@ impl Input {
                 self.gathered_at = 0;
             }
         }
-        true
+    }
+
+    /// Reads wait to be copied into a haystack made at the size `begin`
+    /// gave, or lines of what it holds wait to be found, before the input
+    /// ends.
+    fn gathering(&self) -> bool {
+        (self.gathered.capacity() > 0 || self.size.is_some()) && !self.reads.is_empty()
+            || self.lines.at < self.gathered.len()
     }
 
     /// Pass the lines ahead that hold no match, as grep-searcher's fast
@@ -2912,6 +3071,7 @@ impl Rg {
                 || state.trailing.is_some()
                 || state.search.is_some()
                 || state.multi.is_some() && !state.done
+                || self.config.multiline && !state.done && state.gathering()
                 || !state.done
                     && (!self.config.multiline
                         && (state.scan < state.pending.len() || state.record_end.is_some())
@@ -3082,7 +3242,7 @@ impl Rg {
                     continue;
                 }
                 if config.multiline {
-                    input.multi = Some(Multi::new(data, matches));
+                    input.multi = Some(Multi::new(data, matches, std::mem::take(&mut input.lines)));
                 } else {
                     let matched = cr_selected || !matches.is_empty();
                     if let Some(matches) =
@@ -3138,7 +3298,18 @@ impl Rg {
                 if config.invert && selected {
                     multi.remaining = multi.remaining.saturating_sub(1);
                 }
-                let line = multi.lines[index];
+                if let Some(next) = (!selected && !config.passthru && input.after == 0)
+                    .then(|| multi.next_wanted(config, region))
+                    .filter(|&next| next > index + 1)
+                {
+                    multi.plan_at = next;
+                    if multi.planned_all(config, input.selected, input.after) {
+                        input.done = true;
+                    }
+                    budget = budget.saturating_sub(1);
+                    continue;
+                }
+                let line = multi.lines.get(index);
                 let from = multi.matches.partition_point(|m| m.start < line.start);
                 let to = multi
                     .matches
@@ -3236,32 +3407,17 @@ impl Rg {
                 if selected {
                     multi.last_selected = Some(multi.plan_at - 1);
                 }
-                if config
-                    .max_count
-                    .is_some_and(|limit| input.selected >= limit)
-                {
-                    let last = if config.invert {
-                        multi.last_selected
-                    } else {
-                        multi.regions.get(multi.kept - 1).map(|r| r.last)
-                    };
-                    if last.is_some_and(|last| multi.plan_at > last)
-                        && (input.after == 0 || config.passthru)
-                    {
-                        input.done = true;
-                    }
-                }
-                if multi.stop_at.is_some_and(|stop| multi.plan_at > stop) {
+                if multi.planned_all(config, input.selected, input.after) {
                     input.done = true;
                 }
                 budget = budget.saturating_sub(1);
                 continue;
             }
             if config.multiline {
+                if !input.gather(config, &mut budget) {
+                    break;
+                }
                 if input.finishing {
-                    if !input.gather(&mut budget) {
-                        break;
-                    }
                     let data = std::mem::take(&mut input.gathered);
                     input.tally.searched = data.len() as u64;
                     input.search = Some(input.search_of(program, data, true));
@@ -4120,15 +4276,19 @@ mod tests {
 
     #[test]
     fn a_multiline_haystack_is_gathered_from_its_reads_a_budget_at_a_time() {
-        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let config = super::Config::default();
+        let mut input = super::Input::new(super::Begin::default(), &config);
         let mut expected = Vec::new();
         for at in 0..40u8 {
             let read = vec![at; [1, 5000, 3, 64 * 1024][usize::from(at % 4)]];
             expected.extend_from_slice(&read);
             input.reads.push_back(read);
         }
+        assert!(input.gather(&config, &mut 7));
+        assert_eq!(input.reads.len(), 40);
+        input.finishing = true;
         let mut calls = 0;
-        while !input.gather(&mut 7) {
+        while !input.gather(&config, &mut 7) {
             calls += 1;
             assert!(input.reads.len() <= 40);
         }
@@ -4137,10 +4297,64 @@ mod tests {
         assert_eq!(input.gathered, expected);
         let read = vec![b'a'; 1000];
         let held = read.as_ptr();
-        let mut input = super::Input::new(super::Begin::default(), &super::Config::default());
+        let mut input = super::Input::new(super::Begin::default(), &config);
         input.reads.push_back(read);
-        assert!(input.gather(&mut 1));
+        input.finishing = true;
+        while !input.gather(&config, &mut 1) {}
         assert_eq!(input.gathered.as_ptr(), held);
+    }
+
+    #[test]
+    fn a_multiline_search_given_its_size_copies_each_read_into_one_haystack_as_it_comes() {
+        let mut data = Vec::new();
+        for n in 0..20_000 {
+            let word = if n % 7 == 0 { "ERROR" } else { "ok" };
+            data.extend_from_slice(format!("line {n} {word}\r\n").as_bytes());
+        }
+        data.extend_from_slice(b"last ERROR");
+        let config = json!({"pattern": r"ERROR\r\nline", "multiline": true, "crlf": true,
+                            "line_numbers": true});
+        let search = |size: Option<u64>| {
+            let mut stream = super::Rg::new(&serde_json::to_vec(&config).unwrap()).unwrap();
+            let begin = json!({"name": "f", "label": null, "binary_mode": "text", "size": size});
+            stream.begin(&serde_json::to_vec(&begin).unwrap()).unwrap();
+            let mut out = Vec::new();
+            let mut held = 0;
+            let mut haystacks = std::collections::HashSet::new();
+            for chunk in data.chunks(64 * 1024) {
+                stream.feed(chunk, &mut out).unwrap();
+                while stream.busy() {
+                    stream.drain(&mut out).unwrap();
+                }
+                let input = stream.input.as_ref().unwrap();
+                held = held.max(input.reads.len());
+                if !input.gathered.is_empty() {
+                    haystacks.insert(input.gathered.as_ptr());
+                }
+            }
+            stream.finish(&mut out).unwrap();
+            while stream.busy() {
+                stream.drain(&mut out).unwrap();
+            }
+            (out, held, haystacks.len())
+        };
+        let (alone, held, haystacks) = search(None);
+        assert!(held > 3);
+        assert_eq!(haystacks, 0);
+        assert!(alone.windows(5).filter(|w| w == b"ERROR").count() > 2000);
+        let (exact, held, haystacks) = search(Some(data.len() as u64));
+        assert_eq!(exact, alone);
+        assert_eq!(held, 0);
+        assert_eq!(haystacks, 1);
+        let (over, held, haystacks) = search(Some(data.len() as u64 * 2));
+        assert_eq!(over, alone);
+        assert_eq!(held, 0);
+        assert_eq!(haystacks, 1);
+        let (short, held, _) = search(Some(data.len() as u64 / 3));
+        assert_eq!(short, alone);
+        assert!(held > 1);
+        let (huge, _, _) = search(Some(u64::MAX / 2));
+        assert_eq!(huge, alone);
     }
 
     #[test]
@@ -4465,7 +4679,7 @@ mod tests {
         let record = matched_record(b"a\nx\n".repeat(8192), &program);
         let matches = std::sync::Arc::try_unwrap(record.matches).ok().unwrap();
         let data = std::sync::Arc::try_unwrap(record.data).ok().unwrap();
-        let mut multi = super::Multi::new(data, matches);
+        let mut multi = super::Multi::new(data, matches, super::LineScan::default());
         let config = super::Config {
             multiline: true,
             ..super::Config::default()
@@ -4531,11 +4745,10 @@ mod tests {
             let record = matched_record(data.clone(), &program);
             let matches = std::sync::Arc::try_unwrap(record.matches).ok().unwrap();
             let data = std::sync::Arc::try_unwrap(record.data).ok().unwrap();
-            let mut multi = super::Multi::new(data, matches);
+            let mut multi = super::Multi::new(data, matches, super::LineScan::default());
             while !multi.prepare(&config, &mut budget.clone()) {}
-            let lines: Vec<_> = multi
-                .lines
-                .iter()
+            let lines: Vec<_> = (0..multi.lines.len())
+                .map(|index| multi.lines.get(index))
                 .map(|line| (line.start, line.end, line.full_end, line.cr))
                 .collect();
             let regions: Vec<_> = multi
