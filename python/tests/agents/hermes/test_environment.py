@@ -138,6 +138,20 @@ def test_a_change_beside_a_running_command_outlives_it(env):
     assert env.execute("echo $A")["output"].strip() == "2"
 
 
+def test_the_task_state_never_waits_on_the_session_lock(env):
+    scope, session_id = env._snapshot_path, env._sessions[0]
+    loop = env._ws._sync_bridge.loop
+    with env._lock:
+        bring = env._bring(scope, session_id)
+        before = asyncio.run_coroutine_threadsafe(bring, loop).result(10)
+        keep = threading.Thread(
+            target=env._keep, args=(scope, session_id, before), daemon=True
+        )
+        keep.start()
+        keep.join(10)
+        assert not keep.is_alive()
+
+
 def test_a_delegated_task_side_by_side_starts_from_its_parent(env):
     assert env.execute("export B=shared")["returncode"] == 0
     with shell_state_scope(("child",)):

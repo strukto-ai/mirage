@@ -251,6 +251,7 @@ class MirageEnvironment(BaseEnvironment):
         self._lock = threading.Lock()
         self._sessions: list[str] = []
         self._scopes: dict[str, list[str]] = {}
+        self._tasks_lock = threading.Lock()
         self._tasks: dict[str, TaskState] = {}
         self._synced: dict[str, TaskState] = {}
         self._idle: list[str] = []
@@ -291,12 +292,17 @@ class MirageEnvironment(BaseEnvironment):
             if self._closed:
                 raise RuntimeError("the mirage environment is closed")
             if scopes[0] not in self._scopes:
-                parent = next(
-                    (self._tasks[s] for s in scopes[1:] if s in self._tasks),
-                    None,
-                )
-                if parent is not None:
-                    self._tasks[scopes[0]] = parent
+                with self._tasks_lock:
+                    parent = next(
+                        (
+                            self._tasks[s]
+                            for s in scopes[1:]
+                            if s in self._tasks
+                        ),
+                        None,
+                    )
+                    if parent is not None:
+                        self._tasks[scopes[0]] = parent
                 self._open_session(scopes[0])
             own = self._scopes[scopes[0]]
             idle = [
@@ -314,7 +320,7 @@ class MirageEnvironment(BaseEnvironment):
 
     async def _bring(self, scope: str, session_id: str) -> TaskState:
         state = self._state(session_id)
-        with self._lock:
+        with self._tasks_lock:
             task = self._tasks.get(scope)
             synced = self._synced.get(session_id) is task
         if task is not None and not synced:
@@ -323,7 +329,7 @@ class MirageEnvironment(BaseEnvironment):
 
     def _keep(self, scope: str, session_id: str, before: TaskState) -> None:
         after = TaskState.of(self._state(session_id))
-        with self._lock:
+        with self._tasks_lock:
             task = self._tasks.get(scope, before).merge(before, after)
             self._tasks[scope] = task
             if task == after:
