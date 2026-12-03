@@ -268,7 +268,8 @@ export interface OnPathOptions {
  * (`PATH=/opt grep`). Null leaves the name to Mirage's layers: a function or
  * builtin, Mirage's own program of that name found where PATH reaches
  * `/usr/bin`, a head a run already chose (`pinHead`), or a name nothing on
- * PATH holds that a machine may still run. A file that is Mirage's program
+ * PATH holds that a machine may still run, or holds only a file that may not
+ * run while a machine takes the name. A file that is Mirage's program
  * under another name (`hash -p /usr/bin/printf p`) runs by its path.
  *
  * The shell remembers where it found a name (`hash`, while hashing is on)
@@ -309,6 +310,7 @@ export async function onPath(
   if (file === undefined) {
     return program(name, session, registry) !== null ? OffPath.MISSING : null
   }
+  if (!file.executable && lookup(name, session, registry) === Consumer.EXTERNAL) return null
   if (remember && path !== null && path !== '' && file.executable && hashing(session)) {
     session.commandHash.set(name, { path: file.path, hits: 1, pastDot: file.pastDot })
   }

@@ -339,7 +339,8 @@ async def on_path(
     the name to Mirage's layers: a function or builtin, Mirage's own
     program of that name found where PATH reaches ``/usr/bin``, a head
     a run already chose (``pin_head``), or a name nothing on PATH holds
-    that a machine may still run. A file that is Mirage's program under
+    that a machine may still run, or holds only a file that may not run
+    while a machine takes the name. A file that is Mirage's program under
     another name (``hash -p /usr/bin/printf p``) runs by its path.
 
     The shell remembers where it found a name (``hash``, while hashing
@@ -393,6 +394,10 @@ async def on_path(
             return OffPath.MISSING
         return None
     file = found[0]
+    if not file.executable and lookup(name, session, registry) is (
+        Consumer.EXTERNAL
+    ):
+        return None
     if remember and path and file.executable and hashing(session):
         session.command_hash[name] = HashedCommand(file.path, 1, file.past_dot)
     return None if file.program == name else file

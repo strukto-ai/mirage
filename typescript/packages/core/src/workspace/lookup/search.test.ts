@@ -462,4 +462,14 @@ describe('command search beside a machine', () => {
     expect(dev.argvs.at(-1)?.slice(-3)).toEqual(['/usr/local/bin/grep', 'foo', 'file'])
     await ws.close()
   })
+
+  // A file on PATH that may not run does not stop the machine that takes
+  // the name: the machine runs it, searching its own PATH.
+  it('leaves a name to the machine past a file on PATH that may not run', async () => {
+    const [ws, dev] = await onMachine()
+    await runIn(ws, 'mkdir off && echo x > off/pytest')
+    expect(await runIn(ws, 'PATH=/workspace/off:$PATH pytest -q')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-2)).toEqual(['pytest', '-q'])
+    await ws.close()
+  })
 })

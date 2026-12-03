@@ -583,3 +583,18 @@ async def test_a_machine_program_named_by_its_path_runs_on_the_machine():
     )
     assert dev.argvs[-1][-3:] == ("/usr/local/bin/grep", "foo", "file")
     await ws.close()
+
+
+# A file on PATH that may not run does not stop the machine that takes
+# the name: the machine runs it, searching its own PATH.
+@pytest.mark.asyncio
+async def test_a_file_that_may_not_run_leaves_the_name_to_the_machine():
+    ws, dev = await _on_machine()
+    await _run_in(ws, "mkdir off && echo x > off/pytest")
+    assert await _run_in(ws, "PATH=/workspace/off:$PATH pytest -q") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-2:] == ("pytest", "-q")
+    await ws.close()
