@@ -60,8 +60,18 @@ async def test_auth_goes_where_its_type_says(auth, headers, query):
     assert seen["query"] == query
 
 
+@pytest.mark.parametrize(
+    "media, sent",
+    [
+        ("application/vnd.api+json", '{"data":"x"}'),
+        ("application/x-www-form-urlencoded", "data=x"),
+        ("application/x-www-form-urlencoded; charset=utf-8", "data=x"),
+    ],
+)
 @pytest.mark.asyncio
-async def test_a_json_body_carries_the_media_type_the_spec_names():
+async def test_a_body_carries_exactly_the_media_type_the_spec_names(
+    media, sent
+):
     spec = {
         "openapi": "3.0.0",
         "paths": {
@@ -70,7 +80,7 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
                     "description": "Make a thing.",
                     "requestBody": {
                         "content": {
-                            "application/vnd.api+json": {
+                            media: {
                                 "schema": {
                                     "type": "object",
                                     "properties": {"data": {}},
@@ -86,10 +96,9 @@ async def test_a_json_body_carries_the_media_type_the_spec_names():
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         op = build_source(spec).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body, _ = await accessor.send(op, request_of(op, {"data": {}}))
+            body, _ = await accessor.send(op, request_of(op, {"data": "x"}))
     seen = json.loads(body)
-    assert seen["headers"]["content-type"] == "application/vnd.api+json"
-    assert seen["body"] == '{"data":{}}'
+    assert (seen["headers"]["content-type"], seen["body"]) == (media, sent)
 
 
 @pytest.mark.parametrize(

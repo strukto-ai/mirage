@@ -116,7 +116,7 @@ heading says where.
 | Part of a spec | Supported |
 | --- | --- |
 | Versions | OpenAPI 3.0 and 3.1; convert a Swagger 2.0 spec first |
-| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets); not multipart, binary, XML or plain text |
+| Request bodies | JSON (`application/json`, any `+json` type) and `application/x-www-form-urlencoded`, each field in its `encoding` (by default a list repeats its key; `deepObject` writes brackets), sent with the `Content-Type` the spec declares, as written; not multipart, binary, XML or plain text |
 | Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
 | `$ref` | inside the document only, path items included; a cycle is cut |
 | Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |

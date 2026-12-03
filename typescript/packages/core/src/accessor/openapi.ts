@@ -98,7 +98,7 @@ export class OpenAPIAccessor extends Accessor {
       errorOf,
       headers: merged(
         request.headers,
-        json ? { 'Content-Type': operation.body ?? '' } : {},
+        json || request.form !== null ? { 'Content-Type': operation.body ?? '' } : {},
         this.headers(),
         headers,
       ),

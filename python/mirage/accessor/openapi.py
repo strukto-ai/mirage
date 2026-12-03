@@ -130,7 +130,7 @@ class OpenAPIAccessor(SessionAccessor):
             error_of=_error_of,
             headers=_merged(
                 request.headers,
-                {"Content-Type": str(operation.body)} if json else {},
+                {"Content-Type": str(operation.body)} if data is not None else {},
                 self.headers(),
                 headers,
             ),
