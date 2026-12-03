@@ -69,3 +69,56 @@ def test_python_object_tags_are_rejected():
 def test_dumped_strings_read_back_as_strings(text: str):
     doc = {"env": {"VALUE": text}, text: "key"}
     assert parse_yaml(dump_yaml(doc)) == doc
+
+
+def _aliased(uses: int) -> str:
+    return "a: &a x\nb: [" + ", ".join(["*a"] * uses) + "]\n"
+
+
+def _nested(levels: int) -> str:
+    lines = ["a0: &a0 [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]"]
+    for i in range(1, levels):
+        lines.append(f"a{i}: &a{i} [" + ", ".join([f"*a{i - 1}"] * 10) + "]")
+    return "\n".join(lines) + f"\nx: *a{levels - 1}\n"
+
+
+@pytest.mark.parametrize(
+    "text", [_aliased(99), _nested(2)], ids=["99 uses", "2 levels"]
+)
+def test_aliases_within_typescripts_limit_load(text: str):
+    assert parse_yaml(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [_aliased(100), _nested(3), _nested(9)],
+    ids=["100 uses", "3 levels", "9 levels"],
+)
+def test_aliases_past_typescripts_limit_are_refused(text: str):
+    with pytest.raises(yaml.YAMLError) as caught:
+        parse_yaml(text)
+    assert str(caught.value) == (
+        "Excessive alias count indicates a resource exhaustion attack"
+    )
+
+
+def test_a_shared_block_merged_into_many_entries_loads():
+    mounts = "".join(
+        f"  /m{i}:\n    <<: *defaults\n    prefix: p{i}\n" for i in range(60)
+    )
+    doc = parse_yaml(
+        f"defaults: &defaults\n  mode: read\n  ttl: 60\nmounts:\n{mounts}"
+    )
+    assert doc["mounts"]["/m59"] == {
+        "mode": "read",
+        "ttl": 60,
+        "prefix": "p59",
+    }
+
+
+def test_anchors_nested_too_deep_to_check_are_refused():
+    depth = 3000
+    nested = "".join(f"&a{i} [" for i in range(depth)) + "1" + "]" * depth
+    uses = "".join(f"y{i}: *a{i}\n" for i in range(depth))
+    with pytest.raises(yaml.YAMLError):
+        parse_yaml(f"x: {nested}\n{uses}")
