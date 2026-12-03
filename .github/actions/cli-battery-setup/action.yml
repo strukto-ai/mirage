@@ -3,9 +3,6 @@ description: >-
   Toolchain for the CLI exit-code batteries: both CLIs built and runnable from
   the repo root. Battery legs share this action so setup stays defined once.
 inputs:
-  build-typescript:
-    description: Build the CLI and its dependencies locally instead of downloading the bootstrap artifact.
-    default: "false"
   libfuse:
     description: >-
       Install the OS FUSE driver. Needed by any leg whose batteries mount a
@@ -54,14 +51,7 @@ runs:
     # through it. The artifact carries dist and generated sources, never
     # node_modules, so it is not a substitute. --frozen-lockfile=false matches
     # what the cross job used; the build jobs deliberately use the strict form.
-    - name: Install TypeScript dependencies
-      if: ${{ inputs.build-typescript == 'true' }}
-      working-directory: typescript
-      shell: bash
-      run: pnpm install --frozen-lockfile=false
-
     - name: Install dependencies without rebuilding mirage
-      if: ${{ inputs.build-typescript != 'true' }}
       working-directory: typescript
       shell: bash
       run: |
@@ -70,14 +60,7 @@ runs:
         pnpm --dir packages/node/node_modules/@zkochan/fuse-native run buildgyp
 
     - name: Download TypeScript build outputs
-      if: ${{ inputs.build-typescript != 'true' }}
       uses: actions/download-artifact@v8
       with:
         name: cli-typescript-dist
         path: typescript/packages
-
-    - name: Build the TypeScript CLI and its dependencies
-      if: ${{ inputs.build-typescript == 'true' }}
-      working-directory: typescript
-      shell: bash
-      run: pnpm --filter @struktoai/mirage-cli... build

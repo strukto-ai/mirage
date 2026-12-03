@@ -745,6 +745,22 @@ function selectTargets(runnable: Target[], args: string[]): Target[] {
   return targets
 }
 
+/**
+ * The selections that run side by side, each on a worker of its own: one a
+ * `--group` when the arguments are groups and nothing else, otherwise the
+ * one selection the arguments are.
+ */
+function lanes(args: string[]): string[][] {
+  const groups = args.filter((_, at) => at % 2 === 1)
+  const paired =
+    args.length > 2 &&
+    args.length % 2 === 0 &&
+    args.every((arg, at) => at % 2 === 1 || arg === '--group')
+  if (!paired) return [args]
+  if (new Set(groups).size !== groups.length) throw new Error('a Cloudflare group is named twice')
+  return groups.map((group) => ['--group', group])
+}
+
 function plan(
   runnable: Target[],
   cases: Case[],
@@ -779,6 +795,14 @@ function checkGroups(runnable: Target[], cases: Case[]): void {
     ),
   )
   assert.throws(() => selectTargets([], []))
+  assert.deepEqual(lanes([]), [[]])
+  assert.deepEqual(lanes(['ram', 'gdrive']), [['ram', 'gdrive']])
+  assert.deepEqual(lanes(['--group', 'ram']), [['--group', 'ram']])
+  assert.deepEqual(lanes(['--group', 'ram', '--group', 'rest']), [
+    ['--group', 'ram'],
+    ['--group', 'rest'],
+  ])
+  assert.throws(() => lanes(['--group', 'ram', '--group', 'ram']))
   const targetIds = new Set<string>()
   const inventory = new Map<string, string[]>()
   for (const group of GROUPS) {
@@ -828,8 +852,12 @@ async function workerAddress(child: ChildProcess, signal: AbortSignal): Promise<
   throw new Error('the Cloudflare worker exited before announcing its address')
 }
 
-/** The Cloudflare test worker under `wrangler dev` and its live address. */
-async function startCloudflare(): Promise<{ child: ChildProcess; base: string }> {
+/**
+ * The Cloudflare test worker under `wrangler dev` and its live address. It
+ * keeps its D1 database and Durable Objects under `state`: two workers side
+ * by side would share Wrangler's default directory.
+ */
+async function startCloudflare(state: string): Promise<{ child: ChildProcess; base: string }> {
   const child = spawn(
     join(cloudflare, 'node_modules/.bin/wrangler'),
     [
@@ -841,6 +869,8 @@ async function startCloudflare(): Promise<{ child: ChildProcess; base: string }>
       '0',
       '--ip',
       '127.0.0.1',
+      '--persist-to',
+      state,
     ],
     {
       cwd: cloudflare,
@@ -883,22 +913,22 @@ async function main(): Promise<void> {
     checkGroups(runnable, loadCases(root))
     return
   }
-  const selected = plan(runnable, loadCases(root), args)
+  const corpus = loadCases(root)
+  const planned = lanes(args).map((lane) => plan(runnable, corpus, lane))
   const dir = mkdtempSync(join(tmpdir(), 'mirage-integ-cloudflare-'))
   let fakes: ChildProcess | null = null
   let mcp: ChildProcess | null = null
-  let worker: ChildProcess | null = null
+  const workers: ChildProcess[] = []
   let passed = 0
   let failed = 0
   let skipped = 0
   let warm = 0
   let lost = 0
   let heavy = 0
-  try {
-    fakes = await startFakes(dir)
-    mcp = await startMcp()
-    const { child, base } = await startCloudflare()
-    worker = child
+  // One lane: its targets, one after another, on the worker at `base`. The
+  // lanes share the fakes. Google Workspace's is the one two groups reach,
+  // and each target opens a run of its own there.
+  const runLane = async (selected: ReturnType<typeof plan>, base: string): Promise<void> => {
     for (const { target, cases } of selected) {
       const config = await OPENERS[target.service ?? '']!(target)
       // A session's inline permissions document rides in as a profile of its
@@ -1013,8 +1043,19 @@ async function main(): Promise<void> {
       }
       console.log(`ok ${target.id}`)
     }
+  }
+  try {
+    fakes = await startFakes(dir)
+    mcp = await startMcp()
+    await Promise.all(
+      planned.map(async (selected, lane) => {
+        const { child, base } = await startCloudflare(join(dir, `state-${String(lane)}`))
+        workers.push(child)
+        await runLane(selected, base)
+      }),
+    )
   } finally {
-    worker?.kill()
+    for (const worker of workers) worker.kill()
     mcp?.kill()
     fakes?.kill()
     rmSync(dir, { recursive: true, force: true })

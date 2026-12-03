@@ -711,13 +711,16 @@ jobs:
   integ-cloudflare:
     needs: [changes, typescript-build]
     if: ${{ !cancelled() && needs.changes.outputs.cloudflare != 'tested' && (github.event_name != 'pull_request' || needs.changes.outputs.cloudflare == 'true') }}
-    name: integ-cloudflare (${{ matrix.group }})
+    name: integ-cloudflare (${{ matrix.groups }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        group: [ram, gdrive, gdrive-folder, rest]
+        # Two groups a job, side by side, each on a worker of its own: a job
+        # a group left three of the runner's four cores to one worker and its
+        # driver. Each long Google Drive group takes a short one along.
+        groups: ['gdrive ram', 'gdrive-folder rest']
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-node-pnpm
@@ -742,14 +745,19 @@ jobs:
       # The corpus's targets for every built-in CLI on a Cloudflare worker
       # (workerd under wrangler dev), each line over the server API.
       - name: Assert the Cloudflare groups preserve full coverage
-        if: matrix.group == 'ram'
+        if: contains(matrix.groups, 'ram')
         working-directory: integ
         run: pnpm exec tsx cloudflare/run.ts --check-groups
       - name: Run the corpus on the Cloudflare host
         working-directory: integ
         env:
-          CLOUDFLARE_GROUP: ${{ matrix.group }}
-        run: pnpm exec tsx cloudflare/run.ts --group "$CLOUDFLARE_GROUP"
+          CLOUDFLARE_GROUPS: ${{ matrix.groups }}
+        run: |
+          args=()
+          for group in $CLOUDFLARE_GROUPS; do
+            args+=(--group "$group")
+          done
+          pnpm exec tsx cloudflare/run.ts "${args[@]}"
 
   integ-ts:
     needs: changes
@@ -2160,7 +2168,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [a, b, c1, c2, d, e, f, g, h]
+        leg: [a, b, c, d, e, g, h]
     services:
       redis:
         image: redis:7
@@ -2176,7 +2184,7 @@ jobs:
       mongodb:
         # MongoDB 8 refuses to start on the runners' kernel 6.19+ (SERVER-121912).
         # Only the last leg takes the one suite that mounts MongoDB, so only it
-        # starts the service; an empty image skips it on the other eight,
+        # starts the service; an empty image skips it on the other six,
         # and the resolver below refuses a MongoDB suite on any other leg.
         image: ${{ matrix.leg == 'h' && 'mongo:7.0' || '' }}
         ports:
@@ -2219,14 +2227,16 @@ jobs:
       # between them, and path/stat, placed with the write suites from a
       # single run, made that leg the slowest. MongoDB and sandbox mount host
       # ordering stays in parallel.sh. The last leg takes every
-      # otherwise-unclaimed suite, path/stat among them.
-      LEG_A_SUITES: "path/cwd path/rename"
-      LEG_B_SUITES: "path/exists path/link path/remove path/symlink path/unlink path/utime path/xattr"
-      LEG_C1_SUITES: "dir/readdir local open/a+ open/mode open/view"
-      LEG_C2_SUITES: "monty open/a open/r open/r+ open/w open/w+ open/x"
+      # otherwise-unclaimed suite, path/stat among them. Nine legs became
+      # seven once helpers shortened the wait for the JSON drivers
+      # (parallel.sh): the four shortest, seven to ten minutes each with two
+      # of setup, run as two, each still under the longest leg over three
+      # runs.
+      LEG_A_SUITES: "dir/readdir local open/a+ open/mode open/view path/cwd path/rename"
+      LEG_B_SUITES: "path/exists path/link path/remove path/symlink path/unlink path/utime path/xattr write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
+      LEG_C_SUITES: "monty open/a open/r open/r+ open/w open/w+ open/x"
       LEG_D_SUITES: "dir/glob dir/mkdir dir/rmdir dir/walk facade pyodide"
       LEG_E_SUITES: "read routing workspace"
-      LEG_F_SUITES: "write/capacity write/exit write/fd write/order write/parallel write/pwrite write/sync write/truncate write/writev"
       LEG_G_SUITES: "policy program quickjs write/write"
     steps:
       - uses: actions/checkout@v7
@@ -2312,7 +2322,7 @@ jobs:
             ' <<<"$all"
           }
           named=""
-          for leg in A B C1 C2 D E F G; do
+          for leg in A B C D E G; do
             var="LEG_${leg}_SUITES"
             picked=$(select_suites "${!var:-}")
             if [ -z "$picked" ]; then
