@@ -381,17 +381,29 @@ function factsDump(): Record<string, unknown> {
   return { declared, lines }
 }
 
+// The part of a zod schema the manifest reads: an enum's entries, or the
+// schema a default or optional wraps.
+interface ZodSchema {
+  readonly _zod: {
+    readonly def: {
+      readonly type: string
+      readonly entries?: Readonly<Record<string, string | number>>
+      readonly innerType?: ZodSchema
+    }
+  }
+}
+
 // An enum field's values, under any default or optional wrapper.
-function valuesOf(type: object): { values?: unknown } {
-  if ('options' in type) return { values: type.options }
-  const inner = (type as { def?: { innerType?: object } }).def?.innerType
-  return inner === undefined ? {} : valuesOf(inner)
+function valuesOf(type: ZodSchema): { values?: (string | number)[] } {
+  const { entries, innerType } = type._zod.def
+  if (entries !== undefined) return { values: Object.values(entries) }
+  return innerType === undefined ? {} : valuesOf(innerType)
 }
 
 // A `cli: mcp` or `cli: openapi` config's fields per model, snake-cased as
 // YAML spells them; mirrors `_cli_config` in gen_specs.py.
 function cliConfig(
-  models: Record<string, { shape: Record<string, { isOptional(): boolean }> }>,
+  models: Record<string, { shape: Record<string, ZodSchema & { isOptional(): boolean }> }>,
 ): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(models).map(([name, schema]) => [
