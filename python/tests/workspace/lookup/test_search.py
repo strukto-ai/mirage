@@ -438,7 +438,11 @@ async def test_find_execdir_across_mounts_refuses_a_relative_entry():
 
 
 def executable(files: FakeFiles):
-    """An answer from ``files`` that stats each file as executable."""
+    """An answer from ``files`` that stats each file as executable.
+
+    Args:
+        files (FakeFiles): the machine's files.
+    """
 
     def answer(line: str, data: bytes | None) -> RunAnswer:
         done = files.answer(line, data)
@@ -448,7 +452,11 @@ def executable(files: FakeFiles):
 
 
 class Spy(ScriptedMachine):
-    """A machine that counts its connects and records each argv."""
+    """A machine that counts its connects and records each argv.
+
+    Args:
+        files (FakeFiles): the machine's files.
+    """
 
     def __init__(self, files: FakeFiles) -> None:
         super().__init__("dev", executable(files))
@@ -475,7 +483,14 @@ async def _on_machine(
 ) -> tuple[Workspace, Spy]:
     """A workspace whose root is a machine holding its own grep and
     pytest in /usr/local/bin, and ``files``, with a store at /workspace
-    the machine never saw."""
+    the machine never saw.
+
+    Args:
+        policies (Sequence[Policy]): the workspace's policies.
+        files (dict[str, bytes] | None): more files the machine holds.
+        captures (list[str] | None): what the machine's runtime
+            captures; None for its default.
+    """
     dev = Spy(
         FakeFiles(
             {
@@ -502,10 +517,21 @@ async def _on_machine(
 
 
 def _stats(dev: Spy) -> list[tuple[str, ...]]:
+    """The stats the machine was sent, one remote ``find`` each.
+
+    Args:
+        dev (Spy): the machine.
+    """
     return [argv for argv in dev.argvs if "-maxdepth 0" in " ".join(argv)]
 
 
 async def _run_in(ws: Workspace, cmd: str) -> tuple[str, str, int]:
+    """Stdout, stderr and exit code of a line run from /workspace.
+
+    Args:
+        ws (Workspace): the workspace.
+        cmd (str): the line.
+    """
     io = await ws.shell(cmd, cwd="/workspace")
     return await io.stdout_str(), await io.stderr_str(), io.exit_code
 
@@ -652,4 +678,19 @@ async def test_a_relative_file_hash_names_on_a_machine_is_kept():
     ws, dev = await _on_machine(files={"/tmp/d/tool": b"x"})
     io = await ws.shell("hash -p ./tool t; hash -t t; t", cwd="/tmp/d")
     assert (await io.stdout_str(), io.exit_code) == ("./tool\nran\n", 0)
+    await ws.close()
+
+
+# A link of Mirage's own on PATH to a file on the machine is the user's
+# pick: the file it leads to runs, as on main.
+@pytest.mark.asyncio
+async def test_a_link_on_path_to_a_machine_file_still_runs_it():
+    ws, dev = await _on_machine(files={"/opt/tools/hello.sh": b"x"})
+    await _run_in(ws, "ln -s /opt/tools/hello.sh bin/hello")
+    assert await _run_in(ws, "PATH=/workspace/bin:$PATH hello") == (
+        "ran\n",
+        "",
+        0,
+    )
+    assert dev.argvs[-1][-1:] == ("x",)
     await ws.close()

@@ -208,8 +208,9 @@ async def _file_at(
     ``/usr/bin`` view shows (``/usr/bin/vendor``): the machine searches
     its own PATH for the programs it runs, and asking it would wake it
     for a name Mirage answers from ``/usr/bin``. A file the shell's
-    table names (``hash -p ./tool t``) is the user's own pick, and is
-    read wherever it lies.
+    table names (``hash -p ./tool t``), or one a link of Mirage's own
+    leads to (``/workspace/bin/hello -> /opt/tools/hello.sh``), is the
+    user's own pick, and is read wherever it lies.
 
     Args:
         spelled (str): the entry and the name, as the search spells it.
@@ -232,7 +233,9 @@ async def _file_at(
             return None
         return FoundFile(spelled, program=name)
     mount = registry.try_mount_for(held)
-    if mount is None or (not pinned and _machine_answers(mount, held)):
+    if mount is None:
+        return None
+    if not pinned and held == target and _machine_answers(mount, held):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:

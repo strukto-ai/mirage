@@ -146,8 +146,9 @@ function spelled(entry: string, name: string): string {
  * mount or one the `/usr/bin` view shows (`/usr/bin/vendor`): the machine
  * searches its own PATH for the programs it runs, and asking it would wake it
  * for a name Mirage answers from `/usr/bin`. A file the shell's table names
- * (`hash -p ./tool t`) is the user's own pick, and is read wherever it lies
- * (`pinned`). Mirrors Python's `_file_at`.
+ * (`hash -p ./tool t`, `pinned`), or one a link of Mirage's own leads to
+ * (`/workspace/bin/hello -> /opt/tools/hello.sh`), is the user's own pick,
+ * and is read wherever it lies. Mirrors Python's `_file_at`.
  */
 async function fileAt(
   spelledAs: string,
@@ -168,7 +169,8 @@ async function fileAt(
     return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
   const mount = registry.tryMountFor(held)
-  if (mount === null || (!pinned && machineAnswers(mount, held))) return null
+  if (mount === null) return null
+  if (!pinned && held === target && machineAnswers(mount, held)) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0

@@ -512,4 +512,14 @@ describe('command search beside a machine', () => {
     expect([stdoutStr(io), io.exitCode]).toEqual(['./tool\nran\n', 0])
     await ws.close()
   })
+
+  // A link of Mirage's own on PATH to a file on the machine is the user's
+  // pick: the file it leads to runs, as on main.
+  it('still runs a machine file a link on PATH leads to', async () => {
+    const [ws, dev] = await onMachine(false, { '/opt/tools/hello.sh': 'x' })
+    await runIn(ws, 'ln -s /opt/tools/hello.sh bin/hello')
+    expect(await runIn(ws, 'PATH=/workspace/bin:$PATH hello')).toEqual(['ran\n', '', 0])
+    expect(dev.argvs.at(-1)?.slice(-1)).toEqual(['x'])
+    await ws.close()
+  })
 })
