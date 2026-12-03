@@ -2251,12 +2251,20 @@ from pathlib import Path
 root = Path(os.environ["RUNNER_TEMP"])
 host = "python" if Path(sys.argv[0]).name == "python" else "typescript"
 suites = sys.argv[2:] if host == "python" else sys.argv[4:]
+claims = os.environ.get("INTEG_RUNTIME_CLAIMS", "")
+if os.environ.get("INTEG_RUNTIME_HELPER") == "1":
+    (root / f"{host}-{os.getpid()}.helper").write_text(
+        json.dumps([claims, suites])
+    )
+    (root / f"{host}.helped").touch()
+    sys.exit(1 if os.environ["FAIL_DRIVER"] == "helper" else 0)
 shared = set(suites) & {"backend/mongodb", "sandbox/mounts"}
 serial = host == "typescript" and bool(shared)
 name = suites[0].replace("/", "-") if serial and len(suites) == 1 else host
 (root / f"{name}-{os.getpid()}-{time.time_ns()}.json").write_text(
     json.dumps([[host, suite] for suite in suites])
 )
+(root / f"{name}.claims").write_text(claims)
 if serial:
     assert (root / "python.done").exists(), f"{shared} raced Python"
 (root / f"{name}.started").touch()
@@ -2266,9 +2274,97 @@ if not serial and os.environ["EXPECT_OVERLAP"] == "1":
     while not (root / f"{peer}.started").exists():
         assert time.monotonic() < deadline, "drivers did not overlap"
         time.sleep(0.01)
+if not serial and os.environ.get("HOLD_DRIVERS") == "1":
+    deadline = time.monotonic() + 5
+    while not (root / f"{host}.helped").exists():
+        assert time.monotonic() < deadline, "no helper came"
+        time.sleep(0.01)
 (root / f"{name}.done").touch()
 sys.exit(1 if os.environ["FAIL_DRIVER"] == name else 0)
 """
+
+
+def stub_runtime_drivers(base: Path) -> None:
+    """Lay out a repository whose two drivers are the probe.
+
+    Args:
+        base (Path): the empty directory to lay it out in.
+    """
+    scripts = base / "integ" / "scripts"
+    scripts.mkdir(parents=True)
+    (scripts / "background.sh").symlink_to(ROOT / "scripts" / "background.sh")
+    for relative in ("python/.venv/bin/python", "bin/pnpm"):
+        stub = base / relative
+        stub.parent.mkdir(parents=True, exist_ok=True)
+        stub.write_text(f"#!{sys.executable}\n" + RUNTIME_DRIVER_PROBE)
+        stub.chmod(0o755)
+
+
+def selftest_runtime_helpers() -> None:
+    """Run the CI driver with both drivers still at work, then with none."""
+    driver = ROOT / "runtime" / "parallel.sh"
+    background = ROOT / "scripts" / "background.sh"
+    suites = "write/append path/stat"
+    hosts = ("python", "typescript")
+    for held, failing in ((True, ""), (True, "helper"), (False, "")):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            stub_runtime_drivers(base)
+            env = {
+                **os.environ,
+                "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+                "SUITES": suites,
+                "FAIL_DRIVER": failing,
+                "EXPECT_OVERLAP": "1",
+                "HOLD_DRIVERS": "1" if held else "0",
+                "INTEG_RUNTIME_HELPERS": "2",
+            }
+            started = subprocess.run(
+                ["bash", str(driver), "start"],
+                cwd=base,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            for host in () if held else hosts:
+                while not subprocess.run(
+                    ["bash", str(background), "running", f"json-{host}"],
+                    env=env,
+                    timeout=10,
+                ).returncode:
+                    pass
+            done = subprocess.run(
+                ["bash", str(driver), "wait"],
+                cwd=base,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            folder = {
+                host: (base / f"{host}.claims").read_text() for host in hosts
+            }
+            helpers = sorted(
+                json.loads(path.read_text()) for path in base.glob("*.helper")
+            )
+            want = sorted(
+                [folder[host], suites.split()]
+                for host in hosts
+                for _ in range(2 if held else 0)
+            )
+            label = f"held={held}, fail={failing or 'none'}"
+            check(
+                f"runtime drivers: only a driver still at work is helped, "
+                f"in its own claims folder ({label})",
+                started.returncode == 0
+                and done.returncode == bool(failing)
+                and helpers == want
+                and folder["python"] != folder["typescript"]
+                and all(Path(path).is_dir() for path in folder.values()),
+                repr(helpers) + started.stderr + done.stdout + done.stderr,
+            )
 
 
 def selftest_runtime_parallel() -> None:
@@ -2289,16 +2385,7 @@ def selftest_runtime_parallel() -> None:
     ):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
-            scripts = base / "integ" / "scripts"
-            scripts.mkdir(parents=True)
-            (scripts / "background.sh").symlink_to(
-                ROOT / "scripts" / "background.sh"
-            )
-            for relative in ("python/.venv/bin/python", "bin/pnpm"):
-                stub = base / relative
-                stub.parent.mkdir(parents=True, exist_ok=True)
-                stub.write_text(f"#!{sys.executable}\n" + RUNTIME_DRIVER_PROBE)
-                stub.chmod(0o755)
+            stub_runtime_drivers(base)
             env = {
                 **os.environ,
                 "PATH": f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -2395,6 +2482,7 @@ def main() -> None:
     selftest_case_targets()
     selftest_shard()
     selftest_runtime_parallel()
+    selftest_runtime_helpers()
     selftest_non_root_targets()
     selftest_saved_skips()
     selftest_typescript_gates("--require-ts" in sys.argv)
