@@ -22,6 +22,7 @@ import pytest
 
 pytest.importorskip("tools.environments.base")
 
+from tools.environments.base import shell_state_scope
 from tools.file_operations import ShellFileOperations
 from tools.process_registry import ProcessRegistry
 
@@ -96,6 +97,18 @@ def test_a_job_poll_leaves_the_agent_its_session(ws):
     finally:
         env.execute("touch /tmp/go")
         env.cleanup()
+
+
+def test_a_delegated_task_keeps_its_own_exports(env):
+    parent = "export A=parent B=shared; f() { echo fn; }"
+    assert env.execute(parent)["returncode"] == 0
+    with shell_state_scope(("child",)):
+        assert env.execute("export A=child")["returncode"] == 0
+    assert env.execute("echo $A-$B")["output"].strip() == "parent-shared"
+    with shell_state_scope(("child",)):
+        assert env.execute("echo $A-$B-$(f)")["output"].strip() == (
+            "child-shared-fn"
+        )
 
 
 def test_exit_code_is_returncode(env):

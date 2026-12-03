@@ -25,8 +25,11 @@ from tools.environments.base import BaseEnvironment
 from mirage.agents.hermes.ask import APPROVED, HermesAsk, standing
 from mirage.agents.hermes.constants import SESSION_PREFIX
 from mirage.agents.hermes.credentials import SCOPE
+from mirage.shell.errors import ReadonlyVariableError
+from mirage.shell.variable import VarAttr
 from mirage.utils.abort import MirageAbortError
 from mirage.workspace.session.session import SessionState
+from mirage.workspace.session.state import env_snapshot, session_view
 from mirage.workspace.tools.io_text import decision_line
 from mirage.workspace.workspace import Workspace
 
@@ -89,6 +92,31 @@ class LineProcess:
         self._cancel()
 
 
+async def inherit(child: SessionState, parent: SessionState) -> None:
+    """Start a delegated task's session from its parent's shell state,
+    as Hermes seeds a child's snapshot from its parent's: exports,
+    functions and aliases.
+
+    Args:
+        child (SessionState): The task's new session.
+        parent (SessionState): The nearest ancestor task's session.
+    """
+    view = session_view(child)
+    held = env_snapshot(child)
+    for name, value in env_snapshot(parent).items():
+        if held.get(name) == value:
+            continue
+        try:
+            await view.set(name, value)
+            await view.mark(name, VarAttr.EXPORT, True)
+        except ReadonlyVariableError as exc:
+            logger.debug("%s keeps the workspace's value: %r", name, exc)
+    child.functions.update(parent.functions)
+    child.readonly_functions |= parent.readonly_functions
+    child.exported_functions |= parent.exported_functions
+    child.aliases.update(parent.aliases)
+
+
 class MirageEnvironment(BaseEnvironment):
     """A hermes terminal environment backed by Mirage sessions.
 
@@ -98,7 +126,9 @@ class MirageEnvironment(BaseEnvironment):
     and a session runs one line at a time, so a busy task opens another
     session. Every session stays open until ``cleanup()``, so a job
     lives as long as the task, and ``processes: workspace`` lets a poll
-    in one session see a job started in another.
+    in one session see a job started in another. A ``delegate_task``
+    child shares the environment but keeps sessions of its own, started
+    from its parent's.
 
     Args:
         workspace (Workspace): The workspace the sessions live in.
@@ -134,9 +164,10 @@ class MirageEnvironment(BaseEnvironment):
         self._prefix = f"{SESSION_PREFIX}{task_id}-{self._session_id}-"
         self._lock = threading.Lock()
         self._sessions: list[str] = []
+        self._scopes: dict[str, list[str]] = {}
         self._idle: list[str] = []
         self._closed = False
-        processes = self._open_session().processes
+        processes = self._open_session([self._snapshot_path]).processes
         if processes.kill != "workspace":
             self.cleanup()
             raise ValueError(
@@ -151,32 +182,58 @@ class MirageEnvironment(BaseEnvironment):
         functions, and a snapshot file an earlier line could edit would
         run, unseen by the approval card, at the start of every line."""
 
-    async def _create_session(self, session_id: str) -> SessionState:
+    async def _create_session(
+        self, session_id: str, source: str | None
+    ) -> SessionState:
         SCOPE.set(self._secrets)
-        return self._ws.create_session(session_id)
+        state = self._ws.create_session(session_id)
+        if source is not None:
+            parent = next(
+                held
+                for held in self._ws.list_sessions()
+                if held.session_id == source
+            )
+            await inherit(state, parent)
+        return state
 
-    def _open_session(self) -> SessionState:
+    def _open_session(self, scopes: list[str]) -> SessionState:
+        own = self._scopes.setdefault(scopes[0], [])
+        source = None
+        if not own:
+            source = next(
+                (
+                    self._scopes[s][0]
+                    for s in scopes[1:]
+                    if self._scopes.get(s)
+                ),
+                None,
+            )
         session_id = f"{self._prefix}{len(self._sessions)}"
         state = self._ws._run_sync(
-            partial(self._create_session, session_id), "create_session"
+            partial(self._create_session, session_id, source),
+            "create_session",
         )
         self._sessions.append(session_id)
+        own.append(session_id)
         self._idle.append(session_id)
         return state
 
-    def _acquire(self, detached: bool) -> str:
+    def _acquire(self, scopes: list[str], detached: bool) -> str:
         with self._lock:
             if self._closed:
                 raise RuntimeError("the mirage environment is closed")
+            own = self._scopes.get(scopes[0], [])
             idle = [
                 session_id
                 for session_id in self._idle
-                if not detached or session_id != self._sessions[0]
+                if session_id in own
+                and not (detached and session_id == own[0])
             ]
             if not idle:
-                self._open_session()
-                idle = [self._sessions[-1]]
-            session_id = min(idle, key=self._sessions.index)
+                self._open_session(scopes)
+                own = self._scopes[scopes[0]]
+                idle = [own[-1]]
+            session_id = min(idle, key=own.index)
             self._idle.remove(session_id)
             return session_id
 
@@ -201,6 +258,7 @@ class MirageEnvironment(BaseEnvironment):
         cancel = asyncio.Event()
         grant = self._ask.take(self)
         detached = self._ask.detached()
+        scopes = self._shell_state_paths()
 
         async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
@@ -226,7 +284,7 @@ class MirageEnvironment(BaseEnvironment):
 
         def execute(process: LineProcess) -> int:
             try:
-                session_id = self._acquire(detached)
+                session_id = self._acquire(scopes, detached)
                 try:
                     return self._ws._run_sync(
                         partial(run, session_id, process), "shell"
