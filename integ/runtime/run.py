@@ -1911,16 +1911,19 @@ def _stands_alone(case: dict[str, Any]) -> bool:
     )
 
 
-def _claim(suite: str, case: dict[str, Any]) -> bool:
+def _claim(suite: str, place: int, case: dict[str, Any]) -> bool:
     """Whether this driver runs the case.
 
     Alone, it runs every case. Beside others, the first to make the
     case's directory in the folder they share does, and a helper asks
     only for a case that stands alone, which leaves the rest to the
-    driver it helps, one at a time as before.
+    driver it helps, one at a time as before. The directory carries the
+    case's place in its suite, since a suite may list one id twice
+    (policy/cached_reads does) and each still runs.
 
     Args:
         suite (str): the suite's name.
+        place (int): where the suite lists the case.
         case (dict[str, Any]): one variant of a case.
     """
     if not CLAIMS:
@@ -1928,7 +1931,8 @@ def _claim(suite: str, case: dict[str, Any]) -> bool:
     if HELPER and not _stands_alone(case):
         return False
     try:
-        os.mkdir(Path(CLAIMS) / quote(f"{suite}/{case['id']}", safe=""))
+        name = quote(f"{suite}/{place}/{case['id']}", safe="")
+        os.mkdir(Path(CLAIMS) / name)
     except FileExistsError:
         return False
     return True
@@ -2185,11 +2189,11 @@ async def main() -> int:
                 print(f"skip {name} (unmet: {', '.join(unmet)})")
                 skipped += 1
             continue
-        for listed in suite["cases"]:
+        for place, listed in enumerate(suite["cases"]):
             if HOST not in listed.get("hosts", ["python", "typescript"]):
                 continue
             for case in _variants(listed):
-                if not _claim(name, case):
+                if not _claim(name, place, case):
                     continue
                 unmet = [
                     r
