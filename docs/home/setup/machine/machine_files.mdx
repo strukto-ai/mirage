@@ -264,21 +264,6 @@ pass through one of its own commands (`gen | tee /srv/b/log`).
   (`Operation not supported`), and a command that needs piped input stays
   with Mirage. Its exec also merges stdout and stderr, so its files are read
   whole rather than streamed, up to [`max_memory`](/home/limits#memory).
-- **Command search:** a command named without a path is never looked up
-  in a machine's folders on `PATH`. Mirage's own commands are found in
-  `/usr/bin`, and the machine searches its own `PATH` for the programs it
-  runs. A machine's copy of a Mirage command, such as `/usr/local/bin/grep`,
-  does not replace Mirage's `grep`; name it by its path,
-  `/usr/local/bin/grep x f`, to run it on the machine. `PATH=/usr/local/bin
-  grep x f` exits 127, `command not found`, as that `PATH` reaches no
-  Mirage `grep`.
-- **`PATH` on the machine:** a program on the machine gets the `PATH` the
-  session exports. With `python3` captured on the machine (`@python`),
-  `export PATH=/tmp/venv/bin:$PATH`, a prefix such as
-  `PATH=/tmp/venv/bin:$PATH python3 app.py`, and a virtual environment's
-  `source /tmp/venv/bin/activate` all run `/tmp/venv/bin/python3`. A plain
-  `PATH=/tmp/venv/bin:$PATH` that is never exported does not reach the
-  machine, unlike in bash, where `PATH` is already exported.
 - **Serving:** with `mount_type: ssh`, a path that a machine already holds
   locally is never served back to it; another machine's mount is served over
   SSH just like any non-machine mount.
