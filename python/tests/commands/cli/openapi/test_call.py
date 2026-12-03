@@ -198,6 +198,10 @@ async def test_a_redirect_is_not_followed():
             "list-items: unknown argument 'nope'\n",
         ),
         ("items replace-item", "replace-item: missing 'id__path'\n"),
+        (
+            """items list-items '{"X-Trace": "a\\nb"}'""",
+            "list-items: 'X-Trace' cannot hold a line break or NUL\n",
+        ),
     ],
 )
 @pytest.mark.asyncio

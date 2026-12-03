@@ -99,6 +99,19 @@ def test_a_path_value_that_names_no_segment_is_refused(items, value):
     assert str(caught.value) == f"'id__path' cannot be {value!r}"
 
 
+@pytest.mark.parametrize("value", ["a\nb", "a\rb", "a\x00b", ["ok", "a\nb"]])
+def test_a_header_value_holding_a_line_break_or_nul_is_refused(items, value):
+    with pytest.raises(ValueError) as caught:
+        request_of(_operation(items, "list-items"), {"X-Trace": value})
+    assert str(caught.value) == "'X-Trace' cannot hold a line break or NUL"
+
+
+@pytest.mark.parametrize("value", ["", " a ", "a\tb"])
+def test_any_other_header_value_is_sent_as_it_is(items, value):
+    request = request_of(_operation(items, "list-items"), {"X-Trace": value})
+    assert request.headers == {"X-Trace": value}
+
+
 STYLED = {
     "openapi": "3.0.0",
     "paths": {
