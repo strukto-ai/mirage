@@ -253,7 +253,6 @@ class MirageEnvironment(BaseEnvironment):
         self._scopes: dict[str, list[str]] = {}
         self._tasks_lock = threading.Lock()
         self._tasks: dict[str, TaskState] = {}
-        self._synced: dict[str, TaskState] = {}
         self._idle: list[str] = []
         self._closed = False
         processes = self._open_session(self._snapshot_path).processes
@@ -322,20 +321,16 @@ class MirageEnvironment(BaseEnvironment):
         state = self._state(session_id)
         with self._tasks_lock:
             task = self._tasks.get(scope)
-            synced = self._synced.get(session_id) is task
-        if task is not None and not synced:
+        if task is not None:
             await mirror(state, task)
         return TaskState.of(state)
 
     def _keep(self, scope: str, session_id: str, before: TaskState) -> None:
         after = TaskState.of(self._state(session_id))
         with self._tasks_lock:
-            task = self._tasks.get(scope, before).merge(before, after)
-            self._tasks[scope] = task
-            if task == after:
-                self._synced[session_id] = task
-            else:
-                self._synced.pop(session_id, None)
+            self._tasks[scope] = self._tasks.get(scope, before).merge(
+                before, after
+            )
 
     def _state(self, session_id: str) -> SessionState:
         return next(
