@@ -152,6 +152,20 @@ def test_the_task_state_never_waits_on_the_session_lock(env):
         assert not keep.is_alive()
 
 
+def test_a_timed_out_command_keeps_what_it_defined(env):
+    assert env.execute("export A=1")["returncode"] == 0
+    timed_out = env.execute("f() { echo kept; }; sleep 30", timeout=1)
+    assert timed_out["returncode"] == 124
+    assert env.execute("f")["output"].strip() == "kept"
+
+
+def test_a_removed_function_leaves_no_copy_behind(ws, env):
+    assert env.execute("g() { :; }")["returncode"] == 0
+    assert beside_a_busy_command(env, "true") == [""]
+    assert env.execute("unset -f g")["returncode"] == 0
+    assert not [s for s in ws.list_sessions() if "g" in s.functions]
+
+
 def test_a_delegated_task_side_by_side_starts_from_its_parent(env):
     assert env.execute("export B=shared")["returncode"] == 0
     with shell_state_scope(("child",)):

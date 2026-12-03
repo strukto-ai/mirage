@@ -201,6 +201,21 @@ async def mirror(target: SessionState, task: TaskState) -> None:
     target.exported_functions = set(task.exported)
 
 
+def forget(state: SessionState) -> None:
+    """Drop a side session's functions and aliases once its line ends,
+    so an idle copy cannot outlive the task's own and keep cards away.
+    The session gets them again before its next foreground line.
+
+    Args:
+        state (SessionState): The side session.
+    """
+    state.functions = {}
+    state._function_sites = {}
+    state.aliases = {}
+    state.readonly_functions = set()
+    state.exported_functions = set()
+
+
 class MirageEnvironment(BaseEnvironment):
     """A hermes terminal environment backed by Mirage sessions.
 
@@ -326,11 +341,14 @@ class MirageEnvironment(BaseEnvironment):
         return TaskState.of(state)
 
     def _keep(self, scope: str, session_id: str, before: TaskState) -> None:
-        after = TaskState.of(self._state(session_id))
+        state = self._state(session_id)
+        after = TaskState.of(state)
         with self._tasks_lock:
             self._tasks[scope] = self._tasks.get(scope, before).merge(
                 before, after
             )
+        if self._scopes[scope][0] != session_id:
+            forget(state)
 
     def _state(self, session_id: str) -> SessionState:
         return next(
@@ -368,19 +386,21 @@ class MirageEnvironment(BaseEnvironment):
                 None if detached else await self._bring(scopes[0], session_id)
             )
             APPROVED.set(standing(grant, self._ws.list_sessions()))
-            execution = await self._ws.shell(
-                cmd_string,
-                session_id=session_id,
-                stdin=stdin,
-                cancel=cancel,
-                stream=True,
-            )
-            async with execution:
-                async for event in execution.events:
-                    await asyncio.to_thread(process.write, event.data)
-                result = await execution.wait()
-            if before is not None:
-                self._keep(scopes[0], session_id, before)
+            try:
+                execution = await self._ws.shell(
+                    cmd_string,
+                    session_id=session_id,
+                    stdin=stdin,
+                    cancel=cancel,
+                    stream=True,
+                )
+                async with execution:
+                    async for event in execution.events:
+                        await asyncio.to_thread(process.write, event.data)
+                    result = await execution.wait()
+            finally:
+                if before is not None:
+                    self._keep(scopes[0], session_id, before)
             note = decision_line(result.decision)
             if note:
                 lead = "" if process.ended_with_newline else "\n"
