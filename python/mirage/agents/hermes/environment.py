@@ -13,12 +13,13 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import dataclasses
 import logging
 import os
 import threading
 from collections.abc import Callable, Mapping
 from functools import partial
-from typing import TextIO
+from typing import TextIO, TypeVar
 
 from tools.environments.base import BaseEnvironment
 
@@ -29,12 +30,15 @@ from mirage.policy.errors import PolicyDenied
 from mirage.shell.errors import ReadonlyVariableError
 from mirage.shell.variable import VarAttr
 from mirage.utils.abort import MirageAbortError
+from mirage.workspace.session.functions import FunctionSite
 from mirage.workspace.session.session import SessionState
 from mirage.workspace.session.state import env_snapshot, session_view
 from mirage.workspace.tools.io_text import decision_line
 from mirage.workspace.workspace import Workspace
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
 
 
 class LineProcess:
@@ -93,19 +97,93 @@ class LineProcess:
         self._cancel()
 
 
-async def mirror(target: SessionState, source: SessionState) -> None:
-    """Bring a session's exports, functions and aliases to another's,
-    as Hermes' per-task snapshot did before each command.
+def merged(
+    base: Mapping[str, T], before: Mapping[str, T], after: Mapping[str, T]
+) -> dict[str, T]:
+    """``base`` with one line's changes, ``before`` to ``after``, applied.
+
+    Args:
+        base (Mapping[str, T]): The task's entries as they stand now.
+        before (Mapping[str, T]): The entries as the line started.
+        after (Mapping[str, T]): The entries as the line ended.
+    """
+    kept = {k: v for k, v in base.items() if k in after or k not in before}
+    kept.update((k, v) for k, v in after.items() if before.get(k) != v)
+    return kept
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TaskState:
+    """A Hermes task's exports, functions and aliases as its foreground
+    lines left them: what Hermes' per-task snapshot file held, kept
+    where no line can edit it.
+
+    Args:
+        env (dict[str, str]): The exported variables.
+        functions (dict[str, str]): The functions, by name.
+        sites (dict[str, FunctionSite]): Where each function was defined.
+        aliases (dict[str, str]): The aliases, by name.
+        readonly (frozenset[str]): The functions ``readonly -f`` froze.
+        exported (frozenset[str]): The functions ``export -f`` marked.
+    """
+
+    env: dict[str, str]
+    functions: dict[str, str]
+    sites: dict[str, FunctionSite]
+    aliases: dict[str, str]
+    readonly: frozenset[str]
+    exported: frozenset[str]
+
+    @classmethod
+    def of(cls, state: SessionState) -> "TaskState":
+        """The task state a session holds.
+
+        Args:
+            state (SessionState): The session.
+        """
+        return cls(
+            env=env_snapshot(state),
+            functions=dict(state.functions),
+            sites=dict(state._function_sites),
+            aliases=dict(state.aliases),
+            readonly=frozenset(state.readonly_functions),
+            exported=frozenset(state.exported_functions),
+        )
+
+    def merge(self, before: "TaskState", after: "TaskState") -> "TaskState":
+        """This state with what one line changed applied, so lines that
+        ran side by side keep each other's changes.
+
+        Args:
+            before (TaskState): The line's session as it started.
+            after (TaskState): The line's session as it ended.
+        """
+        return TaskState(
+            env=merged(self.env, before.env, after.env),
+            functions=merged(
+                self.functions, before.functions, after.functions
+            ),
+            sites=merged(self.sites, before.sites, after.sites),
+            aliases=merged(self.aliases, before.aliases, after.aliases),
+            readonly=(self.readonly | (after.readonly - before.readonly))
+            - (before.readonly - after.readonly),
+            exported=(self.exported | (after.exported - before.exported))
+            - (before.exported - after.exported),
+        )
+
+
+async def mirror(target: SessionState, task: TaskState) -> None:
+    """Bring a session to its task's state before a line runs in it, as
+    sourcing Hermes' snapshot did.
 
     Args:
         target (SessionState): The session about to run a line.
-        source (SessionState): The session holding the task's state.
+        task (TaskState): The task's state.
     """
     view = session_view(target)
     held = env_snapshot(target)
-    wanted = env_snapshot(source)
-    stale = [(name, None) for name in held.keys() - wanted.keys()]
-    for name, value in [*stale, *wanted.items()]:
+    stale = [(name, None) for name in held.keys() - task.env.keys()]
+    for name, value in [*stale, *task.env.items()]:
         if held.get(name) == value:
             continue
         try:
@@ -116,11 +194,11 @@ async def mirror(target: SessionState, source: SessionState) -> None:
                 await view.mark(name, VarAttr.EXPORT, True)
         except (ReadonlyVariableError, PolicyDenied) as exc:
             logger.debug("%s keeps its value: %r", name, exc)
-    target.functions = dict(source.functions)
-    target._function_sites = dict(source._function_sites)
-    target.readonly_functions = set(source.readonly_functions)
-    target.exported_functions = set(source.exported_functions)
-    target.aliases = dict(source.aliases)
+    target.functions = dict(task.functions)
+    target._function_sites = dict(task.sites)
+    target.aliases = dict(task.aliases)
+    target.readonly_functions = set(task.readonly)
+    target.exported_functions = set(task.exported)
 
 
 class MirageEnvironment(BaseEnvironment):
@@ -134,8 +212,9 @@ class MirageEnvironment(BaseEnvironment):
     lives as long as the task, and ``processes: workspace`` lets a poll
     in one session see a job started in another. A ``delegate_task``
     child shares the environment but keeps sessions of its own, started
-    from its parent's. A task's first session holds its shell state; a
-    command that runs beside a busy one gets that state copied in first.
+    from its parent's. Each task keeps its exports, functions and
+    aliases as a ``TaskState``: a foreground line's session is brought to
+    it before the line, and what the line changed goes back into it.
 
     Args:
         workspace (Workspace): The workspace the sessions live in.
@@ -172,6 +251,8 @@ class MirageEnvironment(BaseEnvironment):
         self._lock = threading.Lock()
         self._sessions: list[str] = []
         self._scopes: dict[str, list[str]] = {}
+        self._tasks: dict[str, TaskState] = {}
+        self._synced: dict[str, TaskState] = {}
         self._idle: list[str] = []
         self._closed = False
         processes = self._open_session(self._snapshot_path).processes
@@ -205,26 +286,19 @@ class MirageEnvironment(BaseEnvironment):
         self._idle.append(session_id)
         return state
 
-    def _acquire(
-        self, scopes: list[str], detached: bool
-    ) -> tuple[str, str | None]:
+    def _acquire(self, scopes: list[str], detached: bool) -> str:
         with self._lock:
             if self._closed:
                 raise RuntimeError("the mirage environment is closed")
-            own = self._scopes.get(scopes[0], [])
-            if not own:
-                source = next(
-                    (
-                        self._scopes[s][0]
-                        for s in scopes[1:]
-                        if s in self._scopes
-                    ),
+            if scopes[0] not in self._scopes:
+                parent = next(
+                    (self._tasks[s] for s in scopes[1:] if s in self._tasks),
                     None,
                 )
+                if parent is not None:
+                    self._tasks[scopes[0]] = parent
                 self._open_session(scopes[0])
-                session_id = self._scopes[scopes[0]][0]
-                self._idle.remove(session_id)
-                return session_id, source
+            own = self._scopes[scopes[0]]
             idle = [
                 session_id
                 for session_id in self._idle
@@ -236,8 +310,26 @@ class MirageEnvironment(BaseEnvironment):
                 idle = [own[-1]]
             session_id = min(idle, key=own.index)
             self._idle.remove(session_id)
-            synced = not detached and session_id != own[0]
-            return session_id, own[0] if synced else None
+            return session_id
+
+    async def _bring(self, scope: str, session_id: str) -> TaskState:
+        state = self._state(session_id)
+        with self._lock:
+            task = self._tasks.get(scope)
+            synced = self._synced.get(session_id) is task
+        if task is not None and not synced:
+            await mirror(state, task)
+        return TaskState.of(state)
+
+    def _keep(self, scope: str, session_id: str, before: TaskState) -> None:
+        after = TaskState.of(self._state(session_id))
+        with self._lock:
+            task = self._tasks.get(scope, before).merge(before, after)
+            self._tasks[scope] = task
+            if task == after:
+                self._synced[session_id] = task
+            else:
+                self._synced.pop(session_id, None)
 
     def _state(self, session_id: str) -> SessionState:
         return next(
@@ -269,12 +361,11 @@ class MirageEnvironment(BaseEnvironment):
         detached = self._ask.detached()
         scopes = self._shell_state_paths()
 
-        async def run(
-            session_id: str, source: str | None, process: LineProcess
-        ) -> int:
+        async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
-            if source is not None:
-                await mirror(self._state(session_id), self._state(source))
+            before = (
+                None if detached else await self._bring(scopes[0], session_id)
+            )
             APPROVED.set(standing(grant, self._ws.list_sessions()))
             execution = await self._ws.shell(
                 cmd_string,
@@ -287,6 +378,8 @@ class MirageEnvironment(BaseEnvironment):
                 async for event in execution.events:
                     await asyncio.to_thread(process.write, event.data)
                 result = await execution.wait()
+            if before is not None:
+                self._keep(scopes[0], session_id, before)
             note = decision_line(result.decision)
             if note:
                 lead = "" if process.ended_with_newline else "\n"
@@ -297,10 +390,10 @@ class MirageEnvironment(BaseEnvironment):
 
         def execute(process: LineProcess) -> int:
             try:
-                session_id, source = self._acquire(scopes, detached)
+                session_id = self._acquire(scopes, detached)
                 try:
                     return self._ws._run_sync(
-                        partial(run, session_id, source, process), "shell"
+                        partial(run, session_id, process), "shell"
                     )
                 finally:
                     self._release(session_id)

@@ -115,11 +115,11 @@ def test_an_alias_carries_to_the_next_command(env):
     assert env.execute("greet")["output"].strip() == "hi"
 
 
-def beside_a_busy_command(env: MirageEnvironment, command: str) -> str:
+def beside_a_busy_command(env: MirageEnvironment, *commands: str) -> list[str]:
     busy = env._run_bash("echo ready; until [ -e /tmp/free ]; do :; done")
     assert busy.stdout.readline().strip() == "ready"
     try:
-        return env.execute(command)["output"].strip()
+        return [env.execute(command)["output"].strip() for command in commands]
     finally:
         env.execute("touch /tmp/free")
         busy.wait(10)
@@ -129,14 +129,26 @@ def beside_a_busy_command(env: MirageEnvironment, command: str) -> str:
 def test_a_command_beside_a_running_one_sees_the_task_exports(env):
     for line, value in (("export A=1", "1"), ("A=2", "2"), ("unset A", "")):
         assert env.execute(line)["returncode"] == 0
-        assert beside_a_busy_command(env, "echo $A") == value
+        assert beside_a_busy_command(env, "echo $A") == [value]
+
+
+def test_a_change_beside_a_running_command_outlives_it(env):
+    assert env.execute("export A=1")["returncode"] == 0
+    assert beside_a_busy_command(env, "export A=2", "echo $A") == ["", "2"]
+    assert env.execute("echo $A")["output"].strip() == "2"
+
+
+def test_a_delegated_task_side_by_side_starts_from_its_parent(env):
+    assert env.execute("export B=shared")["returncode"] == 0
+    with shell_state_scope(("child",)):
+        assert beside_a_busy_command(env, "echo $B") == ["shared"]
 
 
 def test_a_function_beside_a_running_one_keeps_its_aliases(env):
     define = "alias ll='echo old'\nf() { ll; }\nalias ll='echo new'"
     assert env.execute(define)["returncode"] == 0
     assert env.execute("f")["output"].strip() == "old"
-    assert beside_a_busy_command(env, "f") == "old"
+    assert beside_a_busy_command(env, "f") == ["old"]
 
 
 def test_exit_code_is_returncode(env):
