@@ -148,14 +148,15 @@ async def tagged(
 
 
 class JobCopy(JobConsole):
-    """Where a job's output goes on from its own console.
+    """Where a job's output goes on from its own console, and a process
+    substitution's from its shell.
 
-    A line can end, its output with it, beneath a job's write. What the
-    line had not taken goes where jobs write next, as a job's next write
+    A line can end, its output with it, beneath such a write. What the
+    line had not taken goes where jobs write next, as the next write
     does.
 
     Args:
-        target (JobConsole): where the shell that started the job writes.
+        target (JobConsole): where the shell that started it writes.
     """
 
     def __init__(self, target: JobConsole) -> None:

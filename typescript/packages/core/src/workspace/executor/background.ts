@@ -223,17 +223,17 @@ async function sendStderr(sink: JobConsole, io: IOResult): Promise<void> {
 }
 
 /**
- * Where a job's output goes on from its own console, given up once the
- * job is killed. A promise cannot be cancelled, so a write that a stalled
- * reader holds, or that waits for a reader to take what waited for it,
- * would keep a killed job's runner (and its process slot) waiting; each
- * write races the job's signal instead. Python's cancelled task unwinds
- * at that await on its own.
+ * Where a job's output goes on from its own console, and a process
+ * substitution's from its shell, given up once either is killed. A promise
+ * cannot be cancelled, so a write that a stalled reader holds, or that waits
+ * for a reader to take what waited for it, would keep a killed job's runner
+ * (and its process slot) waiting; each write races the job's signal instead.
+ * Python's cancelled task unwinds at that await on its own.
  *
- * A line can end, its output with it, beneath a job's write. What the line
- * had not taken goes where jobs write next, as a job's next write does.
+ * A line can end, its output with it, beneath such a write. What the line had
+ * not taken goes where jobs write next, as the next write does.
  */
-class JobCopy extends JobConsole {
+export class JobCopy extends JobConsole {
   constructor(
     readonly target: JobConsole,
     readonly signal: AbortSignal,

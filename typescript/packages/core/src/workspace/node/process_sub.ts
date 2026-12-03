@@ -26,7 +26,7 @@ import { ProcessSubDirection, type TSNodeLike } from '../../shell/types.ts'
 import { runCancellable, mergeSignals } from '../../utils/abort.ts'
 import { DevVFS } from '../../vfs/dev/dev.ts'
 import type { EvaluationContext } from '../evaluation.ts'
-import { captureHold, jobStreams } from '../executor/background.ts'
+import { captureHold, JobCopy, jobStreams } from '../executor/background.ts'
 import { ForkRoute } from '../executor/builtins/exec/index.ts'
 import type { ProcessSubLine } from '../frame.ts'
 import type { MountRegistry } from '../mount/registry.ts'
@@ -110,7 +110,7 @@ export class ProcessSubScope {
     // past its pipe goes where that shell's jobs write, into the statement
     // running then or, once that has ended, on out.
     const jobs = new ForkRoute(session.jobOutput ?? session.tty.jobs, session)
-    const output = new SubstitutionConsole(endpoint, jobs, abort)
+    const output = new SubstitutionConsole(endpoint, new JobCopy(jobs, abort.signal), abort)
     const writers = this.context.frame.writers
     const holds: Hold[] = []
     const shells: SessionState[] = []

@@ -393,13 +393,55 @@ describe('job builtins honor the process profile', () => {
     }
   }, 5_000)
 
-  // The pipe's reader has gone by the time the launch lands what the job
-  // wrote: that ends the job alone, so the subshell still runs its EXIT action.
+  // A process substitution the shell keeps open outlives its line as a job
+  // does, so a line's end beneath its write ends neither it nor a job it starts.
+  it.each(['printf hello; echo on > /m/on', 'exec 2> /m/e; printf hello & echo on > /m/on; wait'])(
+    'a kept substitution writes on past its line: %s',
+    async (body) => {
+      const ws = buildWs()
+      let close!: (reason: unknown) => void
+      const closed = new Promise<void>((_, reject) => {
+        close = reject
+      })
+      let hold!: () => void
+      const writing = new Promise<void>((resolve) => {
+        hold = resolve
+      })
+      class Reader extends JobConsole {
+        override emit(): Promise<void> {
+          hold()
+          return closed
+        }
+      }
+      // Input that ends once a write is held.
+      async function* untilWriting(): AsyncGenerator<Uint8Array> {
+        await writing
+        yield new Uint8Array()
+      }
+      try {
+        const io = await ws.shell(`exec 3> >(${body}); cat`, {
+          stdin: untilWriting(),
+          sink: new Reader(),
+        })
+        expect(io.exitCode).toBe(0)
+        close(new PipeClosed(2))
+        expect(stdoutStr(await ws.shell('wait $!; cat /m/on'))).toBe('lloon\n')
+      } finally {
+        await ws.close()
+      }
+    },
+    5_000,
+  )
+
+  // The pipe's reader has gone (a write to it fails) by the time the launch
+  // lands what the job wrote: that ends the job alone, so the subshell still
+  // runs its EXIT action.
   it('a closed pipe under a launch leaves the subshell its exit', async () => {
     const ws = buildWs()
     try {
       await ws.shell(
-        "(trap 'echo bye > /m/c' EXIT; exec 2> /m/e; sleep 0.02; " +
+        "(trap 'echo bye > /m/c' EXIT; " +
+          'while (printf x); do sleep 0.001; done; exec 2> /m/e; ' +
           'printf x & echo on > /m/on; wait) | head -c 0',
       )
       expect(stdoutStr(await ws.shell('cat /m/on /m/c'))).toBe('on\nbye\n')
