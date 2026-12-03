@@ -196,8 +196,8 @@ hold `:`. The token is redacted in snapshots.
 
 `headers` adds headers to every call, for an API that wants a `User-Agent`
 naming the caller, a version header or a tenant ID. The spec fetch carries
-them too when the spec is on `base_url`'s origin. Auth wins over a header of
-the same name; values are checked like the token and redacted in snapshots.
+them too when the spec is on `base_url`'s origin. Auth wins over a header or
+query parameter of the same name, the operation's own included; values are checked like the token and redacted in snapshots.
 
 ```python
 config = {

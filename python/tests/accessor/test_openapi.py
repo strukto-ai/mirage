@@ -91,6 +91,36 @@ async def test_the_query_goes_out_as_encoded_item_by_item():
     assert json.loads(body)["query"] == "csv=a%2Cb,c&q=a%20b"
 
 
+@pytest.mark.asyncio
+async def test_the_auth_query_param_wins_over_one_of_the_same_name():
+    spec = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/q": {
+                "get": {
+                    "description": "Search.",
+                    "parameters": [
+                        {"name": "key", "in": "query"},
+                        {"name": "Key", "in": "query"},
+                    ],
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(
+            spec=fake.spec_url,
+            base_url=fake.url,
+            auth={"type": "query", "name": "key", "token": "t"},
+        )
+        op = build_source(spec).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(
+                op, request_of(op, {"key": "mine", "Key": "other"})
+            )
+    assert json.loads(body)["query"] == "Key=other&key=t"
+
+
 @pytest.mark.parametrize(
     "media, sent",
     [
