@@ -28,8 +28,11 @@ TITLE = "Fixture Items"
 MOVED_TO = "http://127.0.0.1:9/elsewhere"
 # The query auth key a path ending in /slash keeps in its redirect.
 SECRET = "sk-live-SECRET-TOKEN-123"
-# What a path ending in /malformed answers: a Content-Length that is no number.
-MALFORMED = b"HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nhi"
+# What a path ending in /malformed answers: a redirect whose Location keeps
+# SECRET before a NUL no parser accepts.
+MALFORMED = (
+    f"HTTP/1.1 301 Moved\r\nLocation: /?api_key={SECRET}\x00\r\n\r\n"
+).encode()
 # What a path ending in /binary answers: bytes that are not UTF-8.
 BINARY = b"%PDF\xff\xfe\x00"
 # What a path ending in /utf16 answers, as application/xml in UTF-16.

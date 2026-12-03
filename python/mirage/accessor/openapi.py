@@ -108,8 +108,8 @@ class OpenAPIAccessor(SessionAccessor):
             OpenAPIHTTPError: the service answered an error status or a
                 redirect, which is never followed: it could carry the
                 credentials to another origin.
-            aiohttp.ClientError: the answer could not be read; it names
-                no URL.
+            aiohttp.ClientError: the answer is not valid HTTP; it quotes
+                neither the URL nor the answer.
             ValueError: the request's URL leaves ``base_url``'s origin.
         """
         url = self.config.base_url.rstrip("/") + request.path
@@ -157,9 +157,9 @@ class OpenAPIAccessor(SessionAccessor):
                 allow_redirects=False,
                 skip_auto_headers=("Content-Type",) if data is None else (),
             )
-        except aiohttp.ClientResponseError as error:
-            # Its text carries the URL, and with it a query auth key.
-            raise aiohttp.ClientError(error.message) from None
+        except aiohttp.ClientResponseError:
+            # Its URL and its parser message (a bad header) can carry the key.
+            raise aiohttp.ClientError("the reply is not valid HTTP") from None
         if 300 <= answer.status < 400:
             raise OpenAPIHTTPError(answer.status, "redirect not followed")
         return bytes(answer.data), answer.headers.get("content-type", "")
