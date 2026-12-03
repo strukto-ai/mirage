@@ -113,10 +113,14 @@ export function commandName(
  * nor `operations` every operation is selected; with either, the union of
  * what they select.
  *
+ * An operation that cannot become a command (no description, servers of its
+ * own, a body or parameter the CLI cannot send) is left out and listed in
+ * `skipped` with why.
+ *
  * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
  * empty, unknown or too large, a `$ref` outside the document or to nothing,
- * or any selected operation without a description or that the CLI cannot
- * send.
+ * an operation named in `operations` that cannot become a command, or no
+ * selected operation that can.
  */
 export function buildSource(
   document: Doc,
@@ -137,51 +141,69 @@ export function buildSource(
       `more than ${String(MAX_OPERATIONS)} operations selected; narrow them with tags or operations`,
     )
   }
+  const wanted = new Set(operations ?? [])
   const built: OpenAPIOperation[] = []
-  const problems: string[] = []
+  const skipped: [string, string][] = []
   for (const [path, method, item, op] of selected) {
     const name = commandName(operationIdOf(op), method, path)
-    const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
-      .filter((part) => part !== '')
-      .join('\n')
-    if (textOf(op.description).trim() === '') {
-      problems.push(`${name} (no description)`)
+    const made = commandOf(document, name, path, method, item, op)
+    if (typeof made !== 'string') {
+      built.push(made)
       continue
     }
-    if (ownServers(document, item, op)) {
-      problems.push(`${name} (names its own servers)`)
-      continue
+    if (namesOf(op, method, path).some((known) => wanted.has(known))) {
+      throw new OpenAPISpecError(`operation '${name}' cannot become a command: ${made}`)
     }
-    const budget = { left: MAX_SCHEMA_NODES }
-    let params: Doc[]
-    let body: Doc
-    try {
-      params = paramsOf(document, item, op, budget)
-      body = docOf(expand(document, op.requestBody ?? {}, [], budget))
-    } catch (error) {
-      if (!(error instanceof TooLarge)) throw error
-      problems.push(`${name} (${error.message})`)
-      continue
-    }
-    const content = docOf(body.content)
-    const reason = unsendable(method, path, params, content)
-    if (reason !== null) {
-      problems.push(`${name} (${reason})`)
-      continue
-    }
-    const made = operation(name, operationIdOf(op), text, method, path, params, body, content)
-    const keys = made.bindings.map((binding) => binding.key)
-    const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
-    if (doubled !== undefined) {
-      problems.push(`${name} (two inputs become '${doubled}')`)
-      continue
-    }
-    built.push(made)
+    skipped.push([name, made])
   }
-  if (problems.length > 0) {
-    throw new OpenAPISpecError(`operations that cannot become commands: ${problems.join(', ')}`)
+  if (built.length === 0) {
+    throw new OpenAPISpecError(
+      `no selected operation can become a command: ${skipped
+        .map(([skip, reason]) => `${skip} (${reason})`)
+        .join(', ')}`,
+    )
   }
-  return { title: textOf(docOf(document.info).title), operations: built }
+  return { title: textOf(docOf(document.info).title), operations: built, skipped }
+}
+
+/** The command an operation becomes, or why it cannot become one. */
+function commandOf(
+  document: Doc,
+  name: string,
+  path: string,
+  method: string,
+  item: Doc,
+  op: Doc,
+): OpenAPIOperation | string {
+  const text = [textOf(op.summary).trim(), textOf(op.description).trim()]
+    .filter((part) => part !== '')
+    .join('\n')
+  if (textOf(op.description).trim() === '') return 'no description'
+  if (ownServers(document, item, op)) return 'names its own servers'
+  const budget = { left: MAX_SCHEMA_NODES }
+  let params: Doc[]
+  let body: Doc
+  try {
+    params = paramsOf(document, item, op, budget)
+    body = docOf(expand(document, op.requestBody ?? {}, [], budget))
+  } catch (error) {
+    if (!(error instanceof TooLarge)) throw error
+    return error.message
+  }
+  const content = docOf(body.content)
+  const reason = unsendable(method, path, params, content)
+  if (reason !== null) return reason
+  const made = operation(name, operationIdOf(op), text, method, path, params, body, content)
+  const keys = made.bindings.map((binding) => binding.key)
+  const doubled = keys.find((key, index) => keys.indexOf(key) !== index)
+  if (doubled !== undefined) return `two inputs become '${doubled}'`
+  return made
+}
+
+/** What `operations` may call an operation: its command name, and its operationId when it has one. */
+function namesOf(op: Doc, method: string, path: string): string[] {
+  const id = operationIdOf(op)
+  return [commandName(id, method, path), ...(id === null ? [] : [id])]
 }
 
 /** Whether an operation's or its path's servers name a URL the spec's own do not: its calls belong elsewhere, never at `baseUrl`. */
@@ -239,8 +261,7 @@ function select(
   const out: Found[] = []
   for (const entry of all) {
     const [path, method, , op] = entry
-    const id = operationIdOf(op)
-    const names = [commandName(id, method, path), ...(id === null ? [] : [id])]
+    const names = namesOf(op, method, path)
     for (const name of names) known.add(name)
     const opTags = listOf(op.tags).map(textOf)
     for (const tag of opTags) seenTags.add(tag)

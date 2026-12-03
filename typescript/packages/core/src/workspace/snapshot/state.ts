@@ -317,6 +317,7 @@ function cliSpecFromEntry(entry: CLISnapshot): string | CLI {
         body: op[OpenAPIKey.BODY],
       })),
       flags: described[OpenAPIKey.FLAGS] === true,
+      skipped: described[OpenAPIKey.SKIPPED] ?? [],
     })
   }
   if (entry.script === undefined) return entry.spec
@@ -404,6 +405,14 @@ function cliSnapshot(name: string, install: CLIInstall): CLISnapshot {
         [OpenAPIKey.BODY]: op.body,
       })),
       [OpenAPIKey.FLAGS]: described.flags === true,
+      ...(described.skipped !== undefined && described.skipped.length > 0
+        ? {
+            [OpenAPIKey.SKIPPED]: described.skipped.map(([name, reason]): [string, string] => [
+              name,
+              reason,
+            ]),
+          }
+        : {}),
     }
   }
   return entry

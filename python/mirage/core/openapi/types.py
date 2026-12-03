@@ -78,14 +78,18 @@ class OpenAPISource:
     Args:
         title (str): the spec's ``info.title``, the root's description.
         operations (tuple[OpenAPIOperation, ...]): every selected
-            operation, in the spec's order.
+            operation that became a command, in the spec's order.
         flags (bool): each subcommand takes one option per argument
             instead of one JSON object.
+        skipped (tuple[tuple[str, str], ...]): every selected operation
+            that did not, as its command name and why, in the spec's
+            order.
     """
 
     title: str
     operations: tuple[OpenAPIOperation, ...]
     flags: bool = False
+    skipped: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

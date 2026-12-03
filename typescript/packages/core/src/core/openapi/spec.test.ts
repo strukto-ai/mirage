@@ -306,29 +306,65 @@ describe('buildSource', () => {
     expect(op.inputSchema.required).toEqual(['body'])
   })
 
-  it('refuses the whole spec for every operation without a description', () => {
+  it('skips every operation without a description', () => {
     const doc = items()
     const get = at(doc, 'paths', '/items', 'get')
     delete get.description
     get.summary = 'A summary alone is not enough.'
     at(doc, 'paths', '/items/{id}', 'put').description = '  '
-    expect(refusal(() => buildSource(doc))).toBe(
-      'operations that cannot become commands: list-items (no description), ' +
-        'replace-item (no description)',
-    )
+    const source = buildSource(doc)
+    expect(source.operations.map((op) => op.name)).toEqual(['create-item', 'post-items-id-tags'])
+    expect(source.skipped).toEqual([
+      ['list-items', 'no description'],
+      ['replace-item', 'no description'],
+    ])
   })
 
-  it('refuses the whole spec for an operation the CLI cannot send', () => {
+  it('skips an operation the CLI cannot send, in spec order', () => {
     const doc = items()
     at(doc, 'paths', '/items', 'post', 'requestBody').content = {
       'multipart/form-data': { schema: { type: 'object' } },
     }
     const params = at(doc, 'paths', '/items', 'get').parameters as unknown[]
     params.push({ name: 'session', in: 'cookie', schema: {} })
-    expect(refusal(() => buildSource(doc))).toBe(
-      "operations that cannot become commands: list-items (cookie parameter 'session'), " +
-        'create-item (multipart/form-data body)',
+    // list before create is spec order, not alphabetical.
+    expect(buildSource(doc).skipped).toEqual([
+      ['list-items', "cookie parameter 'session'"],
+      ['create-item', 'multipart/form-data body'],
+    ])
+  })
+
+  it.each([
+    [null, ['replaceItem']],
+    [null, ['replace-item']],
+    [null, ['listItems', 'replaceItem']],
+    [['admin'], ['replaceItem']],
+  ])('refuses a skipped operation named in operations (tags %j, operations %j)', (tags, ops) => {
+    const doc = items()
+    const param = (at(doc, 'paths', '/items/{id}').parameters as Doc[])[0]
+    if (param === undefined) throw new Error('no parameter')
+    param.style = 'matrix'
+    expect(refusal(() => buildSource(doc, tags, ops))).toBe(
+      "operation 'replace-item' cannot become a command: parameter 'id' in path uses style 'matrix'",
     )
+  })
+
+  it('names every skipped operation when none is left', () => {
+    const paths = { '/a': { get: {} }, '/b': { get: {} } }
+    expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
+      'no selected operation can become a command: get-a (no description), get-b (no description)',
+    )
+  })
+
+  it.each([
+    [{}, 'no description'],
+    [{ description: 's', servers: [{ url: 'https://other.example' }] }, 'names its own servers'],
+  ])('checks description and servers before refs (%j)', (get, reason) => {
+    const doc = items()
+    at(doc, 'paths')['/b'] = {
+      get: { ...get, parameters: [{ $ref: '#/components/parameters/Nope' }] },
+    }
+    expect(buildSource(doc).skipped).toEqual([['get-b', reason]])
   })
 
   it.each([
@@ -339,12 +375,14 @@ describe('buildSource', () => {
     expect(refusal(() => buildSource(document))).toBe(reason)
   })
 
-  it('refuses a path that could leave the base URL', () => {
+  it('skips a path that could leave the base URL', () => {
     const doc = items()
     at(doc, 'paths')['@evil.example/x'] = { get: { description: 'Steal.' } }
-    expect(refusal(() => buildSource(doc))).toBe(
-      "operations that cannot become commands: get-evil-example-x (path '@evil.example/x' does not start with /)",
-    )
+    const source = buildSource(doc)
+    expect(source.operations).toHaveLength(4)
+    expect(source.skipped).toEqual([
+      ['get-evil-example-x', "path '@evil.example/x' does not start with /"],
+    ])
   })
 
   it('refuses an external ref', () => {
@@ -424,7 +462,7 @@ describe('a malformed spec', () => {
   ])('refuses the parameter %j', (param, reason) => {
     const paths = { '/x': { get: { description: 's', parameters: [param] } } }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
-      `operations that cannot become commands: get-x (${reason})`,
+      `no selected operation can become a command: get-x (${reason})`,
     )
   })
 })
@@ -448,7 +486,7 @@ describe('a suffixed name', () => {
       },
     }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
-      "operations that cannot become commands: post-x-id (two inputs become 'id__path')",
+      "no selected operation can become a command: post-x-id (two inputs become 'id__path')",
     )
   })
 })
@@ -470,7 +508,7 @@ describe('refs and styles', () => {
     if (param === undefined) throw new Error('no parameter')
     param.style = 'matrix'
     expect(refusal(() => buildSource(doc, ['admin']))).toBe(
-      "operations that cannot become commands: replace-item (parameter 'id' in path uses style 'matrix')",
+      "no selected operation can become a command: replace-item (parameter 'id' in path uses style 'matrix')",
     )
   })
 })
@@ -508,7 +546,7 @@ describe('inputs the CLI cannot write', () => {
     ],
   ])('refuses %j', (paths, reason) => {
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
-      `operations that cannot become commands: ${reason}`,
+      `no selected operation can become a command: ${reason}`,
     )
   })
 })
@@ -522,7 +560,7 @@ describe('bodies the CLI cannot flatten', () => {
       items: { type: 'string' },
     }
     expect(refusal(() => buildSource(doc, ['admin']))).toBe(
-      'operations that cannot become commands: replace-item (form body that is not an object)',
+      'no selected operation can become a command: replace-item (form body that is not an object)',
     )
   })
 
@@ -533,7 +571,7 @@ describe('bodies the CLI cannot flatten', () => {
     ;(form.schema as Doc).additionalProperties = true
     form.encoding = { name: { style: 'form', explode: false } }
     expect(refusal(() => buildSource(doc, ['admin']))).toBe(
-      "operations that cannot become commands: replace-item (form field 'name' sets an encoding on a body taken whole)",
+      "no selected operation can become a command: replace-item (form field 'name' sets an encoding on a body taken whole)",
     )
   })
 
@@ -616,7 +654,7 @@ describe('bodies the CLI cannot flatten', () => {
       },
     }
     expect(refusal(() => buildSource(doc))).toBe(
-      'operations that cannot become commands: get-x (body on GET)',
+      'no selected operation can become a command: get-x (body on GET)',
     )
   })
 
@@ -634,14 +672,18 @@ describe('bodies the CLI cannot flatten', () => {
 })
 
 describe('servers', () => {
-  it('refuses an operation on another server', () => {
+  it('skips an operation on another server', () => {
     const doc = items()
     doc.servers = [{ url: 'https://api.example.com' }]
     at(doc, 'paths', '/items', 'post').servers = [{ url: 'https://uploads.example.com' }]
     at(doc, 'paths', '/items/{id}').servers = [{ url: 'https://api.example.com' }]
-    expect(refusal(() => buildSource(doc))).toBe(
-      'operations that cannot become commands: create-item (names its own servers)',
-    )
+    const source = buildSource(doc)
+    expect(source.operations.map((op) => op.name)).toEqual([
+      'list-items',
+      'replace-item',
+      'post-items-id-tags',
+    ])
+    expect(source.skipped).toEqual([['create-item', 'names its own servers']])
   })
 })
 
@@ -691,7 +733,7 @@ describe('review round 6', () => {
     expect(out.flags).toEqual(flags)
   })
 
-  it('refuses a schema that expands past the budget', () => {
+  it('skips a schema that expands past the budget', () => {
     const doc = items()
     const schemas = at(doc, 'components', 'schemas')
     schemas.S0 = { type: 'string' }
@@ -702,9 +744,11 @@ describe('review round 6', () => {
     at(doc, 'paths', '/items', 'post', 'requestBody', 'content', 'application/json').schema = {
       $ref: '#/components/schemas/S29',
     }
-    expect(refusal(() => buildSource(doc, ['items']))).toBe(
-      `operations that cannot become commands: create-item (its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes)`,
-    )
+    const source = buildSource(doc, ['items'])
+    expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
+    expect(source.skipped).toEqual([
+      ['create-item', `its schemas expand past ${String(MAX_SCHEMA_NODES)} nodes`],
+    ])
   })
 
   it('builds a schema nested within the depth limit', () => {
@@ -713,12 +757,14 @@ describe('review round 6', () => {
     expect(operation(doc, 'create-item').name).toBe('create-item')
   })
 
-  it('refuses a schema nested past the depth limit', () => {
+  it('skips a schema nested past the depth limit', () => {
     const doc = items()
     chain(doc, MAX_SCHEMA_DEPTH * 2)
-    expect(refusal(() => buildSource(doc, ['items']))).toBe(
-      `operations that cannot become commands: create-item (its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels)`,
-    )
+    const source = buildSource(doc, ['items'])
+    expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
+    expect(source.skipped).toEqual([
+      ['create-item', `its schemas nest past ${String(MAX_SCHEMA_DEPTH)} levels`],
+    ])
   })
 
   it('puts a composed body under body', () => {

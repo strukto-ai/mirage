@@ -109,11 +109,15 @@ def build_source(
         operations (Sequence[str] | None): select these operations, by
             operationId or command name.
 
+    An operation that cannot become a command (no description, servers
+    of its own, a body or parameter the CLI cannot send) is left out and
+    listed in ``skipped`` with why.
+
     Raises:
         OpenAPISpecError: not an OpenAPI 3 document, a selection that is
             empty, unknown or too large, a ``$ref`` outside the document
-            or to nothing, or any selected operation without a description
-            or that the CLI cannot send.
+            or to nothing, an operation named in ``operations`` that
+            cannot become a command, or no selected operation that can.
     """
     version = document.get("openapi")
     if not isinstance(version, str) or not version.startswith("3."):
@@ -130,61 +134,79 @@ def build_source(
             f"more than {MAX_OPERATIONS} operations selected; narrow them "
             "with tags or operations"
         )
+    wanted = set(operations or ())
     built: list[OpenAPIOperation] = []
-    problems: list[str] = []
+    skipped: list[tuple[str, str]] = []
     for path, method, item, op in selected:
         name = command_name(op.get("operationId"), method, path)
-        text = "\n".join(
-            part
-            for part in (
-                str(op.get("summary") or "").strip(),
-                str(op.get("description") or "").strip(),
+        made = _command_of(document, name, path, method, item, op)
+        if isinstance(made, OpenAPIOperation):
+            built.append(made)
+            continue
+        if _names_of(op, method, path) & wanted:
+            raise OpenAPISpecError(
+                f"operation {name!r} cannot become a command: {made}"
             )
-            if part
-        )
-        if not str(op.get("description") or "").strip():
-            problems.append(f"{name} (no description)")
-            continue
-        if _own_servers(document, item, op):
-            problems.append(f"{name} (names its own servers)")
-            continue
-        budget = [MAX_SCHEMA_NODES]
-        try:
-            params = _params_of(document, item, op, budget)
-            body = _expand(document, op.get("requestBody") or {}, (), budget)
-        except _TooLarge as error:
-            problems.append(f"{name} ({error})")
-            continue
-        content = body.get("content") or {}
-        unsendable = _unsendable(method, path, params, content)
-        if unsendable is not None:
-            problems.append(f"{name} ({unsendable})")
-            continue
-        operation_id = op.get("operationId")
-        operation = _operation(
-            name,
-            operation_id if isinstance(operation_id, str) else None,
-            text,
-            method,
-            path,
-            params,
-            body,
-            content,
-        )
-        keys = [binding.key for binding in operation.bindings]
-        doubled = next((key for key in keys if keys.count(key) > 1), None)
-        if doubled is not None:
-            problems.append(f"{name} (two inputs become {doubled!r})")
-            continue
-        built.append(operation)
-    if problems:
+        skipped.append((name, made))
+    if not built:
         raise OpenAPISpecError(
-            "operations that cannot become commands: " + ", ".join(problems)
+            "no selected operation can become a command: "
+            + ", ".join(f"{name} ({reason})" for name, reason in skipped)
         )
     return OpenAPISource(
         title=str((document.get("info") or {}).get("title") or ""),
         operations=tuple(built),
+        skipped=tuple(skipped),
     )
+
+
+def _command_of(
+    document: Mapping[str, Any],
+    name: str,
+    path: str,
+    method: str,
+    item: Mapping[str, Any],
+    op: Mapping[str, Any],
+) -> OpenAPIOperation | str:
+    """The command an operation becomes, or why it cannot become one."""
+    text = "\n".join(
+        part
+        for part in (
+            str(op.get("summary") or "").strip(),
+            str(op.get("description") or "").strip(),
+        )
+        if part
+    )
+    if not str(op.get("description") or "").strip():
+        return "no description"
+    if _own_servers(document, item, op):
+        return "names its own servers"
+    budget = [MAX_SCHEMA_NODES]
+    try:
+        params = _params_of(document, item, op, budget)
+        body = _expand(document, op.get("requestBody") or {}, (), budget)
+    except _TooLarge as error:
+        return str(error)
+    content = body.get("content") or {}
+    unsendable = _unsendable(method, path, params, content)
+    if unsendable is not None:
+        return unsendable
+    operation_id = op.get("operationId")
+    operation = _operation(
+        name,
+        operation_id if isinstance(operation_id, str) else None,
+        text,
+        method,
+        path,
+        params,
+        body,
+        content,
+    )
+    keys = [binding.key for binding in operation.bindings]
+    doubled = next((key for key in keys if keys.count(key) > 1), None)
+    if doubled is not None:
+        return f"two inputs become {doubled!r}"
+    return operation
 
 
 def _own_servers(
@@ -263,10 +285,7 @@ def _select(
     selected: list[_Found] = []
     for entry in found:
         path, method, _, op = entry
-        operation_id = op.get("operationId")
-        names = {command_name(operation_id, method, path)}
-        if isinstance(operation_id, str):
-            names.add(operation_id)
+        names = _names_of(op, method, path)
         known |= names
         op_tags = {str(tag) for tag in op.get("tags") or ()}
         seen_tags |= op_tags
@@ -279,6 +298,16 @@ def _select(
         if tag not in seen_tags:
             raise OpenAPISpecError(f"no operation tagged {tag!r}")
     return selected
+
+
+def _names_of(op: Mapping[str, Any], method: str, path: str) -> set[str]:
+    """What ``operations`` may call an operation: its command name, and
+    its operationId when it has one."""
+    operation_id = op.get("operationId")
+    names = {command_name(operation_id, method, path)}
+    if isinstance(operation_id, str):
+        names.add(operation_id)
+    return names
 
 
 def _params_of(

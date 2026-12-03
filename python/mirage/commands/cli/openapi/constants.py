@@ -16,3 +16,5 @@ NAME = "openapi"
 HELP_LIMIT = 16384
 # Methods that change nothing on the service.
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "TRACE"})
+# Skipped operations the root --help names before "and N more".
+SKIPPED_SHOWN = 20

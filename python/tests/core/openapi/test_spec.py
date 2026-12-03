@@ -161,34 +161,87 @@ def test_a_one_of_body_goes_under_body(items):
     assert op.input_schema["required"] == ["body"]
 
 
-def test_every_operation_without_a_description_refuses_the_whole_spec(
-    items,
-):
+def test_every_operation_without_a_description_is_skipped(items):
     get = items["paths"]["/items"]["get"]
     get.pop("description", None)
     get["summary"] = "A summary alone is not enough."
     items["paths"]["/items/{id}"]["put"]["description"] = "  "
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "operations that cannot become commands: list-items (no "
-        "description), replace-item (no description)"
+    source = build_source(items)
+    assert [op.name for op in source.operations] == [
+        "create-item",
+        "post-items-id-tags",
+    ]
+    assert source.skipped == (
+        ("list-items", "no description"),
+        ("replace-item", "no description"),
     )
 
 
-def test_an_operation_the_cli_cannot_send_refuses_the_whole_spec(items):
+def test_an_operation_the_cli_cannot_send_is_skipped_in_spec_order(items):
     items["paths"]["/items"]["post"]["requestBody"]["content"] = {
         "multipart/form-data": {"schema": {"type": "object"}}
     }
     items["paths"]["/items"]["get"]["parameters"].append(
         {"name": "session", "in": "cookie", "schema": {}}
     )
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "operations that cannot become commands: list-items (cookie "
-        "parameter 'session'), create-item (multipart/form-data body)"
+    source = build_source(items)
+    # list before create is spec order, not alphabetical.
+    assert source.skipped == (
+        ("list-items", "cookie parameter 'session'"),
+        ("create-item", "multipart/form-data body"),
     )
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        {"operations": ["replaceItem"]},
+        {"operations": ["replace-item"]},
+        {"operations": ["listItems", "replaceItem"]},
+        {"tags": ["admin"], "operations": ["replaceItem"]},
+    ],
+)
+def test_a_skipped_operation_named_in_operations_is_refused(items, selection):
+    items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(items, **selection)
+    assert str(caught.value) == (
+        "operation 'replace-item' cannot become a command: parameter 'id' "
+        "in path uses style 'matrix'"
+    )
+
+
+def test_every_skipped_operation_is_named_when_none_is_left():
+    paths = {"/a": {"get": {}}, "/b": {"get": {}}}
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source({"openapi": "3.0.0", "paths": paths})
+    assert str(caught.value) == (
+        "no selected operation can become a command: get-a (no "
+        "description), get-b (no description)"
+    )
+
+
+@pytest.mark.parametrize(
+    "get, reason",
+    [
+        ({}, "no description"),
+        (
+            {
+                "description": "s",
+                "servers": [{"url": "https://other.example"}],
+            },
+            "names its own servers",
+        ),
+    ],
+)
+def test_description_and_servers_are_checked_before_refs(items, get, reason):
+    items["paths"]["/b"] = {
+        "get": {
+            **get,
+            "parameters": [{"$ref": "#/components/parameters/Nope"}],
+        }
+    }
+    assert build_source(items).skipped == (("get-b", reason),)
 
 
 @pytest.mark.parametrize(
@@ -210,13 +263,15 @@ def test_a_document_that_is_not_openapi_3_or_has_nothing_is_refused(
     assert str(caught.value) == reason
 
 
-def test_a_path_that_could_leave_the_base_url_is_refused(items):
+def test_a_path_that_could_leave_the_base_url_is_skipped(items):
     items["paths"]["@evil.example/x"] = {"get": {"description": "Steal."}}
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "operations that cannot become commands: get-evil-example-x "
-        "(path '@evil.example/x' does not start with /)"
+    source = build_source(items)
+    assert len(source.operations) == 4
+    assert source.skipped == (
+        (
+            "get-evil-example-x",
+            "path '@evil.example/x' does not start with /",
+        ),
     )
 
 
@@ -357,7 +412,7 @@ def test_a_malformed_parameter_is_refused(param, reason):
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
     assert str(caught.value) == (
-        f"operations that cannot become commands: get-x ({reason})"
+        f"no selected operation can become a command: get-x ({reason})"
     )
 
 
@@ -386,7 +441,7 @@ def test_a_suffixed_name_that_meets_another_input_is_refused():
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
     assert str(caught.value) == (
-        "operations that cannot become commands: post-x-id "
+        "no selected operation can become a command: post-x-id "
         "(two inputs become 'id__path')"
     )
 
@@ -404,7 +459,7 @@ def test_a_parameter_style_the_cli_cannot_send_is_refused(items):
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items, tags=["admin"])
     assert str(caught.value) == (
-        "operations that cannot become commands: replace-item "
+        "no selected operation can become a command: replace-item "
         "(parameter 'id' in path uses style 'matrix')"
     )
 
@@ -455,7 +510,7 @@ def test_an_operation_whose_inputs_cannot_be_written_is_refused(paths, reason):
     with pytest.raises(OpenAPISpecError) as caught:
         build_source({"openapi": "3.0.0", "paths": paths})
     assert str(caught.value) == (
-        f"operations that cannot become commands: {reason}"
+        f"no selected operation can become a command: {reason}"
     )
 
 
@@ -468,7 +523,7 @@ def test_a_form_body_that_is_not_an_object_is_refused(items):
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items, tags=["admin"])
     assert str(caught.value) == (
-        "operations that cannot become commands: replace-item "
+        "no selected operation can become a command: replace-item "
         "(form body that is not an object)"
     )
 
@@ -482,7 +537,7 @@ def test_a_form_field_encoding_on_a_whole_body_is_refused(items):
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(items, tags=["admin"])
     assert str(caught.value) == (
-        "operations that cannot become commands: replace-item "
+        "no selected operation can become a command: replace-item "
         "(form field 'name' sets an encoding on a body taken whole)"
     )
 
@@ -582,7 +637,7 @@ def test_a_get_with_a_form_open_to_any_field_is_refused():
     with pytest.raises(OpenAPISpecError) as caught:
         build_source(document)
     assert str(caught.value) == (
-        "operations that cannot become commands: get-x (body on GET)"
+        "no selected operation can become a command: get-x (body on GET)"
     )
 
 
@@ -593,7 +648,7 @@ def test_a_body_with_additional_properties_goes_under_body(items):
     assert op.bindings[-1] == OpenAPIBinding("body", "body_whole", "body")
 
 
-def test_an_operation_on_another_server_is_refused(items):
+def test_an_operation_on_another_server_is_skipped(items):
     items["servers"] = [{"url": "https://api.example.com"}]
     items["paths"]["/items"]["post"]["servers"] = [
         {"url": "https://uploads.example.com"}
@@ -601,12 +656,13 @@ def test_an_operation_on_another_server_is_refused(items):
     items["paths"]["/items/{id}"]["servers"] = [
         {"url": "https://api.example.com"}
     ]
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items)
-    assert str(caught.value) == (
-        "operations that cannot become commands: create-item "
-        "(names its own servers)"
-    )
+    source = build_source(items)
+    assert [op.name for op in source.operations] == [
+        "list-items",
+        "replace-item",
+        "post-items-id-tags",
+    ]
+    assert source.skipped == (("create-item", "names its own servers"),)
 
 
 def test_a_referenced_path_item_does_not_expand_unselected_operations(items):
@@ -643,7 +699,7 @@ def test_literal_values_and_property_names_are_not_refs(items):
     assert props["flags"] == flags
 
 
-def test_a_schema_that_expands_past_the_budget_is_refused(items):
+def test_a_schema_that_expands_past_the_budget_is_skipped(items):
     schemas = {"S0": {"type": "string"}}
     for level in range(1, 30):
         below = {"$ref": f"#/components/schemas/S{level - 1}"}
@@ -654,11 +710,10 @@ def test_a_schema_that_expands_past_the_budget_is_refused(items):
     items["components"]["schemas"].update(schemas)
     body = items["paths"]["/items"]["post"]["requestBody"]["content"]
     body["application/json"]["schema"] = {"$ref": "#/components/schemas/S29"}
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items, tags=["items"])
-    assert str(caught.value) == (
-        "operations that cannot become commands: create-item "
-        f"(its schemas expand past {MAX_SCHEMA_NODES} nodes)"
+    source = build_source(items, tags=["items"])
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert source.skipped == (
+        ("create-item", f"its schemas expand past {MAX_SCHEMA_NODES} nodes"),
     )
 
 
@@ -679,13 +734,12 @@ def test_a_schema_nested_within_the_depth_limit_builds(items):
     assert _operation(items, "create-item").name == "create-item"
 
 
-def test_a_schema_nested_past_the_depth_limit_is_refused(items):
+def test_a_schema_nested_past_the_depth_limit_is_skipped(items):
     _chain(items, MAX_SCHEMA_DEPTH * 2)
-    with pytest.raises(OpenAPISpecError) as caught:
-        build_source(items, tags=["items"])
-    assert str(caught.value) == (
-        "operations that cannot become commands: create-item "
-        f"(its schemas nest past {MAX_SCHEMA_DEPTH} levels)"
+    source = build_source(items, tags=["items"])
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert source.skipped == (
+        ("create-item", f"its schemas nest past {MAX_SCHEMA_DEPTH} levels"),
     )
 
 
