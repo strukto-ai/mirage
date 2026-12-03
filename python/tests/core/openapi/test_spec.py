@@ -211,6 +211,17 @@ def test_a_skipped_operation_named_in_operations_is_refused(items, selection):
     )
 
 
+def test_a_skipped_operation_reached_by_tag_beside_a_named_one_is_skipped(
+    items,
+):
+    items["paths"]["/items/{id}"]["parameters"][0]["style"] = "matrix"
+    source = build_source(items, tags=["admin"], operations=["listItems"])
+    assert [op.name for op in source.operations] == ["list-items"]
+    assert source.skipped == (
+        ("replace-item", "parameter 'id' in path uses style 'matrix'"),
+    )
+
+
 def test_every_skipped_operation_is_named_when_none_is_left():
     paths = {"/a": {"get": {}}, "/b": {"get": {}}}
     with pytest.raises(OpenAPISpecError) as caught:
@@ -708,6 +719,44 @@ def test_an_operation_on_another_server_is_skipped(items):
         "post-items-id-tags",
     ]
     assert source.skipped == (("create-item", "names its own servers"),)
+
+
+_METEO = "https://api.open-meteo.com/v1"
+
+
+def _forecast(servers, on_path=False):
+    get = {"operationId": "getForecast", "description": "s"}
+    item = {"get": get}
+    (item if on_path else get)["servers"] = [{"url": url} for url in servers]
+    return {"openapi": "3.0.0", "paths": {"/forecast": item}}
+
+
+@pytest.mark.parametrize(
+    "servers, on_path, base_url, installs",
+    [
+        ([_METEO], False, _METEO, True),
+        ([_METEO], True, _METEO, True),
+        ([_METEO + "/"], False, _METEO, True),
+        ([_METEO], False, _METEO + "/", True),
+        (["https://other.example", _METEO], False, _METEO, True),
+        (["https://api.open-meteo.com"], False, _METEO, False),
+        ([_METEO + "beta"], False, _METEO, False),
+    ],
+)
+def test_own_servers_that_include_base_url_are_accepted(
+    servers, on_path, base_url, installs
+):
+    document = _forecast(servers, on_path)
+    if installs:
+        source = build_source(document, base_url=base_url)
+        assert [op.name for op in source.operations] == ["get-forecast"]
+        return
+    with pytest.raises(OpenAPISpecError) as caught:
+        build_source(document, base_url=base_url)
+    assert str(caught.value) == (
+        "no selected operation can become a command: get-forecast (names "
+        "its own servers)"
+    )
 
 
 def test_a_referenced_path_item_does_not_expand_unselected_operations(items):

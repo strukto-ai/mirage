@@ -117,6 +117,9 @@ export function commandName(
  * own, a body or parameter the CLI cannot send) is left out and listed in
  * `skipped` with why.
  *
+ * `baseUrl` is where every call goes; an operation whose own servers include
+ * it is not left out for naming them.
+ *
  * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
  * empty, unknown or too large, a `$ref` outside the document or to nothing,
  * an operation named in `operations` that cannot become a command, or no
@@ -126,6 +129,7 @@ export function buildSource(
   document: Doc,
   tags: readonly string[] | null = null,
   operations: readonly string[] | null = null,
+  baseUrl: string | null = null,
 ): OpenAPISource {
   const version = document.openapi
   if (typeof version !== 'string' || !version.startsWith('3.')) {
@@ -146,7 +150,7 @@ export function buildSource(
   const skipped: [string, string][] = []
   for (const [path, method, item, op] of selected) {
     const name = commandName(operationIdOf(op), method, path)
-    const made = commandOf(document, name, path, method, item, op)
+    const made = commandOf(document, baseUrl, name, path, method, item, op)
     if (typeof made !== 'string') {
       built.push(made)
       continue
@@ -169,6 +173,7 @@ export function buildSource(
 /** The command an operation becomes, or why it cannot become one. */
 function commandOf(
   document: Doc,
+  baseUrl: string | null,
   name: string,
   path: string,
   method: string,
@@ -179,7 +184,7 @@ function commandOf(
     .filter((part) => part !== '')
     .join('\n')
   if (textOf(op.description).trim() === '') return 'no description'
-  if (ownServers(document, item, op)) return 'names its own servers'
+  if (ownServers(document, item, op, baseUrl)) return 'names its own servers'
   const budget = { left: MAX_SCHEMA_NODES }
   let params: Doc[]
   let body: Doc
@@ -212,10 +217,21 @@ function namesOf(op: Doc, method: string, path: string): string[] {
   return [commandName(id, method, path), ...(id === null ? [] : [id])]
 }
 
-/** Whether an operation's or its path's servers name a URL the spec's own do not: its calls belong elsewhere, never at `baseUrl`. */
-function ownServers(document: Doc, item: Doc, op: Doc): boolean {
+/**
+ * Whether an operation's or its path's servers name a URL the spec's own do
+ * not: its calls belong elsewhere, never at `baseUrl`. One of them being
+ * `baseUrl` itself, trailing `/` aside, keeps them.
+ */
+function ownServers(document: Doc, item: Doc, op: Doc, baseUrl: string | null): boolean {
   const shared = new Set(listOf(document.servers).map((server) => textOf(docOf(server).url)))
   const servers = listOf(op.servers).length > 0 ? listOf(op.servers) : listOf(item.servers)
+  const base = baseUrl?.replace(/\/+$/, '')
+  if (
+    base !== undefined &&
+    servers.some((server) => isDoc(server) && textOf(server.url).replace(/\/+$/, '') === base)
+  ) {
+    return false
+  }
   return servers.some((server) => !isDoc(server) || !shared.has(textOf(server.url)))
 }
 

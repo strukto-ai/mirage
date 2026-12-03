@@ -39,7 +39,7 @@ github meta-get-zen
 
 With a token in `auth`, select the parts you need, such as `tags: [pulls]`.
 The whole GitHub spec has more than 1024 operations and is refused; see
-[What a spec must hold](#what-a-spec-must-hold).
+[What is skipped, what is refused](#what-is-skipped-what-is-refused).
 
 | Config | Meaning |
 | --- | --- |
@@ -119,49 +119,60 @@ heading says where.
 | Parameters | path, query and header; query styles `form`, `deepObject`, `spaceDelimited` and `pipeDelimited`; path and header style `simple`; not cookie parameters, `content` parameters, or the `label` and `matrix` styles |
 | `$ref` | inside the document only, path items included; a cycle is cut |
 | Auth | bearer, a header, a query parameter or basic; not OAuth2 flows |
-| Servers | not read: every call goes to `base_url`; an operation that names servers of its own is refused |
+| Servers | not read: every call goes to `base_url`; an operation that names servers of its own, none of them the same URL as `base_url`, is skipped |
 | Responses | printed as received, one call per command; pagination is not followed |
 
-An API whose spec uses something outside this list still installs when
-`tags` or `operations` leave those operations out.
+An operation that uses something outside this list is skipped; the rest of
+the spec installs.
 
-## What a spec must hold
+## What is skipped, what is refused
 
-An agent learns what a command does from its description, so every
-selected operation needs one; a summary alone is not enough. Twilio's main
-spec has 47 operations without one, and installing all of it is refused,
-naming each:
+An agent learns what a command does from its description, so a selected
+operation without one is skipped; a summary alone is not enough. The rest
+of the spec installs, and the root `--help` lists what was left out and why.
+Twilio's main spec installs 150 of its 197 operations; `twilio --help` ends
+with the 47 that have no description:
 
 ```
-OpenAPISpecError: operations that cannot become commands: list-address (no
-description), create-address (no description), ...
+not installed:
+  list-address                                    no description
+  create-address                                  no description
+  ...
+  and 27 more
 ```
 
-Selecting operations that have one installs:
-`operations: [ListCall, CreateCall, FetchCall]` gives `list-call`,
-`create-call` and `fetch-call`.
+The list names the first 20; a snapshot keeps every one.
 
-The whole spec is refused, with `OpenAPISpecError` naming every operation
-at fault, when any selected operation:
+An operation is skipped, with its reason, when it:
 
 - has no description;
 - sends a body other than JSON or `application/x-www-form-urlencoded`, or
   takes a cookie parameter;
 - has a path that does not start with `/`;
 - is a `TRACE`, or sends a body on `GET` or `HEAD`, which fetch cannot
-  send;
-- names servers of its own, other than the spec's;
+  send (an optional body with no schema counts as none);
+- names servers of its own, other than the spec's, none of them the same
+  URL as `base_url`;
 - gives a form field an encoding other than the default while the form
   goes under `body` whole;
 - has a parameter without a name, or one not in the path, query, header or
-  cookie.
+  cookie, or in a style the CLI cannot write;
+- has schemas past the size limit, or two inputs that become one key.
+
+The spec is refused instead, with `OpenAPISpecError`, when an operation
+named in `operations` is one of these
+(`operation 'upload-file' cannot become a command: …`), or when no selected
+operation can become a command
+(`no selected operation can become a command: …`).
 
 `openapiCli` also rejects with `OpenAPISpecError` when the spec cannot be read,
 is not OpenAPI 3 (convert a Swagger 2.0 spec first), names a tag or an
 operation it doesn't have, selects no operation or more than 1024, has a
-path item or operation that is not a mapping, has a `$ref` outside the
-document or to nothing, or has two operations that become one command. Narrow the selection with `tags`
-or `operations` to leave an operation out.
+path item or operation that is not a mapping, or has two operations that
+become one command (a skipped one counts when it would read as an installed
+one). A `$ref` outside the document or to nothing refuses it too, in an
+operation that has a description and no servers of its own. Narrow the
+selection with `tags` or `operations` to leave an operation out.
 
 ## YAML specs on Cloudflare
 

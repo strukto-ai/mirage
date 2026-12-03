@@ -136,6 +136,11 @@ export async function openapiCli(
     }
     parsed = loadDocument(text)
   }
-  const source = buildSource(parsed, validated.tags ?? null, validated.operations ?? null)
+  const source = buildSource(
+    parsed,
+    validated.tags ?? null,
+    validated.operations ?? null,
+    validated.baseUrl,
+  )
   return buildCli({ ...source, flags: validated.flags })
 }

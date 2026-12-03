@@ -349,6 +349,16 @@ describe('buildSource', () => {
     )
   })
 
+  it('skips an operation reached by tag beside a named one', () => {
+    const doc = items()
+    const param = (at(doc, 'paths', '/items/{id}').parameters as Doc[])[0]
+    if (param === undefined) throw new Error('no parameter')
+    param.style = 'matrix'
+    const source = buildSource(doc, ['admin'], ['listItems'])
+    expect(source.operations.map((op) => op.name)).toEqual(['list-items'])
+    expect(source.skipped).toEqual([['replace-item', "parameter 'id' in path uses style 'matrix'"]])
+  })
+
   it('names every skipped operation when none is left', () => {
     const paths = { '/a': { get: {} }, '/b': { get: {} } }
     expect(refusal(() => buildSource({ openapi: '3.0.0', paths }))).toBe(
@@ -706,7 +716,40 @@ describe('bodies the CLI cannot flatten', () => {
   })
 })
 
+const METEO = 'https://api.open-meteo.com/v1'
+
+function forecast(servers: string[], onPath = false): Doc {
+  const get: Doc = { operationId: 'getForecast', description: 's' }
+  const item: Doc = { get }
+  ;(onPath ? item : get).servers = servers.map((url) => ({ url }))
+  return { openapi: '3.0.0', paths: { '/forecast': item } }
+}
+
 describe('servers', () => {
+  it.each([
+    [[METEO], false, METEO, true],
+    [[METEO], true, METEO, true],
+    [[`${METEO}/`], false, METEO, true],
+    [[METEO], false, `${METEO}/`, true],
+    [['https://other.example', METEO], false, METEO, true],
+    [['https://api.open-meteo.com'], false, METEO, false],
+    [[`${METEO}beta`], false, METEO, false],
+  ] as [string[], boolean, string, boolean][])(
+    'accepts own servers that include base_url (%j, on path %s, base %s)',
+    (servers, onPath, baseUrl, installs) => {
+      const doc = forecast(servers, onPath)
+      if (installs) {
+        expect(buildSource(doc, null, null, baseUrl).operations.map((op) => op.name)).toEqual([
+          'get-forecast',
+        ])
+        return
+      }
+      expect(refusal(() => buildSource(doc, null, null, baseUrl))).toBe(
+        'no selected operation can become a command: get-forecast (names its own servers)',
+      )
+    },
+  )
+
   it('skips an operation on another server', () => {
     const doc = items()
     doc.servers = [{ url: 'https://api.example.com' }]

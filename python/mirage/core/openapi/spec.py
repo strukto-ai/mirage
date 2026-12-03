@@ -96,6 +96,7 @@ def build_source(
     document: Mapping[str, Any],
     tags: Sequence[str] | None = None,
     operations: Sequence[str] | None = None,
+    base_url: str | None = None,
 ) -> OpenAPISource:
     """The operations of an OpenAPI 3 document as commands.
 
@@ -108,6 +109,8 @@ def build_source(
             tags.
         operations (Sequence[str] | None): select these operations, by
             operationId or command name.
+        base_url (str | None): where every call goes; an operation whose
+            own servers include it is not left out for naming them.
 
     An operation that cannot become a command (no description, servers
     of its own, a body or parameter the CLI cannot send) is left out and
@@ -139,7 +142,7 @@ def build_source(
     skipped: list[tuple[str, str]] = []
     for path, method, item, op in selected:
         name = command_name(op.get("operationId"), method, path)
-        made = _command_of(document, name, path, method, item, op)
+        made = _command_of(document, base_url, name, path, method, item, op)
         if isinstance(made, OpenAPIOperation):
             built.append(made)
             continue
@@ -162,6 +165,7 @@ def build_source(
 
 def _command_of(
     document: Mapping[str, Any],
+    base_url: str | None,
     name: str,
     path: str,
     method: str,
@@ -179,7 +183,7 @@ def _command_of(
     )
     if not str(op.get("description") or "").strip():
         return "no description"
-    if _own_servers(document, item, op):
+    if _own_servers(document, item, op, base_url):
         return "names its own servers"
     budget = [MAX_SCHEMA_NODES]
     try:
@@ -222,15 +226,23 @@ def _own_servers(
     document: Mapping[str, Any],
     item: Mapping[str, Any],
     op: Mapping[str, Any],
+    base_url: str | None,
 ) -> bool:
     """Whether an operation's or its path's servers name a URL the spec's
-    own do not: its calls belong elsewhere, never at ``base_url``."""
+    own do not: its calls belong elsewhere, never at ``base_url``. One of
+    them being ``base_url`` itself, trailing ``/`` aside, keeps them."""
     shared = {
         server.get("url")
         for server in document.get("servers") or ()
         if isinstance(server, dict)
     }
     servers = op.get("servers") or item.get("servers") or ()
+    if base_url is not None and any(
+        isinstance(server, dict)
+        and str(server.get("url")).rstrip("/") == base_url.rstrip("/")
+        for server in servers
+    ):
+        return False
     return any(
         not isinstance(server, dict) or server.get("url") not in shared
         for server in servers
