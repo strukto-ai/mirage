@@ -184,6 +184,34 @@ async def test_reads_of_every_kind_share_one_offset_into_a_chunk():
 
 
 @pytest.mark.asyncio
+async def test_ready_line_reads_only_a_line_that_has_arrived():
+    it = AsyncLineIterator(_chunks([b"a\n\nb\\\nc\nd", b"e\n"]))
+    assert it.ready_line() is None
+    assert await it.readline() == b"a"
+    assert it.ready_line() == b""
+    # A backslash may carry the line on, which the reader decides.
+    assert it.ready_line() is None
+    assert await it.readline() == b"b\\"
+    assert it.ready_line() == b"c"
+    assert it.ready_line() is None
+    assert it.position == 8
+    assert await it.readline() == b"de"
+    assert it.ready_line() is None
+
+
+@pytest.mark.asyncio
+async def test_ready_line_leaves_a_line_past_the_memory_left():
+    it = AsyncLineIterator(_chunks([b"a\nabcdefgh\nb\n"]))
+    assert await it.readline() == b"a"
+
+    async def ready() -> bytes | None:
+        return it.ready_line()
+
+    assert await run_with_memory(MemoryBudget(4, lambda: 0), ready()) is None
+    assert await ready() == b"abcdefgh"
+
+
+@pytest.mark.asyncio
 async def test_read_chars_stops_at_the_delimiter():
     it = AsyncLineIterator(_chunks([b"ab:cd"]))
     data, complete = await it.read_chars(4, b":")

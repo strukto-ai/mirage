@@ -1264,10 +1264,11 @@ impl ShellTask {
                     .iter()
                     .map(|word| text_of(py, word))
                     .collect::<PyResult<Vec<_>>>()?,
-                self.node(node),
+                node.map(|node| self.node(node)),
             )
                 .into_pyobject(py)?
                 .into_any(),
+            Ask::Read => ("read",).into_pyobject(py)?.into_any(),
             Ask::Land { stdout, view } => (
                 "land",
                 Shell::wrap(Inner::new(view)),
@@ -1401,7 +1402,7 @@ impl ShellTask {
     /// Whether a command may run inside its construct, None when the host
     /// failed to say, which stops the construct, and the shell the task
     /// lent; `watched` false when no policy watches the command, which
-    /// then runs without asking until the host next answers anything.
+    /// then runs without asking until the host runs something.
     #[pyo3(signature = (shell, admitted, watched=true))]
     fn answer_admitted(
         &mut self,
@@ -1424,7 +1425,7 @@ impl ShellTask {
     /// The definition a call runs inside its construct, None for the host
     /// to run the statement, and the shell the task lent; `watched` false
     /// when no policy watches the call, whose name then runs that
-    /// definition without asking until the host next answers anything,
+    /// definition without asking until the host runs something,
     /// `outside` the bytes the session holds beside its variables as a
     /// call counts them under max_env (functions, aliases and every
     /// frame's positional parameters), and `failed` when the host failed
@@ -1464,6 +1465,12 @@ impl ShellTask {
                 waiting,
             },
         )
+    }
+
+    /// The line read off the construct's input, None for its `read` to
+    /// wait for one.
+    fn answer_read(&mut self, py: Python<'_>, line: Option<&[u8]>) -> PyResult<()> {
+        self.answer(py, Answer::Read(line.map(<[u8]>::to_vec)))
     }
 
     /// The host landed what the construct wrote.

@@ -46,6 +46,33 @@ describe('AsyncLineIterator', () => {
     expect(lines).toEqual(['foo', 'bar', 'baz'])
   })
 
+  it('reads a ready line only once all of it has arrived', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\n\nb\\\nc\nd'), encode('e\n')]))
+    const ready = (): string | null => {
+      const line = it.readyLine()
+      return line === null ? null : decode(line)
+    }
+    expect(ready()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('a')
+    expect(ready()).toBe('')
+    // A backslash may carry the line on, which the reader decides.
+    expect(ready()).toBeNull()
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('b\\')
+    expect(ready()).toBe('c')
+    expect(ready()).toBeNull()
+    expect(it.position).toBe(8)
+    expect(decode((await it.readline()) ?? new Uint8Array())).toBe('de')
+    expect(ready()).toBeNull()
+  })
+
+  it('leaves a ready line past the memory left', async () => {
+    const it = new AsyncLineIterator(fromChunks([encode('a\nabcdefgh\nb\n')]))
+    await it.readline()
+    const ready = (): Promise<Uint8Array | null> => Promise.resolve(it.readyLine())
+    expect(await runWithMemory(new MemoryBudget(4, () => 0), ready)).toBeNull()
+    expect(decode((await ready()) ?? new Uint8Array())).toBe('abcdefgh')
+  })
+
   it('reassembles lines across chunk boundaries', async () => {
     const it = new AsyncLineIterator(fromChunks([encode('fo'), encode('o\nba'), encode('r\n')]))
     const lines: string[] = []

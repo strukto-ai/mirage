@@ -159,6 +159,8 @@ pub struct Expander<'a, H: Host> {
     /// The bytes left to build the expansion in, the shell's
     /// `memory_room` as it starts; None for no bound.
     pub room: Option<usize>,
+    /// The tree's command substitutions that ran already, by node.
+    pub ran: &'a [(usize, Substitution)],
 }
 
 /// A subscript a builtin was given as text (`declare 'd[$i]=w'`), expanded

@@ -151,16 +151,20 @@ class ExpandHost:
         return False, True
 
     async def call(
-        self, name: str, words: list[str], node: ShellNode
+        self, name: str, words: list[str], node: ShellNode | None
     ) -> tuple[str | None, bool, int]:
         """No construct runs here, so no call runs inside one.
 
         Args:
             name (str): the function's name.
             words (list[str]): the call's words, expanded.
-            node (ShellNode): its statement.
+            node (ShellNode | None): its statement.
         """
         return None, True, 0
+
+    def read(self) -> bytes | None:
+        """No construct runs here, so none reads a line."""
+        return None
 
     async def land(self, stdout: bytes) -> None:
         """No construct runs here, so nothing a construct wrote lands.

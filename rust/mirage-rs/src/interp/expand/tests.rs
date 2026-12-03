@@ -76,6 +76,7 @@ fn words(shell: &mut Shell, line: &str) -> Result<Vec<String>, String> {
         tree: &tree,
         diagnostics: &mut diagnostics,
         room,
+        ran: &[],
     };
     let mut out = Vec::new();
     for argument in arguments {
@@ -116,6 +117,7 @@ fn contained(shell: &mut Shell, line: &str) -> Option<i32> {
         tree: &tree,
         diagnostics: &mut diagnostics,
         room,
+        ran: &[],
     };
     match run(expander.fields(argument)) {
         Err(Fault::Signal(Signal::Discard { contained, .. })) => Some(contained),
@@ -174,6 +176,7 @@ fn assigned(shell: &mut Shell, line: &str) -> Vec<Vec<(String, bool)>> {
         tree: &tree,
         diagnostics: &mut diagnostics,
         room,
+        ran: &[],
     };
     let mut out = Vec::new();
     for argument in arguments {
@@ -586,6 +589,7 @@ fn assignments_patterns_and_regexes() {
         tree: &tree,
         diagnostics: &mut diagnostics,
         room: None,
+        ran: &[],
     };
     let values: Vec<usize> = (0..tree.nodes.len())
         .filter(|&n| tree.kind(n) == "variable_assignment")

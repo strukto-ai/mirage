@@ -239,6 +239,48 @@ describe('drive', () => {
     }
   })
 
+  it('reads the lines that arrived itself', async () => {
+    // The host runs the first read, which waits for the input, and the last,
+    // which finds its end; the shell takes the lines between.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        "printf '%s\\n' 'a 1 x' 'b 2' '' 'c 3' | while read k v; do echo \"$k=$v\"; done",
+      )
+      expect(DEC.decode(result.stdout)).toBe('a=1 x\nb=2\n=\nc=3\n')
+      const runs = step.mock.results
+        .map((r) => r.value as Ask | null)
+        .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
+      expect(runs.map((ask) => ask[2])).toEqual([0, 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a substitution itself', async () => {
+    // Its statements run in a child shell, so nothing they assign is seen
+    // after it; one that cannot run there sends the whole statement to the
+    // host.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    const runs = (): number =>
+      step.mock.results.filter((r) => (r.value as Ask | null)?.[0] === 'run').length
+    try {
+      const result = await ws.shell(
+        'f() { n=$(( $1 * 2 )); echo $n; }; n=0; ' +
+          'for i in 1 2; do x=$(f $i); echo "$n $x $(false) $?"; done',
+      )
+      expect(DEC.decode(result.stdout)).toBe('0 2  1\n0 4  1\n')
+      expect(runs()).toBe(0)
+      const hosted = await ws.shell('for i in 1; do x=$(echo $i | cat); done; echo $x')
+      expect(DEC.decode(hosted.stdout)).toBe('1\n')
+      expect(runs()).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('runs a call on from the statement the loop stopped at', async () => {
     // A word that expands to a pattern sends the rest of the body to the
     // host, which runs the call on from there in a frame of its own, the

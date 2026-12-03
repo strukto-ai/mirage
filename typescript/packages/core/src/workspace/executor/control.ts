@@ -15,7 +15,7 @@
 import { shellVoice } from '../../shell/voice.ts'
 import { atoi } from '../../commands/builtin/utils/strtol.ts'
 import type { RedirectResult } from '../../context/session_context.ts'
-import { lineBuffer } from '../../io/async_line_iterator.ts'
+import { lineBuffer, SharedInput } from '../../io/async_line_iterator.ts'
 import { asyncChain } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
 import { IOResult, materialize } from '../../io/types.ts'
@@ -414,6 +414,7 @@ class ConstructHost extends ExpandHost {
     word: TSNodeLike | null,
     private readonly admitCommand: CommandAdmit,
     private readonly resumeCall: CallResume,
+    private readonly stdin: ByteSource | null,
   ) {
     super(context, executeFn, callStack, word)
     this.bound = fd0Binding(context.session)
@@ -446,7 +447,7 @@ class ConstructHost extends ExpandHost {
   override async call(
     name: string,
     words: readonly string[],
-    node: ShellTreeNode,
+    node: ShellTreeNode | null,
   ): Promise<[string | null, boolean, number]> {
     const session = this.session
     const stack = this.callStack
@@ -455,7 +456,7 @@ class ConstructHost extends ExpandHost {
     const [admitted, watched] = await this.admitCommand(
       name,
       words,
-      this.statement(node),
+      node === null ? null : this.statement(node),
       Consumer.FUNCTION,
     )
     if (!admitted) return [null, watched, 0]
@@ -466,6 +467,12 @@ class ConstructHost extends ExpandHost {
     if (envLimit() === null) return [source, watched, 0]
     const held = stack === null ? 0 : framesBytes(stack)
     return [source, watched, outsideBytes(session) + held]
+  }
+
+  /** Read the next line the construct's statements would, when all of it has arrived. */
+  override read(): Uint8Array | null {
+    const source = statementStdin(this.session, this.stdin, this.bound)
+    return source instanceof SharedInput ? source.lines.readyLine() : null
   }
 
   /** A statement the shell names, read as the construct's own statements are, each read once. */
@@ -578,6 +585,7 @@ async function runConstruct(
   resumeCall: CallResume,
   word: TSNodeLike | null = null,
   framed = true,
+  stdin: ByteSource | null = null,
 ): Promise<ConstructHost> {
   const session = context.session
   if (framed) frame(session, callStack)
@@ -590,6 +598,7 @@ async function runConstruct(
     word,
     admitCommand,
     resumeCall,
+    stdin,
   )
   let outcome: Item
   try {
@@ -686,6 +695,7 @@ export async function handleFor(
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
   resumeCall: CallResume,
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const words = values.map((value) => wordText(value))
   const host = await runConstruct(
@@ -697,6 +707,9 @@ export async function handleFor(
     callStack,
     admitCommand,
     resumeCall,
+    null,
+    true,
+    stdin,
   )
   return looped(host, 'for')
 }
@@ -712,6 +725,7 @@ export async function handleWhile(
   until: boolean,
   admitCommand: CommandAdmit,
   resumeCall: CallResume,
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const host = await runConstruct(
     (shell) => shell.runWhile(0, 1, until, statements(context.session, [test, body])),
@@ -722,6 +736,9 @@ export async function handleWhile(
     callStack,
     admitCommand,
     resumeCall,
+    null,
+    true,
+    stdin,
   )
   return looped(host, until ? 'until' : 'while')
 }
@@ -767,6 +784,7 @@ export async function handleCfor(
   callStack: CallStack | null,
   admitCommand: CommandAdmit,
   resumeCall: CallResume,
+  stdin: ByteSource | null = null,
 ): Promise<RedirectResult> {
   const slots = exprs.map(slot)
   const word = exprs.find((expr) => expr.length > 0)?.[0] ?? null
@@ -780,6 +798,8 @@ export async function handleCfor(
     admitCommand,
     resumeCall,
     word,
+    true,
+    stdin,
   )
   return looped(host, 'for')
 }

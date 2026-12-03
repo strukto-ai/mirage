@@ -795,7 +795,8 @@ export type Ask =
       readonly [string, readonly string[], ShellTreeNode] | null,
     ]
   | readonly ['admit', Shell, string, readonly string[], ShellTreeNode | null]
-  | readonly ['call', Shell, string, readonly string[], ShellTreeNode]
+  | readonly ['call', Shell, string, readonly string[], ShellTreeNode | null]
+  | readonly ['read']
   | readonly ['land', Shell, Uint8Array]
   | readonly ['pause', Shell]
 
@@ -1608,8 +1609,10 @@ export class ShellTask {
           Shell.adopt(asked[1] as number),
           asked[2] as string,
           asked[3] as readonly string[],
-          this.node(asked[4] ?? null),
+          (asked[4] ?? null) === null ? null : this.node(asked[4] ?? null),
         ]
+      case 'read':
+        return ['read']
       case 'land':
         return ['land', Shell.adopt(asked[1] as number), asked[2] as Uint8Array]
       default:
@@ -1656,8 +1659,8 @@ export class ShellTask {
    * Whether a command the construct runs itself may run there, null when the
    * host failed to say, which stops the construct, and the shell the task
    * lent, which goes back to it; `watched` false when no policy watches the
-   * command, which then runs without asking until the host next answers
-   * anything.
+   * command, which then runs without asking until the host runs
+   * something.
    */
   answerAdmitted(shell: Shell, admitted: boolean | null, watched = true): void {
     const handle = shell.handle
@@ -1670,8 +1673,8 @@ export class ShellTask {
    * The definition a call the construct runs itself runs there, null for the
    * host to run the statement, and the shell the task lent, which goes back
    * to it; `watched` false when no policy watches the call, whose name then
-   * runs that definition without asking until the host next answers
-   * anything, `outside` the bytes the session holds beside its variables as
+   * runs that definition without asking until the host runs
+   * something, `outside` the bytes the session holds beside its variables as
    * a call counts them under max_env (functions, aliases and every frame's
    * positional parameters), and `failed` when the host failed to say, which
    * stops the construct.
@@ -1697,6 +1700,11 @@ export class ShellTask {
    */
   answerResumed(clock = 0, waiting = false): void {
     this.land(this.call('answer_resumed', clock, waiting))
+  }
+
+  /** The line read off the construct's input, null for its `read` to wait for one. */
+  answerRead(line: Uint8Array | null): void {
+    this.land(this.call('answer_read', line))
   }
 
   /** The host landed what the construct wrote. */

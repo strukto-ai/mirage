@@ -464,6 +464,7 @@ class _ConstructHost(ExpandHost):
             itself, bound to the walk.
         resume_call (CallResume): runs a call on from the statement of
             its body where the shell stopped, bound to the walk.
+        stdin (ByteSource | None): what the construct's statements read.
     """
 
     def __init__(
@@ -476,8 +477,10 @@ class _ConstructHost(ExpandHost):
         word: TSNodeLike | None,
         admit_command: CommandAdmit,
         resume_call: CallResume,
+        stdin: ByteSource | None,
     ) -> None:
         super().__init__(context, execute_fn, call_stack, word)
+        self.stdin = stdin
         self.body = body
         self.lists = lists
         self.admit_command = admit_command
@@ -535,7 +538,7 @@ class _ConstructHost(ExpandHost):
         )
 
     async def call(
-        self, name: str, words: list[str], node: ShellNode
+        self, name: str, words: list[str], node: ShellNode | None
     ) -> tuple[str | None, bool, int]:
         """The definition a call the shell runs itself runs there, whether
         a policy watches the call, and the bytes the session holds beside
@@ -548,15 +551,17 @@ class _ConstructHost(ExpandHost):
         Args:
             name (str): the function's name.
             words (list[str]): the call's words, expanded.
-            node (ShellNode): its statement.
+            node (ShellNode | None): its statement, None for one in a
+                substitution the shell runs.
         """
         session = self.session
         stack = self.call_stack
         nesting = session.shell_nesting if stack is None else stack.nesting
         if nesting >= NESTING_MAX:
             return None, True, 0
+        statement = None if node is None else self.statement(node)
         admitted, watched = await self.admit_command(
-            name, words, self.statement(node), Consumer.FUNCTION
+            name, words, statement, Consumer.FUNCTION
         )
         if not admitted:
             return None, watched, 0
@@ -570,6 +575,14 @@ class _ConstructHost(ExpandHost):
             return source, watched, 0
         held = 0 if stack is None else frames_bytes(stack)
         return source, watched, outside_bytes(session) + held
+
+    def read(self) -> bytes | None:
+        """Read the next line the construct's statements would, when all of
+        it has arrived."""
+        source = statement_stdin(self.session, self.stdin, self.bound)
+        if not isinstance(source, SharedInput):
+            return None
+        return source.lines.ready_line()
 
     async def land(self, stdout: bytes) -> None:
         """Land what the commands the shell ran itself wrote, where the
@@ -684,6 +697,7 @@ async def _run_construct(
     resume_call: CallResume,
     word: TSNodeLike | None = None,
     framed: bool = True,
+    stdin: ByteSource | None = None,
 ) -> _ConstructHost:
     """Run a compound command on the session's shell, which picks each
     list and hands it here to run.
@@ -700,6 +714,7 @@ async def _run_construct(
         word (TSNodeLike | None): a word of the construct, for the nodes
             its expansions name.
         framed (bool): the shell reads the session as the construct goes.
+        stdin (ByteSource | None): what the construct's statements read.
 
     Returns:
         The host holding what the lists wrote.
@@ -716,6 +731,7 @@ async def _run_construct(
         word,
         admit_command,
         resume_call,
+        stdin,
     )
     try:
         said, failed, tag, levels, pending, status = await drive(
@@ -833,6 +849,7 @@ async def handle_for(
     call_stack: CallStack | None,
     admit_command: CommandAdmit,
     resume_call: CallResume,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``for``: bash keeps ``for f in sub/*.txt`` matches relative,
     so the variable takes each word as typed, and keeps the last.
@@ -848,6 +865,7 @@ async def handle_for(
         call_stack (CallStack | None): shell call stack.
         admit_command (CommandAdmit): admits a command the shell runs itself.
         resume_call (CallResume): runs on a call the shell stopped in.
+        stdin (ByteSource | None): what the loop's statements read.
     """
     words = [word_text(value) for value in values]
     host = await _run_construct(
@@ -861,6 +879,7 @@ async def handle_for(
         call_stack,
         admit_command=admit_command,
         resume_call=resume_call,
+        stdin=stdin,
     )
     return _looped(host, "for")
 
@@ -875,6 +894,7 @@ async def handle_while(
     until: bool,
     admit_command: CommandAdmit,
     resume_call: CallResume,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run ``while`` or ``until``.
 
@@ -888,6 +908,7 @@ async def handle_while(
         until (bool): stop when the condition holds.
         admit_command (CommandAdmit): admits a command the shell runs itself.
         resume_call (CallResume): runs on a call the shell stopped in.
+        stdin (ByteSource | None): what the loop's statements read.
     """
     host = await _run_construct(
         lambda shell: shell.run_while(
@@ -900,6 +921,7 @@ async def handle_while(
         call_stack,
         admit_command=admit_command,
         resume_call=resume_call,
+        stdin=stdin,
     )
     return _looped(host, "until" if until else "while")
 
@@ -959,6 +981,7 @@ async def handle_cfor(
     call_stack: CallStack | None,
     admit_command: CommandAdmit,
     resume_call: CallResume,
+    stdin: ByteSource | None = None,
 ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
     """Run bash's C-style for: ((init; cond; update)) around a body.
 
@@ -972,6 +995,7 @@ async def handle_cfor(
         call_stack (CallStack | None): shell call stack.
         admit_command (CommandAdmit): admits a command the shell runs itself.
         resume_call (CallResume): runs on a call the shell stopped in.
+        stdin (ByteSource | None): what the loop's statements read.
     """
     slots = [_slot(expr) for expr in exprs]
     word = next((expr[0] for expr in exprs if expr), None)
@@ -987,6 +1011,7 @@ async def handle_cfor(
         word=word,
         admit_command=admit_command,
         resume_call=resume_call,
+        stdin=stdin,
     )
     return _looped(host, "for")
 

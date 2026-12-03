@@ -61,13 +61,17 @@ pub enum Ask {
     /// Whether the statement `node` may run inside its construct as a
     /// call of the function `name` on its expanded `words`, and the
     /// definition it runs; `shell` is the construct's own, handed back
-    /// with the answer.
+    /// with the answer. A call in a substitution run inside the construct
+    /// has no node.
     Call {
         shell: Shell,
         name: Vec<u8>,
         words: Vec<Vec<u8>>,
-        node: usize,
+        node: Option<usize>,
     },
+    /// The next line of the construct's input, read off it, when all of it
+    /// has arrived. The host runs nothing to answer.
+    Read,
     /// Land what the statements a construct ran itself wrote on stdout,
     /// where the construct's output goes, after what it wrote before.
     /// `view` is the session as the construct has left it, as a pause's.
@@ -109,8 +113,8 @@ pub enum Answer {
     /// Whether a command may run inside its construct, None when the host
     /// failed to say, which stops the construct, and the shell the host
     /// held meanwhile. An admitted command no policy `watched` lets every
-    /// command of its name run without asking until the host next answers
-    /// anything.
+    /// command of its name run without asking until the host runs
+    /// something.
     Admitted {
         shell: Box<Shell>,
         admitted: Option<bool>,
@@ -120,7 +124,7 @@ pub enum Answer {
     /// host to run the statement, or None outright when the host failed
     /// to say, which stops the construct; and the shell the host held
     /// meanwhile. A definition no policy `watched` runs every call of its
-    /// name without asking until the host next answers anything.
+    /// name without asking until the host runs something.
     /// `outside` is what the session holds beside its variables as a call
     /// counts it under `max_env`: functions, aliases and every frame's
     /// positional parameters.
@@ -130,6 +134,8 @@ pub enum Answer {
         watched: bool,
         outside: usize,
     },
+    /// The line read, None when the construct's `read` waits for it.
+    Read(Option<Vec<u8>>),
     /// The host landed what was written.
     Landed,
     /// The host could not do it; the operation stops with this.
@@ -146,9 +152,9 @@ struct Slot {
     asked: Option<Ask>,
     answer: Option<Answer>,
     slices: u32,
-    /// The commands no policy watches, which run without asking: between
-    /// two answers no code of the host's runs, so nothing that decides a
-    /// command's admission can change.
+    /// The commands no policy watches, which run without asking: until the
+    /// host runs something (`quiet`), nothing that decides a command's
+    /// admission can change.
     unwatched: Vec<Vec<u8>>,
     /// The functions no policy watches, each by its name, the definition
     /// a call runs and the host's `outside` for it, as `unwatched`.
@@ -161,6 +167,25 @@ struct Slot {
     wrote: Vec<u8>,
 }
 
+/// Whether the host ran nothing to answer: it read a line off the input,
+/// or let a command or a call no policy watches run.
+fn quiet(answer: &Answer) -> bool {
+    matches!(
+        answer,
+        Answer::Read(_)
+            | Answer::Admitted {
+                admitted: Some(true),
+                watched: false,
+                ..
+            }
+            | Answer::Called {
+                source: Some(Some(_)),
+                watched: false,
+                ..
+            }
+    )
+}
+
 /// The operation's side of its host.
 #[derive(Clone)]
 pub struct Line {
@@ -169,11 +194,6 @@ pub struct Line {
 
 impl Line {
     async fn ask(&self, ask: Ask) -> Answer {
-        {
-            let mut slot = self.slot.borrow_mut();
-            slot.unwatched.clear();
-            slot.called.clear();
-        }
         let mut ask = Some(ask);
         let answer = poll_fn(|_| {
             let mut slot = self.slot.borrow_mut();
@@ -184,7 +204,13 @@ impl Line {
             slot.answer.take().map_or(Poll::Pending, Poll::Ready)
         })
         .await;
-        self.slot.borrow_mut().failed |= matches!(answer, Answer::Failed(_));
+        let mut slot = self.slot.borrow_mut();
+        slot.failed |= matches!(answer, Answer::Failed(_));
+        if !quiet(&answer) {
+            slot.unwatched.clear();
+            slot.called.clear();
+        }
+        drop(slot);
         answer
     }
 
@@ -358,7 +384,7 @@ impl Runs for Line {
         shell: &mut Shell,
         name: &[u8],
         words: &[Vec<u8>],
-        node: usize,
+        node: Option<usize>,
     ) -> Result<Option<Vec<u8>>, Fault> {
         // `FUNCNEST`, which a call run here can set, limits the next.
         let held = self
@@ -408,6 +434,14 @@ impl Runs for Line {
         writer.outside = outside;
         let args = words.iter().map(|word| word.len() + 1).sum();
         Ok(writer.fits(0, args).then_some(source))
+    }
+
+    async fn read(&mut self) -> Result<Option<Vec<u8>>, Fault> {
+        match self.ask(Ask::Read).await {
+            Answer::Read(line) => Ok(line),
+            Answer::Failed(fault) => Err(fault),
+            _ => Err(Fault::Host("an answer that is no line")),
+        }
     }
 
     async fn turn(&mut self, shell: &mut Shell) -> Result<bool, Fault> {
@@ -589,6 +623,7 @@ pub fn expand(shell: Shell, tree: Arc<Tree>, node: usize, mode: Mode) -> Task<En
                 tree: &tree,
                 diagnostics: &mut diagnostics,
                 room,
+                ran: &[],
             };
             match mode {
                 Mode::Fields => expander.fields(node).await.map(Expanded::Fields),

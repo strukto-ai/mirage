@@ -281,6 +281,58 @@ async def test_a_loop_runs_a_function_call_itself(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_loop_reads_the_lines_that_arrived_itself(monkeypatch):
+    # The host runs the first read, which waits for the input, and the last,
+    # which finds its end; the shell takes the lines between.
+    ws = Workspace({})
+    runs: list[int] = []
+    run = control_module._ConstructHost.run
+
+    async def recording(self, *args):
+        runs.append(args[0])
+        return await run(self, *args)
+
+    try:
+        monkeypatch.setattr(control_module._ConstructHost, "run", recording)
+        io = await ws.shell(
+            "printf '%s\\n' 'a 1 x' 'b 2' '' 'c 3' | "
+            'while read k v; do echo "$k=$v"; done'
+        )
+        assert await io.stdout_str() == "a=1 x\nb=2\n=\nc=3\n"
+        assert runs == [0, 0]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_loop_runs_a_substitution_itself(monkeypatch):
+    # Its statements run in a child shell, so nothing they assign is seen
+    # after it; one that cannot run there sends the whole statement to the
+    # host.
+    ws = Workspace({})
+    runs: list[int] = []
+    run = control_module._ConstructHost.run
+
+    async def recording(self, *args):
+        runs.append(args[3])
+        return await run(self, *args)
+
+    try:
+        monkeypatch.setattr(control_module._ConstructHost, "run", recording)
+        io = await ws.shell(
+            "f() { n=$(( $1 * 2 )); echo $n; }; n=0; "
+            'for i in 1 2; do x=$(f $i); echo "$n $x $(false) $?"; done'
+        )
+        assert await io.stdout_str() == "0 2  1\n0 4  1\n"
+        assert runs == []
+        io = await ws.shell("for i in 1; do x=$(echo $i | cat); done; echo $x")
+        assert await io.stdout_str() == "1\n"
+        assert runs == [0]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_call_runs_on_from_the_statement_the_loop_stopped_at(
     monkeypatch,
 ):

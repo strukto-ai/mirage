@@ -985,8 +985,9 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::int(engine.adopt(shell)),
             Item::text(name),
             Item::list(words.into_iter().map(Item::text)),
-            Item::int(node),
+            Item::opt(node, Item::int),
         ]),
+        Ask::Read => Item::list([Item::text("read")]),
         Ask::Land { stdout, view } => Item::list([
             Item::text("land"),
             Item::int(engine.adopt(Inner::new(view))),
@@ -1107,6 +1108,11 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
             now_us: args.int()?,
             waiting: args.flag()?,
         },
+        "answer_read" => Answer::Read(
+            args.maybe()?
+                .map(|item| one(item, Args::bytes))
+                .transpose()?,
+        ),
         "answer_landed" => Answer::Landed,
         "answer_failed" => Answer::Failed(Fault::Host("the host failed")),
         other => return Err(format!("no task operation {other}")),
