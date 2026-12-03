@@ -94,6 +94,9 @@ class OpenAPIConfig(BaseModel):
             public API.
         flags (bool): each subcommand takes one option per argument
             instead of one JSON object.
+        unsupported (Literal["skip", "refuse"]): what a selected
+            operation that cannot become a command does: ``skip`` leaves
+            it out, ``refuse`` refuses the whole spec.
     """
 
     model_config = ConfigDict(
@@ -107,6 +110,7 @@ class OpenAPIConfig(BaseModel):
     headers: dict[str, SecretStr] | None = None
     auth: OpenAPIAuth | None = None
     flags: bool = False
+    unsupported: Literal["skip", "refuse"] = "skip"
 
     @field_validator("headers")
     @classmethod

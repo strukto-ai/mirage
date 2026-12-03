@@ -140,7 +140,6 @@ export interface CLISnapshot {
       body: string | null
     }[]
     flags?: boolean
-    skipped?: [string, string][]
   }
 }
 

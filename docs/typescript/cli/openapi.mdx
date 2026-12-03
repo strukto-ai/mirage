@@ -48,6 +48,7 @@ The whole GitHub spec has more than 1024 operations and is refused; see
 | `tags`, `operations` | select the operations with any of these tags, and those named here (operationId or command name); without either, every operation |
 | `headers` | headers every call carries, such as a `User-Agent`; values may be credential pointers |
 | `auth` | how requests authenticate; leave it out for a public API |
+| `unsupported` | `skip` (the default) leaves out an operation that cannot become a command; `refuse` refuses the whole spec over it |
 
 To build from a spec already in memory, pass it second:
 `await openapiCli(config, spec)`.
@@ -122,28 +123,29 @@ heading says where.
 | Servers | not read: every call goes to `base_url`; an operation that names servers of its own, none of them the same URL as `base_url`, is skipped |
 | Responses | printed as received, one call per command; pagination is not followed |
 
-An operation that uses something outside this list is skipped; the rest of
-the spec installs.
+An operation that uses something outside this list is skipped by default;
+the rest of the spec installs.
 
 ## What is skipped, what is refused
 
 An agent learns what a command does from its description, so a selected
-operation without one is skipped; a summary alone is not enough. The rest
-of the spec installs, and the root `--help` lists what was left out and why.
-Twilio's main spec installs 150 of its 197 operations; `twilio --help` ends
-with the 47 that have no description:
+operation without one cannot become a command; a summary alone is not
+enough. `unsupported` decides what happens to such an operation:
+
+| `unsupported` | Effect |
+| --- | --- |
+| `skip` (default) | the operation is left out and the rest of the spec installs; `--help` lists only the installed commands, and each operation left out is logged at debug level with why |
+| `refuse` | the whole spec is refused, with `OpenAPISpecError` naming every operation at fault |
+
+Twilio's main spec has 47 operations without a description. By default the
+other 150 install; with `unsupported: refuse` the spec is refused:
 
 ```
-not installed:
-  list-address                                    no description
-  create-address                                  no description
-  ...
-  and 27 more
+OpenAPISpecError: operations that cannot become commands: list-address (no
+description), create-address (no description), ...
 ```
 
-The list names the first 20; a snapshot keeps every one.
-
-An operation is skipped, with its reason, when it:
+An operation cannot become a command when it:
 
 - has no description;
 - sends a body other than JSON or `application/x-www-form-urlencoded`, or
@@ -159,8 +161,8 @@ An operation is skipped, with its reason, when it:
   cookie, or in a style the CLI cannot write;
 - has schemas past the size limit, or two inputs that become one key.
 
-The spec is refused instead, with `OpenAPISpecError`, when an operation
-named in `operations` is one of these
+Under either setting the spec is refused when an operation named in
+`operations` is one of these
 (`operation 'upload-file' cannot become a command: …`), or when no selected
 operation can become a command
 (`no selected operation can become a command: …`).
@@ -169,8 +171,7 @@ operation can become a command
 is not OpenAPI 3 (convert a Swagger 2.0 spec first), names a tag or an
 operation it doesn't have, selects no operation or more than 1024, has a
 path item or operation that is not a mapping, or has two operations that
-become one command (a skipped one counts when it would read as an installed
-one). A `$ref` outside the document or to nothing refuses it too: on a path
+become one command. A `$ref` outside the document or to nothing refuses it too: on a path
 item always, since path items are read before the selection; in an
 operation's parameters or request body when the operation has a description
 and is not skipped for its servers. Narrow the selection with `tags` or

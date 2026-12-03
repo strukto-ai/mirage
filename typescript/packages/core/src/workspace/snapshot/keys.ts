@@ -108,7 +108,6 @@ export const OpenAPIKey = Object.freeze({
   BINDINGS: 'bindings',
   BODY: 'body',
   FLAGS: 'flags',
-  SKIPPED: 'skipped',
 } as const)
 
 export const VFSStateKey = Object.freeze({

@@ -21,7 +21,6 @@ from mirage.commands.cli.openapi.constants import (
     HELP_LIMIT,
     NAME,
     READ_METHODS,
-    SKIPPED_SHOWN,
 )
 from mirage.commands.cli.source import (
     command_clash,
@@ -81,17 +80,14 @@ def build_cli(source: OpenAPISource) -> CLI:
         source (OpenAPISource): the spec's title and selected operations.
 
     Raises:
-        OpenAPISpecError: two operations become the same subcommand, an
-            argument has no usable option name, or a skipped operation
-            would read as an installed one.
+        OpenAPISpecError: two operations become the same subcommand, or
+            an argument has no usable option name.
     """
-    names = {op.name for op in source.operations}
     clash = command_clash(
         [
             (op.operation_id or f"{op.method} {op.path}", op.name)
             for op in source.operations
-        ]
-        + [(name, name) for name, _ in source.skipped if name in names],
+        ],
         "operation",
     )
     if clash is not None:
@@ -101,14 +97,7 @@ def build_cli(source: OpenAPISource) -> CLI:
         spec=CommandSpec(
             name=NAME,
             description=source.title,
-            epilog="\n\n".join(
-                part
-                for part in (
-                    inputs_note(source.flags),
-                    _not_installed(source.skipped),
-                )
-                if part
-            ),
+            epilog=inputs_note(source.flags),
             subcommands=tuple(spec for spec, _ in leaves),
         ),
         handlers={
@@ -122,20 +111,6 @@ def build_cli(source: OpenAPISource) -> CLI:
         accessor=OpenAPIAccessor,
         openapi=source,
     )
-
-
-def _not_installed(skipped: tuple[tuple[str, str], ...]) -> str | None:
-    """The root help's list of operations left out and why, the first
-    ``SKIPPED_SHOWN`` in the spec's order; None when none was."""
-    if not skipped:
-        return None
-    shown = skipped[:SKIPPED_SHOWN]
-    width = max(len(name) for name, _ in shown)
-    lines = ["not installed:"]
-    lines += [f"  {name.ljust(width)}  {reason}" for name, reason in shown]
-    if len(skipped) > SKIPPED_SHOWN:
-        lines.append(f"  and {len(skipped) - SKIPPED_SHOWN} more")
-    return "\n".join(lines)
 
 
 async def openapi_cli(
@@ -177,5 +152,6 @@ async def openapi_cli(
         validated.tags,
         validated.operations,
         validated.base_url,
+        validated.unsupported,
     )
     return build_cli(replace(source, flags=validated.flags))

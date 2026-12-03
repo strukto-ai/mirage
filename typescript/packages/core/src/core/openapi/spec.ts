@@ -113,23 +113,24 @@ export function commandName(
  * nor `operations` every operation is selected; with either, the union of
  * what they select.
  *
- * An operation that cannot become a command (no description, servers of its
- * own, a body or parameter the CLI cannot send) is left out and listed in
- * `skipped` with why.
+ * Under `unsupported: 'skip'` an operation that cannot become a command (no
+ * description, servers of its own, a body or parameter the CLI cannot send)
+ * is left out and why is logged; under `'refuse'` the spec is refused over it.
  *
  * `baseUrl` is where every call goes; an operation whose own servers include
  * it is not left out for naming them.
  *
  * Throws OpenAPISpecError: not an OpenAPI 3 document, a selection that is
  * empty, unknown or too large, a `$ref` outside the document or to nothing,
- * an operation named in `operations` that cannot become a command, or no
- * selected operation that can.
+ * an operation named in `operations` that cannot become a command, any that
+ * cannot under `'refuse'`, or no selected operation that can.
  */
 export function buildSource(
   document: Doc,
   tags: readonly string[] | null = null,
   operations: readonly string[] | null = null,
   baseUrl: string | null = null,
+  unsupported: 'skip' | 'refuse' = 'skip',
 ): OpenAPISource {
   const version = document.openapi
   if (typeof version !== 'string' || !version.startsWith('3.')) {
@@ -160,14 +161,15 @@ export function buildSource(
     }
     skipped.push([name, made])
   }
+  const problems = skipped.map(([skip, reason]) => `${skip} (${reason})`).join(', ')
   if (built.length === 0) {
-    throw new OpenAPISpecError(
-      `no selected operation can become a command: ${skipped
-        .map(([skip, reason]) => `${skip} (${reason})`)
-        .join(', ')}`,
-    )
+    throw new OpenAPISpecError(`no selected operation can become a command: ${problems}`)
   }
-  return { title: textOf(docOf(document.info).title), operations: built, skipped }
+  if (skipped.length > 0 && unsupported === 'refuse') {
+    throw new OpenAPISpecError(`operations that cannot become commands: ${problems}`)
+  }
+  for (const [skip, reason] of skipped) logger.debug?.(`skipping operation '${skip}': ${reason}`)
+  return { title: textOf(docOf(document.info).title), operations: built }
 }
 
 /** The command an operation becomes, or why it cannot become one. */
