@@ -51,6 +51,7 @@ from mirage.io.errors import PipeClosed
 from mirage.io.pipe import BytePipe
 from mirage.io.stream import OutputStream, close_quietly
 from mirage.io.types import ByteSource
+from mirage.io.yield_budget import run_first
 from mirage.machine.constants import RUN_START_WAIT_SECONDS
 from mirage.policy.builtin.output_cap import LINE_NAME
 from mirage.policy.decisions import Decisions, is_pending
@@ -1085,6 +1086,10 @@ async def handle_background(
     )
     if hold is not None:
         bg_session.holds.append(hold)
+    # The job runs first, up to its first wait, as a forked child runs
+    # before its shell goes on: what it writes on the way is there for
+    # what the line runs next, a subshell, a substitution or the next line.
+    await run_first()
 
     if right is None:
         return (

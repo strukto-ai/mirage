@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -28,7 +29,8 @@ from mirage.io.async_line_iterator import (
     SharedInput,
     hold_inputs,
 )
-from mirage.shell.console import Channel, JobConsole
+from mirage.io.yield_budget import YIELD_SWITCHES
+from mirage.shell.console import Channel, JobConsole, JobOutput
 from mirage.types import Limit, MountMode, PathSpec
 from mirage.utils.abort import MirageAbortError
 from mirage.vfs.ram import RAMVFS
@@ -224,26 +226,65 @@ async def _slowly(line: str, monkeypatch: pytest.MonkeyPatch) -> str:
     return await (await ws.shell(line)).stdout_str()
 
 
-# Runners begin in the order they were started: a job begins before the
-# subshell or substitution after it in its line, and before the next
-# line, so each reads what the job's redirect wrote.
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "lines",
-    [
-        ["echo hi > /m/a & (cat /m/a); wait"],
-        ['echo hi > /m/a & echo "$(cat /m/a)"; wait'],
-        ["echo hi > /m/a &", "cat /m/a; wait"],
-    ],
-)
-async def test_a_job_begins_before_what_its_line_runs_next(lines):
+_RUNS_NEXT = [
+    ["echo hi > /m/a & (cat /m/a); wait"],
+    ['echo hi > /m/a & echo "$(cat /m/a)"; wait'],
+    ["echo hi > /m/a &", "cat /m/a; wait"],
+]
+
+
+async def _last_output(lines: list[str]) -> tuple[str, str]:
+    """What the last of ``lines`` writes, run in turn on a fresh workspace.
+
+    Args:
+        lines (list[str]): the lines, run one after another.
+    """
     ws = _workspace()
-    for line in lines:
-        result = await ws.shell(line)
-    assert (await result.stdout_str(), await result.stderr_str()) == (
-        "hi\n",
-        "",
-    )
+    try:
+        for line in lines:
+            result = await ws.shell(line)
+        return await result.stdout_str(), await result.stderr_str()
+    finally:
+        await ws.close()
+
+
+# A job runs first, up to its first wait: it begins before the subshell
+# or substitution after it in its line, and before the next line, so
+# each reads what the job's redirect wrote.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", _RUNS_NEXT)
+async def test_a_job_begins_before_what_its_line_runs_next(lines):
+    assert await _last_output(lines) == ("hi\n", "")
+
+
+# A budget yields for time at whichever check a slow host, or what else
+# the line ran, makes due. Wherever that falls, the job still runs first:
+# the loop's clock jumps past the interval at one read, each read in turn.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", _RUNS_NEXT)
+async def test_a_job_begins_first_whichever_check_yields_for_time(
+    lines, monkeypatch
+):
+    loop = asyncio.get_running_loop()
+    real = loop.time
+    jump = 2 * YIELD_SWITCHES * sys.getswitchinterval()
+    reads = 0
+    jump_at = 0
+
+    def clock() -> float:
+        nonlocal reads
+        reads += 1
+        return real() + (jump if reads == jump_at else 0.0)
+
+    monkeypatch.setattr(loop, "time", clock)
+    await _last_output(lines)
+    total = reads
+    overtaken = []
+    for jump_at in range(1, total + 1):
+        reads = 0
+        if (await _last_output(lines))[0] != "hi\n":
+            overtaken.append(jump_at)
+    assert overtaken == []
 
 
 def test_a_job_writing_while_its_redirect_opens_the_file_keeps_both(
@@ -895,7 +936,7 @@ async def test_a_job_past_its_limit_ends_while_a_reader_holds_its_output(
         mode=MountMode.WRITE,
         command_limits={"@line": Limit(timeout_seconds=0.2)},
     )
-    ws.get_session(ws.default_session_id).tty.jobs = _Held()
+    ws.get_session(ws.default_session_id).tty.jobs = JobOutput(_Held())
     await ws.shell("seq 1 1000000000 &")
     async with asyncio.timeout(5):
         await ws.job_table.wait(1, ws.default_session_id)
@@ -1160,17 +1201,19 @@ async def test_a_stopped_job_holds_a_term_until_it_goes_on():
         await ws.close()
 
 
+# The pipeline outlasts the slice a job runs first (``run_first``), so the
+# stop finds it still running.
 @pytest.mark.asyncio
 async def test_a_stopped_pipeline_moves_no_bytes():
     ws = _workspace()
     try:
         said = await ws.shell(
-            "seq 1 300000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; "
+            "seq 1 3000000 | cat > /m/out & kill -STOP %1; sleep 0.3; jobs; "
             "kill -CONT %1; wait %1; echo $?; wc -l < /m/out"
         )
         assert said.stdout == (
-            b"[1]+  Running                 seq 1 300000 | cat > /m/out &\n"
-            b"0\n300000\n"
+            b"[1]+  Running                 seq 1 3000000 | cat > /m/out &\n"
+            b"0\n3000000\n"
         )
     finally:
         await ws.close()

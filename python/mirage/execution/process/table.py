@@ -174,9 +174,9 @@ class ProcessTable:
                 caller that passes it has nothing left to do first, so
                 the runner then starts at once, eagerly, unless a runner
                 started before it has yet to begin: runners begin in the
-                order they were started, so a job's redirect lands before
-                the line that started it reads the file. Without it the
-                runner starts on the loop's next turn.
+                order they were started, so none started later runs ahead
+                of one started before it. Without it the runner starts on
+                the loop's next turn.
             ignores (frozenset[int]): the signals the runner ignores,
                 which stop neither it nor what it started.
             pid (int | None): the pid to run under, a session's ``$$``
