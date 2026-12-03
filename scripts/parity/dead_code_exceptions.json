@@ -32,6 +32,12 @@
       "default_cwd"
     ]
   },
+  "python/mirage/utils/yaml.py": {
+    "reason": "PyYAML's BaseConstructor hook, which yaml.load calls.",
+    "names": [
+      "get_single_data"
+    ]
+  },
   "python/mirage/environments/openenv/env.py": {
     "reason": "OpenEnv's MCPEnvironment hooks and class flags, which its server and base class call and read.",
     "names": [

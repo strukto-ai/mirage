@@ -26,8 +26,111 @@ class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignor
     a large document, and with PyYAML's own parser otherwise; both read
     the resolvers below. The remaining PyYAML resolvers stay unchanged,
     and this subclass leaves ``yaml.safe_load`` untouched for other
-    consumers.
+    consumers. Aliases are limited as TypeScript's loader limits them.
     """
+
+    def get_single_data(self) -> Any:
+        node = self.get_single_node()
+        if node is None:
+            return None
+        if _shares(node):
+            _Aliases().check(node)
+        return self.construct_document(node)
+
+
+# yaml@2's default maxAliasCount.
+MAX_ALIAS_COUNT = 100
+# Nodes the alias check may revisit; past it the document is refused too.
+MAX_ALIAS_WALK = 1_000_000
+_EXCESSIVE = "Excessive alias count indicates a resource exhaustion attack"
+
+
+def _children(node: yaml.Node) -> list[yaml.Node]:
+    if isinstance(node, yaml.MappingNode):
+        return [part for pair in node.value for part in pair]
+    if isinstance(node, yaml.SequenceNode):
+        return list(node.value)
+    return []
+
+
+def _shares(root: yaml.Node) -> bool:
+    """Whether a node appears twice: PyYAML composes an alias as the node
+    it names, so a document without one has no alias."""
+    seen: set[int] = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if id(node) in seen:
+            return True
+        seen.add(id(node))
+        stack.extend(_children(node))
+    return False
+
+
+class _Aliases:
+    """yaml@2's alias limit over a composed document: an anchor is
+    refused once its uses, itself included, times the widest alias chain
+    within it pass ``MAX_ALIAS_COUNT``. A node met again in document
+    order is an alias of it."""
+
+    def __init__(self) -> None:
+        self.anchors: dict[int, list[int]] = {}
+        self.origin: dict[int, tuple[int, int]] = {}
+        self.walked = 0
+
+    def check(self, root: yaml.Node) -> None:
+        """Walk ``root`` in document order, counting each alias.
+
+        Args:
+            root (yaml.Node): the composed document.
+
+        Raises:
+            yaml.YAMLError: the aliases pass the limit.
+        """
+        stack: list[tuple[yaml.Node, int, int]] = [(root, 0, 0)]
+        while stack:
+            node, parent, slot = stack.pop()
+            data = self.anchors.get(id(node))
+            if data is None:
+                self.anchors[id(node)] = [1, 0]
+                self.origin[id(node)] = (parent, slot)
+                children = list(enumerate(_children(node)))
+                stack.extend(
+                    (child, id(node), i) for i, child in reversed(children)
+                )
+                continue
+            data[0] += 1
+            if data[1] == 0:
+                data[1] = self._fan(node)
+            if data[0] * data[1] > MAX_ALIAS_COUNT:
+                raise yaml.YAMLError(_EXCESSIVE)
+
+    def _fan(self, node: yaml.Node) -> int:
+        """The widest alias chain within ``node``: a scalar is 1, an alias
+        its anchor's uses times that anchor's own, a collection the most
+        of its entries."""
+        if isinstance(node, yaml.ScalarNode):
+            return 1
+        widest = 0
+        stack = [
+            (child, id(node), i) for i, child in enumerate(_children(node))
+        ]
+        while stack:
+            child, parent, slot = stack.pop()
+            self.walked += 1
+            if self.walked > MAX_ALIAS_WALK:
+                raise yaml.YAMLError(_EXCESSIVE)
+            if self.origin.get(id(child)) != (parent, slot):
+                count, fan = self.anchors.get(id(child), (0, 0))
+                widest = max(widest, count * fan)
+            elif isinstance(child, yaml.ScalarNode):
+                widest = max(widest, 1)
+            else:
+                stack.extend(
+                    (grand, id(child), i)
+                    for i, grand in enumerate(_children(child))
+                )
+        return widest
 
 
 # YAML 1.2 has no timestamp type: `system_time: 2026-03-02T09:00:00Z`

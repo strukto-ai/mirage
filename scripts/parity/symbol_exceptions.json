@@ -772,7 +772,13 @@
   "utils/yaml": {
    "python_only": {
     "_YamlLoader": "PyYAML needs a SafeLoader subclass to recognize exponent-only floats without changing yaml.safe_load globally; TypeScript's yaml package already uses YAML 1.2 exponent resolution. Both loaders read the shared YAML scalar fixture.",
-    "_YamlDumper": "PyYAML quotes a string on dump by the dumper's resolvers, so a SafeDumper subclass shares the loader's; TypeScript sets the same rules with YAML 1.1 stringify options in dumpYaml."
+    "_YamlDumper": "PyYAML quotes a string on dump by the dumper's resolvers, so a SafeDumper subclass shares the loader's; TypeScript sets the same rules with YAML 1.1 stringify options in dumpYaml.",
+    "MAX_ALIAS_COUNT": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "MAX_ALIAS_WALK": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_Aliases": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_EXCESSIVE": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_children": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_shares": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts."
    }
   },
   "utils/dates": {
