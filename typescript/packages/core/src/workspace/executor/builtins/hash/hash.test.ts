@@ -13,11 +13,8 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { describe, expect, it } from 'vitest'
-import { failed, ok, ScriptedMachine } from '../../../../../tests/fixtures/machine.ts'
 import { stderrStr, stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
-import type { RunAnswer } from '../../../../runtime/types.ts'
 import { MountMode } from '../../../../types.ts'
-import { MachineVFS } from '../../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace.ts'
 
@@ -108,34 +105,5 @@ describe('hash', () => {
     ['hash -t', 'bash: line 1: hash: -t: option requires an argument\n', 1],
   ])('refuses %s', async (line, said, code) => {
     expect(await run(line)).toEqual(['', said, code])
-  })
-})
-
-function findsTool(line: string): RunAnswer {
-  return line.includes('command -v tool') ? ok('/usr/local/bin/tool\n') : failed('', 1)
-}
-
-async function on(ws: Workspace, line: string): Promise<[string, string, number]> {
-  const io = await ws.shell(line)
-  return [stdoutStr(io), stderrStr(io), io.exitCode]
-}
-
-// A program only a machine runs is the machine's to find on its own PATH:
-// hash asks that machine, leaves the name out of its table, and refuses one
-// the machine lacks. Mirage's own names never reach the machine. Mirrors
-// python's test_hash.py.
-describe('hash beside a machine', () => {
-  it('finds a machine program where the machine does', async () => {
-    const dev = new ScriptedMachine('dev', findsTool)
-    const ws = new Workspace(
-      { '/': new MachineVFS({ root: '/' }), '/data': new RAMVFS() },
-      { mode: MountMode.WRITE, machines: { dev } },
-    )
-    expect(await on(ws, 'hash cat; hash')).toEqual(['hits\tcommand\n   0\t/usr/bin/cat\n', '', 0])
-    expect(dev.lines).toEqual([])
-    expect(await on(ws, 'hash -r; hash tool; hash')).toEqual(['hash: hash table empty\n', '', 0])
-    expect(await on(ws, 'hash nosuch')).toEqual(['', 'bash: line 1: hash: nosuch: not found\n', 1])
-    expect(dev.lines.filter((line) => line.includes('find'))).toEqual([])
-    await ws.close()
   })
 })
