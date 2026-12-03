@@ -4974,6 +4974,43 @@ mod tests {
     }
 
     #[test]
+    fn a_multiline_jump_over_unselected_lines_keeps_the_before_context() {
+        let data: String = (1..=40)
+            .map(|n| match n {
+                12 | 30 => "open\n".to_owned(),
+                13 | 31 => "shut\n".to_owned(),
+                _ => format!("line {n}\n"),
+            })
+            .collect();
+        let lines = |from: usize, to: usize| -> String {
+            (from..=to).map(|n| format!("{n}:line {n}\n")).collect()
+        };
+        for (config, expected) in [
+            (
+                json!({"pattern":"open\\nshut","context_before":2}),
+                "10-line 10\n11-line 11\n12:open\n13:shut\n--\n\
+                 28-line 28\n29-line 29\n30:open\n31:shut\n"
+                    .to_owned(),
+            ),
+            (
+                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":2}),
+                lines(1, 11) + "--\n30-open\n31-shut\n" + &lines(32, 40),
+            ),
+            (
+                json!({"pattern":"open(?s:.*)shut","invert":true,"context_before":3,
+                       "context_after":1}),
+                lines(1, 11) + "12-open\n--\n29-line 29\n30-open\n31-shut\n" + &lines(32, 40),
+            ),
+        ] {
+            let mut config = config;
+            config["multiline"] = json!(true);
+            config["line_numbers"] = json!(true);
+            let (out, _, _) = run(data.as_bytes(), config.clone());
+            assert_eq!(String::from_utf8(out).unwrap(), expected, "{config}");
+        }
+    }
+
+    #[test]
     fn multiline_passthru_searches_to_the_end_when_limit_exceeds_matches() {
         let (out, _, _) = run(
             b"a\nb\nx\n",
