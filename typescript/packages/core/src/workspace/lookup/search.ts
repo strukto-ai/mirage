@@ -24,6 +24,7 @@ import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/cons
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -138,7 +139,9 @@ function spelled(entry: string, name: string): string {
  * The file one PATH entry holds under the name, null for none. A file runs
  * when it carries an execute bit. One whose mount keeps no mode reads as
  * `ls -l` and `test -x` read it, 644, so it runs from PATH once `chmod +x`
- * gives it a mode.
+ * gives it a mode. An entry on a machine's mount holds nothing here: the
+ * machine searches its own PATH for the programs it runs, and asking it would
+ * wake it for a name Mirage answers from `/usr/bin`.
  */
 async function fileAt(
   spelledAs: string,
@@ -157,7 +160,8 @@ async function fileAt(
     if (program(name, session, registry) === null) return null
     return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
-  if (registry.tryMountFor(held) === null) return null
+  const mount = registry.tryMountFor(held)
+  if (mount === null || mount.vfs instanceof MachineVFS) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0

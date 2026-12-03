@@ -31,6 +31,7 @@ from mirage.shell.constants import (
 )
 from mirage.types import FileStat, FileType, PathSpec
 from mirage.utils.path import CycleError, resolve_path
+from mirage.vfs.machine.machine import MachineVFS
 from mirage.view.types import StatPath
 from mirage.workspace.dispatcher.reader import NamespaceReader
 from mirage.workspace.lookup.constants import BASH_BUILTINS, KEYWORDS
@@ -199,7 +200,10 @@ async def _file_at(
 
     A file runs when it carries an execute bit. One whose mount keeps no
     mode reads as ``ls -l`` and ``test -x`` read it, 644, so it runs
-    from PATH once ``chmod +x`` gives it a mode.
+    from PATH once ``chmod +x`` gives it a mode. An entry on a machine's
+    mount holds nothing here: the machine searches its own PATH for the
+    programs it runs, and asking it would wake it for a name Mirage
+    answers from ``/usr/bin``.
 
     Args:
         spelled (str): the entry and the name, as the search spells it.
@@ -219,7 +223,8 @@ async def _file_at(
         if program(name, session, registry) is None:
             return None
         return FoundFile(spelled, program=name)
-    if registry.try_mount_for(held) is None:
+    mount = registry.try_mount_for(held)
+    if mount is None or isinstance(mount.vfs, MachineVFS):
         return None
     found = await stat(target)
     if found is None or found.type is not FileType.FILE:
