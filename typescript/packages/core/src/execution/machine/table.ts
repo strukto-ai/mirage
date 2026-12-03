@@ -20,7 +20,7 @@ import { CONTINUE_SIGNALS, STOP_SIGNALS } from '../../shell/constants.ts'
 import type { ProcessHandle } from '../process/handle.ts'
 import type { ProcessTable } from '../process/table.ts'
 import type { Process } from '../process/types.ts'
-import { ProcessId, type MachineName, type MachinePid, type MachineResources } from '../types.ts'
+import { MachineName, ProcessId, type MachinePid, type MachineResources } from '../types.ts'
 import type { RecordFields } from '../../workspace/record/types.ts'
 import type { Machine, MachineFinding, MachineProcess, MachineState } from './types.ts'
 
@@ -70,7 +70,11 @@ export class MachineTable {
   private scannedAfterEnd = new Set<string>()
   // One scan at a time, so an older answer never lands after a newer one
   // and ends what the newer one found.
-  private scanning: Promise<void> = Promise.resolve()
+  private scanning: Promise<unknown> = Promise.resolve()
+  // The scans a run's end asked for (`ended`), and the machines whose scan
+  // has not begun yet, which a later end joins.
+  private readonly afterRuns = new Set<Promise<void>>()
+  private readonly owed = new Set<string>()
   // One signal at a time on each machine, in the order they were asked
   // for, so a parent hears it before its children.
   private readonly signaling = new Map<string, Promise<void>>()
@@ -197,7 +201,10 @@ export class MachineTable {
    * Bring `processes` in step with what each machine runs now. A machine is
    * scanned while a run executes there or a process an earlier scan found
    * there still shows, and after a run there ends until a scan of it
-   * answers, the host likewise. A run's first process is the Mirage process the run is, when
+   * answers, the host likewise. An asleep machine (`MachineHandle.sleepState`)
+   * is left alone unless a run executes there or `wake` is given: its
+   * processes stay as last scanned, and so does what it still owes a scan.
+   * A run's first process is the Mirage process the run is, when
    * that process is the program (it has a runtime) and still runs, and its
    * machine pid is recorded. Every other process the run started joins the
    * table as a process of its own, with no runtime, under the process whose
@@ -207,16 +214,29 @@ export class MachineTable {
    *
    * @param processes the workspace's processes.
    * @param workspace the workspace's id, which each run's tag starts with.
+   * @param machines only these machines, by id as `ps` shows them; null for every one.
+   * @param wake scan the machines asked for even when asleep, as a line that names them does.
+   * @returns the machines left alone as asleep, by id.
    */
-  scan(processes: ProcessTable, workspace: string): Promise<void> {
-    const run = this.scanning.then(() => this.scanMachines(processes, workspace))
+  scan(
+    processes: ProcessTable,
+    workspace: string,
+    machines: ReadonlySet<string> | null = null,
+    wake = false,
+  ): Promise<ReadonlySet<string>> {
+    const run = this.scanning.then(() => this.scanMachines(processes, workspace, machines, wake))
     this.scanning = run.catch((error: unknown) => {
       console.debug('scan failed:', error)
     })
     return run
   }
 
-  private async scanMachines(processes: ProcessTable, workspace: string): Promise<void> {
+  private async scanMachines(
+    processes: ProcessTable,
+    workspace: string,
+    machines: ReadonlySet<string> | null,
+    wake: boolean,
+  ): Promise<ReadonlySet<string>> {
     const live = new Map(processes.live().map((handle) => [handle.record.id.toString(), handle]))
     const host = processes.machine.toString()
     const runs = new Map(
@@ -244,37 +264,91 @@ export class MachineTable {
       group.set(pid.pid, [tag, pid.started])
       roots.set(machine, group)
     }
-    const scans: [MachineName, Promise<MachineProcess[]>][] = this.handles()
-      .filter((handle) => handle.executing || machinesToScan.has(handle.machine.toString()))
+    const reachedNames = new Set(
+      [...(machines ?? [])].map((m) => reached(processes, MachineName.parse(m)).toString()),
+    )
+    const due = this.handles().filter(
+      (handle) => handle.executing || machinesToScan.has(handle.machine.toString()),
+    )
+    const held = new Set(
+      due
+        .map((handle) => handle.machine.toString())
+        .filter((machine) => machines !== null && !machines.has(machine)),
+    )
+    const asleep = wake
+      ? new Set<string>()
+      : await asleepOf(
+          due.filter((handle) => !handle.executing && !held.has(handle.machine.toString())),
+        )
+    for (const machine of asleep) held.add(machine)
+    const scans: [MachineName, Promise<MachineProcess[]>][] = due
+      .filter((handle) => !held.has(handle.machine.toString()))
       .map((handle) => [
         handle.machine,
         handle.status(workspace, roots.get(handle.machine.toString())),
       ])
     if (this.scanHost !== null) {
       const groups = roots.get(host) ?? new Map<number, readonly [string, number]>()
-      if (groups.size > 0 || machinesToScan.has(host))
-        scans.push([processes.machine, this.scanHost(groups)])
+      if (groups.size > 0 || machinesToScan.has(host)) {
+        if (machines === null || reachedNames.has(host))
+          scans.push([processes.machine, this.scanHost(groups)])
+        else held.add(host)
+      }
     }
     const found = await Promise.allSettled(scans.map(([, scan]) => scan))
-    const failed = new Set<string>()
+    // The machines that still owe a scan: those left alone, and those that
+    // did not answer.
+    const unanswered = new Set(held)
     const finishing: ProcessHandle[] = []
     found.forEach((rows, at) => {
       const machine = scans[at]?.[0]
       if (machine === undefined) return
       if (rows.status === 'rejected') {
         console.debug(`${machine.toString()}: scan failed:`, rows.reason)
-        failed.add(machine.toString())
+        unanswered.add(machine.toString())
         return
       }
       finishing.push(...this.applyScan(processes, machine, rows.value, live, runs))
     })
     for (const tag of unscanned) {
       const machine = runs.get(tag)?.machine
-      if (machine === undefined || !failed.has(reached(processes, machine).toString()))
+      if (machine === undefined || !unanswered.has(reached(processes, machine).toString()))
         stillScanned.add(tag)
     }
     this.scannedAfterEnd = stillScanned
     await Promise.allSettled(finishing.map((handle) => handle.task))
+    return asleep
+  }
+
+  /**
+   * Scan the machine a run's program ended on once more, soon, in the
+   * background: it is awake now, and may fall asleep before the next `ps`
+   * asks, which would then show nothing of what the run left running there.
+   * Only a machine that can fall asleep (`MachineHandle.maySleep`) and that
+   * the run reached is asked; the next scan finds the rest. Runs that end
+   * before the scan begins share it. Mirrors Python's `MachineTable.ended`.
+   *
+   * @param processes the workspace's processes.
+   * @param workspace the workspace's id.
+   * @param record the process that ended.
+   */
+  ended(processes: ProcessTable, workspace: string, record: Process): void {
+    if (!record.program) return
+    const handle = this.byId(record.machine.toString())
+    if (handle?.maySleep !== true || !handle.isConnected) return
+    const machine = handle.machine.toString()
+    if (this.owed.has(machine)) return
+    this.owed.add(machine)
+    const task = Promise.resolve()
+      .then(async () => {
+        this.owed.delete(machine)
+        await this.scan(processes, workspace, new Set([machine]))
+      })
+      .catch((error: unknown) => {
+        console.debug(`${machine}: scan after a run failed:`, error)
+      })
+      .finally(() => this.afterRuns.delete(task))
+    this.afterRuns.add(task)
   }
 
   /**
@@ -556,6 +630,7 @@ export class MachineTable {
    * @param destroy remove the machines Mirage started rather than pause them.
    */
   async close(pause: ReadonlySet<string> | null = null, destroy = false): Promise<void> {
+    await Promise.allSettled([...this.afterRuns])
     const held = [...this.byName].filter(([, handle]) => HOLDERS.get(handle) === this)
     // A machine a connect is still starting is waited for, so it counts as
     // one Mirage started and is paused too.
@@ -622,6 +697,17 @@ export class MachineTable {
 function reached(processes: ProcessTable, machine: MachineName): MachineName {
   const host = processes.machine
   return machine.provider === host.provider ? host : machine
+}
+
+/**
+ * The machines of `handles` that are asleep, by id, each asked at once and
+ * none reached. Mirrors Python's `_asleep_of`.
+ */
+async function asleepOf(handles: MachineHandle[]): Promise<Set<string>> {
+  const states = await Promise.all(handles.map((handle) => handle.sleepState()))
+  return new Set(
+    handles.filter((_, at) => states[at] === 'asleep').map((handle) => handle.machine.toString()),
+  )
 }
 
 function foundKey(machine: MachineName, row: MachineProcess): string {

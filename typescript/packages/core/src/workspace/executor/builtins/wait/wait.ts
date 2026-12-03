@@ -301,6 +301,7 @@ async function waitFor(
     const job = await scanningWhile(
       processes,
       abortable(waitFirst(jobTable, candidates, signal), signal),
+      candidates,
     )
     if (varName !== null && view !== null)
       await view.set(varName, String(named.get(job.id) ?? job.shownPid))
@@ -313,7 +314,7 @@ async function waitFor(
   }
   if (specs.length === 0) {
     const began = jobTable.clock.now()
-    await scanningWhile(processes, abortable(jobTable.waitAll(sid, signal), signal))
+    await scanningWhile(processes, abortable(jobTable.waitAll(sid, signal), signal), visible)
     const keep = leftListed(session, visible, began)
     const told = waitReports(session, jobTable)
     await jobTable.popCompleted(sid, keep)
@@ -345,7 +346,7 @@ async function waitFor(
   const finished: JobHandle[] = []
   for (const job of picked)
     finished.push(
-      await scanningWhile(processes, abortable(jobTable.wait(job.id, sid, signal), signal)),
+      await scanningWhile(processes, abortable(jobTable.wait(job.id, sid, signal), signal), [job]),
     )
   const told = waitReports(session, jobTable)
   let lastCode = 0

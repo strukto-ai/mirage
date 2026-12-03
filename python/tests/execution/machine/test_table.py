@@ -430,6 +430,128 @@ async def test_a_scan_finds_what_an_ended_program_left_running():
         await ws.close()
 
 
+class _Dozer(_Leaver):
+    """A box that starts on connect and falls asleep when told (``doze``),
+    or as a run ends (``dozes``); it counts each scan and connect."""
+
+    starts_on_connect = True
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.dozing = False
+        self.dozes = False
+        self.connects = 0
+        self.scans = 0
+        self.scanned = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.connects += 1
+        self.dozing = False
+
+    def _resumes(self) -> bool:
+        return self.dozing
+
+    async def _exec_argv(self, argv, stdin, env, cwd, output, errors):
+        ran = await super()._exec_argv(argv, stdin, env, cwd, output, errors)
+        self.dozing = self.dozes
+        return ran
+
+    async def status(self, workspace, roots=None):
+        self.scans += 1
+        self.scanned.set()
+        return await super().status(workspace, roots)
+
+
+async def _dozed(box: _Dozer) -> None:
+    async with asyncio.timeout(5):
+        await box.scanned.wait()
+    box.dozing = True
+    box.scans = box.connects = 0
+
+
+_NOTE = b"ps: box:a: asleep, rows as last scanned (ps --machine a scans it)\n"
+
+
+@pytest.mark.asyncio
+async def test_ps_shows_an_asleep_machines_last_rows_without_waking_it():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        said = await ws.shell("ps -o pid=,args=")
+        rows = [line.split() for line in said.stdout.decode().splitlines()]
+        assert ["413", "daemon"] in rows
+        assert (said.stderr, said.exit_code) == (_NOTE, 0)
+        assert (box.scans, box.connects) == (0, 0)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_ps_naming_an_asleep_machine_scans_it():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        box.rows = []
+        said = await ws.shell("ps --machine a -o pid=,args=")
+        assert b"daemon" not in said.stdout
+        assert (said.stderr, said.exit_code) == (None, 1)
+        assert box.scans == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_ps_scans_an_awake_machine_as_before():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        box.dozing = False
+        box.rows = []
+        said = await ws.shell("ps -o pid=,args=")
+        assert b"daemon" not in said.stdout
+        assert (said.stderr, box.scans) == (None, 1)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_machine_asleep_as_its_run_ends_is_scanned_once_it_wakes():
+    box = _Dozer("a")
+    box.dozes = True
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        said = await ws.shell("ps -o pid=,args=")
+        assert (b"daemon" in said.stdout, said.stderr) == (False, _NOTE)
+        assert (box.scans, box.connects) == (0, 1)
+        box.dozing = False
+        said = await ws.shell("ps -o pid=,args=")
+        assert (b"daemon" in said.stdout, said.stderr) == (True, None)
+        assert box.scans == 1
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_kill_wakes_the_asleep_machine_it_names():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        assert (await ws.shell("kill -m a 413")).exit_code == 0
+        assert box.scans == 1
+        assert box.sent[-1][1] == 15
+    finally:
+        await ws.close()
+
+
 @pytest.mark.asyncio
 async def test_a_session_reusing_a_closed_ones_id_finds_none_of_its_own():
     box = _Leaver("a")

@@ -83,14 +83,22 @@ def grants_of(session: SessionState | None) -> ProcessPermissions:
     )
 
 
-async def scanning_while(processes: ProcessTable, waiting: Awaitable[T]) -> T:
+async def scanning_while(
+    processes: ProcessTable,
+    waiting: Awaitable[T],
+    jobs: list[JobHandle] | None = None,
+) -> T:
     """Wait for ``waiting``, looking at the machines every
     ``RUN_WATCH_SECONDS`` meanwhile, so a process a scan found ends once
-    its machine no longer shows it.
+    its machine no longer shows it. Waiting on ``jobs`` looks only at the
+    machines they run on (``job_machines``), asleep or not: a process
+    frozen there never ends.
 
     Args:
         processes (ProcessTable): the workspace's processes.
         waiting (Awaitable[T]): what is waited for.
+        jobs (list[JobHandle] | None): the jobs waited on; None looks at
+            every machine, leaving an asleep one alone.
     """
     task = asyncio.ensure_future(waiting)
     try:
@@ -98,10 +106,29 @@ async def scanning_while(processes: ProcessTable, waiting: Awaitable[T]) -> T:
             done, _ = await asyncio.wait({task}, timeout=RUN_WATCH_SECONDS)
             if done:
                 return task.result()
-            await processes.scan()
+            if jobs is None:
+                await processes.scan()
+            else:
+                await processes.scan(job_machines(processes, jobs), wake=True)
     except asyncio.CancelledError:
         task.cancel()
         raise
+
+
+def job_machines(
+    processes: ProcessTable, jobs: list[JobHandle]
+) -> frozenset[str]:
+    """The machines the processes of ``jobs`` run on, by id.
+
+    Args:
+        processes (ProcessTable): the workspace's processes.
+        jobs (list[JobHandle]): the jobs.
+    """
+    pids: set[int] = set()
+    for job in jobs:
+        if job.process is not None:
+            pids |= processes.tree(job.process.record.pid)
+    return processes.machines_of(pids)
 
 
 def names_machine(shown: str, name: str | None) -> bool:
@@ -113,6 +140,25 @@ def names_machine(shown: str, name: str | None) -> bool:
         name (str | None): the option's value, None for no ``-m``.
     """
     return name is None or name in (shown, shown.rpartition(":")[2])
+
+
+def named_machines(
+    processes: ProcessTable, name: str | None
+) -> frozenset[str] | None:
+    """The machines ``-m`` picks (``names_machine``), by id as ``ps``
+    shows them; None for no ``-m``, which picks every one.
+
+    Args:
+        processes (ProcessTable): the workspace's processes.
+        name (str | None): the option's value, None for no ``-m``.
+    """
+    if name is None:
+        return None
+    every = [
+        *(processes.machine_names() if processes.machine_names else []),
+        str(processes.machine),
+    ]
+    return frozenset(m for m in every if names_machine(m, name))
 
 
 def on_machine(process: Process, name: str | None) -> bool:
@@ -147,7 +193,9 @@ async def machine_process(
         processes on more than one machine have it, which bash's
         ``ambiguous job spec`` refuses.
     """
-    await processes.scan()
+    await processes.scan(
+        named_machines(processes, machine), wake=machine is not None
+    )
     found = [
         process
         for process in processes.visible(
@@ -391,7 +439,9 @@ async def job_of_operand(
     number = int(spec)
     on_a_machine = 0 < number < FIRST_PID
     if on_a_machine:
-        await processes.scan()
+        await processes.scan(
+            named_machines(processes, machine), wake=machine is not None
+        )
     job, ambiguous = job_with_stage(jobs, number, machine)
     if job is None and not ambiguous and on_a_machine:
         job, ambiguous = job_with_machine_pid(jobs, number, machine)

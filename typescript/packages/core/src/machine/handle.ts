@@ -754,6 +754,23 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     return ran.exitCode === 0
   }
 
+  /**
+   * Whether the machine can fall asleep under the workspace: one a connect
+   * starts or resumes (`startsOnConnect`), or one that pauses (`pauses`).
+   * Mirrors Python's `MachineHandle.may_sleep`.
+   */
+  get maySleep(): boolean {
+    return this.startsOnConnect || this.pauses
+  }
+
+  /**
+   * Whether the handle reaches the machine now, with no connect to make
+   * first. Mirrors Python's `MachineHandle.is_connected`.
+   */
+  get isConnected(): boolean {
+    return this.connecting !== null
+  }
+
   /** Whether a run is executing on the machine right now. */
   get executing(): boolean {
     return this.runs > 0

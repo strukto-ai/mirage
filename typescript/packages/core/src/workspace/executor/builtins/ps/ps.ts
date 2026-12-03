@@ -35,13 +35,14 @@ import { ProcessId } from '../../../../execution/types.ts'
 import type { JobTable } from '../../../../execution/job/index.ts'
 import { systemNow } from '../../../../utils/clock.ts'
 import { shlexSplit } from '../../../../utils/shlex.ts'
+import { compareCodePoints } from '../../../../utils/sort.ts'
 import { zoneFromEnv } from '../../../../utils/timezone.ts'
 import type { SessionView } from '../../../../view/types.ts'
 import type { SessionState } from '../../../session/session.ts'
 import { ExecutionNode } from '../../../types.ts'
 import { LOWEST_PRIORITY } from '../../../lookup/constants.ts'
 import { MAX_PID_OPERAND } from '../constants.ts'
-import { grantsOf, jobResult, onMachine, sessionOf } from '../jobspec.ts'
+import { grantsOf, jobResult, namedMachines, onMachine, sessionOf } from '../jobspec.ts'
 import * as constants from './constants.ts'
 import type { PsContext, PsOptions } from './types.ts'
 
@@ -441,7 +442,8 @@ export async function handlePs(
     return jobResult(cmdStr, `error: ${(err as Error).message}\n${constants.USAGE}`, 1)
   }
   const sid = sessionOf(session)
-  await jobTable.processes.scan()
+  const named = namedMachines(jobTable.processes, options.machine)
+  const asleep = await jobTable.processes.scan(named, named !== null)
   const every = options.all || (options.pids.size === 0 && options.names.size === 0)
   const [listed, running] = asBashRunsThem(
     jobTable.processes.visible(sid, grantsOf(session)),
@@ -485,9 +487,19 @@ export async function handlePs(
     )
   const code = rows.length > 0 ? 0 : 1
   const out = encodeText(lines.length > 0 ? lines.join('\n') + '\n' : '')
+  const err = encodeText([...asleep].sort(compareCodePoints).map(asleepNote).join(''))
   return [
     out,
-    new IOResult({ exitCode: code }),
-    new ExecutionNode({ command: cmdStr, exitCode: code }),
+    new IOResult({ exitCode: code, stderr: err.length > 0 ? err : null }),
+    new ExecutionNode({ command: cmdStr, exitCode: code, stderr: err }),
   ]
+}
+
+/**
+ * What `ps` says of a machine it left asleep: its rows are as last scanned,
+ * and which option scans it. Mirrors Python's `_asleep_note`.
+ */
+function asleepNote(machine: string): string {
+  const name = machine.slice(machine.lastIndexOf(':') + 1)
+  return `ps: ${machine}: asleep, rows as last scanned (ps --machine ${name} scans it)\n`
 }

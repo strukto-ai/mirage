@@ -326,6 +326,146 @@ function sleepers(boxes: Record<string, Sleeper>): Workspace {
   return new Workspace({ '/': new RAMVFS() }, { mode: MountMode.EXEC, machines: boxes })
 }
 
+/**
+ * A box that starts on connect and falls asleep when told (`dozing`), or as a
+ * run ends (`dozes`); it counts each scan and connect.
+ */
+class Dozer extends Leaver {
+  override readonly startsOnConnect = true
+  dozing = false
+  dozes = false
+  connects = 0
+  scans = 0
+  private markScanned: () => void = () => undefined
+  readonly scanned = new Promise<void>((resolve) => {
+    this.markScanned = resolve
+  })
+
+  override connect(): Promise<void> {
+    this.connects += 1
+    this.dozing = false
+    return Promise.resolve()
+  }
+
+  protected override resumes(): boolean {
+    return this.dozing
+  }
+
+  protected override async execArgv(argv: readonly string[]): Promise<RunResult> {
+    const ran = await super.execArgv(argv)
+    this.dozing = this.dozes
+    return ran
+  }
+
+  override status(workspace: string): Promise<MachineProcess[]> {
+    this.scans += 1
+    this.markScanned()
+    return super.status(workspace)
+  }
+}
+
+async function dozed(box: Dozer): Promise<void> {
+  await box.scanned
+  box.dozing = true
+  box.scans = 0
+  box.connects = 0
+}
+
+const NOTE = 'ps: box:a: asleep, rows as last scanned (ps --machine a scans it)\n'
+
+function psRows(said: { stdout: Uint8Array }): string[][] {
+  return DEC.decode(said.stdout)
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+}
+
+describe('MachineTable scan of an asleep machine', () => {
+  it("shows an asleep machine's last rows without waking it", async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      const said = await ws.shell('ps -o pid=,args=')
+      expect(psRows(said)).toContainEqual(['413', 'daemon'])
+      expect([DEC.decode(said.stderr), said.exitCode]).toEqual([NOTE, 0])
+      expect([box.scans, box.connects]).toEqual([0, 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('scans an asleep machine ps names', async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      box.rows = []
+      const said = await ws.shell('ps --machine a -o pid=,args=')
+      expect(DEC.decode(said.stdout)).not.toContain('daemon')
+      expect([DEC.decode(said.stderr), said.exitCode]).toEqual(['', 1])
+      expect(box.scans).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('scans an awake machine as before', async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      box.dozing = false
+      box.rows = []
+      const said = await ws.shell('ps -o pid=,args=')
+      expect(DEC.decode(said.stdout)).not.toContain('daemon')
+      expect([DEC.decode(said.stderr), box.scans]).toEqual(['', 1])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('scans a machine asleep as its run ended once it wakes', async () => {
+    const box = new Dozer('a')
+    box.dozes = true
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      let said = await ws.shell('ps -o pid=,args=')
+      expect([DEC.decode(said.stdout).includes('daemon'), DEC.decode(said.stderr)]).toEqual([
+        false,
+        NOTE,
+      ])
+      expect([box.scans, box.connects]).toEqual([0, 1])
+      box.dozing = false
+      said = await ws.shell('ps -o pid=,args=')
+      expect([DEC.decode(said.stdout).includes('daemon'), DEC.decode(said.stderr)]).toEqual([
+        true,
+        '',
+      ])
+      expect(box.scans).toBe(1)
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('wakes the asleep machine kill names', async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      expect((await ws.shell('kill -m a 413')).exitCode).toBe(0)
+      expect(box.scans).toBe(1)
+      expect(box.sent.at(-1)?.[1]).toBe(15)
+    } finally {
+      await ws.close()
+    }
+  })
+})
+
 describe('MachineTable stop', () => {
   it("stops a lapsed host entry's program on its host", async () => {
     const stopped: [number, number][] = []

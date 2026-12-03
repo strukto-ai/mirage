@@ -303,7 +303,7 @@ async def _wait_for(
                 ExecutionNode(command=cmd_str, exit_code=code),
             )
         job = await scanning_while(
-            processes, _wait_first(job_table, candidates)
+            processes, _wait_first(job_table, candidates), candidates
         )
         if var is not None and view is not None:
             await view.set(var, str(named.get(job.id, job.shown_pid)))
@@ -314,7 +314,7 @@ async def _wait_for(
         return stdout, io, node
     if not specs:
         began = job_table.clock.now()
-        await scanning_while(processes, job_table.wait_all(sid))
+        await scanning_while(processes, job_table.wait_all(sid), visible)
         keep = _left_listed(session, visible, began)
         told = _wait_reports(session, job_table)
         await job_table.pop_completed(sid, keep)
@@ -348,7 +348,7 @@ async def _wait_for(
         )
         return job_result(cmd_str, err_text, code)
     finished = [
-        await scanning_while(processes, job_table.wait(job.id, sid))
+        await scanning_while(processes, job_table.wait(job.id, sid), [job])
         for job in picked
     ]
     told = _wait_reports(session, job_table)

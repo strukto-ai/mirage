@@ -136,6 +136,10 @@ class MachineTable:
         self._signaling: defaultdict[str, asyncio.Lock] = defaultdict(
             asyncio.Lock
         )
+        # The scans a run's end asked for (``ended``), and the machines
+        # whose scan has not begun yet, which a later end joins.
+        self._after_runs: set[asyncio.Task[None]] = set()
+        self._owed: set[str] = set()
 
     def hold_handles(self) -> None:
         """Hold every handle for this table's workspace, once it is
@@ -250,12 +254,21 @@ class MachineTable:
         found = await asyncio.gather(*(h.doctor() for h in handles))
         return [each for findings in found for each in findings]
 
-    async def scan(self, processes: ProcessTable, workspace: str) -> None:
+    async def scan(
+        self,
+        processes: ProcessTable,
+        workspace: str,
+        machines: frozenset[str] | None = None,
+        wake: bool = False,
+    ) -> frozenset[str]:
         """Bring ``processes`` in step with what each machine runs now.
 
         A machine is scanned while a run executes there or a process an
         earlier scan found there still shows, and after a run there ends
-        until a scan of it answers, the host likewise. A run's first
+        until a scan of it answers, the host likewise. An asleep machine
+        (``MachineHandle.sleep_state``) is left alone unless a run
+        executes there or ``wake`` is given: its processes stay as last
+        scanned, and so does what it still owes a scan. A run's first
         process is the
         Mirage process the run is, when that process is the program (a
         runtime started it) and still runs, and its machine pid is recorded.
@@ -269,6 +282,13 @@ class MachineTable:
             processes (ProcessTable): the workspace's processes.
             workspace (str): the workspace's id, which each run's tag
                 starts with.
+            machines (frozenset[str] | None): only these machines, by id
+                as ``ps`` shows them; None for every one.
+            wake (bool): scan the machines asked for even when asleep,
+                as a line that names them does.
+
+        Returns:
+            frozenset[str]: the machines left alone as asleep, by id.
         """
         async with self._scanning:
             live = {
@@ -298,6 +318,37 @@ class MachineTable:
                     roots.setdefault(_reached(processes, record.machine), {})[
                         pid.pid
                     ] = (tag, pid.started)
+            reached = (
+                {
+                    str(_reached(processes, MachineName.parse(m)))
+                    for m in machines
+                }
+                if machines is not None
+                else set()
+            )
+            due = [
+                handle
+                for handle in self._handles.values()
+                if handle.executing or str(handle.machine) in machines_to_scan
+            ]
+            held = {
+                str(handle.machine)
+                for handle in due
+                if machines is not None and str(handle.machine) not in machines
+            }
+            asleep = (
+                frozenset()
+                if wake
+                else await _asleep_of(
+                    [
+                        handle
+                        for handle in due
+                        if not handle.executing
+                        and str(handle.machine) not in held
+                    ]
+                )
+            )
+            held |= asleep
             scans: list[
                 tuple[MachineName, Awaitable[list[MachineProcess]]]
             ] = [
@@ -305,22 +356,30 @@ class MachineTable:
                     handle.machine,
                     handle.status(workspace, roots.get(handle.machine, {})),
                 )
-                for handle in self._handles.values()
-                if handle.executing or str(handle.machine) in machines_to_scan
+                for handle in due
+                if str(handle.machine) not in held
             ]
             if self._scan_host is not None:
+                host = str(processes.machine)
                 groups = roots.get(processes.machine, {})
-                if groups or str(processes.machine) in machines_to_scan:
-                    scans.append((processes.machine, self._scan_host(groups)))
+                if groups or host in machines_to_scan:
+                    if machines is None or host in reached:
+                        scans.append(
+                            (processes.machine, self._scan_host(groups))
+                        )
+                    else:
+                        held.add(host)
             found = await asyncio.gather(
                 *(scan for _, scan in scans), return_exceptions=True
             )
-            failed: set[str] = set()
+            # The machines that still owe a scan: those left alone, and
+            # those that did not answer.
+            unanswered: set[str] = set(held)
             finishing: list[ProcessHandle] = []
             for (machine, _), rows in zip(scans, found, strict=True):
                 if isinstance(rows, Exception):
                     logger.debug("%s: scan failed: %s", machine, rows)
-                    failed.add(str(machine))
+                    unanswered.add(str(machine))
                     continue
                 if isinstance(rows, BaseException):
                     raise rows
@@ -330,10 +389,60 @@ class MachineTable:
             self._scanned_after_end = still_scanned | {
                 tag
                 for tag in unscanned
-                if str(_reached(processes, runs[tag].machine)) not in failed
+                if str(_reached(processes, runs[tag].machine))
+                not in unanswered
             }
             if finishing:
                 await asyncio.wait([handle.task for handle in finishing])
+            return asleep
+
+    def ended(
+        self, processes: ProcessTable, workspace: str, record: Process
+    ) -> None:
+        """Scan the machine a run's program ended on once more, soon, in the
+        background: it is awake now, and may fall asleep before the next
+        ``ps`` asks, which would then show nothing of what the run left
+        running there. Only a machine that can fall asleep
+        (``MachineHandle.may_sleep``) and that the run reached is asked;
+        the next scan finds the rest. Runs that end before the scan
+        begins share it.
+
+        Args:
+            processes (ProcessTable): the workspace's processes.
+            workspace (str): the workspace's id.
+            record (Process): the process that ended.
+        """
+        if not record.program:
+            return
+        handle = self.by_id(str(record.machine))
+        if handle is None or not handle.may_sleep or not handle.is_connected:
+            return
+        machine = str(handle.machine)
+        if machine in self._owed:
+            return
+        self._owed.add(machine)
+        task = asyncio.get_running_loop().create_task(
+            self._scan_after_run(processes, workspace, machine)
+        )
+        self._after_runs.add(task)
+        task.add_done_callback(self._after_runs.discard)
+
+    async def _scan_after_run(
+        self, processes: ProcessTable, workspace: str, machine: str
+    ) -> None:
+        """``ended``'s scan of one machine, which leaves it alone if it
+        fell asleep meanwhile.
+
+        Args:
+            processes (ProcessTable): the workspace's processes.
+            workspace (str): the workspace's id.
+            machine (str): the machine, by id.
+        """
+        self._owed.discard(machine)
+        try:
+            await self.scan(processes, workspace, frozenset({machine}))
+        except Exception:
+            logger.debug("%s: scan after a run failed", machine, exc_info=True)
 
     def send(
         self, processes: ProcessTable, handle: ProcessHandle, signum: int
@@ -719,6 +828,9 @@ class MachineTable:
             pause (frozenset[str] | None): the machines to pause, by name.
             destroy (bool): remove the machines Mirage started.
         """
+        for task in list(self._after_runs):
+            task.cancel()
+        await asyncio.gather(*self._after_runs, return_exceptions=True)
         await asyncio.gather(
             *(h.settled() for h in held.values() if h.starts_on_connect)
         )
@@ -833,6 +945,21 @@ def _program_row(
     if known is not None:
         return next((row for row in roots if row.pid == known.pid), None)
     return min(roots, key=lambda row: row.started, default=None)
+
+
+async def _asleep_of(handles: list[MachineHandle]) -> frozenset[str]:
+    """The machines of ``handles`` that are asleep, by id, each asked at
+    once and none reached.
+
+    Args:
+        handles (list[MachineHandle]): the machines.
+    """
+    states = await asyncio.gather(*(h.sleep_state() for h in handles))
+    return frozenset(
+        str(handle.machine)
+        for handle, state in zip(handles, states, strict=True)
+        if state is SleepState.ASLEEP
+    )
 
 
 async def _check(handle: MachineHandle, now: Callable[[], float]) -> Machine:

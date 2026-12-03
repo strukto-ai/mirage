@@ -872,6 +872,19 @@ class MachineHandle:
         return ran.exit_code == 0
 
     @property
+    def may_sleep(self) -> bool:
+        """Whether the machine can fall asleep under the workspace: one a
+        connect starts or resumes (``starts_on_connect``), or one that
+        pauses (``pauses``)."""
+        return self.starts_on_connect or self.pauses
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the handle reaches the machine now, with no connect to
+        make first."""
+        return self._connected
+
+    @property
     def executing(self) -> bool:
         """Whether a run is executing on the machine right now."""
         return self._executing > 0

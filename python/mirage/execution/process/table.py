@@ -110,7 +110,10 @@ class ProcessTable:
         # processes a scan finds there join it, and leave once a scan no
         # longer sees them. The workspace sets it, since it holds the
         # machines.
-        self.scanner: Callable[[], Awaitable[None]] | None = None
+        self.scanner: (
+            Callable[[frozenset[str] | None, bool], Awaitable[frozenset[str]]]
+            | None
+        ) = None
         # Sends a signal to a process that is a program on a machine as
         # ``kill`` sent it, answering whether it ran, or None for a
         # process Mirage stops itself. The workspace sets it.
@@ -360,11 +363,25 @@ class ProcessTable:
                 continue
             child.terminate(signal)
 
-    async def scan(self) -> None:
+    async def scan(
+        self, machines: frozenset[str] | None = None, wake: bool = False
+    ) -> frozenset[str]:
         """Bring the table in step with what each machine runs now
-        (``scanner``), as ``ps`` does before it lists."""
-        if self.scanner is not None:
-            await self.scanner()
+        (``scanner``), as ``ps`` does before it lists. An asleep machine
+        is left alone, its processes as last scanned, unless a run
+        executes there or ``wake`` is given.
+
+        Args:
+            machines (frozenset[str] | None): only these machines, by id
+                as ``ps`` shows them; None for every one.
+            wake (bool): scan the machines asked for even when asleep.
+
+        Returns:
+            frozenset[str]: the machines left alone as asleep, by id.
+        """
+        if self.scanner is None:
+            return frozenset()
+        return await self.scanner(machines, wake)
 
     def pause(self, handle: ProcessHandle) -> None:
         """Hold a process Mirage runs itself, and what it started, at
@@ -588,8 +605,8 @@ class ProcessTable:
 
     async def signal_group(self, group_id: int, signal: int) -> bool:
         """Signal every live runner of a process group, as killpg(2)
-        does. The machines are scanned first, so what a program started
-        there is in the group.
+        does. The machines its members run on are scanned first, asleep
+        or not, so what a program started there is in the group.
 
         Args:
             group_id (int): the group.
@@ -598,7 +615,12 @@ class ProcessTable:
         Returns:
             bool: whether the group had a live runner.
         """
-        await self.scan()
+        await self.scan(
+            self.machines_of(
+                {each.record.pid for each in self._members(group_id)}
+            ),
+            wake=True,
+        )
         members = self._members(group_id)
         await self.signal_members(members, signal)
         return bool(members)
@@ -902,6 +924,18 @@ class ProcessTable:
                 (pid, handle.record) for pid, (_, handle) in self._live.items()
             )
         return [kept[pid] for pid in sorted(kept)]
+
+    def machines_of(self, pids: set[int]) -> frozenset[str]:
+        """The machines the processes of ``pids`` run on, by id.
+
+        Args:
+            pids (set[int]): the processes.
+        """
+        return frozenset(
+            str(record.machine)
+            for record in self.records()
+            if record.pid in pids
+        )
 
     def tree(self, pid: int) -> set[int]:
         """The pid and those of every process under it the table keeps,

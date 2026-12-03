@@ -58,11 +58,42 @@ export function grantsOf(session: SessionState | null): ProcessPermissions {
 /**
  * Wait for `waiting`, looking at the machines every `RUN_WATCH_SECONDS`
  * meanwhile, so a run whose exec stays open ends when its program does.
- * Mirrors Python's `scanning_while`.
+ * Waiting on `jobs` looks only at the machines they run on (`jobMachines`),
+ * asleep or not: a process frozen there never ends. Mirrors Python's
+ * `scanning_while`.
+ *
+ * @param jobs the jobs waited on; null looks at every machine, leaving an asleep one alone.
  */
-export async function scanningWhile<T>(processes: ProcessTable, waiting: Promise<T>): Promise<T> {
-  while (!(await settledWithin(waiting, RUN_WATCH_SECONDS))) await processes.scan()
+export async function scanningWhile<T>(
+  processes: ProcessTable,
+  waiting: Promise<T>,
+  jobs: readonly JobHandle[] | null = null,
+): Promise<T> {
+  while (!(await settledWithin(waiting, RUN_WATCH_SECONDS))) {
+    if (jobs === null) await processes.scan()
+    else await processes.scan(jobMachines(processes, jobs), true)
+  }
   return waiting
+}
+
+/** The machines the processes of `jobs` run on, by id. Mirrors Python's `job_machines`. */
+export function jobMachines(processes: ProcessTable, jobs: readonly JobHandle[]): Set<string> {
+  const pids = new Set<number>()
+  for (const job of jobs) {
+    if (job.process !== null)
+      for (const pid of processes.tree(job.process.record.id.pid)) pids.add(pid)
+  }
+  return processes.machinesOf(pids)
+}
+
+/**
+ * The machines `-m` picks (`namesMachine`), by id as `ps` shows them; null
+ * for no `-m`, which picks every one. Mirrors Python's `named_machines`.
+ */
+export function namedMachines(processes: ProcessTable, name: string | null): Set<string> | null {
+  if (name === null) return null
+  const every = [...(processes.machineNames?.() ?? []), processes.machine.toString()]
+  return new Set(every.filter((machine) => namesMachine(machine, name)))
 }
 
 /**
@@ -96,7 +127,7 @@ export async function machineProcess(
   number: number,
   machine: string | null = null,
 ): Promise<[Process | null, boolean]> {
-  await processes.scan()
+  await processes.scan(namedMachines(processes, machine), machine !== null)
   const found = processes
     .visible(sessionOf(session), grantsOf(session))
     .filter(
@@ -276,7 +307,7 @@ export async function jobOfOperand(
   if (!/^[0-9]+$/.test(spec)) return resolveSpec(jobs, spec, marks)
   const number = Number(spec)
   const onAMachine = number > 0 && number < FIRST_PID
-  if (onAMachine) await processes.scan()
+  if (onAMachine) await processes.scan(namedMachines(processes, machine), machine !== null)
   let [job, ambiguous] = jobWithStage(jobs, number, machine)
   if (job === null && !ambiguous && onAMachine)
     [job, ambiguous] = jobWithMachinePid(jobs, number, machine)

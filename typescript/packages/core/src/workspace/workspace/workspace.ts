@@ -465,7 +465,10 @@ export class Workspace {
       },
       () => this.registry.systemClock?.now() ?? systemNow(),
       (record) => {
+        // A process that ended is traced, and the machine its program ran
+        // on scanned once more while it is awake (`MachineTable.ended`).
         this.observer.traceProcess(record)
+        this.machineTable.ended(this.processTable, this.workspaceId, record)
       },
       (record) => {
         this.jobTable.store.note(record)
@@ -989,7 +992,8 @@ export class Workspace {
   private wireMachines(): void {
     this.jobTable.runStopper = (record, signum) =>
       this.machineTable.stop(this.processTable, record, signum)
-    this.processTable.scanner = () => this.machineTable.scan(this.processTable, this.workspaceId)
+    this.processTable.scanner = (machines, wake) =>
+      this.machineTable.scan(this.processTable, this.workspaceId, machines, wake)
     this.processTable.sender = (handle, signum) =>
       this.machineTable.send(this.processTable, handle, signum)
     this.processTable.machineNames = () => [

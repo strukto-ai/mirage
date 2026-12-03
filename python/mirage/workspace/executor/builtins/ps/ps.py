@@ -45,6 +45,7 @@ from mirage.workspace.executor.builtins.constants import MAX_PID_OPERAND
 from mirage.workspace.executor.builtins.jobspec import (
     grants_of,
     job_result,
+    named_machines,
     on_machine,
     session_of,
 )
@@ -578,7 +579,8 @@ async def handle_ps(
     except ValueError as exc:
         return job_result(cmd_str, f"error: {exc}\n{constants.USAGE}", 1)
     sid = session_of(session)
-    await job_table.processes.scan()
+    named = named_machines(job_table.processes, options.machine)
+    asleep = await job_table.processes.scan(named, wake=named is not None)
     every = options.all or not (options.pids or options.names)
     caller = current_caller()
     runner = caller.process
@@ -627,8 +629,23 @@ async def handle_ps(
         lines.insert(0, _ps_row(keys, [h for _, h in columns]))
     code = 0 if rows else 1
     out = encode_text("\n".join(lines) + "\n") if lines else b""
+    err = encode_text("".join(_asleep_note(m) for m in sorted(asleep)))
     return (
         out,
-        IOResult(exit_code=code),
-        ExecutionNode(command=cmd_str, exit_code=code),
+        IOResult(exit_code=code, stderr=err or None),
+        ExecutionNode(command=cmd_str, exit_code=code, stderr=err),
+    )
+
+
+def _asleep_note(machine: str) -> str:
+    """What ``ps`` says of a machine it left asleep: its rows are as last
+    scanned, and which option scans it.
+
+    Args:
+        machine (str): the machine, by id as ``ps`` shows it.
+    """
+    name = machine.rpartition(":")[2]
+    return (
+        f"ps: {machine}: asleep, rows as last scanned "
+        f"(ps --machine {name} scans it)\n"
     )

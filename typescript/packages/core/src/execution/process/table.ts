@@ -55,7 +55,9 @@ export class ProcessTable {
    * sees them. The workspace sets it, since it holds the machines. Mirrors
    * Python's `scanner`.
    */
-  scanner: (() => Promise<void>) | null = null
+  scanner:
+    | ((machines: ReadonlySet<string> | null, wake: boolean) => Promise<ReadonlySet<string>>)
+    | null = null
   /**
    * Sends a signal to a process that is a program on a machine as `kill`
    * sent it, answering whether it ran, or null for a process Mirage stops
@@ -287,10 +289,20 @@ export class ProcessTable {
 
   /**
    * Bring the table in step with what each machine runs now (`scanner`), as
-   * `ps` does before it lists. Mirrors Python's `scan`.
+   * `ps` does before it lists. An asleep machine is left alone, its
+   * processes as last scanned, unless a run executes there or `wake` is
+   * given. Mirrors Python's `scan`.
+   *
+   * @param machines only these machines, by id as `ps` shows them; null for every one.
+   * @param wake scan the machines asked for even when asleep.
+   * @returns the machines left alone as asleep, by id.
    */
-  async scan(): Promise<void> {
-    if (this.scanner !== null) await this.scanner()
+  async scan(
+    machines: ReadonlySet<string> | null = null,
+    wake = false,
+  ): Promise<ReadonlySet<string>> {
+    if (this.scanner === null) return new Set()
+    return this.scanner(machines, wake)
   }
 
   /**
@@ -496,12 +508,15 @@ export class ProcessTable {
 
   /**
    * Signal every live runner of a process group, as killpg(2) does. The
-   * machines are scanned first, so what a program started there is in the
-   * group. Returns whether the group had a live runner. Mirrors Python's
-   * signal_group.
+   * machines its members run on are scanned first, asleep or not, so what a
+   * program started there is in the group. Returns whether the group had a
+   * live runner. Mirrors Python's signal_group.
    */
   async signalGroup(groupId: number, signal: number): Promise<boolean> {
-    await this.scan()
+    await this.scan(
+      this.machinesOf(new Set(this.members(groupId).map((each) => each.record.id.pid))),
+      true,
+    )
     const members = this.members(groupId)
     await this.signalMembers(members, signal)
     return members.length > 0
@@ -730,6 +745,15 @@ export class ProcessTable {
     const kept = new Map([...this.history].map(([pid, { record }]) => [pid, record]))
     for (const [pid, { handle }] of this.runners) kept.set(pid, handle.record)
     return [...kept.entries()].sort(([a], [b]) => a - b).map(([, record]) => record)
+  }
+
+  /** The machines the processes of `pids` run on, by id. Mirrors Python's `machines_of`. */
+  machinesOf(pids: ReadonlySet<number>): Set<string> {
+    return new Set(
+      this.records()
+        .filter((record) => pids.has(record.id.pid))
+        .map((record) => record.machine.toString()),
+    )
   }
 
   /**

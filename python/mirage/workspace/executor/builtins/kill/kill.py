@@ -40,6 +40,7 @@ from mirage.workspace.executor.builtins.jobspec import (
     job_of_spec,
     job_result,
     machine_process,
+    named_machines,
     on_machine,
     session_of,
 )
@@ -227,7 +228,7 @@ async def handle_kill(
             group_machine = leader.machine if leader is not None else None
             refusal = f"({operand}) - No such process"
         elif pid is not None and pid > 0 and machine is not None:
-            await processes.scan()
+            await processes.scan(named_machines(processes, machine), wake=True)
             if not any(
                 info.pid == pid and on_machine(info, machine)
                 for info in processes.visible(sid, grants_of(session))
@@ -346,7 +347,15 @@ async def _kill_group(
         return False
     if signal == 0:
         return True
-    await processes.scan()
+    await processes.scan(
+        processes.machines_of(
+            {
+                member.record.pid
+                for member in processes.group(group, sid, granted) or []
+            }
+        ),
+        wake=True,
+    )
     await processes.signal_members(
         [
             member

@@ -510,7 +510,7 @@ class Workspace:
                 if self._registry.system_clock is None
                 else self._registry.system_clock.now()
             ),
-            ended=lambda record: self.observer.trace_process(record),
+            ended=self._process_ended,
             note=stores.execution.note,
         )
         self.process_table.ceiling = self._registry.ceilings.max_processes
@@ -934,14 +934,28 @@ class Workspace:
             store=NULL_INDEX,
         )
 
+    def _process_ended(self, record: Process) -> None:
+        """Trace a process that ended, and scan the machine its program
+        ran on once more while it is awake (``MachineTable.ended``).
+
+        Args:
+            record (Process): the process.
+        """
+        self.observer.trace_process(record)
+        self.machine_table.ended(
+            self.process_table, self._workspace_id, record
+        )
+
     def _wire_machines(self) -> None:
         """Send what the job and process tables do to a machine through
         the machine table."""
         self.job_table.run_stopper = lambda record, signum: (
             self.machine_table.stop(self.process_table, record, signum)
         )
-        self.process_table.scanner = lambda: self.machine_table.scan(
-            self.process_table, self._workspace_id
+        self.process_table.scanner = lambda machines, wake: (
+            self.machine_table.scan(
+                self.process_table, self._workspace_id, machines, wake
+            )
         )
         self.process_table.sender = lambda handle, signum: (
             self.machine_table.send(self.process_table, handle, signum)

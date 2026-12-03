@@ -31,6 +31,7 @@ import {
   jobOfSpec,
   jobResult,
   machineProcess,
+  namedMachines,
   onMachine,
   sessionOf,
   type JobMarks,
@@ -187,7 +188,7 @@ export async function handleKill(
       groupMachine = leader?.machine ?? null
       refusal = `(${operand}) - No such process`
     } else if (pid !== null && pid > 0 && machine !== null) {
-      await processes.scan()
+      await processes.scan(namedMachines(processes, machine), true)
       const target = pid
       const wanted = machine
       const seen = processes.visible(sid, grantsOf(session))
@@ -290,7 +291,12 @@ async function killGroup(
   const granted = grantsOf(session)
   if (processes.group(group, sid, granted) === null) return false
   if (signal === 0) return true
-  await processes.scan()
+  await processes.scan(
+    processes.machinesOf(
+      new Set((processes.group(group, sid, granted) ?? []).map((member) => member.record.id.pid)),
+    ),
+    true,
+  )
   await processes.signalMembers(
     (processes.group(group, sid, granted) ?? []).filter(
       (member) => machine === null || member.record.machine.toString() === machine.toString(),
