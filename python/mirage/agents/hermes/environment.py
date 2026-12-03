@@ -25,6 +25,7 @@ from tools.environments.base import BaseEnvironment
 from mirage.agents.hermes.ask import APPROVED, HermesAsk, standing
 from mirage.agents.hermes.constants import SESSION_PREFIX
 from mirage.agents.hermes.credentials import SCOPE
+from mirage.policy.errors import PolicyDenied
 from mirage.shell.errors import ReadonlyVariableError
 from mirage.shell.variable import VarAttr
 from mirage.utils.abort import MirageAbortError
@@ -113,9 +114,10 @@ async def mirror(target: SessionState, source: SessionState) -> None:
             else:
                 await view.set(name, value)
                 await view.mark(name, VarAttr.EXPORT, True)
-        except ReadonlyVariableError as exc:
+        except (ReadonlyVariableError, PolicyDenied) as exc:
             logger.debug("%s keeps its value: %r", name, exc)
     target.functions = dict(source.functions)
+    target._function_sites = dict(source._function_sites)
     target.readonly_functions = set(source.readonly_functions)
     target.exported_functions = set(source.exported_functions)
     target.aliases = dict(source.aliases)

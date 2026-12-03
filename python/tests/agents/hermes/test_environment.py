@@ -115,17 +115,28 @@ def test_an_alias_carries_to_the_next_command(env):
     assert env.execute("greet")["output"].strip() == "hi"
 
 
+def beside_a_busy_command(env: MirageEnvironment, command: str) -> str:
+    busy = env._run_bash("echo ready; until [ -e /tmp/free ]; do :; done")
+    assert busy.stdout.readline().strip() == "ready"
+    try:
+        return env.execute(command)["output"].strip()
+    finally:
+        env.execute("touch /tmp/free")
+        busy.wait(10)
+        env.execute("rm /tmp/free")
+
+
 def test_a_command_beside_a_running_one_sees_the_task_exports(env):
     for line, value in (("export A=1", "1"), ("A=2", "2"), ("unset A", "")):
         assert env.execute(line)["returncode"] == 0
-        busy = env._run_bash("echo ready; until [ -e /tmp/free ]; do :; done")
-        assert busy.stdout.readline().strip() == "ready"
-        try:
-            assert env.execute("echo $A")["output"].strip() == value
-        finally:
-            env.execute("touch /tmp/free")
-            busy.wait(10)
-            env.execute("rm /tmp/free")
+        assert beside_a_busy_command(env, "echo $A") == value
+
+
+def test_a_function_beside_a_running_one_keeps_its_aliases(env):
+    define = "alias ll='echo old'\nf() { ll; }\nalias ll='echo new'"
+    assert env.execute(define)["returncode"] == 0
+    assert env.execute("f")["output"].strip() == "old"
+    assert beside_a_busy_command(env, "f") == "old"
 
 
 def test_exit_code_is_returncode(env):
