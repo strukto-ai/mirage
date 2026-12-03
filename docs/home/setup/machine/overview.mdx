@@ -92,10 +92,10 @@ another machine capturing it exits 126.
   in Mirage even when named.
 - `@external` does not take `python`, `python3`, `node` or `js`: Mirage has
   those itself and gives them to the Python or JavaScript machine in the list.
-  Name them, or `@python` or `@js`, to send them somewhere else. On a
-  provider whose `captures` is only `@external`, `python3` exits 127,
-  `command not found`, even when the machine has one installed; add
-  `@python` (or `@js` for `node`) to run it there. A tool such
+  Name them, or `@python` or `@js`, to send them somewhere else. When no
+  machine in the list takes `@python`, `python3` exits 127, `command not
+  found`, even on a provider that has one installed; add `@python` to that
+  provider's `captures` (or `@js` for `node`) to run it there. A tool such
   as `pip` is an ordinary program: capture it on the same machine when
   packages must land there, as in `captures: ["@python", "pip", "pip3"]`.
 - Monty, WASI, Pyodide and QuickJS take only their own interpreter's
