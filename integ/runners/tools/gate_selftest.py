@@ -2258,7 +2258,7 @@ if os.environ.get("INTEG_RUNTIME_HELPER") == "1":
     )
     (root / f"{host}.helped").touch()
     sys.exit(1 if os.environ["FAIL_DRIVER"] == "helper" else 0)
-shared = set(suites) & {"backend/mongodb", "sandbox/mounts"}
+shared = set(suites) & {"backend/mongodb", "sandbox/mounts", "sandbox/asleep"}
 serial = host == "typescript" and bool(shared)
 name = suites[0].replace("/", "-") if serial and len(suites) == 1 else host
 (root / f"{name}-{os.getpid()}-{time.time_ns()}.json").write_text(
@@ -2370,8 +2370,10 @@ def selftest_runtime_helpers() -> None:
 def selftest_runtime_parallel() -> None:
     """Run the CI driver against barriers and deliberate host failures."""
     driver = ROOT / "runtime" / "parallel.sh"
-    mixed = "write/append backend/mongodb sandbox/mounts path/stat"
-    shared = {"backend/mongodb", "sandbox/mounts"}
+    mixed = (
+        "write/append backend/mongodb sandbox/mounts sandbox/asleep path/stat"
+    )
+    shared = {"backend/mongodb", "sandbox/mounts", "sandbox/asleep"}
     for suites, failing in (
         (mixed, ""),
         (mixed, "python"),
@@ -2380,6 +2382,8 @@ def selftest_runtime_parallel() -> None:
         (mixed, "sandbox-mounts"),
         ("backend/mongodb", ""),
         ("sandbox/mounts", ""),
+        ("sandbox/asleep", ""),
+        (mixed, "sandbox-asleep"),
         ("backend/mongodb sandbox/mounts", "backend-mongodb"),
         ("write/append path/stat", ""),
     ):

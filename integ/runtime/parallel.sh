@@ -9,26 +9,28 @@ claims="${RUNNER_TEMP:-/tmp}/integ-runtime-claims"
 
 # Sandbox mounts serve fixed paths over sshfs in the one Docker
 # container, which the CLI runner's step uses meanwhile, and a machine
-# refuses a second server for a path. Python's run of that suite waits
-# for the CLI step to finish.
+# refuses a second server for a path; sandbox/asleep pauses that
+# container. Python's run of those suites waits for the CLI step to
+# finish.
 python_driver='
   suites=()
   for suite in $SUITES; do
     case "$suite" in
-      sandbox/mounts) ;;
+      sandbox/mounts|sandbox/asleep) ;;
       *) suites+=("$suite") ;;
     esac
   done
   if [ "${#suites[@]}" -gt 0 ]; then
     ./python/.venv/bin/python integ/runtime/run.py "${suites[@]}"
   fi'
-# MongoDB reseeds a shared database, and sandbox mounts go one host at
-# a time. Defer those suites until Python exits.
+# MongoDB reseeds a shared database, and the suites that change the
+# sandbox container go one host at a time. Defer those suites until
+# Python exits.
 typescript_driver='
   suites=()
   for suite in $SUITES; do
     case "$suite" in
-      backend/mongodb|sandbox/mounts) ;;
+      backend/mongodb|sandbox/mounts|sandbox/asleep) ;;
       *) suites+=("$suite") ;;
     esac
   done
@@ -71,13 +73,15 @@ case "${1:-}" in
       integ/scripts/background.sh wait "$helper" || status=1
     done
     for suite in $SUITES; do
-      if [ "$suite" = sandbox/mounts ]; then
-        ./python/.venv/bin/python integ/runtime/run.py "$suite" || status=1
-      fi
+      case "$suite" in
+        sandbox/mounts|sandbox/asleep)
+          ./python/.venv/bin/python integ/runtime/run.py "$suite" || status=1
+          ;;
+      esac
     done
     for suite in $SUITES; do
       case "$suite" in
-        backend/mongodb|sandbox/mounts)
+        backend/mongodb|sandbox/mounts|sandbox/asleep)
           (cd integ && pnpm exec tsx runtime/run.ts "$suite") || status=1
           ;;
       esac
