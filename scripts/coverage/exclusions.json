@@ -4,8 +4,8 @@
     "runtime/js/quickjs": "QuickJS is left out of the target for now. Its tests need the downloaded QuickJS build and run in the runtime job, which measures nothing.",
     "runtime/python/wasi": "CPython on Wasmtime needs the downloaded WASI build; its tests run in the runtime job next to QuickJS's, which measures nothing.",
     "agents/hermes": "Its tests run in hermes' own locked environment (the runtime job's hermes step), not in this one.",
-    "agents/antigravity": "Google's Antigravity SDK is in no extra and no job installs it, so its tests always skip.",
-    "environments/openenv": "OpenEnv is in no extra and no job installs it, so its tests always skip."
+    "agents/antigravity": "Its tests run in a venv with Google's Antigravity SDK (the runtime job's OpenEnv and Antigravity step), not in this one.",
+    "environments/openenv": "Its tests run in a venv with OpenEnv (the runtime job's OpenEnv and Antigravity step), not in this one."
   },
   "typescript": {
     "fuse": "Mounts through the kernel's FUSE driver, which a unit test does not load; the FUSE integ battery runs it in Linux docker.",
