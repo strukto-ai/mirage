@@ -35,11 +35,15 @@ import { MachineTable } from './table.ts'
 import type { MachineProcess } from './types.ts'
 
 const startWait = vi.hoisted(() => ({ seconds: 10 }))
+const watch = vi.hoisted(() => ({ seconds: 2 }))
 
 vi.mock('../../machine/constants.ts', async (importOriginal) => ({
   ...(await importOriginal<typeof machineConstants>()),
   get RUN_START_WAIT_SECONDS() {
     return startWait.seconds
+  },
+  get RUN_WATCH_SECONDS() {
+    return watch.seconds
   },
 }))
 
@@ -539,7 +543,122 @@ describe('MachineTable scan of an asleep machine', () => {
       await ws.close()
     }
   })
+
+  it('leaves an asleep machine alone for jobs and pgrep', async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      await ws.shell('jobs')
+      const said = await ws.shell('pgrep daemon')
+      expect([DEC.decode(said.stdout), said.exitCode]).toEqual(['413\n', 0])
+      expect([box.scans, box.connects]).toEqual([0, 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('wakes the asleep machine a group signal reaches', async () => {
+    const box = new Dozer('a')
+    const ws = sleepers({ a: box })
+    try {
+      expect((await ws.shell('train 1')).exitCode).toBe(0)
+      await dozed(box)
+      const found = ws.processTable.records().find((record) => record.machinePid !== null)
+      expect(await ws.processTable.signalGroup(found?.group ?? 0, 15)).toBe(true)
+      expect(box.scans).toBe(1)
+      expect(box.sent.map(([target, signum]) => [(target as MachinePid).pid, signum])).toEqual([
+        [413, 15],
+      ])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('scans a machine a run executes on though it says asleep', async () => {
+    const box = new Drowsy('a')
+    const ws = sleepers({ a: box })
+    try {
+      await ws.shell('train 1 &')
+      await started(box)
+      box.dozing = true
+      box.scans = 0
+      const said = await ws.shell('ps -o pid=,args=')
+      expect(DEC.decode(said.stdout)).toContain('train 2')
+      expect([DEC.decode(said.stderr), box.scans]).toEqual(['', 1])
+    } finally {
+      box.finish()
+      await ws.close()
+    }
+  })
+
+  it('leaves unscanned a machine ps --machine does not name', async () => {
+    const a = new Drowsy('a')
+    const b = new Drowsy('b', 512)
+    const ws = sleepers({ a, b })
+    try {
+      await ws.shell('train 1 &')
+      await ws.shell('train 1 &', { machine: 'b' })
+      await started(a)
+      await started(b)
+      a.scans = b.scans = 0
+      await ws.shell('ps --machine a')
+      expect([a.scans, b.scans]).toEqual([1, 0])
+      await ws.shell('ps')
+      expect([a.scans, b.scans]).toEqual([2, 1])
+    } finally {
+      a.finish()
+      b.finish()
+      await ws.close()
+    }
+  })
+
+  it('looks only at the machines the jobs wait waits on run on', async () => {
+    watch.seconds = 0.01
+    const a = new Drowsy('a')
+    const b = new Drowsy('b', 512)
+    const ws = sleepers({ a, b })
+    try {
+      await ws.shell('train 1 &')
+      await ws.shell('train 1 &', { machine: 'b' })
+      await started(a)
+      await started(b)
+      a.scans = b.scans = 0
+      const waiting = ws.shell('wait %1')
+      const deadline = Date.now() + 5000
+      while (a.scans < 2 && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      a.finish()
+      expect((await waiting).exitCode).toBe(143)
+      expect(b.scans).toBe(0)
+    } finally {
+      watch.seconds = 2
+      a.finish()
+      b.finish()
+      await ws.close()
+    }
+  })
 })
+
+/**
+ * A box whose runs sleep until a TERM reaches them, that starts on connect and
+ * says it is asleep when told (`dozing`); it counts each scan.
+ */
+class Drowsy extends Sleeper {
+  override readonly startsOnConnect = true
+  dozing = false
+  scans = 0
+
+  protected override resumes(): boolean {
+    return this.dozing
+  }
+
+  override status(workspace: string): Promise<MachineProcess[]> {
+    this.scans += 1
+    return super.status(workspace)
+  }
+}
 
 describe('MachineTable stop', () => {
   it("stops a lapsed host entry's program on its host", async () => {

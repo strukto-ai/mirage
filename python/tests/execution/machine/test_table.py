@@ -39,6 +39,7 @@ from mirage.machine.handle import MachineHandle
 from mirage.runtime.types import RunAnswer, RunResult
 from mirage.types import MountMode
 from mirage.vfs.ram import RAMVFS
+from mirage.workspace.executor.builtins import jobspec
 
 
 def _tag(argv):
@@ -558,6 +559,119 @@ async def test_kill_wakes_the_asleep_machine_it_names():
         assert box.scans == 1
         assert box.sent[-1][1] == 15
     finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_jobs_and_pgrep_leave_an_asleep_machine_alone():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        await ws.shell("jobs")
+        said = await ws.shell("pgrep daemon")
+        assert (said.stdout, said.exit_code) == (b"413\n", 0)
+        assert (box.scans, box.connects) == (0, 0)
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_group_signal_wakes_the_asleep_machine_its_members_run_on():
+    box = _Dozer("a")
+    ws = _sleepers(a=box)
+    try:
+        assert (await ws.shell("train 1")).exit_code == 0
+        await _dozed(box)
+        found = next(
+            p for p in ws.process_table.records() if p.machine_pid is not None
+        )
+        assert await ws.process_table.signal_group(found.group, 15)
+        assert box.scans == 1
+        assert box.sent == [(MachinePid(413, 101.0), 15)]
+    finally:
+        await ws.close()
+
+
+class _Drowsy(_Sleeper):
+    """A box whose runs sleep until a TERM reaches them, that starts on
+    connect and says it is asleep when told (``dozing``); it counts each
+    scan."""
+
+    starts_on_connect = True
+
+    def __init__(self, name: str, base: int = 412) -> None:
+        super().__init__(name, base)
+        self.dozing = False
+        self.scans = 0
+
+    def _resumes(self) -> bool:
+        return self.dozing
+
+    async def status(self, workspace, roots=None):
+        self.scans += 1
+        return await super().status(workspace, roots)
+
+
+@pytest.mark.asyncio
+async def test_ps_scans_a_machine_a_run_executes_on_though_it_says_asleep():
+    box = _Drowsy("a")
+    ws = _sleepers(a=box)
+    try:
+        await ws.shell("train 1 &")
+        await _started(box)
+        box.dozing = True
+        box.scans = 0
+        said = await ws.shell("ps -o pid=,args=")
+        assert b"train 2" in said.stdout
+        assert (said.stderr, box.scans) == (None, 1)
+    finally:
+        box.ended.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_ps_naming_one_machine_leaves_another_unscanned():
+    a, b = _Drowsy("a"), _Drowsy("b", base=512)
+    ws = _sleepers(a=a, b=b)
+    try:
+        await ws.shell("train 1 &")
+        await ws.shell("train 1 &", machine="b")
+        await _started(a)
+        await _started(b)
+        a.scans = b.scans = 0
+        await ws.shell("ps --machine a")
+        assert (a.scans, b.scans) == (1, 0)
+        await ws.shell("ps")
+        assert (a.scans, b.scans) == (2, 1)
+    finally:
+        a.ended.set()
+        b.ended.set()
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_wait_looks_only_at_the_machines_its_jobs_run_on(monkeypatch):
+    monkeypatch.setattr(jobspec, "RUN_WATCH_SECONDS", 0.01)
+    a, b = _Drowsy("a"), _Drowsy("b", base=512)
+    ws = _sleepers(a=a, b=b)
+    try:
+        await ws.shell("train 1 &")
+        await ws.shell("train 1 &", machine="b")
+        await _started(a)
+        await _started(b)
+        a.scans = b.scans = 0
+        waiting = asyncio.create_task(ws.shell("wait %1"))
+        async with asyncio.timeout(5):
+            while a.scans < 2:
+                await asyncio.sleep(0.01)
+        a.ended.set()
+        assert (await waiting).exit_code == 143
+        assert b.scans == 0
+    finally:
+        a.ended.set()
+        b.ended.set()
         await ws.close()
 
 

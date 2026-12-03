@@ -75,6 +75,7 @@ export class MachineTable {
   // has not begun yet, which a later end joins.
   private readonly afterRuns = new Set<Promise<void>>()
   private readonly owed = new Set<string>()
+  private closing = false
   // One signal at a time on each machine, in the order they were asked
   // for, so a parent hears it before its children.
   private readonly signaling = new Map<string, Promise<void>>()
@@ -342,7 +343,7 @@ export class MachineTable {
    * @param record the process that ended.
    */
   ended(processes: ProcessTable, workspace: string, record: Process): void {
-    if (!record.program) return
+    if (this.closing || !record.program) return
     const handle = this.byId(record.machine.toString())
     if (handle?.maySleep !== true || !handle.isConnected) return
     const machine = handle.machine.toString()
@@ -639,6 +640,7 @@ export class MachineTable {
    * @param destroy remove the machines Mirage started rather than pause them.
    */
   async close(pause: ReadonlySet<string> | null = null, destroy = false): Promise<void> {
+    this.closing = true
     await Promise.allSettled([...this.afterRuns])
     const held = [...this.byName].filter(([, handle]) => HOLDERS.get(handle) === this)
     // A machine a connect is still starting is waited for, so it counts as

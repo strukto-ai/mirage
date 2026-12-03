@@ -140,6 +140,7 @@ class MachineTable:
         # whose scan has not begun yet, which a later end joins.
         self._after_runs: set[asyncio.Task[None]] = set()
         self._owed: set[str] = set()
+        self._closing = False
 
     def hold_handles(self) -> None:
         """Hold every handle for this table's workspace, once it is
@@ -425,7 +426,7 @@ class MachineTable:
             workspace (str): the workspace's id.
             record (Process): the process that ended.
         """
-        if not record.program:
+        if self._closing or not record.program:
             return
         handle = self.by_id(str(record.machine))
         if handle is None or not handle.may_sleep or not handle.is_connected:
@@ -841,6 +842,7 @@ class MachineTable:
             pause (frozenset[str] | None): the machines to pause, by name.
             destroy (bool): remove the machines Mirage started.
         """
+        self._closing = True
         for task in list(self._after_runs):
             task.cancel()
         await asyncio.gather(*self._after_runs, return_exceptions=True)
