@@ -93,9 +93,10 @@ another machine capturing it exits 126.
 - `@external` does not take `python`, `python3`, `node` or `js`: Mirage has
   those itself and gives them to the Python or JavaScript machine in the list.
   Name them, or `@python` or `@js`, to send them somewhere else. When no
-  machine in the list takes `@python`, `python3` exits 127, `command not
-  found`, even on a provider that has one installed; add `@python` to that
-  provider's `captures` (or `@js` for `node`) to run it there. A tool such
+  machine in the list takes `python3`, by name or through `@python`, it
+  exits 127, `command not found`, even on a provider that has one
+  installed; add `@python` to that provider's `captures` (or `@js` for
+  `node`) to run it there. A tool such
   as `pip` is an ordinary program: capture it on the same machine when
   packages must land there, as in `captures: ["@python", "pip", "pip3"]`.
 - Monty, WASI, Pyodide and QuickJS take only their own interpreter's
@@ -128,11 +129,11 @@ another machine capturing it exits 126.
 - `captures` only places programs. To limit what a session may run at all,
   use its profile's `commands`; see
   [Command rules](/home/configuration/session#command-rules).
-- `which`, `type`, `command -v` and `hash` ask the machine that would run
-  a name Mirage does not have, and report what that machine finds:
-  `which ffmpeg` prints the machine's `/usr/bin/ffmpeg`. A name the machine
-  lacks is not found, exit 1. `hash` leaves such a name out of its table,
-  since the machine searches its own `PATH` each time it runs.
+- `which`, `type` and `command -v` ask the machine that would run a name
+  Mirage does not have: `which ffmpeg` prints the machine's
+  `/usr/bin/ffmpeg`, and a name the machine lacks is not found, exit 1.
+  `hash` remembers only the programs Mirage finds, so `hash ffmpeg` exits 1;
+  use `command -v ffmpeg` to check for a machine's program.
 - Globs expand against the workspace first (`python3 job.py *.csv` runs
   `python3 job.py a.csv b.csv`), and permission rules judge that argv.
 
