@@ -35,6 +35,7 @@ import {
   policyDenied,
   decisionOf,
   renderCommandDeny,
+  resolveLimit,
   Scope,
 } from '../../policy/index.ts'
 import { callOf } from '../../policy/decisions.ts'
@@ -49,6 +50,7 @@ import { encodeText } from '../../shell/bytes.ts'
 import { getParts, getRedirects, getText, literalWord } from '../../shell/helpers.ts'
 import type { Redirect, TSNodeLike } from '../../shell/types.ts'
 import { NodeType, RedirectKind } from '../../shell/types.ts'
+import { SIGPIPE } from '../../shell/constants.ts'
 import { shellVoice } from '../../shell/voice.ts'
 import { Follow, PathSpec, type LineFacts, type PolicyDecision } from '../../types.ts'
 import { makeAbortError } from '../../utils/abort.ts'
@@ -62,6 +64,7 @@ import { followPaths } from '../executor/builtins/links/links.ts'
 import { contextWords, linePaths, readLine } from '../executor/command/reading.ts'
 import { reachesService } from '../executor/command/cli.ts'
 import type { LineReading } from '../executor/command/types.ts'
+import { ignoredSignals } from '../executor/traps.ts'
 import {
   CWD_DEFAULT_RAW,
   defaultCwdOperand,
@@ -801,9 +804,11 @@ export async function admitTest(
  * Whether a command the shell runs itself inside a loop (a test, or `echo`,
  * `printf`, `:`, `true`, `false`) takes the command path whatever the gate
  * says: the session holds an alias, which may rewrite it, an `exec` bound its
- * stdout, where a write goes through the bound descriptor, the builtin does
- * not answer to the name where the line is placed, a machine is named for it,
- * or a post method watches a command's run. Mirrors Python's
+ * stdout, where a write goes through the bound descriptor, a limit caps its
+ * output, which the command path applies (`guardIO`), the shell ignores PIPE,
+ * where a write to a closed pipe fails the command rather than the shell, the
+ * builtin does not answer to the name where the line is placed, a machine is
+ * named for it, or a post method watches a command's run. Mirrors Python's
  * loop_command_held.
  */
 export async function loopCommandHeld(
@@ -815,6 +820,11 @@ export async function loopCommandHeld(
   if (Object.keys(session.aliasView ?? session.aliases).length > 0 || session.aliasMarks.size > 0)
     return true
   if (session.execStdout !== null) return true
+  if (session.terminalOutput) {
+    const limit = resolveLimit(name, [], null, null, registry.commandLimits, session.commandLimits)
+    if (limit !== null && (limit.maxLines !== null || limit.maxBytes !== null)) return true
+  }
+  if (ignoredSignals(session).has(SIGPIPE)) return true
   if ((routing?.machine ?? null) !== null) return true
   if (lookup(name, session, registry, routing) !== Consumer.SESSION) return true
   const policies = registry.policies

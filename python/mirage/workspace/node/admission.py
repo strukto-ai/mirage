@@ -41,6 +41,7 @@ from mirage.policy import (
     decision_of,
     policy_denied,
     render_command_deny,
+    resolve_limit,
 )
 from mirage.policy.builtin.permissions import PermissionsPolicy
 from mirage.policy.decisions import call_of
@@ -57,6 +58,7 @@ from mirage.policy.types import CommandNode
 from mirage.rs.policy import Encoded
 from mirage.runtime.types import RouteDecision, RuntimeIdentity
 from mirage.shell.bytes import encode_text
+from mirage.shell.constants import SIGPIPE
 from mirage.shell.helpers import (
     get_parts,
     get_redirects,
@@ -93,6 +95,7 @@ from mirage.workspace.executor.command.routing import (
     routed_operands,
 )
 from mirage.workspace.executor.command.types import LineReading
+from mirage.workspace.executor.traps import ignored_signals
 from mirage.workspace.expand.classify import classify_parts
 from mirage.workspace.expand.classify.path import classify_bare_path
 from mirage.workspace.expand.spec_hints import (
@@ -1102,9 +1105,11 @@ async def loop_command_held(
     ``echo``, ``printf``, ``:``, ``true``, ``false``) takes the command
     path whatever the gate says: the session holds an alias, which may
     rewrite it, an ``exec`` bound its stdout, where a write goes through
-    the bound descriptor, the builtin does not answer to the name where
-    the line is placed, a machine is named for it, or a post method
-    watches a command's run.
+    the bound descriptor, a limit caps its output, which the command
+    path applies (``guard_io``), the shell ignores PIPE, where a write
+    to a closed pipe fails the command rather than the shell, the
+    builtin does not answer to the name where the line is placed, a
+    machine is named for it, or a post method watches a command's run.
 
     Args:
         name (str): the command's name.
@@ -1116,6 +1121,18 @@ async def loop_command_held(
     if session.aliases or session._alias_view or session._alias_marks:
         return True
     if session.exec_stdout is not None:
+        return True
+    if session.terminal_output:
+        limit = resolve_limit(
+            name,
+            workspace_limits=registry.command_limits,
+            profile_limits=session.command_limits,
+        )
+        if limit is not None and (
+            limit.max_lines is not None or limit.max_bytes is not None
+        ):
+            return True
+    if SIGPIPE in ignored_signals(session):
         return True
     if routing is not None and routing.machine is not None:
         return True

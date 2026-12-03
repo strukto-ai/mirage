@@ -424,7 +424,8 @@ pub fn echo(words: &[Vec<u8>]) -> Option<Vec<u8>> {
 /// escape but `\n`, `\t` and `\\`, and each argument `%d` takes is an
 /// integer spelled as it prints: the format again while arguments remain,
 /// a missing argument empty, or 0. None for any other format, which the
-/// host's builtin reads, or for output past `room`.
+/// host's builtin reads, or for output past `room`, found before it is
+/// all made.
 pub fn printf(words: &[Vec<u8>], room: usize) -> Option<Vec<u8>> {
     let (format, mut arguments) = words.split_first()?;
     let mut out = Vec::new();
@@ -432,6 +433,9 @@ pub fn printf(words: &[Vec<u8>], room: usize) -> Option<Vec<u8>> {
         let mut took = false;
         let mut at = 0;
         while let Some(&byte) = format.get(at) {
+            if out.len() > room {
+                return None;
+            }
             at += 1;
             match byte {
                 b'\\' => {
@@ -456,7 +460,13 @@ pub fn printf(words: &[Vec<u8>], room: usize) -> Option<Vec<u8>> {
                     });
                     took |= argument.is_some();
                     match (kind, argument) {
-                        (b's', argument) => out.extend_from_slice(argument.unwrap_or_default()),
+                        (b's', argument) => {
+                            let argument = argument.unwrap_or_default();
+                            if out.len() + argument.len() > room {
+                                return None;
+                            }
+                            out.extend_from_slice(argument);
+                        }
                         (b'd', None) => out.push(b'0'),
                         (b'd', Some(argument)) if spelled_as_printed(argument) => {
                             out.extend_from_slice(argument);
@@ -652,6 +662,8 @@ mod tests {
             &[b"\\a"],
             &[b"%"],
             &[b"\\"],
+            &[&[b'a'; 65][..]],
+            &[b"%s", &[b'a'; 65]],
             &[
                 b"%s",
                 b"0123456789",

@@ -526,6 +526,45 @@
         "stdout": "1-1|x-0|%\n2-2|x-0|%\n0\n7\n1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_write_a_shell_ignoring_pipe_fails_each_echo_and_the_loop_goes_on",
+      "seq": 502739,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "trap '' PIPE; { sleep 0.2; for i in 1 2 3; do echo y; done; } | true; echo \"${PIPESTATUS[*]}\"; trap - PIPE",
+      "expect": {
+        "exit": 0,
+        "stdout": "1 0\n",
+        "stderr": "bash: line 1: echo: write error: Broken pipe\nbash: line 1: echo: write error: Broken pipe\nbash: line 1: echo: write error: Broken pipe\n"
+      }
     }
   ]
 }

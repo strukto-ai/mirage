@@ -29,7 +29,7 @@ import { LINE_EXECUTOR, type LineExecutorMixin } from '../../runtime/mixin.ts'
 import type { OutputFn, RunResult } from '../../runtime/types.ts'
 import { trees } from '../../test-utils.ts'
 import { parse } from '../../shell/parse/parse.ts'
-import { MountMode, type PathSpec } from '../../types.ts'
+import { Limit, MountMode, type PathSpec } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { classifyParts } from '../expand/classify/parts.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -1256,14 +1256,19 @@ describe("a loop's test", () => {
 
   it('is held for the command path where it must run it', async () => {
     // A function shadowing the name, a post method watching a command's run,
-    // a machine named for the line and a stdout an `exec` bound each take the
-    // command path, whatever the gate would say.
+    // a machine named for the line, a stdout an `exec` bound, a limit on the
+    // command's output and a shell ignoring PIPE each take the command path,
+    // whatever the gate would say.
     const w = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.WRITE })
     const watched = new Workspace(
       { '/data': new RAMVFS() },
       { mode: MountMode.WRITE, policies: [{ postCommand: () => null }] },
     )
-    open.push(w, watched)
+    const capped = new Workspace(
+      { '/data': new RAMVFS() },
+      { mode: MountMode.WRITE, commandLimits: { printf: new Limit({ maxBytes: 4 }) } },
+    )
+    open.push(w, watched, capped)
     const session = w.sessionManager.get(w.sessionManager.defaultId)
     for (const name of ['[', 'test', 'echo', 'printf', ':', 'true', 'false']) {
       expect(await loopCommandHeld(name, session, w.registry, undefined)).toBe(false)
@@ -1271,6 +1276,10 @@ describe("a loop's test", () => {
     session.execStdout = '/data/out'
     expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(true)
     session.execStdout = null
+    await w.shell("trap '' PIPE")
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(true)
+    await w.shell('trap - PIPE')
+    expect(await loopCommandHeld('echo', session, w.registry, undefined)).toBe(false)
     await w.shell('test() { :; }')
     expect(await loopCommandHeld('test', session, w.registry, undefined)).toBe(true)
     expect(
@@ -1282,6 +1291,17 @@ describe("a loop's test", () => {
     ).toBe(true)
     const other = watched.sessionManager.get(watched.sessionManager.defaultId)
     expect(await loopCommandHeld('[', other, watched.registry, undefined)).toBe(true)
+    const limited = capped.sessionManager.get(capped.sessionManager.defaultId)
+    expect(await loopCommandHeld('printf', limited, capped.registry, undefined)).toBe(true)
+    expect(await loopCommandHeld('echo', limited, capped.registry, undefined)).toBe(false)
+    const looped = await capped.shell("for i in 1; do printf '%s' abcdefgh; done")
+    const plain = await capped.shell("printf '%s' abcdefgh")
+    expect(plain.stdoutText).toBe('abcd')
+    expect([looped.stdoutText, looped.stderrText, looped.exitCode]).toEqual([
+      plain.stdoutText,
+      plain.stderrText,
+      plain.exitCode,
+    ])
   })
 
   it('is admitted on the answer a dry gate handed over', async () => {

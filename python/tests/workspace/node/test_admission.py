@@ -37,7 +37,7 @@ from mirage.policy.types import CommandContext
 from mirage.rs.policy import rule_table
 from mirage.runtime.types import RouteDecision, RunResult
 from mirage.shell.parse import parse
-from mirage.types import MountMode
+from mirage.types import Limit, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.expand.classify import classify_parts
@@ -1518,11 +1518,17 @@ async def test_a_test_a_policy_answers_carries_its_answer():
 @pytest.mark.asyncio
 async def test_a_command_the_command_path_must_run_is_held_for_it():
     # A function shadowing the name, a post method watching a command's
-    # run, a machine named for the line and a stdout an `exec` bound each
-    # take the command path, whatever the gate would say.
+    # run, a machine named for the line, a stdout an `exec` bound, a limit
+    # on the command's output and a shell ignoring PIPE each take the
+    # command path, whatever the gate would say.
     ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
     watched = Workspace(
         {"/data": RAMVFS()}, mode=MountMode.WRITE, policies=[Watching()]
+    )
+    capped = Workspace(
+        {"/data": RAMVFS()},
+        mode=MountMode.WRITE,
+        command_limits={"printf": Limit(max_bytes=4)},
     )
     try:
         session = ws._session_mgr.get(ws._session_mgr.default_id)
@@ -1533,6 +1539,10 @@ async def test_a_command_the_command_path_must_run_is_held_for_it():
         session.exec_stdout = "/data/out"
         assert await loop_command_held("echo", session, ws._registry, None)
         session.exec_stdout = None
+        await ws.shell("trap '' PIPE")
+        assert await loop_command_held("echo", session, ws._registry, None)
+        await ws.shell("trap - PIPE")
+        assert not await loop_command_held("echo", session, ws._registry, None)
         await ws.shell("test() { :; }")
         assert await loop_command_held("test", session, ws._registry, None)
         assert await loop_command_held(
@@ -1540,9 +1550,27 @@ async def test_a_command_the_command_path_must_run_is_held_for_it():
         )
         other = watched._session_mgr.get(watched._session_mgr.default_id)
         assert await loop_command_held("[", other, watched._registry, None)
+        limited = capped._session_mgr.get(capped._session_mgr.default_id)
+        assert await loop_command_held(
+            "printf", limited, capped._registry, None
+        )
+        assert not await loop_command_held(
+            "echo", limited, capped._registry, None
+        )
+        looped = await capped.shell(
+            "for i in 1; do printf '%s' abcdefgh; done"
+        )
+        plain = await capped.shell("printf '%s' abcdefgh")
+        assert plain.stdout == b"abcd"
+        assert (looped.stdout, looped.stderr, looped.exit_code) == (
+            plain.stdout,
+            plain.stderr,
+            plain.exit_code,
+        )
     finally:
         await ws.close()
         await watched.close()
+        await capped.close()
 
 
 @pytest.mark.asyncio
