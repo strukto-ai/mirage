@@ -645,40 +645,38 @@ export async function handleSubshell(
     const isBg = isBackgrounded(child)
     const armed = errTrapArmed(session)
     if (isBg) {
-      let launched: RedirectResult
-      try {
-        ;[launched, mergedIo] = await recordedLaunch(
-          session,
-          sink,
-          session.terminal,
-          allStdout,
-          mergedIo,
-          () =>
-            handleBackground(
-              executeNode,
-              child,
-              null,
-              context,
-              jobTable,
-              stdin,
-              callStack,
-              handed,
-              decisions,
-            ),
-        )
-      } catch (err) {
-        if (!(err instanceof ExitSignal)) throw err
+      const [launched, landed] = await recordedLaunch(
+        session,
+        sink,
+        session.terminal,
+        allStdout,
+        mergedIo,
+        () =>
+          handleBackground(
+            executeNode,
+            child,
+            null,
+            context,
+            jobTable,
+            stdin,
+            callStack,
+            handed,
+            decisions,
+          ),
+      )
+      mergedIo = landed
+      if (launched instanceof ExitSignal) {
         // A job the subshell cannot fork ends the subshell only, its
         // status the subshell's.
         mergedIo = await mergedIo.merge(
-          new IOResult({ exitCode: err.containedCode, stderr: err.stderr }),
+          new IOResult({ exitCode: launched.containedCode, stderr: launched.stderr }),
         )
-        mergedIo.exitCode = err.containedCode
-        recordStatus(session, err.containedCode)
+        mergedIo.exitCode = launched.containedCode
+        recordStatus(session, launched.containedCode)
         lastExec = new ExecutionNode({
           command: '()',
-          exitCode: err.containedCode,
-          stderr: err.stderr,
+          exitCode: launched.containedCode,
+          stderr: launched.stderr,
         })
         break
       }

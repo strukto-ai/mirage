@@ -104,15 +104,15 @@ async def runs_before_a_turn() -> int:
 
 
 # What a caller started runs first: on a clock past the interval at every
-# read, its budget yields only at the call bound, so a busy start still
-# hands the caller its turn back.
+# read, its budget's first runs do not yield, and the next one does, so a
+# busy start still hands the caller its turn back.
 @pytest.mark.asyncio
-async def test_a_budget_yields_only_on_calls_while_what_was_started_runs_first(
+async def test_a_budgets_first_runs_do_not_yield_while_it_runs_first(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setattr(sys, "getswitchinterval", lambda: 0.0)
     assert await runs_before_a_turn() == 2
     started = asyncio.create_task(runs_before_a_turn())
     await run_first()
-    assert await started == budget_mod.YIELD_CALLS
+    assert await started == budget_mod.FIRST_CALLS + 1
     assert await runs_before_a_turn() == 2
