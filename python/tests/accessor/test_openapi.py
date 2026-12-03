@@ -296,3 +296,4 @@ async def test_a_spec_fetch_that_carries_headers_refuses_a_redirect():
             with pytest.raises(OpenAPIHTTPError) as caught:
                 await accessor.fetch_spec()
     assert caught.value.status == 302
+    assert str(caught.value) == "HTTP 302: redirect not followed"

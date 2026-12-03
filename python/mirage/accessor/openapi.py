@@ -91,10 +91,7 @@ class OpenAPIAccessor(SessionAccessor):
             allow_redirects=not headers,
         )
         if 300 <= answer.status < 400:
-            location = answer.headers.get("location", "")
-            raise OpenAPIHTTPError(
-                answer.status, f"redirect to {location} not followed"
-            )
+            raise OpenAPIHTTPError(answer.status, "redirect not followed")
         return bytes(answer.data).decode("utf-8")
 
     async def send(
@@ -111,6 +108,8 @@ class OpenAPIAccessor(SessionAccessor):
             OpenAPIHTTPError: the service answered an error status or a
                 redirect, which is never followed: it could carry the
                 credentials to another origin.
+            aiohttp.ClientError: the answer could not be read; it names
+                no URL.
             ValueError: the request's URL leaves ``base_url``'s origin.
         """
         url = self.config.base_url.rstrip("/") + request.path
@@ -136,32 +135,33 @@ class OpenAPIAccessor(SessionAccessor):
             if request.form is not None
             else None
         )
-        answer: ApiResponse = await api_request(
-            operation.method,
-            URL(f"{target}?{query}", encoded=True) if query else target,
-            error_of=_error_of,
-            headers=_merged(
-                request.headers,
-                (
-                    {"Content-Type": str(operation.body)}
-                    if data is not None
-                    else {}
+        try:
+            answer: ApiResponse = await api_request(
+                operation.method,
+                URL(f"{target}?{query}", encoded=True) if query else target,
+                error_of=_error_of,
+                headers=_merged(
+                    request.headers,
+                    (
+                        {"Content-Type": str(operation.body)}
+                        if data is not None
+                        else {}
+                    ),
+                    self.headers(),
+                    headers,
                 ),
-                self.headers(),
-                headers,
-            ),
-            data=data,
-            read="bytes_response",
-            max_body_bytes=MAX_REPLY,
-            session=self.pool,
-            allow_redirects=False,
-            skip_auto_headers=("Content-Type",) if data is None else (),
-        )
-        if 300 <= answer.status < 400:
-            location = answer.headers.get("location", "")
-            raise OpenAPIHTTPError(
-                answer.status, f"redirect to {location} not followed"
+                data=data,
+                read="bytes_response",
+                max_body_bytes=MAX_REPLY,
+                session=self.pool,
+                allow_redirects=False,
+                skip_auto_headers=("Content-Type",) if data is None else (),
             )
+        except aiohttp.ClientResponseError as error:
+            # Its text carries the URL, and with it a query auth key.
+            raise aiohttp.ClientError(error.message) from None
+        if 300 <= answer.status < 400:
+            raise OpenAPIHTTPError(answer.status, "redirect not followed")
         return bytes(answer.data), answer.headers.get("content-type", "")
 
 
