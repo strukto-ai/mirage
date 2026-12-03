@@ -17,6 +17,7 @@ import { ScriptedMachine } from '../../../../tests/fixtures/machine.ts'
 import { FakeFiles, TOOLS, one, out } from '../../../../tests/fixtures/machine_files.ts'
 import type { Action, VfsContext } from '../../../policy/types.ts'
 import { MountMode } from '../../../types.ts'
+import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../workspace/workspace.ts'
 
@@ -27,7 +28,8 @@ describe('machine mounts', () => {
     'runs a program under a folder the /usr/bin view leaves in place: %s',
     async (path) => {
       const files = new FakeFiles({ [path]: 'x' }, TOOLS)
-      const ws = one(files)
+      const ws = one(files, { '/': new MachineVFS({ root: '/' }) })
+      files.ran.length = 0
       expect(await out(ws, `${path} a`)).toBe('ran\n')
       expect(files.ran).toEqual([`${path} a`])
       await ws.close()

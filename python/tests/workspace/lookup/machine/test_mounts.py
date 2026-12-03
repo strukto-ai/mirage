@@ -17,6 +17,8 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.policy import Deny
 from mirage.policy.base import Policy
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from tests.fixtures.machine import ScriptedMachine
 from tests.fixtures.machine_files import TOOLS, FakeFiles, one, out
 
@@ -128,7 +130,8 @@ async def test_a_program_under_a_folder_the_bin_view_leaves_runs_in_place(
     path,
 ):
     files = FakeFiles({path: b"x"}, programs=TOOLS)
-    ws = one(files)
+    ws = one(files, {"/": MachineVFS(MachineVFSConfig(root="/"))})
+    files.ran.clear()
     assert await out(ws, f"{path} a") == "ran\n"
     assert files.ran == [f"{path} a"]
     await ws.close()
