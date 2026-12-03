@@ -11,10 +11,6 @@ use super::{mount, mount_handlers, nfs, nfs_handlers, portmap, portmap_handlers}
 // Information from RFC 5531
 // https://datatracker.ietf.org/doc/html/rfc5531
 
-const NFS_ACL_PROGRAM: u32 = 100227;
-const NFS_ID_MAP_PROGRAM: u32 = 100270;
-const NFS_METADATA_PROGRAM: u32 = 200024;
-
 pub async fn handle_rpc(
     input: &mut impl Read,
     output: &mut impl Write,
@@ -25,7 +21,6 @@ pub async fn handle_rpc(
     let xid = recv.xid;
     if let rpc_body::CALL(call) = recv.body {
         if call.rpcvers != 2 {
-            warn!("Invalid RPC version {} != 2", call.rpcvers);
             rpc_vers_mismatch(xid).serialize(output)?;
             return Ok(true);
         }
@@ -36,10 +31,6 @@ pub async fn handle_rpc(
         {
             // This is a retransmission
             // Drop the message and return
-            debug!(
-                "Retransmission detected, xid: {}, client_addr: {}, call: {:?}",
-                xid, context.client_addr, call
-            );
             return Ok(false);
         }
 
@@ -50,20 +41,8 @@ pub async fn handle_rpc(
                 portmap_handlers::handle_portmap(xid, call, input, output, &context)
             } else if call.prog == mount::PROGRAM {
                 mount_handlers::handle_mount(xid, call, input, output, &context).await
-            } else if call.prog == NFS_ACL_PROGRAM
-                || call.prog == NFS_ID_MAP_PROGRAM
-                || call.prog == NFS_METADATA_PROGRAM
-            {
-                trace!("ignoring NFS_ACL packet");
-                prog_unavail_reply_message(xid).serialize(output)?;
-                Ok(())
             } else {
-                warn!(
-                    "Unknown RPC Program number {} != {}",
-                    call.prog,
-                    nfs::PROGRAM
-                );
-                prog_unavail_reply_message(xid).serialize(output)?;
+                accepted(xid, accept_body::PROG_UNAVAIL).serialize(output)?;
                 Ok(())
             }
         }
@@ -73,7 +52,6 @@ pub async fn handle_rpc(
             .mark_processed(xid, &context.client_addr);
         res
     } else {
-        error!("Unexpectedly received a Reply instead of a Call");
         Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "Bad RPC Call format",

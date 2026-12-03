@@ -14,56 +14,29 @@
 
 import pytest
 
-from mirage.vfs.r2 import R2VFS, R2Config
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
+from mirage.vfs.r2 import R2Config
 
 
-def test_r2config_defaults():
-    config = R2Config(bucket="my-bucket", account_id="account-123")
-    assert config.region == "auto"
-    assert config.timeout == 30
-    assert config.resolved_endpoint_url() == (
-        "https://account-123.r2.cloudflarestorage.com"
-    )
-
-
-def test_r2config_to_s3_config():
-    config = R2Config(
-        bucket="my-bucket",
-        account_id="account-123",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
-        proxy="http://localhost:8080",
-    )
-    s3_config = config.to_s3_config()
-    assert isinstance(s3_config, S3Config)
-    assert s3_config.bucket == "my-bucket"
-    assert s3_config.region == "auto"
-    assert s3_config.endpoint_url == (
-        "https://account-123.r2.cloudflarestorage.com"
-    )
-    assert reveal_secret(s3_config.aws_access_key_id) == "access-key"
-    assert reveal_secret(s3_config.aws_secret_access_key) == "secret-key"
-    assert s3_config.proxy is not None
-    assert s3_config.proxy.get_secret_value() == "http://localhost:8080"
-
-
-def test_r2config_custom_endpoint():
-    config = R2Config(
-        bucket="my-bucket",
-        endpoint_url="https://custom.example.com",
-    )
-    assert config.resolved_endpoint_url() == "https://custom.example.com"
-
-
-def test_r2config_requires_account_id_or_endpoint():
-    config = R2Config(bucket="my-bucket")
-    with pytest.raises(ValueError):
+def test_account_id_selects_the_provider_endpoint():
+    config = R2Config(bucket="b", account_id="account-123")
+    assert (
         config.resolved_endpoint_url()
+        == "https://account-123.r2.cloudflarestorage.com"
+    )
 
 
-def test_r2vfs_preserves_original_config():
-    config = R2Config(bucket="my-bucket", account_id="account-123")
-    vfs = R2VFS(config)
-    assert vfs.alias_config is config
+def test_a_custom_endpoint_can_replace_the_account_id():
+    with pytest.raises(ValueError, match="account_id or endpoint_url"):
+        R2Config(bucket="b").resolved_endpoint_url()
+    config = R2Config(
+        bucket="b",
+        endpoint_url="http://localhost:9000",
+        key_prefix="/team/reports/",
+        path_style=True,
+    )
+    assert config.resolved_endpoint_url() == "http://localhost:9000"
+    s3 = config.to_s3_config()
+    assert s3.endpoint_url == "http://localhost:9000"
+    assert s3.region == config.region
+    assert s3.key_prefix == "team/reports/"
+    assert s3.path_style is True

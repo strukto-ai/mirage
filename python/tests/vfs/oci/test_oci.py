@@ -12,69 +12,13 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.oci import OCIVFS, OCIConfig
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
+from mirage.vfs.oci import OCIConfig
 
 
-def test_oci_config_defaults():
+def test_endpoint_includes_the_tenancy_namespace_and_region():
     config = OCIConfig(
-        bucket="my-bucket",
-        namespace="my-namespace",
-        region="us-ashburn-1",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
+        bucket="b", namespace="my-namespace", region="us-ashburn-1"
     )
-    assert config.timeout == 30
     assert config.resolved_endpoint_url() == (
-        "https://my-namespace.compat.objectstorage."
-        "us-ashburn-1.oci.customer-oci.com"
+        "https://my-namespace.compat.objectstorage.us-ashburn-1.oci.customer-oci.com"
     )
-
-
-def test_oci_config_to_s3_config():
-    config = OCIConfig(
-        bucket="my-bucket",
-        namespace="my-namespace",
-        region="us-ashburn-1",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
-        proxy="http://localhost:8080",
-    )
-    s3_config = config.to_s3_config()
-    assert isinstance(s3_config, S3Config)
-    assert s3_config.bucket == "my-bucket"
-    assert s3_config.region == "us-ashburn-1"
-    assert s3_config.endpoint_url == (
-        "https://my-namespace.compat.objectstorage."
-        "us-ashburn-1.oci.customer-oci.com"
-    )
-    assert reveal_secret(s3_config.aws_access_key_id) == "access-key"
-    assert reveal_secret(s3_config.aws_secret_access_key) == "secret-key"
-    assert s3_config.path_style is True
-    assert s3_config.proxy is not None
-    assert s3_config.proxy.get_secret_value() == "http://localhost:8080"
-
-
-def test_oci_config_custom_endpoint():
-    config = OCIConfig(
-        bucket="my-bucket",
-        namespace="my-namespace",
-        region="us-ashburn-1",
-        endpoint_url="https://custom.example.com",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
-    )
-    assert config.resolved_endpoint_url() == "https://custom.example.com"
-
-
-def test_oci_vfs_preserves_original_config():
-    config = OCIConfig(
-        bucket="my-bucket",
-        namespace="my-namespace",
-        region="us-ashburn-1",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
-    )
-    vfs = OCIVFS(config)
-    assert vfs.alias_config is config

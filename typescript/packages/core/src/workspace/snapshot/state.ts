@@ -57,9 +57,9 @@ import {
 } from '../../execution/serde.ts'
 import { LineId, ProcessId } from '../../execution/types.ts'
 import type { ShellVar } from '../../shell/variable.ts'
-import type { JsonObject } from '../../types.ts'
 import {
   DEFAULT_READ_SPEC,
+  type JsonObject,
   MountMode,
   type ReadSpec,
   VFSName,
@@ -796,7 +796,7 @@ export async function applyStateDict(
   // bare while restored ones carry every workspace env entry.
   if (seed !== null) ws.sessionManager.restoreSeed(seed)
   restoreCache(ws, state)
-  await restoreHistory(ws, state)
+  await ws.observer.loadEvents((state.history as JsonObject[] | null | undefined) ?? [])
   await restoreJobs(ws, state)
   restoreRecords(ws, state)
   await restoreNodes(ws, state)
@@ -913,14 +913,6 @@ function restoreCache(ws: WorkspaceLike, state: WorkspaceStateDict): void {
       }),
     )
   }
-}
-
-async function restoreHistory(ws: WorkspaceLike, state: WorkspaceStateDict): Promise<void> {
-  // Always load (loadEvents clears first): a snapshot with empty history
-  // still rewinds the recorder, same as the cache clear. Foreign-format
-  // entries (e.g. a Python snapshot's different history shape) are skipped
-  // inside loadEvents.
-  await ws.observer.loadEvents((state.history as JsonObject[] | undefined) ?? [])
 }
 
 /**

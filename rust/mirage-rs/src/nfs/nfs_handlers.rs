@@ -2,6 +2,7 @@
 // https://github.com/huggingface/nfsserve/tree/af4f1176dd709847f3dda4f1a7cd093edaadde63/src
 // Licensed under BSD-3-Clause. See licenses/third_party/nfsserve.txt.
 #![allow(clippy::upper_case_acronyms)]
+
 use std::io::{Read, Write};
 
 use num_derive::{FromPrimitive, ToPrimitive};
@@ -11,79 +12,6 @@ use super::context::RPCContext;
 use super::nfs;
 use super::rpc::*;
 use super::xdr::*;
-/*
-program NFS_PROGRAM {
- version NFS_V3 {
-
-    void
-     NFSPROC3_NULL(void)                    = 0;
-
-    GETATTR3res
-     NFSPROC3_GETATTR(GETATTR3args)         = 1;
-
-    SETATTR3res
-     NFSPROC3_SETATTR(SETATTR3args)         = 2;
-
-    LOOKUP3res
-     NFSPROC3_LOOKUP(LOOKUP3args)           = 3;
-
-    ACCESS3res
-     NFSPROC3_ACCESS(ACCESS3args)           = 4;
-
-    READLINK3res
-     NFSPROC3_READLINK(READLINK3args)       = 5;
-
-    READ3res
-     NFSPROC3_READ(READ3args)               = 6;
-
-    WRITE3res
-     NFSPROC3_WRITE(WRITE3args)             = 7;
-
-    CREATE3res
-     NFSPROC3_CREATE(CREATE3args)           = 8;
-
-    MKDIR3res
-     NFSPROC3_MKDIR(MKDIR3args)             = 9;
-
-    SYMLINK3res
-     NFSPROC3_SYMLINK(SYMLINK3args)         = 10;
-
-    MKNOD3res
-     NFSPROC3_MKNOD(MKNOD3args)             = 11;
-
-    REMOVE3res
-     NFSPROC3_REMOVE(REMOVE3args)           = 12;
-
-    RMDIR3res
-     NFSPROC3_RMDIR(RMDIR3args)             = 13;
-
-    RENAME3res
-     NFSPROC3_RENAME(RENAME3args)           = 14;
-
-    LINK3res
-     NFSPROC3_LINK(LINK3args)               = 15;
-
-    READDIR3res
-     NFSPROC3_READDIR(READDIR3args)         = 16;
-
-    READDIRPLUS3res
-     NFSPROC3_READDIRPLUS(READDIRPLUS3args) = 17;
-
-    FSSTAT3res
-     NFSPROC3_FSSTAT(FSSTAT3args)           = 18;
-
-    FSINFO3res
-     NFSPROC3_FSINFO(FSINFO3args)           = 19;
-
-    PATHCONF3res
-     NFSPROC3_PATHCONF(PATHCONF3args)       = 20;
-
-    COMMIT3res
-     NFSPROC3_COMMIT(COMMIT3args)           = 21;
-
- } = 3;
-} = 100003;
-*/
 
 #[allow(non_camel_case_types)]
 #[allow(clippy::upper_case_acronyms)]
@@ -114,6 +42,7 @@ enum NFSProgram {
     INVALID = 22,
 }
 
+/// Dispatches the NFS version 3 procedures (RFC 1813, section 3).
 pub async fn handle_nfs(
     xid: u32,
     call: call_body,
@@ -122,18 +51,13 @@ pub async fn handle_nfs(
     context: &RPCContext,
 ) -> std::io::Result<()> {
     if call.vers != nfs::VERSION {
-        warn!(
-            "Invalid NFS Version number {} != {}",
-            call.vers,
-            nfs::VERSION
-        );
         prog_mismatch_reply_message(xid, nfs::VERSION).serialize(output)?;
         return Ok(());
     }
     let prog = NFSProgram::from_u32(call.proc).unwrap_or(NFSProgram::INVALID);
 
     match prog {
-        NFSProgram::NFSPROC3_NULL => nfsproc3_null(xid, input, output)?,
+        NFSProgram::NFSPROC3_NULL => accepted(xid, accept_body::SUCCESS).serialize(output)?,
         NFSProgram::NFSPROC3_GETATTR => nfsproc3_getattr(xid, input, output, context).await?,
         NFSProgram::NFSPROC3_LOOKUP => nfsproc3_lookup(xid, input, output, context).await?,
         NFSProgram::NFSPROC3_READ => nfsproc3_read(xid, input, output, context).await?,
@@ -141,9 +65,9 @@ pub async fn handle_nfs(
         NFSProgram::NFSPROC3_ACCESS => nfsproc3_access(xid, input, output, context).await?,
         NFSProgram::NFSPROC3_PATHCONF => nfsproc3_pathconf(xid, input, output, context).await?,
         NFSProgram::NFSPROC3_FSSTAT => nfsproc3_fsstat(xid, input, output, context).await?,
-        NFSProgram::NFSPROC3_READDIR => nfsproc3_readdir(xid, input, output, context).await?,
-        NFSProgram::NFSPROC3_READDIRPLUS => {
-            nfsproc3_readdirplus(xid, input, output, context).await?
+        NFSProgram::NFSPROC3_READDIR | NFSProgram::NFSPROC3_READDIRPLUS => {
+            let plus = matches!(prog, NFSProgram::NFSPROC3_READDIRPLUS);
+            nfsproc3_readdir(xid, input, output, context, plus).await?;
         }
         NFSProgram::NFSPROC3_SETATTR
         | NFSProgram::NFSPROC3_WRITE
@@ -155,41 +79,17 @@ pub async fn handle_nfs(
         NFSProgram::NFSPROC3_RENAME => nfsproc3_read_only(xid, 2, output)?,
         NFSProgram::NFSPROC3_READLINK => nfsproc3_readlink(xid, input, output, context).await?,
         _ => {
-            warn!("Unimplemented message {:?}", prog);
-            proc_unavail_reply_message(xid).serialize(output)?;
-        } /*
-          NFSPROC3_MKNOD,
-          NFSPROC3_LINK,
-          NFSPROC3_COMMIT,
-          INVALID*/
+            accepted(xid, accept_body::PROC_UNAVAIL).serialize(output)?;
+        }
     }
     Ok(())
 }
 
-pub fn nfsproc3_null(xid: u32, _: &mut impl Read, output: &mut impl Write) -> std::io::Result<()> {
-    debug!("nfsproc3_null({:?}) ", xid);
-    let msg = make_success_reply(xid);
-    debug!("\t{:?} --> {:?}", xid, msg);
-    msg.serialize(output)?;
-    Ok(())
+fn write_status(xid: u32, stat: nfs::nfsstat3, output: &mut impl Write) -> std::io::Result<()> {
+    accepted(xid, accept_body::SUCCESS).serialize(output)?;
+    stat.serialize(output)
 }
-/*
-GETATTR3res NFSPROC3_GETATTR(GETATTR3args) = 1;
-struct GETATTR3args {
-  nfs_fh3  object;
-};
 
-struct GETATTR3resok {
-  fattr3   obj_attributes;
-};
-
-union GETATTR3res switch (nfsstat3 status) {
- case NFS3_OK:
-  GETATTR3resok  resok;
- default:
-  void;
-};
- */
 pub async fn nfsproc3_getattr(
     xid: u32,
     input: &mut impl Read,
@@ -198,57 +98,25 @@ pub async fn nfsproc3_getattr(
 ) -> std::io::Result<()> {
     let mut handle = nfs::nfs_fh3::default();
     handle.deserialize(input)?;
-    debug!("nfsproc3_getattr({:?},{:?}) ", xid, handle);
 
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         return Ok(());
     }
     let id = id.unwrap();
     match context.vfs.getattr(id).await {
         Ok(fh) => {
-            debug!(" {:?} --> {:?}", xid, fh);
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
+            write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
             fh.serialize(output)?;
         }
         Err(stat) => {
-            error!("getattr error {:?} --> {:?}", xid, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
         }
     }
     Ok(())
 }
 
-/*
- LOOKUP3res NFSPROC3_LOOKUP(LOOKUP3args) = 3;
-
- struct LOOKUP3args {
-      diropargs3  what;
- };
-
- struct LOOKUP3resok {
-      nfs_fh3      object;
-      post_op_attr obj_attributes;
-      post_op_attr dir_attributes;
- };
-
- struct LOOKUP3resfail {
-      post_op_attr dir_attributes;
- };
-
- union LOOKUP3res switch (nfsstat3 status) {
- case NFS3_OK:
-      LOOKUP3resok    resok;
- default:
-      LOOKUP3resfail  resfail;
- };
-*
-*/
 pub async fn nfsproc3_lookup(
     xid: u32,
     input: &mut impl Read,
@@ -257,40 +125,27 @@ pub async fn nfsproc3_lookup(
 ) -> std::io::Result<()> {
     let mut dirops = nfs::diropargs3::default();
     dirops.deserialize(input)?;
-    debug!("nfsproc3_lookup({:?},{:?}) ", xid, dirops);
 
     let dirid = context.vfs.fh_to_id(&dirops.dir);
-    // fail if unable to convert file handle
     if let Err(stat) = dirid {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
     let dirid = dirid.unwrap();
 
-    let dir_attr = match context.vfs.getattr(dirid).await {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
+    let dir_attr = context.vfs.post_op_attr(dirid).await;
     match context.vfs.lookup(dirid, &dirops.name).await {
         Ok(fid) => {
-            let obj_attr = match context.vfs.getattr(fid).await {
-                Ok(v) => nfs::post_op_attr::attributes(v),
-                Err(_) => nfs::post_op_attr::Void,
-            };
+            let obj_attr = context.vfs.post_op_attr(fid).await;
 
-            debug!("lookup success {:?} --> {:?}", xid, obj_attr);
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
+            write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
             context.vfs.id_to_fh(fid).serialize(output)?;
             obj_attr.serialize(output)?;
             dir_attr.serialize(output)?;
         }
         Err(stat) => {
-            debug!("lookup error {:?}({:?}) --> {:?}", xid, dirops.name, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
             dir_attr.serialize(output)?;
         }
     }
@@ -315,33 +170,7 @@ struct READ3resok {
     data: Vec<u8>,
 }
 xdr_struct!(READ3resok, file_attributes, count, eof, data);
-/*
-READ3res NFSPROC3_READ(READ3args) = 6;
 
-struct READ3args {
-   nfs_fh3  file;
-   offset3  offset;
-   count3   count;
-};
-
-struct READ3resok {
-   post_op_attr   file_attributes;
-   count3         count;
-   bool           eof;
-   opaque         data<>;
-};
-
-struct READ3resfail {
-   post_op_attr   file_attributes;
-};
-
-union READ3res switch (nfsstat3 status) {
-case NFS3_OK:
-   READ3resok   resok;
-default:
-   READ3resfail resfail;
-};
- */
 pub async fn nfsproc3_read(
     xid: u32,
     input: &mut impl Read,
@@ -350,21 +179,16 @@ pub async fn nfsproc3_read(
 ) -> std::io::Result<()> {
     let mut args = READ3args::default();
     args.deserialize(input)?;
-    debug!("nfsproc3_read({:?},{:?}) ", xid, args);
 
     let id = context.vfs.fh_to_id(&args.file);
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
     let id = id.unwrap();
 
-    let obj_attr = match context.vfs.getattr(id).await {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
+    let obj_attr = context.vfs.post_op_attr(id).await;
     match context.vfs.read(id, args.offset, args.count).await {
         Ok((bytes, eof)) => {
             let res = READ3resok {
@@ -373,58 +197,16 @@ pub async fn nfsproc3_read(
                 eof,
                 data: bytes,
             };
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
+            write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
             res.serialize(output)?;
         }
         Err(stat) => {
-            error!("read error {:?} --> {:?}", xid, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
             obj_attr.serialize(output)?;
         }
     }
     Ok(())
 }
-
-/*
-
-  FSINFO3res NFSPROC3_FSINFO(FSINFO3args) = 19;
-
-  const FSF3_LINK        = 0x0001;
-  const FSF3_SYMLINK     = 0x0002;
-  const FSF3_HOMOGENEOUS = 0x0008;
-  const FSF3_CANSETTIME  = 0x0010;
-
-  struct FSINFOargs {
-       nfs_fh3   fsroot;
-  };
-
-  struct FSINFO3resok {
-       post_op_attr obj_attributes;
-       uint32       rtmax;
-       uint32       rtpref;
-       uint32       rtmult;
-       uint32       wtmax;
-       uint32       wtpref;
-       uint32       wtmult;
-       uint32       dtpref;
-       size3        maxfilesize;
-       nfstime3     time_delta;
-       uint32       properties;
-  };
-
-  struct FSINFO3resfail {
-       post_op_attr obj_attributes;
-  };
-
-  union FSINFO3res switch (nfsstat3 status) {
-  case NFS3_OK:
-       FSINFO3resok   resok;
-  default:
-       FSINFO3resfail resfail;
-  };
-*/
 
 pub async fn nfsproc3_fsinfo(
     xid: u32,
@@ -434,13 +216,10 @@ pub async fn nfsproc3_fsinfo(
 ) -> std::io::Result<()> {
     let mut handle = nfs::nfs_fh3::default();
     handle.deserialize(input)?;
-    debug!("nfsproc3_fsinfo({:?},{:?}) ", xid, handle);
 
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
@@ -448,15 +227,11 @@ pub async fn nfsproc3_fsinfo(
 
     match context.vfs.fsinfo(id).await {
         Ok(fsinfo) => {
-            debug!(" {:?} --> {:?}", xid, fsinfo);
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
+            write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
             fsinfo.serialize(output)?;
         }
         Err(stat) => {
-            error!("fsinfo error {:?} --> {:?}", xid, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
         }
     }
     Ok(())
@@ -465,32 +240,6 @@ pub async fn nfsproc3_fsinfo(
 const ACCESS3_READ: u32 = 0x0001;
 const ACCESS3_LOOKUP: u32 = 0x0002;
 const ACCESS3_EXECUTE: u32 = 0x0020;
-/*
-
- ACCESS3res NFSPROC3_ACCESS(ACCESS3args) = 4;
-
-
- struct ACCESS3args {
-      nfs_fh3  object;
-      uint32   access;
- };
-
- struct ACCESS3resok {
-      post_op_attr   obj_attributes;
-      uint32         access;
- };
-
- struct ACCESS3resfail {
-      post_op_attr   obj_attributes;
- };
-
- union ACCESS3res switch (nfsstat3 status) {
- case NFS3_OK:
-      ACCESS3resok   resok;
- default:
-      ACCESS3resfail resfail;
- };
-*/
 
 pub async fn nfsproc3_access(
     xid: u32,
@@ -502,26 +251,18 @@ pub async fn nfsproc3_access(
     handle.deserialize(input)?;
     let mut access: u32 = 0;
     access.deserialize(input)?;
-    debug!("nfsproc3_access({:?},{:?},{:?})", xid, handle, access);
 
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
     let id = id.unwrap();
 
-    let obj_attr = match context.vfs.getattr(id).await {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
+    let obj_attr = context.vfs.post_op_attr(id).await;
     access &= ACCESS3_READ | ACCESS3_LOOKUP | ACCESS3_EXECUTE;
-    debug!(" {:?} ---> {:?}", xid, access);
-    make_success_reply(xid).serialize(output)?;
-    nfs::nfsstat3::NFS3_OK.serialize(output)?;
+    write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
     obj_attr.serialize(output)?;
     access.serialize(output)?;
     Ok(())
@@ -548,35 +289,7 @@ xdr_struct!(
     case_insensitive,
     case_preserving
 );
-/*
 
-     PATHCONF3res NFSPROC3_PATHCONF(PATHCONF3args) = 20;
-
-     struct PATHCONF3args {
-          nfs_fh3   object;
-     };
-
-     struct PATHCONF3resok {
-          post_op_attr obj_attributes;
-          uint32       linkmax;
-          uint32       name_max;
-          bool         no_trunc;
-          bool         chown_restricted;
-          bool         case_insensitive;
-          bool         case_preserving;
-     };
-
-     struct PATHCONF3resfail {
-          post_op_attr obj_attributes;
-     };
-
-     union PATHCONF3res switch (nfsstat3 status) {
-     case NFS3_OK:
-          PATHCONF3resok   resok;
-     default:
-          PATHCONF3resfail resfail;
-     };
-*/
 pub async fn nfsproc3_pathconf(
     xid: u32,
     input: &mut impl Read,
@@ -585,22 +298,16 @@ pub async fn nfsproc3_pathconf(
 ) -> std::io::Result<()> {
     let mut handle = nfs::nfs_fh3::default();
     handle.deserialize(input)?;
-    debug!("nfsproc3_pathconf({:?},{:?})", xid, handle);
 
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
     let id = id.unwrap();
 
-    let obj_attr = match context.vfs.getattr(id).await {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
+    let obj_attr = context.vfs.post_op_attr(id).await;
     let res = PATHCONF3resok {
         obj_attributes: obj_attr,
         linkmax: 0,
@@ -610,9 +317,7 @@ pub async fn nfsproc3_pathconf(
         case_insensitive: false,
         case_preserving: true,
     };
-    debug!(" {:?} ---> {:?}", xid, res);
-    make_success_reply(xid).serialize(output)?;
-    nfs::nfsstat3::NFS3_OK.serialize(output)?;
+    write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
     res.serialize(output)?;
     Ok(())
 }
@@ -641,37 +346,6 @@ xdr_struct!(
     invarsec
 );
 
-/*
- FSSTAT3res NFSPROC3_FSSTAT(FSSTAT3args) = 18;
-
-     struct FSSTAT3args {
-          nfs_fh3   fsroot;
-     };
-
-     struct FSSTAT3resok {
-          post_op_attr obj_attributes;
-          size3        tbytes;
-          size3        fbytes;
-          size3        abytes;
-          size3        tfiles;
-          size3        ffiles;
-          size3        afiles;
-          uint32       invarsec;
-     };
-
-     struct FSSTAT3resfail {
-          post_op_attr obj_attributes;
-     };
-
-     union FSSTAT3res switch (nfsstat3 status) {
-     case NFS3_OK:
-          FSSTAT3resok   resok;
-     default:
-          FSSTAT3resfail resfail;
-     };
-
-*/
-
 pub async fn nfsproc3_fsstat(
     xid: u32,
     input: &mut impl Read,
@@ -680,21 +354,15 @@ pub async fn nfsproc3_fsstat(
 ) -> std::io::Result<()> {
     let mut handle = nfs::nfs_fh3::default();
     handle.deserialize(input)?;
-    debug!("nfsproc3_fsstat({:?},{:?}) ", xid, handle);
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         nfs::post_op_attr::Void.serialize(output)?;
         return Ok(());
     }
     let id = id.unwrap();
 
-    let obj_attr = match context.vfs.getattr(id).await {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
+    let obj_attr = context.vfs.post_op_attr(id).await;
     let res = FSSTAT3resok {
         obj_attributes: obj_attr,
         tbytes: 1024 * 1024 * 1024 * 1024,
@@ -705,30 +373,10 @@ pub async fn nfsproc3_fsstat(
         afiles: 1024 * 1024 * 1024,
         invarsec: u32::MAX,
     };
-    make_success_reply(xid).serialize(output)?;
-    nfs::nfsstat3::NFS3_OK.serialize(output)?;
-    debug!(" {:?} ---> {:?}", xid, res);
+    write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
     res.serialize(output)?;
     Ok(())
 }
-
-#[allow(non_camel_case_types)]
-#[derive(Debug, Default)]
-struct READDIRPLUS3args {
-    dir: nfs::nfs_fh3,
-    cookie: nfs::cookie3,
-    cookieverf: nfs::cookieverf3,
-    dircount: nfs::count3,
-    maxcount: nfs::count3,
-}
-xdr_struct!(
-    READDIRPLUS3args,
-    dir,
-    cookie,
-    cookieverf,
-    dircount,
-    maxcount
-);
 
 #[allow(non_camel_case_types)]
 #[derive(Debug, Default)]
@@ -749,347 +397,93 @@ struct READDIR3args {
 }
 xdr_struct!(READDIR3args, dir, cookie, cookieverf, dircount);
 
-#[allow(non_camel_case_types)]
-#[derive(Debug, Default)]
-struct entryplus3 {
-    fileid: nfs::fileid3,
-    name: nfs::filename3,
-    cookie: nfs::cookie3,
-    name_attributes: nfs::post_op_attr,
-    name_handle: nfs::post_op_fh3,
-}
-xdr_struct!(
-    entryplus3,
-    fileid,
-    name,
-    cookie,
-    name_attributes,
-    name_handle
-);
-/*
-
-      READDIRPLUS3res NFSPROC3_READDIRPLUS(READDIRPLUS3args) = 17;
-
-      struct READDIRPLUS3args {
-           nfs_fh3      dir;
-           cookie3      cookie;
-           cookieverf3  cookieverf;
-           count3       dircount;
-           count3       maxcount;
-      };
-
-
-      struct dirlistplus3 {
-           entryplus3   *entries;
-           bool         eof;
-      };
-
-      struct READDIRPLUS3resok {
-           post_op_attr dir_attributes;
-           cookieverf3  cookieverf;
-           dirlistplus3 reply;
-      };
-   struct READDIRPLUS3resfail {
-           post_op_attr dir_attributes;
-      };
-*/
-pub async fn nfsproc3_readdirplus(
+async fn nfsproc3_readdir(
     xid: u32,
     input: &mut impl Read,
     output: &mut impl Write,
     context: &RPCContext,
-) -> std::io::Result<()> {
-    let mut args = READDIRPLUS3args::default();
-    args.deserialize(input)?;
-    debug!("nfsproc3_readdirplus({:?},{:?}) ", xid, args);
-
-    let dirid = context.vfs.fh_to_id(&args.dir);
-    // fail if unable to convert file handle
-    if let Err(stat) = dirid {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
-        nfs::post_op_attr::Void.serialize(output)?;
-        return Ok(());
-    }
-    let dirid = dirid.unwrap();
-    let dir_attr_maybe = context.vfs.getattr(dirid).await;
-
-    let dir_attr = match dir_attr_maybe {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
-    };
-
-    let dirversion = if let Ok(ref dir_attr) = dir_attr_maybe {
-        let cvf_version = (dir_attr.mtime.seconds as u64) << 32 | (dir_attr.mtime.nseconds as u64);
-        cvf_version.to_be_bytes()
-    } else {
-        nfs::cookieverf3::default()
-    };
-    debug!(" -- Dir attr {:?}", dir_attr);
-    debug!(" -- Dir version {:?}", dirversion);
-    let has_version = args.cookieverf != nfs::cookieverf3::default();
-    // initial call should hve empty cookie verf
-    // subsequent calls should have cvf_version as defined above
-    // which is based off the mtime.
-    //
-    // TODO: This is *far* too aggressive. and unnecessary.
-    // The client should maintain this correctly typically.
-    //
-    // The way cookieverf is handled is quite interesting...
-    //
-    // There are 2 notes in the RFC of interest:
-    // 1. If the
-    // server detects that the cookie is no longer valid, the
-    // server will reject the READDIR request with the status,
-    // NFS3ERR_BAD_COOKIE. The client should be careful to
-    // avoid holding directory entry cookies across operations
-    // that modify the directory contents, such as REMOVE and
-    // CREATE.
-    //
-    // 2. One implementation of the cookie-verifier mechanism might
-    //  be for the server to use the modification time of the
-    //  directory. This might be overly restrictive, however. A
-    //  better approach would be to record the time of the last
-    //  directory modification that changed the directory
-    //  organization in a way that would make it impossible to
-    //  reliably interpret a cookie. Servers in which directory
-    //  cookies are always valid are free to use zero as the
-    //  verifier always.
-    //
-    //  Basically, as long as the cookie is "kinda" intepretable,
-    //  we should keep accepting it.
-    //  On testing, the Mac NFS client pretty much expects that
-    //  especially on highly concurrent modifications to the directory.
-    //
-    //  1. If part way through a directory enumeration we fail with BAD_COOKIE
-    //  if the directory contents change, the client listing may fail resulting
-    //  in a "no such file or directory" error.
-    //  2. if we cache readdir results. i.e. we think of a readdir as two parts a. enumerating everything first b. the
-    //     cookie is then used to paginate the enumeration we can run into file time synchronization issues. i.e. while
-    //     one listing occurs and another file is touched, the listing may report an outdated file status.
-    //
-    //     This cache also appears to have to be *quite* long lasting
-    //     as the client may hold on to a directory enumerator
-    //     with unbounded time.
-    //
-    //  Basically, if we think about how linux directory listing works
-    //  is that you just get an enumerator. There is no mechanic available for
-    //  "restarting" a pagination and this enumerator is assumed to be valid
-    //  even across directory modifications and should reflect changes
-    //  immediately.
-    //
-    //  The best solution is simply to really completely avoid sending
-    //  BAD_COOKIE all together and to ignore the cookie mechanism.
-    //
-    /*if args.cookieverf != nfs::cookieverf3::default() && args.cookieverf != dirversion {
-        info!(" -- Dir version mismatch. Received {:?}", args.cookieverf);
-        make_success_reply(xid).serialize(output)?;
-        nfs::nfsstat3::NFS3ERR_BAD_COOKIE.serialize(output)?;
-        dir_attr.serialize(output)?;
-        return Ok(());
-    }*/
-    let mut fixed = Vec::new();
-    dir_attr.serialize(&mut fixed)?;
-    dirversion.serialize(&mut fixed)?;
-    let max_bytes_allowed =
-        (args.maxcount.min(super::host::TRANSFER) as usize).saturating_sub(fixed.len() + 8);
-    // args.dircount is bytes of just fileid, name, cookie.
-    // This is hard to ballpark, so we just divide it by 16
-    let estimated_max_results = args.dircount.min(super::host::TRANSFER) / 16;
-    let max_dircount_bytes = args.dircount.min(super::host::TRANSFER) as usize;
-    let mut ctr = 0;
-    match context
-        .vfs
-        .readdir(dirid, args.cookie, estimated_max_results as usize)
-        .await
-    {
-        Ok(result) => {
-            // we count dir_count seperately as it is just a subset of fields
-            let mut accumulated_dircount: usize = 0;
-            let mut all_entries_written = true;
-            let mut body: Vec<u8> = Vec::new();
-            for entry in result.entries {
-                let obj_attr = entry.attr;
-                let handle = nfs::post_op_fh3::handle(context.vfs.id_to_fh(entry.fileid));
-
-                let entry = entryplus3 {
-                    fileid: entry.fileid,
-                    name: entry.name,
-                    cookie: entry.fileid,
-                    name_attributes: nfs::post_op_attr::attributes(obj_attr),
-                    name_handle: handle,
-                };
-                // write the entry into a buffer first
-                let mut write_buf: Vec<u8> = Vec::new();
-                let mut write_cursor = std::io::Cursor::new(&mut write_buf);
-                // true flag for the entryplus3* to mark that this contains an entry
-                true.serialize(&mut write_cursor)?;
-                entry.serialize(&mut write_cursor)?;
-                write_cursor.flush()?;
-                let added_dircount = std::mem::size_of::<nfs::fileid3>()                   // fileid
-                                    + std::mem::size_of::<u32>() + entry.name.len()  // name
-                                    + std::mem::size_of::<nfs::cookie3>(); // cookie
-                let added_output_bytes = write_buf.len();
-                // check if we can write without hitting the limits
-                if body.len() + added_output_bytes <= max_bytes_allowed
-                    && accumulated_dircount + added_dircount <= max_dircount_bytes
-                {
-                    trace!("  -- dirent {:?}", entry);
-                    // commit the entry
-                    ctr += 1;
-                    body.extend_from_slice(&write_buf);
-                    accumulated_dircount += added_dircount;
-                    trace!(
-                        "  -- lengths: {:?} / {:?} {:?} / {:?}",
-                        accumulated_dircount,
-                        max_dircount_bytes,
-                        body.len(),
-                        max_bytes_allowed
-                    );
-                } else {
-                    trace!(" -- insufficient space. truncating");
-                    all_entries_written = false;
-                    break;
-                }
-            }
-            // eof is only valid here if we wrote everything
-            let eof = all_entries_written && result.end;
-            if ctr == 0 && !eof {
-                make_success_reply(xid).serialize(output)?;
-                nfs::nfsstat3::NFS3ERR_TOOSMALL.serialize(output)?;
-                dir_attr.serialize(output)?;
-                return Ok(());
-            }
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
-            output.write_all(&fixed)?;
-            output.write_all(&body)?;
-            // false flag for the final entryplus* linked list
-            false.serialize(output)?;
-            debug!("  -- readdir eof {:?}", eof);
-            eof.serialize(output)?;
-            debug!(
-                "readir {}, has_version {},  start at {}, flushing {} entries, complete {}",
-                dirid, has_version, args.cookie, ctr, all_entries_written
-            );
-        }
-        Err(stat) => {
-            error!("readdir error {:?} --> {:?} ", xid, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
-            dir_attr.serialize(output)?;
-        }
-    };
-    Ok(())
-}
-
-pub async fn nfsproc3_readdir(
-    xid: u32,
-    input: &mut impl Read,
-    output: &mut impl Write,
-    context: &RPCContext,
+    plus: bool,
 ) -> std::io::Result<()> {
     let mut args = READDIR3args::default();
     args.deserialize(input)?;
-    debug!("nfsproc3_readdirplus({:?},{:?}) ", xid, args);
-
-    let dirid = context.vfs.fh_to_id(&args.dir);
-    // fail if unable to convert file handle
-    if let Err(stat) = dirid {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
-        nfs::post_op_attr::Void.serialize(output)?;
-        return Ok(());
+    let mut maxcount = args.dircount;
+    if plus {
+        maxcount.deserialize(input)?;
     }
-    let dirid = dirid.unwrap();
-    let dir_attr_maybe = context.vfs.getattr(dirid).await;
-
-    let dir_attr = match dir_attr_maybe {
-        Ok(v) => nfs::post_op_attr::attributes(v),
-        Err(_) => nfs::post_op_attr::Void,
+    let dirid = match context.vfs.fh_to_id(&args.dir) {
+        Ok(id) => id,
+        Err(stat) => {
+            write_status(xid, stat, output)?;
+            return nfs::post_op_attr::Void.serialize(output);
+        }
     };
 
-    let dirversion = if let Ok(ref dir_attr) = dir_attr_maybe {
-        let cvf_version = (dir_attr.mtime.seconds as u64) << 32 | (dir_attr.mtime.nseconds as u64);
-        cvf_version.to_be_bytes()
-    } else {
-        nfs::cookieverf3::default()
+    // A page resumes from the name its cookie identifies, even when the
+    // directory has changed since the client saw the previous verifier.
+    let attr = context.vfs.post_op_attr(dirid).await;
+    let verifier = match attr {
+        nfs::post_op_attr::attributes(dir) => {
+            (u64::from(dir.mtime.seconds) << 32 | u64::from(dir.mtime.nseconds)).to_be_bytes()
+        }
+        nfs::post_op_attr::Void => nfs::cookieverf3::default(),
     };
-    debug!(" -- Dir attr {:?}", dir_attr);
-    debug!(" -- Dir version {:?}", dirversion);
-    let has_version = args.cookieverf != nfs::cookieverf3::default();
     let mut fixed = Vec::new();
-    dir_attr.serialize(&mut fixed)?;
-    dirversion.serialize(&mut fixed)?;
-    let max_bytes_allowed =
-        (args.dircount.min(super::host::TRANSFER) as usize).saturating_sub(fixed.len() + 8);
-    // args.dircount is bytes of just fileid, name, cookie.
-    // This is hard to ballpark, so we just divide it by 16
-    let estimated_max_results = args.dircount.min(super::host::TRANSFER) / 16;
-    let mut ctr = 0;
-    match context
+    attr.serialize(&mut fixed)?;
+    verifier.serialize(&mut fixed)?;
+    // Reserve the terminating list pointer and EOF flag in both replies.
+    let body_limit = (maxcount.min(super::host::TRANSFER) as usize).saturating_sub(fixed.len() + 8);
+    let mut dir_bytes = args.dircount.min(super::host::TRANSFER) as usize;
+    let page = match context
         .vfs
-        .readdir_simple(dirid, args.cookie, estimated_max_results as usize)
+        .readdir(dirid, args.cookie, dir_bytes / 16)
         .await
     {
-        Ok(result) => {
-            let mut all_entries_written = true;
-            let mut body: Vec<u8> = Vec::new();
-            for entry in result.entries {
-                let entry = entry3 {
-                    fileid: entry.fileid,
-                    name: entry.name,
-                    cookie: entry.fileid,
-                };
-                // write the entry into a buffer first
-                let mut write_buf: Vec<u8> = Vec::new();
-                let mut write_cursor = std::io::Cursor::new(&mut write_buf);
-                // true flag for the entryplus3* to mark that this contains an entry
-                true.serialize(&mut write_cursor)?;
-                entry.serialize(&mut write_cursor)?;
-                write_cursor.flush()?;
-                // check if we can write without hitting the limits
-                if body.len() + write_buf.len() <= max_bytes_allowed {
-                    trace!("  -- dirent {:?}", entry);
-                    // commit the entry
-                    ctr += 1;
-                    body.extend_from_slice(&write_buf);
-                    trace!("  -- lengths: {:?} / {:?}", body.len(), max_bytes_allowed);
-                } else {
-                    trace!(" -- insufficient space. truncating");
-                    all_entries_written = false;
-                    break;
-                }
-            }
-            // eof is only valid here if we wrote everything
-            let eof = all_entries_written && result.end;
-            if ctr == 0 && !eof {
-                make_success_reply(xid).serialize(output)?;
-                nfs::nfsstat3::NFS3ERR_TOOSMALL.serialize(output)?;
-                dir_attr.serialize(output)?;
-                return Ok(());
-            }
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
-            output.write_all(&fixed)?;
-            output.write_all(&body)?;
-            // false flag for the final entryplus* linked list
-            false.serialize(output)?;
-            debug!("  -- readdir eof {:?}", eof);
-            eof.serialize(output)?;
-            debug!(
-                "readir {}, has_version {},  start at {}, flushing {} entries, complete {}",
-                dirid, has_version, args.cookie, ctr, all_entries_written
-            );
-        }
+        Ok(page) => page,
         Err(stat) => {
-            error!("readdir error {:?} --> {:?} ", xid, stat);
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
-            dir_attr.serialize(output)?;
+            write_status(xid, stat, output)?;
+            return attr.serialize(output);
         }
     };
-    Ok(())
+    let mut body = Vec::new();
+    let mut eof = page.end;
+    for entry in page.entries {
+        if plus {
+            // READDIRPLUS also limits the file ID, length-prefixed name and
+            // cookie. Its dircount excludes padding, attributes and handles.
+            let name_bytes = 8 + 4 + entry.name.len() + 8;
+            if name_bytes > dir_bytes {
+                eof = false;
+                break;
+            }
+            dir_bytes -= name_bytes;
+        }
+        let start = body.len();
+        true.serialize(&mut body)?;
+        entry3 {
+            fileid: entry.fileid,
+            name: entry.name,
+            cookie: entry.fileid,
+        }
+        .serialize(&mut body)?;
+        if plus {
+            nfs::post_op_attr::attributes(entry.attr).serialize(&mut body)?;
+            nfs::post_op_fh3::handle(context.vfs.id_to_fh(entry.fileid)).serialize(&mut body)?;
+        }
+        if body.len() > body_limit {
+            body.truncate(start);
+            eof = false;
+            break;
+        }
+    }
+    if body.is_empty() && !eof {
+        write_status(xid, nfs::nfsstat3::NFS3ERR_TOOSMALL, output)?;
+        return attr.serialize(output);
+    }
+    write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
+    output.write_all(&fixed)?;
+    output.write_all(&body)?;
+    false.serialize(output)?;
+    eof.serialize(output)
 }
 
 /// The procedures that change the export (SETATTR, WRITE, CREATE, MKDIR,
@@ -1097,39 +491,13 @@ pub async fn nfsproc3_readdir(
 /// answers NFS3ERR_ROFS and its failure's empty wcc_data, without reading
 /// its arguments. RENAME's carries two, the source and target directories'.
 pub fn nfsproc3_read_only(xid: u32, dirs: usize, output: &mut impl Write) -> std::io::Result<()> {
-    warn!("No write capabilities.");
-    make_success_reply(xid).serialize(output)?;
-    nfs::nfsstat3::NFS3ERR_ROFS.serialize(output)?;
+    write_status(xid, nfs::nfsstat3::NFS3ERR_ROFS, output)?;
     for _ in 0..dirs {
         nfs::wcc_data::default().serialize(output)?;
     }
     Ok(())
 }
 
-/*
-
- READLINK3res NFSPROC3_READLINK(READLINK3args) = 5;
-
- struct READLINK3args {
-      nfs_fh3  symlink;
- };
-
- struct READLINK3resok {
-      post_op_attr   symlink_attributes;
-      nfspath3       data;
- };
-
- struct READLINK3resfail {
-      post_op_attr   symlink_attributes;
- };
-
- union READLINK3res switch (nfsstat3 status) {
- case NFS3_OK:
-      READLINK3resok   resok;
- default:
-      READLINK3resfail resfail;
- };
-*/
 pub async fn nfsproc3_readlink(
     xid: u32,
     input: &mut impl Read,
@@ -1138,13 +506,10 @@ pub async fn nfsproc3_readlink(
 ) -> std::io::Result<()> {
     let mut handle = nfs::nfs_fh3::default();
     handle.deserialize(input)?;
-    debug!("nfsproc3_readlink({:?},{:?}) ", xid, handle);
 
     let id = context.vfs.fh_to_id(&handle);
-    // fail if unable to convert file handle
     if let Err(stat) = id {
-        make_success_reply(xid).serialize(output)?;
-        stat.serialize(output)?;
+        write_status(xid, stat, output)?;
         return Ok(());
     }
     let id = id.unwrap();
@@ -1152,25 +517,21 @@ pub async fn nfsproc3_readlink(
     let symlink_attr = match context.vfs.getattr(id).await {
         Ok(v) => nfs::post_op_attr::attributes(v),
         Err(stat) => {
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
             nfs::post_op_attr::Void.serialize(output)?;
             return Ok(());
         }
     };
     match context.vfs.readlink(id).await {
         Ok(path) => {
-            debug!(" {:?} --> {:?}", xid, path);
-            make_success_reply(xid).serialize(output)?;
-            nfs::nfsstat3::NFS3_OK.serialize(output)?;
+            write_status(xid, nfs::nfsstat3::NFS3_OK, output)?;
             symlink_attr.serialize(output)?;
             path.serialize(output)?;
         }
         Err(stat) => {
             // failed to read link
             // retry with failure and the post_op_attr
-            make_success_reply(xid).serialize(output)?;
-            stat.serialize(output)?;
+            write_status(xid, stat, output)?;
             symlink_attr.serialize(output)?;
         }
     }

@@ -15,15 +15,9 @@
 import { specOf } from '../../spec/builtins.ts'
 import { FlagView } from '../../spec/flag_view.ts'
 import type { FlagValue } from '../../spec/types.ts'
-import { IOResult } from '../../../io/types.ts'
 import type { PathSpec } from '../../../types.ts'
 import type { CommandFnResult, Context } from '../../config.ts'
-import { stdinStream, streamOutput } from '../utils/stream.ts'
-import { reportedStream } from '../utils/operands.ts'
-import { asyncChain } from '../../../io/stream.ts'
-import { openStream } from '../../../rs/stream.ts'
-import { byteView } from '../../../shell/bytes.ts'
-import { StreamRefusal } from '../../../rs/errors.ts'
+import { convertTabs } from './expand.ts'
 
 interface UnexpandFlags {
   readonly tabs: readonly string[]
@@ -41,23 +35,6 @@ export async function unexpandGeneric(
   ctx: Context,
   stream: (p: PathSpec) => AsyncIterable<Uint8Array>,
 ): Promise<CommandFnResult> {
-  stream = stdinStream(stream, ctx.stdin)
   const parsed = parseFlags(ctx.flags)
-  let engine
-  try {
-    engine = await openStream('unexpand', {
-      tabs: parsed.tabs.map((tab) => byteView(tab)),
-      all: parsed.allSpaces,
-    })
-  } catch (error) {
-    if (!(error instanceof StreamRefusal)) throw error
-    return [
-      null,
-      new IOResult({ exitCode: 1, stderr: new TextEncoder().encode(`${error.message}\n`) }),
-    ]
-  }
-  const io = new IOResult()
-  const sources = paths.map((p) => reportedStream(stream(p), io, p, 'unexpand'))
-  const source = paths.length > 0 ? asyncChain(sources) : (ctx.stdin ?? new Uint8Array())
-  return [streamOutput(engine, source, ctx.signal), io]
+  return convertTabs('unexpand', parsed.tabs, paths, ctx, stream, { all: parsed.allSpaces })
 }

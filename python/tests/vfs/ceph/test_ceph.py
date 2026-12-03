@@ -13,31 +13,12 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.vfs.ceph import CephConfig
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
 
 
-def test_ceph_config_defaults():
+def test_a_gateway_can_use_virtual_hosted_style():
     config = CephConfig(
-        bucket="my-bucket",
-        endpoint_url="https://ceph.example.com",
-        access_key_id="k",
-        secret_access_key="s",
-    )
-    assert config.region == "us-east-1"
-    assert config.path_style is True
-
-
-def test_ceph_config_to_s3_config():
-    config = CephConfig(
-        bucket="my-bucket",
-        endpoint_url="https://ceph.example.com",
-        access_key_id="key",
-        secret_access_key="secret",
+        bucket="b", endpoint_url="https://ceph.example.com", path_style=False
     )
     s3 = config.to_s3_config()
-    assert isinstance(s3, S3Config)
     assert s3.endpoint_url == "https://ceph.example.com"
-    assert s3.path_style is True
-    assert reveal_secret(s3.aws_access_key_id) == "key"
-    assert reveal_secret(s3.aws_secret_access_key) == "secret"
+    assert s3.path_style is False

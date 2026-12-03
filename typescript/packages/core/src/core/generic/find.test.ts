@@ -61,6 +61,25 @@ function makeDeps(
 const ROOT = new PathSpec({ vfsPath: '', virtual: '/', directory: '/' })
 
 describe('walkFind', () => {
+  it('distinguishes paths, basenames and sizes across sibling directories', async () => {
+    const owned = '/owned/report.json'
+    const shared = '/shared/report.json'
+    const readme = '/shared/README.txt'
+    const deps = makeDeps(
+      { '/': ['/owned', '/shared'], '/owned': [owned], '/shared': [shared, readme] },
+      {
+        '/owned': {},
+        '/shared': {},
+        [owned]: { size: 2048 },
+        [shared]: { size: 1 },
+        [readme]: { size: 256 },
+      },
+    )
+    expect(await walk(ROOT, deps, { name: '*.json' })).toEqual([owned, shared])
+    expect(await walk(ROOT, deps, { pathPattern: '/owned/*' })).toEqual([owned])
+    expect(await walk(ROOT, deps, { minSize: 101, maxSize: 1023 })).toEqual([readme])
+  })
+
   it.each([FileType.DIRECTORY, FileType.SYMLINK])(
     'does not read cached bytes for a %s',
     async (type) => {

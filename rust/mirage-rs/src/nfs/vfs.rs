@@ -7,29 +7,17 @@ use super::host::HostFs;
 use super::nfs::*;
 
 impl HostFs {
-    /// Simple version of readdir.
-    /// Only need to return filename and id. Pages from `start_after`, as
-    /// readdir does; upstream started every page at the first entry.
-    pub async fn readdir_simple(
-        &self,
-        dirid: fileid3,
-        start_after: fileid3,
-        count: usize,
-    ) -> Result<ReadDirSimpleResult, nfsstat3> {
-        Ok(ReadDirSimpleResult::from_readdir_result(
-            &self.readdir(dirid, start_after, count).await?,
-        ))
+    pub async fn post_op_attr(&self, id: fileid3) -> post_op_attr {
+        match self.getattr(id).await {
+            Ok(attributes) => post_op_attr::attributes(attributes),
+            Err(_) => post_op_attr::Void,
+        }
     }
 
     /// Get static file system Information
     pub async fn fsinfo(&self, root_fileid: fileid3) -> Result<fsinfo3, nfsstat3> {
-        let dir_attr: post_op_attr = match self.getattr(root_fileid).await {
-            Ok(v) => post_op_attr::attributes(v),
-            Err(_) => post_op_attr::Void,
-        };
-
         let res = fsinfo3 {
-            obj_attributes: dir_attr,
+            obj_attributes: self.post_op_attr(root_fileid).await,
             rtmax: 1024 * 1024,
             rtpref: 1024 * 124,
             rtmult: 1024 * 1024,

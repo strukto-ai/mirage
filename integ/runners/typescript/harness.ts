@@ -20,7 +20,14 @@ import { fileURLToPath } from 'node:url'
 import { rstripSlash } from '@struktoai/mirage-core/utils/slash'
 import { resolveReadSpec } from '@struktoai/mirage-core/workspace/mount/read_policy'
 import type { ReadSpec } from '@struktoai/mirage-node'
-import { undecodable, type Case, type ExecWorkspace, type ScenarioStep } from './execution.ts'
+import {
+  casesOf,
+  undecodable,
+  type Case,
+  type CaseFile,
+  type ExecWorkspace,
+  type ScenarioStep,
+} from './execution.ts'
 
 // integ/runtime holds the runtime suite (its own schema and runners,
 // integ/runtime/run.{py,ts} + cli.sh), not battery cases; keep it out.
@@ -310,12 +317,10 @@ export function loadCases(root: string): Case[] {
     }
     for (const file of files) {
       const rel = relative(root, file)
-      const data = JSON.parse(readFileSync(file, 'utf8')) as {
-        targets?: string[]
-        cases: (Omit<Case, 'targets'> & { targets?: string[] })[]
-      }
-      for (const c of data.cases) {
-        cases.push({ targets: data.targets ?? [], ...c, _source: rel })
+      const data = JSON.parse(readFileSync(file, 'utf8')) as CaseFile
+      for (const c of casesOf(data)) {
+        c._source = rel
+        cases.push(c)
       }
     }
   }

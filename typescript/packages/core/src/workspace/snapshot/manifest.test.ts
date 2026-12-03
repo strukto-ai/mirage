@@ -17,15 +17,15 @@ import { describe, expect, it } from 'vitest'
 import { CacheKey, JobKey, MountKey, StateKey } from './keys.ts'
 import { resolveManifest, splitManifestAndBlobs } from './manifest.ts'
 import { readSnapshotTar, writeSnapshotTar } from './tar_io.ts'
-import { BLOB_REF_KEY } from './utils.ts'
+import { BLOB_REF_KEY, FORMAT_VERSION } from './utils.ts'
 
 // Mirrors python/tests/workspace/snapshot/test_manifest.py.
 
 type AnyDict = Record<string, unknown>
 
-function makeState(): AnyDict {
+function makeState(version: number): AnyDict {
   return {
-    [StateKey.VERSION]: 2,
+    [StateKey.VERSION]: version,
     [StateKey.MIRAGE_VERSION]: '0.0.0',
     [StateKey.DEFAULT_SESSION_ID]: 's1',
     [StateKey.SESSIONS]: [],
@@ -39,13 +39,13 @@ function makeState(): AnyDict {
   }
 }
 
-describe('splitManifestAndBlobs', () => {
+describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs (version %i)', (version) => {
   it('carries a key it never heard of through the tar', async () => {
     // The regression guard for the whole bug class: state grows a key,
     // nobody touches manifest.ts, and a tar snapshot still carries it.
     // An allowlist dropped such a key silently, with every in-memory
     // snapshot test still green (they never pass through here).
-    const state = makeState()
+    const state = makeState(version)
     state.future_thing = { a: 1, b: ['c'] }
 
     const [manifest, blobs] = splitManifestAndBlobs(state)
@@ -57,7 +57,7 @@ describe('splitManifestAndBlobs', () => {
   })
 
   it('keeps every known key at its captured value', () => {
-    const state = makeState()
+    const state = makeState(version)
     state[StateKey.CLIS] = [{ name: 'pager', spec: 'pager', config: null }]
     state[StateKey.NODES] = { '/a': { target: '/b' } }
     state[StateKey.FINGERPRINTS] = [{ path: '/a', mount_prefix: '/' }]
@@ -69,12 +69,12 @@ describe('splitManifestAndBlobs', () => {
     expect(manifest[StateKey.NODES]).toEqual(state[StateKey.NODES])
     expect(manifest[StateKey.FINGERPRINTS]).toEqual(state[StateKey.FINGERPRINTS])
     expect(manifest[StateKey.LIVE_ONLY_MOUNTS]).toEqual(['/gmail'])
-    expect(manifest[StateKey.VERSION]).toBe(2)
+    expect(manifest[StateKey.VERSION]).toBe(version)
     expect(manifest[StateKey.SESSIONS]).toEqual([])
   })
 
   it('stashes cache entry bytes as a blob reference', () => {
-    const state = makeState()
+    const state = makeState(version)
     ;(state[StateKey.CACHE] as AnyDict)[CacheKey.ENTRIES] = [
       { key: '/a', [CacheKey.DATA]: new TextEncoder().encode('hello') },
     ]
@@ -91,7 +91,7 @@ describe('splitManifestAndBlobs', () => {
   })
 
   it('stashes job streams and writes empty ones as text', () => {
-    const state = makeState()
+    const state = makeState(version)
     state[StateKey.JOBS] = [
       {
         [JobKey.ID]: 1,
@@ -109,7 +109,7 @@ describe('splitManifestAndBlobs', () => {
   })
 
   it('rewrites mount VFS state instead of passing it through', () => {
-    const state = makeState()
+    const state = makeState(version)
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
@@ -131,9 +131,9 @@ describe('splitManifestAndBlobs', () => {
   })
 })
 
-describe('splitManifestAndBlobs mount files', () => {
+describe.each([2, FORMAT_VERSION])('splitManifestAndBlobs mount files (version %i)', (version) => {
   it('round-trips all filenames and record keys in a disk snapshot', () => {
-    const state = makeState()
+    const state = makeState(version)
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
@@ -151,41 +151,38 @@ describe('splitManifestAndBlobs mount files', () => {
     expect(Object.entries(vfs.files as AnyDict)).toEqual([['__proto__', bytes]])
   })
 
-  it('stashes OPFS bytes as blobs that restore as bytes', async () => {
-    const state = makeState()
-    const bytes = new TextEncoder().encode('opfs body')
+  it.each([
+    ['ram', 'files', '/m/'],
+    ['opfs', 'files', '/o/'],
+    ['redis', 'data', '/r/'],
+    ['sql', 'files', '/s/'],
+  ] as const)('round-trips %s files through numbered blobs', async (kind, directory, prefix) => {
+    const state = makeState(version)
+    const files = {
+      '/a.txt': new TextEncoder().encode(`${kind} body`),
+      '/sub/empty': new Uint8Array(),
+    }
     state[StateKey.MOUNTS] = [
       {
         [MountKey.INDEX]: 0,
-        [MountKey.PREFIX]: '/o/',
-        [MountKey.VFS_STATE]: { type: 'opfs', files: { '/a.txt': bytes }, dirs: ['/'] },
+        [MountKey.PREFIX]: prefix,
+        [MountKey.VFS_STATE]: { type: kind, files, dirs: ['/', '/sub'] },
       },
     ]
     const [manifest, blobs] = splitManifestAndBlobs(state)
-    const mounts = manifest[StateKey.MOUNTS] as AnyDict[]
-    const files = (mounts[0]?.[MountKey.VFS_STATE] as AnyDict).files as Record<string, AnyDict>
-    const ref = files['/a.txt']?.[BLOB_REF_KEY] as string
-    expect(blobs[ref]).toBe(bytes)
+    expect(blobs).toEqual({
+      [`mounts/0/${directory}/0.bin`]: files['/a.txt'],
+      [`mounts/0/${directory}/1.bin`]: files['/sub/empty'],
+    })
+    const [mount] = manifest[StateKey.MOUNTS] as [AnyDict]
+    const refs = (mount[MountKey.VFS_STATE] as AnyDict).files as Record<
+      string,
+      Record<string, string>
+    >
+    for (const [path, bytes] of Object.entries(files)) {
+      expect(blobs[String(refs[path]?.[BLOB_REF_KEY])]).toBe(bytes)
+    }
     const restored = (await readSnapshotTar(await writeSnapshotTar(manifest, blobs))) as AnyDict
-    const back = ((restored[StateKey.MOUNTS] as AnyDict[])[0]?.[MountKey.VFS_STATE] as AnyDict)
-      .files as Record<string, Uint8Array>
-    expect(new TextDecoder().decode(back['/a.txt'])).toBe('opfs body')
-  })
-
-  it('stashes SQL bytes as blobs that restore as bytes', async () => {
-    const state = makeState()
-    const bytes = new TextEncoder().encode('sql body')
-    state[StateKey.MOUNTS] = [
-      {
-        [MountKey.INDEX]: 0,
-        [MountKey.PREFIX]: '/s/',
-        [MountKey.VFS_STATE]: { type: 'sql', files: { '/a.txt': bytes }, dirs: ['/'] },
-      },
-    ]
-    const [manifest, blobs] = splitManifestAndBlobs(state)
-    const restored = (await readSnapshotTar(await writeSnapshotTar(manifest, blobs))) as AnyDict
-    const back = ((restored[StateKey.MOUNTS] as AnyDict[])[0]?.[MountKey.VFS_STATE] as AnyDict)
-      .files as Record<string, Uint8Array>
-    expect(new TextDecoder().decode(back['/a.txt'])).toBe('sql body')
+    expect(restored[StateKey.MOUNTS]).toEqual(state[StateKey.MOUNTS])
   })
 })

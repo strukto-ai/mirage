@@ -1,32 +1,3 @@
-macro_rules! debug {
-    ($($arg:tt)*) => {
-        if false {
-            let _ = format_args!($($arg)*);
-        }
-    };
-}
-macro_rules! trace {
-    ($($arg:tt)*) => {
-        if false {
-            let _ = format_args!($($arg)*);
-        }
-    };
-}
-macro_rules! warn {
-    ($($arg:tt)*) => {
-        if false {
-            let _ = format_args!($($arg)*);
-        }
-    };
-}
-macro_rules! error {
-    ($($arg:tt)*) => {
-        if false {
-            let _ = format_args!($($arg)*);
-        }
-    };
-}
-
 mod context;
 mod host;
 mod mount;

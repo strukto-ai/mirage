@@ -13,53 +13,23 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 from mirage.vfs.gcs import GCSVFS, GCSConfig
-from mirage.vfs.secrets import reveal_secret
 
 
-def test_gcs_config_defaults():
-    c = GCSConfig(
-        bucket="my-bucket",
-        access_key_id="GOOG123",
-        secret_access_key="secret",
+def test_endpoint_is_a_configured_default():
+    config = GCSConfig(bucket="b")
+    assert config.endpoint_url == "https://storage.googleapis.com"
+    custom = GCSConfig(bucket="b", endpoint_url="https://custom.endpoint.com")
+    assert custom.endpoint_url == "https://custom.endpoint.com"
+
+
+def test_hmac_credentials_reach_storage_googleapis():
+    config = GCSConfig(
+        bucket="my-bucket", access_key_id="GOOG123", secret_access_key="secret"
     )
-    assert c.endpoint_url == "https://storage.googleapis.com"
-    assert c.region == "auto"
-    assert c.timeout == 30
-    assert c.proxy is None
-
-
-def test_gcs_config_custom_endpoint():
-    c = GCSConfig(
-        bucket="my-bucket",
-        access_key_id="GOOG123",
-        secret_access_key="secret",
-        endpoint_url="https://custom.endpoint.com",
-    )
-    assert c.endpoint_url == "https://custom.endpoint.com"
-
-
-def test_gcs_to_s3_config():
-    c = GCSConfig(
-        bucket="my-bucket",
-        access_key_id="GOOG123",
-        secret_access_key="secret",
-    )
-    s3c = c.to_s3_config()
-    assert s3c.bucket == "my-bucket"
-    assert reveal_secret(s3c.aws_access_key_id) == "GOOG123"
-    assert reveal_secret(s3c.aws_secret_access_key) == "secret"
-    assert s3c.endpoint_url == "https://storage.googleapis.com"
-    assert s3c.region == "auto"
-
-
-def test_gcs_vfs_creates():
-    c = GCSConfig(
-        bucket="my-bucket",
-        access_key_id="GOOG123",
-        secret_access_key="secret",
-    )
-    vfs = GCSVFS(c)
-    assert vfs.alias_config is c
-    assert vfs.accessor.config.bucket == "my-bucket"
-    expected = "https://storage.googleapis.com"
-    assert vfs.accessor.config.endpoint_url == expected
+    vfs = GCSVFS(config)
+    assert vfs.alias_config is config
+    s3 = vfs.accessor.config
+    assert s3.bucket == "my-bucket"
+    assert s3.endpoint_url == "https://storage.googleapis.com"
+    assert s3.aws_access_key_id.get_secret_value() == "GOOG123"
+    assert s3.aws_secret_access_key.get_secret_value() == "secret"

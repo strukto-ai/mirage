@@ -878,12 +878,8 @@ export class Observer {
   }
 
   /**
-   * Rewind the recorder to a snapshot's events. Clears the store first,
-   * mirroring `ws.cache.clear()` on the checkout path: restoring means
-   * becoming the snapshot, so events from the pre-restore timeline do
-   * not survive. Foreign-format entries (e.g. the Python snapshot's
-   * different history shape) without a recognized `type` are skipped:
-   * the views filter by `type` so they are unusable here anyway.
+   * Clear the recorder and restore the snapshot's events in order.
+   * Only events with a recognized type are restored.
    */
   async loadEvents(events: JsonObject[]): Promise<void> {
     await this.settle()

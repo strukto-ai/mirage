@@ -54,6 +54,20 @@ describe('OPFSVFS — fs methods', () => {
     expect(new TextDecoder().decode(await ops(res).read(spec('/x')))).toBe('hi')
   })
 
+  it('reads a byte range through workspace files and the dispatcher', async () => {
+    const ws = new Workspace({ '/data': [res, MountMode.WRITE] })
+    try {
+      const path = '/data/n.txt'
+      await ws.vfs.write(path, '0123456789')
+      const range = { offset: 2, size: 3 }
+      const expected = new TextEncoder().encode('234')
+      expect(await ws.vfs.read(path, range)).toEqual(expected)
+      expect(await ws.dispatch('read', path, [], range)).toEqual(expected)
+    } finally {
+      await ws.close()
+    }
+  })
+
   it('append concatenates', async () => {
     await ops(res).write(spec('/a'), new TextEncoder().encode('1'))
     await ops(res).append(spec('/a'), new TextEncoder().encode('2'))

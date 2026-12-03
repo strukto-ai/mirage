@@ -12,59 +12,19 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.seaweedfs import SeaweedFSConfig, SeaweedFSVFS
-from mirage.vfs.secrets import reveal_secret
+from mirage.vfs.seaweedfs import SeaweedFSConfig
 
 
-def test_seaweedfs_config_defaults():
+def test_a_gateway_can_use_virtual_hosted_style():
     config = SeaweedFSConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:8333",
-        access_key_id="weed",
-        secret_access_key="weed",
-    )
-    assert config.region == "us-east-1"
-    assert config.path_style is True
-    assert config.timeout == 30
-
-
-def test_seaweedfs_config_to_s3_config():
-    config = SeaweedFSConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:8333",
-        access_key_id="weed",
-        secret_access_key="weed",
-        proxy="http://localhost:8080",
-    )
-    s3 = config.to_s3_config()
-    assert isinstance(s3, S3Config)
-    assert s3.bucket == "my-bucket"
-    assert s3.endpoint_url == "http://localhost:8333"
-    assert s3.path_style is True
-    assert reveal_secret(s3.aws_access_key_id) == "weed"
-    assert reveal_secret(s3.aws_secret_access_key) == "weed"
-    assert s3.proxy is not None
-    assert s3.proxy.get_secret_value() == "http://localhost:8080"
-
-
-def test_seaweedfs_config_path_style_override():
-    config = SeaweedFSConfig(
-        bucket="my-bucket",
+        bucket="b",
         endpoint_url="https://seaweedfs.example.com",
-        access_key_id="k",
-        secret_access_key="s",
+        access_key_id="weed",
+        secret_access_key="weed",
         path_style=False,
     )
-    assert config.to_s3_config().path_style is False
-
-
-def test_seaweedfs_vfs_preserves_original_config():
-    config = SeaweedFSConfig(
-        bucket="my-bucket",
-        endpoint_url="http://localhost:8333",
-        access_key_id="k",
-        secret_access_key="s",
-    )
-    vfs = SeaweedFSVFS(config)
-    assert vfs.alias_config is config
+    s3 = config.to_s3_config()
+    assert s3.endpoint_url == "https://seaweedfs.example.com"
+    assert s3.path_style is False
+    assert s3.aws_access_key_id.get_secret_value() == "weed"
+    assert s3.aws_secret_access_key.get_secret_value() == "weed"

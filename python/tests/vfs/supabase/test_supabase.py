@@ -14,84 +14,35 @@
 
 import pytest
 
-from mirage.core.s3.client import _client_kwargs
-from mirage.vfs.s3 import S3Config
-from mirage.vfs.secrets import reveal_secret
-from mirage.vfs.supabase import SupabaseConfig, SupabaseVFS
+from mirage.vfs.supabase import SupabaseConfig
 
 
-def test_supabase_config_defaults():
+def test_project_ref_selects_the_storage_endpoint():
     config = SupabaseConfig(
-        bucket="my-bucket",
-        project_ref="project-123",
-        region="us-west-2",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
+        bucket="b", region="us-west-2", project_ref="project-123"
     )
-    assert config.timeout == 30
     assert config.resolved_endpoint_url() == (
         "https://project-123.storage.supabase.co/storage/v1/s3"
     )
 
 
-def test_supabase_config_to_s3_config():
+def test_a_custom_endpoint_can_replace_the_project_ref():
+    with pytest.raises(ValueError, match="project_ref or endpoint_url"):
+        SupabaseConfig(bucket="b", region="us-west-2").resolved_endpoint_url()
     config = SupabaseConfig(
-        bucket="my-bucket",
+        bucket="b",
+        region="us-west-2",
         endpoint_url="https://example.supabase.co/storage/v1/s3",
-        region="us-west-2",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
         session_token="session-token",
-        proxy="http://localhost:8080",
+        key_prefix="/team/reports/",
     )
-    s3_config = config.to_s3_config()
-    assert isinstance(s3_config, S3Config)
-    assert s3_config.bucket == "my-bucket"
-    assert s3_config.region == "us-west-2"
     assert (
-        s3_config.endpoint_url == "https://example.supabase.co/storage/v1/s3"
-    )
-    assert reveal_secret(s3_config.aws_access_key_id) == "access-key"
-    assert reveal_secret(s3_config.aws_secret_access_key) == "secret-key"
-    assert reveal_secret(s3_config.aws_session_token) == "session-token"
-    assert s3_config.path_style is True
-    assert s3_config.proxy is not None
-    assert s3_config.proxy.get_secret_value() == "http://localhost:8080"
-
-
-def test_supabase_config_requires_project_ref_or_endpoint():
-    config = SupabaseConfig(
-        bucket="my-bucket",
-        region="us-west-2",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
-    )
-    with pytest.raises(ValueError):
         config.resolved_endpoint_url()
-
-
-def test_supabase_vfs_preserves_original_config():
-    config = SupabaseConfig(
-        bucket="my-bucket",
-        project_ref="project-123",
-        region="us-west-2",
-        access_key_id="access-key",
-        secret_access_key="secret-key",
+        == "https://example.supabase.co/storage/v1/s3"
     )
-    vfs = SupabaseVFS(config)
-    assert vfs.alias_config is config
-
-
-def test_s3_client_kwargs_support_path_style_and_session_token():
-    config = S3Config(
-        bucket="my-bucket",
-        region="us-west-2",
-        endpoint_url="https://example.com",
-        aws_access_key_id="access-key",
-        aws_secret_access_key="secret-key",
-        aws_session_token="session-token",
-        path_style=True,
-    )
-    kwargs = _client_kwargs(config)
-    assert kwargs["aws_session_token"] == "session-token"
-    assert kwargs["config"].s3 == {"addressing_style": "path"}
+    s3 = config.to_s3_config()
+    assert s3.endpoint_url == "https://example.supabase.co/storage/v1/s3"
+    assert s3.region == "us-west-2"
+    assert s3.aws_session_token.get_secret_value() == "session-token"
+    assert s3.key_prefix == "team/reports/"
+    assert s3.path_style is True

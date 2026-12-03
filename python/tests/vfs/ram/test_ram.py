@@ -17,7 +17,7 @@ import asyncio
 import pytest
 
 from mirage import MountMode, Workspace
-from mirage.types import CapacityResult, CapacityState
+from mirage.types import CapacityResult, CapacityState, PathSpec
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.errors import VFSConfigError
 from mirage.vfs.ram import RAMVFS
@@ -66,6 +66,15 @@ async def test_load_state_recounts_the_store():
     vfs.accessor.store.files["/old"] = b"12345678"
     vfs.load_state({"files": {"/a": b"123"}, "dirs": ["/"]})
     assert (await vfs.capacity()).used == 3
+
+
+@pytest.mark.asyncio
+async def test_load_state_lists_a_file_without_a_write_timestamp():
+    vfs = RAMVFS()
+    vfs.load_state({"files": {"/note": b"contents"}})
+    (row,) = await vfs.readdir(PathSpec.from_str_path("/"))
+    assert row.name == "note"
+    assert row.fingerprint is None
 
 
 @pytest.mark.parametrize("state", [{}, {"dirs": []}, {"dirs": ["/child"]}])
