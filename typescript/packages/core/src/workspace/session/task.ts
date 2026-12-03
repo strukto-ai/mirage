@@ -64,8 +64,10 @@ export interface TaskHost {
    * what the construct said since the last list, which goes out first;
    * `nodes` the statements to run in place of list `index`'s, from the first
    * to run, when the list is one the construct found inside its own (a
-   * `case` arm's). Answers its status, how it left, the levels of a `break`
-   * or `continue`, and whether `set -e` is ending the shell.
+   * `case` arm's); `call` the function, the words and the statement of a
+   * call whose body the construct ran up to `start`, which runs on from
+   * there as a call of its own. Answers its status, how it left, the levels
+   * of a `break` or `continue`, and whether `set -e` is ending the shell.
    */
   run(
     index: number,
@@ -75,15 +77,35 @@ export interface TaskHost {
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
+    call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]>
   /**
    * Whether a command the construct runs itself may run there, on the shell
    * the task lent: `name` is its name, `words` its words expanded and `node`
-   * its statement; false runs the statement on the host. And whether a policy
-   * watches it: an admitted command none watches lets every command of its
-   * name run unasked until the host next answers anything.
+   * its statement, null for one of a function body the construct runs; false
+   * runs the statement on the host. And whether a policy watches it: an
+   * admitted command none watches lets every command of its name run unasked
+   * until the host next answers anything.
    */
-  admit(name: string, words: readonly string[], node: ShellTreeNode): Promise<[boolean, boolean]>
+  admit(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode | null,
+  ): Promise<[boolean, boolean]>
+  /**
+   * The definition a call the construct runs itself runs there, on the shell
+   * the task lent: `name` is the function's name, `words` the call's words
+   * expanded and `node` its statement; null runs the statement on the host.
+   * Whether a policy watches it: a definition none watches runs every call
+   * of its name unasked until the host next answers anything. And the bytes
+   * the session holds beside its variables as a call counts them under
+   * max_env, which the shell checks the call's words against.
+   */
+  call(
+    name: string,
+    words: readonly string[],
+    node: ShellTreeNode,
+  ): Promise<[string | null, boolean, number]>
   /**
    * Land `stdout`, what the commands the construct ran itself wrote, where
    * its statements write, after what they wrote before.
@@ -152,7 +174,10 @@ export async function drive(
   const shown = host.session.visibility
   for (let ask = task.step(); ask !== null; ask = task.step()) {
     const held = records.shell
-    const moved = ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' ? ask[1] : null
+    const moved =
+      ask[0] === 'subscript' || ask[0] === 'run' || ask[0] === 'admit' || ask[0] === 'call'
+        ? ask[1]
+        : null
     const lent = ask[0] === 'pause' || ask[0] === 'land' || moved !== null ? ask[1] : ask[1].fork()
     records.shell = lent
     const giveUp = (): void => {
@@ -161,6 +186,7 @@ export async function drive(
       // A host that failed to say stops the construct, as a failed run does,
       // with the shell back.
       else if (ask[0] === 'admit') task.answerAdmitted(moved, null)
+      else if (ask[0] === 'call') task.answerCalled(moved, null, true, 0, true)
       else task.answerSubscript(null, moved)
     }
     let answer = giveUp
@@ -202,7 +228,7 @@ export async function drive(
           break
         }
         case 'run': {
-          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7], ask[8])
+          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7], ask[8], ask[9])
           answer = () => {
             task.answerRan(ask[1], ...ran)
           }
@@ -212,6 +238,13 @@ export async function drive(
           const [admitted, watched] = await host.admit(ask[2], ask[3], ask[4])
           answer = () => {
             task.answerAdmitted(ask[1], admitted, watched)
+          }
+          break
+        }
+        case 'call': {
+          const [source, watched, outside] = await host.call(ask[2], ask[3], ask[4])
+          answer = () => {
+            task.answerCalled(ask[1], source, watched, outside)
           }
           break
         }

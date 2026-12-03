@@ -115,8 +115,10 @@ from mirage.workspace.executor.builtins.shared import (
     is_valid_name,
     result,
 )
+from mirage.workspace.executor.command.functions import run_shell_function
 from mirage.workspace.executor.command.types import ExecuteNodeOpts
 from mirage.workspace.executor.control import (
+    CallResume,
     LoopSignal,
     Unwinding,
     execute_body,
@@ -152,6 +154,8 @@ from mirage.workspace.expand.globs import glob_options, resolve_globs
 from mirage.workspace.expand.node import expand_arith
 from mirage.workspace.expand.types import ExecuteFn
 from mirage.workspace.frame import DryGate
+from mirage.workspace.lookup import Consumer
+from mirage.workspace.lookup.types import FunctionTarget
 from mirage.workspace.mount import MountRegistry
 from mirage.workspace.mount.namespace import Namespace
 from mirage.workspace.node.admission import (
@@ -1164,13 +1168,15 @@ async def _loop_command_admitted(
     claimants: dict[tuple[int, int], Claimant | None],
     name: str,
     words: list[str],
-    node: TSNodeLike,
+    node: TSNodeLike | None,
+    consumer: Consumer,
 ) -> tuple[bool, bool]:
     """Whether a command a construct runs on the shell itself may run
     there, as the line's placement reads it: the gate answers nothing
     about it, or no policy watches it at all, which the second answer
     says. One the gate answers goes to the host with that answer, which
-    its own gate reads rather than asking again.
+    its own gate reads rather than asking again; one of a function body
+    the construct runs goes to the host whenever a policy watches it.
 
     Args:
         deps (ExecuteNodeDeps): what the construct runs against.
@@ -1180,14 +1186,21 @@ async def _loop_command_admitted(
             the construct.
         name (str): the command's name.
         words (list[str]): its words, expanded.
-        node (TSNodeLike): its statement.
+        node (TSNodeLike | None): its statement, None for one of a
+            function body.
+        consumer (Consumer): what the name must resolve to: the shell's
+            own builtin, or a function the construct calls.
     """
     session = context.session
     registry = deps.registry
-    if await loop_command_held(name, session, registry, context.frame.routing):
+    if await loop_command_held(
+        name, session, registry, context.frame.routing, consumer
+    ):
         return False, True
     if not await registry.policies.watches_command(name, session.session_id):
         return True, False
+    if node is None:
+        return False, True
     span = (node.start_byte, node.end_byte)
     if span in claimants:
         claimant = claimants[span]
@@ -1203,6 +1216,48 @@ async def _loop_command_admitted(
     return False, True
 
 
+async def _resume_call(
+    deps: ExecuteNodeDeps,
+    recurse: Callable[..., Awaitable[RedirectResult]],
+    context: EvaluationContext,
+    stdin: ByteSource | None,
+    cs: CallStack,
+    name: str,
+    words: list[str],
+    node: TSNodeLike,
+    start: int,
+) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
+    """Run on from statement ``start`` a call of the function ``name``
+    whose body a construct ran on the shell up to there, as the command
+    path runs the call, in a frame of its own called from ``node``.
+
+    Args:
+        deps (ExecuteNodeDeps): what the construct runs against.
+        recurse (Callable): the plain execute_node recursion.
+        context (EvaluationContext): the evaluation's session and frame.
+        stdin (ByteSource | None): the construct's input.
+        cs (CallStack): shell call stack.
+        name (str): the function's name.
+        words (list[str]): the call's words, expanded.
+        node (TSNodeLike): the call's statement.
+        start (int): the body's first statement to run.
+    """
+    session = context.session
+    source = session.functions[name]
+    session._line_node = node
+    return await run_shell_function(
+        deps,
+        recurse,
+        name,
+        FunctionTarget(source, session.function_site(name, source)),
+        [name, *words],
+        context,
+        stdin,
+        cs,
+        start,
+    )
+
+
 async def _run_for(
     deps: ExecuteNodeDeps,
     kind: NodeKind,
@@ -1211,6 +1266,7 @@ async def _run_for(
     context: EvaluationContext,
     stdin: ByteSource | None,
     cs: CallStack,
+    resume_call: CallResume,
 ) -> RedirectResult:
     """Run a ``for`` or ``select`` over its expanded words.
 
@@ -1223,6 +1279,7 @@ async def _run_for(
         context (EvaluationContext): the evaluation's session and frame.
         stdin (ByteSource | None): input stream.
         cs (CallStack): shell call stack.
+        resume_call (CallResume): runs on a call the shell stopped in.
     """
     session = context.session
     execute_fn = deps.execute_fn
@@ -1277,6 +1334,7 @@ async def _run_for(
             execute_fn,
             cs,
             admit_command=partial(_loop_command_admitted, deps, context, {}),
+            resume_call=resume_call,
         )
 
 
@@ -1647,6 +1705,7 @@ async def _execute_node_body(
         return await run_body(list(node.named_children))
 
     admit_loop_command = partial(_loop_command_admitted, deps, context, {})
+    resume_loop_call = partial(_resume_call, deps, recurse, context, stdin, cs)
 
     if kind == NodeKind.IF:
         branches, else_body = get_if_branches(node)
@@ -1658,6 +1717,7 @@ async def _execute_node_body(
             execute_fn,
             cs,
             admit_command=admit_loop_command,
+            resume_call=resume_loop_call,
         )
 
     if scope == ScopeKind.REPEATED:
@@ -1672,11 +1732,19 @@ async def _execute_node_body(
                     execute_fn,
                     cs,
                     admit_command=admit_loop_command,
+                    resume_call=resume_loop_call,
                 )
 
         if kind in (NodeKind.FOR, NodeKind.SELECT):
             return await _run_for(
-                deps, kind, node, run_body, context, stdin, cs
+                deps,
+                kind,
+                node,
+                run_body,
+                context,
+                stdin,
+                cs,
+                resume_loop_call,
             )
         test, body = get_while_parts(node)
         with cs.loop():
@@ -1689,6 +1757,7 @@ async def _execute_node_body(
                 cs,
                 until=kind == NodeKind.UNTIL,
                 admit_command=admit_loop_command,
+                resume_call=resume_loop_call,
             )
 
     if kind == NodeKind.CASE:
@@ -1704,6 +1773,7 @@ async def _execute_node_body(
             execute_fn,
             cs,
             admit_command=admit_loop_command,
+            resume_call=resume_loop_call,
         )
 
     if scope == ScopeKind.DEFERRED:

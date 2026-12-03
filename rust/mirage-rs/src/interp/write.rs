@@ -161,7 +161,7 @@ impl<'a> Writer<'a> {
 
     /// Whether an entry growing from `before` bytes to `after` stays
     /// within `max_env`.
-    fn fits(&self, before: usize, after: usize) -> bool {
+    pub(super) fn fits(&self, before: usize, after: usize) -> bool {
         self.limit.is_none_or(|limit| {
             after <= before
                 || (self.store.held() + self.outside + after).saturating_sub(before) <= limit

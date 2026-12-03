@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::builtin::{echo, printf};
 use super::declare::denied;
@@ -156,6 +157,10 @@ pub struct ListRun {
     /// What the construct said since the last list, which goes out before
     /// it: its expansions' stderr and the lines of `set -x`.
     pub said: Vec<Diagnostic>,
+    /// The function, the words and the statement of a call whose body
+    /// ran here up to `start`, which the host runs on from there as a call
+    /// of its own.
+    pub call: Option<(Vec<u8>, Vec<Vec<u8>>, usize)>,
 }
 
 /// What a construct asks of its host: to run one list on the shell, and
@@ -172,8 +177,20 @@ pub trait Runs {
         shell: &mut Shell,
         name: &[u8],
         words: &[Vec<u8>],
-        node: usize,
+        node: Option<usize>,
     ) -> impl Future<Output = Result<bool, Fault>>;
+
+    /// Whether the statement `node` may run here as a call of the
+    /// function `name` on its expanded `words`, and the definition it
+    /// runs when it may: None sends the statement to the host, as when
+    /// the words would pass `max_env`.
+    fn call(
+        &mut self,
+        shell: &mut Shell,
+        name: &[u8],
+        words: &[Vec<u8>],
+        node: usize,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, Fault>>;
 
     /// The host's turn as the lists run here go by: it lets others run and
     /// sets the shell's clock. True when something waits for it to run the
@@ -205,7 +222,14 @@ enum Action {
     /// An `if` or a `case` whose word expands quietly: it runs here, the
     /// host running any of its lists that cannot.
     Construct(usize),
+    /// A call of a function the session holds: the statement, its name
+    /// and its words.
+    Call(usize, Vec<u8>, Vec<usize>),
 }
+
+/// The variables a call frame sets, which a function body run here reads
+/// nowhere.
+const FRAMED: [&str; 4] = ["LINENO", "FUNCNAME", "BASH_LINENO", "BASH_SOURCE"];
 
 /// The commands a construct runs itself, its words alone deciding what
 /// they do: the tests, and the builtins that write their stdout or
@@ -252,7 +276,8 @@ fn calm(tree: &Tree, node: usize) -> bool {
 /// Whether `${...}` reads a parameter and does nothing more: one node
 /// braced, `${#name}`, or a name and one of `READING_OPS`.
 fn reading(tree: &Tree, node: usize) -> bool {
-    let parameter = |child: usize| matches!(tree.kind(child), "variable_name" | "special_variable_name");
+    let parameter =
+        |child: usize| matches!(tree.kind(child), "variable_name" | "special_variable_name");
     let children: Vec<usize> = tree.children(node).collect();
     match children.as_slice() {
         [_, only, _] => tree.nodes[*only].named,
@@ -287,7 +312,7 @@ fn plain_word(tree: &Tree, node: usize) -> bool {
     reading && calm(tree, node)
 }
 
-fn quick_action(tree: &Tree, node: usize) -> Option<Action> {
+fn quick_action(tree: &Tree, node: usize, functions: &[Vec<u8>]) -> Option<Action> {
     let parent = tree.nodes[node].parent;
     let backgrounded = parent != u32::MAX
         && tree.children(parent as usize).contains(&(node + 1))
@@ -324,9 +349,16 @@ fn quick_action(tree: &Tree, node: usize) -> Option<Action> {
                 return None;
             };
             let name = tree.text(*spelled);
-            let quick = tree.kind(*spelled) == "word" && QUICK_COMMANDS.contains(&name);
-            (quick && words.iter().all(|&word| quick_word(tree, word)))
-                .then(|| Action::Command(node, name.to_vec(), words.to_vec()))
+            if tree.kind(*spelled) != "word" || !words.iter().all(|&word| quick_word(tree, word)) {
+                return None;
+            }
+            if QUICK_COMMANDS.contains(&name) {
+                return Some(Action::Command(node, name.to_vec(), words.to_vec()));
+            }
+            functions
+                .iter()
+                .any(|function| function == name)
+                .then(|| Action::Call(node, name.to_vec(), words.to_vec()))
         }
         "if_statement" => Some(Action::Construct(node)),
         "case_statement" => {
@@ -471,7 +503,12 @@ fn answer(name: &[u8], texts: &[Vec<u8>]) -> Option<(i32, Vec<u8>)> {
 /// A list's statements when all of them can run inside the loop. Those
 /// of a list `found` inside a statement are numbered by that statement's
 /// line, so one reading `LINENO` runs on the host, which numbers it.
-fn quick_list(tree: &Tree, nodes: &[(usize, usize)], found: bool) -> Option<Rc<[Quick]>> {
+fn quick_list(
+    tree: &Tree,
+    nodes: &[(usize, usize)],
+    found: bool,
+    functions: &[Vec<u8>],
+) -> Option<Rc<[Quick]>> {
     let statements = nodes
         .iter()
         .enumerate()
@@ -484,11 +521,56 @@ fn quick_list(tree: &Tree, nodes: &[(usize, usize)], found: bool) -> Option<Rc<[
                     return None;
                 }
             }
-            let action = quick_action(tree, node)?;
+            let action = quick_action(tree, node, functions)?;
             Some(Quick { at, line, action })
         })
         .collect::<Option<Vec<_>>>()?;
     (!statements.is_empty()).then(|| Rc::from(statements))
+}
+
+/// A function's body as a walk runs it: its tree and its statements.
+type Body = (Tree, Rc<[Quick]>);
+
+/// The body a function definition holds, as the statements of a walk on
+/// `line`: None unless it is a brace group whose statements all run here,
+/// none of them a compound command or a call, and none reads what a call
+/// frame sets. A call runs here only from a loop's own lists, so the host
+/// resuming one at a statement that cannot run here frames the whole call
+/// stack.
+fn function_body(source: &[u8], line: usize) -> Option<Body> {
+    let tree = crate::shell::parse(source);
+    let definitions: Vec<usize> = tree
+        .named_children(0)
+        .filter(|&node| tree.kind(node) != "comment")
+        .collect();
+    let &[definition] = definitions.as_slice() else {
+        return None;
+    };
+    if tree.kind(definition) != "function_definition"
+        || tree.field(definition, "redirect").is_some()
+    {
+        return None;
+    }
+    let body = tree.field(definition, "body")?;
+    if tree.kind(body) != "compound_statement" {
+        return None;
+    }
+    let nodes: Vec<(usize, usize)> = tree.named_children(body).map(|node| (node, line)).collect();
+    let mut names = Vec::new();
+    for &(node, _) in &nodes {
+        read_names(&tree, node, &mut names);
+    }
+    if names.iter().any(|name| FRAMED.contains(&name.as_str())) {
+        return None;
+    }
+    let quick = quick_list(&tree, &nodes, true, &[])?;
+    if quick
+        .iter()
+        .any(|statement| matches!(statement.action, Action::Construct(_)))
+    {
+        return None;
+    }
+    Some((tree, quick))
 }
 
 /// An `if`'s or an `elif`'s statements split at its `then`: the test's,
@@ -534,6 +616,12 @@ struct Walk<'a, H> {
     quick: Vec<Option<Rc<[Quick]>>>,
     /// The compound commands found in the lists, by node, each built once.
     found: HashMap<usize, Rc<Construct>>,
+    /// Each function definition a call ran, by its source, as its body's
+    /// tree and statements, None when the body cannot run here.
+    bodies: HashMap<Vec<u8>, Option<Rc<Body>>>,
+    /// The call whose body this walk runs, which the host resumes at a
+    /// statement that cannot run here.
+    call: Option<(Vec<u8>, Vec<Vec<u8>>, usize)>,
     framed: bool,
     pending: Option<i32>,
     status: Option<i32>,
@@ -566,6 +654,9 @@ impl<H: Host + Runs> Walk<'_, H> {
         let status = match &statement.action {
             Action::Construct(node) => {
                 return Box::pin(self.nested(*node, statement.line)).await;
+            }
+            Action::Call(node, name, words) => {
+                return Box::pin(self.called(*node, name, words, statement.line)).await;
             }
             Action::Command(node, name, words) => {
                 let said = self.diagnostics.len();
@@ -621,13 +712,77 @@ impl<H: Host + Runs> Walk<'_, H> {
         }
     }
 
+    /// Run here the call of the function `name` a list holds at `node`, on
+    /// its `words`, its statement on `line`. The host has the say on it and
+    /// hands over the definition, whose body runs here when all of it can
+    /// (`function_body`) with the call's words for its positional
+    /// parameters; the host resumes the call at a statement that cannot
+    /// run here. `$_` then holds the call's last word, as after any
+    /// command. None, having run nothing, for the host to run the
+    /// statement.
+    async fn called(
+        &mut self,
+        node: usize,
+        name: &[u8],
+        words: &[usize],
+        line: usize,
+    ) -> Result<Option<Ran>, Fault> {
+        let Some(texts) = self.expanded(words).await else {
+            return Ok(None);
+        };
+        let Some(source) = self.host.call(self.shell, name, &texts, node).await? else {
+            return Ok(None);
+        };
+        let body = match self.bodies.get(&source) {
+            Some(body) => body.clone(),
+            None => {
+                let body = function_body(&source, line).map(Rc::new);
+                self.bodies.insert(source, body.clone());
+                body
+            }
+        };
+        let Some(body) = body else {
+            return Ok(None);
+        };
+        let calls = Arc::clone(&self.shell.calls);
+        Arc::make_mut(&mut self.shell.calls).push(texts.clone());
+        let last = texts.last().map_or_else(|| name.to_vec(), Vec::clone);
+        let (tree, quick) = &*body;
+        let mut walk = Walk {
+            shell: &mut *self.shell,
+            host: &mut *self.host,
+            tree,
+            diagnostics: &mut *self.diagnostics,
+            statements: vec![None],
+            held: 1,
+            quick: vec![Some(Rc::clone(quick))],
+            found: HashMap::new(),
+            bodies: std::mem::take(&mut self.bodies),
+            call: Some((name.to_vec(), texts, node)),
+            framed: self.framed,
+            pending: self.pending.take(),
+            status: None,
+        };
+        let ran = walk.list(0, false).await;
+        let (pending, bodies) = (walk.pending, std::mem::take(&mut walk.bodies));
+        self.pending = pending;
+        self.bodies = bodies;
+        self.shell.calls = calls;
+        let ran = ran?;
+        self.shell.vars.seed("_", Value::Scalar(last));
+        Ok(Some(ran))
+    }
+
     /// The construct an `if` or `case` statement at `node` holds, its
     /// lists added to the walk's with their statements on `line`.
     fn build(&mut self, node: usize, line: usize) -> Construct {
         let tree = self.tree;
+        let functions = Arc::clone(&self.shell.functions);
         let mut add = |nodes: Vec<usize>| {
-            let statements: Vec<(usize, usize)> = nodes.into_iter().map(|node| (node, line)).collect();
-            self.quick.push(quick_list(tree, &statements, true));
+            let statements: Vec<(usize, usize)> =
+                nodes.into_iter().map(|node| (node, line)).collect();
+            self.quick
+                .push(quick_list(tree, &statements, true, &functions));
             self.statements.push(Some(statements));
             self.statements.len() - 1
         };
@@ -688,7 +843,10 @@ impl<H: Host + Runs> Walk<'_, H> {
         let expanded = match action {
             Action::Arith(node) => self.expander().arith(*node).await,
             Action::Assign(_, Some(node)) => self.expander().assignment(*node).await,
-            Action::Assign(_, None) | Action::Command(..) | Action::Construct(_) => Ok(Vec::new()),
+            Action::Assign(_, None)
+            | Action::Command(..)
+            | Action::Construct(_)
+            | Action::Call(..) => Ok(Vec::new()),
         };
         self.shell.attempting = false;
         let expanded = expanded.ok()?;
@@ -700,7 +858,7 @@ impl<H: Host + Runs> Walk<'_, H> {
                 self.shell.vars.seed("_", Value::Scalar(Vec::new()));
                 Some(0)
             }
-            Action::Command(..) | Action::Construct(_) => None,
+            Action::Command(..) | Action::Construct(_) | Action::Call(..) => None,
         }
     }
 
@@ -727,7 +885,8 @@ impl<H: Host + Runs> Walk<'_, H> {
         if !wrote.is_empty() && !self.diagnostics.is_empty() {
             return Ok(None);
         }
-        if !self.host.admit(self.shell, name, &texts, node).await? {
+        let named = self.call.is_none().then_some(node);
+        if !self.host.admit(self.shell, name, &texts, named).await? {
             return Ok(None);
         }
         let last = texts.last().map_or_else(|| name.to_vec(), Vec::clone);
@@ -836,6 +995,7 @@ impl<H: Host + Runs> Walk<'_, H> {
         let run = ListRun {
             list,
             nodes,
+            call: self.call.clone(),
             test,
             start,
             pending: self.pending.take(),
@@ -1106,9 +1266,14 @@ pub async fn run_construct<H: Host + Runs>(
     };
     let held = last.map_or(0, |last| last + 1).max(statements.len());
     statements.resize(held, None);
+    let functions = Arc::clone(&shell.functions);
     let quick: Vec<Option<Rc<[Quick]>>> = statements
         .iter()
-        .map(|nodes| nodes.as_deref().and_then(|nodes| quick_list(tree, nodes, false)))
+        .map(|nodes| {
+            nodes
+                .as_deref()
+                .and_then(|nodes| quick_list(tree, nodes, false, &functions))
+        })
         .collect();
     let framed = match construct {
         Construct::If { .. } => false,
@@ -1124,6 +1289,8 @@ pub async fn run_construct<H: Host + Runs>(
         statements,
         quick,
         found: HashMap::new(),
+        bodies: HashMap::new(),
+        call: None,
         framed,
         pending: None,
         status: None,
@@ -1179,6 +1346,9 @@ mod tests {
     /// and admits a test as `admits` says, recording what it was asked.
     /// Each test a host was asked to admit: its name and its words.
     type Asked = Vec<(Vec<u8>, Vec<Vec<u8>>)>;
+    /// The call each list a host ran resumes, if any: its function, its
+    /// words and its statement.
+    type Resumed = Vec<Option<(Vec<u8>, Vec<Vec<u8>>, usize)>>;
 
     struct Script {
         answers: VecDeque<Ran>,
@@ -1195,6 +1365,12 @@ mod tests {
         wrote: Vec<(Vec<u8>, usize)>,
         /// The statements each list the host ran named by node.
         nodes: Vec<Vec<usize>>,
+        /// The definition of each function a call may run here, by name.
+        definitions: Vec<(Vec<u8>, Vec<u8>)>,
+        /// Each call the host was asked about: its name and its words.
+        called: Asked,
+        /// The call each list the host ran resumes, if any.
+        resumed: Resumed,
     }
 
     impl Script {
@@ -1211,6 +1387,9 @@ mod tests {
                 waiting: false,
                 wrote: Vec::new(),
                 nodes: Vec::new(),
+                definitions: Vec::new(),
+                called: Vec::new(),
+                resumed: Vec::new(),
             }
         }
     }
@@ -1241,6 +1420,7 @@ mod tests {
             self.ran.push((run.list, run.test));
             self.starts.push(run.start);
             self.nodes.push(run.nodes);
+            self.resumed.push(run.call);
             self.said.extend(run.said);
             Ok(self.answers.pop_front().unwrap_or(ran(0)))
         }
@@ -1250,13 +1430,27 @@ mod tests {
             _shell: &mut Shell,
             name: &[u8],
             words: &[Vec<u8>],
-            _node: usize,
+            _node: Option<usize>,
         ) -> Result<bool, Fault> {
             self.asked.push((name.to_vec(), words.to_vec()));
             if self.fails {
                 return Err(Fault::Host("no admission here"));
             }
             Ok(self.admits)
+        }
+
+        async fn call(
+            &mut self,
+            _shell: &mut Shell,
+            name: &[u8],
+            words: &[Vec<u8>],
+            _node: usize,
+        ) -> Result<Option<Vec<u8>>, Fault> {
+            self.called.push((name.to_vec(), words.to_vec()));
+            Ok(self
+                .definitions
+                .iter()
+                .find_map(|(held, source)| (held == name).then(|| source.clone())))
         }
 
         async fn turn(&mut self, _shell: &mut Shell) -> Result<bool, Fault> {
@@ -1563,7 +1757,7 @@ mod tests {
         let quick = |line: &[u8]| {
             let tree = crate::shell::parse(line);
             let nodes: Vec<(usize, usize)> = tree.named_children(0).map(|node| (node, 1)).collect();
-            quick_list(&tree, &nodes, false).is_some()
+            quick_list(&tree, &nodes, false, &[]).is_some()
         };
         assert!(quick(b"((i++)); x=$i; y=\"$a-b\"; z=$((i+1)); w=${v}"));
         assert!(quick(
@@ -1600,7 +1794,7 @@ mod tests {
         let quick = |line: &[u8]| {
             let tree = crate::shell::parse(line);
             let nodes: Vec<(usize, usize)> = tree.named_children(0).map(|node| (node, 1)).collect();
-            quick_list(&tree, &nodes, false).is_some()
+            quick_list(&tree, &nodes, false, &[]).is_some()
         };
         assert!(quick(
             b"[ $i -lt 3 ]; test -n \"$a\"; [ \"${b}\" = x ]; [ ]"
@@ -1722,6 +1916,19 @@ mod tests {
         values: &[&[u8]],
         answers: Vec<Ran>,
     ) -> (Control, Script) {
+        drive_calling(shell, line, values, &[], answers)
+    }
+
+    /// `drive_answering` in a session holding the functions `definitions`
+    /// names, each by its name and its definition.
+    fn drive_calling(
+        shell: &mut Shell,
+        line: &[u8],
+        values: &[&[u8]],
+        definitions: &[(&[u8], &[u8])],
+        answers: Vec<Ran>,
+    ) -> (Control, Script) {
+        shell.functions = Arc::new(definitions.iter().map(|(name, _)| name.to_vec()).collect());
         let tree = crate::shell::parse(line);
         let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
         let construct = Construct::For {
@@ -1731,6 +1938,10 @@ mod tests {
             body: 0,
         };
         let mut host = Script::new(answers, true);
+        host.definitions = definitions
+            .iter()
+            .map(|(name, source)| (name.to_vec(), source.to_vec()))
+            .collect();
         let mut diagnostics = Vec::new();
         let control = {
             let done = std::pin::pin!(run_construct(
@@ -1752,6 +1963,98 @@ mod tests {
         (0..tree.nodes.len())
             .find(|&node| tree.kind(node) == kind && tree.text(node) == text)
             .unwrap()
+    }
+
+    #[test]
+    fn a_call_inside_a_loop_runs_its_body_here_on_its_words() {
+        let mut shell = shell();
+        let (control, host) = drive_calling(
+            &mut shell,
+            b"f $v z",
+            &[b"1", b"2"],
+            &[(b"f", b"f() {\n  # c\n  r=$1\n  echo \"$#:$1:$2:$*\"\n}")],
+            Vec::new(),
+        );
+        assert!(host.ran.is_empty());
+        assert_eq!(wrote(&host), b"2:1:z:1 z\n2:2:z:2 z\n");
+        assert_eq!(host.called.len(), 2);
+        assert_eq!(shell.vars.scalar("r"), Some(&b"2"[..]));
+        assert_eq!(shell.vars.scalar("_"), Some(&b"z"[..]));
+        assert!(shell.calls.is_empty());
+        assert_eq!(control.status, Some(0));
+    }
+
+    #[test]
+    fn a_call_on_no_words_leaves_its_name_in_the_last_word() {
+        let mut shell = shell();
+        let (_, host) = drive_calling(
+            &mut shell,
+            b"k",
+            &[b"1"],
+            &[(b"k", b"k() { :; }")],
+            Vec::new(),
+        );
+        assert!(host.ran.is_empty());
+        assert_eq!(shell.vars.scalar("_"), Some(&b"k"[..]));
+    }
+
+    #[test]
+    fn a_body_statement_that_cannot_run_here_resumes_the_call_on_the_host() {
+        let mut shell = shell();
+        let (control, host) = drive_calling(
+            &mut shell,
+            b"f a",
+            &[b"1"],
+            &[(b"f", b"f() { x=$1; echo *; y=2; }")],
+            vec![ran(4)],
+        );
+        assert_eq!(host.starts, [1]);
+        assert_eq!(
+            host.resumed,
+            [Some((
+                b"f".to_vec(),
+                vec![b"a".to_vec()],
+                node_of(b"f a", "command", b"f a")
+            ))]
+        );
+        assert_eq!(shell.vars.scalar("x"), Some(&b"a"[..]));
+        assert!(shell.calls.is_empty());
+        assert_eq!(control.status, Some(4));
+    }
+
+    #[test]
+    fn a_call_whose_body_cannot_run_here_goes_to_the_host_whole() {
+        for definition in [
+            &b"f() { echo $LINENO; }"[..],
+            b"f() { echo ${FUNCNAME[0]}; }",
+            b"f() { if true; then echo a; fi; }",
+            b"f() { g; }",
+            b"f() ( echo a )",
+            b"f() { echo a; } >/dev/null",
+            b"f() { echo a; }; g() { :; }",
+        ] {
+            let mut shell = shell();
+            let (_, host) = drive_calling(
+                &mut shell,
+                b"f a",
+                &[b"1"],
+                &[(b"f", definition), (b"g", b"g() { :; }")],
+                Vec::new(),
+            );
+            let shown = String::from_utf8_lossy(definition);
+            assert_eq!(host.ran, [(0, false)], "{shown}");
+            assert_eq!(host.resumed, [None], "{shown}");
+            assert!(host.wrote.is_empty(), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_call_the_host_refuses_goes_to_it_whole() {
+        let mut shell = shell();
+        shell.functions = Arc::new(vec![b"f".to_vec()]);
+        let (_, host) = drive_calling(&mut shell, b"f a", &[b"1"], &[], Vec::new());
+        assert_eq!(host.ran, [(0, false)]);
+        assert_eq!(host.resumed, [None]);
     }
 
     #[test]
@@ -1813,7 +2116,10 @@ mod tests {
         let line = b"if true; then echo $LINENO; fi";
         let mut shell = shell();
         let (_, host) = drive_for(&mut shell, line, &[b"1"]);
-        assert_eq!(host.nodes, [vec![node_of(line, "command", b"echo $LINENO")]]);
+        assert_eq!(
+            host.nodes,
+            [vec![node_of(line, "command", b"echo $LINENO")]]
+        );
     }
 
     #[test]

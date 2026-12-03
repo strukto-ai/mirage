@@ -257,6 +257,59 @@ async def test_what_a_loop_writes_itself_lands_where_its_statements_write():
 
 
 @pytest.mark.asyncio
+async def test_a_loop_runs_a_function_call_itself(monkeypatch):
+    # The body runs in the shell on the call's words: no list goes to the
+    # host, and `$_` holds the call's last word after it.
+    ws = Workspace({})
+    runs: list[tuple] = []
+    run = control_module._ConstructHost.run
+
+    async def recording(self, *args):
+        runs.append(args)
+        return await run(self, *args)
+
+    try:
+        monkeypatch.setattr(control_module._ConstructHost, "run", recording)
+        io = await ws.shell(
+            'f() { r=$(( $1 * 2 )); echo "$#:$1:$*"; }; '
+            'for i in 1 2; do f $i z; done; echo "$r:$_"'
+        )
+        assert await io.stdout_str() == "2:1:1 z\n2:2:2 z\n4:z\n"
+        assert runs == []
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_a_call_runs_on_from_the_statement_the_loop_stopped_at(
+    monkeypatch,
+):
+    # A word that expands to a pattern sends the rest of the body to the
+    # host, which runs the call on from there in a frame of its own, the
+    # statements before it run once.
+    ws = Workspace({})
+    runs: list[tuple] = []
+    run = control_module._ConstructHost.run
+
+    async def recording(self, *args):
+        runs.append(args)
+        return await run(self, *args)
+
+    try:
+        monkeypatch.setattr(control_module._ConstructHost, "run", recording)
+        io = await ws.shell(
+            "f() { n=$(( n + 1 )); x=$1; echo $x; y=$#; }; "
+            "for i in 'q*'; do f \"$i\" b; done; echo $n $x $y"
+        )
+        assert await io.stdout_str() == "q*\n1 q* 2\n"
+        assert [(args[2], args[7][:2]) for args in runs] == [
+            (2, ("f", ["q*", "b"]))
+        ]
+    finally:
+        await ws.close()
+
+
+@pytest.mark.asyncio
 async def test_a_loop_whose_reader_left_stops_at_its_next_landing():
     # Nothing but the pipe ends the loop: once head has its line, the next
     # landing finds the reader gone, as bash's loop dies of SIGPIPE.

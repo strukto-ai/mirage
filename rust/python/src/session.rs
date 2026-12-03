@@ -578,9 +578,10 @@ impl Shell {
     /// `${BASH_LINENO[@]}`, `${BASH_SOURCE[@]}`, whether the shell is a
     /// `( )` subshell or a forked stage, the bytes left under `max_memory`
     /// (None for no cap), `$LINENO`, `$BASHPID`, the voice the shell's
-    /// own diagnostics lead with, and the time now and when the running
-    /// shell started in epoch microseconds (0 for no clock).
-    #[pyo3(signature = (*, positional, calls, status, pid, last_job, argv0, options, shopts, env_limit, outside, pipe_status, function_names, call_lines, source_files, paren, memory_room, line, bash_pid, voice, err_trap, clock=0, started=0))]
+    /// own diagnostics lead with, the names of the session's functions,
+    /// and the time now and when the running shell started in epoch
+    /// microseconds (0 for no clock).
+    #[pyo3(signature = (*, positional, calls, status, pid, last_job, argv0, options, shopts, env_limit, outside, pipe_status, function_names, call_lines, source_files, paren, memory_room, line, bash_pid, voice, err_trap, functions, clock=0, started=0))]
     #[allow(clippy::too_many_arguments)]
     fn frame(
         &mut self,
@@ -604,6 +605,7 @@ impl Shell {
         bash_pid: u32,
         voice: Bound<'_, PyAny>,
         err_trap: bool,
+        functions: Bound<'_, PyAny>,
         clock: i64,
         started: i64,
     ) -> PyResult<()> {
@@ -664,6 +666,7 @@ impl Shell {
             err_trap,
             clock,
             started,
+            functions: read(&functions)?,
         };
         self.shell_mut()?.apply(frame);
         self.1 = framed;
@@ -1215,6 +1218,18 @@ impl ShellTask {
                     .iter()
                     .map(|&index| self.node(index))
                     .collect::<Vec<_>>(),
+                run.call
+                    .map(|(name, words, node)| -> PyResult<_> {
+                        Ok((
+                            text_of(py, &name)?,
+                            words
+                                .iter()
+                                .map(|word| text_of(py, word))
+                                .collect::<PyResult<Vec<_>>>()?,
+                            self.node(node),
+                        ))
+                    })
+                    .transpose()?,
             )
                 .into_pyobject(py)?
                 .into_any(),
@@ -1225,6 +1240,23 @@ impl ShellTask {
                 node,
             } => (
                 "admit",
+                Shell::wrap(shell),
+                text_of(py, &name)?,
+                words
+                    .iter()
+                    .map(|word| text_of(py, word))
+                    .collect::<PyResult<Vec<_>>>()?,
+                node.map(|node| self.node(node)),
+            )
+                .into_pyobject(py)?
+                .into_any(),
+            Ask::Call {
+                shell,
+                name,
+                words,
+                node,
+            } => (
+                "call",
                 Shell::wrap(shell),
                 text_of(py, &name)?,
                 words
@@ -1384,6 +1416,37 @@ impl ShellTask {
                 shell: Box::new(inner),
                 admitted,
                 watched,
+            },
+        )
+    }
+
+    /// The definition a call runs inside its construct, None for the host
+    /// to run the statement, and the shell the task lent; `watched` false
+    /// when no policy watches the call, whose name then runs that
+    /// definition without asking until the host next answers anything,
+    /// `outside` the bytes the session holds beside its variables as a
+    /// call counts them under max_env (functions, aliases and every
+    /// frame's positional parameters), and `failed` when the host failed
+    /// to say, which stops the construct.
+    #[pyo3(signature = (shell, source, watched=true, outside=0, failed=false))]
+    fn answer_called(
+        &mut self,
+        py: Python<'_>,
+        shell: &Bound<'_, Shell>,
+        source: Option<Bound<'_, PyAny>>,
+        watched: bool,
+        outside: usize,
+        failed: bool,
+    ) -> PyResult<()> {
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
+        let source = source.as_ref().map(bytes_of).transpose()?;
+        self.answer(
+            py,
+            Answer::Called {
+                shell: Box::new(inner),
+                source: (!failed).then_some(source),
+                watched,
+                outside,
             },
         )
     }

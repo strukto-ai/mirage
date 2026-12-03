@@ -25,6 +25,7 @@ import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { Namespace } from '../mount/namespace/namespace.ts'
 import { MountRegistry } from '../mount/registry.ts'
 import { type BodyRun, carried, executeBody, handleWhile, takeStdout } from './control.ts'
+import type { RedirectResult } from '../../context/session_context.ts'
 import type { ExecuteNodeFn } from './command/types.ts'
 import type { ExecuteNodeDeps } from './deps.ts'
 
@@ -34,6 +35,7 @@ function node(text: string, nextSibling: TSNodeLike | null = null): TSNodeLike {
 
 const noLine = (): Promise<IOResult> => Promise.reject(new Error('nothing to run'))
 const noTest = (): Promise<[boolean, boolean]> => Promise.resolve([false, true])
+const noResume = (): Promise<RedirectResult> => Promise.reject(new Error('no call to run on'))
 
 function bareDeps(): ExecuteNodeDeps {
   const registry = new MountRegistry({ '/ram': new RAMVFS() }, MountMode.WRITE)
@@ -74,6 +76,7 @@ describe('handleWhile', () => {
       null,
       false,
       noTest,
+      noResume,
     )
     expect([turns, io.exitCode]).toEqual([1, 1])
   })
@@ -98,6 +101,7 @@ describe('handleWhile', () => {
       null,
       false,
       noTest,
+      noResume,
     )
     expect(turns).toBe(10002)
     expect((await materialize(io.stderr)).byteLength).toBe(0)

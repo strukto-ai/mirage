@@ -791,8 +791,10 @@ export type Ask =
       boolean,
       readonly (string | Uint8Array)[],
       readonly ShellTreeNode[],
+      readonly [string, readonly string[], ShellTreeNode] | null,
     ]
-  | readonly ['admit', Shell, string, readonly string[], ShellTreeNode]
+  | readonly ['admit', Shell, string, readonly string[], ShellTreeNode | null]
+  | readonly ['call', Shell, string, readonly string[], ShellTreeNode]
   | readonly ['land', Shell, Uint8Array]
   | readonly ['pause', Shell]
 
@@ -824,6 +826,8 @@ export interface ShellFrame {
   readonly bashPid: number
   readonly voice: string
   readonly errTrap: boolean
+  /** The names of the session's functions. */
+  readonly functions: readonly string[]
   /** The time now and when the running shell started, in epoch microseconds; 0 for no clock. */
   readonly clock: number
   readonly started: number
@@ -949,6 +953,7 @@ export class Shell {
       frame.errTrap,
       frame.clock,
       frame.started,
+      frame.functions,
     ]
   }
 
@@ -1517,6 +1522,14 @@ export class ShellTask {
     return new ShellTreeNode(this.tree, index as number)
   }
 
+  /** The call a list resumes: its function, its words and its statement. */
+  private resumed(
+    call: readonly Item[] | null,
+  ): readonly [string, readonly string[], ShellTreeNode] | null {
+    if (call === null) return null
+    return [call[0] as string, call[1] as readonly string[], this.node(call[2] ?? null)]
+  }
+
   /** Keep where a run stopped: `['ask', request]` or `['done', result, said, more]`. */
   private land(step: Item): void {
     const stopped = step as readonly Item[]
@@ -1577,10 +1590,19 @@ export class ShellTask {
           asked[6] as boolean,
           asked[7] as readonly (string | Uint8Array)[],
           (asked[8] as readonly number[]).map((index) => this.node(index)),
+          this.resumed((asked[9] ?? null) as readonly Item[] | null),
         ]
       case 'admit':
         return [
           'admit',
+          Shell.adopt(asked[1] as number),
+          asked[2] as string,
+          asked[3] as readonly string[],
+          (asked[4] ?? null) === null ? null : this.node(asked[4] ?? null),
+        ]
+      case 'call':
+        return [
+          'call',
           Shell.adopt(asked[1] as number),
           asked[2] as string,
           asked[3] as readonly string[],
@@ -1640,6 +1662,29 @@ export class ShellTask {
     shell.flush()
     shell.forget()
     this.land(this.call('answer_admitted', handle, admitted, watched))
+  }
+
+  /**
+   * The definition a call the construct runs itself runs there, null for the
+   * host to run the statement, and the shell the task lent, which goes back
+   * to it; `watched` false when no policy watches the call, whose name then
+   * runs that definition without asking until the host next answers
+   * anything, `outside` the bytes the session holds beside its variables as
+   * a call counts them under max_env (functions, aliases and every frame's
+   * positional parameters), and `failed` when the host failed to say, which
+   * stops the construct.
+   */
+  answerCalled(
+    shell: Shell,
+    source: string | null,
+    watched = true,
+    outside = 0,
+    failed = false,
+  ): void {
+    const handle = shell.handle
+    shell.flush()
+    shell.forget()
+    this.land(this.call('answer_called', handle, source, watched, outside, failed))
   }
 
   /**

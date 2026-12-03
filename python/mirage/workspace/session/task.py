@@ -91,6 +91,7 @@ class TaskHost(Protocol):
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
+        call: tuple[str, list[str], ShellNode] | None,
     ) -> tuple[int, str, int, bool]:
         """Run a list of statements on the shell the task lent.
 
@@ -107,6 +108,10 @@ class TaskHost(Protocol):
             nodes (list[ShellNode]): the statements to run in place of
                 list ``index``'s, from the first to run, when the list is
                 one the construct found inside its own (a ``case`` arm's).
+            call (tuple[str, list[str], ShellNode] | None): the
+                function, the words and the statement of a call whose body
+                the construct ran up to ``start``, which runs on from
+                there as a call of its own.
 
         Returns:
             Its status, the tag and levels of what unwinds, and whether
@@ -115,7 +120,7 @@ class TaskHost(Protocol):
         ...
 
     async def admit(
-        self, name: str, words: list[str], node: ShellNode
+        self, name: str, words: list[str], node: ShellNode | None
     ) -> tuple[bool, bool]:
         """Whether a command the construct runs itself may run there, on
         the shell the task lent: false runs the statement on the host; and
@@ -126,6 +131,25 @@ class TaskHost(Protocol):
         Args:
             name (str): the command's name.
             words (list[str]): its words, expanded.
+            node (ShellNode | None): its statement, None for one of a
+                function body the construct runs.
+        """
+        ...
+
+    async def call(
+        self, name: str, words: list[str], node: ShellNode
+    ) -> tuple[str | None, bool, int]:
+        """The definition a call the construct runs itself runs there, on
+        the shell the task lent: None runs the statement on the host;
+        whether a policy watches it: a definition none watches runs every
+        call of its name unasked until the host next answers anything;
+        and the bytes the session holds beside its variables as a call
+        counts them under max_env, which the shell checks the call's
+        words against.
+
+        Args:
+            name (str): the function's name.
+            words (list[str]): the call's words, expanded.
             node (ShellNode): its statement.
         """
         ...
@@ -201,7 +225,7 @@ async def drive(
         while (ask := task.step()) is not None:
             held = records.shell
             match ask[0]:
-                case "pause" | "land" | "subscript" | "run" | "admit":
+                case "pause" | "land" | "subscript" | "run" | "admit" | "call":
                     records.shell = ask[1]
                 case _:
                     records.shell = ask[1].fork()
@@ -217,6 +241,10 @@ async def drive(
                     # A host that failed to say stops the construct, as a
                     # failed run does, with the shell back.
                     failed = partial(task.answer_admitted, ask[1], None)
+                case "call":
+                    failed = partial(
+                        task.answer_called, ask[1], None, failed=True
+                    )
                 case _:
                     failed = task.answer_failed
             answer: Callable[[], None] = failed
@@ -260,12 +288,20 @@ async def drive(
                         framed,
                         said,
                         nodes,
+                        call,
                     ):
                         answer = partial(
                             task.answer_ran,
                             shell,
                             *await host.run(
-                                index, test, start, pending, framed, said, nodes
+                                index,
+                                test,
+                                start,
+                                pending,
+                                framed,
+                                said,
+                                nodes,
+                                call,
                             ),
                         )
                     case ("admit", shell, name, words, node):
@@ -273,6 +309,12 @@ async def drive(
                             task.answer_admitted,
                             shell,
                             *await host.admit(name, words, node),
+                        )
+                    case ("call", shell, name, words, node):
+                        answer = partial(
+                            task.answer_called,
+                            shell,
+                            *await host.call(name, words, node),
                         )
                     case ("land", _, stdout):
                         await host.land(stdout)

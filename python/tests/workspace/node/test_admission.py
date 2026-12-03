@@ -41,6 +41,7 @@ from mirage.types import Limit, MountMode
 from mirage.vfs.ram import RAMVFS
 from mirage.workspace import Workspace
 from mirage.workspace.expand.classify import classify_parts
+from mirage.workspace.lookup import Consumer
 from mirage.workspace.node import execute_node as execute_node_module
 from mirage.workspace.node.admission import (
     Admitted,
@@ -1571,6 +1572,33 @@ async def test_a_command_the_command_path_must_run_is_held_for_it():
         await ws.close()
         await watched.close()
         await capped.close()
+
+
+@pytest.mark.asyncio
+async def test_a_call_the_shell_cannot_frame_is_held_for_the_command_path():
+    # A call runs in the loop only while its name is a function there and
+    # no RETURN action or FUNCNEST asks for the frame the command path
+    # builds.
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.WRITE)
+    try:
+        session = ws._session_mgr.get(ws._session_mgr.default_id)
+        await ws.shell("f() { :; }")
+
+        async def held(name: str) -> bool:
+            return await loop_command_held(
+                name, session, ws._registry, None, Consumer.FUNCTION
+            )
+
+        assert not await held("f")
+        assert await held("echo")
+        await ws.shell("trap 'x=1' RETURN")
+        assert await held("f")
+        await ws.shell("trap - RETURN; FUNCNEST=5")
+        assert await held("f")
+        await ws.shell("unset FUNCNEST")
+        assert not await held("f")
+    finally:
+        await ws.close()
 
 
 @pytest.mark.asyncio

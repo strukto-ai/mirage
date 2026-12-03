@@ -17,7 +17,7 @@ import { YieldBudget } from '../../io/yield_budget.ts'
 import type { Action } from '../../policy/index.ts'
 import { SESSION_SCOPED } from '../../policy/mixin.ts'
 import type { PolicyMethod } from '../../policy/types.ts'
-import { ShellTask } from '../../rs/shell.ts'
+import { type Ask, ShellTask } from '../../rs/shell.ts'
 import { DEFAULT_VISIBILITY } from '../../types.ts'
 import { ManualClock } from '../../utils/clock.ts'
 import { Workspace } from '../workspace/workspace.ts'
@@ -217,6 +217,45 @@ describe('drive', () => {
         expect(DEC.decode(result.stdout), line).toBe(expected)
         expect(DEC.decode(result.stderr), line).toBe('')
       }
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a function call itself', async () => {
+    // The body runs in the shell on the call's words: no list goes to the
+    // host, and `$_` holds the call's last word after it.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        'f() { r=$(( $1 * 2 )); echo "$#:$1:$*"; }; for i in 1 2; do f $i z; done; echo "$r:$_"',
+      )
+      expect(DEC.decode(result.stdout)).toBe('2:1:1 z\n2:2:2 z\n4:z\n')
+      const runs = step.mock.results.filter((r) => (r.value as Ask | null)?.[0] === 'run')
+      expect(runs).toEqual([])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  it('runs a call on from the statement the loop stopped at', async () => {
+    // A word that expands to a pattern sends the rest of the body to the
+    // host, which runs the call on from there in a frame of its own, the
+    // statements before it run once.
+    const step = vi.spyOn(ShellTask.prototype, 'step')
+    const ws = new Workspace({})
+    try {
+      const result = await ws.shell(
+        'f() { n=$(( n + 1 )); x=$1; echo $x; y=$#; }; ' +
+          'for i in \'q*\'; do f "$i" b; done; echo $n $x $y',
+      )
+      expect(DEC.decode(result.stdout)).toBe('q*\n1 q* 2\n')
+      const runs = step.mock.results
+        .map((r) => r.value as Ask | null)
+        .filter((ask): ask is Extract<Ask, { 0: 'run' }> => ask?.[0] === 'run')
+        .map((ask) => [ask[4], ask[9]?.slice(0, 2)])
+      expect(runs).toEqual([[2, ['f', ['q*', 'b']]]])
     } finally {
       await ws.close()
     }

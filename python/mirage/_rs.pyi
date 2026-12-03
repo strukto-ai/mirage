@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, TypeAlias
 
 class StreamError(Exception): ...
@@ -134,6 +134,14 @@ class ShellTask:
     def answer_admitted(
         self, shell: Shell, admitted: bool | None, watched: bool = ...
     ) -> None: ...
+    def answer_called(
+        self,
+        shell: Shell,
+        source: Text | None,
+        watched: bool = ...,
+        outside: int = ...,
+        failed: bool = ...,
+    ) -> None: ...
     def answer_resumed(
         self, clock: int = ..., waiting: bool = ...
     ) -> None: ...
@@ -219,6 +227,7 @@ class Shell:
         bash_pid: int,
         voice: str,
         err_trap: bool,
+        functions: Iterable[Text],
         clock: int = 0,
         started: int = 0,
     ) -> None: ...

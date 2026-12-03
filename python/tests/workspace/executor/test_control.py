@@ -96,6 +96,7 @@ async def test_while_stops_at_a_set_e_failure_in_its_body():
         None,
         False,
         no_test,
+        no_line,
     )
     assert (turns, io.exit_code) == (1, 1)
 
@@ -128,6 +129,7 @@ async def test_while_runs_until_its_condition_fails():
         None,
         False,
         no_test,
+        no_line,
     )
     assert turns == 10002
     assert await materialize(io.stderr) == b""
