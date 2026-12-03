@@ -39,10 +39,7 @@ def _job_status(job: JobHandle) -> str:
     """
     if job.state == JobState.RUNNING:
         return "Running"
-    ended = job.signal
-    if ended is None and job.process is not None:
-        ended = job.process.ended_by
-    return process_status(job.exit_code, ended)
+    return process_status(job.exit_code, job.ended_by)
 
 
 def _job_row(job: JobHandle, long: bool, mark: str) -> str:

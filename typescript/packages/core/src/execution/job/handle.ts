@@ -188,6 +188,11 @@ export class JobHandle {
     return last === undefined ? this.shownPid : shownPid(last.record)
   }
 
+  /** The signal that ended it, null when it exited or still runs. */
+  get endedBy(): number | null {
+    return this.signal ?? this.process?.endedBy ?? null
+  }
+
   /**
    * Every pid that names it, each with the machine `ps` shows it on: Mirage's
    * own number, its program's and each stage's. Mirrors Python's `named_pids`.
