@@ -256,11 +256,65 @@ describe('requestOf', () => {
       ['a', '1'],
       ['b', 'x'],
       ['symbols', 'USD,GBP'],
-      ['created[gt]', '5'],
-      ['created[lt]', '9'],
-      ['pipes', 'x|y'],
+      ['created%5Bgt%5D', '5'],
+      ['created%5Blt%5D', '9'],
+      ['pipes', 'x%7Cy'],
     ])
     expect(request.headers).toEqual({ 'X-Ids': 'p,q' })
+  })
+
+  const queried = {
+    openapi: '3.0.0',
+    paths: {
+      '/q': {
+        get: {
+          description: 's',
+          parameters: [
+            { name: 'v', in: 'query' },
+            { name: 'csv', in: 'query', explode: false },
+            { name: 'sp', in: 'query', style: 'spaceDelimited', explode: false },
+            { name: 'pp', in: 'query', style: 'pipeDelimited', explode: false },
+            { name: 'deep', in: 'query', style: 'deepObject' },
+            { name: 'obj', in: 'query', explode: false },
+          ],
+        },
+      },
+    },
+  }
+  const ascii = Array.from({ length: 0x7f - 0x20 }, (_, i) => String.fromCharCode(0x20 + i)).join(
+    '',
+  )
+
+  it.each([
+    [
+      { v: ascii },
+      [
+        [
+          'v',
+          '%20%21%22%23%24%25%26%27%28%29%2A%2B%2C-' +
+            '.%2F0123456789%3A%3B%3C%3D%3E%3F%40ABCDE' +
+            'FGHIJKLMNOPQRSTUVWXYZ%5B%5C%5D%5E_%60abcdefghij' +
+            'klmnopqrstuvwxyz%7B%7C%7D~',
+        ],
+      ],
+    ],
+    [{ csv: ['a,b', 'c'] }, [['csv', 'a%2Cb,c']]],
+    [
+      { v: ['a,b', 'c'] },
+      [
+        ['v', 'a%2Cb'],
+        ['v', 'c'],
+      ],
+    ],
+    [{ sp: ['a b', 'c'] }, [['sp', 'a%20b%20c']]],
+    [{ pp: ['a|b', 'c'] }, [['pp', 'a%7Cb%7Cc']]],
+    [{ deep: { a: 'x y' } }, [['deep%5Ba%5D', 'x%20y']]],
+    [{ v: '\u00e9' }, [['v', '%C3%A9']]],
+    [{ obj: { k: 'a,b' } }, [['obj', 'k,a%2Cb']]],
+  ])('encodes a query item by item, then joins: %j', (args, query) => {
+    const op = buildSource(queried).operations[0]
+    if (op === undefined) throw new Error('no operation')
+    expect(requestOf(op, args).query).toEqual(query)
   })
 
   it('sends no body for an empty form', () => {
@@ -277,8 +331,14 @@ describe('requestOf', () => {
             requestBody: {
               content: {
                 'application/x-www-form-urlencoded': {
-                  schema: { type: 'object', properties: { tags: {}, meta: {}, spread: {} } },
-                  encoding: { meta: { style: 'deepObject', explode: true } },
+                  schema: {
+                    type: 'object',
+                    properties: { tags: {}, meta: {}, spread: {}, csv: {} },
+                  },
+                  encoding: {
+                    meta: { style: 'deepObject', explode: true },
+                    csv: { style: 'form', explode: false },
+                  },
                 },
               },
             },
@@ -299,12 +359,18 @@ describe('requestOf', () => {
     const [post, patch] = buildSource(formed).operations
     if (post === undefined || patch === undefined) throw new Error('no operations')
     expect(
-      requestOf(post, { tags: ['a', 'b'], meta: { plan: 'pro' }, spread: { k: 'v' } }).form,
+      requestOf(post, {
+        tags: ['a b', 'c'],
+        meta: { plan: 'pro' },
+        spread: { k: 'v' },
+        csv: ['a,b', 'c'],
+      }).form,
     ).toEqual([
-      ['tags', 'a'],
-      ['tags', 'b'],
-      ['meta[plan]', 'pro'],
+      ['tags', 'a%20b'],
+      ['tags', 'c'],
+      ['meta%5Bplan%5D', 'pro'],
       ['k', 'v'],
+      ['csv', 'a%2Cb,c'],
     ])
     expect(requestOf(patch, { name: null }).jsonBody).toEqual({ name: null })
   })

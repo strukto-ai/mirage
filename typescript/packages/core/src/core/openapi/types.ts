@@ -59,8 +59,9 @@ export interface OpenAPISource {
 
 /**
  * One call's request before the base URL and auth: the filled, encoded path,
- * query pairs, header params, and the JSON body (sent when `hasBody`, even
- * null) or the form's pairs (null to send none).
+ * the query pairs, header params, and the JSON body (sent when `hasBody`, even
+ * null) or the form's pairs (null to send none); query and form pairs come
+ * percent-encoded.
  */
 export interface OpenAPIRequest {
   readonly path: string

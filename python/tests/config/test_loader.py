@@ -2213,7 +2213,7 @@ async def test_an_openapi_entry_builds_from_its_url():
         finally:
             await ws.close()
     assert result.exit_code == 0
-    assert json.loads(result.stdout)["query"] == [["limit", "1"]]
+    assert json.loads(result.stdout)["query"] == "limit=1"
 
 
 @pytest.mark.asyncio

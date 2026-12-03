@@ -16,8 +16,8 @@ import type { JsonValue } from '../../types.ts'
 import { formPairs, isForm, scalar } from './form.ts'
 import type { OpenAPIBinding, OpenAPIOperation, OpenAPIRequest } from './types.ts'
 
-/** Percent-encode every byte but letters, digits and `-._~`, as python's `quote(value, safe="")`. */
-function encodeSegment(value: string): string {
+/** Percent-encode every byte but letters, digits and `-._~`, RFC 3986's unreserved characters. */
+export function percentEncoded(value: string): string {
   return encodeURIComponent(value).replace(
     /[!'()*]/g,
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
@@ -30,7 +30,9 @@ function encodeSegment(value: string): string {
  * and each form field, is written in its style (a
  * list repeats a `form` query param, joins with commas in the path or a
  * header); a path value is percent-encoded whole and may not be empty, `.` or
- * `..`, so it cannot leave its segment; an empty form sends no body. Throws an
+ * `..`, so it cannot leave its segment; the query and form pairs come
+ * percent-encoded, each list item before it is joined, so an item's own comma
+ * stays apart from the delimiter; an empty form sends no body. Throws an
  * Error for a key no binding takes, a missing or such path value, or a form
  * body that is not an object.
  */
@@ -62,7 +64,7 @@ export function requestOf(
       if (segment === '' || segment === '.' || segment === '..') {
         throw new Error(`'${binding.key}' cannot be '${segment}'`)
       }
-      path = path.replaceAll(`{${binding.name}}`, encodeSegment(segment))
+      path = path.replaceAll(`{${binding.name}}`, percentEncoded(segment))
     } else if (value === null) {
       continue
     } else if (binding.location === 'query') {
@@ -106,27 +108,35 @@ export function requestOf(
   return { path, query, headers, jsonBody: hasBody ? payload : null, form: null, hasBody }
 }
 
-/** A list or object written as one value: items joined by `sep`; an object's keys and values alternate, or with `explode` read `k=v`. */
-function flat(value: JsonValue, sep: string, explode: boolean): string {
-  if (Array.isArray(value)) return value.map(scalar).join(sep)
+/** A list or object written as one value: items, each passed through `encode`, joined by `sep`; an object's keys and values alternate, or with `explode` read `k=v`. */
+function flat(
+  value: JsonValue,
+  sep: string,
+  explode: boolean,
+  encode: (text: string) => string = (text) => text,
+): string {
+  if (Array.isArray(value)) return value.map((item) => encode(scalar(item))).join(sep)
   if (value !== null && typeof value === 'object') {
     const entries = Object.entries(value)
-    if (explode) return entries.map(([k, v]) => `${k}=${scalar(v)}`).join(sep)
-    return entries.flatMap(([k, v]) => [k, scalar(v)]).join(sep)
+    if (explode) return entries.map(([k, v]) => `${encode(k)}=${encode(scalar(v))}`).join(sep)
+    return entries.flatMap(([k, v]) => [encode(k), encode(scalar(v))]).join(sep)
   }
-  return scalar(value)
+  return encode(scalar(value))
 }
 
-/** A query param's pairs in its style. */
+/** A query param's pairs in its style, percent-encoded. */
 function queryPairs(binding: OpenAPIBinding, value: JsonValue): [string, string][] {
   const isObject = value !== null && typeof value === 'object' && !Array.isArray(value)
-  if (binding.style === 'deepObject' && isObject) return formPairs({ [binding.name]: value })
-  if (binding.style === 'form' && binding.explode) {
-    if (Array.isArray(value)) return value.map((item) => [binding.name, scalar(item)])
-    if (isObject) return Object.entries(value).map(([k, v]) => [k, scalar(v)])
-    return [[binding.name, scalar(value)]]
+  let pairs: [string, string][]
+  if (binding.style === 'deepObject' && isObject) pairs = formPairs({ [binding.name]: value })
+  else if (binding.style === 'form' && binding.explode) {
+    if (Array.isArray(value)) pairs = value.map((item) => [binding.name, scalar(item)])
+    else if (isObject) pairs = Object.entries(value).map(([k, v]) => [k, scalar(v)])
+    else pairs = [[binding.name, scalar(value)]]
+  } else {
+    const sep =
+      binding.style === 'spaceDelimited' ? '%20' : binding.style === 'pipeDelimited' ? '%7C' : ','
+    return [[percentEncoded(binding.name), flat(value, sep, false, percentEncoded)]]
   }
-  const sep =
-    binding.style === 'spaceDelimited' ? ' ' : binding.style === 'pipeDelimited' ? '|' : ','
-  return [[binding.name, flat(value, sep, false)]]
+  return pairs.map(([k, v]) => [percentEncoded(k), percentEncoded(v)])
 }

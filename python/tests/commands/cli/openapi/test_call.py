@@ -62,7 +62,7 @@ async def test_query_and_header_params_reach_the_service():
     assert (code, err) == (0, "")
     seen = json.loads(out)
     assert seen["method"] == "GET"
-    assert seen["query"] == [["limit", "2"]]
+    assert seen["query"] == "limit=2"
     assert seen["headers"] == {"x-trace": "t1"}
     assert out.endswith("\n")
 

@@ -28,19 +28,24 @@ from tests.fixtures.openapi_server import SPEC, served_openapi
 @pytest.mark.parametrize(
     "auth, headers, query",
     [
-        ({"type": "bearer", "token": "t"}, {"authorization": "Bearer t"}, []),
+        ({"type": "bearer", "token": "t"}, {"authorization": "Bearer t"}, ""),
         (
             {"type": "header", "name": "x-api-key", "token": "t"},
             {"x-api-key": "t"},
-            [],
+            "",
         ),
-        ({"type": "query", "name": "key", "token": "t"}, {}, [["key", "t"]]),
+        ({"type": "query", "name": "key", "token": "t"}, {}, "key=t"),
+        (
+            {"type": "query", "name": "k y", "token": "a&b=c d"},
+            {},
+            "k%20y=a%26b%3Dc%20d",
+        ),
         (
             {"type": "basic", "username": "u", "token": "p"},
             {"authorization": "Basic dTpw"},
-            [],
+            "",
         ),
-        (None, {}, []),
+        (None, {}, ""),
     ],
 )
 @pytest.mark.asyncio
@@ -60,12 +65,38 @@ async def test_auth_goes_where_its_type_says(auth, headers, query):
     assert seen["query"] == query
 
 
+@pytest.mark.asyncio
+async def test_the_query_goes_out_as_encoded_item_by_item():
+    spec = {
+        "openapi": "3.0.0",
+        "paths": {
+            "/q": {
+                "get": {
+                    "description": "Search.",
+                    "parameters": [
+                        {"name": "csv", "in": "query", "explode": False},
+                        {"name": "q", "in": "query"},
+                    ],
+                }
+            }
+        },
+    }
+    async with served_openapi() as fake:
+        config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
+        op = build_source(spec).operations[0]
+        async with OpenAPIAccessor(config) as accessor:
+            body, _ = await accessor.send(
+                op, request_of(op, {"csv": ["a,b", "c"], "q": "a b"})
+            )
+    assert json.loads(body)["query"] == "csv=a%2Cb,c&q=a%20b"
+
+
 @pytest.mark.parametrize(
     "media, sent",
     [
-        ("application/vnd.api+json", '{"data":"x"}'),
-        ("application/x-www-form-urlencoded", "data=x"),
-        ("application/x-www-form-urlencoded; charset=utf-8", "data=x"),
+        ("application/vnd.api+json", '{"data":"x y"}'),
+        ("application/x-www-form-urlencoded", "data=x%20y"),
+        ("application/x-www-form-urlencoded; charset=utf-8", "data=x%20y"),
     ],
 )
 @pytest.mark.asyncio
@@ -96,7 +127,7 @@ async def test_a_body_carries_exactly_the_media_type_the_spec_names(
         config = OpenAPIConfig(spec=fake.spec_url, base_url=fake.url)
         op = build_source(spec).operations[0]
         async with OpenAPIAccessor(config) as accessor:
-            body, _ = await accessor.send(op, request_of(op, {"data": "x"}))
+            body, _ = await accessor.send(op, request_of(op, {"data": "x y"}))
     seen = json.loads(body)
     assert (seen["headers"]["content-type"], seen["body"]) == (media, sent)
 

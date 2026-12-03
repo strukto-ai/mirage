@@ -12,10 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 import base64
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 import aiohttp
-from multidict import MultiDict
 from yarl import URL
 
 from mirage.accessor.base import SessionAccessor
@@ -24,6 +23,7 @@ from mirage.core.openapi.config import OpenAPIConfig
 from mirage.core.openapi.constants import MAX_REPLY
 from mirage.core.openapi.errors import OpenAPIHTTPError
 from mirage.core.openapi.form import is_form
+from mirage.core.openapi.request import percent_encoded
 from mirage.core.openapi.types import OpenAPIOperation, OpenAPIRequest
 from mirage.core.render.json import compact_json_bytes
 
@@ -113,28 +113,41 @@ class OpenAPIAccessor(SessionAccessor):
             ValueError: the request's URL leaves ``base_url``'s origin.
         """
         url = self.config.base_url.rstrip("/") + request.path
-        if URL(url).origin() != URL(self.config.base_url).origin():
+        target = URL(url)
+        if target.origin() != URL(self.config.base_url).origin():
             raise ValueError(f"{url} is outside base_url")
-        headers, query = self.auth()
+        headers, auth_query = self.auth()
+        query = _joined(
+            [
+                *request.query,
+                *(
+                    (percent_encoded(k), percent_encoded(v))
+                    for k, v in auth_query
+                ),
+            ]
+        )
         json = request.has_body and not is_form(operation.body)
-        data: bytes | list[tuple[str, str]] | None = (
+        data: bytes | None = (
             compact_json_bytes(request.json_body)
             if json
-            else list(request.form)
+            else _joined(request.form).encode()
             if request.form is not None
             else None
         )
         answer: ApiResponse = await api_request(
             operation.method,
-            url,
+            URL(f"{target}?{query}", encoded=True) if query else target,
             error_of=_error_of,
             headers=_merged(
                 request.headers,
-                {"Content-Type": str(operation.body)} if data is not None else {},
+                (
+                    {"Content-Type": str(operation.body)}
+                    if data is not None
+                    else {}
+                ),
                 self.headers(),
                 headers,
             ),
-            params=MultiDict([*request.query, *query]),
             data=data,
             read="bytes_response",
             max_body_bytes=MAX_REPLY,
@@ -148,6 +161,11 @@ class OpenAPIAccessor(SessionAccessor):
                 answer.status, f"redirect to {location} not followed"
             )
         return bytes(answer.data), answer.headers.get("content-type", "")
+
+
+def _joined(pairs: Iterable[tuple[str, str]]) -> str:
+    """Percent-encoded pairs as a query string or form body."""
+    return "&".join(f"{name}={value}" for name, value in pairs)
 
 
 def _merged(*layers: Mapping[str, str]) -> dict[str, str]:

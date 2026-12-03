@@ -17,6 +17,7 @@ import type { OpenAPIConfig } from '../core/openapi/config.ts'
 import { MAX_REPLY } from '../core/openapi/constants.ts'
 import { OpenAPIHTTPError } from '../core/openapi/errors.ts'
 import { isForm } from '../core/openapi/form.ts'
+import { percentEncoded } from '../core/openapi/request.ts'
 import type { OpenAPIOperation, OpenAPIRequest } from '../core/openapi/types.ts'
 import { encodeBase64 } from '../utils/base64.ts'
 import { Accessor } from './base.ts'
@@ -87,12 +88,15 @@ export class OpenAPIAccessor extends Accessor {
     request: OpenAPIRequest,
     signal?: AbortSignal,
   ): Promise<[Uint8Array, string]> {
-    const [headers, query] = this.auth()
+    const [headers, authQuery] = this.auth()
     const raw = this.config.baseUrl.replace(/\/+$/, '') + request.path
     const url = new URL(raw)
     if (url.origin !== new URL(this.config.baseUrl).origin)
       throw new Error(`${raw} is outside base_url`)
-    for (const [name, value] of [...request.query, ...query]) url.searchParams.append(name, value)
+    url.search = joined([
+      ...request.query,
+      ...authQuery.map(([k, v]): [string, string] => [percentEncoded(k), percentEncoded(v)]),
+    ])
     const json = request.hasBody && !isForm(operation.body)
     const answer = (await apiRequest(operation.method, url.toString(), {
       errorOf,
@@ -103,9 +107,7 @@ export class OpenAPIAccessor extends Accessor {
         headers,
       ),
       ...(json ? { json: request.jsonBody } : {}),
-      ...(request.form !== null
-        ? { body: new URLSearchParams(request.form.map(([k, v]) => [k, v])) }
-        : {}),
+      ...(request.form !== null ? { body: joined(request.form) } : {}),
       read: 'bytes_response',
       maxBodyBytes: MAX_REPLY,
       signal,
@@ -120,6 +122,11 @@ export class OpenAPIAccessor extends Accessor {
     }
     return [answer.data as Uint8Array, answer.headers['content-type'] ?? '']
   }
+}
+
+/** Percent-encoded pairs as a query string or form body. */
+function joined(pairs: readonly (readonly [string, string])[]): string {
+  return pairs.map(([name, value]) => `${name}=${value}`).join('&')
 }
 
 /** Header layers merged by name without regard to case, a later layer replacing an earlier one. */

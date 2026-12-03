@@ -2334,9 +2334,7 @@ describe('clis cli: openapi', () => {
       try {
         const result = await ws.shell(`items list-items '{"limit": 1}'`)
         expect(result.exitCode).toBe(0)
-        expect((JSON.parse(result.stdoutText) as { query: unknown }).query).toEqual([
-          ['limit', '1'],
-        ])
+        expect((JSON.parse(result.stdoutText) as { query: unknown }).query).toBe('limit=1')
       } finally {
         await ws.close()
       }

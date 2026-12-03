@@ -87,7 +87,7 @@ export const SPEC = {
 export interface Seen {
   method: string
   path: string
-  query: [string, string][]
+  query: string
   headers: Record<string, string>
   body: string
 }
@@ -137,7 +137,7 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       const seen: Seen = {
         method: req.method ?? '',
         path,
-        query: [...new URLSearchParams(cut === -1 ? '' : raw.slice(cut + 1))],
+        query: cut === -1 ? '' : raw.slice(cut + 1),
         headers,
         body: await bodyOf(req),
       }

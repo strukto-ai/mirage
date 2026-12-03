@@ -31,6 +31,7 @@ from tenacity import (
     retry_if_exception_type,
     stop_after_attempt,
 )
+from yarl import URL
 
 from mirage.core.api.constants import DEFAULT_TIMEOUT
 from mirage.core.api.errors import ApiError, ResponseTooLargeError
@@ -563,7 +564,7 @@ async def _read_text(
 async def _attempt(
     session: aiohttp.ClientSession,
     method: str,
-    url: str,
+    url: str | URL,
     error_of: ErrorOf,
     headers: Mapping[str, str] | None,
     params: Mapping[str, Any] | None,
@@ -651,7 +652,7 @@ async def _attempt(
 
 async def api_request(
     method: str,
-    url: str,
+    url: str | URL,
     *,
     error_of: ErrorOf,
     headers: Mapping[str, str] | None = None,
@@ -673,7 +674,8 @@ async def api_request(
 
     Args:
         method (str): HTTP method.
-        url (str): full request URL.
+        url (str | URL): full request URL; a URL built with
+            ``encoded=True`` is sent as it is.
         error_of (ErrorOf): maps a >= 400 response and its body text to the
             backend's own exception; the kit never invents an error shape.
         headers (Mapping[str, str] | None): request headers, already merged
