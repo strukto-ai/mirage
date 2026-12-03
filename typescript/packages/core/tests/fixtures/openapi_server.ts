@@ -21,8 +21,8 @@ export const TITLE = 'Fixture Items'
 export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
 /** The query auth key a path ending in /slash keeps in its redirect. */
 export const SECRET = 'sk-live-SECRET-TOKEN-123'
-/** What a path ending in /malformed answers: a Content-Length that is no number. */
-const MALFORMED = 'HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nhi'
+/** What a path ending in /malformed answers: a redirect whose Location keeps SECRET before a NUL no parser accepts. */
+const MALFORMED = `HTTP/1.1 301 Moved\r\nLocation: /?api_key=${SECRET}\x00\r\n\r\n`
 /** What a path ending in /binary answers: bytes that are not UTF-8. */
 export const BINARY = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00])
 /** What a path ending in /utf16 answers, as application/xml in UTF-16. */

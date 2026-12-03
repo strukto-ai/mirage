@@ -33,7 +33,10 @@ from tests.fixtures.openapi_server import (
 
 STDERR = {
     "slash": "replace-item: HTTP 301: redirect not followed\n",
-    "malformed": "replace-item: request failed: ClientError: Invalid ",
+    "malformed": (
+        "replace-item: request failed: ClientError: the reply is not valid "
+        "HTTP\n"
+    ),
 }
 
 
