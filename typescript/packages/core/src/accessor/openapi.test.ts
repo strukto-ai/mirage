@@ -262,5 +262,6 @@ describe('OpenAPIAccessor', () => {
     const error = await new OpenAPIAccessor(config).fetchSpec().catch((e: unknown) => e)
     expect(error).toBeInstanceOf(OpenAPIHTTPError)
     expect((error as OpenAPIHTTPError).status).toBe(302)
+    expect((error as OpenAPIHTTPError).message).toBe('HTTP 302: redirect not followed')
   })
 })

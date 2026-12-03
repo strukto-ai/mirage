@@ -70,10 +70,7 @@ export class OpenAPIAccessor extends Accessor {
       ...(carried ? { redirect: 'manual' as const } : {}),
     })) as ApiResponse
     if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
-      throw new OpenAPIHTTPError(
-        answer.status,
-        `redirect to ${answer.headers.location ?? ''} not followed`,
-      )
+      throw new OpenAPIHTTPError(answer.status, 'redirect not followed')
     }
     return new TextDecoder().decode(answer.data as Uint8Array)
   }
@@ -118,10 +115,7 @@ export class OpenAPIAccessor extends Accessor {
     })) as ApiResponse
     // A browser hands a manual redirect back as status 0, its target hidden.
     if (answer.status === 0 || (answer.status >= 300 && answer.status < 400)) {
-      throw new OpenAPIHTTPError(
-        answer.status,
-        `redirect to ${answer.headers.location ?? ''} not followed`,
-      )
+      throw new OpenAPIHTTPError(answer.status, 'redirect not followed')
     }
     return [answer.data as Uint8Array, answer.headers['content-type'] ?? '']
   }

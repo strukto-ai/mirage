@@ -13,6 +13,7 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -28,6 +29,12 @@ from tests.fixtures.openapi_server import (
     FakeAPI,
     served_openapi,
 )
+
+SECRET = "sk-live-SECRET-TOKEN-123"
+STDERR = {
+    "slash": "replace-item: HTTP 301: redirect not followed\n",
+    "malformed": "replace-item: request failed: ClientError: Invalid ",
+}
 
 
 @asynccontextmanager
@@ -181,10 +188,32 @@ async def test_a_redirect_is_not_followed():
         """items replace-item '{"id__path": "moved"}'"""
     )
     assert (code, out) == (1, "")
-    assert err == (
-        "replace-item: HTTP 302: redirect to "
-        "http://127.0.0.1:9/elsewhere not followed\n"
-    )
+    assert err == "replace-item: HTTP 302: redirect not followed\n"
+
+
+@pytest.mark.parametrize("path", ["slash", "malformed"])
+@pytest.mark.asyncio
+async def test_a_query_auth_key_never_reaches_stderr_or_the_log(path, caplog):
+    caplog.set_level(logging.DEBUG, logger="mirage")
+    async with served_openapi() as fake:
+        config = {
+            "spec": fake.spec_url,
+            "base_url": fake.url,
+            "auth": {"type": "query", "name": "api_key", "token": SECRET},
+        }
+        ws = Workspace({"/data": RAMVFS()})
+        ws.register_cli("items", await openapi_cli(config), config)
+        try:
+            result = await ws.shell(
+                f"""items replace-item '{{"id__path": "{path}"}}'"""
+            )
+        finally:
+            await ws.close()
+    assert [seen["query"] for seen in fake.requests] == [f"api_key={SECRET}"]
+    assert (result.exit_code, result.stdout or b"") == (1, b"")
+    assert result.stderr.decode().startswith(STDERR[path])
+    assert SECRET not in result.stderr.decode()
+    assert SECRET not in caplog.text
 
 
 @pytest.mark.parametrize(

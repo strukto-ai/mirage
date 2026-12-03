@@ -19,6 +19,8 @@ import { MAX_REPLY } from '../../src/core/openapi/constants.ts'
 export const TITLE = 'Fixture Items'
 /** Where a path ending in /moved redirects: a port nothing listens on. */
 export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
+/** What a path ending in /malformed answers: a Content-Length that is no number. */
+const MALFORMED = 'HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nhi'
 /** What a path ending in /binary answers: bytes that are not UTF-8. */
 export const BINARY = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0xff, 0xfe, 0x00])
 /** What a path ending in /utf16 answers, as application/xml in UTF-16. */
@@ -92,7 +94,7 @@ export interface Seen {
   body: string
 }
 
-/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body. */
+/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body, `/slash` a 301 to itself with a trailing slash and its query. */
 export interface FakeAPI {
   url: string
   specUrl: string
@@ -194,6 +196,14 @@ export async function servedOpenapi(): Promise<FakeAPI> {
       }
       if (path.endsWith('/moved')) {
         res.writeHead(302, { location: MOVED_TO }).end()
+        return
+      }
+      if (path.endsWith('/slash')) {
+        res.writeHead(301, { location: `${path}/?${seen.query}` }).end()
+        return
+      }
+      if (path.endsWith('/malformed')) {
+        req.socket.end(MALFORMED)
         return
       }
       if (path.endsWith('/missing')) {

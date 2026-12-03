@@ -25,6 +25,8 @@ import { RAMVFS } from '../../../vfs/ram/ram.ts'
 import { Workspace } from '../../../workspace/workspace/workspace.ts'
 import { openapiCli } from './index.ts'
 
+const SECRET = 'sk-live-SECRET-TOKEN-123'
+
 const opened: { ws: Workspace; fake: FakeAPI }[] = []
 
 async function installed(flags = false): Promise<{ ws: Workspace; fake: FakeAPI }> {
@@ -135,8 +137,24 @@ describe('an OpenAPI operation call', () => {
     expect(await run(`items replace-item '{"id__path": "moved"}'`)).toEqual([
       1,
       '',
-      'replace-item: HTTP 302: redirect to http://127.0.0.1:9/elsewhere not followed\n',
+      'replace-item: HTTP 302: redirect not followed\n',
     ])
+  })
+
+  it.each(['slash', 'malformed'])('keeps a query auth key out of stderr (%s)', async (path) => {
+    const fake = await servedOpenapi()
+    const config = {
+      spec: fake.specUrl,
+      base_url: fake.url,
+      auth: { type: 'query', name: 'api_key', token: SECRET },
+    }
+    const ws = new Workspace({ '/data': new RAMVFS() })
+    ws.registerCli('items', await openapiCli(config), config)
+    opened.push({ ws, fake })
+    const result = await ws.shell(`items replace-item '{"id__path": "${path}"}'`)
+    expect(fake.requests.map((seen) => seen.query)).toEqual([`api_key=${SECRET}`])
+    expect([result.exitCode, result.stdoutText]).toEqual([1, ''])
+    expect(result.stderrText).not.toContain(SECRET)
   })
 
   it.each([
