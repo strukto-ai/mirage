@@ -25,12 +25,12 @@ from mirage.vfs.ram import RAMVFS
 from tests.fixtures.openapi_server import (
     BINARY,
     CJK,
+    SECRET,
     UTF16,
     FakeAPI,
     served_openapi,
 )
 
-SECRET = "sk-live-SECRET-TOKEN-123"
 STDERR = {
     "slash": "replace-item: HTTP 301: redirect not followed\n",
     "malformed": "replace-item: request failed: ClientError: Invalid ",

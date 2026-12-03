@@ -19,6 +19,8 @@ import { MAX_REPLY } from '../../src/core/openapi/constants.ts'
 export const TITLE = 'Fixture Items'
 /** Where a path ending in /moved redirects: a port nothing listens on. */
 export const MOVED_TO = 'http://127.0.0.1:9/elsewhere'
+/** The query auth key a path ending in /slash keeps in its redirect. */
+export const SECRET = 'sk-live-SECRET-TOKEN-123'
 /** What a path ending in /malformed answers: a Content-Length that is no number. */
 const MALFORMED = 'HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nhi'
 /** What a path ending in /binary answers: bytes that are not UTF-8. */
@@ -94,7 +96,7 @@ export interface Seen {
   body: string
 }
 
-/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body, `/items/slash` a 301 to `/items/slash/` with its query. */
+/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body, `/items/slash` a 301 to `/items/slash/` keeping `SECRET`. */
 export interface FakeAPI {
   url: string
   specUrl: string
@@ -199,7 +201,7 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         return
       }
       if (path.endsWith('/slash')) {
-        res.writeHead(301, { location: `/items/slash/?${seen.query}` }).end()
+        res.writeHead(301, { location: `/items/slash/?api_key=${SECRET}` }).end()
         return
       }
       if (path.endsWith('/malformed')) {

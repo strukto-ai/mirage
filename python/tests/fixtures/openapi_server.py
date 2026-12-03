@@ -26,6 +26,8 @@ from mirage.core.openapi.constants import MAX_REPLY
 TITLE = "Fixture Items"
 # Where a path ending in /moved redirects: a port nothing listens on.
 MOVED_TO = "http://127.0.0.1:9/elsewhere"
+# The query auth key a path ending in /slash keeps in its redirect.
+SECRET = "sk-live-SECRET-TOKEN-123"
 # What a path ending in /malformed answers: a Content-Length that is no number.
 MALFORMED = b"HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\nhi"
 # What a path ending in /binary answers: bytes that are not UTF-8.
@@ -148,7 +150,7 @@ class FakeAPI:
 async def served_openapi() -> AsyncIterator[FakeAPI]:
     """A fake API on a free local port, its spec at ``/openapi.json``; a
     path ending in ``/missing`` answers 404, ``/gone`` 404 with no body,
-    ``/items/slash`` a 301 to ``/items/slash/`` with its query."""
+    ``/items/slash`` a 301 to ``/items/slash/`` keeping ``SECRET``."""
     fake = FakeAPI(url="")
 
     async def spec(request: web.Request) -> web.Response:
@@ -222,7 +224,7 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
         if seen["path"].endswith("/moved"):
             raise web.HTTPFound(MOVED_TO)
         if seen["path"].endswith("/slash"):
-            raise web.HTTPMovedPermanently(f"/items/slash/?{seen['query']}")
+            raise web.HTTPMovedPermanently(f"/items/slash/?api_key={SECRET}")
         if seen["path"].endswith("/malformed"):
             assert request.transport is not None
             request.transport.write(MALFORMED)
