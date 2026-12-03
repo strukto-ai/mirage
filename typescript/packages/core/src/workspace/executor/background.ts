@@ -18,7 +18,7 @@ import type { RedirectResult } from '../../context/session_context.ts'
 import { type Caller, currentCaller, bindCaller } from '../../context/session_context.ts'
 import { CommandTimeoutError } from '../../errors/types.ts'
 import { holdInputs, type SharedInput } from '../../io/async_line_iterator.ts'
-import { PipeClosed } from '../../io/errors.ts'
+import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { OutputStream } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
@@ -229,6 +229,9 @@ async function sendStderr(sink: JobConsole, io: IOResult): Promise<void> {
  * would keep a killed job's runner (and its process slot) waiting; each
  * write races the job's signal instead. Python's cancelled task unwinds
  * at that await on its own.
+ *
+ * A line can end, its output with it, beneath a job's write. What the line
+ * had not taken goes where jobs write next, as a job's next write does.
  */
 class JobCopy extends JobConsole {
   constructor(
@@ -239,11 +242,20 @@ class JobCopy extends JobConsole {
   }
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
-    await abortable(this.target.emit(channel, data), this.signal)
+    await this.write(data, (rest) => this.target.emit(channel, rest))
   }
 
   override async emitTo(stream: OwnedStream, data: Uint8Array): Promise<void> {
-    await abortable(this.target.emitTo(stream, data), this.signal)
+    await this.write(data, (rest) => this.target.emitTo(stream, rest))
+  }
+
+  private async write(data: Uint8Array, emit: (data: Uint8Array) => Promise<void>): Promise<void> {
+    try {
+      await abortable(emit(data), this.signal)
+    } catch (err) {
+      if (!(err instanceof LineEnded)) throw err
+      await this.write(data.subarray(err.written), emit)
+    }
   }
 }
 

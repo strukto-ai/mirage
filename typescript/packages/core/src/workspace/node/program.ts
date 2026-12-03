@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { currentCaller, type RedirectResult, bindCaller } from '../../context/session_context.ts'
 import { isFsError } from '../../errors/fs.ts'
@@ -81,11 +82,8 @@ export class StatementRecorder extends Recorder {
 
   override async emit(channel: Channel, data: Uint8Array): Promise<void> {
     const sink = this.forward()
-    if (sink === null) return super.emit(channel, data)
-    // Passed on, a write is under way until the sink takes it, so the
-    // statement's end (`landLate`) waits for it rather than end the line's
-    // output beneath it.
-    return this.underWay(() => sink.emit(channel, data))
+    if (sink !== null) await sink.emit(channel, data)
+    else await super.emit(channel, data)
   }
 }
 
@@ -94,8 +92,9 @@ export class StatementRecorder extends Recorder {
  * itself as it runs first (`handleBackground`) included, goes into a recorder
  * of the launch's own and lands among what the shell's statements write, as
  * any statement's does (`recordJobs`), behind what they wrote before it. A
- * shell that cannot fork the job gives the signal that ends it in place of the
- * launch's result.
+ * closed pipe ends the job that wrote to it, so the shell goes on. A shell that
+ * cannot fork the job gives the signal that ends it in place of the launch's
+ * result.
  */
 export async function recordedLaunch(
   session: SessionState,
@@ -113,7 +112,15 @@ export async function recordedLaunch(
       if (err instanceof ExitSignal) return err
       throw err
     })
-    return [launched, await landLate(recorder, leave, own, sink, allStdout, mergedIo)]
+    let landed = mergedIo
+    try {
+      landed = await landLate(recorder, leave, own, sink, allStdout, mergedIo)
+    } catch (err) {
+      if (!(err instanceof PipeClosed)) throw err
+      console.debug('job: its output found a closed pipe')
+      await recorder.close()
+    }
+    return [launched, landed]
   } finally {
     leave()
   }

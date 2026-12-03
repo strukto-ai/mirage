@@ -123,7 +123,7 @@ class BytePipe:
                 self._changed.clear()
                 await self._changed.wait()
             if self._reader_closed or self._ended:
-                raise PipeClosed()
+                raise PipeClosed(start)
             self._chunks.append(chunk)
             self._bytes += len(chunk)
             self._delivered += 1

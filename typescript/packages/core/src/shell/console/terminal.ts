@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import { LineEnded, PipeClosed } from '../../io/errors.ts'
 import type { BytePipe } from '../../io/pipe.ts'
 import { concat } from '../../utils/bytes.ts'
 import { keptOutputBytes } from '../../observe/observer.ts'
@@ -99,13 +100,20 @@ export class Terminal extends JobConsole {
    * Pass a chunk to the reader, or keep it for the line; while a reader
    * takes what waited (`attach`), keep it and wait. What was handed back to
    * an attached reader (`handOver`) goes to it first. `job` says a job wrote it.
+   * Throws `LineEnded` when the line ends, its reader with it, beneath the write.
    */
   async put(channel: Channel, data: Uint8Array, job: boolean): Promise<void> {
     if (data.byteLength === 0) return
     const reader = this.reader
     if (reader !== null && this.chunks.length === 0) {
       this.remember(channel, data)
-      await reader.emit(channel, data)
+      const ended = this.ended
+      try {
+        await reader.emit(channel, data)
+      } catch (err) {
+        if (!(err instanceof PipeClosed) || this.ended === ended) throw err
+        throw new LineEnded(err.written)
+      }
       return
     }
     checkMemory(this.held + data.byteLength)

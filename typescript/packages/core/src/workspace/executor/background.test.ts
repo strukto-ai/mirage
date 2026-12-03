@@ -15,11 +15,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { stderrStr, stdoutStr } from '../../../tests/workspace/fixtures/workspace_fixture.ts'
 import { AsyncLineIterator } from '../../io/async_line_iterator.ts'
+import { PipeClosed } from '../../io/errors.ts'
 import { YIELD_INTERVAL } from '../../io/yield_budget.ts'
 import { WorkspaceHeldError } from '../../execution/errors.ts'
 import { JobTable } from '../../execution/job/index.ts'
 import type { TSNodeLike } from '../../shell/types.ts'
-import { Channel } from '../../shell/console/index.ts'
+import { Channel, JobConsole } from '../../shell/console/index.ts'
 import { MountMode } from '../../types.ts'
 import { RAMVFS } from '../../vfs/ram/ram.ts'
 import { EvaluationContext } from '../evaluation.ts'
@@ -363,6 +364,45 @@ describe('job builtins honor the process profile', () => {
       expect(await run('kill %1')).toEqual(['', '', 0])
       await ws.processTable.drain()
       expect(await run('(echo sub)')).toEqual(['sub\n', '', 0])
+    } finally {
+      await ws.close()
+    }
+  })
+
+  // A job's write the line's reader holds is the job's wait, not its shell's:
+  // the line goes on past the launch. The line's end closes its reader beneath
+  // the write, and what it had not taken reaches the next line.
+  it('a job writes on past the line whose reader held it', async () => {
+    const ws = buildWs()
+    let close!: (reason: unknown) => void
+    const closed = new Promise<void>((_, reject) => {
+      close = reject
+    })
+    class Reader extends JobConsole {
+      override emit(): Promise<void> {
+        return closed
+      }
+    }
+    try {
+      const io = await ws.shell('echo hello & true', { sink: new Reader() })
+      expect(io.exitCode).toBe(0)
+      close(new PipeClosed(2))
+      expect(stdoutStr(await ws.shell('wait %1; echo $?'))).toBe('llo\n0\n')
+    } finally {
+      await ws.close()
+    }
+  }, 5_000)
+
+  // The pipe's reader has gone by the time the launch lands what the job
+  // wrote: that ends the job alone, so the subshell still runs its EXIT action.
+  it('a closed pipe under a launch leaves the subshell its exit', async () => {
+    const ws = buildWs()
+    try {
+      await ws.shell(
+        "(trap 'echo bye > /m/c' EXIT; exec 2> /m/e; sleep 0.02; " +
+          'printf x & echo on > /m/on; wait) | head -c 0',
+      )
+      expect(stdoutStr(await ws.shell('cat /m/on /m/c'))).toBe('on\nbye\n')
     } finally {
       await ws.close()
     }

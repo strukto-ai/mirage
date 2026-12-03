@@ -277,31 +277,19 @@ class Recorder(JobConsole, StreamOwner):
         taken."""
         return bool(self.pending or self.chunks)
 
-    async def under_way(self, write: Callable[[], Awaitable[None]]) -> None:
-        """Run ``write`` as a write under way: ``busy`` holds, and
-        ``take`` waits, until it is done, after every write before it.
-
-        Args:
-            write (Callable[[], Awaitable[None]]): the write.
-        """
+    async def _record(self, key: Channel | Inherited, data: bytes) -> None:
         self.pending += 1
         try:
             async with self.writing:
-                await write()
+                start = self.storage.size
+                await self.storage.append(data)
+                if self.chunks and self.chunks[-1][0] == key:
+                    _, offset, size = self.chunks[-1]
+                    self.chunks[-1] = (key, offset, size + len(data))
+                else:
+                    self.chunks.append((key, start, len(data)))
         finally:
             self.pending -= 1
-
-    async def _record(self, key: Channel | Inherited, data: bytes) -> None:
-        async def store() -> None:
-            start = self.storage.size
-            await self.storage.append(data)
-            if self.chunks and self.chunks[-1][0] == key:
-                _, offset, size = self.chunks[-1]
-                self.chunks[-1] = (key, offset, size + len(data))
-            else:
-                self.chunks.append((key, start, len(data)))
-
-        await self.under_way(store)
 
     async def emit(self, channel: Channel, data: bytes) -> None:
         await self._record(channel, data)
