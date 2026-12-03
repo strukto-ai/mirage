@@ -28,9 +28,7 @@ import { AMBIGUOUS_SPEC, jobOfSpec, sessionOf } from '../jobspec.ts'
 
 /** How bash's `jobs` words where a job stands. */
 function jobStatus(job: JobHandle): string {
-  return job.state === 'running'
-    ? 'Running'
-    : processStatus(job.exitCode, job.signal ?? job.process?.endedBy ?? null)
+  return job.state === 'running' ? 'Running' : processStatus(job.exitCode, job.endedBy)
 }
 
 /**

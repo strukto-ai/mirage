@@ -170,8 +170,8 @@ export class JobTable {
   private jobs = new Map<string, Map<number, JobHandle>>()
   private readonly statuses = new Map<string, Map<number, Map<string, number>>>()
   private readonly marks = new Map<string, [number | null, number | null]>()
-  // The caller's jobs a `$( )` no longer lists (forgetEnded).
-  private forgotten: ReadonlySet<number> = new Set()
+  // The caller's jobs a `$( )` no longer lists (forgetEnded), by console.
+  private forgotten: ReadonlySet<string> = new Set()
   // Jobs `disown` removed while still running, and ones another job's
   // number displaced: the shell forgets them, the workspace still owns
   // their tasks so teardown can stop them; each leaves once it finishes.
@@ -254,21 +254,23 @@ export class JobTable {
   }
 
   /**
-   * Stop listing the caller's jobs that had ended as this `$( )` began, all
+   * Stop listing the caller's jobs that had exited as this `$( )` began, all
    * but the last one started (`lastPid`, the caller's `$!`), as bash's child
-   * shell does.
+   * shell does. One a signal ended stays.
    */
   forgetEnded(sessionId: string, lastPid: number | null): void {
     this.forgotten = new Set(
       this.inherited(sessionId)
-        .filter((job) => job.state !== 'running' && job.lastPid !== lastPid)
-        .map((job) => job.id),
+        .filter((job) => job.state === 'exited' && job.endedBy === null && job.lastPid !== lastPid)
+        .map((job) => job.consoleName),
     )
   }
 
   /** The caller's jobs a `$( )` still lists. */
   private inherited(sessionId: string): JobHandle[] {
-    return (this.parent?.listing(sessionId) ?? []).filter((job) => !this.forgotten.has(job.id))
+    return (this.parent?.listing(sessionId) ?? []).filter(
+      (job) => !this.forgotten.has(job.consoleName),
+    )
   }
 
   /**
@@ -1028,8 +1030,9 @@ export class JobTable {
     if (kept !== undefined) return kept
     if (this.parent !== null && (this.jobs.get(sessionId)?.size ?? 0) === 0) {
       const marks = this.parent.jobMarks(sessionId)
-      if (!marks.some((mark) => mark !== null && this.forgotten.has(mark))) return marks
-      return runningMarks(this.inherited(sessionId))
+      const jobs = this.inherited(sessionId)
+      const ids = new Set(jobs.map((job) => job.id))
+      return marks.every((mark) => mark === null || ids.has(mark)) ? marks : runningMarks(jobs)
     }
     const newest = [...(this.jobs.get(sessionId)?.keys() ?? [])].sort((a, b) => b - a)
     return [newest[0] ?? null, newest[1] ?? null]

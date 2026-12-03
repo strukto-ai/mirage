@@ -851,6 +851,36 @@ it('a substitution forgets the jobs that ended before it', async () => {
   await caller.killAll()
 })
 
+it('a substitution lists a job a signal ended', async () => {
+  const caller = new JobTable()
+  const abort = new AbortController()
+  const killed = await caller.submit({ command: 'killed', run: pending(abort), abort, cwd: '/' })
+  await caller.killAll()
+  const inner = caller.child(caller)
+  inner.forgetEnded('', null)
+  expect(inner.listing()).toEqual([killed])
+})
+
+it('a substitution lists a job numbered as one it forgets', async () => {
+  const caller = new JobTable()
+  const ended = await caller.submit({
+    command: 'ended',
+    run: exitWith(0),
+    abort: new AbortController(),
+    cwd: '/',
+  })
+  await caller.wait(ended.id)
+  const outer = caller.child(caller)
+  const abort = new AbortController()
+  const running = await outer.submit({ command: 'running', run: pending(abort), abort, cwd: '/' })
+  expect(running.id).toBe(ended.id)
+  const inner = outer.child(outer)
+  inner.forgetEnded('', running.lastPid)
+  expect(inner.listing()).toEqual([running])
+  expect(inner.jobMarks()).toEqual([running.id, null])
+  await outer.killAll()
+})
+
 /** A runner that exits at once with `code`. */
 function exitWith(code: number): JobRunner {
   return () =>

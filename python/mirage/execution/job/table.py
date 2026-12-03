@@ -205,8 +205,9 @@ class JobTable:
         self._settled: dict[tuple[str, int], asyncio.Future[None]] = {}
         self._statuses: dict[str, dict[int, dict[str, int]]] = {}
         self._marks: dict[str, tuple[int | None, int | None]] = {}
-        # The caller's jobs a ``$( )`` no longer lists (``forget_ended``).
-        self._forgotten: set[int] = set()
+        # The caller's jobs a ``$( )`` no longer lists (``forget_ended``),
+        # by console.
+        self._forgotten: set[str] = set()
         # Jobs `disown` removed from the table while they still run, and
         # ones another job's number displaced. The shell no longer lists,
         # waits for or reports them, but the workspace still owns their
@@ -267,17 +268,20 @@ class JobTable:
         return table
 
     def forget_ended(self, session_id: str, last_pid: int | None) -> None:
-        """Stop listing the caller's jobs that had ended as this ``$( )``
-        began, all but the last one started, as bash's child shell does.
+        """Stop listing the caller's jobs that had exited as this ``$( )``
+        began, all but the last one started, as bash's child shell does. One
+        a signal ended stays.
 
         Args:
             session_id (str): the session whose jobs they are.
             last_pid (int | None): the caller's ``$!``.
         """
         self._forgotten = {
-            job.id
+            job.console_name
             for job in self._inherited(session_id)
-            if job.state != JobState.RUNNING and job.last_pid != last_pid
+            if job.state == JobState.EXITED
+            and job.ended_by is None
+            and job.last_pid != last_pid
         }
 
     def _inherited(self, session_id: str) -> list[JobHandle]:
@@ -291,7 +295,7 @@ class JobTable:
         return [
             job
             for job in self.parent.listing(session_id)
-            if job.id not in self._forgotten
+            if job.console_name not in self._forgotten
         ]
 
     @property
@@ -1045,9 +1049,12 @@ class JobTable:
             return kept
         if self.parent is not None and not self._jobs.get(session_id):
             marks = self.parent.job_marks(session_id)
-            if self._forgotten.isdisjoint(marks):
+            jobs = self._inherited(session_id)
+            if {job.id for job in jobs}.issuperset(
+                mark for mark in marks if mark is not None
+            ):
                 return marks
-            return _running_marks(self._inherited(session_id))
+            return _running_marks(jobs)
         newest = sorted(self._jobs.get(session_id, {}), reverse=True)
         return (
             newest[0] if newest else None,
