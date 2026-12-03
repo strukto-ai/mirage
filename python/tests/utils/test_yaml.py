@@ -130,9 +130,17 @@ def test_anchors_nested_too_deep_to_check_are_refused():
         parse_yaml(f"x: {nested}\n{uses}")
 
 
-def test_a_mapping_merged_more_than_once_is_refused():
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: &a\n" + "  <<: *a\n" * 30 + "  k: 0\n",
+        "x: {<<: {a: 1}, <<: {b: 2}}\n",
+    ],
+    ids=["aliasing itself", "without aliases"],
+)
+def test_a_mapping_merged_more_than_once_is_refused(text: str):
     with pytest.raises(yaml.YAMLError) as caught:
-        parse_yaml("a: &a\n" + "  <<: *a\n" * 30 + "  k: 0\n")
+        parse_yaml(text)
     assert str(caught.value) == "a mapping has more than one merge key (<<)"
 
 
