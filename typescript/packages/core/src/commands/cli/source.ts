@@ -95,11 +95,14 @@ export function inputsNote(flags: boolean, strings: readonly string[] = []): str
 
 /**
  * Whether an object's arguments are its root `properties`, so each can become
- * a flag; a schema composed with `allOf`, `anyOf`, `oneOf`, `not` or `$ref`
- * keeps its single JSON string.
+ * a flag; a schema composed with `allOf`, `anyOf`, `oneOf`, `not` or `$ref`, or
+ * one taking free-form keys (`additionalProperties` or `patternProperties`)
+ * with no `properties`, keeps its single JSON string.
  */
 export function takesFlags(schema: Readonly<Record<string, JsonValue>>): boolean {
-  return !['allOf', 'anyOf', 'oneOf', 'not', '$ref'].some((key) => key in schema)
+  if (['allOf', 'anyOf', 'oneOf', 'not', '$ref'].some((key) => key in schema)) return false
+  if ('properties' in schema) return true
+  return (schema.additionalProperties ?? false) === false && !('patternProperties' in schema)
 }
 
 /**
@@ -116,7 +119,11 @@ function nonNull(schema: unknown): JsonObject | null {
     !('anyOf' in schema && 'oneOf' in schema)
   ) {
     const rest = branches.filter((branch) => !(isRecord(branch) && branch.type === 'null'))
-    return rest.length === 1 ? nonNull(rest[0]) : null
+    const inner = rest.length === 1 ? nonNull(rest[0]) : null
+    if (inner !== null && 'enum' in schema && !('enum' in inner)) {
+      return { ...inner, enum: schema.enum ?? null }
+    }
+    return inner
   }
   if (['anyOf', 'oneOf', 'allOf', '$ref'].some((key) => key in schema)) return null
   const kind = schema.type
