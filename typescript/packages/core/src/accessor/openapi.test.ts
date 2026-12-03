@@ -81,7 +81,11 @@ describe('OpenAPIAccessor', () => {
     expect([seen.headers['content-type'] ?? null, seen.body]).toEqual(sent)
   })
 
-  it('sends the JSON media type the spec names', async () => {
+  it.each([
+    ['application/vnd.api+json', '{"data":"x"}'],
+    ['application/x-www-form-urlencoded', 'data=x'],
+    ['application/x-www-form-urlencoded; charset=utf-8', 'data=x'],
+  ])('sends exactly the media type the spec names: %s', async (media, sent) => {
     const fake = await served()
     const spec = {
       openapi: '3.0.0',
@@ -90,11 +94,7 @@ describe('OpenAPIAccessor', () => {
           post: {
             description: 'Make a thing.',
             requestBody: {
-              content: {
-                'application/vnd.api+json': {
-                  schema: { type: 'object', properties: { data: {} } },
-                },
-              },
+              content: { [media]: { schema: { type: 'object', properties: { data: {} } } } },
             },
           },
         },
@@ -105,15 +105,12 @@ describe('OpenAPIAccessor', () => {
     const accessor = new OpenAPIAccessor(
       parseOpenAPIConfig({ spec: fake.specUrl, base_url: fake.url }),
     )
-    const [body] = await accessor.send(op, requestOf(op, { data: {} }))
+    const [body] = await accessor.send(op, requestOf(op, { data: 'x' }))
     const seen = JSON.parse(new TextDecoder().decode(body)) as {
       headers: Record<string, string>
       body: string
     }
-    expect([seen.headers['content-type'], seen.body]).toEqual([
-      'application/vnd.api+json',
-      '{"data":{}}',
-    ])
+    expect([seen.headers['content-type'], seen.body]).toEqual([media, sent])
   })
 
   it('fetches the spec without credentials', async () => {
