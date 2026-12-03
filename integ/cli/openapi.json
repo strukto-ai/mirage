@@ -37,7 +37,7 @@
       "command": "items list-items '{\"limit\": 2, \"X-Trace\": \"t1\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":[[\"limit\",\"2\"]],\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"limit=2\",\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
         "stderr": ""
       }
     },
@@ -51,7 +51,7 @@
       "command": "items create-item '{\"name\": \"pear\", \"tags\": [\"ripe\"]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"ripe\\\"]}\"}\n",
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"ripe\\\"]}\"}\n",
         "stderr": ""
       }
     },
@@ -64,7 +64,7 @@
       "command": "items rename-item '{\"name__path\": \"old/one\", \"name\": \"new one\", \"metadata\": {\"plan\": \"pro\"}}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":[],\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new+one&metadata%5Bplan%5D=pro\"}\n",
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new%20one&metadata%5Bplan%5D=pro\"}\n",
         "stderr": ""
       }
     },
@@ -77,7 +77,7 @@
       "command": "items tag-item '{\"name\": \"pear\", \"body\": [\"a\", \"b\"]}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
         "stderr": ""
       }
     },
@@ -90,8 +90,61 @@
       "command": "items tag-item '{\"name\": \"pear\", \"body\": null}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"null\"}\n",
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"null\"}\n",
         "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_query_encodes_each_item",
+      "seq": 573014,
+      "targets": [
+        "cli-openapi",
+        "cli-openapi-yaml"
+      ],
+      "command": "items list-items '{\"tags\": [\"a,b\", \"c d\"]}'",
+      "expect": {
+        "exit": 0,
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"tags=a%2Cb,c%20d\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "openapi_missing_required_key_exits_2",
+      "seq": 573015,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items create-item '{\"tags\": []}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "create-item: missing 'name'\n"
+      }
+    },
+    {
+      "id": "openapi_header_line_break_exits_2",
+      "seq": 573016,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items list-items '{\"X-Trace\": \"a\\nb\"}'",
+      "expect": {
+        "exit": 2,
+        "stdout": "",
+        "stderr": "list-items: 'X-Trace' cannot hold a line break or NUL\n"
+      }
+    },
+    {
+      "id": "openapi_empty_error_body_prints_the_status",
+      "seq": 573017,
+      "targets": [
+        "cli-openapi"
+      ],
+      "command": "items delete-item '{\"name\": \"gone\"}'",
+      "expect": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "delete-item: HTTP 404\n"
       }
     },
     {
@@ -184,7 +237,7 @@
       "command": "items list-items",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":[],\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"\",\"body\":\"\"}\n",
         "stderr": ""
       }
     },
@@ -223,7 +276,7 @@
       "command": "items list-items --limit 2 --x-trace t1",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":[[\"limit\",\"2\"]],\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
+        "stdout": "{\"method\":\"GET\",\"path\":\"/items\",\"query\":\"limit=2\",\"trace\":\"t1\",\"type\":\"\",\"body\":\"\"}\n",
         "stderr": ""
       }
     },
@@ -236,7 +289,7 @@
       "command": "items create-item --name pear --tags a --tags b",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\"}\n",
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"{\\\"name\\\":\\\"pear\\\",\\\"tags\\\":[\\\"a\\\",\\\"b\\\"]}\"}\n",
         "stderr": ""
       }
     },
@@ -249,7 +302,7 @@
       "command": "items rename-item --name-path old/one --name 'new one' --metadata '{\"plan\": \"pro\"}'",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":[],\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new+one&metadata%5Bplan%5D=pro\"}\n",
+        "stdout": "{\"method\":\"PUT\",\"path\":\"/items/old%2Fone\",\"query\":\"\",\"trace\":null,\"type\":\"application/x-www-form-urlencoded\",\"body\":\"name=new%20one&metadata%5Bplan%5D=pro\"}\n",
         "stderr": ""
       }
     },
@@ -262,7 +315,7 @@
       "command": "items tag-item --name pear --body a --body b",
       "expect": {
         "exit": 0,
-        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":[],\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
+        "stdout": "{\"method\":\"POST\",\"path\":\"/items/pear/tags\",\"query\":\"\",\"trace\":null,\"type\":\"application/json\",\"body\":\"[\\\"a\\\",\\\"b\\\"]\"}\n",
         "stderr": ""
       }
     },
