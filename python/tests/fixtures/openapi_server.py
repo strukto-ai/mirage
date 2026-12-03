@@ -148,7 +148,7 @@ class FakeAPI:
 async def served_openapi() -> AsyncIterator[FakeAPI]:
     """A fake API on a free local port, its spec at ``/openapi.json``; a
     path ending in ``/missing`` answers 404, ``/gone`` 404 with no body,
-    ``/slash`` a 301 to itself with a trailing slash and its query."""
+    ``/items/slash`` a 301 to ``/items/slash/`` with its query."""
     fake = FakeAPI(url="")
 
     async def spec(request: web.Request) -> web.Response:
@@ -222,7 +222,7 @@ async def served_openapi() -> AsyncIterator[FakeAPI]:
         if seen["path"].endswith("/moved"):
             raise web.HTTPFound(MOVED_TO)
         if seen["path"].endswith("/slash"):
-            raise web.HTTPMovedPermanently(f"{seen['path']}/?{seen['query']}")
+            raise web.HTTPMovedPermanently(f"/items/slash/?{seen['query']}")
         if seen["path"].endswith("/malformed"):
             assert request.transport is not None
             request.transport.write(MALFORMED)

@@ -94,7 +94,7 @@ export interface Seen {
   body: string
 }
 
-/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body, `/slash` a 301 to itself with a trailing slash and its query. */
+/** A served copy of SPEC: every call answers with what it received; a path ending in `/missing` answers 404, `/gone` 404 with no body, `/items/slash` a 301 to `/items/slash/` with its query. */
 export interface FakeAPI {
   url: string
   specUrl: string
@@ -199,7 +199,7 @@ export async function servedOpenapi(): Promise<FakeAPI> {
         return
       }
       if (path.endsWith('/slash')) {
-        res.writeHead(301, { location: `${path}/?${seen.query}` }).end()
+        res.writeHead(301, { location: `/items/slash/?${seen.query}` }).end()
         return
       }
       if (path.endsWith('/malformed')) {
