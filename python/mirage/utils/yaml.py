@@ -59,7 +59,15 @@ def _children(node: yaml.Node) -> list[yaml.Node]:
 
 def _shares(root: yaml.Node) -> bool:
     """Whether a node appears twice: PyYAML composes an alias as the node
-    it names, so a document without one has no alias."""
+    it names, so a document without one has no alias. Refuses a mapping
+    with several merge keys on the way.
+
+    Args:
+        root (yaml.Node): the composed document.
+
+    Raises:
+        yaml.YAMLError: a mapping has more than one merge key.
+    """
     seen: set[int] = set()
     stack = [root]
     while stack:
@@ -67,6 +75,7 @@ def _shares(root: yaml.Node) -> bool:
         if id(node) in seen:
             return True
         seen.add(id(node))
+        _one_merge(node)
         stack.extend(_children(node))
     return False
 
