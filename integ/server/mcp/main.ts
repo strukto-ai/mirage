@@ -47,7 +47,11 @@ const TOOLS: Tool[] = [
     },
   },
   { name: 'fail_always', description: 'Always fails.', inputSchema: { type: 'object' } },
-  { name: 'echo_args', description: 'Echo the arguments back.', inputSchema: { type: 'object' } },
+  {
+    name: 'echo_args',
+    description: 'Echo the arguments back.',
+    inputSchema: { type: 'object', additionalProperties: true },
+  },
   {
     name: 'repeat_x',
     description: 'Answer with x repeated count times.',
