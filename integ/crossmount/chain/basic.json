@@ -96,6 +96,20 @@
         "stderr": ""
       },
       "note": "tree 2.2.1 over tmpfs mounts. A link reached through a linked directory below a crossed mount was drawn as what it leads to, `e.txt`."
+    },
+    {
+      "id": "chain_ls_cross_mount_parent",
+      "seq": 15601007,
+      "targets": [
+        "ram-chain"
+      ],
+      "command": "listing=$(ls -la --time-style=+STAMP /another /workspace/workspace2 /workspace/workspace2/deep) && printf '%s\\n' \"$listing\" | awk '/:$/ {print} $NF == \"..\" {print $1, $2, $5, $(NF-1), $NF}' && ln -s /workspace/workspace2 /another/sub/alias && listing=$(ls -laRL --time-style=+STAMP /another/sub) && printf '%s\\n' \"$listing\" | awk '/\\/alias:$/ {print; linked=1; next} /:$/ {linked=0} linked && $NF == \"..\" {print $1, $2, $5, $(NF-1), $NF}' && rm /another/sub/alias",
+      "expect": {
+        "exit": 0,
+        "stdout": "/another:\ndrwxr-xr-x 1 4096 - ..\n/workspace/workspace2:\ndrwxr-xr-x 1 4096 - ..\n/workspace/workspace2/deep:\ndrwxr-xr-x 3 4096 STAMP ..\n/another/sub/alias:\ndrwxr-xr-x 1 4096 - ..\n",
+        "stderr": ""
+      },
+      "note": "GNU coreutils 9.7 in debian:stable-slim reports parent metadata across a tmpfs mount. Mirage uses a synthetic row for .. across mounts to avoid contacting another backend."
     }
   ]
 }

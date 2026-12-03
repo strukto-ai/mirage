@@ -3020,3 +3020,53 @@ async def test_ls_sees_the_stdin_names_as_linux_links(
         ) == (stdout, stderr, status)
     finally:
         await ws.close()
+
+
+@pytest.mark.asyncio
+async def test_ls_cross_mount_parent_keeps_listing_on_its_mount():
+    machine = ScriptedMachine("box", FakeFiles().answer)
+    ws = Workspace(
+        {
+            "/": MachineVFS(MachineVFSConfig(root="/")),
+            "/other": RAMVFS(),
+            "/workspace": RAMVFS(),
+        },
+        mode=MountMode.WRITE,
+        machines={"box": machine},
+        env={"PATH": "/usr/bin"},
+    )
+    try:
+        result = await ws.shell("ls -la", cwd="/workspace")
+        out = await result.stdout_str()
+        assert (result.exit_code, await result.stderr_str()) == (0, "")
+        assert machine.exec_calls == 0, machine.lines
+        assert "drwxr-xr-x 1 root root 4096 - .." in out.splitlines()
+
+        assert await run(ws, "mkdir /workspace/sub") == (0, "", "")
+        code, out, err = await run(
+            ws, "ls -la --time-style=+STAMP /workspace/sub"
+        )
+        assert (code, err) == (0, "")
+        assert "drwxr-xr-x 3 root root 4096 STAMP .." in out.splitlines()
+
+        assert await run(
+            ws,
+            "mkdir /other/inside; chmod 0751 /workspace; "
+            "ln -s /workspace /other/inside/link",
+        ) == (0, "", "")
+        code, out, err = await run(
+            ws, "ls -laRL --time-style=+STAMP /other/inside"
+        )
+        assert (code, err) == (0, "")
+        _, linked_root, linked_subdir = out.strip().split("\n\n")
+        assert (
+            "drwxr-x--x 3 root root 4096 STAMP ." in linked_root.splitlines()
+        )
+        assert "drwxr-xr-x 1 root root 4096 - .." in linked_root.splitlines()
+        assert (
+            "drwxr-x--x 3 root root 4096 STAMP .."
+            in linked_subdir.splitlines()
+        )
+        assert machine.exec_calls == 0, machine.lines
+    finally:
+        await ws.close()

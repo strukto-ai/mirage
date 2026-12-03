@@ -1595,6 +1595,41 @@ it.each([
   }
 })
 
+it('keeps a cross-mount parent listing on its mount', async () => {
+  const machine = new ScriptedMachine('box', new FakeFiles().answer)
+  const ws = new Workspace(
+    { '/': new MachineVFS({ root: '/' }), '/other': new RAMVFS(), '/workspace': new RAMVFS() },
+    { mode: MountMode.WRITE, machines: { box: machine }, env: { PATH: '/usr/bin' } },
+  )
+  try {
+    const result = await ws.shell('ls -la', { cwd: '/workspace' })
+    expect([result.exitCode, result.stderrText]).toEqual([0, ''])
+    expect(machine.execCalls, machine.lines.join('\n')).toBe(0)
+    expect(result.stdoutText.split('\n')).toContain('drwxr-xr-x 1 root root 4096 - ..')
+
+    expect(await run(ws, 'mkdir /workspace/sub')).toEqual([0, '', ''])
+    const [code, out, err] = await run(ws, 'ls -la --time-style=+STAMP /workspace/sub')
+    expect([code, err]).toEqual([0, ''])
+    expect(out.split('\n')).toContain('drwxr-xr-x 3 root root 4096 STAMP ..')
+
+    expect(
+      await run(
+        ws,
+        'mkdir /other/inside; chmod 0751 /workspace; ln -s /workspace /other/inside/link',
+      ),
+    ).toEqual([0, '', ''])
+    const [linkCode, linkOut, linkErr] = await run(ws, 'ls -laRL --time-style=+STAMP /other/inside')
+    expect([linkCode, linkErr]).toEqual([0, ''])
+    const [, linkedRoot, linkedSubdir] = linkOut.trim().split('\n\n')
+    expect(linkedRoot?.split('\n')).toContain('drwxr-x--x 3 root root 4096 STAMP .')
+    expect(linkedRoot?.split('\n')).toContain('drwxr-xr-x 1 root root 4096 - ..')
+    expect(linkedSubdir?.split('\n')).toContain('drwxr-x--x 3 root root 4096 STAMP ..')
+    expect(machine.execCalls, machine.lines.join('\n')).toBe(0)
+  } finally {
+    await ws.close()
+  }
+})
+
 // Outputs from GNU coreutils 9.7 (debian:stable-slim) run as an unprivileged
 // user, each line in a fresh directory after a chmod that makes its
 // refusals; here the mount refuses the same calls instead. Mirrors test_ls.py.

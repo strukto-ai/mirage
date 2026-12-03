@@ -1477,6 +1477,7 @@ export async function lsGeneric(
     probed.length > 1 ? await sortOperands(probed, sortBy, reverse, stat, timeKind, quote) : probed
 
   type Walked = [PathSpec, FileStat[]] | LsWarning
+  const real = deref && links !== null ? (virtual: string) => links.resolve(virtual) : null
 
   // -R lists each directory below an operand as the walk reaches it, in
   // pre-order, so a reader that stops early stops the walk; what the walk
@@ -1488,7 +1489,6 @@ export async function lsGeneric(
     spell: (virtual: string) => string,
     opts: WalkOpts,
   ): AsyncGenerator<Walked> {
-    const real = deref && links !== null ? (virtual: string) => links.resolve(virtual) : null
     const open = real !== null && chain.length === 0 ? [real(path.virtual)] : chain
     for (const s of entries) {
       if (s.type !== FileType.DIRECTORY) continue
@@ -1549,20 +1549,28 @@ export async function lsGeneric(
     finished.add(operand)
   }
 
+  /** Add dot rows, keeping `..` synthetic across mount boundaries.
+   * GNU stats a parent across mounts. Here the synthetic row avoids
+   * contacting another backend to list this directory. */
   async function withDots(
     dirSpec: PathSpec,
     entries: FileStat[],
     found: LsWarning[],
   ): Promise<FileStat[]> {
     const dots: FileStat[] = []
-    const prefix = mountPrefixOf(dirSpec.virtual, dirSpec.vfsPath)
+    const directory = real === null ? dirSpec.virtual : real(dirSpec.virtual)
+    const prefix =
+      walkOpts.mounts?.rootOf(directory) ?? mountPrefixOf(dirSpec.virtual, dirSpec.vfsPath)
     for (const name of ['.', '..']) {
       if (ignored(flags.ignore, name)) continue
-      const target = posixNormpath(`${dirSpec.virtual}/${name}`)
+      const target = posixNormpath(`${directory}/${name}`)
       let row = new FileStat({ name, type: FileType.DIRECTORY })
-      // Only the namespace can stat a parent outside this mount.
-      // Without `statPath`, keep the synthetic directory row.
-      if (statNeeded(flags) && (statPath !== null || underPath(target, prefix))) {
+      if (
+        walkOpts.statNeeded &&
+        (walkOpts.mounts !== null
+          ? walkOpts.mounts.rootOf(target) === prefix
+          : statPath !== null || underPath(target, prefix))
+      ) {
         try {
           const stated =
             statPath !== null ? await statPath(target) : await stat(childSpec(target, prefix))

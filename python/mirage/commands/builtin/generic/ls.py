@@ -62,7 +62,12 @@ from mirage.types import (
     StatFn,
 )
 from mirage.utils.fnmatch import fnmatch
-from mirage.utils.key_prefix import mount_prefix_of, rekey, under_path
+from mirage.utils.key_prefix import (
+    mount_key,
+    mount_prefix_of,
+    rekey,
+    under_path,
+)
 from mirage.utils.path import respell_one
 from mirage.utils.quote import quote_name
 from mirage.utils.stat_view import content_size
@@ -1852,6 +1857,8 @@ async def ls(
             quote=quote,
         )
 
+    real = links.resolve if deref and links is not None else None
+
     async def below(
         path: PathSpec,
         entries: list[FileStat],
@@ -1862,7 +1869,6 @@ async def ls(
         # -R lists each directory below an operand as the walk reaches it,
         # in pre-order, so a reader that stops early stops the walk; what
         # the walk reports goes out where the walk meets it.
-        real = links.resolve if deref and links is not None else None
         if real is not None and not chain:
             chain = (real(path.virtual),)
         for entry in entries:
@@ -1930,17 +1936,34 @@ async def ls(
     async def with_dots(
         dir_spec: PathSpec, entries: list[FileStat], found: list[LsWarning]
     ) -> list[FileStat]:
+        """Add dot rows, keeping ``..`` synthetic across mount boundaries.
+
+        GNU stats a parent across mounts. Here the synthetic row avoids
+        contacting another backend to list this directory.
+
+        Args:
+            dir_spec (PathSpec): directory being listed.
+            entries (list[FileStat]): listed entries.
+            found (list[LsWarning]): warnings from this listing.
+        """
         dots = []
-        prefix = mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
+        directory = (
+            dir_spec.virtual if real is None else real(dir_spec.virtual)
+        )
+        prefix = (
+            mount_prefix_of(dir_spec.virtual, dir_spec.vfs_path)
+            if mounts is None
+            else mounts.root_of(directory)
+        )
         for name in (".", ".."):
             if ignored(ignore, name):
                 continue
-            target = posixpath.normpath(posixpath.join(dir_spec.virtual, name))
+            target = posixpath.normpath(posixpath.join(directory, name))
             row = FileStat(name=name, type=FileType.DIRECTORY)
-            # Only the namespace can stat a parent outside this mount;
-            # otherwise keep the synthetic directory row.
             if needed and (
-                stat_path is not None or under_path(target, prefix)
+                mounts.root_of(target) == prefix
+                if mounts is not None
+                else stat_path is not None or under_path(target, prefix)
             ):
                 try:
                     if stat_path is not None:
@@ -1950,11 +1973,7 @@ async def ls(
                             PathSpec(
                                 virtual=target,
                                 directory=target,
-                                vfs_path=rekey(
-                                    dir_spec.virtual,
-                                    dir_spec.vfs_path,
-                                    target,
-                                ),
+                                vfs_path=mount_key(target, prefix),
                             ),
                         )
                     if found_row is not None:
