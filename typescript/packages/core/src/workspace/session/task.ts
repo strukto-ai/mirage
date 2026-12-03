@@ -61,9 +61,11 @@ export interface TaskHost {
    * shell the task moved here, from statement `start`, those before it
    * having run on the shell and left `pending` in `$?`; `framed` when the
    * construct reads the session, so the shell is framed again after; `said`
-   * what the construct said since the last list, which goes out first.
-   * Answers its status, how it left, the levels of a `break` or `continue`,
-   * and whether `set -e` is ending the shell.
+   * what the construct said since the last list, which goes out first;
+   * `nodes` the statements to run in place of list `index`'s, from the first
+   * to run, when the list is one the construct found inside its own (a
+   * `case` arm's). Answers its status, how it left, the levels of a `break`
+   * or `continue`, and whether `set -e` is ending the shell.
    */
   run(
     index: number,
@@ -72,6 +74,7 @@ export interface TaskHost {
     pending: number | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
+    nodes: readonly ShellTreeNode[],
   ): Promise<[number, string, number, boolean]>
   /**
    * Whether a command the construct runs itself may run there, on the shell
@@ -199,7 +202,7 @@ export async function drive(
           break
         }
         case 'run': {
-          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7])
+          const ran = await host.run(ask[2], ask[3], ask[4], ask[5], ask[6], ask[7], ask[8])
           answer = () => {
             task.answerRan(ask[1], ...ran)
           }

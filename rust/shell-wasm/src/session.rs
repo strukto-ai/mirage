@@ -950,6 +950,7 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::opt(run.pending, Item::int),
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
+            Item::list(run.nodes.into_iter().map(Item::int)),
         ]),
         Ask::Admit {
             shell,
