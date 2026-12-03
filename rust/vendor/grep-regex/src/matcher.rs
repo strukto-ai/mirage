@@ -37,6 +37,11 @@ pub struct LiteralFilters {
     pub prefix: Option<Prefilter>,
     /// Every match contains one of these literals, at an unspecified offset.
     pub required: Option<Prefilter>,
+    /// Every match ends with one of the `required` literals, the suffixes,
+    /// none of them starts another, so where one is found it is the only
+    /// one there, and no match is longer than a bound, so reading back
+    /// from where one ends costs no more than that.
+    pub required_ends: bool,
 }
 
 impl LiteralFilters {
@@ -87,12 +92,20 @@ impl LiteralFilters {
         let prefix = Self::extract(hir, ExtractKind::Prefix);
         let suffix = Self::extract(hir, ExtractKind::Suffix);
         let mut remaining = limit.min(64 * 1024);
-        let required = if Self::strength(&suffix) > Self::strength(&prefix) {
-            &suffix
-        } else {
-            &prefix
-        };
-        let required = Self::compile(required, &mut remaining).or_else(|| {
+        let ends = Self::strength(&suffix) > Self::strength(&prefix) || suffix == prefix;
+        let required = Self::compile(if ends { &suffix } else { &prefix }, &mut remaining);
+        let required_ends = ends
+            && required.is_some()
+            && hir.properties().maximum_len().is_some()
+            && suffix.literals().is_some_and(|literals| {
+                literals.iter().enumerate().all(|(i, a)| {
+                    literals
+                        .iter()
+                        .enumerate()
+                        .all(|(j, b)| i == j || !b.as_bytes().starts_with(a.as_bytes()))
+                })
+            });
+        let required = required.or_else(|| {
             lines
                 .then(|| InnerLiterals::required(hir))
                 .filter(|inner| Self::strength(inner).is_some_and(|(shortest, _)| shortest >= 2))
@@ -110,6 +123,7 @@ impl LiteralFilters {
         Self {
             prefix,
             required,
+            required_ends,
             exact,
         }
     }

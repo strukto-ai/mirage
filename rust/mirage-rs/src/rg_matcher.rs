@@ -488,13 +488,21 @@ impl Program {
                 .automata
                 .as_ref()
                 .map(|(forward, _)| (forward.clone(), forward.create_cache())),
+            reverse: self
+                .automata
+                .as_ref()
+                .filter(|_| self.filters.required_ends && !self.selects_with_terminator)
+                .map(|(_, reverse)| Box::new((reverse.clone(), reverse.create_cache()))),
         }
     }
 
     /// The first line of `lines` that may hold a match, as grep-searcher's
     /// fast line search finds it: the exact literal's searcher, or the
     /// required literals and the forward automaton, read the lines
-    /// together, a line the required literals find with its terminator in
+    /// together. Where every match ends with a required literal, each one
+    /// found is settled by reading back from its end, as regex-automata's
+    /// reverse suffix search does, so a line is not read again from its
+    /// start. A line the required literals find with its terminator in
     /// view where the program `selects_with_terminator`, and the line they
     /// stop on is the caller's to search alone. `lines` holds whole lines,
     /// each ended by `terminator` but perhaps the last, at the end of the
@@ -515,13 +523,28 @@ impl Program {
             return found.map_or(NextLine::None, NextLine::Match);
         }
         let mut cursor = 0;
+        let mut floor = 0;
         loop {
             let (from, to) = match &self.filters.required {
                 Some(filter) => match scan_literals(filter, lines, cursor, budget, false) {
-                    Scan::Hit(at) => (
-                        line_start(lines, at, terminator),
-                        memchr::memchr(terminator, &lines[at..]).map_or(lines.len(), |i| at + i),
-                    ),
+                    Scan::Hit(at, end) => {
+                        if let Some(reverse) = finder.reverse.as_deref_mut() {
+                            match self.read_backward(reverse, lines, floor, end, budget) {
+                                Walked::Done(Some(_)) => return NextLine::Match(at),
+                                Walked::Done(None) => {
+                                    cursor = at + 1;
+                                    continue;
+                                }
+                                Walked::GaveUp => finder.reverse = None,
+                                _ => {}
+                            }
+                        }
+                        (
+                            line_start(lines, at, terminator),
+                            memchr::memchr(terminator, &lines[at..])
+                                .map_or(lines.len(), |i| at + i),
+                        )
+                    }
                     Scan::Exhausted => return NextLine::None,
                     Scan::Continue(at) => return NextLine::Paused(at),
                     Scan::UseExact => return NextLine::Paused(cursor),
@@ -542,6 +565,7 @@ impl Program {
                 Walked::Done(Some(end)) => return NextLine::Match(end),
                 Walked::Done(None) if self.filters.required.is_some() && to < lines.len() => {
                     cursor = to + 1;
+                    floor = cursor;
                 }
                 Walked::Done(None) => return NextLine::None,
                 Walked::Paused | Walked::Idle(_) => return NextLine::Paused(at),
@@ -552,6 +576,32 @@ impl Program {
                 }
             }
         }
+    }
+
+    /// Read `hay` backwards from `end`, a required literal's end, no
+    /// further than `from`, to where a match ending there starts, as
+    /// `read_forward` charges the budget. A line search's match never
+    /// spans a terminator, so the read stops on the line holding `end`.
+    fn read_backward(
+        &self,
+        automaton: &mut (dfa::DFA, dfa::Cache),
+        hay: &[u8],
+        from: usize,
+        end: usize,
+        budget: &mut usize,
+    ) -> Walked {
+        let (refills, held) = (automaton.1.clear_count(), automaton.1.memory_usage());
+        let mut walk = Walk::new(end);
+        automaton.1.search_start(end);
+        let walked = walk.backward(automaton, hay, from, end, budget);
+        automaton.1.search_finish(walk.at);
+        let built = if automaton.1.clear_count() == refills {
+            automaton.1.memory_usage().saturating_sub(held)
+        } else {
+            usize::MAX
+        };
+        *budget = budget.saturating_sub(built);
+        walked
     }
 
     /// Read `hay` forwards from `from` to where the leftmost match ends,
@@ -575,7 +625,7 @@ impl Program {
         loop {
             if let Some(filter) = prefix {
                 match scan_literals(filter, hay, at, budget, true) {
-                    Scan::Hit(found) => at = found,
+                    Scan::Hit(found, _) => at = found,
                     Scan::Exhausted => return (Walked::Done(None), hay.len()),
                     Scan::Continue(_) | Scan::UseExact => return (Walked::Paused, at),
                 }
@@ -617,9 +667,14 @@ pub(crate) enum NextLine {
 
 /// The forward automaton `Program::next_line` reads lines with, and the
 /// states it has built, kept from one read to the next. None once it gave
-/// up, which leaves each line to a search of its own.
+/// up, which leaves each line to a search of its own. With it, where every
+/// match ends with a required literal, the reverse automaton that settles
+/// a literal it finds by reading back from the literal's end, so a line
+/// that matches is not read again from its start; None once it gave up,
+/// and boxed, so a pattern that never reads back holds one pointer for it.
 pub(crate) struct LineFinder {
     forward: Option<(dfa::DFA, dfa::Cache)>,
+    reverse: Option<Box<(dfa::DFA, dfa::Cache)>>,
 }
 
 /// Where the line holding `at` starts.
@@ -845,7 +900,7 @@ enum Phase {
 }
 
 enum Scan {
-    Hit(usize),
+    Hit(usize, usize),
     Continue(usize),
     Exhausted,
     UseExact,
@@ -873,7 +928,7 @@ fn scan_literals(
         found.filter(|found| !prefix || end == haystack.len() || found.start < safe_end)
     {
         *budget -= end.min(found.start.saturating_add(longest)) - cursor;
-        return Scan::Hit(found.start);
+        return Scan::Hit(found.start, found.end);
     }
     *budget -= end - cursor;
     if end == haystack.len() {
@@ -1348,7 +1403,7 @@ impl Search {
             });
             if let Some(filter) = prefix {
                 match scan_literals(filter, &self.haystack, self.at, budget, true) {
-                    Scan::Hit(at) => self.at = at,
+                    Scan::Hit(at, _) => self.at = at,
                     Scan::Continue(at) => {
                         self.at = at;
                         continue;
@@ -1854,6 +1909,24 @@ mod tests {
     }
 
     #[test]
+    fn a_line_search_reads_back_from_literals_every_match_ends_with_alone() {
+        let reads_back = |pattern: &str| {
+            rg_matcher::Program::with_options(&[pattern.to_owned()], Default::default())
+                .unwrap()
+                .line_finder()
+                .reverse
+                .is_some()
+        };
+        assert!(reads_back("[0-9]{4}ms"));
+        assert!(reads_back("[A-Z]{3}N"));
+        assert!(reads_back("ERROR|WARN"));
+        assert!(!reads_back("[a-z]+(xy|xyz)"));
+        assert!(!reads_back("foo.*bar"));
+        assert!(!reads_back(" 503 .*rollback"));
+        assert!(!reads_back(r"\w+=\w+"));
+    }
+
+    #[test]
     fn returned_matches_keep_capture_shape_and_clear_previous_rows() {
         let program = rg_matcher::Program::with_options(
             &["(a)(b)?".to_owned()],
@@ -2096,7 +2169,7 @@ mod tests {
                     assert!(next > cursor);
                     cursor = next;
                 }
-                rg_matcher::Scan::Hit(at) => {
+                rg_matcher::Scan::Hit(at, _) => {
                     assert_eq!(at, 3);
                     break;
                 }
