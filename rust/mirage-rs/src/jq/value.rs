@@ -10,6 +10,8 @@ use std::ops::Deref;
 use std::sync::atomic::{self, AtomicU64};
 use std::sync::{Arc, LazyLock};
 
+use foldhash::fast::RandomState;
+
 use super::meter::{self, Charge};
 
 /// jq's MAX_CMP_DEPTH, MAX_PRINT_DEPTH and MAX_PARSING_DEPTH.
@@ -437,7 +439,7 @@ impl From<String> for Key {
 
 /// The keys a parse made so far, which the next object to use one shares.
 #[derive(Default)]
-pub(crate) struct Keys(HashSet<Key>);
+pub(crate) struct Keys(HashSet<Key, RandomState>);
 
 impl Keys {
     /// The key spelled `text`: the one made before, else a new one, kept

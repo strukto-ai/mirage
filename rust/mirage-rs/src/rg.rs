@@ -2047,6 +2047,10 @@ struct Input {
     /// one before the next search of many lines: the one `next_line`
     /// stopped on, and those kept for before-context.
     line_by_line: usize,
+    /// Under --invert-match, the bytes at the front of `line_by_line`
+    /// whose lines `next_line` found hold no match: the lines it selects,
+    /// each taken as unmatched with no search of its own.
+    clear: usize,
     /// The last line of `line_by_line` holds a match `next_line` found,
     /// and the output needs no more than that it does, so the line is
     /// taken as selected with no search of its own.
@@ -2114,6 +2118,7 @@ impl Input {
             done: config.max_count == Some(0),
             multi: None,
             line_by_line: 0,
+            clear: 0,
             known_match: false,
             reads: VecDeque::new(),
             gathered: Vec::new(),
@@ -2155,6 +2160,9 @@ impl Input {
     /// half the budget reaches at once, every line before the one it stops
     /// on counts as searched and unselected, and that one, with the
     /// `context_before` lines ahead of it, is left to be searched alone.
+    /// Under --invert-match those lines are selected, so each is left to
+    /// be taken alone, as unmatched with no search, as grep-searcher sinks
+    /// the lines before the next match as inverted matches.
     /// A line it found a match on is taken as it stands when the output
     /// needs no more than that, as grep-searcher sinks a confirmed line.
     /// Where it stops on the first line it reached and that line needs a
@@ -2213,7 +2221,7 @@ impl Input {
                 }
             }
         };
-        let mut skip = clear;
+        let mut skip = if config.invert { 0 } else { clear };
         if config.context() {
             for _ in 0..config.context_before {
                 if skip == 0 {
@@ -2229,6 +2237,7 @@ impl Input {
             self.pending.consume(skip);
         }
         self.line_by_line = alone - skip;
+        self.clear = if config.invert { clear } else { 0 };
         self.known_match = known;
         Passed::Lines
     }
@@ -2856,11 +2865,9 @@ impl Rg {
             .replace
             .clone()
             .map(|bytes| Template::new(bytes, &program, config.max_capture_name));
-        let finder = (program.searches_many_lines()
-            && !config.invert
-            && !config.passthru
-            && !config.stop_on_nonmatch)
-            .then(|| program.line_finder());
+        let finder =
+            (program.searches_many_lines() && !config.passthru && !config.stop_on_nonmatch)
+                .then(|| program.line_finder());
         Ok(Rg {
             haystack: None,
             ending: false,
@@ -3323,6 +3330,8 @@ impl Rg {
             };
             let raw_len = data.len();
             let known = input.known_match && next == input.line_by_line;
+            let clear = next <= input.clear;
+            input.clear = input.clear.saturating_sub(next);
             input.line_by_line = input.line_by_line.saturating_sub(next);
             input.known_match &= input.line_by_line > 0;
             let cr = config.crlf && !config.null_data && data.last() == Some(&b'\r') && terminated;
@@ -3338,8 +3347,8 @@ impl Rg {
             input.tally.searched = input.offset;
             input.scan = 0;
             input.record_end = None;
-            if known {
-                input.take_line(data, program.no_matches(), true, config, out, &mut budget);
+            if known || clear {
+                input.take_line(data, program.no_matches(), known, config, out, &mut budget);
                 continue;
             }
             let all = config.needs_every_match();
@@ -3728,6 +3737,12 @@ mod tests {
             r"user=(\w+)",
             r"user=(?P<who>\w+)( worker)?",
             "yyy",
+            "[0-9]{2} omega",
+            "[0-9]{2} (omega|alpha)",
+            "[a-z]+-[0-9] ",
+            "[A-Z]{3}N",
+            "(?i)[a-z]{2}rn",
+            r"[a-z]{3}ha\b",
         ];
         let configs = [
             json!({}),
@@ -3747,6 +3762,10 @@ mod tests {
             json!({"vimgrep": true, "line_numbers": true, "column": true}),
             json!({"stats": true, "max_columns": 30, "whole_word": true}),
             json!({"line_regexp": true, "line_numbers": true}),
+            json!({"invert": true, "line_numbers": true, "byte_offsets": true}),
+            json!({"invert": true, "context_before": 2, "context_after": 1, "line_numbers": true}),
+            json!({"invert": true, "count_only": true}),
+            json!({"invert": true, "max_count": 7, "json": true}),
         ];
         for pattern in patterns {
             for config in &configs {
@@ -3812,7 +3831,7 @@ mod tests {
             (r"\Aa", json!({}), false),
             (r"a\z", json!({}), false),
             ("(?-m:^)a", json!({}), false),
-            ("a", json!({"invert": true}), false),
+            ("a", json!({"invert": true}), true),
             ("a", json!({"passthru": true}), false),
             ("a", json!({"stop_on_nonmatch": true}), false),
             ("a", json!({"crlf": true}), false),
