@@ -85,6 +85,15 @@ function takeEntry(job: JobHandle, entry: ListEntry): void {
   job.signal = entry.signal
 }
 
+/** The newest two running jobs, which `jobs` marks once a marked job left the list. */
+function runningMarks(jobs: readonly JobHandle[]): [number | null, number | null] {
+  const running = jobs
+    .filter((job) => job.state === 'running')
+    .map((job) => job.id)
+    .sort((a, b) => b - a)
+  return [running[0] ?? null, running[1] ?? null]
+}
+
 /** The consoles a session's list holds, listed or disowned. */
 function heldConsoles(fields: RecordFields | null): Set<string> {
   if (fields === null) return new Set()
@@ -161,6 +170,8 @@ export class JobTable {
   private jobs = new Map<string, Map<number, JobHandle>>()
   private readonly statuses = new Map<string, Map<number, Map<string, number>>>()
   private readonly marks = new Map<string, [number | null, number | null]>()
+  // The caller's jobs a `$( )` no longer lists (forgetEnded).
+  private forgotten: ReadonlySet<number> = new Set()
   // Jobs `disown` removed while still running, and ones another job's
   // number displaced: the shell forgets them, the workspace still owns
   // their tasks so teardown can stop them; each leaves once it finishes.
@@ -240,6 +251,24 @@ export class JobTable {
     const table = new JobTable(null, this.processes, parent, this.clock, this.daemon)
     table.plane = this.plane
     return table
+  }
+
+  /**
+   * Stop listing the caller's jobs that had ended as this `$( )` began, all
+   * but the last one started (`lastPid`, the caller's `$!`), as bash's child
+   * shell does.
+   */
+  forgetEnded(sessionId: string, lastPid: number | null): void {
+    this.forgotten = new Set(
+      this.inherited(sessionId)
+        .filter((job) => job.state !== 'running' && job.lastPid !== lastPid)
+        .map((job) => job.id),
+    )
+  }
+
+  /** The caller's jobs a `$( )` still lists. */
+  private inherited(sessionId: string): JobHandle[] {
+    return (this.parent?.listing(sessionId) ?? []).filter((job) => !this.forgotten.has(job.id))
   }
 
   /**
@@ -591,7 +620,7 @@ export class JobTable {
 
   /** The jobs `jobs` shows: a `$( )`'s caller's, then its own. */
   listing(sessionId = ''): JobHandle[] {
-    return [...(this.parent?.listing(sessionId) ?? []), ...this.listJobs(sessionId)]
+    return [...this.inherited(sessionId), ...this.listJobs(sessionId)]
   }
 
   runningJobs(sessionId = ''): JobHandle[] {
@@ -997,8 +1026,11 @@ export class JobTable {
   jobMarks(sessionId = ''): [number | null, number | null] {
     const kept = this.marks.get(sessionId)
     if (kept !== undefined) return kept
-    if (this.parent !== null && (this.jobs.get(sessionId)?.size ?? 0) === 0)
-      return this.parent.jobMarks(sessionId)
+    if (this.parent !== null && (this.jobs.get(sessionId)?.size ?? 0) === 0) {
+      const marks = this.parent.jobMarks(sessionId)
+      if (!marks.some((mark) => mark !== null && this.forgotten.has(mark))) return marks
+      return runningMarks(this.inherited(sessionId))
+    }
     const newest = [...(this.jobs.get(sessionId)?.keys() ?? [])].sort((a, b) => b - a)
     return [newest[0] ?? null, newest[1] ?? null]
   }
@@ -1011,11 +1043,8 @@ export class JobTable {
   private jobsLeaving(sessionId: string, ids: ReadonlySet<number>): void {
     const [current, previous] = this.jobMarks(sessionId)
     if (!(current !== null && ids.has(current)) && !(previous !== null && ids.has(previous))) return
-    const running = [...(this.jobs.get(sessionId)?.values() ?? [])]
-      .filter((job) => job.state === 'running' && !ids.has(job.id))
-      .map((job) => job.id)
-      .sort((a, b) => b - a)
-    this.marks.set(sessionId, [running[0] ?? null, running[1] ?? null])
+    const left = [...(this.jobs.get(sessionId)?.values() ?? [])].filter((job) => !ids.has(job.id))
+    this.marks.set(sessionId, runningMarks(left))
   }
 
   async popCompleted(

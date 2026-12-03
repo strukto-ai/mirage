@@ -832,6 +832,25 @@ it("a substitution lists its caller's jobs before its own", async () => {
   expect(innerTable.listJobs()).toEqual([inner])
 })
 
+it('a substitution forgets the jobs that ended before it', async () => {
+  const caller = new JobTable()
+  const start = (command: string, run: JobRunner): Promise<JobHandle> =>
+    caller.submit({ command, run, abort: new AbortController(), cwd: '/' })
+  const abort = new AbortController()
+  const running = await caller.submit({ command: 'running', run: pending(abort), abort, cwd: '/' })
+  const ended = await start('ended', exitWith(1))
+  const last = await start('last', exitWith(0))
+  await caller.wait(ended.id)
+  await caller.wait(last.id)
+  const inner = caller.child(caller)
+  expect(inner.jobMarks()).toEqual([last.id, ended.id])
+  inner.forgetEnded('', last.lastPid)
+  expect(inner.listing()).toEqual([running, last])
+  expect(inner.jobMarks()).toEqual([running.id, null])
+  expect(caller.listing()).toEqual([running, ended, last])
+  await caller.killAll()
+})
+
 /** A runner that exits at once with `code`. */
 function exitWith(code: number): JobRunner {
   return () =>

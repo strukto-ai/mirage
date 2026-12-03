@@ -87,6 +87,23 @@ def _take_entry(job: JobHandle, entry: RecordFields) -> None:
     job.exit_code, job.signal = entry["exit"], entry["signal"]
 
 
+def _running_marks(jobs: list[JobHandle]) -> tuple[int | None, int | None]:
+    """The newest two running jobs, which ``jobs`` marks once a marked job
+    left the list.
+
+    Args:
+        jobs (list[JobHandle]): the jobs still listed.
+    """
+    running = sorted(
+        (job.id for job in jobs if job.state == JobState.RUNNING),
+        reverse=True,
+    )
+    return (
+        running[0] if running else None,
+        running[1] if len(running) > 1 else None,
+    )
+
+
 def _held_consoles(fields: RecordFields | None) -> set[str]:
     """The consoles a session's list holds, listed or disowned.
 
@@ -188,6 +205,8 @@ class JobTable:
         self._settled: dict[tuple[str, int], asyncio.Future[None]] = {}
         self._statuses: dict[str, dict[int, dict[str, int]]] = {}
         self._marks: dict[str, tuple[int | None, int | None]] = {}
+        # The caller's jobs a ``$( )`` no longer lists (``forget_ended``).
+        self._forgotten: set[int] = set()
         # Jobs `disown` removed from the table while they still run, and
         # ones another job's number displaced. The shell no longer lists,
         # waits for or reports them, but the workspace still owns their
@@ -246,6 +265,34 @@ class JobTable:
         table = JobTable(None, self.processes, parent, self.clock, self.daemon)
         table._plane = self._plane
         return table
+
+    def forget_ended(self, session_id: str, last_pid: int | None) -> None:
+        """Stop listing the caller's jobs that had ended as this ``$( )``
+        began, all but the last one started, as bash's child shell does.
+
+        Args:
+            session_id (str): the session whose jobs they are.
+            last_pid (int | None): the caller's ``$!``.
+        """
+        self._forgotten = {
+            job.id
+            for job in self._inherited(session_id)
+            if job.state != JobState.RUNNING and job.last_pid != last_pid
+        }
+
+    def _inherited(self, session_id: str) -> list[JobHandle]:
+        """The caller's jobs a ``$( )`` still lists.
+
+        Args:
+            session_id (str): the session whose jobs they are.
+        """
+        if self.parent is None:
+            return []
+        return [
+            job
+            for job in self.parent.listing(session_id)
+            if job.id not in self._forgotten
+        ]
 
     @property
     def claimed(self) -> bool:
@@ -581,10 +628,7 @@ class JobTable:
         Args:
             session_id (str): the session whose jobs to list.
         """
-        inherited = (
-            self.parent.listing(session_id) if self.parent is not None else []
-        )
-        return inherited + self.list_jobs(session_id)
+        return self._inherited(session_id) + self.list_jobs(session_id)
 
     def running_jobs(self, session_id: str = "") -> list[JobHandle]:
         return [
@@ -1000,7 +1044,10 @@ class JobTable:
         if kept is not None:
             return kept
         if self.parent is not None and not self._jobs.get(session_id):
-            return self.parent.job_marks(session_id)
+            marks = self.parent.job_marks(session_id)
+            if self._forgotten.isdisjoint(marks):
+                return marks
+            return _running_marks(self._inherited(session_id))
         newest = sorted(self._jobs.get(session_id, {}), reverse=True)
         return (
             newest[0] if newest else None,
@@ -1015,17 +1062,12 @@ class JobTable:
     def _jobs_leaving(self, session_id: str, ids: set[int]) -> None:
         if not ids.intersection(self.job_marks(session_id)):
             return
-        running = sorted(
-            (
-                job.id
+        self._marks[session_id] = _running_marks(
+            [
+                job
                 for job in self._jobs.get(session_id, {}).values()
-                if job.state == JobState.RUNNING and job.id not in ids
-            ),
-            reverse=True,
-        )
-        self._marks[session_id] = (
-            running[0] if running else None,
-            running[1] if len(running) > 1 else None,
+                if job.id not in ids
+            ]
         )
 
     async def pop_completed(
