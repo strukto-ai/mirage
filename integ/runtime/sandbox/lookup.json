@@ -42,6 +42,39 @@
       ]
     },
     {
+      "id": "a_bare_name_mirage_runs_skips_the_machine_s_path",
+      "sdk_only": "The world mounts a machine VFS, which the CLI lanes' yaml carries only for ram worlds.",
+      "note": "With the machine's disk at /, a bare name Mirage runs is looked up in /usr/bin alone: a directory on the machine is the machine's to search, so a grep the machine holds in a directory ahead of /usr/bin on PATH does not shadow Mirage's grep. Named by its path, the machine's file runs on the machine. The directory is the run's own, as both hosts run this suite on one box at once.",
+      "runtimes": [
+        "docker"
+      ],
+      "world": {
+        "mounts": {
+          "/": {
+            "vfs": "machine",
+            "config": {
+              "root": "/"
+            }
+          }
+        }
+      },
+      "entry": {
+        "captures": [
+          "@external"
+        ]
+      },
+      "steps": [
+        {
+          "command": "d=/tmp/mpath-$$-$RANDOM; mkdir $d && printf '#!/bin/sh\\necho box grep\\n' > $d/grep && chmod +x $d/grep && (export PATH=$d:/usr/bin; type grep; echo foo | grep -c foo; $d/grep foo); rm -r $d",
+          "expect": {
+            "exit": 0,
+            "stdout": "grep is /usr/bin/grep\n1\nbox grep\n",
+            "stderr": ""
+          }
+        }
+      ]
+    },
+    {
       "id": "usr_bin_shows_the_machine_s_file_for_a_name_it_runs",
       "sdk_only": "The world mounts a machine VFS, which the CLI lanes' yaml carries only for ram worlds.",
       "note": "/usr/bin holds Mirage's file for each program Mirage runs and leaves every other name to the machine's disk beneath it: /usr/bin/perl is the machine's own binary, listed, executable and run there, while /usr/bin/grep stays Mirage's.",
