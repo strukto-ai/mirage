@@ -885,6 +885,7 @@
   "core/openapi/spec": {
    "typescript_only": {
     "Doc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
+    "codePoints": "A JavaScript string's length counts UTF-16 units; the schema budget charges text in code points, which Python's len already counts.",
     "decodedPart": "decodeURIComponent throws on a part that is not valid UTF-8, where python's unquote keeps it; TypeScript names the guard.",
     "isDoc": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
     "listOf": "The parsed spec is typed unknown in TypeScript, so reading it narrows each value through these helpers; Python reads the dicts directly.",
