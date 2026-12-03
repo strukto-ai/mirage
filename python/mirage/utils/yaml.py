@@ -30,7 +30,10 @@ class _YamlLoader(getattr(yaml, "CSafeLoader", yaml.SafeLoader)):  # type: ignor
     """
 
     def get_single_data(self) -> Any:
-        node = self.get_single_node()
+        try:
+            node = self.get_single_node()
+        except RecursionError as error:
+            raise yaml.YAMLError("the document nests too deep") from error
         if node is None:
             return None
         if _shares(node):
@@ -43,6 +46,7 @@ MAX_ALIAS_COUNT = 100
 # Nodes the alias check may revisit; past it the document is refused too.
 MAX_ALIAS_WALK = 1_000_000
 _EXCESSIVE = "Excessive alias count indicates a resource exhaustion attack"
+_MERGE = "tag:yaml.org,2002:merge"
 
 
 def _children(node: yaml.Node) -> list[yaml.Node]:
@@ -65,6 +69,23 @@ def _shares(root: yaml.Node) -> bool:
         seen.add(id(node))
         stack.extend(_children(node))
     return False
+
+
+def _one_merge(node: yaml.Node) -> None:
+    """Refuse a mapping with several merge keys, a repeated key yaml@2
+    refuses: PyYAML flattens each again, doubling per key when they
+    alias the mapping itself.
+
+    Args:
+        node (yaml.Node): a composed node.
+
+    Raises:
+        yaml.YAMLError: the mapping has more than one merge key.
+    """
+    if isinstance(node, yaml.MappingNode) and (
+        sum(key.tag == _MERGE for key, _ in node.value) > 1
+    ):
+        raise yaml.YAMLError("a mapping has more than one merge key (<<)")
 
 
 class _Aliases:
@@ -94,6 +115,7 @@ class _Aliases:
             if data is None:
                 self.anchors[id(node)] = [1, 0]
                 self.origin[id(node)] = (parent, slot)
+                _one_merge(node)
                 children = list(enumerate(_children(node)))
                 stack.extend(
                     (child, id(node), i) for i, child in reversed(children)
@@ -120,7 +142,7 @@ class _Aliases:
             self.walked += 1
             if self.walked > MAX_ALIAS_WALK:
                 raise yaml.YAMLError(_EXCESSIVE)
-            if self.origin.get(id(child)) != (parent, slot):
+            if self.origin.get(id(child), (parent, slot)) != (parent, slot):
                 count, fan = self.anchors.get(id(child), (0, 0))
                 widest = max(widest, count * fan)
             elif isinstance(child, yaml.ScalarNode):

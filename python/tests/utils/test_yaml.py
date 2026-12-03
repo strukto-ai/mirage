@@ -82,8 +82,14 @@ def _nested(levels: int) -> str:
     return "\n".join(lines) + f"\nx: *a{levels - 1}\n"
 
 
+def _self_aliased(uses: int) -> str:
+    return "a: &a [" + "*a, " * uses + "0]\n"
+
+
 @pytest.mark.parametrize(
-    "text", [_aliased(99), _nested(2)], ids=["99 uses", "2 levels"]
+    "text",
+    [_aliased(99), _nested(2), _self_aliased(99)],
+    ids=["99 uses", "2 levels", "99 uses within the anchor"],
 )
 def test_aliases_within_typescripts_limit_load(text: str):
     assert parse_yaml(text)
@@ -91,8 +97,8 @@ def test_aliases_within_typescripts_limit_load(text: str):
 
 @pytest.mark.parametrize(
     "text",
-    [_aliased(100), _nested(3), _nested(9)],
-    ids=["100 uses", "3 levels", "9 levels"],
+    [_aliased(100), _nested(3), _nested(9), _self_aliased(100)],
+    ids=["100 uses", "3 levels", "9 levels", "100 uses within the anchor"],
 )
 def test_aliases_past_typescripts_limit_are_refused(text: str):
     with pytest.raises(yaml.YAMLError) as caught:
@@ -122,3 +128,19 @@ def test_anchors_nested_too_deep_to_check_are_refused():
     uses = "".join(f"y{i}: *a{i}\n" for i in range(depth))
     with pytest.raises(yaml.YAMLError):
         parse_yaml(f"x: {nested}\n{uses}")
+
+
+def test_a_mapping_merged_more_than_once_is_refused():
+    with pytest.raises(yaml.YAMLError) as caught:
+        parse_yaml("a: &a\n" + "  <<: *a\n" * 30 + "  k: 0\n")
+    assert str(caught.value) == "a mapping has more than one merge key (<<)"
+
+
+def test_a_document_too_deep_to_compose_is_refused(monkeypatch):
+    def deep(self):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(_YamlLoader, "get_single_node", deep)
+    with pytest.raises(yaml.YAMLError) as caught:
+        parse_yaml("a: 1")
+    assert str(caught.value) == "the document nests too deep"

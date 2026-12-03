@@ -777,6 +777,8 @@
     "MAX_ALIAS_WALK": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
     "_Aliases": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
     "_EXCESSIVE": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
+    "_MERGE": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
+    "_one_merge": "PyYAML flattens merge keys, again for each one in a mapping, and accepts repeated keys; yaml@2 refuses any repeated key, so Python refuses a mapping with several merge keys before construction.",
     "_children": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts.",
     "_shares": "PyYAML has no alias limit, so Python applies yaml@2's maxAliasCount rule to the composed nodes itself; TypeScript's yaml package applies it while parsing. A shared boundary set is refused alike on both hosts."
    }
