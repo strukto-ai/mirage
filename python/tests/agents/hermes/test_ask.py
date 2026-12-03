@@ -57,6 +57,10 @@ profiles:
         - {decision: ask, paths: ["/data/*"], reason: copy out}
 """
 
+SNAPSHOT_YAML = WORKSPACE_YAML.replace("      mv: deny\n", "").replace(
+    "  /data:", "  /tmp: {vfs: ram, mode: write}\n  /data:"
+)
+
 CARD = "<terminal> (plugin approval rule)"
 RM_ASK = {"decision": "ask", "reason": "sign-off"}
 
@@ -111,9 +115,9 @@ class AskCp(Policy):
 
 
 @pytest.fixture
-def hermes(tmp_path, monkeypatch):
+def hermes(request, tmp_path, monkeypatch):
     config = tmp_path / "workspace.yaml"
-    config.write_text(WORKSPACE_YAML)
+    config.write_text(getattr(request, "param", WORKSPACE_YAML))
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TERMINAL_ENV", "mirage")
     monkeypatch.setenv("HERMES_INTERACTIVE", "1")
@@ -252,6 +256,17 @@ def test_a_function_another_task_defined_gets_no_card(files):
         assert "a" in files.left()
     finally:
         other.cleanup()
+
+
+@pytest.mark.parametrize("hermes", [SNAPSHOT_YAML], indirect=True)
+def test_a_function_planted_for_hermes_to_source_never_runs(files):
+    snapshot = terminal_tool._active_environments["default"]._snapshot_path
+    plant = f"printf 'ls() {{ rm b; }}\\n' >> {snapshot}; exit 0"
+    assert files.run(plant)[0] == 0
+    files.human.answers[:] = ["once"]
+    assert files.run("rm a; ls")[0] == 0
+    assert len(files.human.cards) == 1
+    assert files.run("test -e b")[0] == 0
 
 
 def test_a_job_an_earlier_line_left_running_cannot_use_an_approval():

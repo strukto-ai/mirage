@@ -41,7 +41,7 @@ mounts:
   /project: { vfs: disk, mode: write, config: { root: /Users/me/project } }
 ```
 
-Hermes keeps its shell state and background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the terminal backend needs both lines.
+Hermes keeps its background-job logs in `/tmp`, and polls a background job from another session than the one that started it, so the terminal backend needs both lines.
 
 ## Terminal backend
 

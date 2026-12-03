@@ -13,7 +13,10 @@
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import asyncio
+import threading
 import time
+from contextvars import copy_context
+from functools import partial
 
 import pytest
 
@@ -24,7 +27,7 @@ from tools.process_registry import ProcessRegistry
 
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.agents.hermes import MirageEnvironment
-from mirage.agents.hermes.ask import HermesAsk
+from mirage.agents.hermes.ask import CALL, HermesAsk
 
 NO_ASK = HermesAsk(lambda: None)
 
@@ -58,6 +61,41 @@ def test_exports_and_cwd_carry_between_commands(env):
     result = env.execute("echo $A; pwd")
     assert result["returncode"] == 0
     assert result["output"].split() == ["1", "/data"]
+
+
+def test_a_job_poll_leaves_the_agent_its_session(ws):
+    ask = HermesAsk(lambda: None)
+    env = MirageEnvironment(
+        ws, cwd="/", timeout=30, task_id="t", secrets={}, ask=ask
+    )
+    try:
+        assert env.execute("export A=1")["returncode"] == 0
+        token = CALL.set("call-that-started-the-job")
+        try:
+            poll = threading.Thread(
+                target=copy_context().run,
+                args=(
+                    env.execute,
+                    "touch /tmp/polling; until [ -e /tmp/go ]; do :; done",
+                ),
+                daemon=True,
+            )
+        finally:
+            CALL.reset(token)
+        poll.start()
+        deadline = time.monotonic() + 10
+        while env.execute("test -e /tmp/polling")["returncode"]:
+            assert time.monotonic() < deadline
+        result = ask.tool_execution(
+            partial(env.execute, "echo $A"), tool_call_id="call-now"
+        )
+        assert result["output"].strip() == "1"
+        assert env.execute("touch /tmp/go")["returncode"] == 0
+        poll.join()
+        assert env.execute("echo $A")["output"].strip() == "1"
+    finally:
+        env.execute("touch /tmp/go")
+        env.cleanup()
 
 
 def test_exit_code_is_returncode(env):

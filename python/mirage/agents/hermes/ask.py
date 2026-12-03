@@ -212,6 +212,7 @@ class HermesAsk:
         self._served = served
         self._lock = threading.Lock()
         self._pending: dict[str, Grant] = {}
+        self._running: set[str] = set()
         self._places: dict[str, weakref.ref[Located]] = {}
         self._profiles: weakref.WeakKeyDictionary[Workspace, str] = (
             weakref.WeakKeyDictionary()
@@ -327,9 +328,13 @@ class HermesAsk:
             **kwargs (JsonValue): The rest of Hermes' call, unused.
         """
         token = CALL.set(tool_call_id)
+        with self._lock:
+            self._running.add(tool_call_id)
         try:
             return next_call()
         finally:
+            with self._lock:
+                self._running.discard(tool_call_id)
             CALL.reset(token)
 
     def post_tool_call(
@@ -366,6 +371,14 @@ class HermesAsk:
         if grant is None or grant.session_key != session_key:
             return frozenset()
         return grant.rules
+
+    def detached(self) -> bool:
+        """Whether the line about to run belongs to a call that has
+        already returned: a background job's poll, whose thread Hermes
+        started inside the call that launched the job."""
+        call = CALL.get()
+        with self._lock:
+            return bool(call) and call not in self._running
 
     def _forget(self, session_key: str) -> None:
         with self._lock:

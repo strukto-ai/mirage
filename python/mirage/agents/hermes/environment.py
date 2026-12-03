@@ -146,6 +146,11 @@ class MirageEnvironment(BaseEnvironment):
             )
         self.init_session()
 
+    def init_session(self) -> None:
+        """Keep no Hermes snapshot: the Mirage sessions keep env and
+        functions, and a snapshot file an earlier line could edit would
+        run, unseen by the approval card, at the start of every line."""
+
     async def _create_session(self, session_id: str) -> SessionState:
         SCOPE.set(self._secrets)
         return self._ws.create_session(session_id)
@@ -159,13 +164,21 @@ class MirageEnvironment(BaseEnvironment):
         self._idle.append(session_id)
         return state
 
-    def _acquire(self) -> str:
+    def _acquire(self, detached: bool) -> str:
         with self._lock:
             if self._closed:
                 raise RuntimeError("the mirage environment is closed")
-            if not self._idle:
+            idle = [
+                session_id
+                for session_id in self._idle
+                if not detached or session_id != self._sessions[0]
+            ]
+            if not idle:
                 self._open_session()
-            return self._idle.pop()
+                idle = [self._sessions[-1]]
+            session_id = min(idle, key=self._sessions.index)
+            self._idle.remove(session_id)
+            return session_id
 
     def _release(self, session_id: str) -> None:
         with self._lock:
@@ -187,6 +200,7 @@ class MirageEnvironment(BaseEnvironment):
         stdin = stdin_data.encode() if stdin_data else None
         cancel = asyncio.Event()
         approved = self._ask.take(self)
+        detached = self._ask.detached()
 
         async def run(session_id: str, process: LineProcess) -> int:
             SCOPE.set(self._secrets)
@@ -212,7 +226,7 @@ class MirageEnvironment(BaseEnvironment):
 
         def execute(process: LineProcess) -> int:
             try:
-                session_id = self._acquire()
+                session_id = self._acquire(detached)
                 try:
                     return self._ws._run_sync(
                         partial(run, session_id, process), "shell"
