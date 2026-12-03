@@ -114,8 +114,8 @@ pub struct Control {
     pub said: Vec<u8>,
     pub failed: bool,
     pub unwound: Unwound,
-    /// What the statements run here last left in `$?`, for the host to
-    /// record.
+    /// What the statements run here last left in `PIPESTATUS`, for the host
+    /// to record.
     pub pending: Option<i32>,
     /// The construct's status, when a list run here set it last.
     pub status: Option<i32>,
@@ -146,12 +146,17 @@ pub struct ListRun {
     /// is one the construct found inside its own (a `case` arm's), from
     /// the first to run.
     pub nodes: Vec<usize>,
-    /// Its status decides a branch.
+    /// Its status decides a branch, or it runs inside a list whose status
+    /// does: `set -e` acts on nothing in it.
     pub test: bool,
+    /// What it leaves joins the construct's result whole; of a loop's test
+    /// only what it wrote does.
+    pub whole: bool,
     /// The first statement to run, those before it having run here.
     pub start: usize,
-    /// What the statements run here left in `$?`, for the host to record.
-    pub pending: Option<i32>,
+    /// What the statements run here left, for the host to record: `$?`,
+    /// and `PIPESTATUS` when they set it.
+    pub pending: Option<(i32, Option<i32>)>,
     /// The construct reads the session, so the host frames the shell again.
     pub framed: bool,
     /// What the construct said since the last list, which goes out before
@@ -626,8 +631,15 @@ struct Walk<'a, H> {
     /// The call whose body this walk runs, which the host resumes at a
     /// statement that cannot run here.
     call: Option<(Vec<u8>, Vec<Vec<u8>>, usize)>,
+    /// Whether the list running is a test or runs inside one, and whether
+    /// what it leaves joins the construct's result whole (`ListRun`).
+    test: bool,
+    whole: bool,
+    /// Whether the statement running came from a list found in another or
+    /// from a function's body, whose line and frame only the host knows.
+    inner: bool,
     framed: bool,
-    pending: Option<i32>,
+    pending: Option<(i32, Option<i32>)>,
     status: Option<i32>,
 }
 
@@ -655,6 +667,7 @@ impl<H: Host + Runs> Walk<'_, H> {
     /// to run it and report what it finds; a fault stops the construct.
     async fn quick(&mut self, statement: &Quick) -> Result<Option<Ran>, Fault> {
         self.shell.vars.set_line(statement.line);
+        self.shell.vars.set_frame_read(false);
         let status = match &statement.action {
             Action::Construct(node) => {
                 return Box::pin(self.nested(*node, statement.line)).await;
@@ -706,7 +719,8 @@ impl<H: Host + Runs> Walk<'_, H> {
                     return Ok(None);
                 }
                 let said = self.diagnostics.len();
-                let Ok(word) = self.expander().word_text(word).await else {
+                let word = self.expander().word_text(word).await;
+                let Some(word) = word.ok().filter(|_| !self.framed_read()) else {
                     self.diagnostics.truncate(said);
                     return Ok(None);
                 };
@@ -763,11 +777,14 @@ impl<H: Host + Runs> Walk<'_, H> {
             found: HashMap::new(),
             bodies: std::mem::take(&mut self.bodies),
             call: Some((name.to_vec(), texts, node)),
+            test: self.test,
+            whole: self.whole,
+            inner: true,
             framed: self.framed,
             pending: self.pending.take(),
             status: None,
         };
-        let ran = walk.list(0, false).await;
+        let ran = walk.list(0).await;
         let (pending, bodies) = (walk.pending, std::mem::take(&mut walk.bodies));
         self.pending = pending;
         self.bodies = bodies;
@@ -853,10 +870,11 @@ impl<H: Host + Runs> Walk<'_, H> {
             | Action::Call(..) => Ok(Vec::new()),
         };
         self.shell.attempting = false;
-        let expanded = expanded.ok()?;
+        let expanded = expanded.ok().filter(|_| !self.framed_read())?;
+        let inner = self.inner;
         let mut writer = Writer::of(self.shell, Some(&mut *self.diagnostics));
         match action {
-            Action::Arith(_) => Some(i32::from(writer.clean_arith(&expanded)? == 0)),
+            Action::Arith(_) => Some(i32::from(writer.clean_arith(&expanded, inner)? == 0)),
             Action::Assign(name, _) => {
                 writer.clean_scalar(name, &expanded)?;
                 self.shell.vars.seed("_", Value::Scalar(Vec::new()));
@@ -901,6 +919,12 @@ impl<H: Host + Runs> Walk<'_, H> {
         Ok(Some(status))
     }
 
+    /// Whether the statement running read what only the host knows of it,
+    /// its line or its call's frame, by whatever name.
+    fn framed_read(&self) -> bool {
+        self.inner && self.shell.vars.frame_read()
+    }
+
     /// Whether words read a variable of `DRAWN`, which they read once, on
     /// the host.
     fn draws(&self, words: &[usize]) -> bool {
@@ -928,13 +952,24 @@ impl<H: Host + Runs> Walk<'_, H> {
                 .iter()
                 .any(|(run, quoted)| !quoted && run.iter().any(|byte| b"*?[(".contains(byte)))
         };
-        if fields.iter().any(live) {
+        if fields.iter().any(live) || self.framed_read() {
             return None;
         }
         Some(fields.iter().map(Field::text).collect())
     }
 
-    async fn list(&mut self, list: usize, test: bool) -> Result<Ran, Fault> {
+    /// Run a test's list, whose result joins the construct's `whole` unless
+    /// it runs inside a loop's test.
+    async fn tested(&mut self, list: usize, whole: bool) -> Result<Ran, Fault> {
+        let outer = (self.test, self.whole);
+        (self.test, self.whole) = (true, outer.1 && whole);
+        let ran = self.list(list).await;
+        (self.test, self.whole) = outer;
+        ran
+    }
+
+    async fn list(&mut self, list: usize) -> Result<Ran, Fault> {
+        let test = self.test;
         let found = list >= self.held;
         if found && self.statements[list].as_ref().is_none_or(Vec::is_empty) {
             if !test {
@@ -968,6 +1003,7 @@ impl<H: Host + Runs> Walk<'_, H> {
                     stopped = Some(statement.at);
                     break;
                 }
+                self.inner = found || self.call.is_some();
                 let Some(ended) = self.quick(statement).await? else {
                     stopped = Some(statement.at);
                     break;
@@ -979,8 +1015,15 @@ impl<H: Host + Runs> Walk<'_, H> {
                     return Ok(ended);
                 }
                 status = ended.status;
-                self.shell.record_status(status);
-                self.pending = Some(status);
+                self.pending = Some(if matches!(statement.action, Action::Construct(_)) {
+                    // No pipeline of its own: `PIPESTATUS` stays as the last
+                    // one it ran left it.
+                    self.shell.status = status;
+                    (status, self.pending.and_then(|(_, piped)| piped))
+                } else {
+                    self.shell.record_status(status);
+                    (status, Some(status))
+                });
             }
             start = stopped.unwrap_or_default();
             if stopped.is_none() {
@@ -1009,6 +1052,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             nodes,
             call: self.call.clone(),
             test,
+            whole: self.whole,
             start,
             pending: self.pending.take(),
             framed: self.framed,
@@ -1038,20 +1082,20 @@ impl<H: Host + Runs> Walk<'_, H> {
         otherwise: usize,
     ) -> Result<Ran, Fault> {
         for &(test, body) in branches {
-            let tested = self.list(test, true).await?;
+            let tested = self.tested(test, true).await?;
             if tested.unwound != Unwound::None {
                 return Ok(tested);
             }
             if tested.status == 0 {
-                return self.list(body, false).await;
+                return self.list(body).await;
             }
         }
-        self.list(otherwise, false).await
+        self.list(otherwise).await
     }
 
     async fn repeat(&mut self, test: usize, body: usize, until: bool) -> Result<Control, Fault> {
         while !self.noexec() {
-            let tested = self.list(test, true).await?;
+            let tested = self.tested(test, false).await?;
             match turn(&tested) {
                 Turn::Up(unwound) => return Ok(Control::left(unwound)),
                 Turn::Leave => break,
@@ -1061,7 +1105,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             if (tested.status == 0) == until {
                 break;
             }
-            let ran = self.list(body, false).await?;
+            let ran = self.list(body).await?;
             match turn(&ran) {
                 Turn::Up(unwound) => return Ok(Control::left(unwound)),
                 Turn::Leave => break,
@@ -1106,7 +1150,7 @@ impl<H: Host + Runs> Walk<'_, H> {
                 }
                 Err(fault) => return Err(fault),
             }
-            let ran = self.list(body, false).await?;
+            let ran = self.list(body).await?;
             match turn(&ran) {
                 Turn::Up(unwound) => return Ok(Control::left(unwound)),
                 Turn::Leave => break,
@@ -1157,7 +1201,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             if self.slot(&slots[1], 1).await? == 0 {
                 break;
             }
-            let ran = self.list(body, false).await?;
+            let ran = self.list(body).await?;
             match turn(&ran) {
                 Turn::Up(unwound) => return Ok(Control::left(unwound)),
                 Turn::Leave => break,
@@ -1239,7 +1283,7 @@ impl<H: Host + Runs> Walk<'_, H> {
             if !matched {
                 continue;
             }
-            last = self.list(arm.body, false).await?;
+            last = self.list(arm.body).await?;
             if last.unwound != Unwound::None {
                 return Ok(last);
             }
@@ -1303,6 +1347,9 @@ pub async fn run_construct<H: Host + Runs>(
         found: HashMap::new(),
         bodies: HashMap::new(),
         call: None,
+        test: false,
+        whole: true,
+        inner: false,
         framed,
         pending: None,
         status: None,
@@ -1332,7 +1379,7 @@ pub async fn run_construct<H: Host + Runs>(
             .map(|ran| Control::left(ran.unwound)),
     }?;
     Ok(Control {
-        pending: walk.pending,
+        pending: walk.pending.and_then(|(_, piped)| piped),
         status: walk.status,
         ..control
     })
@@ -1365,6 +1412,10 @@ mod tests {
     struct Script {
         answers: VecDeque<Ran>,
         ran: Vec<(usize, bool)>,
+        /// Whether what each list the host ran left joins the result whole.
+        wholes: Vec<bool>,
+        /// What the statements run here left before each list the host ran.
+        pending: Vec<Option<(i32, Option<i32>)>>,
         starts: Vec<usize>,
         said: Vec<Diagnostic>,
         admits: bool,
@@ -1392,6 +1443,8 @@ mod tests {
             Self {
                 answers: answers.into(),
                 ran: Vec::new(),
+                wholes: Vec::new(),
+                pending: Vec::new(),
                 starts: Vec::new(),
                 said: Vec::new(),
                 admits,
@@ -1436,6 +1489,8 @@ mod tests {
                 shell.options.insert((*option).to_owned(), true);
             }
             self.ran.push((run.list, run.test));
+            self.wholes.push(run.whole);
+            self.pending.push(run.pending);
             self.starts.push(run.start);
             self.nodes.push(run.nodes);
             self.resumed.push(run.call);
@@ -2065,6 +2120,82 @@ mod tests {
             assert_eq!(host.resumed, [None], "{shown}");
             assert!(host.wrote.is_empty(), "{shown}");
         }
+    }
+
+    #[test]
+    fn a_list_inside_a_loops_test_runs_as_part_of_it() {
+        let definitions: [(&[u8], &[u8]); 1] = [(b"f", b"f() { x=1; echo *; }")];
+        for line in [
+            &b"if g; then h; fi\n:"[..],
+            b"case a in a) g ;; esac\n:",
+            b"f\n:",
+        ] {
+            let shown = String::from_utf8_lossy(line);
+            let mut shell = shell();
+            shell.functions = Arc::new(vec![b"f".to_vec()]);
+            let mut host = Script::new(vec![ran(0), ran(1), ran(1)], true);
+            host.definitions = definitions
+                .iter()
+                .map(|(name, source)| (name.to_vec(), source.to_vec()))
+                .collect();
+            let control = drive_host(&mut shell, line, &mut host).unwrap();
+            assert!(!host.ran.is_empty(), "{shown}");
+            assert!(host.ran.iter().all(|&(_, test)| test), "{shown}");
+            assert!(host.wholes.iter().all(|whole| !whole), "{shown}");
+            assert!(matches!(control.status, None | Some(0)), "{shown}");
+        }
+        let (_, host) = drive_for(&mut shell(), b"if g; then h; fi", &[b"1"]);
+        let tests: Vec<bool> = host.ran.iter().map(|&(_, test)| test).collect();
+        assert_eq!(tests, [true, false]);
+        assert_eq!(host.wholes, [true, true]);
+    }
+
+    #[test]
+    fn a_construct_inside_leaves_the_pipeline_status_it_found() {
+        for (line, pending) in [
+            (&b"false; case a in b) ;; esac; echo *"[..], (0, Some(1))),
+            (b"if false; then :; fi; echo *", (0, Some(1))),
+            (b"case a in b) ;; esac; echo *", (0, None)),
+            (b"if true; then false; fi; echo *", (1, Some(1))),
+            (b"false; echo *", (1, Some(1))),
+        ] {
+            let (_, host) = drive_for(&mut shell(), line, &[b"1"]);
+            let shown = String::from_utf8_lossy(line);
+            assert_eq!(host.pending, [Some(pending)], "{shown}");
+        }
+        // What the host ran last holds its own.
+        let (control, host) = drive_for(&mut shell(), b"if true; then g; fi", &[b"1"]);
+        assert_eq!(host.pending, [Some((0, Some(0)))]);
+        assert_eq!((control.pending, control.status), (None, Some(0)));
+    }
+
+    #[test]
+    fn a_statement_that_reaches_its_line_or_frame_by_another_name_runs_on_the_host() {
+        for (target, definition) in [
+            (&b"FUNCNAME"[..], &b"f() { x=1; echo $r; }"[..]),
+            (b"BASH_LINENO", b"f() { x=1; y=$r; }"),
+            (b"LINENO", b"f() { x=1; y=$((name)); }"),
+            (b"LINENO", b"f() { x=1; ((y=name)); }"),
+        ] {
+            let shown = String::from_utf8_lossy(definition);
+            let mut shell = shell();
+            shell.vars.seed("r", Value::Scalar(target.to_vec()));
+            shell.vars.set_attr("r", Some(crate::vars::NAMEREF), true);
+            shell.vars.seed("name", Value::Scalar(target.to_vec()));
+            let (_, host) =
+                drive_calling(&mut shell, b"f", &[b"1"], &[(b"f", definition)], Vec::new());
+            assert_eq!(host.starts, [1], "{shown}");
+            assert!(host.resumed[0].is_some(), "{shown}");
+            assert_eq!(shell.vars.scalar("y"), None, "{shown}");
+        }
+        let mut shell = shell();
+        shell.vars.seed("x", Value::Scalar(b"LINENO".to_vec()));
+        let (_, host) = drive_for(&mut shell, b"if true; then ((y=x)); fi", &[b"1"]);
+        assert_eq!(host.nodes.len(), 1);
+        // A loop's own statement knows its line.
+        let (_, host) = drive_for(&mut shell, b"((y=x))", &[b"1"]);
+        assert!(host.ran.is_empty());
+        assert_eq!(shell.vars.scalar("y"), Some(&b"1"[..]));
     }
 
     #[test]

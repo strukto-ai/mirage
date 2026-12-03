@@ -14,6 +14,7 @@
 
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from typing import Any
 
 from mirage._rs import Shell, ShellNode, ShellTask
@@ -459,8 +460,6 @@ class _ConstructHost(ExpandHost):
         call_stack (CallStack | None): shell call stack.
         word (TSNodeLike | None): a word of the construct, whose program
             the nodes it names belong to.
-        whole_tests (bool): a test's whole result joins the construct's
-            rather than its stderr alone.
         admit_command (CommandAdmit): admits a command the shell runs
             itself, bound to the walk.
         resume_call (CallResume): runs a call on from the statement of
@@ -475,14 +474,12 @@ class _ConstructHost(ExpandHost):
         execute_fn: Callable[..., Any],
         call_stack: CallStack | None,
         word: TSNodeLike | None,
-        whole_tests: bool,
         admit_command: CommandAdmit,
         resume_call: CallResume,
     ) -> None:
         super().__init__(context, execute_fn, call_stack, word)
         self.body = body
         self.lists = lists
-        self.whole_tests = whole_tests
         self.admit_command = admit_command
         self.resume_call = resume_call
         # The program the lists' statements belong to, which a command's
@@ -588,9 +585,8 @@ class _ConstructHost(ExpandHost):
         self,
         call: tuple[str, list[str], ShellNode],
         start: int,
-        framed: bool,
-        said: list[str | bytes],
-    ) -> tuple[int, str, int, bool]:
+        leading: bytes,
+    ) -> tuple[ByteSource | None, IOResult, ExecutionNode]:
         """Run on from statement ``start`` a call whose body the shell ran
         up to there, as a list it hands over.
 
@@ -598,44 +594,24 @@ class _ConstructHost(ExpandHost):
             call (tuple[str, list[str], ShellNode]): the function's name,
                 the call's words and its statement.
             start (int): the first statement of the body to run.
-            framed (bool): the shell reads the session once it has run.
-            said (list[str | bytes]): what the shell said since the last
-                list, which goes out first.
+            leading (bytes): what the shell said since the last list,
+                which goes out first.
         """
-        session = self.session
         name, words, node = call
-        self.context.frame.diagnostics.extend(said)
-        leading = _take_said(self.context)
         if leading:
             _, io, _ = await self.body([], bound=self.bound, leading=leading)
             self.merged_io = await self.merged_io.merge(
                 IOResult(stderr=io.stderr, exit_code=self.merged_io.exit_code)
             )
-        try:
-            stdout, io, self.last_exec = await self.resume_call(
-                name, words, self.statement(node), start
-            )
-        except Unwinding as sig:
-            self.left = sig
-            return 0, "stop", 0, False
-        _keep(self.all_stdout, stdout)
-        self.merged_io = await self.merged_io.merge(io)
-        if framed:
-            frame(session, self.call_stack)
-        return (
-            io.exit_code,
-            "",
-            0,
-            session.errexit_exiting
-            or bool(session.shell_options.get("noexec")),
-        )
+        return await self.resume_call(name, words, self.statement(node), start)
 
     async def run(
         self,
         index: int,
         test: bool,
+        whole: bool,
         start: int,
-        pending: int | None,
+        pending: tuple[int, int | None] | None,
         framed: bool,
         said: list[str | bytes],
         nodes: list[ShellNode],
@@ -643,9 +619,11 @@ class _ConstructHost(ExpandHost):
     ) -> tuple[int, str, int, bool]:
         session = self.session
         if pending is not None:
-            record_status(session, pending)
-        if call is not None:
-            return await self.resume(call, start, framed, said)
+            status, piped = pending
+            if piped is not None:
+                record_status(session, piped)
+            if status != piped:
+                record_status(session, status, transparent=True)
         if nodes:
             statements = [self.statement(node) for node in nodes]
         else:
@@ -655,23 +633,13 @@ class _ConstructHost(ExpandHost):
         self.context.frame.diagnostics.extend(said)
         leading = _take_said(self.context)
         try:
-            if test:
-                with ignoring_errexit(session):
-                    stdout, io, _ = await self.body(
+            with ignoring_errexit(session) if test else nullcontext():
+                if call is None:
+                    stdout, io, last = await self.body(
                         statements, bound=self.bound, leading=leading
                     )
-                kept = (
-                    io
-                    if self.whole_tests
-                    else IOResult(
-                        stderr=io.stderr, exit_code=self.merged_io.exit_code
-                    )
-                )
-            else:
-                stdout, io, self.last_exec = await self.body(
-                    statements, bound=self.bound, leading=leading
-                )
-                kept = io
+                else:
+                    stdout, io, last = await self.resume(call, start, leading)
         except LoopSignal as sig:
             _keep(self.all_stdout, sig.stdout)
             self.merged_io = await self.merged_io.merge(sig.io)
@@ -683,8 +651,14 @@ class _ConstructHost(ExpandHost):
         except Unwinding as sig:
             self.left = sig
             return 0, "stop", 0, False
+        if not test:
+            self.last_exec = last
         _keep(self.all_stdout, stdout)
-        self.merged_io = await self.merged_io.merge(kept)
+        self.merged_io = await self.merged_io.merge(
+            io
+            if whole
+            else IOResult(stderr=io.stderr, exit_code=self.merged_io.exit_code)
+        )
         status = io.exit_code
         # The list changed the session; a construct that reads it reads
         # it as it goes on.
@@ -709,7 +683,6 @@ async def _run_construct(
     admit_command: CommandAdmit,
     resume_call: CallResume,
     word: TSNodeLike | None = None,
-    whole_tests: bool = False,
     framed: bool = True,
 ) -> _ConstructHost:
     """Run a compound command on the session's shell, which picks each
@@ -726,7 +699,6 @@ async def _run_construct(
         resume_call (CallResume): runs on a call the shell stopped in.
         word (TSNodeLike | None): a word of the construct, for the nodes
             its expansions name.
-        whole_tests (bool): a test's whole result joins the construct's.
         framed (bool): the shell reads the session as the construct goes.
 
     Returns:
@@ -742,7 +714,6 @@ async def _run_construct(
         execute_fn,
         call_stack,
         word,
-        whole_tests,
         admit_command,
         resume_call,
     )
@@ -844,7 +815,6 @@ async def handle_if(
         context,
         execute_fn,
         call_stack,
-        whole_tests=True,
         framed=False,
         admit_command=admit_command,
         resume_call=resume_call,

@@ -153,6 +153,9 @@ struct Slot {
     /// The functions no policy watches, each by its name, the definition
     /// a call runs and the host's `outside` for it, as `unwatched`.
     called: Vec<(Vec<u8>, Vec<u8>, usize)>,
+    /// The host failed what it was asked and holds the error it raises once
+    /// the operation ends (a cancel's, say), so it runs no list after.
+    failed: bool,
     /// What the statements run here wrote on stdout that the host has yet
     /// to land.
     wrote: Vec<u8>,
@@ -172,7 +175,7 @@ impl Line {
             slot.called.clear();
         }
         let mut ask = Some(ask);
-        poll_fn(|_| {
+        let answer = poll_fn(|_| {
             let mut slot = self.slot.borrow_mut();
             if let Some(ask) = ask.take() {
                 slot.asked = Some(ask);
@@ -180,7 +183,9 @@ impl Line {
             }
             slot.answer.take().map_or(Poll::Pending, Poll::Ready)
         })
-        .await
+        .await;
+        self.slot.borrow_mut().failed |= matches!(answer, Answer::Failed(_));
+        answer
     }
 
     /// Hand the host what was written here, before it runs anything or
@@ -297,6 +302,9 @@ impl Host for Line {
 
 impl Runs for Line {
     async fn run(&mut self, shell: &mut Shell, run: ListRun) -> Result<Ran, Fault> {
+        if self.slot.borrow().failed {
+            return Err(Fault::Host("the host failed before the list"));
+        }
         self.landed(shell).await?;
         let lent = std::mem::replace(shell, stand_in());
         match self.ask(Ask::Run { shell: lent, run }).await {
@@ -352,12 +360,13 @@ impl Runs for Line {
         words: &[Vec<u8>],
         node: usize,
     ) -> Result<Option<Vec<u8>>, Fault> {
+        // `FUNCNEST`, which a call run here can set, limits the next.
         let held = self
             .slot
             .borrow()
             .called
             .iter()
-            .find(|(held, ..)| held == name)
+            .find(|(held, ..)| held == name && shell.vars.record("FUNCNEST").is_none())
             .map(|(_, source, outside)| (source.clone(), *outside));
         let (source, outside) = match held {
             Some(held) => held,
@@ -1054,9 +1063,9 @@ mod tests {
     }
 
     /// Drive a `for` over `a`, `b` and 64 `c`s whose body calls `f $v`
-    /// under `limit`, the host answering the first call with a definition
-    /// no policy watches; each ask's tag.
-    fn drive_calls(limit: Option<usize>) -> Vec<&'static str> {
+    /// under `limit`, the host answering each call it is asked about with
+    /// `definition`, which no policy watches; each ask's tag.
+    fn drive_calls(limit: Option<usize>, definition: &[u8]) -> Vec<&'static str> {
         let tree = crate::shell::parse(b"f $v");
         let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
         let mut shell = shell();
@@ -1076,7 +1085,7 @@ mod tests {
                     asks.push("call");
                     task.answer(Answer::Called {
                         shell: Box::new(shell),
-                        source: Some(Some(b"f() { y=1; }".to_vec())),
+                        source: Some(Some(definition.to_vec())),
                         watched: false,
                         outside: 100,
                     });
@@ -1102,9 +1111,42 @@ mod tests {
 
     #[test]
     fn a_call_runs_unasked_only_while_its_words_fit_max_env() {
-        assert_eq!(drive_calls(None), ["call"]);
-        assert_eq!(drive_calls(Some(240)), ["call"]);
-        assert_eq!(drive_calls(Some(200)), ["call", "run"]);
+        let definition = b"f() { y=1; }";
+        assert_eq!(drive_calls(None, definition), ["call"]);
+        assert_eq!(drive_calls(Some(240), definition), ["call"]);
+        assert_eq!(drive_calls(Some(200), definition), ["call", "run"]);
+    }
+
+    #[test]
+    fn a_call_is_asked_about_again_once_one_sets_funcnest() {
+        assert_eq!(drive_calls(None, b"f() { FUNCNEST=9; }"), ["call"; 3]);
+    }
+
+    #[test]
+    fn a_pause_the_host_fails_inside_an_expansion_stops_the_loop() {
+        for line in [
+            &b"r=${v^^a}"[..],
+            b"echo ${v^^a}",
+            b"case ${v^^a} in x) ;; esac",
+            b"if ((1)); then r=${v^^a}; fi",
+        ] {
+            let shown = String::from_utf8_lossy(line);
+            let tree = crate::shell::parse(line);
+            let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+            let construct = Construct::For {
+                variable: "v".to_owned(),
+                head: Vec::new(),
+                values: vec![vec![b'a'; 40_000]; 2],
+                body: 0,
+            };
+            let mut task = control(shell(), Arc::new(tree), construct, vec![Some(nodes)]);
+            let Some(Ask::Pause { .. }) = task.step() else {
+                panic!("expected a pause: {shown}");
+            };
+            task.answer(Answer::Failed(Fault::Host("cancelled")));
+            assert!(task.step().is_none(), "{shown}");
+            assert!(task.output().unwrap().result.is_err(), "{shown}");
+        }
     }
 
     #[test]

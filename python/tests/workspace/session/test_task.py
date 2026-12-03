@@ -302,7 +302,7 @@ async def test_a_call_runs_on_from_the_statement_the_loop_stopped_at(
             "for i in 'q*'; do f \"$i\" b; done; echo $n $x $y"
         )
         assert await io.stdout_str() == "q*\n1 q* 2\n"
-        assert [(args[2], args[7][:2]) for args in runs] == [
+        assert [(args[3], args[8][:2]) for args in runs] == [
             (2, ("f", ["q*", "b"]))
         ]
     finally:

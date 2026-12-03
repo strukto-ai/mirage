@@ -412,7 +412,6 @@ class ConstructHost extends ExpandHost {
     executeFn: ExecuteFn,
     callStack: CallStack | null,
     word: TSNodeLike | null,
-    private readonly wholeTests: boolean,
     private readonly admitCommand: CommandAdmit,
     private readonly resumeCall: CallResume,
   ) {
@@ -491,53 +490,41 @@ class ConstructHost extends ExpandHost {
   /**
    * Run on from statement `start` a call whose body the shell ran up to
    * there, as a list it hands over: `call` is the function's name, the call's
-   * words and its statement.
+   * words and its statement, and `leading` what the shell said since the last
+   * list, which goes out first.
    */
   private async resume(
     call: readonly [string, readonly string[], ShellTreeNode],
     start: number,
-    framed: boolean,
-    said: readonly (string | Uint8Array)[],
-  ): Promise<[number, string, number, boolean]> {
-    const session = this.session
+    leading: Uint8Array,
+  ): Promise<RedirectResult> {
     const [name, words, node] = call
-    this.context.frame.diagnostics.push(...said)
-    const leading = takeSaid(this.context)
     if (leading.byteLength > 0) {
       const [, io] = await this.body([], this.bound, leading)
       this.mergedIo = await this.mergedIo.merge(
         new IOResult({ stderr: io.stderr, exitCode: this.mergedIo.exitCode }),
       )
     }
-    let ran: RedirectResult
-    try {
-      ran = await this.resumeCall(name, words, this.statement(node), start)
-    } catch (sig) {
-      if (!isUnwinding(sig)) throw sig
-      this.left = sig
-      return [0, 'stop', 0, false]
-    }
-    const [stdout, io, last] = ran
-    this.lastExec = last
-    keep(this.allStdout, stdout)
-    this.mergedIo = await this.mergedIo.merge(io)
-    if (framed) frame(session, this.callStack)
-    return [io.exitCode, '', 0, session.errexitExiting || session.shellOptions.noexec === true]
+    return this.resumeCall(name, words, this.statement(node), start)
   }
 
   override async run(
     index: number,
     test: boolean,
+    whole: boolean,
     start: number,
-    pending: number | null,
+    pending: readonly [number, number | null] | null,
     framed: boolean,
     said: readonly (string | Uint8Array)[],
     nodes: readonly ShellTreeNode[],
     call: readonly [string, readonly string[], ShellTreeNode] | null,
   ): Promise<[number, string, number, boolean]> {
     const session = this.session
-    if (pending !== null) recordStatus(session, pending)
-    if (call !== null) return this.resume(call, start, framed, said)
+    if (pending !== null) {
+      const [status, piped] = pending
+      if (piped !== null) recordStatus(session, piped)
+      if (status !== piped) recordStatus(session, status, true)
+    }
     const statements =
       nodes.length > 0
         ? nodes.map((node) => this.statement(node))
@@ -546,16 +533,14 @@ class ConstructHost extends ExpandHost {
           : (this.lists[index] ?? [])
     this.context.frame.diagnostics.push(...said)
     const leading = takeSaid(this.context)
+    const list = (): Promise<RedirectResult> =>
+      call === null ? this.body(statements, this.bound, leading) : this.resume(call, start, leading)
     try {
-      const [stdout, io, ran] = test
-        ? await ignoringErrexit(session, () => this.body(statements, this.bound, leading))
-        : await this.body(statements, this.bound, leading)
-      if (!test) this.lastExec = ran
+      const [stdout, io, last] = test ? await ignoringErrexit(session, list) : await list()
+      if (!test) this.lastExec = last
       keep(this.allStdout, stdout)
       this.mergedIo = await this.mergedIo.merge(
-        test && !this.wholeTests
-          ? new IOResult({ stderr: io.stderr, exitCode: this.mergedIo.exitCode })
-          : io,
+        whole ? io : new IOResult({ stderr: io.stderr, exitCode: this.mergedIo.exitCode }),
       )
       // The list changed the session; a construct that reads it reads it as
       // it goes on.
@@ -592,7 +577,6 @@ async function runConstruct(
   admitCommand: CommandAdmit,
   resumeCall: CallResume,
   word: TSNodeLike | null = null,
-  wholeTests = false,
   framed = true,
 ): Promise<ConstructHost> {
   const session = context.session
@@ -604,7 +588,6 @@ async function runConstruct(
     executeFn,
     callStack,
     word,
-    wholeTests,
     admitCommand,
     resumeCall,
   )
@@ -686,7 +669,6 @@ export async function handleIf(
     admitCommand,
     resumeCall,
     null,
-    true,
     false,
   )
   return finished(host, '')

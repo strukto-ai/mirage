@@ -1210,6 +1210,7 @@ impl ShellTask {
                 Shell::wrap(shell),
                 run.list,
                 run.test,
+                run.whole,
                 run.start,
                 run.pending,
                 run.framed,

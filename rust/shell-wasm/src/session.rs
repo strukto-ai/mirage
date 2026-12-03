@@ -947,8 +947,11 @@ fn ask_out(engine: &mut Engine, ask: Ask) -> Item {
             Item::int(engine.adopt(shell)),
             Item::int(run.list),
             Item::Bool(run.test),
+            Item::Bool(run.whole),
             Item::int(run.start),
-            Item::opt(run.pending, Item::int),
+            Item::opt(run.pending, |(status, piped)| {
+                Item::list([Item::int(status), Item::opt(piped, Item::int)])
+            }),
             Item::Bool(run.framed),
             host::diagnostics_out(&run.said),
             Item::list(run.nodes.into_iter().map(Item::int)),
