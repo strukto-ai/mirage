@@ -75,7 +75,10 @@ const SCHEMA = {
     pull_number: { type: 'integer', description: 'The number.\nMore.' },
     ratio: { type: ['number', 'null'], default: 0.5 },
     state: { type: ['string', 'null'], enum: ['open', 'closed', null] },
-    kind: { anyOf: [{ type: 'string' }, { type: 'null' }], enum: ['a', 'b', null] },
+    kind: {
+      anyOf: [{ type: 'string', enum: ['a', 'b', 'c'] }, { type: 'null' }],
+      enum: ['a', 'b', 'z', null],
+    },
     title: { anyOf: [{ type: 'string' }, { type: 'null' }] },
     labels: { type: 'array', items: { type: 'string' } },
     draft: { type: 'boolean' },
@@ -190,6 +193,7 @@ describe('flagLeaf', () => {
     [{ additionalProperties: { type: 'string' } }, false],
     [{ additionalProperties: true }, false],
     [{ patternProperties: { '^x': {} } }, false],
+    [{ properties: {}, additionalProperties: { type: 'string' } }, false],
     [{ properties: { q: { type: 'string' } }, additionalProperties: true }, true],
   ])('takes flags only for root properties (%j)', (schema, flat) => {
     expect(takesFlags(schema)).toBe(flat)
