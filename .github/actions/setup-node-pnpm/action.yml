@@ -21,18 +21,6 @@ inputs:
 runs:
   using: composite
   steps:
-    # uv builds mirage-rs and the TypeScript build embeds its wasm, both
-    # with cargo, so every job that sets up either language gets Rust too.
-    # Building the wasm is the only use these jobs make of rust/target, so
-    # they share one entry, not one each: 32 entries had held 2.8 GB. Only a
-    # job that compiles the modules saves it (below). embed-rs builds each
-    # module in a target directory of its own, and an entry is saved once
-    # per lockfile, so the name moved with that layout.
-    - uses: ./.github/actions/setup-rust
-      with:
-        shared-key: mirage-rs-wasm
-        save: "false"
-
     - name: Install pnpm
       uses: pnpm/action-setup@v6.0.10
       with:
@@ -147,6 +135,21 @@ runs:
       with:
         path: ${{ runner.temp }}/embed-rs
         key: ${{ steps.wasm.outputs.key }}
+
+    # The TypeScript build embeds mirage-rs's wasm with cargo, its only use
+    # of Rust. A job that found the modules kept never runs cargo, so it
+    # skips the toolchain and the 440 MB entry below: seventeen seconds in
+    # each of some eleven jobs a run. One that sets up uv afterwards gets
+    # Rust there. Building the wasm is the only use these jobs make of
+    # rust/target, so they share one entry, not one each: 32 entries had
+    # held 2.8 GB. Only a job that compiles the modules saves it (below).
+    # embed-rs builds each module in a target directory of its own, and an
+    # entry is saved once per lockfile, so the name moved with that layout.
+    - uses: ./.github/actions/setup-rust
+      if: inputs.wasm-cache != 'true' || steps.kept.outputs.cache-hit != 'true'
+      with:
+        shared-key: mirage-rs-wasm
+        save: "false"
 
     # A job that takes the modules from the cache never compiles, so on main
     # it would save the Rust entry empty, and the entry, keyed on the
