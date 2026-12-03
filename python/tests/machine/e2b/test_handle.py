@@ -38,6 +38,7 @@ from e2b import (
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.commands.config import Context
 from mirage.context.session_context import run_as_process
+from mirage.execution.machine.types import FindingState, SleepState
 from mirage.execution.process.table import ProcessTable
 from mirage.io.types import materialize
 from mirage.machine.constants import (
@@ -879,6 +880,40 @@ async def test_a_connect_after_the_idle_timeout_resumes_with_no_work(
     await machine.ensure_connected()
     await machine.ensure_connected()
     assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
+
+
+# Asking whether a sandbox sleeps changes nothing: it reads the idle
+# timeout's mark and leaves it, so the next connect still resumes it.
+@pytest.mark.asyncio
+async def test_a_sandbox_asked_whether_it_sleeps_stays_as_it_was(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(e2b_handle, "monotonic", lambda: clock[0])
+    machine = _startable(MapMemory())
+    assert await machine.sleep_state() is SleepState.ASLEEP
+    assert FakeMachine.created == [] and FakeMachine.connected == []
+    await machine.ensure_connected()
+    async with machine._at_work():
+        pass
+    assert await machine.sleep_state() is SleepState.AWAKE
+    clock[0] += IDLE_TIMEOUT_SECONDS
+    assert await machine.sleep_state() is SleepState.ASLEEP
+    assert await machine.sleep_state() is SleepState.ASLEEP
+    found = await machine.doctor()
+    assert [(f.check, f.state) for f in found] == [
+        ("reachable", FindingState.NOT_CHECKED)
+    ]
+    assert FakeMachine.connected == []
+    await machine.ensure_connected()
+    assert [sid for sid, _ in FakeMachine.connected] == ["sb-new-1"]
+    assert await machine.sleep_state() is SleepState.AWAKE
+
+
+@pytest.mark.asyncio
+async def test_a_sandbox_the_config_names_may_sleep_unseen():
+    machine = E2BMachine("box", config={"sandbox_id": "sb-live"})
+    assert await machine.sleep_state() is SleepState.UNKNOWN
+    await machine.ensure_connected()
+    assert await machine.sleep_state() is SleepState.UNKNOWN
 
 
 @pytest.mark.asyncio

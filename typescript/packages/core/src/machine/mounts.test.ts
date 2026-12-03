@@ -508,6 +508,25 @@ function sharing(sandbox: FakeMachine, mountType: MountType, name = 'box'): Fake
   return other
 }
 
+/**
+ * A fake whose connect would start or resume it, counting connects; `asleep`
+ * marks it paused since its last work.
+ */
+class SleepingMachine extends FakeMachine {
+  override readonly startsOnConnect = true
+  asleep = false
+  connects = 0
+
+  override connect(): Promise<void> {
+    this.connects += 1
+    return Promise.resolve()
+  }
+
+  protected override resumes(): boolean {
+    return this.asleep
+  }
+}
+
 function workspace(
   sandbox: FakeMachine,
   hide: string[] = [],
@@ -1122,6 +1141,42 @@ describe('MachineMounts', () => {
       expect(mounts.lines).toHaveLength(0)
     }
     await ws.close()
+  })
+
+  // A line its cwd refuses is refused before the machine is reached, so a
+  // sleeping machine stays asleep.
+  it('never wakes the machine for a line refused for its cwd', async () => {
+    const sandbox = new SleepingMachine('ssh')
+    const ws = workspace(sandbox)
+    expect((await ws.shell('mkdir -p /notes')).exitCode).toBe(0)
+    expect((await ws.shell('cd /notes && python3 job.py')).exitCode).toBe(126)
+    expect([sandbox.connects, sandbox.commands]).toEqual([0, []])
+    expect((await ws.shell('cd /data && python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.connects).toBe(1)
+    await ws.close()
+  })
+
+  // Closing once the machine fell asleep sends it nothing: what served its
+  // mounts ends here, and the next connect serves them again.
+  it('sends an asleep machine nothing as it closes', async () => {
+    const sandbox = new SleepingMachine('ssh')
+    const ws = workspace(sandbox)
+    expect((await ws.shell('cd /data && python3 job.py')).exitCode).toBe(0)
+    expect(sandbox.pipes.length).toBeGreaterThan(0)
+    const sent = [...sandbox.commands]
+    sandbox.asleep = true
+    await ws.close()
+    expect(sandbox.commands).toEqual(sent)
+  })
+
+  // The control: an awake machine is unmounted as it closes.
+  it('unmounts an awake machine as it closes', async () => {
+    const sandbox = new SleepingMachine('ssh')
+    const ws = workspace(sandbox)
+    expect((await ws.shell('cd /data && python3 job.py')).exitCode).toBe(0)
+    const sent = sandbox.commands.length
+    await ws.close()
+    expect(sandbox.commands.length).toBeGreaterThan(sent)
   })
 
   it('leaves a running branch admitted when another is refused for its cwd', async () => {

@@ -527,6 +527,7 @@ machine's processors twice a second apart, so it takes about a second.
 | `managed` | Mirage sees and stops every process its programs start there. The workspace's own host is always `managed`. |
 | `reachable` | Mirage reached it, but sees and stops only what it started itself. The machine lacks `/proc`, `sh`, `tr` or `grep`. |
 | `unreachable` | The last check failed. |
+| `asleep` | The machine is paused or not started yet, so Mirage left it alone: reaching it would start or resume it. The next program run there wakes it. |
 
 Mirage finds a run's processes by `MIRAGE_PROCESS` in `/proc`, so it misses
 one that drops the variable or whose `/proc` entry it cannot read, such as a

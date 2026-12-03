@@ -887,6 +887,32 @@ describe('E2BMachine started by Mirage', () => {
     await machine.ensureConnected()
     expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
   })
+  // Asking whether a sandbox sleeps changes nothing: it reads the idle
+  // timeout's mark and leaves it, so the next connect still resumes it.
+  it('stays as it was when asked whether it sleeps', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    const machine = startable(new MapMemory())
+    expect(await machine.sleepState()).toBe('asleep')
+    expect([FakeMachine.created, FakeMachine.connected]).toEqual([[], []])
+    await machine.ensureConnected()
+    await busyWith(machine, () => Promise.resolve())
+    expect(await machine.sleepState()).toBe('awake')
+    now.mockReturnValue(1_000 + IDLE_TIMEOUT_SECONDS * 1000)
+    expect(await machine.sleepState()).toBe('asleep')
+    expect(await machine.sleepState()).toBe('asleep')
+    const found = await machine.doctor()
+    expect(found.map((f) => [f.check, f.state])).toEqual([['reachable', 'not_checked']])
+    expect(FakeMachine.connected).toEqual([])
+    await machine.ensureConnected()
+    expect(FakeMachine.connected.map(([id]) => id)).toEqual(['sb-new-1'])
+    expect(await machine.sleepState()).toBe('awake')
+  })
+  it('cannot tell whether a sandbox the config names sleeps', async () => {
+    const machine = new FakedE2BMachine('box', { sandboxId: 'sb-live' })
+    expect(await machine.sleepState()).toBe('unknown')
+    await machine.ensureConnected()
+    expect(await machine.sleepState()).toBe('unknown')
+  })
   it('keeps the connection for work within the idle timeout', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     const machine = startable(new MapMemory())

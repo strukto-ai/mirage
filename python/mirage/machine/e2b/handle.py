@@ -25,6 +25,7 @@ from typing import Any, cast
 import httpx
 
 from mirage.context.session_context import current_caller
+from mirage.execution.machine.types import SleepState
 from mirage.io.stream import feed
 from mirage.io.types import ByteSource
 from mirage.machine.constants import (
@@ -534,16 +535,31 @@ class E2BMachine(MachineHandle, PipeTransportMixin):
         self._stop_refresher()
         self._push(self._idle_seconds())
 
+    async def sleep_state(self) -> SleepState:
+        """A sandbox the config names is the user's, which may pause on
+        its own E2B timeout unseen: unknown. One Mirage manages is asleep
+        until this handle connects to it, and once its idle timeout has
+        passed (``_resumes``)."""
+        if self.config.sandbox_id is not None:
+            return SleepState.UNKNOWN
+        return await super().sleep_state()
+
     def _stale(self) -> bool:
         """A sandbox Mirage manages whose idle timeout has passed has
         paused: the next connect resumes it and reads its mounts anew."""
-        if self.config.sandbox_id is not None or (
-            not self._asleep and not self._lapsed()
-        ):
+        if not self._resumes():
             return False
         self._asleep = False
         self._idle_at = None
         return True
+
+    def _resumes(self) -> bool:
+        """Whether a sandbox Mirage manages has paused since its last
+        work: its idle timeout has passed, or work that came out of idle
+        missed its busy timeout (``_asleep``)."""
+        return self.config.sandbox_id is None and (
+            self._asleep or self._lapsed()
+        )
 
     def _lapsed(self) -> bool:
         """Whether the idle timeout has passed since Mirage's last work

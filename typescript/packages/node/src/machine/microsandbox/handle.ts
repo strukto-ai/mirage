@@ -13,7 +13,7 @@
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { MachineFinding } from '@struktoai/mirage-core/execution/machine/types'
+import type { MachineFinding, SleepState } from '@struktoai/mirage-core/execution/machine/types'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
 import { MachineUnreachableError } from '@struktoai/mirage-core/machine/errors'
@@ -142,6 +142,25 @@ export class MicrosandboxMachine extends ProgramMachine<MicrosandboxConfig> {
       throw error
     }
     return reportedState(status, 'msb status', ['status'])
+  }
+
+  /**
+   * A paused guest is asleep, since the next exec's probe resumes it, and a
+   * running one awake; any other, or one msb cannot report, is unknown, so a
+   * call reaches it and says why. Mirrors Python's
+   * `MicrosandboxMachine.sleep_state`.
+   */
+  override async sleepState(): Promise<SleepState> {
+    let state: string
+    try {
+      state = await this.state()
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: state unread: ${String(error)}`)
+      return 'unknown'
+    }
+    if (state === PAUSED_STATE) return 'asleep'
+    if (state === RUNNING_STATE) return 'awake'
+    return 'unknown'
   }
 
   /**

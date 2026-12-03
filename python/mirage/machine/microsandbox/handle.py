@@ -17,7 +17,11 @@ import logging
 from contextvars import ContextVar
 from typing import Any
 
-from mirage.execution.machine.types import FindingState, MachineFinding
+from mirage.execution.machine.types import (
+    FindingState,
+    MachineFinding,
+    SleepState,
+)
 from mirage.io.types import ByteSource
 from mirage.machine.constants import EXEC_PRELUDE, not_running_hint
 from mirage.machine.errors import MachineUnreachableError
@@ -143,6 +147,21 @@ class MicrosandboxMachine(ProgramMachine):
                 f"msb status timed out after {INSPECT_TIMEOUT_SECONDS} seconds"
             ) from error
         return reported_state(status, "msb status", ("status",))
+
+    async def sleep_state(self) -> SleepState:
+        """A paused guest is asleep, since the next exec's probe resumes
+        it, and a running one awake; any other, or one msb cannot report,
+        is unknown, so a call reaches it and says why."""
+        try:
+            state = await self._state()
+        except Exception:
+            logger.debug("%s: state unread", self.machine, exc_info=True)
+            return SleepState.UNKNOWN
+        if state == PAUSED_STATE:
+            return SleepState.ASLEEP
+        if state == RUNNING_STATE:
+            return SleepState.AWAKE
+        return SleepState.UNKNOWN
 
     async def doctor(self) -> list[MachineFinding]:
         """``doctor`` by the guest's state, which asking never changes:

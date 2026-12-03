@@ -12,7 +12,9 @@
 # limitations under the License.
 # ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import logging
 
+from mirage.execution.machine.types import SleepState
 from mirage.machine.constants import not_running_hint
 from mirage.machine.docker.config import DockerConfig
 from mirage.machine.docker.constants import (
@@ -23,6 +25,8 @@ from mirage.machine.docker.constants import (
 )
 from mirage.machine.program import reported_state
 from mirage.machine.transport import ProgramMachine
+
+logger = logging.getLogger(__name__)
 
 
 class DockerMachine(ProgramMachine):
@@ -59,12 +63,32 @@ class DockerMachine(ProgramMachine):
     def exec_words(self) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return ("exec", "-i"), (self.config.container,)
 
+    async def _state(self) -> str:
+        """The container's state, as ``docker inspect`` reports it; asking
+        never unpauses it."""
+        status = await self._program_answer(
+            ["inspect", "--format", "{{json .State}}", self.config.container]
+        )
+        return reported_state(status, "docker inspect", ("Status",))
+
+    async def sleep_state(self) -> SleepState:
+        """A paused container is asleep, since the next connect unpauses
+        it, and a running one awake; any other, or one docker cannot
+        inspect, is unknown, so a call reaches it and says why."""
+        try:
+            state = await self._state()
+        except Exception:
+            logger.debug("%s: state unread", self.machine, exc_info=True)
+            return SleepState.UNKNOWN
+        if state == PAUSED_STATE:
+            return SleepState.ASLEEP
+        if state == RUNNING_STATE:
+            return SleepState.AWAKE
+        return SleepState.UNKNOWN
+
     async def connect(self) -> None:
         container = self.config.container
-        status = await self._program_answer(
-            ["inspect", "--format", "{{json .State}}", container]
-        )
-        state = reported_state(status, "docker inspect", ("Status",))
+        state = await self._state()
         if state == PAUSED_STATE:
             await self._change_state(["unpause", container])
         elif state != RUNNING_STATE:

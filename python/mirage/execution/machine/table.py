@@ -24,6 +24,7 @@ from mirage.execution.machine.types import (
     MachineFinding,
     MachineProcess,
     MachineState,
+    SleepState,
 )
 from mirage.execution.process.constants import MAX_PROCESSES
 from mirage.execution.process.handle import ProcessHandle
@@ -692,23 +693,7 @@ class MachineTable:
             for name, handle in self._handles.items()
             if (ref := _HOLDERS.get(handle)) is not None and ref() is self
         }
-        started = frozenset(
-            name for name, handle in held.items() if handle.started_by_mirage
-        )
-        if destroy:
-            results = await asyncio.shield(self._close_then_destroy(held))
-        elif pause is not None or started:
-            pausing = (pause or frozenset()) | started
-            results = await asyncio.shield(
-                self._close_then_pause(held, pausing)
-            )
-        else:
-            for handle in held.values():
-                _HOLDERS.pop(handle, None)
-            results = await asyncio.gather(
-                *(handle.close() for handle in self._handles.values()),
-                return_exceptions=True,
-            )
+        results = await asyncio.shield(self._close_held(held, pause, destroy))
         failures = [r for r in results if isinstance(r, BaseException)]
         if failures:
             raise (
@@ -716,6 +701,42 @@ class MachineTable:
                 if len(failures) == 1
                 else BaseExceptionGroup("machine close failed", failures)
             )
+
+    async def _close_held(
+        self,
+        held: dict[str, MachineHandle],
+        pause: frozenset[str] | None,
+        destroy: bool,
+    ) -> list[BaseException | None]:
+        """``close``'s body, shielded, so a caller's cancel never leaves its
+        machines running: a machine a connect is still starting is waited
+        for first (``MachineHandle.settled``), so it counts as one Mirage
+        started and is paused too.
+
+        Args:
+            held (dict[str, MachineHandle]): the handles this table held
+                when its close began, by name.
+            pause (frozenset[str] | None): the machines to pause, by name.
+            destroy (bool): remove the machines Mirage started.
+        """
+        await asyncio.gather(
+            *(h.settled() for h in held.values() if h.starts_on_connect)
+        )
+        started = frozenset(
+            name for name, handle in held.items() if handle.started_by_mirage
+        )
+        if destroy:
+            return await self._close_then_destroy(held)
+        if pause is not None or started:
+            return await self._close_then_pause(
+                held, (pause or frozenset()) | started
+            )
+        for handle in held.values():
+            _HOLDERS.pop(handle, None)
+        return await asyncio.gather(
+            *(handle.close() for handle in self._handles.values()),
+            return_exceptions=True,
+        )
 
     async def _close_then_destroy(
         self, held: dict[str, MachineHandle]
@@ -815,12 +836,16 @@ def _program_row(
 
 
 async def _check(handle: MachineHandle, now: Callable[[], float]) -> Machine:
-    """One machine's record, as a check of it finds it now.
+    """One machine's record, as a check of it finds it now: an asleep
+    one (``MachineHandle.sleep_state``) is left alone, as checking it would
+    wake it.
 
     Args:
         handle (MachineHandle): the machine.
         now (Callable[[], float]): the workspace's clock.
     """
+    if await handle.sleep_state() is SleepState.ASLEEP:
+        return Machine(handle.machine, MachineState.ASLEEP, now())
     try:
         managed = await handle.check()
     except Exception as exc:

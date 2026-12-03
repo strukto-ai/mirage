@@ -12,7 +12,9 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { SleepState } from '@struktoai/mirage-core/execution/machine/types'
 import { checkOnPause, requireId } from '@struktoai/mirage-core/machine/config'
+import { logger } from '@struktoai/mirage-core/machine/handle'
 import { registerMachine } from '@struktoai/mirage-core/machine/registry'
 import type { ConfigFields } from '@struktoai/mirage-core/runtime/config'
 import { DockerConfig } from './config.ts'
@@ -57,10 +59,38 @@ export class DockerMachine extends ProgramMachine<DockerConfig> {
     return [['exec', '-i'], [this.config.container]]
   }
 
+  /** The container's state, as `docker inspect` reports it; asking never unpauses it. */
+  private async inspectState(): Promise<string> {
+    const status = await this.programAnswer([
+      'inspect',
+      '--format',
+      '{{json .State}}',
+      this.config.container,
+    ])
+    return reportedState(status, 'docker inspect', ['Status'])
+  }
+
+  /**
+   * A paused container is asleep, since the next connect unpauses it, and a
+   * running one awake; any other, or one docker cannot inspect, is unknown, so
+   * a call reaches it and says why. Mirrors Python's `DockerMachine.sleep_state`.
+   */
+  override async sleepState(): Promise<SleepState> {
+    let state: string
+    try {
+      state = await this.inspectState()
+    } catch (error) {
+      logger.debug?.(`${this.machine.toString()}: state unread: ${String(error)}`)
+      return 'unknown'
+    }
+    if (state === PAUSED_STATE) return 'asleep'
+    if (state === RUNNING_STATE) return 'awake'
+    return 'unknown'
+  }
+
   async connect(): Promise<void> {
     const container = this.config.container
-    const status = await this.programAnswer(['inspect', '--format', '{{json .State}}', container])
-    const state = reportedState(status, 'docker inspect', ['Status'])
+    const state = await this.inspectState()
     if (state === PAUSED_STATE) await this.changeState(['unpause', container])
     else if (state !== RUNNING_STATE)
       throw new Error(notRunningHint('container', container, state, {}))

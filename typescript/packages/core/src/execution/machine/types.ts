@@ -25,8 +25,22 @@ import type { MachineName } from '../types.ts'
  * - `reachable`: the check reached it, but Mirage sees and stops only what
  *   it started itself.
  * - `unreachable`: the last check failed.
+ * - `asleep`: not checked, since reaching it would start or resume it
+ *   (`SleepState`'s `asleep`).
  */
-export type MachineState = 'managed' | 'reachable' | 'unreachable'
+export type MachineState = 'managed' | 'reachable' | 'unreachable' | 'asleep'
+
+/**
+ * Whether reaching a machine now would start or resume it, as its handle
+ * tells without reaching it (`MachineHandle.sleepState`). Mirrors Python's
+ * `SleepState`.
+ *
+ * - `awake`: it runs, and a call reaches it as it is.
+ * - `asleep`: it is paused or never started, so a call would wake it.
+ * - `unknown`: the handle cannot tell, as for a sandbox the user brought; a
+ *   call reaches it as any does.
+ */
+export type SleepState = 'awake' | 'asleep' | 'unknown'
 
 /**
  * One machine a workspace runs programs on, as its last check found it:

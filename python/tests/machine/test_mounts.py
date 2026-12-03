@@ -960,6 +960,66 @@ async def test_ssh_refuses_a_line_from_a_cwd_it_cannot_see(cwd, ran):
     await ws.close()
 
 
+class SleepingMachine(FakeMachine):
+    """A fake whose connect would start or resume it, counting connects;
+    ``asleep`` marks it paused since its last work."""
+
+    starts_on_connect = True
+    asleep = False
+
+    def __init__(self, mount_type, **config):
+        super().__init__(mount_type, **config)
+        self.connects = 0
+
+    async def connect(self) -> None:
+        self.connects += 1
+
+    def _resumes(self) -> bool:
+        return self.asleep
+
+
+# A line its cwd refuses is refused before the machine is reached, so a
+# sleeping machine stays asleep.
+@pytest.mark.asyncio
+async def test_a_line_refused_for_its_cwd_never_wakes_the_machine():
+    sandbox = SleepingMachine("ssh")
+    ws = workspace(sandbox)
+    assert (await ws.shell("mkdir -p /notes")).exit_code == 0
+    result = await ws.shell("cd /notes && python3 job.py")
+    assert result.exit_code == 126
+    assert (sandbox.connects, sandbox.commands) == (0, [])
+    assert sandbox._mounts._lines == []
+    assert (await ws.shell("cd /data && python3 job.py")).exit_code == 0
+    assert sandbox.connects == 1
+    await ws.close()
+
+
+# Closing once the machine fell asleep sends it nothing: what served its
+# mounts ends here, and the next connect serves them again.
+@pytest.mark.asyncio
+async def test_closing_an_asleep_machine_sends_it_nothing():
+    sandbox = SleepingMachine("ssh")
+    ws = workspace(sandbox)
+    assert (await ws.shell("cd /data && python3 job.py")).exit_code == 0
+    assert sandbox.pipes
+    sent = list(sandbox.commands)
+    sandbox.asleep = True
+    await ws.close()
+    assert sandbox.commands == sent
+    assert sandbox._mounts._session is None
+
+
+# The control: an awake machine is unmounted as it closes.
+@pytest.mark.asyncio
+async def test_closing_an_awake_machine_unmounts_it():
+    sandbox = SleepingMachine("ssh")
+    ws = workspace(sandbox)
+    assert (await ws.shell("cd /data && python3 job.py")).exit_code == 0
+    sent = list(sandbox.commands)
+    await ws.close()
+    assert len(sandbox.commands) > len(sent)
+
+
 @pytest.mark.asyncio
 async def test_a_branch_refused_for_its_cwd_leaves_a_running_branch_admitted():
     sandbox = FakeMachine("ssh")

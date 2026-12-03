@@ -12,6 +12,7 @@
 // limitations under the License.
 // ========= Copyright 2026 @ Strukto.AI All Rights Reserved. =========
 
+import type { SleepState } from '@struktoai/mirage-core/execution/machine/types'
 import type { ByteSource } from '@struktoai/mirage-core/io/types'
 import { MachineHandle, logger } from '@struktoai/mirage-core/machine/handle'
 import { ON_PAUSE, PAUSED_STATE } from './constants.ts'
@@ -75,6 +76,14 @@ export class DaytonaMachine extends MachineHandle<DaytonaConfig> {
     return new this.sdk.Daytona(
       this.config.apiKey !== undefined ? { apiKey: this.config.apiKey } : undefined,
     )
+  }
+
+  /**
+   * The sandbox is the user's, named by `sandboxId`, and may stop or pause on
+   * its own: unknown. Mirrors Python's `DaytonaMachine.sleep_state`.
+   */
+  override sleepState(): Promise<SleepState> {
+    return Promise.resolve('unknown')
   }
 
   async connect(): Promise<void> {

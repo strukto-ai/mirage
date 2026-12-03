@@ -14,6 +14,7 @@
 
 import { feed } from '../../io/stream.ts'
 import type { ByteSource } from '../../io/types.ts'
+import type { SleepState } from '../../execution/machine/types.ts'
 import { abortable } from '../../utils/abort.ts'
 import { currentCaller } from '../../context/session_context.ts'
 import { MachineHandle, logger } from '../handle.ts'
@@ -497,14 +498,34 @@ export class E2BMachine extends MachineHandle<E2BConfig> implements PipeTranspor
   }
 
   /**
+   * A sandbox the config names is the user's, which may pause on its own E2B
+   * timeout unseen: unknown. One Mirage manages is asleep until this handle
+   * connects to it, and once its idle timeout has passed (`resumes`).
+   * Mirrors Python's `E2BMachine.sleep_state`.
+   */
+  override sleepState(): Promise<SleepState> {
+    if (this.brought !== null) return Promise.resolve('unknown')
+    return super.sleepState()
+  }
+
+  /**
    * A sandbox Mirage manages whose idle timeout has passed has paused: the
    * next connect resumes it and reads its mounts anew.
    */
   protected override stale(): boolean {
-    if (this.brought !== null || (!this.asleep && !this.lapsed())) return false
+    if (!this.resumes()) return false
     this.asleep = false
     this.idleAt = null
     return true
+  }
+
+  /**
+   * Whether a sandbox Mirage manages has paused since its last work: its idle
+   * timeout has passed, or work that came out of idle missed its busy timeout
+   * (`asleep`).
+   */
+  protected override resumes(): boolean {
+    return this.brought === null && (this.asleep || this.lapsed())
   }
 
   /** Whether the idle timeout has passed since Mirage's last work ended. */

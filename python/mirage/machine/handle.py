@@ -40,6 +40,7 @@ from mirage.execution.machine.types import (
     FindingState,
     MachineFinding,
     MachineProcess,
+    SleepState,
 )
 from mirage.execution.process.types import ProcessUsage
 from mirage.execution.types import MachineName, MachinePid, MachineResources
@@ -404,10 +405,12 @@ class MachineHandle:
         self._faketime_known = False
         self._faketime_lock = asyncio.Lock()
         # Whether a run's program here joins a cgroup of its own
-        # (``CGROUP_LINE``), asked once before the first program runs;
-        # a probe that failed is not kept, so a later run asks again.
+        # (``CGROUP_LINE``), asked once before the first program runs,
+        # and the instance that answered (``_cgroups_of``); a probe that
+        # failed is not kept, so a later run asks again.
         self._cgroups = False
         self._cgroups_known = False
+        self._cgroups_of = ""
         self._cgroups_lock = asyncio.Lock()
         # The runs executing here right now; a scan asks only a machine
         # with one, or with processes an earlier scan found.
@@ -493,6 +496,13 @@ class MachineHandle:
         removes it as it is deleted. False until a connect starts or
         recalls one."""
         return self._started_here
+
+    async def settled(self) -> None:
+        """Wait out a connect under way, which may be starting the machine:
+        whether Mirage started it (``started_by_mirage``) is known once it
+        ends."""
+        async with self._connect_lock:
+            pass
 
     async def destroy(self) -> None:
         """Remove the machine Mirage started for this handle, as its
@@ -581,7 +591,8 @@ class MachineHandle:
         output: OutputFn,
         errors: OutputFn,
     ) -> RunResult:
-        """Connect once, validate the line, run it, then land what sshfs
+        """Refuse what needs nothing from the machine (``local_refusal``),
+        then connect once, validate the line, run it, and land what sshfs
         acknowledged, failing the run with a landing that failed. The
         machine has work from before it connects until the landing ends
         (``_at_work``).
@@ -594,8 +605,30 @@ class MachineHandle:
             output (OutputFn): receives stdout as it arrives.
             errors (OutputFn): receives stderr as it arrives.
         """
+        refusal = await self.local_refusal(ctx, binding, errors)
+        if refusal is not None:
+            return refusal
         async with self._at_work():
             return await self._run_here(argv, ctx, binding, output, errors)
+
+    async def local_refusal(
+        self, ctx: Context, binding: WorkspaceBinding | None, errors: OutputFn
+    ) -> RunResult | None:
+        """Refuse a run by the rules that need nothing from the machine
+        (``MachineMounts.local_refusal``), before anything reaches it; None when
+        it may go on.
+
+        Args:
+            ctx (Context): the run's cwd.
+            binding (WorkspaceBinding | None): the workspace the run
+                serves.
+            errors (OutputFn): where a refusal says why.
+        """
+        if self._mounts is None:
+            return None
+        return await self._mounts.local_refusal(
+            binding, ctx.cwd.virtual, errors
+        )
 
     async def _run_here(
         self,
@@ -623,9 +656,7 @@ class MachineHandle:
         run = argv
         missing = (f"{lead}: ", reason, voice)
         if self._mounts is not None:
-            refusal = await self._mounts.validate(
-                binding, ctx.cwd.virtual, errors
-            )
+            refusal = await self._mounts.validate(binding, errors)
             if refusal is not None:
                 return refusal
             run = self._mounts.guarded(argv, missing)
@@ -965,29 +996,41 @@ class MachineHandle:
             )
         return done.exit_code == 0
 
+    async def sleep_state(self) -> SleepState:
+        """Whether reaching the machine now would start or resume it,
+        told without reaching it and changing nothing: a machine
+        connecting would start or resume (``starts_on_connect``) is asleep
+        until this handle connects, and again once it paused itself since
+        its last work (``_resumes``); any other is awake. A provider that
+        can ask its machine's state without waking it overrides this."""
+        if not self.starts_on_connect:
+            return SleepState.AWAKE
+        if not self._connected or self._resumes():
+            return SleepState.ASLEEP
+        return SleepState.AWAKE
+
     async def doctor(self) -> list[MachineFinding]:
         """What the machine has of what Mirage needs there, read and never
         changed (``DOCTOR_LINE``): whether it answers and how fast, then
         what serving the workspace there takes and whether its runs can
-        join a cgroup (``doctor_findings``). A machine connecting would
-        start or resume (``starts_on_connect``) is left alone unless this
-        handle is connected to it now; one that paused itself since its
-        last work is not, and the next run resumes it as any connect
-        does. Connecting and the line take at most
+        join a cgroup (``doctor_findings``). An asleep machine
+        (``sleep_state``) is left alone, as is one whose state is unknown
+        while this handle is not connected to it; the next run wakes it as
+        any connect does. Connecting and the line take at most
         ``DOCTOR_WAIT_SECONDS``."""
-        if self.starts_on_connect:
-            if self._stale():
-                self._disconnected()
-            if not self._connected:
-                return [
-                    MachineFinding(
-                        self.machine,
-                        "reachable",
-                        FindingState.NOT_CHECKED,
-                        "not running for this workspace; reaching it would "
-                        "start it, so it is checked when a program first runs",
-                    )
-                ]
+        state = await self.sleep_state()
+        if state is SleepState.ASLEEP or (
+            state is SleepState.UNKNOWN and not self._connected
+        ):
+            return [
+                MachineFinding(
+                    self.machine,
+                    "reachable",
+                    FindingState.NOT_CHECKED,
+                    "not running for this workspace; reaching it would "
+                    "start it, so it is checked when a program first runs",
+                )
+            ]
         return await self._doctor_line()
 
     async def _doctor_line(self) -> list[MachineFinding]:
@@ -1084,9 +1127,11 @@ class MachineHandle:
         a stop ends all at once: asked once (``CGROUP_LINE``), which also
         readies the groups' folder and clears the empty ones runs left.
         A probe that fails runs this program in no group and leaves the
-        question for the next run."""
+        question for the next run. The answer holds while the same
+        instance answers (``instance``): a machine resumed keeps its
+        groups' folder, and one started anew is asked again."""
         async with self._cgroups_lock:
-            if self._cgroups_known:
+            if self._cgroups_known and self._cgroups_of == self.instance:
                 return self._cgroups
             try:
                 async with asyncio.timeout(CGROUP_PROBE_SECONDS):
@@ -1098,6 +1143,7 @@ class MachineHandle:
                 return False
             self._cgroups = CGROUP_MARK.encode() in found.stdout
             self._cgroups_known = True
+            self._cgroups_of = self.instance
             if not self._cgroups:
                 logger.debug(
                     "%s: runs join no cgroup, so a stop scans /proc",
@@ -1135,9 +1181,13 @@ class MachineHandle:
         """
         try:
             await self._ensure_connected()
-        except MachineUnreachableError:
-            raise
         except Exception as exc:
+            # A connect that failed may next reach another machine, one
+            # started anew under the same name, so its cgroups are asked
+            # again.
+            self._cgroups_known = False
+            if isinstance(exc, MachineUnreachableError):
+                raise
             raise MachineUnreachableError(str(self.machine), exc) from exc
 
     async def _ensure_connected(self) -> None:
@@ -1315,7 +1365,13 @@ class MachineHandle:
     def _stale(self) -> bool:
         """Whether the connection may have gone since the last work, so
         the next connect reaches the machine anew: a machine that paused
-        itself once idle. Asked as each connect starts."""
+        itself once idle. Asked as each connect starts, which takes the
+        answer: a provider that keeps a mark of it clears it here."""
+        return self._resumes()
+
+    def _resumes(self) -> bool:
+        """Whether the machine paused itself since Mirage's last work
+        there, so the next connect resumes it; asking changes nothing."""
         return False
 
     async def has_program(self, name: str) -> bool:
@@ -1409,22 +1465,24 @@ class MachineHandle:
         self._connected = False
         if self._mounts is not None:
             self._mounts.disconnected()
-        # What answers the next connect may be another machine (a sandbox
-        # started anew), so its cgroups are asked again.
-        self._cgroups_known = False
 
     async def close(self) -> None:
         """Unmount what the machine was served; the machine is the user's.
         The next run connects again, so a workspace that takes the handle
-        after this one reaches the machine anew. On a machine that pauses, a
-        connect still under way settles first, and what this workspace
+        after this one reaches the machine anew. An asleep machine
+        (``sleep_state``) is sent nothing: what it was served ends here, and
+        the next connect serves its mounts again. On a machine that pauses,
+        a connect still under way settles first, and what this workspace
         reached, cleanup included, is handed to the pause after."""
         if self.pauses:
             async with self._connect_lock:
                 pass
         try:
             if self._mounts is not None:
-                await self._mounts.close()
+                if await self.sleep_state() is SleepState.ASLEEP:
+                    await self._mounts.leave()
+                else:
+                    await self._mounts.close()
         finally:
             self._pausable = self._reached
             self._reached = False

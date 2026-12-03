@@ -19,6 +19,11 @@ import shlex
 import pytest
 
 from mirage import RAMVFS, MountMode, Workspace
+from mirage.execution.machine.types import (
+    FindingState,
+    MachineState,
+    SleepState,
+)
 from mirage.io.types import materialize
 from mirage.machine import program
 from mirage.machine.docker import DockerMachine
@@ -90,6 +95,36 @@ async def test_connect_fails_loud_when_the_unpause_fails():
         RuntimeError, match="docker unpause c-1 failed: .*busy"
     ):
         await runtime.connect()
+
+
+# A paused container is asleep, read by docker inspect alone: neither the
+# state nor the doctor unpauses it, and Workspace.machines() says so.
+@pytest.mark.asyncio
+async def test_a_paused_container_is_asleep_and_stays_paused():
+    runtime = FakeDockerMachine(state="paused", config={"container": "c-1"})
+    assert await runtime.sleep_state() is SleepState.ASLEEP
+    found = await runtime.doctor()
+    assert [(f.check, f.state) for f in found] == [
+        ("reachable", FindingState.NOT_CHECKED)
+    ]
+    ws = Workspace({"/data": RAMVFS()}, mode=MountMode.EXEC, **on(runtime))
+    states = {str(m.name): m.state for m in await ws.machines()}
+    assert states["docker:box"] is MachineState.ASLEEP
+    await ws.close()
+    assert {args[0] for args, _ in runtime.calls} == {"inspect"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "sleep"),
+    [("running", SleepState.AWAKE), ("exited", SleepState.UNKNOWN)],
+)
+async def test_a_container_that_runs_is_awake(state, sleep):
+    runtime = FakeDockerMachine(state=state, config={"container": "c-1"})
+    assert await runtime.sleep_state() is sleep
+    assert runtime.calls == [
+        (["inspect", "--format", "{{json .State}}", "c-1"], None)
+    ]
 
 
 async def _reached(**config) -> FakeDockerMachine:

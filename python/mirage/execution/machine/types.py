@@ -28,11 +28,29 @@ class MachineState(str, Enum):
     ``reachable``: the check reached it, but Mirage sees and stops only
     what it started itself.
     ``unreachable``: the last check failed.
+    ``asleep``: not checked, since reaching it would start or resume it
+    (``SleepState.ASLEEP``).
     """
 
     MANAGED = "managed"
     REACHABLE = "reachable"
     UNREACHABLE = "unreachable"
+    ASLEEP = "asleep"
+
+
+class SleepState(str, Enum):
+    """Whether reaching a machine now would start or resume it, as its
+    handle tells without reaching it (``MachineHandle.sleep_state``).
+
+    ``awake``: it runs, and a call reaches it as it is.
+    ``asleep``: it is paused or never started, so a call would wake it.
+    ``unknown``: the handle cannot tell, as for a sandbox the user brought;
+    a call reaches it as any does.
+    """
+
+    AWAKE = "awake"
+    ASLEEP = "asleep"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)

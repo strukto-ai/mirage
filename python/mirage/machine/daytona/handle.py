@@ -16,6 +16,7 @@ import logging
 from functools import cached_property
 from typing import Any, cast
 
+from mirage.execution.machine.types import SleepState
 from mirage.io.types import ByteSource
 from mirage.machine.constants import (
     decode_output,
@@ -81,6 +82,11 @@ class DaytonaMachine(MachineHandle):
             else None
         )
         return self._sdk.AsyncDaytona(config)
+
+    async def sleep_state(self) -> SleepState:
+        """The sandbox is the user's, named by ``sandbox_id``, and may stop
+        or pause on its own: unknown."""
+        return SleepState.UNKNOWN
 
     async def connect(self) -> None:
         if self._client is None:

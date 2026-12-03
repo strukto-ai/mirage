@@ -327,6 +327,29 @@ function asksToPause(config: Partial<DockerConfig>): boolean {
 }
 
 describe('DockerMachine pause', () => {
+  // A paused container is asleep, read by docker inspect alone: neither the
+  // state nor the doctor unpauses it, and Workspace.machines() says so.
+  it('leaves a paused container paused and asleep', async () => {
+    const runtime = makeRuntime({ container: 'c-1' })
+    runtime.state = 'paused'
+    expect(await runtime.sleepState()).toBe('asleep')
+    const found = await runtime.doctor()
+    expect(found.map((f) => [f.check, f.state])).toEqual([['reachable', 'not_checked']])
+    const ws = new Workspace({ '/data': new RAMVFS() }, { mode: MountMode.EXEC, ...on(runtime) })
+    const states = new Map((await ws.machines()).map((m) => [m.name.toString(), m.state]))
+    expect(states.get('docker:box')).toBe('asleep')
+    await ws.close()
+    expect(new Set(runtime.calls.map(([args]) => args[0]))).toEqual(new Set(['inspect']))
+  })
+  it.each([
+    ['running', 'awake'],
+    ['exited', 'unknown'],
+  ])('reads a %s container as %s', async (state, sleep) => {
+    const runtime = makeRuntime({ container: 'c-1' })
+    runtime.state = state
+    expect(await runtime.sleepState()).toBe(sleep)
+    expect(runtime.calls).toEqual([[['inspect', '--format', '{{json .State}}', 'c-1'], null]])
+  })
   it('unpauses a paused container on connect', async () => {
     const runtime = makeRuntime({ container: 'c-1' })
     runtime.state = 'paused'

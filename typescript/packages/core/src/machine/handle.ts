@@ -20,7 +20,7 @@ import {
   sessionUmask,
 } from '../context/session_context.ts'
 import { HANGUP_EXIT_CODE } from '../execution/job/constants.ts'
-import type { MachineFinding, MachineProcess } from '../execution/machine/types.ts'
+import type { MachineFinding, MachineProcess, SleepState } from '../execution/machine/types.ts'
 import type { ProcessUsage } from '../execution/process/types.ts'
 import { MachineName, type MachinePid, type MachineResources } from '../execution/types.ts'
 import { PipeClosed } from '../io/errors.ts'
@@ -343,9 +343,11 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   // the probe; a failed probe clears it so a later run asks again.
   private faketime: Promise<string | null> | null = null
   // Whether a run's program here joins a cgroup of its own (`CGROUP_LINE`),
-  // asked once before the first program runs. Concurrent first runs share the
-  // probe; a failed probe clears it so a later run asks again.
+  // asked once before the first program runs, and the instance that answers
+  // (`cgroupsOf`). Concurrent first runs share the probe; a failed probe
+  // clears it so a later run asks again.
   private cgroups: Promise<boolean> | null = null
+  private cgroupsOf = ''
   // The runs executing here right now; a scan asks only a machine with
   // one, or with processes an earlier scan found.
   private runs = 0
@@ -406,6 +408,15 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    */
   get startedByMirage(): boolean {
     return this.startedHere
+  }
+
+  /**
+   * Wait out a connect under way, which may be starting the machine: whether
+   * Mirage started it (`startedByMirage`) is known once it ends. Mirrors
+   * Python's `MachineHandle.settled`.
+   */
+  async settled(): Promise<void> {
+    await Promise.allSettled([this.connecting])
   }
 
   /**
@@ -489,9 +500,10 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
-   * Connect once, validate the line, run it, then land what sshfs
-   * acknowledged, failing the run with a landing that failed. The machine
-   * has work from before it connects until the landing ends (`busyWith`).
+   * Refuse what needs nothing from the machine (`localRefusal`), then connect
+   * once, validate the line, run it, and land what sshfs acknowledged,
+   * failing the run with a landing that failed. The machine has work from
+   * before it connects until the landing ends (`busyWith`).
    *
    * @param argv the program and its arguments.
    * @param ctx the run's stdin, environment, cwd and signal.
@@ -507,7 +519,29 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    return this.busyWith(() => this.runHere(argv, ctx, binding, output, errors))
+    return this.localRefusal(ctx, binding, errors).then(
+      (refusal) => refusal ?? this.busyWith(() => this.runHere(argv, ctx, binding, output, errors)),
+    )
+  }
+
+  /**
+   * Refuse a run by the rules that need nothing from the machine
+   * (`MachineMounts.localRefusal`), before anything reaches it; null when it may
+   * go on. Mirrors Python's `MachineHandle.local_refusal`.
+   *
+   * @param ctx the run's cwd.
+   * @param binding the workspace the run serves.
+   * @param errors where a refusal says why.
+   */
+  localRefusal(
+    ctx: Context,
+    binding: WorkspaceBinding | null,
+    errors: OutputFn,
+  ): Promise<RunResult | null> {
+    // Served here rather than in the constructor, which runs before a
+    // subclass names itself.
+    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
+    return this.mounts?.localRefusal(binding, ctx.cwd.virtual, errors) ?? Promise.resolve(null)
   }
 
   /** `run`'s body, inside its work. */
@@ -518,9 +552,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     output: OutputFn,
     errors: OutputFn,
   ): Promise<RunResult> {
-    // Served here rather than in the constructor, which runs before a
-    // subclass names itself.
-    if (this.mounts === null) this.serveMounts(this.config.mountType ?? null)
     const [lead, reason, voice] = missingProgram(argv[0] ?? '')
     try {
       await this.ensureConnected(ctx.signal)
@@ -528,8 +559,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
       if (!(error instanceof MachineUnreachableError)) throw error
       return this.unreached(argv, error, errors)
     }
-    const refusal =
-      (await this.mounts?.validate(binding, ctx.cwd.virtual, errors, ctx.signal)) ?? null
+    const refusal = (await this.mounts?.validate(binding, errors, ctx.signal)) ?? null
     if (refusal !== null) return refusal
     const missing: [string, string, string] = [`${lead}: `, reason, voice]
     const run = this.mounts?.guarded(argv, missing) ?? argv
@@ -866,9 +896,6 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   protected disconnected(): void {
     this.connecting = null
     this.mounts?.disconnected()
-    // What answers the next connect may be another machine (a sandbox started
-    // anew), so its cgroups are asked again.
-    this.cgroups = null
   }
 
   /**
@@ -911,30 +938,41 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   }
 
   /**
+   * Whether reaching the machine now would start or resume it, told without
+   * reaching it and changing nothing: a machine connecting would start or
+   * resume (`startsOnConnect`) is asleep until this handle connects, and
+   * again once it paused itself since its last work (`resumes`); any other
+   * is awake. A provider that can ask its machine's state without waking it
+   * overrides this. Mirrors Python's `MachineHandle.sleep_state`.
+   */
+  sleepState(): Promise<SleepState> {
+    if (!this.startsOnConnect) return Promise.resolve('awake')
+    if (this.connecting === null || this.resumes()) return Promise.resolve('asleep')
+    return Promise.resolve('awake')
+  }
+
+  /**
    * What the machine has of what Mirage needs there, read and never changed
    * (`DOCTOR_LINE`): whether it answers and how fast, then what serving the
    * workspace there takes and whether its runs can join a cgroup
-   * (`doctorFindings`). A machine connecting would start or resume
-   * (`startsOnConnect`) is left alone unless this handle is connected to it
-   * now; one that paused itself since its last work is not, and the next run
-   * resumes it as any connect does. Connecting and the line take at most
-   * `DOCTOR_WAIT_SECONDS`. Mirrors Python's `MachineHandle.doctor`.
+   * (`doctorFindings`). An asleep machine (`sleepState`) is left alone, as is
+   * one whose state is unknown while this handle is not connected to it; the
+   * next run wakes it as any connect does. Connecting and the line take at
+   * most `DOCTOR_WAIT_SECONDS`. Mirrors Python's `MachineHandle.doctor`.
    */
   async doctor(): Promise<MachineFinding[]> {
-    if (this.startsOnConnect) {
-      if (this.stale()) this.disconnected()
-      if (this.connecting === null) {
-        return [
-          {
-            name: this.machine,
-            check: 'reachable',
-            state: 'not_checked',
-            detail:
-              'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
-            fix: null,
-          },
-        ]
-      }
+    const state = await this.sleepState()
+    if (state === 'asleep' || (state === 'unknown' && this.connecting === null)) {
+      return [
+        {
+          name: this.machine,
+          check: 'reachable',
+          state: 'not_checked',
+          detail:
+            'not running for this workspace; reaching it would start it, so it is checked when a program first runs',
+          fix: null,
+        },
+      ]
     }
     return this.doctorLine()
   }
@@ -983,10 +1021,12 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
    * ends all at once: asked once (`CGROUP_LINE`), which also readies the
    * groups' folder and clears the empty ones runs left. A probe that fails
    * runs this program in no group and leaves the question for the next run.
+   * The answer holds while the same instance answers (`instance`): a machine
+   * resumed keeps its groups' folder, and one started anew is asked again.
    * Mirrors Python's `MachineHandle._joins_cgroups`.
    */
   private async joinsCgroups(signal?: AbortSignal): Promise<boolean> {
-    let probe = this.cgroups
+    let probe = this.cgroupsOf === this.instance ? this.cgroups : null
     if (probe === null) {
       // Its own deadline, not the first caller's: every waiting run shares it.
       const deadline = AbortSignal.timeout(CGROUP_PROBE_SECONDS * 1000)
@@ -998,6 +1038,7 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
         return joins
       })
       this.cgroups = probe
+      this.cgroupsOf = this.instance
     }
     try {
       return await abortable(probe, signal)
@@ -1021,6 +1062,9 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
     if (this.stale()) this.disconnected()
     this.connecting ??= this.connect().catch((err: unknown) => {
       this.connecting = null
+      // A connect that failed may next reach another machine, one started
+      // anew under the same name, so its cgroups are asked again.
+      this.cgroups = null
       throw err instanceof MachineUnreachableError
         ? err
         : new MachineUnreachableError(String(this.machine), err)
@@ -1195,9 +1239,18 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   /**
    * Whether the connection may have gone since the last work, so the next
    * connect reaches the machine anew: a machine that paused itself once
-   * idle. Asked as each connect starts.
+   * idle. Asked as each connect starts, which takes the answer: a provider
+   * that keeps a mark of it clears it here.
    */
   protected stale(): boolean {
+    return this.resumes()
+  }
+
+  /**
+   * Whether the machine paused itself since Mirage's last work there, so the
+   * next connect resumes it; asking changes nothing.
+   */
+  protected resumes(): boolean {
     return false
   }
 
@@ -1285,14 +1338,19 @@ export abstract class MachineHandle<C extends MachineConfig = MachineConfig> {
   /**
    * Unmount what the machine was served; the machine itself is the user's.
    * The next run connects again, so a workspace that takes the handle after
-   * this one reaches the machine anew. On a machine that pauses, a connect
-   * still under way settles first, and what this workspace reached, cleanup
-   * included, is handed to the pause after.
+   * this one reaches the machine anew. An asleep machine (`sleepState`) is
+   * sent nothing: what it was served ends here, and the next connect serves
+   * its mounts again. On a machine that pauses, a connect still under way
+   * settles first, and what this workspace reached, cleanup included, is
+   * handed to the pause after.
    */
   async close(): Promise<void> {
     if (this.pauses) await Promise.allSettled([this.connecting])
     try {
-      await this.mounts?.close()
+      if (this.mounts !== null) {
+        if ((await this.sleepState()) === 'asleep') await this.mounts.leave()
+        else await this.mounts.close()
+      }
     } finally {
       this.pausable = this.reached
       this.reached = false

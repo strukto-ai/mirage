@@ -6398,10 +6398,12 @@ components:
         - managed
         - reachable
         - unreachable
+        - asleep
       title: MachineState
       description: Machine access status. `managed` allows inspection and control of every process
         started by Mirage programs. `reachable` limits this to processes Mirage started directly.
-        `unreachable` means the latest check failed.
+        `unreachable` means the latest check failed. `asleep` means the machine is paused or not
+        started, so Mirage did not check it; reaching it would start or resume it.
     MachineResponse:
       properties:
         type:
