@@ -1438,8 +1438,8 @@ impl ShellTask {
         outside: usize,
         failed: bool,
     ) -> PyResult<()> {
-        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
         let source = source.as_ref().map(bytes_of).transpose()?;
+        let inner = shell.borrow_mut().0.take().ok_or_else(running)?;
         self.answer(
             py,
             Answer::Called {

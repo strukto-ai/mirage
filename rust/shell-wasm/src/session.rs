@@ -1081,20 +1081,21 @@ fn task_call(engine: &mut Engine, op: &str, args: &mut Args) -> Reply {
         }
         "answer_called" => {
             let lent = args.handle()?;
-            let mut shell = engine
-                .shells
-                .remove(&lent)
-                .ok_or_else(|| format!("no shell {lent}"))?;
-            let inner = shell.0.take().ok_or_else(running)?;
             let source = args
                 .maybe()?
                 .map(|item| one(item, Args::bytes))
                 .transpose()?;
             let watched = args.flag()?;
             let outside = size(args.int()?)?;
+            let failed = args.flag()?;
+            let mut shell = engine
+                .shells
+                .remove(&lent)
+                .ok_or_else(|| format!("no shell {lent}"))?;
+            let inner = shell.0.take().ok_or_else(running)?;
             Answer::Called {
                 shell: Box::new(inner),
-                source: (!args.flag()?).then_some(source),
+                source: (!failed).then_some(source),
                 watched,
                 outside,
             }

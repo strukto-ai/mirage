@@ -506,6 +506,240 @@
         "stdout": "z1\nz1\nz1\n",
         "stderr": ""
       }
+    },
+    {
+      "id": "loop_call_in_a_while_test_keeps_errexit_off_in_its_body",
+      "seq": 502755,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(set -e; f() { false; echo reached; }; while f; do break; done; echo after); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "reached\nafter\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_call_in_an_if_test_keeps_errexit_off_in_its_body",
+      "seq": 502756,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(set -e; f() { echo a; false; echo kept; }; if f; then echo yes; fi; echo after); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "a\nkept\nyes\nafter\nrc=0\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_set_e_a_nested_if_runs_watches_the_rest_of_the_body",
+      "seq": 502757,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(for v in 1; do if true; then set -e; fi; false; echo after; done); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_set_e_a_case_arm_runs_watches_the_statements_after_it",
+      "seq": 502758,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(for v in 1 2; do case $v in 2) set -e;; esac; false; echo after $v; done); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "after 1\nrc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_call_after_a_nested_set_e_leaves_the_rest_to_errexit",
+      "seq": 502759,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(f() { x=1; }; for v in 1; do if true; then set -e; fi; f; false; echo after; done); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "rc=1\n",
+        "stderr": ""
+      }
+    },
+    {
+      "id": "loop_call_tested_after_a_nested_set_e_keeps_errexit_off_in_its_body",
+      "seq": 502770,
+      "targets": [
+        "ram",
+        "disk",
+        "redis",
+        "opfs",
+        "s3",
+        "databricks",
+        "gridfs",
+        "s3-prefix",
+        "databricks-prefix",
+        "gridfs-prefix",
+        "hf",
+        "hf-prefix",
+        "dropbox",
+        "dropbox-root",
+        "onedrive",
+        "sharepoint",
+        "sharepoint-prefix",
+        "ssh",
+        "nextcloud",
+        "tidb-filesystem",
+        "gdrive",
+        "gdrive-folder",
+        "box"
+      ],
+      "session": "loop-test",
+      "session_profiles": {
+        "loop-test": {}
+      },
+      "command": "(f() { echo $1; false; echo kept; }; for v in 'q*'; do if true; then set -e; fi; if f \"$v\"; then echo yes; fi; false; echo never; done; echo after); echo rc=$?",
+      "expect": {
+        "exit": 0,
+        "stdout": "q*\nkept\nyes\nrc=1\n",
+        "stderr": ""
+      }
     }
   ]
 }

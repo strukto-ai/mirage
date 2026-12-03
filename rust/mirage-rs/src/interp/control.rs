@@ -531,6 +531,9 @@ fn quick_list(
 /// A function's body as a walk runs it: its tree and its statements.
 type Body = (Tree, Rc<[Quick]>);
 
+/// A function definition: its source, and its body when that can run here.
+type Definition = (Vec<u8>, Option<Rc<Body>>);
+
 /// The body a function definition holds, as the statements of a walk on
 /// `line`: None unless it is a brace group whose statements all run here,
 /// none of them a compound command or a call, and none reads what a call
@@ -616,9 +619,10 @@ struct Walk<'a, H> {
     quick: Vec<Option<Rc<[Quick]>>>,
     /// The compound commands found in the lists, by node, each built once.
     found: HashMap<usize, Rc<Construct>>,
-    /// Each function definition a call ran, by its source, as its body's
-    /// tree and statements, None when the body cannot run here.
-    bodies: HashMap<Vec<u8>, Option<Rc<Body>>>,
+    /// The definition a call of each function last ran, by the function's
+    /// name: its source and its body's tree and statements, None when the
+    /// body cannot run here.
+    bodies: HashMap<Vec<u8>, Definition>,
     /// The call whose body this walk runs, which the host resumes at a
     /// statement that cannot run here.
     call: Option<(Vec<u8>, Vec<Vec<u8>>, usize)>,
@@ -733,11 +737,11 @@ impl<H: Host + Runs> Walk<'_, H> {
         let Some(source) = self.host.call(self.shell, name, &texts, node).await? else {
             return Ok(None);
         };
-        let body = match self.bodies.get(&source) {
-            Some(body) => body.clone(),
-            None => {
+        let body = match self.bodies.get(name) {
+            Some((held, body)) if *held == source => body.clone(),
+            _ => {
                 let body = function_body(&source, line).map(Rc::new);
-                self.bodies.insert(source, body.clone());
+                self.bodies.insert(name.to_vec(), (source, body.clone()));
                 body
             }
         };
@@ -956,11 +960,19 @@ impl<H: Host + Runs> Walk<'_, H> {
         {
             let mut status = 0;
             let mut stopped = None;
+            let mut hosted = false;
             for statement in statements.iter() {
+                // A nested construct or a call may have run a list on the
+                // host, which can turn on an option that watches the rest.
+                if hosted && !self.plain() {
+                    stopped = Some(statement.at);
+                    break;
+                }
                 let Some(ended) = self.quick(statement).await? else {
                     stopped = Some(statement.at);
                     break;
                 };
+                hosted = matches!(statement.action, Action::Construct(_) | Action::Call(..));
                 if ended.unwound != Unwound::None || ended.exiting {
                     // The host ran what unwinds and holds its status.
                     self.status = None;
@@ -1371,6 +1383,8 @@ mod tests {
         called: Asked,
         /// The call each list the host ran resumes, if any.
         resumed: Resumed,
+        /// The options each list the host runs turns on.
+        sets: Vec<&'static str>,
     }
 
     impl Script {
@@ -1390,6 +1404,7 @@ mod tests {
                 definitions: Vec::new(),
                 called: Vec::new(),
                 resumed: Vec::new(),
+                sets: Vec::new(),
             }
         }
     }
@@ -1416,7 +1431,10 @@ mod tests {
     }
 
     impl Runs for Script {
-        async fn run(&mut self, _shell: &mut Shell, run: ListRun) -> Result<Ran, Fault> {
+        async fn run(&mut self, shell: &mut Shell, run: ListRun) -> Result<Ran, Fault> {
+            for option in &self.sets {
+                shell.options.insert((*option).to_owned(), true);
+            }
             self.ran.push((run.list, run.test));
             self.starts.push(run.start);
             self.nodes.push(run.nodes);
@@ -1920,7 +1938,7 @@ mod tests {
     }
 
     /// `drive_answering` in a session holding the functions `definitions`
-    /// names, each by its name and its definition.
+    /// names too, each by its name and its definition.
     fn drive_calling(
         shell: &mut Shell,
         line: &[u8],
@@ -1928,7 +1946,8 @@ mod tests {
         definitions: &[(&[u8], &[u8])],
         answers: Vec<Ran>,
     ) -> (Control, Script) {
-        shell.functions = Arc::new(definitions.iter().map(|(name, _)| name.to_vec()).collect());
+        Arc::make_mut(&mut shell.functions)
+            .extend(definitions.iter().map(|(name, _)| name.to_vec()));
         let tree = crate::shell::parse(line);
         let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
         let construct = Construct::For {
@@ -2049,10 +2068,41 @@ mod tests {
     }
 
     #[test]
+    fn an_option_a_nested_list_turns_on_sends_the_rest_of_its_list_to_the_host() {
+        let mut shell = shell();
+        let tree = crate::shell::parse(b"if true; then set -e; fi\nfalse\necho after");
+        let nodes = tree.named_children(0).map(|node| (node, 1)).collect();
+        let construct = Construct::For {
+            variable: "v".to_owned(),
+            head: Vec::new(),
+            values: vec![b"1".to_vec()],
+            body: 0,
+        };
+        let mut host = Script::new(Vec::new(), true);
+        host.sets = vec!["errexit"];
+        let mut diagnostics = Vec::new();
+        {
+            let done = std::pin::pin!(run_construct(
+                &mut shell,
+                &mut host,
+                &tree,
+                &mut diagnostics,
+                construct,
+                vec![Some(nodes)],
+            ));
+            futures_now(done).unwrap();
+        }
+        assert_eq!(host.starts, [0, 1]);
+        assert_eq!(host.ran.last(), Some(&(0, false)));
+        assert!(host.wrote.is_empty());
+    }
+
+    #[test]
     fn a_call_the_host_refuses_goes_to_it_whole() {
         let mut shell = shell();
         shell.functions = Arc::new(vec![b"f".to_vec()]);
         let (_, host) = drive_calling(&mut shell, b"f a", &[b"1"], &[], Vec::new());
+        assert_eq!(host.called, [(b"f".to_vec(), vec![b"a".to_vec()])]);
         assert_eq!(host.ran, [(0, false)]);
         assert_eq!(host.resumed, [None]);
     }
