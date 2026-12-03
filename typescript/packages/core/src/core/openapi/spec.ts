@@ -190,7 +190,13 @@ function commandOf(
     if (!(error instanceof TooLarge)) throw error
     return error.message
   }
-  const content = docOf(body.content)
+  const verb = method.toUpperCase()
+  const content =
+    (verb === 'GET' || verb === 'HEAD') &&
+    body.required !== true &&
+    !Object.values(docOf(body.content)).some((media) => isDoc(media) && 'schema' in media)
+      ? {}
+      : docOf(body.content)
   const reason = unsendable(method, path, params, content)
   if (reason !== null) return reason
   const made = operation(name, operationIdOf(op), text, method, path, params, body, content)
@@ -307,7 +313,9 @@ function mediaOf(content: Doc): [string, Doc] | null {
  * Why an operation cannot be sent as written, or null; fetch sends neither
  * TRACE nor a body on GET or HEAD, so neither host does, unless that body is a
  * form that can carry no field: no properties and `additionalProperties: false`,
- * as Stripe declares on every GET, which sends nothing.
+ * as Stripe declares on every GET, which sends nothing. An optional GET or HEAD
+ * body with no schema (GitHub's `repos-get-content`) is read as none before
+ * this check.
  */
 function unsendable(method: string, path: string, params: Doc[], content: Doc): string | null {
   const verb = method.toUpperCase()
