@@ -641,6 +641,51 @@ def test_a_get_with_a_form_open_to_any_field_is_refused():
     )
 
 
+_SCHEMALESS = {"application/json": {"examples": {"e": {"value": {}}}}}
+
+
+@pytest.mark.parametrize(
+    "method, content, extra, reason",
+    [
+        ("get", _SCHEMALESS, {}, None),
+        ("head", _SCHEMALESS, {}, None),
+        ("get", _SCHEMALESS, {"required": False}, None),
+        # Only a literal true marks it required, on both hosts.
+        ("get", _SCHEMALESS, {"required": "false"}, None),
+        ("get", _SCHEMALESS, {"required": True}, "body on GET"),
+        (
+            "get",
+            {**_SCHEMALESS, "text/plain": {"schema": {}}},
+            {},
+            "body on GET",
+        ),
+    ],
+)
+def test_an_optional_body_without_a_schema_on_get_is_none(
+    method, content, extra, reason
+):
+    op = {"description": "s", "requestBody": {"content": content, **extra}}
+    document = {"openapi": "3.0.0", "paths": {"/x": {method: op}}}
+    if reason is not None:
+        with pytest.raises(OpenAPISpecError) as caught:
+            build_source(document)
+        assert str(caught.value) == (
+            f"no selected operation can become a command: get-x ({reason})"
+        )
+        return
+    (built,) = build_source(document).operations
+    assert built.body is None
+    assert built.bindings == ()
+
+
+def test_an_optional_body_without_a_schema_on_post_is_kept():
+    op = {"description": "s", "requestBody": {"content": _SCHEMALESS}}
+    document = {"openapi": "3.0.0", "paths": {"/x": {"post": op}}}
+    (built,) = build_source(document).operations
+    assert built.body == "application/json"
+    assert built.bindings == (OpenAPIBinding("body", "body_whole", "body"),)
+
+
 def test_a_body_with_additional_properties_goes_under_body(items):
     schema = items["components"]["schemas"]["Item"]
     schema["additionalProperties"] = {"type": "string"}

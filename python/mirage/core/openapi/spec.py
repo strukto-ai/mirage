@@ -188,6 +188,15 @@ def _command_of(
     except _TooLarge as error:
         return str(error)
     content = body.get("content") or {}
+    if (
+        method.upper() in ("GET", "HEAD")
+        and body.get("required") is not True
+        and not any(
+            isinstance(media, Mapping) and "schema" in media
+            for media in content.values()
+        )
+    ):
+        content = {}
     unsendable = _unsendable(method, path, params, content)
     if unsendable is not None:
         return unsendable
@@ -353,7 +362,9 @@ def _unsendable(
     fetch sends neither TRACE nor a body on GET or HEAD, so neither host
     does, unless that body is a form that can carry no field: no
     properties and ``additionalProperties: false``, as Stripe declares on
-    every GET, which sends nothing."""
+    every GET, which sends nothing. An optional GET or HEAD body with no
+    schema (GitHub's ``repos-get-content``) is read as none before this
+    check."""
     if method.upper() == "TRACE":
         return "TRACE method"
     if not path.startswith("/"):

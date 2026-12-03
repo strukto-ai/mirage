@@ -658,6 +658,41 @@ describe('bodies the CLI cannot flatten', () => {
     )
   })
 
+  const schemaless = { 'application/json': { examples: { e: { value: {} } } } }
+
+  it.each([
+    ['get', schemaless, {}, null],
+    ['head', schemaless, {}, null],
+    ['get', schemaless, { required: false }, null],
+    // Only a literal true marks it required, on both hosts.
+    ['get', schemaless, { required: 'false' }, null],
+    ['get', schemaless, { required: true }, 'body on GET'],
+    ['get', { ...schemaless, 'text/plain': { schema: {} } }, {}, 'body on GET'],
+  ] as [string, Doc, Doc, string | null][])(
+    'reads an optional body without a schema on %s as none (%#)',
+    (method, content, extra, reason) => {
+      const op = { description: 's', requestBody: { content, ...extra } }
+      const doc = { openapi: '3.0.0', paths: { '/x': { [method]: op } } }
+      if (reason !== null) {
+        expect(refusal(() => buildSource(doc))).toBe(
+          `no selected operation can become a command: get-x (${reason})`,
+        )
+        return
+      }
+      const [built] = buildSource(doc).operations
+      expect([built?.body, built?.bindings]).toEqual([null, []])
+    },
+  )
+
+  it('keeps an optional body without a schema on POST', () => {
+    const op = { description: 's', requestBody: { content: schemaless } }
+    const [built] = buildSource({ openapi: '3.0.0', paths: { '/x': { post: op } } }).operations
+    expect([built?.body, built?.bindings]).toEqual([
+      'application/json',
+      [{ key: 'body', location: 'body_whole', name: 'body', style: null, explode: false }],
+    ])
+  })
+
   it('puts a body with additional properties under body', () => {
     const doc = items()
     at(doc, 'components', 'schemas', 'Item').additionalProperties = { type: 'string' }
