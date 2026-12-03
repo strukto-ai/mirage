@@ -20,6 +20,11 @@ import { CLIRegistry } from '../../../cli/registry.ts'
 import type { MountRegistry } from '../../../mount/registry.ts'
 import { SessionState } from '../../../session/session.ts'
 import { handleCommandBuiltin } from './command.ts'
+import type { FileStat, PathSpec } from '../../../../types.ts'
+import { MountMode } from '../../../../types.ts'
+import { RAMVFS } from '../../../../vfs/ram/ram.ts'
+import { Workspace } from '../../../workspace/workspace.ts'
+import { stdoutStr } from '../../../../../tests/workspace/fixtures/workspace_fixture.ts'
 
 const MOUNT_COMMANDS = new Set(['cat', 'grep', 'ls', 'jq'])
 
@@ -290,5 +295,31 @@ describe('handleCommandBuiltin run mode', () => {
     await handleCommandBuiltin(shell, [name], session, makeRegistry())
     expect(maskedDuringCall).toBe(masked)
     expect(session.functions[name]).toBe(fnBody)
+  })
+})
+
+/** A store that records each path it is asked to stat. */
+class Seen extends RAMVFS {
+  readonly statted: string[] = []
+
+  override stat(path: PathSpec): Promise<FileStat> {
+    this.statted.push(path.virtual)
+    return super.stat(path)
+  }
+}
+
+// `command -p name args` searches the standard PATH for the name alone: its
+// arguments are not commands. Mirrors python's test_command.py.
+describe('command -p', () => {
+  it('searches the standard PATH for the name only', async () => {
+    const bin = new Seen()
+    const ws = new Workspace({ '/bin': bin, '/data': new RAMVFS() }, { mode: MountMode.EXEC })
+    await ws.shell('echo hi > /data/setup.py')
+    bin.statted.length = 0
+    const io = await ws.shell('cd /data && command -p cat setup.py')
+    expect([stdoutStr(io), io.exitCode]).toEqual(['hi\n', 0])
+    expect(bin.statted).not.toContain('/bin/setup.py')
+    expect(bin.statted).toContain('/bin/cat')
+    await ws.close()
   })
 })

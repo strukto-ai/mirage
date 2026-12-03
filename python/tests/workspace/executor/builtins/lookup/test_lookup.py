@@ -3,6 +3,9 @@ import pytest
 from mirage.commands.cli.types import CLI, CLIHandler
 from mirage.commands.spec.types import CommandSpec
 from mirage.io.types import materialize
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.lookup.lookup import (
     handle_type,
@@ -323,3 +326,41 @@ def test_which_prints_the_files_path_holds():
         ["tool", "cat"], make_session(), make_registry(), None, files
     )
     assert (out, io.exit_code) == (b"/opt/bin/tool\n", 1)
+
+
+class Seen(RAMVFS):
+    """A store that records each path it is asked to stat."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.statted: list[str] = []
+
+    async def stat(self, path):
+        self.statted.append(path.virtual)
+        return await super().stat(path)
+
+
+# A builtin, keyword, alias or function is what `type` reports first, so
+# PATH is not searched for it; -a and -P still search, and -f looks past a
+# function to the file.
+@pytest.mark.asyncio
+async def test_type_searches_path_only_for_a_name_it_may_report_as_a_file():
+    data = Seen()
+    ws = Workspace({"/data": data}, mode=MountMode.EXEC)
+    await ws.shell(
+        "PATH=/data/bin:/usr/bin; shopt -s expand_aliases; alias ll=ls;"
+        " f() { :; }"
+    )
+    data.statted.clear()
+    for line in ("type echo", "type if", "type ll", "type f", "type -t f"):
+        assert (await ws.shell(line)).exit_code == 0
+    assert data.statted == []
+    for line in ("type -a echo", "type -P echo", "type -f f", "type cat"):
+        await ws.shell(line)
+    assert data.statted == [
+        "/data/bin/echo",
+        "/data/bin/echo",
+        "/data/bin/f",
+        "/data/bin/cat",
+    ]
+    await ws.close()

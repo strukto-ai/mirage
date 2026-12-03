@@ -268,16 +268,36 @@ export async function typeBuiltin(call: BuiltinCall): Promise<RedirectResult> {
       option,
       mode === 'P' || every || scan.letters.includes('f'),
     )
+    const session = call.context.session
+    const hidden = scan.letters.includes('f') ? NameKind.FUNCTION : null
     files = await pathFiles(
-      scan.operands,
-      call.context.session,
+      scan.operands.filter(
+        (name) => every || mode === 'P' || reportsFile(name, session, call.registry, hidden),
+      ),
+      session,
       call.registry,
       call.dispatch,
-      call.namespace.sessionLinks(call.context.session),
+      call.namespace.sessionLinks(session),
       { every },
     )
   }
   return handleType(args, call.context.session, call.registry, call.parser, answers, files)
+}
+
+/**
+ * Whether `type` without `-a` or `-P` may report a file for the name: its
+ * first layer is a file even when PATH holds one, so an alias, keyword,
+ * function or builtin is reported without a search. Mirrors Python's
+ * `_reports_file`.
+ */
+function reportsFile(
+  name: string,
+  session: SessionState,
+  registry: MountRegistry,
+  hidden: NameKind | null,
+): boolean {
+  const kinds = locations(name, session, registry, false, hidden, true)
+  return kinds.length === 0 || kinds[0] === NameKind.FILE
 }
 
 /** The `which` arm: the machines that run its names are asked first, then

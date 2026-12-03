@@ -73,22 +73,20 @@ class BinViewVFS(BaseVFS):
         self._leaves = leaves
         self._beneath = beneath
 
-    def leaves(self, name: str) -> bool:
-        """Whether the view leaves ``name`` to the mount beneath it: a
-        program a machine runs, or a name none of Mirage's layers runs.
+    def leaves(self, key: str) -> bool:
+        """Whether the view leaves ``key``, a path under it, to the mount
+        beneath it: one under a program a machine runs, or under a name
+        none of Mirage's layers runs (``vendor/grep`` with ``vendor``).
 
         Args:
-            name (str): a name under the view.
+            key (str): a path under the view, its slashes stripped.
         """
-        return (
-            self._leaves is not None and "/" not in name and self._leaves(name)
-        )
+        name = key.split("/")[0]
+        return self._leaves is not None and name != "" and self._leaves(name)
 
     def _below(self, path: PathSpec) -> tuple[BaseVFS, PathSpec] | None:
         key = path.mount_path.strip("/")
-        if self._beneath is None or (
-            key and not self.leaves(key.split("/")[0])
-        ):
+        if self._beneath is None or (key and not self.leaves(key)):
             return None
         return self._beneath(path.virtual)
 

@@ -17,6 +17,8 @@ import pytest
 from mirage import RAMVFS, MountMode, Workspace
 from mirage.policy import Deny
 from mirage.policy.base import Policy
+from mirage.vfs.machine.config import MachineVFSConfig
+from mirage.vfs.machine.machine import MachineVFS
 from tests.fixtures.machine import ScriptedMachine
 from tests.fixtures.machine_files import TOOLS, FakeFiles, one, out
 
@@ -116,4 +118,20 @@ async def test_a_glob_matching_a_mirage_link_stays_with_mirage():
     await ws.shell("echo y > /data/y && ln -s /data/y /tmp/l")
     assert await out(ws, "cat /tmp/*") == "xy\n"
     assert files.ran == []
+    await ws.close()
+
+
+# A program the machine holds in a folder under /usr/bin runs in place
+# there, as one beside /usr/bin does: the view leaves the folder, and all
+# under it, to the machine's disk beneath.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/opt/tool", "/usr/bin/vendor/tool"])
+async def test_a_program_under_a_folder_the_bin_view_leaves_runs_in_place(
+    path,
+):
+    files = FakeFiles({path: b"x"}, programs=TOOLS)
+    ws = one(files, {"/": MachineVFS(MachineVFSConfig(root="/"))})
+    files.ran.clear()
+    assert await out(ws, f"{path} a") == "ran\n"
+    assert files.ran == [f"{path} a"]
     await ws.close()

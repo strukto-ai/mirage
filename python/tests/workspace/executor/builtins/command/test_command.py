@@ -4,6 +4,9 @@ from mirage.io import IOResult
 from mirage.io.stream import materialize
 from mirage.io.types import ByteSource
 from mirage.shell.call_stack import CallStack
+from mirage.types import MountMode
+from mirage.vfs.ram import RAMVFS
+from mirage.workspace import Workspace
 from mirage.workspace.cli.registry import CLIRegistry
 from mirage.workspace.executor.builtins.command import handle_command_builtin
 from mirage.workspace.session.session import SessionState
@@ -290,3 +293,30 @@ async def test_run_mode_masks_a_function_the_builtin_is_shadowed_by(
     await handle_command_builtin(shell, [name], session, make_registry())
     assert seen["masked"] is masked
     assert session.functions[name] is body
+
+
+class Seen(RAMVFS):
+    """A store that records each path it is asked to stat."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.statted: list[str] = []
+
+    async def stat(self, path):
+        self.statted.append(path.virtual)
+        return await super().stat(path)
+
+
+# `command -p name args` searches the standard PATH for the name alone:
+# its arguments are not commands.
+@pytest.mark.asyncio
+async def test_command_p_searches_the_standard_path_for_the_name_only():
+    bin_ = Seen()
+    ws = Workspace({"/bin": bin_, "/data": RAMVFS()}, mode=MountMode.EXEC)
+    await ws.shell("echo hi > /data/setup.py")
+    bin_.statted.clear()
+    io = await ws.shell("cd /data && command -p cat setup.py")
+    assert (await io.stdout_str(), io.exit_code) == ("hi\n", 0)
+    assert "/bin/setup.py" not in bin_.statted
+    assert "/bin/cat" in bin_.statted
+    await ws.close()

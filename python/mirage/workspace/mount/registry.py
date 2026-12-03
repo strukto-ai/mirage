@@ -74,9 +74,11 @@ from mirage.types import (
 from mirage.utils.clock import Clock, SystemClock
 from mirage.utils.hidden import path_visible
 from mirage.utils.ids import IdSource, SystemIdSource
+from mirage.utils.key_prefix import mount_key
 from mirage.utils.path import norm_dir, owner_prefix
 from mirage.utils.size import parse_limit
 from mirage.vfs.base import BaseVFS
+from mirage.vfs.bin import BinViewVFS
 from mirage.vfs.dev import DevVFS
 from mirage.vfs.ram import RAMVFS
 from mirage.view.types import SessionAccess
@@ -813,6 +815,21 @@ class MountRegistry:
         if owner is None:
             return None
         return self.try_mount_for_prefix(owner)
+
+    def mount_holding(self, path: str) -> MountEntry | None:
+        """The mount whose storage holds ``path``: the mount that shows
+        it, or, where that mount is a view leaving ``path`` to what lies
+        beneath, the mount beneath; None when no mount shows it.
+
+        Args:
+            path (str): an absolute virtual path.
+        """
+        entry = self.try_mount_for(path)
+        if entry is None or not isinstance(entry.vfs, BinViewVFS):
+            return entry
+        if not entry.vfs.leaves(mount_key(path, entry.prefix.rstrip("/"))):
+            return entry
+        return self.mount_beneath(entry, path) or entry
 
     def mount_beneath(self, entry: MountEntry, path: str) -> MountEntry | None:
         """The mount that would handle ``path`` were ``entry`` not mounted:

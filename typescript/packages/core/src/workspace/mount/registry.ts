@@ -822,6 +822,20 @@ export class MountRegistry {
   }
 
   /**
+   * The mount whose storage holds `path`: the mount that shows it, or, where
+   * that mount is a view leaving `path` to what lies beneath, the mount
+   * beneath; null when no mount shows it.
+   *
+   * @param path an absolute virtual path.
+   */
+  mountHolding(path: string): MountEntry | null {
+    const entry = this.tryMountFor(path)
+    if (entry === null || !(entry.vfs instanceof BinViewVFS)) return entry
+    if (!entry.vfs.leaves(mountKey(path, rstripSlash(entry.prefix)))) return entry
+    return this.mountBeneath(entry, path) ?? entry
+  }
+
+  /**
    * The mount that would handle `path` were `entry` not mounted: where a
    * view that leaves a name to what lies under it (the `/usr/bin` view)
    * hands that name; null when nothing lies there.

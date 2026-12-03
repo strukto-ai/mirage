@@ -125,8 +125,8 @@ another machine capturing it exits 126.
 - `captures` only places programs. To limit what a session may run at all,
   use its profile's `commands`; see
   [Command rules](/home/configuration/session#command-rules).
-- A name only `@external` takes has no file, so `which`, `command -v` and
-  `type` report it missing; running it still works.
+- `which`, `type` and `command -v` find programs on a machine too: when the
+  machine has `ffmpeg`, `command -v ffmpeg` prints `/usr/bin/ffmpeg`.
 - Globs expand against the workspace first (`python3 job.py *.csv` runs
   `python3 job.py a.csv b.csv`), and permission rules judge that argv.
 

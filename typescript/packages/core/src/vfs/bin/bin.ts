@@ -67,18 +67,20 @@ export class BinViewVFS extends BaseVFS {
   }
 
   /**
-   * Whether the view leaves `name` to the mount beneath it: a program a
-   * machine runs, or a name none of Mirage's layers runs.
+   * Whether the view leaves `key`, a path under it, to the mount beneath it:
+   * one under a program a machine runs, or under a name none of Mirage's
+   * layers runs (`vendor/grep` with `vendor`).
    *
-   * @param name a name under the view.
+   * @param key a path under the view, its slashes stripped.
    */
-  leaves(name: string): boolean {
-    return this.leavesName !== null && !name.includes('/') && this.leavesName(name)
+  leaves(key: string): boolean {
+    const name = key.split('/')[0] ?? ''
+    return this.leavesName !== null && name !== '' && this.leavesName(name)
   }
 
   private below(path: PathSpec): readonly [BaseVFS, PathSpec] | null {
     const key = stripSlash(path.mountPath)
-    if (this.beneath === null || (key !== '' && !this.leaves(key.split('/')[0] ?? ''))) {
+    if (this.beneath === null || (key !== '' && !this.leaves(key))) {
       return null
     }
     return this.beneath(path.virtual)

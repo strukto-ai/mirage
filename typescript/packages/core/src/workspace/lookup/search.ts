@@ -24,6 +24,7 @@ import { BIN_PREFIX, SET_OPTION_DEFAULTS, STANDARD_PATH } from '../../shell/cons
 import { FileType, PathSpec, type FileStat } from '../../types.ts'
 import { CycleError, parent, resolvePath } from '../../utils/path.ts'
 import { rstripSlash, stripSlash } from '../../utils/slash.ts'
+import { MachineVFS } from '../../vfs/machine/machine.ts'
 import type { NamespaceLinks, StatPath } from '../../view/types.ts'
 import type { MountRegistry } from '../mount/registry.ts'
 import type { SessionState } from '../session/session.ts'
@@ -138,7 +139,13 @@ function spelled(entry: string, name: string): string {
  * The file one PATH entry holds under the name, null for none. A file runs
  * when it carries an execute bit. One whose mount keeps no mode reads as
  * `ls -l` and `test -x` read it, 644, so it runs from PATH once `chmod +x`
- * gives it a mode.
+ * gives it a mode. An entry a machine answers for holds nothing here, its own
+ * mount or one the `/usr/bin` view shows (`/usr/bin/vendor`): the machine
+ * searches its own PATH for the programs it runs, and asking it would wake it
+ * for a name Mirage answers from `/usr/bin`. A file the shell's table names
+ * (`hash -p ./tool t`, `pinned`), or one a link of Mirage's own leads to
+ * (`/workspace/bin/hello -> /opt/tools/hello.sh`), is the user's own pick,
+ * and is read wherever it lies. Mirrors Python's `_file_at`.
  */
 async function fileAt(
   spelledAs: string,
@@ -146,6 +153,7 @@ async function fileAt(
   registry: MountRegistry,
   stat: StatPath,
   links: NamespaceLinks | null,
+  pinned = false,
 ): Promise<FoundFile | null> {
   const target = resolvePath(spelledAs, session.cwd)
   const held = followed(target, links)
@@ -157,7 +165,9 @@ async function fileAt(
     if (program(name, session, registry) === null) return null
     return { path: spelledAs, executable: true, program: name, pastDot: false }
   }
-  if (registry.tryMountFor(held) === null) return null
+  const mount = registry.mountHolding(held)
+  if (mount === null) return null
+  if (!pinned && held === target && mount.vfs instanceof MachineVFS) return null
   const found = await stat(target)
   if (found?.type !== FileType.FILE) return null
   const executable = found.mode !== null && (found.mode & EXECUTE_BITS) !== 0
@@ -203,14 +213,14 @@ export async function remembered(
   session.commandHash.set(name, { ...hashed, hits: hashed.hits + 1 })
   const path = hashed.path
   if (path.startsWith('./') && !path.slice(2).includes('/')) {
-    const file = await fileAt(path, session, registry, stat, links)
+    const file = await fileAt(path, session, registry, stat, links, true)
     return file?.executable === true ? file : null
   }
   let here: string | null = null
   if (!path.startsWith('/')) here = path.startsWith('./') ? null : `./${path}`
   else if (hashed.pastDot) here = `./${name}`
   if (here !== null) {
-    const file = await fileAt(here, session, registry, stat, links)
+    const file = await fileAt(here, session, registry, stat, links, !path.startsWith('/'))
     if (file?.executable === true) return file
   }
   return {
@@ -264,8 +274,12 @@ export interface OnPathOptions {
  * (`PATH=/opt grep`). Null leaves the name to Mirage's layers: a function or
  * builtin, Mirage's own program of that name found where PATH reaches
  * `/usr/bin`, a head a run already chose (`pinHead`), or a name nothing on
- * PATH holds that a machine may still run. A file that is Mirage's program
- * under another name (`hash -p /usr/bin/printf p`) runs by its path.
+ * PATH holds that a machine may still run, or holds only a file that may not
+ * run while a machine takes the name. A name a machine takes by name
+ * (`@python` takes `python3`) is the machine's to search for on its own PATH,
+ * so a PATH without `/usr/bin` leaves it to the machine. A file that is
+ * Mirage's program under another name (`hash -p /usr/bin/printf p`) runs by
+ * its path.
  *
  * The shell remembers where it found a name (`hash`, while hashing is on)
  * and runs it from there again (`remembered`). A command whose prefix sets
@@ -303,7 +317,17 @@ export async function onPath(
   const found = await searchPath(name, session, registry, stat, links, path)
   const file = found[0]
   if (file === undefined) {
+    const bindings = options.routing?.bindings ?? registry.runtimeBindings
+    if (
+      Object.hasOwn(bindings, name) &&
+      lookup(name, session, registry, options.routing) === Consumer.EXTERNAL
+    ) {
+      return null
+    }
     return program(name, session, registry) !== null ? OffPath.MISSING : null
+  }
+  if (!file.executable && lookup(name, session, registry, options.routing) === Consumer.EXTERNAL) {
+    return null
   }
   if (remember && path !== null && path !== '' && file.executable && hashing(session)) {
     session.commandHash.set(name, { path: file.path, hits: 1, pastDot: file.pastDot })

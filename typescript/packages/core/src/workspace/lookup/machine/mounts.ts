@@ -19,7 +19,6 @@ import { RemoteRuntime } from '../../../runtime/machine/runtime.ts'
 import { MountMode, PathSpec } from '../../../types.ts'
 import { mountKey } from '../../../utils/key_prefix.ts'
 import { CycleError, norm } from '../../../utils/path.ts'
-import { BinViewVFS } from '../../../vfs/bin/bin.ts'
 import { MachineVFS } from '../../../vfs/machine/machine.ts'
 import type { NamespaceReader } from '../../dispatcher/reader.ts'
 import type { MountEntry } from '../../mount/mount.ts'
@@ -32,10 +31,10 @@ import { compareCodePoints } from '../../../utils/sort.ts'
  * The machine mount showing `path` at the same path on its machines, with no
  * other mount and no link of Mirage's own under the path; null for any other
  * path, for one a write may not reach, and for one that walks through a link
- * of Mirage's own, which the machine does not have. A name the `/usr/bin`
- * view leaves to the mount beneath it is read from that mount, so
- * `/usr/bin/python3` is the machine's own file where the machine's disk lies
- * under the view.
+ * of Mirage's own, which the machine does not have. A path the `/usr/bin`
+ * view leaves to the mount beneath it is read from that mount
+ * (`mountHolding`), so `/usr/bin/python3` and `/usr/bin/vendor/tool` are the
+ * machine's own files where the machine's disk lies under the view.
  *
  * The link table is walked last: a path that is no machine's needs no look
  * at it, and a folder of many links costs a walk of them all.
@@ -46,14 +45,7 @@ export function machineMount(
   path: string,
   writes: boolean,
 ): MountEntry | null {
-  let entry = registry.tryMountFor(path)
-  if (
-    entry !== null &&
-    !writes &&
-    entry.vfs instanceof BinViewVFS &&
-    entry.vfs.leaves(mountKey(path, entry.prefix))
-  )
-    entry = registry.mountBeneath(entry, path)
+  const entry = writes ? registry.tryMountFor(path) : registry.mountHolding(path)
   if (entry === null || !(entry.vfs instanceof MachineVFS)) return null
   if (norm(entry.vfs.config.root ?? '/') !== norm(entry.prefix)) return null
   if (writes && entry.mode === MountMode.READ) return null
