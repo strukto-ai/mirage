@@ -224,7 +224,7 @@ export async function* streamHaystack(
     binary_mode: binaryMode,
     encoding: f.encoding ?? 'auto',
     pipe,
-    size,
+    ...(f.multiline === true ? { size } : {}),
   })
   const budget = new YieldBudget(signal)
   const held = new HeldOutput(stream, tally)

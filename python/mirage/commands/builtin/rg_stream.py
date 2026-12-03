@@ -235,7 +235,7 @@ async def stream_haystack(
             "binary_mode": binary_mode,
             "encoding": f.encoding,
             "pipe": pipe,
-            "size": size,
+            **({"size": size} if f.multiline else {}),
         }
     )
     budget = YieldBudget()
